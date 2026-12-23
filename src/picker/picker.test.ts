@@ -304,9 +304,9 @@ describe('the search', () => {
 
   // The five-transistor OTA is INFEASIBLE at its shipped defaults on the demo device, binding
   // `offset-spec` at -143%: three sigmas of the Pelgrom offset of the input pair and the mirror
-  // load, plus the systematic offset, come out at 24.26 mV against a 10 mV target. `vos_target` is the only relaxing field here,
-  // and this spec asks 40 mV. Every other field of the spec is at or below the sheet's own
-  // default, so nothing else in it can be doing the work.
+  // load, plus the systematic offset, come out at 24.26 mV against a 10 mV target. `vos_target` is
+  // the only relaxing field here, and this spec asks 40 mV. Every other field of the spec is at or
+  // below the sheet's own default, so nothing else in it can be doing the work.
   const RELAXED: PickerSpec = {
     VDD: 1.8,
     CL: 2e-12,
@@ -492,7 +492,7 @@ describe('the search', () => {
 
   // The margin at a cut is an artifact OF the cut. Two budgets on one sheet and one spec give
   // two different "fails by X%" numbers, because the search stopped in two different places: at the
-  // sheet's own choices, the offset is 55% over its target, and after one knob it is 9.2% over.
+  // sheet's own choices, the offset is 131% over its target, and after one knob it is 101% over.
   // Neither may be read as the design's property — which is why both causes lead with the stop
   // rather than the number.
   it('never lets a margin quoted at a search cut stand as the design property', () => {
@@ -505,8 +505,8 @@ describe('the search', () => {
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.5539, 3);
-    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0915, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.3143, 3);
+    expect(looser.worstMargin?.marginPct).toBeCloseTo(-1.0143, 3);
     for (const [c, at] of [
       [tight, "With the sheet's own choices"],
       [looser, 'There'],
@@ -896,10 +896,12 @@ describe('a critical and an advisory target', () => {
   });
 
   // The degenerated pair asks for a linear range of 0.25 V, an example value that the spec has no
-  // field for. The bandwidth needs a smaller source resistor than that range does.
+  // field for. The bandwidth needs a smaller source resistor than that range does. The spec gives an
+  // offset that the pair meets, so the linear range is the largest miss.
   it('is advisory where the spec does not give it, and the row names it as the sheet’s own', () => {
     const pair = 'otas/degenerated-differential-pair.json';
-    const c = pick(pair, { GBW_target: 5e6 });
+    const spec = { GBW_target: 5e6, vos_target: 0.01 };
+    const c = pick(pair, spec);
     expect(c.verdict).toBe('closed');
     expect(c.sheetVerdict).toBe('feasible');
     const [first, ...rest] = c.missed!;
@@ -908,7 +910,7 @@ describe('a critical and an advisory target', () => {
     for (const m of [first, ...rest]) expect(m.name).toBeUndefined();
 
     // At the same point, the sheet with its own kinds is non-compliant, and for that reason.
-    const at = { GBW_target: 5e6, ...c.knobs };
+    const at = { ...spec, ...c.knobs };
     const own = runSheet(withParams(sheet(pair), at), table, undefined, REFS);
     expect(own.verdict?.verdict).toBe('non-compliant');
     expect(bindingCheck(own)?.id).toBe('linrange-spec');
