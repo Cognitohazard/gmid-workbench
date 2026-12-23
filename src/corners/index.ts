@@ -103,8 +103,6 @@ import {
   bindingCheck,
   clampMargin,
   dcInputs,
-  inheritedPolarityWarnings,
-  mixedProcessWarnings,
   limitingCheck,
   tightestRequirement,
   namedBindings,
@@ -134,7 +132,7 @@ import {
 import { notCalculated, withFindings } from '../sheet/items';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
 import { unwalkedReport } from '../sheet/nodes';
-import { evaluateLines } from '../sheet/eval';
+import { evaluateLines, inheritedPolarityWarnings, mixedProcessWarnings } from '../sheet/eval';
 import { bindLinesByPolarity } from '../sheet/polarity';
 import {
   belowOf,

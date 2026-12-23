@@ -95,7 +95,7 @@ import {
 } from './coverage';
 import {
   sameStructure,
-  searchOrder,
+  searchOrderOfLines,
   structureOf,
   structureOfLines,
   structureOrigin,
@@ -2628,7 +2628,9 @@ function separatedBy(doc: LinedSheet, names: readonly string[]): SimplificationN
   // without one.
   if (names.length < 2) return [];
   return SIMPLIFICATION_NAMES.filter((s) =>
-    names.every((n) => searchOrder(doc, [s]).some((set) => set.length === 1 && set[0] === n)),
+    names.every((n) =>
+      searchOrderOfLines(doc, [s]).some((set) => set.length === 1 && set[0] === n),
+    ),
   );
 }
 
@@ -6095,7 +6097,7 @@ function solveNode(given: NodeRef): SheetResult {
     ...(seeded.size ? { seeded } : {}),
   };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
-  const order = node.order ?? searchOrder(doc);
+  const order = node.order ?? searchOrderOfLines(doc);
   const plan = [
     ...order,
     // Anything the order leaves out is searched after it, alone.
@@ -6325,7 +6327,7 @@ function simplifiedReport(node: NodeRef): Simplified {
       refused.includes(p.name) && Number.isFinite(p.value) ? [[p.name, p.value]] : [],
     ),
   );
-  const sets = searchOrder(doc, covered ? [covered.name] : [])
+  const sets = searchOrderOfLines(doc, covered ? [covered.name] : [])
     .map((s) => s.filter((n) => !refused.includes(n)))
     .filter((s) => s.length);
   const order = sets.flat();
@@ -6450,7 +6452,7 @@ function withFullCircuit(
       ...(read?.unsized ? { unsized: read.unsized } : {}),
       // A pair is a search inside a search, which starts from neither member's value: only a
       // member of a larger set is held while another is searched.
-      grouped: searchOrder(doc)
+      grouped: searchOrderOfLines(doc)
         .filter((set) => set.length > 2)
         .flat()
         .filter((n) => own.includes(n)),

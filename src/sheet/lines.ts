@@ -504,6 +504,19 @@ const givensOf = (t: TransistorLine): SheetGivens =>
     ...(t.diode !== undefined ? { diode: t.diode } : {}),
   }) as unknown as SheetGivens;
 
+/** A line that states the givens `to` makes of its own: the same line where they do not change. */
+export function restated(
+  line: TransistorLine,
+  to: (givens: SheetGivens) => SheetGivens,
+): TransistorLine {
+  const before = givensOf(line);
+  const givens = to(before);
+  if (givens === before) return line;
+  const { states: _states, region: _region, diode: _diode, ...rest } = line;
+  const { block } = line;
+  return { ...rest, ...statementsOf(givens, (w) => (block ? inParent(w, block) : w)) };
+}
+
 /**
  * The document that says what the lines say, as the file writes it: each line as the sheet's givens
  * or as its block again. It is what the items and the refusals of an evaluation read, because they

@@ -82,8 +82,34 @@ export * from './legacy';
 export * from './load';
 export * from './overrides';
 export * from './labels';
-export * from './eval';
-export * from './polarity';
+// Named rather than `export *`: these two modules, and structure.ts below, also export what takes a
+// sheet with its transistors as lines (see lines.ts), a form that is not public API.
+export {
+  AMBER_BAND,
+  MARGIN_PCT_CAP,
+  MARGIN_SNAP_REL,
+  SOLVE_EVALUATIONS,
+  SOLVE_SWEEPS,
+  SOLVE_TOL_REL,
+  channelLookup,
+  cornerCheckOutcome,
+  evaluateSheet,
+  operatingPointOf,
+  pointOutcome,
+  withVerdict,
+  type BindingNamer,
+  type DeviceResolver,
+  type EvaluateOptions,
+} from './eval';
+export {
+  bindDeclaredPolarity,
+  polarityBindingNote,
+  processOf,
+  type ChannelLookup,
+  type ChannelType,
+  type OpenPolarity,
+  type PolarityBinding,
+} from './polarity';
 // Named rather than `export *`: validate.ts also exports reachedGivens, for a test that holds it
 // and dcInputs to the same reach, and that is not public API.
 export {
@@ -977,4 +1003,26 @@ export function sweepSheet2(
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.
-export * from './structure';
+export {
+  STRUCTURE_ASSUMPTIONS,
+  analyzeStructure,
+  decomposeGraph,
+  identifiersOf,
+  sameStructure,
+  searchOrder,
+  structureOrigin,
+  summarizeStructure,
+  widthInvariant,
+  type Decomposition,
+  type RelationKind,
+  type StructureAssumption,
+  type StructureGraph,
+  type StructureMode,
+  type StructureOptions,
+  type StructureRelation,
+  type StructureReport,
+  type StructureSet,
+  type StructureSuggestion,
+  type StructureUnknown,
+  type UnknownKind,
+} from './structure';

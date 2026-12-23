@@ -39,6 +39,7 @@ import {
   sameStructure,
   structureOrigin,
   type SheetDoc,
+  type SheetGivens,
   type SheetVar,
 } from './types';
 import {
@@ -48,6 +49,7 @@ import {
   linesOf,
   passedTo,
   placeOf,
+  restated,
   type LinedSheet,
   type Place,
   type Member,
@@ -192,14 +194,21 @@ export interface StructureOptions {
    *  `no-body-effect`; under `ideal-mirrors` the current of a device that copies another's gate
    *  voltage and width reads that device's current and the ratio, not the table. */
   assume?: readonly StructureAssumption[];
-  /** The line each device is read with, where it differs from the document's: a device that a
-   *  declared simplification covers is read as that declaration says, so the graph of a simplified
-   *  circuit follows each level's own coverage. `path` is the level path (`''`, `in.`). */
-  lineAt?: (path: string, line: TransistorLine) => TransistorLine;
+  /** The givens each level's device is read with, where they differ from the document's. `path` is
+   *  the level path (`''`, `in.`). */
+  givensAt?: (path: string, givens: SheetGivens) => SheetGivens;
   /** The columns each level's table carries, by level path, where the caller has the tables: a
    *  name a sized level does not otherwise place but its table carries is a quantity of that
    *  level's device. Without it, such a name is unresolved. */
   columns?: (path: string) => ReadonlySet<string> | undefined;
+}
+
+/** What the analysis of a sheet whose transistors are lines takes (structureOfLines). */
+export interface LineStructureOptions extends Omit<StructureOptions, 'refs' | 'givensAt'> {
+  /** The line each device is read with, where it differs from the sheet's: a device that a declared
+   *  simplification covers is read as that declaration says, so the graph of a simplified circuit
+   *  follows each level's own coverage. `path` is the level path (`''`, `in.`). */
+  lineAt?: (path: string, line: TransistorLine) => TransistorLine;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -348,7 +357,7 @@ class Builder {
   constructor(
     readonly mode: StructureMode,
     assume: readonly StructureAssumption[] = [],
-    readonly lineAt?: StructureOptions['lineAt'],
+    readonly lineAt?: LineStructureOptions['lineAt'],
     readonly columns?: StructureOptions['columns'],
   ) {
     this.assume = new Set(assume);
@@ -666,7 +675,7 @@ function build(
   doc: LinedSheet,
   mode: StructureMode,
   assume: readonly StructureAssumption[],
-  lineAt?: StructureOptions['lineAt'],
+  lineAt?: LineStructureOptions['lineAt'],
   columns?: StructureOptions['columns'],
 ): { b: Builder; levels: Level[] } {
   const b = new Builder(mode, assume, lineAt, columns);
@@ -990,13 +999,17 @@ function suggestions(
  * nothing. Pure: reads the document, returns a report.
  */
 export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): StructureReport {
-  return structureOfLines(linesOf(resolvedSheet(doc, opts.refs).doc), opts);
+  const { refs, givensAt, ...rest } = opts;
+  return structureOfLines(linesOf(resolvedSheet(doc, refs).doc), {
+    ...rest,
+    ...(givensAt ? { lineAt: (path, line) => restated(line, (g) => givensAt(path, g)) } : {}),
+  });
 }
 
 /** analyzeStructure for a sheet whose transistors are lines, which is what the evaluation reads. */
 export function structureOfLines(
   resolved: LinedSheet,
-  opts: Omit<StructureOptions, 'refs'> = {},
+  opts: LineStructureOptions = {},
 ): StructureReport {
   const mode = opts.mode ?? 'size';
   const { b, levels } = build(resolved, mode, opts.assume ?? [], opts.lineAt, opts.columns);
@@ -1080,7 +1093,13 @@ export function structureOfLines(
  * Such a relation is taken to read every solved param of the document, so that it is never searched
  * alone ahead of a param it may wait on. Read once per document and list of simplifications.
  */
-export function searchOrder(
+export const searchOrder = (
+  doc: SheetDoc,
+  assume: readonly StructureAssumption[] = [],
+): string[][] => searchOrderOfLines(linesOf(doc), assume);
+
+/** searchOrder for a sheet whose transistors are lines, which is what the evaluation reads. */
+export function searchOrderOfLines(
   doc: LinedSheet,
   assume: readonly StructureAssumption[] = [],
 ): string[][] {

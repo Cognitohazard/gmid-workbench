@@ -328,12 +328,9 @@ describe('the structure graph a proof walks', () => {
     });
   });
 
-  it('reads each level device with the line the caller gives it', () => {
+  it('reads each level device with the givens the caller gives it', () => {
     const r = analyzeStructure(follower(0.2), {
-      lineAt: (path, line) =>
-        path === 'sink.'
-          ? { ...line, diode: true, states: { ...line.states, vds: undefined } }
-          : line,
+      givensAt: (path, g) => (path === 'sink.' ? { ...g, vds: undefined, diode: true } : g),
     });
     expect(r.relations.find((x) => x.id === 'g:sink.diode')).toMatchObject({ kind: 'diode' });
     expect(r.relations.find((x) => x.id === 'g:vds')).toMatchObject({ kind: 'given' });
