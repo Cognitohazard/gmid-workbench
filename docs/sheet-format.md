@@ -157,7 +157,7 @@ Each entry in `params` is a named scalar input:
 | `name` | string | The identifier used in expressions. |
 | `value` | number | The current value (SI units). |
 | `min`, `max` | number, optional | Bound the GUI slider **and** make the parameter sweepable. On a parameter the engine solves (`solveFor`, `designConstraint`, `hold`) they are instead the range it is searched in — required, except on a node's voltage and on a device's length, whose range the engine reads itself (see [A solved parameter with no range](#a-solved-parameter-with-no-range)). |
-| `unit` | string, optional | The unit the value is in, as the engine reads it (SI). |
+| `unit` | string, optional | The unit the value is in, as the engine reads it (SI). It is shown beside the value, and [the unit check](#units-unit) reads it. |
 | `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
@@ -600,7 +600,7 @@ different units share one axis on a sweep chart.
 | `note` | string, optional | The check's physical meaning, for the next designer. |
 | `justification` | string, optional | A note that says why a requirement is advisory. |
 | `label` | string, optional | The check in the designer's words (`"gain"`, `"input headroom"`). Shown in place of `id`, which stays the scripting name and is shown on demand. Display only. |
-| `unit` | string, optional | The unit both sides are in. Needed only where neither side is a parameter or equation that states one; otherwise it is read from that side. Display only. |
+| `unit` | string, optional | The unit both sides are in. Needed only where neither side is a parameter or equation that states one; otherwise it is read from that side. The check compares each side with it (see [Units](#units-unit)). |
 | `displayUnit` | string, optional | The unit both sides are shown in, when not their own (see the parameter field). Where it is absent, a side that is a parameter with a `displayUnit` lends it: a gain checked against a target shown in dB is shown in dB. Display only. |
 
 ### Check kinds
@@ -688,6 +688,56 @@ not know about — and check that:
 Now the check `GBW >= GBW_target` tells you something: it fails by exactly the amount that the sized
 `cgg` loads the output, which the given value hid. The design meets its target when `gm` has a margin
 for that load.
+
+## Units (`unit`)
+
+The app reads the unit of each expression on a sheet and compares it with the unit that the
+expression must have. If the two differ, the sheet gets a `sheet-units` warning in one line. The
+warning changes no value and no verdict. A script gets the same line from `validateSheet` and in the
+`warnings` of a result.
+
+| Expression | It must agree with | Example of the warning |
+|-|-|-|
+| An equation | its own `unit` | `p_out is in S, declared Hz` |
+| A sum or a difference in any expression | its other terms | `Cout adds F and S` |
+| A check, or a `designConstraint` | the other side, and the `unit` of the check | `gain compares V/V with Hz` |
+| A `solveFor` | the `unit` of its parameter | `relation of I_ref is in V, needs A` |
+| A given | the unit of the device quantity | `gm_id of in is in S, needs 1/V` |
+| A value for a block, a range end or an axis | the `unit` of the parameter that it sets | `vds_t of tail is in A, needs V` |
+| A level, a component value, the frequency of an analysis | V, the unit of the component, Hz | `node out is in A, needs V` |
+
+The unit of an expression follows from the units of what it reads. A parameter and an equation have
+the `unit` that they state. An equation that states none has the unit of its expression. The app
+has the unit of each device quantity and of each physical constant.
+
+Some units differ only in form, and they agree:
+
+- `S`, `A/V` and `1/Ω` are one unit, as are `Hz` and `1/s`.
+- Ratios, decibels and angles are pure numbers. So the check does not see a missing 2π between rad/s
+  and Hz.
+- A prefix counts. A value in V does not agree with `mV`. A typed power of ten can convert a prefix,
+  so `V_od*1e3` agrees with `V` and with `mV`.
+- The device quantities `sfl`, `svfl` and `vnfl` are noise densities at 1 Hz. So `svfl/svth` agrees with
+  `Hz`, and it also agrees with a pure number. The same is true for a power of it, such as
+  `(svfl/svth)^(1/0.84)`, which is the corner of a noise that falls as 1/f^0.84.
+
+A typed number takes the unit of what it is added to or compared with, so `vdsat + 0.05` is in V. In
+a product, a typed number can be a quantity without its unit, for example 300 K in `4*k*300*gm`. If
+that can explain a difference, the expression is listed as not checked.
+
+**Not checked.** A parameter without a `unit`, or with a unit that the app cannot read, can leave an
+expression open. The result lists each of these expressions in `unitsNotChecked`:
+
+```json
+{ "name": "p_out", "path": "", "without": ["CL"] }
+```
+
+`name` is the value that the expression gives, and `path` is the block that holds it. `without` lists
+the names and the typed numbers whose unit is missing. `unitsNotCheckedText` writes the list as the
+one line that the app shows: `CL has no unit · p_out and SR not checked`.
+
+The check compares units only. A wrong sign, a missing term or a wrong factor has the correct unit,
+so it gives no warning.
 
 ## Feasibility
 

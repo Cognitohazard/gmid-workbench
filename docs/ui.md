@@ -446,6 +446,18 @@ The estimate for one transistor takes milliseconds, so the marks of the Sizer co
 Each field has a column beside it for the control that releases it or for its mark. The operating
 points also keep room for the marks, so every value stays in its column when they arrive.
 
+### Units that do not agree
+
+If the units of an expression do not agree, the warnings of the sheet show one line. It names the
+entry and the two units, for example `p_out is in S, declared Hz`. It gives no fix, because either
+the expression or the declared unit can be wrong. It ends without a full stop, and names have
+subscripts, as in the rows. One fault gives one line, so an equation that reads the faulty one gets
+none.
+
+A missing unit is not a fault. One line in the notes covers the whole sheet, for example `CL has no
+unit · p_out, SR and component CL not checked`. It names at most three entries and then the count of
+the others. [Units](sheet-format.md#units-unit) says what the check compares.
+
 ### The sheet panel
 
 The head row holds the sheet selector, the title, the verdict badge, the count of compliant corners,

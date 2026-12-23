@@ -18,7 +18,13 @@ import type {
 } from './states';
 import type { StructureFinding } from './gate';
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
-import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
+import {
+  BASE_KEYS,
+  BASE_QUANTITIES,
+  DERIVED_QUANTITIES,
+  SIZING_SCALARS,
+  namespaceUnit,
+} from '../namespace';
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
 import { CONSTANTS } from '../constants';
@@ -860,6 +866,13 @@ export function torn(p: SheetVar): p is SheetVar & { solveFor: string } {
   return typeof p.solveFor === 'string' && p.solveFor !== '';
 }
 
+/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
+ *  a design constraint, the param less the value it names for a solveFor. */
+export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
+  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
+  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
+}
+
 /** A param the ENGINE resolves rather than the author setting — torn or constrained, both found by
  *  the same one-unknown search. The one predicate for every surface that renders "solved, not set": read-only
  *  fields, slider suppression. (`sweepable` keeps its own structural test on purpose: it must
@@ -1389,8 +1402,47 @@ export const DOC_KEYS: ReadonlySet<string> = new Set<string>([
  *  is told how to migrate rather than seeing an unknown key. */
 export const EARLIER_BLOCK_KEYS: readonly string[] = ['wiring'];
 
+/** What the unit of an authored expression must agree with (see ExpressionSite). `unit` is absent
+ *  where the entry states none. */
+export type SiteUnit =
+  /** The unit that an equation declares for its own value. */
+  | { readonly kind: 'declared'; readonly unit?: string }
+  /** The unit of what the value is given to. */
+  | { readonly kind: 'needed'; readonly unit?: string }
+  /** The two expressions are compared with each other, in `unit` where the entry states one. */
+  | { readonly kind: 'sides'; readonly unit?: string }
+  /** Nothing outside the expression: `hold`, and an override of a param nobody can read yet. */
+  | { readonly kind: 'none' };
+
+/** One place of a doc that holds an expression, or the two sides of one relation. */
+export interface ExpressionSite {
+  readonly exprs: readonly string[];
+  /** The entry that holds it, as a finding locates it. */
+  readonly location: string;
+  /** What the value is, in a sentence: `Rout`, `I_D of in`, `node out`. */
+  readonly what: string;
+  readonly unit: SiteUnit;
+  /** The equation or the check that the place is, where it is one. */
+  readonly equation?: SheetEquation;
+  readonly check?: SheetCheck;
+}
+
+/** An expression whose units could not be checked, because a value that it reads states no unit that
+ *  is known (SheetResult.unitsNotChecked). */
+export interface UnitsNotChecked {
+  /** What the expression gives, as ExpressionSite.what. */
+  readonly name: string;
+  /** The path of the block that writes it, `''` for the sheet's own. */
+  readonly path: string;
+  /** The names without a unit, and the typed numbers that could carry one. */
+  readonly without: readonly string[];
+}
+
+/** The unit of the value of each kind of element. */
+const ELEMENT_UNITS: Readonly<Record<string, string>> = { R: 'ohm', C: 'F', I: 'A', V: 'V' };
+
 /**
- * Every authored expression in a doc, in one flat list: the givens, constrained and solved params,
+ * Every place of a doc that holds an authored expression: the givens, constrained and solved params,
  * the equations, both sides of every check, each block's param overrides,
  * each range end's setting, each axis's two ends, each imposed level, and each element value and analysis frequency
  * written as an expression. Lives HERE for the same reason the key sets above do: a consumer
@@ -1398,40 +1450,68 @@ export const EARLIER_BLOCK_KEYS: readonly string[] = ['wiring'];
  * is added — so a new expression-bearing field joins this walk in the same edit that adds it
  * to its interface.
  */
-export function docExpressions(doc: SheetDoc): string[] {
-  const out: string[] = [];
+export function expressionSites(doc: SheetDoc): ExpressionSite[] {
+  const out: ExpressionSite[] = [];
+  // A persisted document may carry the wrong shape, which validation names.
+  const entries = <T>(list: readonly T[] | undefined) =>
+    (Array.isArray(list) ? list.filter(isObject) : []) as Extract<T, object>[];
+  const add = (location: string, what: string, unit: SiteUnit, ...exprs: string[]): void =>
+    void out.push({ exprs, location, what, unit });
+  const needed = (unit: string | undefined): SiteUnit => ({ kind: 'needed', unit });
+  /** The unit that a param of `of` needs; none where the sheet has no such param to read. */
+  const ofParam = (of: SheetDoc | undefined, name: string): SiteUnit => {
+    const p = entries(of?.params).find((q) => q.name === name);
+    return p ? needed(p.unit) : { kind: 'none' };
+  };
   if (doc.givens) {
     for (const [k, v] of Object.entries(doc.givens)) {
-      if (givenIsExpression(k) && typeof v === 'string') out.push(v);
+      if (givenIsExpression(k) && typeof v === 'string')
+        add('givens', k, needed(namespaceUnit(k)), v);
     }
   }
-  for (const p of doc.params) {
-    if (constrained(p)) out.push(p.designConstraint.lhs, p.designConstraint.rhs);
-    if (torn(p)) out.push(p.solveFor);
-    if (holds(p)) out.push(p.hold);
+  for (const p of entries(doc.params)) {
+    const relation = `relation of ${p.name}`;
+    if (constrained(p))
+      add(p.name, relation, { kind: 'sides' }, p.designConstraint.lhs, p.designConstraint.rhs);
+    if (torn(p)) add(p.name, relation, needed(p.unit), p.solveFor);
+    if (holds(p)) add(p.name, `hold of ${p.name}`, { kind: 'none' }, p.hold);
   }
-  for (const r of doc.equations) out.push(r.expr);
-  for (const r of doc.checks) out.push(r.lhs, r.rhs);
-  for (const u of doc.blocks ?? []) out.push(...Object.values(u.params ?? {}));
-  for (const e of doc.operatingRange ?? []) out.push(...Object.values(e.set));
-  for (const a of doc.operatingAxes ?? []) out.push(a.lo, a.hi);
-  // Read as `unknown` where a persisted document may carry the wrong shape; validation names it.
+  for (const equation of entries(doc.equations)) {
+    const { name, unit, expr } = equation;
+    const declared: SiteUnit = { kind: 'declared', unit };
+    out.push({ exprs: [expr], location: name, what: name, unit: declared, equation });
+  }
+  for (const check of entries(doc.checks)) {
+    const { id, label, unit, lhs, rhs } = check;
+    const sides: SiteUnit = { kind: 'sides', unit };
+    out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
+  }
+  for (const u of entries(doc.blocks))
+    for (const [k, v] of Object.entries(u.params ?? {}))
+      add(u.name, `${k} of ${u.name}`, ofParam(u.doc, k), v);
+  for (const e of entries(doc.operatingRange))
+    for (const [k, v] of Object.entries(e.set ?? {}))
+      add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
+  for (const a of entries(doc.operatingAxes))
+    add(a.param, `range of ${a.param}`, ofParam(doc, a.param), a.lo, a.hi);
   const levels: unknown = doc.levels;
   if (isObject(levels))
-    for (const v of Object.values(levels)) if (typeof v === 'string') out.push(v);
-  for (const e of Array.isArray(doc.elements) ? doc.elements : [])
-    if (typeof e?.value === 'string') out.push(e.value);
-  for (const a of Array.isArray(doc.analyses) ? doc.analyses : [])
-    if (typeof a?.at === 'string') out.push(a.at);
-  for (const s of [
-    ...(Array.isArray(doc.simplifications) ? doc.simplifications : []),
-    ...(doc.blocks ?? []).flatMap((b) =>
-      Array.isArray(b.simplifications) ? b.simplifications : [],
-    ),
-  ])
-    if (isObject(s) && typeof s.vds === 'string') out.push(s.vds);
+    for (const [k, v] of Object.entries(levels))
+      if (typeof v === 'string') add(k, `node ${k}`, needed('V'), v);
+  for (const e of entries(doc.elements))
+    if (typeof e.value === 'string')
+      add(e.name, `component ${e.name}`, needed(ELEMENT_UNITS[e.kind]), e.value);
+  for (const a of entries(doc.analyses))
+    if (typeof a.at === 'string') add(a.name, `frequency of ${a.name}`, needed('Hz'), a.at);
+  for (const s of [doc, ...entries(doc.blocks)].flatMap((d) => entries(d.simplifications)))
+    if (typeof s.vds === 'string')
+      add('simplifications', 'vds of the simplification', needed('V'), s.vds);
   return out;
 }
+
+/** Every authored expression in a doc, in one flat list (see expressionSites). */
+export const docExpressions = (doc: SheetDoc): string[] =>
+  expressionSites(doc).flatMap((s) => s.exprs);
 
 /** A block's evaluated summary, surfaced so the UI can show each child's title,
  *  feasibility, and the scalar values it exposed — without re-evaluating the tree.
@@ -2007,6 +2087,9 @@ export interface SheetResult {
    *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
    *  empty string. Absent where the sheet's statements determine one design. */
   structure?: readonly StructureFinding[];
+  /** The expressions of the sheet and its blocks whose units could not be checked, because a value
+   *  states no unit. Set by a run that validates the sheet; absent where every one was checked. */
+  unitsNotChecked?: readonly UnitsNotChecked[];
   /** This sheet's own solved params that the evaluation imposed at given values instead of solving
    *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
    *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */

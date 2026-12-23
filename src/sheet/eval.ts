@@ -69,6 +69,7 @@ import {
   solveFailedIn,
   unfoundIn,
   declarationWhy,
+  solvedRelation,
   PROVIDE_SEP,
   unitOfSides,
   stands,
@@ -119,7 +120,6 @@ import {
   notReadMessage,
   paramsOfTree,
   devicesReadBy,
-  solvedRelation,
   spelled,
   type OpenRanges,
 } from './validate';
