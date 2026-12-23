@@ -21,7 +21,7 @@ import {
   type Region,
   type SheetElement,
 } from '../types';
-import { joinedNames, withDots } from './names';
+import { joinedNames, withDots, type NameKind } from './names';
 
 /** The format version of the file that this folder reads and writes. */
 export const FILE_VERSION = 3;
@@ -240,17 +240,23 @@ export interface FileCopy {
 // The tables
 // ---------------------------------------------------------------------------------------------
 
+/** What a text in the file is: a name of one kind, or an expression, which can hold names of each. */
+export type Naming = NameKind | 'expression';
+
 /** One value: what it takes, in words, and whether a value is one. */
 interface Single {
   readonly takes: string;
   readonly is: (value: unknown) => boolean;
+  readonly names?: Naming;
+  /** The names that it holds, where the check takes it as it is. */
+  readonly within?: EntryShape;
   /** What to write in place of a value that is refused for its form. */
   readonly fix?: (value: unknown) => string | undefined;
 }
 
 /** What a key holds: one value, a list (`sorted` where it is written in the order of the names in it),
- *  names that the author chooses with a value each (`by` where they are more than names), or an entry
- *  with keys of its own. */
+ *  names that the author chooses with a value each (`by` where the file says what they name), or an
+ *  entry with keys of its own. */
 export type Shape =
   | Single
   | { readonly list: Shape; readonly sorted?: true }
@@ -302,9 +308,13 @@ const joinedIn = (x: unknown): string | undefined =>
 const NUMBER: Single = { takes: 'a number', is: isNumber };
 const TEXT: Single = { takes: 'text', is: isText };
 const NAME: Single = { takes: 'a name', is: isName };
+const VALUE_NAME: Single = { ...NAME, names: 'value' };
+const PART: Single = { ...NAME, names: 'part' };
+const NODE: Single = { ...NAME, names: 'node' };
 /** A value that can name a quantity of a transistor. It does so with a dot. */
 const withQuantities = (takes: string, is: (x: unknown) => boolean): Single => ({
   takes,
+  names: 'expression',
   is: (x) => is(x) && !joinedIn(x),
   fix: (x) => {
     const joined = joinedIn(x);
@@ -314,12 +324,33 @@ const withQuantities = (takes: string, is: (x: unknown) => boolean): Single => (
 const EXPRESSION = withQuantities('a number or an expression', (x) => isNumber(x) || isName(x));
 const PROVIDED = withQuantities('a name', isName);
 const MARK: Single = { takes: 'true or false', is: (x) => typeof x === 'boolean' };
-const PORT: Single = { takes: 'a node or null', is: (x) => x === null || isName(x) };
+const PORT: Single = {
+  takes: 'a node or null',
+  names: 'node',
+  is: (x) => x === null || isName(x),
+};
 const PAIR: Single = {
+  names: 'node',
   takes: 'a list of two nodes',
   is: (x) => Array.isArray(x) && x.length === 2 && x.every(isName),
 };
 const ANYTHING: Single = { takes: 'an object', is: isObject };
+
+/** The names in `metadata`: the ends of a sweep of a value, and the places on a canvas. */
+const METADATA: EntryShape = {
+  entry: () => ({
+    noun: 'metadata',
+    keys: {
+      sweeps: { names: ANYTHING, by: VALUE_NAME },
+      canvas: {
+        entry: () => ({
+          noun: 'canvas',
+          keys: { parts: { names: ANYTHING, by: PART }, ports: { names: ANYTHING, by: NODE } },
+        }),
+      },
+    },
+  }),
+};
 const word = (...words: readonly string[]): Single => ({
   takes: `${words.slice(0, -1).join(', ')}${words.length > 1 ? ' or ' : ''}${words.at(-1)}`,
   is: (x) => words.includes(x as string),
@@ -343,7 +374,7 @@ const SIMPLIFICATIONS: Shape = {
 };
 
 const SPEC = kind<FileSpec>('spec', {
-  name: needed(NAME),
+  name: needed(VALUE_NAME),
   label: TEXT,
   owner: needed(word('spec', 'choice')),
   value: EXPRESSION,
@@ -354,7 +385,7 @@ const SPEC = kind<FileSpec>('spec', {
 });
 
 const CHOICE = kind<FileChoice>('choice', {
-  name: needed(NAME),
+  name: needed(VALUE_NAME),
   label: TEXT,
   owner: needed(word('spec', 'choice')),
   value: NUMBER,
@@ -393,17 +424,17 @@ export const QUANTITIES: readonly string[] = [
   ]),
 ];
 
-const PLACED_ON = Object.fromEntries(TERMINALS.map((k) => [k, NAME])) as Record<
+const PLACED_ON = Object.fromEntries(TERMINALS.map((k) => [k, NODE])) as Record<
   (typeof TERMINALS)[number],
   Single
 >;
 
 const SECOND = kind<FilePlaced>('second placement', {
-  name: needed(NAME),
+  name: needed(PART),
   label: TEXT,
   type: needed(word('n', 'p')),
   ...PLACED_ON,
-  placed: needed(NAME),
+  placed: needed(PART),
   [BOTH_WAYS]: MARK,
   testbench: MARK,
   note: TEXT,
@@ -411,7 +442,7 @@ const SECOND = kind<FilePlaced>('second placement', {
 
 /** The keys of a transistor that are not quantities. */
 export const TRANSISTOR_KEYS: Table<FileSized> = {
-  name: needed(NAME),
+  name: needed(PART),
   label: TEXT,
   type: needed(word('n', 'p')),
   ...PLACED_ON,
@@ -432,7 +463,7 @@ const SIZED: EntryKind = (() => {
 })();
 
 const ELEMENT = kind<FileElement>('component', {
-  name: needed(NAME),
+  name: needed(PART),
   label: TEXT,
   kind: needed(word(...ELEMENT_KINDS, 'unsupported')),
   between: needed(PAIR),
@@ -442,20 +473,20 @@ const ELEMENT = kind<FileElement>('component', {
 });
 
 const UNSUPPORTED = kind<FileUnsupported>('part', {
-  name: needed(NAME),
+  name: needed(PART),
   label: TEXT,
   kind: needed(word('unsupported')),
-  nodes: needed({ names: NAME }),
+  nodes: needed({ names: NODE }),
   model: TEXT,
   testbench: MARK,
   note: TEXT,
 });
 
 const BLOCK = kind<FileBlock>('block', {
-  name: needed(NAME),
+  name: needed(PART),
   label: TEXT,
   ref: TEXT,
-  placed: NAME,
+  placed: PART,
   testbench: MARK,
   device: NAME,
   ports: { names: PORT },
@@ -478,12 +509,12 @@ const MEASURED = {
   }),
   other: kind<Extract<FileMeasure, { of: string }>>('measure', {
     what: needed(WHAT),
-    of: needed(NAME),
+    of: needed(VALUE_NAME),
   }),
 };
 
 const EQUATION = entry<FileEquation>('equation', {
-  name: needed(NAME),
+  name: needed(VALUE_NAME),
   label: TEXT,
   expr: needed(EXPRESSION),
   unit: TEXT,
@@ -526,10 +557,10 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
       entry: ({ owner }) => (owner === 'spec' ? SPEC : owner === 'choice' ? CHOICE : VALUE),
     },
   },
-  ports: { list: NAME },
-  imposed: { names: EXPRESSION },
+  ports: { list: NODE },
+  imposed: { names: EXPRESSION, by: NODE },
   required: { names: EXPRESSION, by: EXPRESSION },
-  feedback: { names: NAME },
+  feedback: { names: NODE, by: NODE },
   blocks: { list: { entry: () => BLOCK } },
   transistors: { list: { entry: ({ placed }) => (placed === undefined ? SIZED : SECOND) } },
   elements: {
@@ -542,31 +573,54 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   provides: { list: PROVIDED },
   simplifications: SIMPLIFICATIONS,
   sheets: { list: { entry: () => COPY }, sorted: true },
-  metadata: ANYTHING,
+  metadata: { ...ANYTHING, within: METADATA },
 });
 
 /**
- * Every expression of a sheet, and every name that it provides. The left side of a requirement is one
- * too. The sheets of its blocks have names of their own, so theirs are not here.
+ * A sheet with each name and each expression in it replaced by what `change` gives for it. The sheets
+ * of its blocks have names of their own, so they stay as they are.
  */
-export function expressionsOf(sheet: Partial<FileSheet>): Expression[] {
-  const within = (value: unknown, shape: Shape | undefined): unknown[] => {
-    if (!shape || value === undefined) return [];
-    // A key that is needed holds a copy of its shape, with the same `is`.
-    if ('is' in shape) return [EXPRESSION.is, PROVIDED.is].includes(shape.is) ? [value] : [];
-    if ('single' in shape) return within(value, isObject(value) ? shape.or : shape.single);
-    if ('list' in shape)
-      return Array.isArray(value) ? value.flatMap((item) => within(item, shape.list)) : [];
-    if (!isObject(value)) return [];
-    if ('entry' in shape) {
-      const { keys } = shape.entry(value);
-      return Object.keys(keys).flatMap((key) => within(value[key], keys[key]));
+export function withTexts<S extends Partial<FileSheet>>(
+  sheet: S,
+  change: (text: string, names: Naming) => string,
+): S {
+  const walk = (value: unknown, shape: Shape): unknown => {
+    if ('single' in shape) return walk(value, isObject(value) ? shape.or : shape.single);
+    if ('is' in shape) {
+      if (shape.within) return walk(value, shape.within);
+      if (!shape.names) return value;
+      if (Array.isArray(value)) return value.map((item) => walk(item, shape));
+      return typeof value === 'string' ? change(value, shape.names) : value;
     }
-    return Object.entries(value).flatMap(([name, item]) => [
-      ...within(name, shape.by),
-      ...within(item, shape.names),
-    ]);
+    if ('list' in shape)
+      return Array.isArray(value) ? value.map((item) => walk(item, shape.list)) : value;
+    if (!isObject(value)) return value;
+    const { by, names: held } = 'names' in shape ? shape : {};
+    if (held)
+      return Object.fromEntries(
+        Object.entries(value).map(([name, item]) => [
+          by ? (walk(name, by) as string) : name,
+          walk(item, held),
+        ]),
+      );
+    const { keys } = (shape as EntryShape).entry(value);
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        Object.hasOwn(keys, key) && key !== 'sheets' ? walk(item, keys[key]) : item,
+      ]),
+    );
   };
-  const { sheets: _, ...own } = sheet;
-  return within(own, { entry: () => SHEET }) as Expression[];
+  return walk(sheet, { entry: () => SHEET }) as S;
+}
+
+/** Every expression of a sheet, and every name that it provides. The left side of a requirement is one
+ *  too. The sheets of its blocks have names of their own, so theirs are not here. */
+export function expressionsOf(sheet: Partial<FileSheet>): string[] {
+  const found: string[] = [];
+  withTexts(sheet, (text, names) => {
+    if (names === 'expression') found.push(text);
+    return text;
+  });
+  return found;
 }

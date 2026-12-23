@@ -1,7 +1,7 @@
 // The names in the expressions of a sheet file, from the file to the calculation and back.
 
 import { describe, expect, it } from 'vitest';
-import { nodeOfVoltage, readsNodeVoltage, withDots, withJoinedNames } from './names';
+import { nodeOfVoltage, readsNodeVoltage, withDots, withJoinedNames, withReads } from './names';
 
 describe('the names in an expression', () => {
   it.each([
@@ -20,5 +20,18 @@ describe('the names in an expression', () => {
       expect(nodeOfVoltage(text)).toBeUndefined();
     expect(readsNodeVoltage('1 + V( a )')).toBe(true);
     expect(readsNodeVoltage('M1.V(a) + xV(a) + V')).toBe(false);
+  });
+
+  it.each([
+    ['M1.gm*(M1.ro || R1)', '<part M1.gm>.gm*(<part M1.ro>.ro || <value R1>)'],
+    ['2*bias.ref.W', '2*<part bias.ref.W>.ref.W'],
+    ['V( in ) - V(out)/V', 'V( <node in> ) - V(<node out>)/<value V>'],
+    ['sqrt(x)+dB (y) + max(a,b)', 'sqrt(<value x>)+dB (<value y>) + max(<value a>,<value b>)'],
+    ['1e3*e3 + 2.5meg*k + 5µ', '1e3*<value e3> + 2.5meg*<value k> + 5µ'],
+    ['a >= b and not c', '<value a> >= <value b> <value and> <value not> <value c>'],
+    ['(in + ', '(<value in> + '],
+  ])('finds what each name in %s stands for', (expr, marked) => {
+    expect(withReads(expr, (name, of, quantity) => `<${of} ${name}${quantity}>`)).toBe(marked);
+    expect(withReads(expr, (name) => name)).toBe(expr);
   });
 });

@@ -13,6 +13,11 @@ const DOTTED = /(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/g;
 const NODE_VOLTAGE = /(?<![\w.])V\s*\(/;
 const ONE_NODE_VOLTAGE = /^\s*V\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$/;
 
+/** The voltage of a node, or a name with the quantity that is read of it. No function, and no letters
+ *  after a number. */
+const READ =
+  /(?<![\w.\u00a1-\uffff])(?:(V\s*\(\s*)([A-Za-z_]\w*)(?=\s*\))|([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)(?![\w.])(?!\s*\())/g;
+
 /** The names of a text that are written as the calculation writes them, `M1__gm`. */
 export const joinedNames = (text: string): string[] =>
   (text.match(NAME) ?? []).filter((name) => splitProvide(name));
@@ -25,6 +30,25 @@ export const withDots = (expr: string): string =>
 export const withJoinedNames = (expr: string): string =>
   expr.replace(DOTTED, (name) => name.replaceAll('.', PROVIDE_SEP));
 
+/** What a name in an expression stands for: a value or an equation, a part of the circuit (a transistor,
+ *  a component or a block), or a node. One name can be all three in one sheet. */
+export type NameKind = 'value' | 'part' | 'node';
+
+/**
+ * An expression with each name in it replaced by what `to` gives for it. A name is that of a node in
+ * `V(out)`, of a part in `M1.gm` or `bias.ref.W`, and else of a value or an equation. `quantity` is
+ * what the expression reads of a part, such as `.ref.W`.
+ */
+export const withReads = (
+  expr: string,
+  to: (name: string, of: NameKind, quantity: string) => string,
+): string =>
+  expr.replace(READ, (_, voltage?: string, node?: string, name?: string, quantity = '') =>
+    node
+      ? `${voltage}${to(node, 'node', '')}`
+      : `${to(name!, quantity ? 'part' : 'value', quantity)}${quantity}`,
+  );
+
 /** Something that stands in a longer expression without brackets: a name, a quantity, a number or the
  *  voltage of a node. */
 const whole = (expr: string): boolean =>
@@ -33,8 +57,7 @@ const whole = (expr: string): boolean =>
 /** An expression with each name replaced by what `to` gives for it, in brackets where that is longer
  *  than one term. The name of a function stays. */
 export const withNames = (expr: string, to: (name: string) => string): string =>
-  expr.replace(NAME, (name, at: number) => {
-    if (/^\s*\(/.test(expr.slice(at + name.length))) return name;
+  withReads(expr, (name) => {
     const by = to(name);
     return whole(by) || expr.trim() === name ? by : `(${by})`;
   });
@@ -43,9 +66,15 @@ export const withNames = (expr: string, to: (name: string) => string): string =>
 export const withNaturalLog = (expr: string): string =>
   expr.replace(/(?<![\w.])log(?=\s*\()/g, 'ln');
 
-/** Whether an expression reads `name` itself, and not a quantity or a longer name with it. */
-export const reads = (expr: string, name: string): boolean =>
-  [...expr.matchAll(NAME)].some(([x]) => x === name);
+/** Whether an expression reads the value `name` itself, and not a quantity of a part or a node. */
+export function reads(expr: string, name: string): boolean {
+  let isRead = false;
+  withReads(expr, (read, of) => {
+    isRead ||= of === 'value' && read === name;
+    return read;
+  });
+  return isRead;
+}
 
 /** The voltage of a node, or of `node` above the node `below`. */
 export const nodeVoltage = (node: string, below?: string): string =>

@@ -69,7 +69,7 @@ function valuesAtPorts(file: FileSheet): Map<string, AtPort> {
     const [first, ...more] = outside.filter(({ value }) => reads(String(value), name));
     if (!first || more.length || first.value !== name || !ports?.includes(first.port)) continue;
     const { value: _, ...at } = first;
-    if (!others.some((x) => reads(String(x), name))) found.set(name, at);
+    if (!others.some((x) => reads(x, name))) found.set(name, at);
   }
   return found;
 }
