@@ -152,6 +152,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'The stored sheet could not be restored whole, so its evaluated numbers are not offered for copying or flattening while the stored copy is kept. Edit the sheet to make the restored copy your document.',
   exportStored:
     'Download the sheet exactly as it was stored, including the pieces this build could not read.',
+  netlistCompare:
+    'Compare the circuit of this sheet with the netlist of a schematic. It finds each transistor by its type and connections, and lists every place where the two differ. A schematic can hold older sizes, so only the ratios of mirrors and matched pairs count. It says nothing about whether an equation is right.',
   exportSpice:
     'Write the design as a SPICE netlist from the run on screen: every sized transistor with its width and length on the sheet’s nodes, the resistors, capacitors and sources as drawn, and a source for each node voltage the sheet holds and each port. Written only for a design the engine found, with its verdict in the header; a simulator confirms it.',
   exportFlat:

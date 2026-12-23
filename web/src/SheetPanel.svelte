@@ -181,6 +181,8 @@
   import SweepMap from './SweepMap.svelte';
   import SensitivityView from './SensitivityView.svelte';
   import SpiceExport from './SpiceExport.svelte';
+  import NetlistDialog from './NetlistDialog.svelte';
+  import { NetlistCompare } from './netlistcompare.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
   import {
@@ -2913,6 +2915,27 @@
     };
   });
 
+  // ── The comparison with a netlist: the circuit of the run on screen, whatever its verdict, because
+  // a sheet names its circuit before it has its sizes.
+  const netlist = new NetlistCompare(
+    () => {
+      if (!result || !wiring) return undefined;
+      const { doc } = boundBy(rrCut);
+      return { title: cfg.title, doc, net: sizedNetlist(doc, result), table: spiceTable };
+    },
+    // A loaded device of that name says what type it is.
+    (model) => {
+      const named = bench.devices.find((d) => d.device.toLowerCase() === model.toLowerCase());
+      const polarity = named?.conditions[0]?.meta.polarity?.device;
+      return polarity && { kind: 'mos', polarity };
+    },
+  );
+  let netlistOpen = $state(false);
+  let netlistFrom: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (netlist.stale) netlist.close();
+  });
+
   /** The unit a value of this sheet is calculated in, by its name. */
   const unitOf = (name: string): string | undefined =>
     (cfg.equations.find((q) => q.name === name) ?? cfg.params.find((q) => q.name === name))?.unit;
@@ -5364,6 +5387,22 @@
               <span class="wireb {wiring.cls}" title={CONTROL_HELP.wiringState} data-wiring
                 >{wiring.text}</span
               >
+              <button
+                class={netlist.outcome
+                  ? `wireb nlres ${netlist.outcome.same ? 'ok' : 'skip'}`
+                  : 'spickb nlact'}
+                title={CONTROL_HELP.netlistCompare}
+                bind:this={netlistFrom}
+                onclick={() => (netlistOpen = true)}
+                data-netlist-compare={netlist.outcome
+                  ? netlist.outcome.same
+                    ? 'same'
+                    : 'open'
+                  : 'none'}
+                >{netlist.outcome
+                  ? `${netlist.outcome.same ? '✓ ' : ''}${netlist.outcome.text}`
+                  : 'compare with a netlist'}</button
+              >
             {/if}
             {#if refKey && !multi}
               <span
@@ -5904,6 +5943,15 @@
     </div>
   {/if}
 </div>
+{#if netlistOpen}
+  <NetlistDialog
+    compare={netlist}
+    onclose={() => {
+      netlistOpen = false;
+      netlistFrom?.focus();
+    }}
+  />
+{/if}
 {#if spice}
   <SpiceExport
     title={cfg.title}
@@ -6166,6 +6214,16 @@
     color: var(--faint);
     border-style: dashed;
   }
+  /* The result of a comparison with a netlist opens it again, and a long file name wraps. */
+  .nlres {
+    height: auto;
+    min-height: var(--h-chip);
+    background: none;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
   .feasb i {
     font-style: normal;
     font-weight: 400;
@@ -6345,6 +6403,11 @@
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
+  }
+  .spickb.nlact {
+    font: var(--t-head);
+    font-size: var(--head);
+    font-weight: 500;
   }
   .spickb:hover {
     text-decoration-thickness: 2px;

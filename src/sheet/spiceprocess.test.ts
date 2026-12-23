@@ -6,7 +6,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { spiceModelFacts, spiceProcessCard, spiceProcessOf } from './spiceprocess';
+import {
+  sameSpiceTransistor,
+  spiceModelFacts,
+  spiceProcessCard,
+  spiceProcessOf,
+} from './spiceprocess';
 import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
 import { resolveSheetRefs, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
@@ -126,6 +131,23 @@ describe('what a model name of a netlist stands for', () => {
       'sky130_fd_sc_hd__inv_1',
     ])
       expect(spiceModelFacts(name), name).toBeUndefined();
+  });
+});
+
+describe('two names of transistors', () => {
+  it('are one device where they are equal, and two where one process has both', () => {
+    const N = 'sky130_fd_pr__nfet_01v8';
+    expect(sameSpiceTransistor(N, N.toUpperCase())).toBe(true);
+    expect(sameSpiceTransistor('nch_mac', 'NCH_MAC')).toBe(true);
+    expect(sameSpiceTransistor(N, `${N}_lvt`)).toBe(false);
+    expect(sameSpiceTransistor('nfet_03v3', 'nfet_06v0')).toBe(false);
+    expect(sameSpiceTransistor(N, 'nfet_03v3')).toBe(false);
+  });
+
+  it('are not told apart where the process names one device in two ways, or is not known', () => {
+    expect(sameSpiceTransistor('nfet_03v3', 'nmos_3p3')).toBeUndefined();
+    expect(sameSpiceTransistor('nch_lvt', 'nch_lvt_mac')).toBeUndefined();
+    expect(sameSpiceTransistor('my nmos', 'sky130_fd_pr__nfet_01v8')).toBeUndefined();
   });
 });
 

@@ -85,4 +85,15 @@ describe('the core runs under plain Node, as the README says', () => {
     expect(out).toContain("XM1 { d: 'out', g: 'in', s: 'vss', b: 'vss' } 0.000002 5e-7");
     expect(out).toContain('[] [] []');
   });
+
+  it('the comparison example runs as written, after the examples that it names', () => {
+    const blocks = scriptingExamples();
+    const at = (name: string): string => blocks.find((b) => b.includes(name))!;
+    const script = [blocks[0], at('readSpice('), at('compareNetlist(')]
+      .join('\n')
+      .replaceAll("'./dist/index.js'", JSON.stringify(pathToFileURL(DIST).href));
+    writeFileSync(join(dir, 'compare.mjs'), script);
+    const out = execFileSync(process.execPath, ['compare.mjs'], { cwd: dir, encoding: 'utf8' });
+    expect(out).toContain('same circuit as amp.spice');
+  });
 });

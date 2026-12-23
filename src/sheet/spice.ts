@@ -130,6 +130,9 @@ export interface SizedNetlist {
   /** The top sheet's ports: wires something outside the sheet drives, with the level the sheet's
    *  wiring derives for each (absent where the walk gives it none). */
   ports: { wire: string; level?: number }[];
+  /** The ports of blocks that the sheet leaves open (`null` in the block's port map), by the wire
+   *  name each has here. */
+  open: string[];
   /** Every wire a device, element, level or port names, with the level the walk reports. */
   wires: Record<string, { level?: number; imposed: boolean }>;
   /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
@@ -218,6 +221,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       elements: [],
       levels: [],
       ports: [],
+      open: [],
       wires: {},
       feedback: [],
     };
@@ -225,6 +229,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
   const devices: NetlistDevice[] = [];
   const elements: NetlistElement[] = [];
   const levels: NetlistLevel[] = [];
+  const open: string[] = [];
 
   const deviceOf = (
     d: SheetDoc,
@@ -334,6 +339,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
         const to = declared.has(w) ? map[w] : undefined;
         return typeof to === 'string' ? lv.rename(to) : `${prefix}${w}`;
       };
+      open.push(...[...declared].filter((w) => typeof map[w] !== 'string').map(rename));
       visit({ doc: kid, chain, inst, report: kidReport, rename, device }, depth + 1);
     });
   };
@@ -381,6 +387,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     elements,
     levels,
     ports,
+    open,
     feedback,
     wires: Object.fromEntries(Object.entries(wires).sort(([x], [y]) => (x < y ? -1 : 1))),
     wiring: {

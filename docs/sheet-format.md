@@ -1335,7 +1335,7 @@ How each kind is counted:
 |-|-|
 | `I` | an ideal current source: its value, signed by the convention above — taken out of the `from` node's sum and added to the `to` node's |
 | `V` | a relation like a placement's, V(from) − V(to) = value, in the loops; a loop through it that does not close is reported like any other. Its current is whatever the circuit needs, so the sums at its two nodes are what it supplies: reported, and never raised as an imbalance |
-| `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. R > 0 |
+| `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. In series with a capacitor, it carries no current and its two ends have one voltage. R > 0 |
 | `C` | nothing at DC. C ≥ 0 |
 
 The value of a resistor or a source, written as an expression, may read params classed `independent`
@@ -1343,6 +1343,21 @@ or `assumed` and equations of them, never a device quantity, a solved relation o
 capacitor carries no DC current, so its value changes no node voltage and no current. Its value may
 read any param, equation or device quantity of the sheet, such as `CL + in__cgg`. It is refused where
 it reads a name that nothing on the sheet defines, or an analysis.
+
+A resistor in series with a capacitor carries no DC current either, so its value may read the same
+results as the value of a capacitor. A nulling resistor `1/gm2` in series with a compensation
+capacitor is an example:
+
+```json
+"elements": [
+  { "name": "Rz", "kind": "R", "between": ["o1", "z"], "value": "Rz" },
+  { "name": "Cc", "kind": "C", "between": ["z", "out"], "value": "Cc" }
+]
+```
+
+The check reads this from the wiring. One end of the resistor, here `z`, is on a node where every
+other component is a capacitor. That node is not a port, has no imposed voltage, and touches no
+transistor and no block. Every other resistor follows the rule for resistors and sources.
 
 `ports` are the nodes a parent may connect (see [Naming the nodes](#naming-the-nodes-nodes)): a port
 is never reported as floating, and a port of the sheet the check runs on is not summed. `analyses`
@@ -1504,8 +1519,8 @@ the engine found and refuses it, quoting the engine's reason, for one it did not
 in `tools/verify` turn the netlist of every library sheet into an ngspice deck that drives nothing
 but the supplies, the inputs and the nodes the sheet leaves to the application, run it, and
 compare the sheet's figures with the simulation. The library sheets draw their load and compensation
-capacitors. The deck writer adds the resistors that a sheet's figures read and its wiring does not
-draw, such as a nulling resistor in series with a compensation capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
+capacitors and their nulling resistors. The deck writer adds the load resistances that a sheet's
+figures assume and its wiring does not draw. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
 states the deck conventions, the bands and the last results.
 
 ## Closing a bias loop (`solveFor`)

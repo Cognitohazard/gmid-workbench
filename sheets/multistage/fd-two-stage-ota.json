@@ -527,7 +527,7 @@
       "name": "Rz",
       "expr": "1/gm2",
       "unit": "ohm",
-      "note": "nulling resistor Rz = 1/gm2 that moves the RHP zero to infinity. The circuit of this sheet has no such resistor, because the value of a resistor cannot read gm2. Add it in series with each Cc in a schematic or an exported netlist: without it, the simulated phase margin is lower than PM"
+      "note": "nulling resistor Rz = 1/gm2 that moves the RHP zero to infinity."
     },
     {
       "name": "PM",
@@ -659,8 +659,10 @@
   "elements": [
     { "name": "CL_p", "kind": "C", "between": ["outp", "gnd"], "value": "CL" },
     { "name": "CL_n", "kind": "C", "between": ["outn", "gnd"], "value": "CL" },
-    { "name": "Cc_p", "kind": "C", "between": ["o1n", "outp"], "value": "Cc" },
-    { "name": "Cc_n", "kind": "C", "between": ["o1p", "outn"], "value": "Cc" }
+    { "name": "Cc_p", "kind": "C", "between": ["z_p", "outp"], "value": "Cc" },
+    { "name": "Cc_n", "kind": "C", "between": ["z_n", "outn"], "value": "Cc" },
+    { "name": "Rz_p", "kind": "R", "between": ["o1n", "z_p"], "value": "Rz" },
+    { "name": "Rz_n", "kind": "R", "between": ["o1p", "z_n"], "value": "Rz" }
   ],
   "ports": ["vbp"]
 }
