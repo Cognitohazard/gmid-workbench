@@ -80,6 +80,8 @@ export interface CircuitRemark {
   line: number;
   text: string;
   reason: string;
+  /** Present on the note about the names that the file gives no value for: all of them. */
+  missing?: string[];
 }
 
 /** What the file does not say and the reader does not guess. The answer is a SpiceModelFacts. */
