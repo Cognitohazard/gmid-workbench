@@ -59,7 +59,7 @@ These minor effects remain only where a circuit has two valid states, such as a 
 - The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
 - The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
 - The sheet panel evaluates a design sheet, and a sweep of one choice shows where the design is feasible.
-- The length search finds a channel length that meets your requirements, from the short or the long end, and names the requirement that sets it.
+- The length search finds a channel length that meets the requirements of a sheet, from the short or the long end. It names the requirement that sets the length.
 - The picker searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
 - The netlist comparison lists where a sheet and your schematic differ in connections, device types, mirror ratios or exchanged inputs.
 - The SPICE export writes a sized design as a netlist that ngspice runs as written.
