@@ -349,6 +349,8 @@ test('table error: a calculation that fails says so, and the result stays', asyn
 
 test('table error: the ends of an operating range carry their own', async ({ page }) => {
   const sp = await open(page, 'Differential pair + tail');
+  // An end shows its largest miss. This target makes that the CMRR, which has a table error there.
+  await setField(sp, 'CMRR_target', '60');
   await errorsReady(sp);
   const chips = sp.locator('[data-range-end]');
   await expect(chips.first()).toBeVisible();
