@@ -16,12 +16,8 @@ import {
   MARGIN_SNAP_REL,
   OWN_DEVICE,
   devicesIn,
-  resolvedSheet,
   treeCheckResults,
-  withParams,
-  withoutRange,
   type CheckResult,
-  type RunOptions,
   type SheetBlockReport,
   type SheetDoc,
   type SheetRefIndex,
@@ -30,21 +26,16 @@ import {
 } from '../sheet';
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
-import { cornerCheckDoc } from '../sheet/coverage';
-import { channelLookup, evaluateLines } from '../sheet/eval';
-import { isLine, linesOf, mapMembers, belowOf, type LinedSheet } from '../sheet/lines';
-import { bindLinesByPolarity } from '../sheet/polarity';
-import { hasDesign } from '../sheet/states';
 import { childPath } from '../sheet/types';
-import { sameCondition } from '../condition';
 import {
-  projectingResolver,
-  runConditions,
-  tableAt,
-  type CharacterizedDevice,
-  type ConditionRun,
-  type DeviceLookup,
-} from './index';
+  answered,
+  evaluateHeld,
+  heldAt,
+  type HeldDesign,
+  type HeldOptions,
+  type Tables,
+} from './held';
+import type { CharacterizedDevice, ConditionRun, DeviceLookup } from './index';
 
 /** The table error of one number. */
 export interface TableError {
@@ -112,10 +103,7 @@ export interface PointTableErrors {
 }
 
 /** What an estimate takes besides the sheet, its devices and the condition. */
-export interface TableErrorOptions extends Pick<RunOptions, 'settings'> {
-  /** What runConditions returned for this sheet, this condition and this base, where the caller has
-   *  it. Absent: the estimate runs it first. */
-  readonly runs?: readonly ConditionRun[];
+export interface TableErrorOptions extends HeldOptions {
   /** Which points of the condition to estimate: its centre, or the ends of the operating range.
    *  Absent: all of them. A caller that shows the centre first asks for it alone. */
   readonly points?: 'centre' | 'ends';
@@ -131,10 +119,6 @@ function readAt(s: SizingReport, axis: string): number | undefined {
   return s.bias?.[axis] ?? (axis === 'vds' ? s.vgs : undefined);
 }
 
-/** Which table a device is given: the one it is bound to, by its block path. */
-type Tables = (device: string, table: DeviceTable) => DeviceTable;
-const AS_STORED: Tables = (_, table) => table;
-
 /** A table with each shift it has been read with. One table object per shift, so that what the
  *  engine keeps for a table serves every estimate that reads it. */
 const SHIFTED = new WeakMap<DeviceTable, Map<string, DeviceTable>>();
@@ -145,63 +129,6 @@ function shifted(table: DeviceTable, shift: Shift): DeviceTable {
   let out = by.get(name);
   if (!out) by.set(name, (out = { ...table, grid: shiftedGrid(table.grid, shift) }));
   return out;
-}
-
-/** The sized design of a sheet at one condition, ready to be evaluated with a table of our choice
- *  under each device. */
-class HeldDesign {
-  /** The table of each device, by block path. */
-  readonly tables = new Map<string, DeviceTable>();
-  readonly #sheet: LinedSheet;
-  /** The run that sized the design gave a value for each expression a corner check holds. */
-  readonly #complete: boolean;
-  readonly #options: TableErrorOptions;
-
-  constructor(
-    doc: SheetDoc,
-    sized: SheetResult,
-    primary: DeviceTable | undefined,
-    resolve: ReturnType<typeof projectingResolver>,
-    options: TableErrorOptions,
-  ) {
-    this.#options = options;
-    const held = cornerCheckDoc(linesOf(doc), sized);
-    this.#complete = held.unrecorded.length === 0;
-    const bound = bindLinesByPolarity(
-      withoutRange(held.doc),
-      primary?.meta.polarity?.device,
-      channelLookup(resolve, primary),
-    ).doc;
-    // Each device is bound by its own path, so that one device can be given another table alone.
-    const own = (d: LinedSheet, path: string, table: DeviceTable | undefined): LinedSheet => {
-      if (table) this.tables.set(path || OWN_DEVICE, table);
-      return mapMembers(d, (b) => {
-        if (!belowOf(b)) return b;
-        const at = childPath(path, b.name);
-        const t = b.device === undefined ? table : resolve(b.device);
-        if (!isLine(b)) return { ...b, device: at, doc: b.doc && own(b.doc, at, t) };
-        if (t) this.tables.set(at, t);
-        return { ...b, device: at };
-      });
-    };
-    this.#sheet = own(bound, '', primary);
-  }
-
-  /** The design with the params in `set` at those values, each device on the table that `tables`
-   *  gives it. Undefined where a device or a search of it gives no result. */
-  at(set: Readonly<Record<string, number>>, tables: Tables = AS_STORED): SheetResult | undefined {
-    if (!this.#complete) return undefined;
-    const give = (device: string): DeviceTable | undefined => {
-      const t = this.tables.get(device);
-      return t && tables(device, t);
-    };
-    const res = evaluateLines(withParams(this.#sheet, set), give(OWN_DEVICE), give, {
-      cornerCheck: true,
-      operatingPoint: true,
-      settings: this.#options.settings,
-    });
-    return res.items && hasDesign(res.items) ? res : undefined;
-  }
 }
 
 /** Every number of one evaluation that can carry an error, by the names PointTableErrors uses. */
@@ -345,7 +272,7 @@ function errorsAt(
   rangeEnd?: string,
 ): PointTableErrors {
   const at = rangeEnd === undefined ? {} : { rangeEnd };
-  const stored = design.at(set);
+  const stored = answered(evaluateHeld(design, set));
   if (!stored) return { ...at, ...nothing('no-answer') };
   const devices: DeviceRead[] = [];
   devicesIn(stored, (sizing, device) => {
@@ -357,7 +284,7 @@ function errorsAt(
   const values = numbersOf(stored);
   const checks = marginsOf(stored);
   const { axes, gaps } = runShifts(shifts, { values, checks }, (shift) => {
-    const res = design.at(set, (_, table) => shifted(table, shift));
+    const res = answered(evaluateHeld(design, set, (_, table) => shifted(table, shift)));
     return res && { values: numbersOf(res), checks: marginsOf(res) };
   });
   const checkError = ([id, c]: [string, CheckResult]): [string, CheckTableError] => {
@@ -386,35 +313,6 @@ const nothing = (why: 'no-design' | 'no-answer'): PointTableErrors => ({
 });
 
 // --- the estimate ---------------------------------------------------------------------------------
-
-/** The sized design of a sheet, held for its evaluation at `key`, and what the condition's run
- *  says of each point. Undefined design: there is none. */
-function heldAt(
-  doc: SheetDoc,
-  primaryDevice: CharacterizedDevice,
-  key: ConditionKey,
-  deviceOf: DeviceLookup,
-  refs: SheetRefIndex | undefined,
-  base: ConditionKey,
-  options: TableErrorOptions,
-): { readonly run: ConditionRun; readonly design?: HeldDesign } {
-  const { settings } = options;
-  const runs =
-    options.runs ?? runConditions(doc, primaryDevice, [key], deviceOf, refs, base, { settings });
-  const at = (k: ConditionKey): ConditionRun => runs.find((r) => sameCondition(r.key, k))!;
-  const [run, sized] = [at(key), at(base).result];
-  if (!sized?.items || !hasDesign(sized.items)) return { run };
-  return {
-    run,
-    design: new HeldDesign(
-      resolvedSheet(doc, refs).doc,
-      sized,
-      tableAt(primaryDevice, key),
-      projectingResolver(deviceOf, key),
-      options,
-    ),
-  };
-}
 
 /**
  * The table errors of a sheet at one condition: the design sized at `base` (at `key` itself, where
@@ -494,7 +392,7 @@ export function tableErrorDevice(
   const set = setAt(run, errors.rangeEnd);
   if (!design || !set) return undefined;
   const number = (tables?: Tables): number => {
-    const res = design.at(set, tables);
+    const res = answered(evaluateHeld(design, set, tables));
     if (!res) return NaN;
     if ('value' in of) return numbersOf(res).get(of.value) ?? NaN;
     const c = marginsOf(res).get(of.check);
