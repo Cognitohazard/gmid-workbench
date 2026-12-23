@@ -474,7 +474,8 @@ function separatedBy(doc: LinedSheet, names: readonly string[]): SimplificationN
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
   return SIMPLIFICATION_NAMES.filter((s) => {
     const sets = searchSets(circuitGraph(doc, { assume: [s] })).map(own);
-    return names.every((n) => sets.some((set) => set.length === 1 && set[0] === n));
+    // One that its relation gives directly is in no set.
+    return names.every((n) => !sets.some((set) => set.length > 1 && set.includes(n)));
   });
 }
 
@@ -3009,9 +3010,10 @@ function relationsOf(graph: CircuitGraph): ReadonlyMap<string, StructureRelation
 /**
  * What the relation of the solved param `id` follows from, where something it reads, directly or
  * through other quantities, has no value whatever the searches find: the first such thing in the
- * order that the expressions read them. That is a param not found, a block that is not evaluated, or
- * what the structure gate withholds. A search of such a param has nothing to steer by. With
- * `blocks`, only the blocks that are not evaluated count, and the params that wait on one.
+ * order that the expressions read them. That is a param not found, a block that is not evaluated, a
+ * transistor with no table, or what the structure gate withholds. A search of such a param has
+ * nothing to steer by. With `blocks`, only such a block and such a transistor count, and the params
+ * that wait on such a block.
  */
 function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefined {
   const { gates, options, circuit } = ctx.run;
@@ -3032,6 +3034,7 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
         const from = ctx.unfound.get(name);
         if (from && (!blocks || !levels.has(from.level))) return from;
       }
+      if (v.startsWith('d:') && !levels.get(level)?.table) return { level, name: OWN_DEVICE };
       const gate = blocks ? undefined : gates.withheld.get(v);
       if (gate) return gate;
       const by = relations.get(v);

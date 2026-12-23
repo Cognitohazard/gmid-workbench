@@ -535,8 +535,9 @@ table carries thermal noise, else the default 1.0; see below). A stored or bound
 spelling shadows a constant, so explicit values win. There is one exception: a param with the name of a
 quantity that the sizing of the sheet's own device gives (`T`, `gamma`, `vds`, …). The givens of that
 device and the values set for a block read the param. The equations, the checks and the relations
-read the quantity of the device, on a table that carries it. Validation warns about such a param
-(`sheet-collision`); rename it. A param or
+read the quantity of the device, on a table that carries it. Where that quantity has no number, they
+have none either, unless the given of that quantity is the param itself (`gm: "gm"`). Validation warns
+about such a param (`sheet-collision`); rename it. A param or
 equation that takes a constant's name (`k`, `T`, `eps`, …) is what every expression of the sheet
 reads under that name, and what the engine follows when it works out what reads what; validation
 warns about it too, naming the constant it shadows.

@@ -643,6 +643,23 @@ describe.each(DEVICES)(
         expect(standardProblems(l), lineText(l)).toEqual([]);
     });
 
+    it('names it too where one of the group would be calculated and not searched', () => {
+      // At the high input, the width of the mirror is fixed, so its gate voltage is found together
+      // with the other two. With drain effects ignored, its relation gives it directly.
+      const r = runSheet(sheet('otas/current-mirror-ota.json'), tableOf(), undefined, REFS);
+      const end = r.rangeEnds!.find((e) => e.name === 'CM_dc=hi')!;
+      const tail = end.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
+      expect(tail).toMatchObject({
+        status: 'failed',
+        cause: {
+          data: {
+            set: [{ unknown: 'V_tail' }, { unknown: 'V_nmir' }, { unknown: 'out_share' }],
+            separatedBy: ['no-channel-length-modulation'],
+          },
+        },
+      });
+    });
+
     it('searches nothing where the declarations leave a group together, and names the one that would not', () => {
       const doc = fiveT();
       const onBias: SheetDoc = {

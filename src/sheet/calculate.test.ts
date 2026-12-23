@@ -3,6 +3,7 @@
 // calculation meets, and a transistor's operating point needs no width.
 
 import { describe, expect, it } from 'vitest';
+import { signedMirrorDemo } from '../demo';
 import { Calculation, orderOf } from './calculate';
 import { openCircuit } from './circuit';
 import { evaluateSheet, runSheet } from './index';
@@ -293,6 +294,43 @@ describe('the operating point of a transistor', () => {
   });
 });
 
+describe('a name that a transistor with no size gives', () => {
+  /** A transistor longer than its table holds, with an equation and a check that read `name`. */
+  const tooLong = (name: string, gm: string): SheetResult =>
+    evaluateSheet(
+      notACircuit({
+        title: 'too long',
+        polarity: 'n',
+        params: [{ name: 'gm', value: 0.2e-3 }],
+        givens: { L: '5e-6', vds: '0.6', gm_id: '12', gm },
+        equations: [{ name: 'A', expr: `2*${name}` }],
+        checks: [{ id: 'enough', lhs: name, op: '>=', rhs: '0.1e-3', kind: 'spec' }],
+      }),
+      table,
+    );
+  const on = [{ kind: 'device', path: [], name: 'givens', cause: 'outside-table' }];
+
+  it('has no number, although a param has the same name', () => {
+    const res = tooLong('gm', '1.1*gm');
+    expect(res.values).not.toHaveProperty('gm');
+    expect(itemOf(res, 'gm')).toMatchObject({ kind: 'value', status: 'ok' });
+    expect(itemOf(res, 'A')).toMatchObject({ status: 'withheld', on });
+    expect(itemOf(res, 'enough')).toMatchObject({ status: 'withheld', on });
+  });
+
+  it('has no number, although a constant has the same name', () => {
+    const res = tooLong('gamma', 'gm');
+    expect(itemOf(res, 'A')).toMatchObject({ status: 'withheld', on });
+    expect(itemOf(res, 'enough')).toMatchObject({ status: 'withheld', on });
+  });
+
+  it('is the param that the transistor is stated by', () => {
+    const res = tooLong('gm', 'gm');
+    expect(res.values).toMatchObject({ gm: 0.2e-3, A: 0.4e-3 });
+    expect(itemOf(res, 'enough')).toMatchObject({ status: 'ok' });
+  });
+});
+
 describe('a solved param that its relation gives', () => {
   it('leaves what reads it waiting on what the relation reads, where that has no number', () => {
     const doc = structuredClone(sheet('mirrors-bias/widlar-current-source.json'));
@@ -304,6 +342,27 @@ describe('a solved param that its relation gives', () => {
     const on = [{ kind: 'value', path: [], name: 'delta_vgs', cause: 'cannot-evaluate' }];
     expect(itemOf(res, 'I_out')).toMatchObject({ kind: 'search', status: 'withheld', on });
     expect(itemOf(res, 'givens')).toMatchObject({ status: 'withheld', on });
+  });
+});
+
+describe('a solved param whose relation reads a transistor with no table', () => {
+  it('waits on the transistor and is not searched', () => {
+    // Only the p-channel table is loaded, and the relation of the current reads an n-channel pair.
+    const p = signedMirrorDemo(table);
+    const res = runSheet(
+      sheet('mirrors-bias/beta-multiplier-bias.json'),
+      undefined,
+      Object.assign((name: string) => (name === 'pch' ? p : undefined), {
+        nameOf: (b: string) => b,
+        byPolarity: (polarity: 'n' | 'p') => (polarity === 'p' ? ['pch'] : []),
+      }),
+      REFS,
+    );
+    const on = [{ kind: 'device', path: ['m1'], name: 'givens', cause: 'cannot-evaluate' }];
+    expect(itemOf(res, 'givens', ['m1'])).toMatchObject({ status: 'failed' });
+    expect(itemOf(res, 'I_bias')).toMatchObject({ kind: 'search', status: 'withheld', on });
+    expect(itemOf(res, 'mir_err')).toMatchObject({ kind: 'search', status: 'withheld', on });
+    expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
   });
 });
 

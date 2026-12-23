@@ -1234,7 +1234,7 @@ export function searchPlan(graph: CircuitGraph, among: readonly string[]): reado
 }
 const SEARCH_PLAN = new WeakMap<CircuitGraph, Map<string, SearchStep[]>>();
 
-/** The path of the sheet that holds a solved param, as a prefix (SearchStep.path). */
+/** The path of the sheet that holds a quantity, as a prefix of its own path. */
 export const sheetOf = (id: string): string => id.slice(0, id.lastIndexOf(PATH_SEP) + 1);
 
 /** A solved relation as the search order reads it. */

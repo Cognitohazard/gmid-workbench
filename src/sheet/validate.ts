@@ -1511,7 +1511,7 @@ function movedBy(
     grew = reached.size > before;
   }
   out.push(...below);
-  // Pushed last, because a block's own givens evaluate after the children it composes.
+  // A sheet's own device is listed after the devices of its blocks.
   if (lv.doc.givens) out.push({ path: blockPath(lv.path), givens: lv.doc.givens, reached });
   return reached;
 }
@@ -2663,9 +2663,9 @@ function axisProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/** The composition's problems: collisions with what the blocks provide, hand-tuned assumptions,
- *  forward references, each block's shape, and each embedded child's own findings, attributed to
- *  its block. `depth` is how deep `doc` sits in the tree. */
+/** The composition's problems: collisions with what the blocks provide, hand-tuned assumptions, each
+ *  block's shape, and each embedded child's own findings, attributed to its block. `depth` is how
+ *  deep `doc` sits in the tree. */
 function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefined): QAWarning[] {
   const out: QAWarning[] = [];
   if (doc.blocks) {

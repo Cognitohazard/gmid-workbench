@@ -103,8 +103,8 @@ export const ownLine = (sheet: LinedSheet): TransistorLine | undefined =>
 
 const MEMBERS = new WeakMap<LinedSheet, readonly Member[]>();
 
-/** The named transistors and the blocks of a sheet in the file's order, which is the order they are
- *  evaluated in. The report of each is at the same index. */
+/** The named transistors and the blocks of a sheet in the file's order. The report of each is at the
+ *  same index. */
 export function membersOf(sheet: LinedSheet): readonly Member[] {
   let members = MEMBERS.get(sheet);
   if (!members) {

@@ -703,13 +703,12 @@ export interface SheetCheck {
  * overrides the child's param VALUES with expressions evaluated in the PARENT's scope,
  * so a parent budget flows down (e.g. a shared length or current) — this is also the
  * customization channel for a ref'd child, whose internals belong to the library
- * sheet. Children evaluate in DOCUMENT ORDER, and each override resolves against the
- * parent scope as built so far: parent params, constants, and the provides of EARLIER
- * siblings — so a later block can carry a value an earlier block derived (a cascode
- * branch taking the input pair's sized current). A forward reference (or a reference
- * to the parent's own sized device, which is sized AFTER the children) fails closed as
- * undeclared. `device` names the device table the child sizes against (by id); absent
- * ⇒ the child inherits the parent's table.
+ * sheet. An override can read whatever an equation of the parent can, wherever the file has it: the
+ * parent's params and equations, what any other block provides, and the quantities of the parent's
+ * own device. So a block can carry a value that another block derives (a cascode branch taking the
+ * input pair's sized current). Values that read each other have no order, so they are withheld.
+ * `device` names the device table the child sizes against (by id); absent ⇒ the child inherits the
+ * parent's table.
  *
  * The child exposes its `provide`d names to the parent as flat scalars `name__key`
  * (the engine has no member access, so the join is a `__` separator — neither the block

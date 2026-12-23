@@ -574,7 +574,11 @@ function readerOf(
   /** The item a name of this sheet's scope is. */
   const itemOfName = (n: string): Item | undefined => {
     const p = params.get(n);
-    if (p) return find({ kind: paramKind(p), path: [], name: n });
+    if (p) {
+      const i = find({ kind: paramKind(p), path: [], name: n });
+      // A name that has no number though the param of that name has one is a quantity of the device.
+      return (i?.status === 'ok' ? tracedBy(n) : undefined) ?? i;
+    }
     if (equations.has(n)) return find({ kind: 'value', path: [], name: n });
     if (doc.givens !== undefined && DEVICE_NAMES.has(n))
       return find({ kind: 'device', path: [], name: OWN_DEVICE });

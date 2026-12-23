@@ -421,11 +421,20 @@ export function missingBehind(pass: Pass, readings: readonly Reading[]): Missing
   return { cells, unsized };
 }
 
+/** What a name of a transistor that is not sized still stands for: the param of that name that its
+ *  line states the quantity by, or the scalar of the table. */
+function unsized(name: string, level: CircuitLevel, stated: Stated): number | undefined {
+  const from = level.line?.states[name]?.written.trim();
+  return from === name && level.place.params.some((p) => p.name === name)
+    ? stated(name)
+    : own(level.scalars, name);
+}
+
 const VALUES = new WeakMap<Pass, Map<string, Readonly<Record<string, number>>>>();
 
 /** The numbers of one level by the names its sheet reads them by: the scalars of its table, its
  *  params, what its blocks provide, the quantities of its transistor and its equations. Where two of
- *  them have one name, the later one is what the name means. */
+ *  them have one name, the later one is what the name means, also where it has no number. */
 export function valuesAt(pass: Pass, path: string): Readonly<Record<string, number>> {
   let known = VALUES.get(pass);
   if (!known) VALUES.set(pass, (known = new Map()));
@@ -436,20 +445,26 @@ export function valuesAt(pass: Pass, path: string): Readonly<Record<string, numb
   known.set(path, out);
   if (!level) return out;
   const { cell } = pass.of.order;
-  const put = (name: string, id: string): void => {
-    const v = pass.values[cell.get(id) as number];
+  const at = (id: string): number | undefined => pass.values[cell.get(id) as number];
+  const put = (name: string, v: number | undefined): void => {
     if (v === undefined) delete out[name];
     else out[name] = v;
   };
   Object.assign(out, level.scalars);
-  for (const p of level.place.params) put(p.name, `p:${path}${p.name}`);
+  for (const p of level.place.params) put(p.name, at(`p:${path}${p.name}`));
   for (const b of level.below) {
     const inner = valuesAt(pass, b.path);
     for (const key of b.place.provides)
       if (Number.isFinite(own(inner, key))) out[joinProvide(b.member!.name, key)] = inner[key];
   }
-  Object.assign(out, pass.points.get(path)?.quantities, pass.sized.get(path)?.quantities);
-  for (const e of level.place.equations) put(e.name, `e:${path}${e.name}`);
+  const sized = pass.sized.get(path)?.quantities;
+  const read = { ...pass.points.get(path)?.quantities, ...sized };
+  Object.assign(out, read);
+  const stated: Stated = (k) => at(`s:${path}${k}`);
+  if (!sized)
+    for (const n of level.names?.gives ?? [])
+      if (!Object.hasOwn(read, n)) put(n, unsized(n, level, stated));
+  for (const e of level.place.equations) put(e.name, at(`e:${path}${e.name}`));
   return out;
 }
 
@@ -618,19 +633,7 @@ export class Calculation {
     const read = step.part === 'point' ? point : size;
     const given = read?.quantities ?? (step.part === 'whole' ? point?.quantities : undefined);
     for (const [name, cell] of step.gives)
-      put(
-        cell,
-        own(given, name) ?? (read?.quantities ? undefined : this.unsized(name, level, stated)),
-      );
-  }
-
-  /** What a name of a transistor that is not sized still stands for: the param of that name that its
-   *  line states the quantity by, or the scalar of the table. */
-  private unsized(name: string, level: CircuitLevel, stated: Stated): number | undefined {
-    const from = level.line?.states[name]?.written.trim();
-    return from === name && level.place.params.some((p) => p.name === name)
-      ? stated(name)
-      : own(level.scalars, name);
+      put(cell, own(given, name) ?? (read?.quantities ? undefined : unsized(name, level, stated)));
   }
 }
 

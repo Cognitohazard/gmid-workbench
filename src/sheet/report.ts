@@ -5,7 +5,6 @@
 // search has to say why. Pure; zero DOM.
 
 import { fallbackMessage, tableFallbacks } from '../derive';
-import { scalarScope } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
@@ -488,7 +487,7 @@ export class Report {
     const values = valuesAt(this.pass, path);
     const names = { names: level };
     for (const p of place.params)
-      if (this.isOpen(level, p.name) && finds(p) && !Object.hasOwn(values, p.name))
+      if (this.isOpen(level, p.name) && finds(p) && this.value(`p:${path}${p.name}`) === undefined)
         say({
           rule: 'sheet-find',
           severity: 'error',
@@ -537,7 +536,7 @@ export class Report {
     const sized = this.pass.sized.get(path);
     const checks: CheckResult[] = [];
     if (!isLine(at)) {
-      const scope = sheetScope(at, values);
+      const scope = sheetScope(level, values);
       const warn = (w: QAWarning): void => say(w, names);
       for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
     }
@@ -570,7 +569,7 @@ export class Report {
   private explain(reading: Reading, where: string, say: Say): number | undefined {
     const names = this.levelAt(reading.level) as CircuitLevel;
     const values = this.readBy(reading);
-    const scope = isLine(names.at) ? scalarScope(values) : sheetScope(names.at, values);
+    const scope = sheetScope(names, values);
     return evalScalar(reading.src, values, scope, (w) => say(w, { names }), where);
   }
 
@@ -603,8 +602,15 @@ export class Report {
         step?.kind === 'expression' && step.reading.level === parent.path
           ? step.reading
           : undefined;
-      const values = reading ? this.readBy(reading) : valuesAt(this.pass, parent.path);
-      const scope = isLine(parent.at) ? scalarScope(values) : sheetScope(parent.at, values);
+      const values = reading ? this.readBy(reading) : { ...valuesAt(this.pass, parent.path) };
+      // The name of a param is that param in a value that is set for a block, and not the quantity
+      // of the parent's own transistor.
+      if (!reading)
+        for (const p of parent.place.params) {
+          const v = this.value(`p:${parent.path}${p.name}`);
+          if (v !== undefined) values[p.name] = v;
+        }
+      const scope = sheetScope(parent, values);
       if (evalFinite(expr, values, scope, NO_WARN, key) === undefined)
         out.push({ key, expr, ...(reading ? { reading } : {}), values });
     }
@@ -655,7 +661,7 @@ export class Report {
       const failed = none.find((x) => x.key === k);
       if (!failed) continue;
       const { expr, values, reading } = failed;
-      const scope = isLine(parent.at) ? scalarScope(values) : sheetScope(parent.at, values);
+      const scope = sheetScope(parent, values);
       evalScalar(
         expr,
         values,
@@ -1031,7 +1037,7 @@ export class Report {
     res?: SheetResult,
   ): { value?: number; cause?: Cause } {
     const values = valuesAt(this.pass, level.path);
-    const v = evalFinite(p.hold, values, scalarScope(values), NO_WARN, `hold ${p.name}`);
+    const v = evalFinite(p.hold, values, sheetScope(level, values), NO_WARN, `hold ${p.name}`);
     if (v === undefined) {
       const from = res && this.originOfNames(level, p.hold);
       if (from && this.isNotFound(from)) return {};

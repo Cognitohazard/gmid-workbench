@@ -4,7 +4,7 @@
 import { compileExpr } from '../derive';
 import { scalarScope } from '../expr';
 import type { QAWarning, Scope, Value } from '../types';
-import type { LinedSheet } from './lines';
+import type { CircuitLevel } from './circuit';
 import { isConstantName, namesOf } from './types';
 
 /** For a reading whose failure is said elsewhere. */
@@ -12,15 +12,19 @@ export const NO_WARN = (): void => {};
 
 export const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** The scope one sheet's expressions read. `named` holds the names the sheet declares that are also
- *  a constant's: such a name is the sheet's, so where it has no number, what reads it has none
- *  either, and never reads the constant in its place. */
+/** The scope that the expressions of one level read. `named` holds the names that the level gives a
+ *  meaning of its own and that are also a constant's: such a name is the level's, so where it has no
+ *  number, what reads it has none either, and never reads the constant in its place. */
 interface SheetScope extends Scope {
   readonly named?: readonly string[];
 }
 
-export const sheetScope = (doc: LinedSheet, values: Record<string, number>): SheetScope => {
-  const named = [...doc.params, ...doc.equations].map((x) => x.name).filter(isConstantName);
+export const sheetScope = (
+  { place, names }: Pick<CircuitLevel, 'place' | 'names'>,
+  values: Record<string, number>,
+): SheetScope => {
+  const own = [...place.params, ...place.equations].map((x) => x.name);
+  const named = [...own, ...(names?.gives ?? [])].filter(isConstantName);
   return Object.assign(scalarScope(values), named.length ? { named } : {});
 };
 
