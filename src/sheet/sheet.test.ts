@@ -1150,10 +1150,10 @@ describe('thermal noise from the table when it carries it, and the result says w
 
 // The five-transistor OTA on the sky130 tables the generator writes (data/pdk is not committed,
 // so this runs only where the tables have been generated). Simulated, the OTA's input-referred
-// thermal floor is 28.24 nV/√Hz, and the nfet's own effective γ at the pair's bias point is 1.95
-// where the pfet's at the load's is 1.00 (tools/verify/README.md), both against gm alone. The
-// γ = 1 estimate, body effect counted, reads 25.0 nV/√Hz; reading the tables' own thermal noise
-// has to land near the simulation.
+// thermal floor is 24.26 nV/√Hz, and the nfet's own effective γ at the pair's bias point is 1.90
+// where the pfet's at the load's is 0.92, both against gm alone. The γ = 1 estimate, body effect
+// counted, reads 22.2 nV/√Hz; reading the tables' own thermal noise has to land near the
+// simulation.
 const SKY130 = fileURLToPath(new URL('../../data/pdk/sky130', import.meta.url));
 const skyTable = (name: string): string =>
   join(SKY130, `sky130_fd_pr__${name}__tt__27C.mostab.csv`);
@@ -1184,15 +1184,15 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
       expect(res.verdict?.verdict).toBe('feasible');
       expect(new Set(noiseSourcesIn(res).map((d) => d.source))).toEqual(new Set(['measured']));
       const v = res.values;
-      expect(v.vn_in).toBeGreaterThan(26.5e-9);
-      expect(v.vn_in).toBeLessThan(29.5e-9);
+      expect(v.vn_in).toBeGreaterThan(23.3e-9);
+      expect(v.vn_in).toBeLessThan(25.3e-9);
       // Each device type at its own bias point, as an effective γ against kT/gm.
       const gammaOf = (block: string): number =>
         (v[`${block}__vnth_m`] ** 2 * v[`${block}__gm`]) / (4 * PHYS.k * PHYS.T);
       expect(gammaOf('in')).toBeGreaterThan(1.8);
       expect(gammaOf('in')).toBeLessThan(2.1);
-      expect(gammaOf('ld')).toBeGreaterThan(0.9);
-      expect(gammaOf('ld')).toBeLessThan(1.1);
+      expect(gammaOf('ld')).toBeGreaterThan(0.8);
+      expect(gammaOf('ld')).toBeLessThan(1);
     });
   },
 );

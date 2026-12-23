@@ -5,14 +5,14 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
-import { REFS, loadLibrary, sheet, table, twoWayVgs } from './library.fixtures';
+import { atHalfMicron, REFS, loadLibrary, table, twoWayVgs } from './library.fixtures';
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem, lineText, verdictText } from './describe';
 import type { DeviceTable } from '../types';
 import type { SheetDoc } from './types';
 
 const pmos = signedMirrorDemo(table);
-const ota = sheet('otas/five-transistor-ota.json');
+const ota = atHalfMicron('otas/five-transistor-ota.json');
 
 /** The 5T OTA with its load mirror on `load`, and ld_sign typed as `typed`. */
 function otaOn(load: DeviceTable, typed: number) {
@@ -32,8 +32,8 @@ describe('an axis-sign selector read from its table', () => {
       const res = otaOn(pmos, typed);
       expect(res.verdict?.verdict, `typed ${typed}`).toBe('non-compliant');
       expect(res.values.ld_sign).toBe(-1);
-      // The systematic offset, against the 10 mV the sheet asks for.
-      expect(res.values.vos).toBeCloseTo(16.16e-3, 4);
+      // The random offset at one sigma. Three of them exceed the 10 mV that the sheet asks for.
+      expect(res.values.vos).toBeCloseTo(11.43e-3, 4);
       expect(res.verdict?.failed.map((f) => f.name)).toEqual(['offset-spec']);
       expect(res.selectors).toEqual([
         {

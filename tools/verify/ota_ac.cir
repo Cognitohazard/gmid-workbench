@@ -1,4 +1,4 @@
-* 5T OTA from sheets/otas/five-transistor-ota.json at its sky130 tt 27C defaults: gain and bandwidth
+* 5T OTA from sheets/otas/five-transistor-ota.json at half-micron sizes, sky130 tt 27C: gain and bandwidth
 *
 * Same circuit, widths and output servo as ota_op.cir, which explains all three. VID drives the
 * inputs differentially, so v(out) is the differential gain directly. What the sheet reports,

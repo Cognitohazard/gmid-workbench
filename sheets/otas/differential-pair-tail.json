@@ -36,7 +36,7 @@
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
-      "note": "unity-gain bandwidth target into the 2 pF load: a half-micron pair under a 20 uA tail at moderate inversion lands in the high single-digit megahertz. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target into the 2 pF load: a pair under a 20 uA tail at moderate inversion lands near 10 MHz. An example, to be replaced with the design's own spec"
     },
     {
       "name": "SR_target",
@@ -54,7 +54,7 @@
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
-      "note": "input-referred thermal density budget (one side), set above the 23.1 nV/rtHz floor measured on a sky130 tt realization of this pair rather than above the gamma-model equation — a budget that only clears the model is not a budget"
+      "note": "input-referred thermal density budget (one side), set above the 20.4 nV/rtHz floor that a sky130 tt realization of this pair shows in simulation, rather than above the gamma-model equation — a budget that only clears the model is not a budget"
     },
     {
       "name": "vos_target",
@@ -62,7 +62,15 @@
       "value": 9e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma; a bare half-micron pair under a tail programmed to 20 uA sits near 7.6 mV with a generic Pelgrom coefficient"
+      "note": "the largest input offset, at the typed number of sigmas. The gate area of the pair sets it, so a tighter target needs a larger pair"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "gds_load_est",
@@ -78,7 +86,7 @@
       "value": 1.0,
       "unit": "V",
       "role": "spec",
-      "note": "input CM range, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (on sky130 tt at the shipped choices the sweep finds the tail device leaving saturation below 0.96 V and the input device, its drain held at V_out_dc, leaving it above 1.67 V; the gain target stops closing above 1.45 V, or 1.42 V with the design held at CM_dc, so the widest closing range is 0.96-1.45 V). The axis checks the ENDPOINT; the interior is the sweep's to show",
+      "note": "input CM range, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (on sky130 tt at the shipped choices the tail device leaves saturation below 0.88 V, the gain misses its target above 1.52 V, and the input device, its drain held at V_out_dc, leaves saturation above 1.64 V. The common-mode rejection misses its target across this range). The axis checks the ENDPOINT; the interior is the sweep's to show",
       "class": "independent"
     },
     {
@@ -127,7 +135,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -135,7 +143,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "I_tail",
@@ -151,7 +159,7 @@
     {
       "name": "gm_id_in",
       "label": "gm/ID of in",
-      "value": 12,
+      "value": 16,
       "min": 6,
       "max": 18,
       "unit": "1/V",
@@ -171,7 +179,7 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 0.5e-6,
+      "value": 0.6e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -292,7 +300,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "gds", "vgs", "vdsat", "W", "id", "vnth_m", "cgg"]
+        "provides": ["gm", "gmb", "gds", "vgs", "vdsat", "W", "id", "vnth_m", "cgg"]
       },
       "params": {
         "I_half": "tail__id/2",
@@ -349,19 +357,25 @@
       "name": "vos",
       "expr": "pelgrom_vos(avt, abeta, in__W, L_in, gm_id_in)",
       "unit": "V",
-      "note": "input-pair Pelgrom offset; the load pair adds in quadrature once its geometry is known"
+      "note": "input-pair Pelgrom offset, 1 sigma; the load pair adds in quadrature once its geometry is known"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "Acm",
-      "expr": "tail__gds/(2*in__gm)",
+      "expr": "in__gm*tail__gds/(2*gds_load_est*(in__gm + in__gmb))",
       "unit": "V/V",
-      "note": "estimate: common-mode gain magnitude, set by the tail output conductance splitting between the two halves"
+      "note": "estimate: the common-mode gain to one drain. The tail node follows the input by gm/(gm + gmb), and half the current of the tail output conductance then flows in each load conductance. The output conductance of the input device is left out, because the tail raises its output resistance"
     },
     {
       "name": "CMRR",
       "expr": "Av/Acm",
       "unit": "V/V",
-      "note": "estimate: differential gain over common-mode gain; a real CMRR also depends on load and layout mismatch, so trust the sim"
+      "note": "estimate: the differential gain over the common-mode gain to one drain, so the output is read single-ended, and the mismatch of the pair is left out. The difference of two matched drains carries no common mode, so there the mismatch of the pair and the load sets the rejection"
     },
     {
       "name": "tail_headroom",
@@ -420,7 +434,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },
@@ -459,7 +473,7 @@
       "lhs": "CMRR",
       "op": ">=",
       "rhs": "CMRR_target",
-      "note": "an estimate: a longer tail L lowers the output conductance of the tail and raises the CMRR. A simulation confirms the number"
+      "note": "an estimate: a longer tail L lowers the output conductance of the tail and raises the CMRR. On sky130 tt, a tail of one transistor 2 µm long reaches about 40 dB at best in this common-mode range, so a target of 60 dB needs a cascoded tail"
     }
   ],
   "operatingAxes": [

@@ -40,8 +40,8 @@ export interface TableMeta {
   readonly simulator?: string;
   readonly date?: string;
   readonly polarity?: Polarity;
-  readonly AVT?: number; // Pelgrom threshold-mismatch constant [V·m]
-  readonly ABETA?: number; // Pelgrom current-factor constant [m]
+  readonly AVT?: number; // Pelgrom threshold-mismatch coefficient of a matched pair [V·m]
+  readonly ABETA?: number; // Pelgrom current-factor coefficient of a matched pair [m]
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
   readonly EF?: number; // slope of the flicker noise along frequency: S(f) = S(1 Hz)/f^EF
   readonly drawingGrid?: number; // step a length can be drawn in [m]

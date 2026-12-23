@@ -155,8 +155,8 @@ as m copies of W/m, where m is W/W<sub>char</sub> rounded to a whole number and 
 least 1, so the total is the sized W. Cross-check decks and measured numbers live in
 [tools/verify/](tools/verify/README.md). The thermal-noise density reads the
 table's own drain noise (`sth`) where the table carries it — the tables the
-generator produces do, and the five-transistor OTA then reads about 28 nV/√Hz
-against its simulated 28.24 — and falls back to γ = 1.0 where it does not, which
+generator produces do, and the five-transistor OTA then reads 24.3 nV/√Hz,
+as simulated — and falls back to γ = 1.0 where it does not, which
 understates a device that runs
 hotter (in simulation sky130's NMOS sits at about γ = 1.6 at gm/ID 12 once its body effect is
 separated out); every result says which it used. It is thermal noise only, and flicker can dominate far past the

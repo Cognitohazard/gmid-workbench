@@ -54,8 +54,8 @@ Keys the importer interprets:
 | `drawing_grid` | The step that a channel length can be drawn in. A length that the app finds is a whole number of these steps (see [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer)) | number, m | 5e-9, and the result says so |
 | `simulator` | Producing simulator, free-form | string | — |
 | `date` | Export date, free-form | string | — |
-| `AVT` | Pelgrom threshold-mismatch constant | number, V·m | — |
-| `ABETA` | Pelgrom current-factor mismatch constant | number, m | — |
+| `AVT` | Pelgrom threshold-mismatch coefficient of a matched pair, σ(ΔV_th)·√(W·L) | number, V·m | — |
+| `ABETA` | Pelgrom current-factor coefficient of a matched pair, σ(Δβ/β)·√(W·L) | number, m | — |
 | `FCO` | 1/f (flicker) noise corner frequency | number, Hz | — |
 | `EF` | Slope of the flicker noise along frequency: `S(f) = sfl/f^EF` | number above 0 | 1, and each result that reads the slope says so |
 

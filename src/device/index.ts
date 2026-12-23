@@ -662,7 +662,8 @@ export function integratedNoise(
   return Math.sqrt(sth * (fHi - fLo + tail));
 }
 
-/** Pelgrom matching coefficients (SI): A_Vth in V·m, A_β dimensionless·m. */
+/** Pelgrom matching coefficients (SI): A_Vth in V·m, A_β dimensionless·m. Both are defined for the
+ *  DIFFERENCE between the two devices of a matched pair: σ(ΔVth) = A_Vth/√(W·L). */
 export interface MismatchCoeffs {
   avth: number;
   abeta: number;
@@ -670,20 +671,22 @@ export interface MismatchCoeffs {
 
 /** Random-mismatch budget for a sized device, evaluated at its operating point. */
 export interface MismatchResult {
-  sigmaVth: number; // σ(ΔVth) of one device [V] — the area-set threshold spread
-  sigmaBeta: number; // σ(Δβ/β) of one device [1] — current-factor spread
+  sigmaVth: number; // σ(Vth) of one device [V] — the area-set threshold spread
+  sigmaBeta: number; // σ(β)/β of one device [1] — current-factor spread
   sigmaVos: number; // σ(Vos) of a matched pair, input-referred [V]
   sigmaIrel: number; // σ(ΔI/I) of ONE device at fixed VGS [1]; a mirror PAIR is √2 larger
 }
 
 /**
  * Pelgrom random-mismatch budget. σ scales as 1/√(W·L) — bigger area averages out
- * more grains — so the sized geometry sets matching, NOT the gm/ID bias. gm/ID
+ * more grains — so the sized geometry sets matching, NOT the gm/ID bias. The coefficients
+ * describe a pair, and its two devices spread independently, so one device carries 1/√2 of
+ * the pair's spread: σ(Vth) = A_Vth/√(2·W·L), and the same for β. gm/ID
  * couples the two: it refers the β-spread to the input as ΔI/gm = (Δβ/β)/(gm/ID)
  * — exact at any inversion level, not a square-law approximation — and amplifies
  * the Vth-spread into current spread. So:
- *   σ(Vos,pair) = √2 · √( σ(ΔVth)² + (σ(Δβ/β)/(gm/ID))² )   — input offset of a pair
- *   σ(ΔI/I)     = √( (gm/ID · σ(ΔVth))² + σ(Δβ/β)² )         — mirror current spread
+ *   σ(Vos,pair) = √2 · √( σ(Vth)² + (σ(β)/β/(gm/ID))² )   — input offset of a pair
+ *   σ(I)/I      = √( (gm/ID · σ(Vth))² + (σ(β)/β)² )       — current spread of one device
  * High gm/ID (low Vov) shrinks the offset's β term but grows current spread: the
  * matching-vs-bias trade the methodology makes visible. Pure; no table needed.
  * Requires W > 0, L > 0, gm_id > 0, and non-negative coefficients — violated
@@ -696,7 +699,7 @@ export function mismatch(W: number, L: number, gm_id: number, c: MismatchCoeffs)
   if (!(c.avth >= 0) || !(c.abeta >= 0)) {
     throw new Error(`mismatch: coefficients must be >= 0, got avth=${c.avth}, abeta=${c.abeta}`);
   }
-  const rtArea = Math.sqrt(W * L);
+  const rtArea = Math.sqrt(2 * W * L); // one device of the pair
   const sigmaVth = c.avth / rtArea;
   const sigmaBeta = c.abeta / rtArea;
   return {

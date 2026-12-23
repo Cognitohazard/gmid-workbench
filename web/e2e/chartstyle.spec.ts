@@ -355,7 +355,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   expect(await color('gain-spec')).toBe('var(--s1)');
   // The key names each check in the sheet's words, a block's by its own sheet's label, even where
   // the block is a reference to a library sheet; no line is named by its internal id.
-  await expect(item('gain-spec')).toHaveText('gain');
+  await expect(item('gain-spec')).toHaveText('gain · above 100\u00a0%');
   // The key groups its lines by kind and says how each kind is drawn, so the lines the chart does
   // not label at their ends are named too.
   await expect(key.locator('[data-key-zero]')).toContainText('on its limit');

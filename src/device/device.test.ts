@@ -216,11 +216,25 @@ describe('mismatch (Pelgrom budget)', () => {
       L = 1.8e-7,
       gmId = 20;
     const r = mismatch(W, L, gmId, c);
-    const sVth = 4e-9 / Math.sqrt(W * L);
-    const sB = 1e-8 / Math.sqrt(W * L);
+    const sVth = 4e-9 / Math.sqrt(2 * W * L);
+    const sB = 1e-8 / Math.sqrt(2 * W * L);
     expect(r.sigmaVth).toBeCloseTo(sVth, 18);
     expect(r.sigmaVos).toBeCloseTo(Math.SQRT2 * Math.hypot(sVth, sB / gmId), 18);
     expect(r.sigmaIrel).toBeCloseTo(Math.hypot(gmId * sVth, sB), 18);
+  });
+
+  it('the coefficients describe a matched pair, as Pelgrom defines them', () => {
+    // σ(ΔVth) = A_Vth/√(W·L) for the difference of two devices, so a pair of 1 µm² each has an
+    // offset of 4 mV from a coefficient of 4 mV·µm.
+    const vthOnly = { avth: 4e-9, abeta: 0 };
+    expect(mismatch(1e-6, 1e-6, 15, vthOnly).sigmaVos).toBeCloseTo(4e-3, 15);
+    // The two devices of a 1:1 mirror share a gate voltage, so its ratio spreads by gm/ID times
+    // that same difference.
+    const one = mismatch(1e-6, 1e-6, 15, vthOnly).sigmaIrel;
+    expect(Math.hypot(one, one)).toBeCloseTo(15 * 4e-3, 14);
+    // With the current factor alone, the pair's Δβ/β is A_β/√(W·L), referred through gm/ID.
+    const betaOnly = mismatch(1e-6, 1e-6, 10, { avth: 0, abeta: 1e-8 });
+    expect(betaOnly.sigmaVos).toBeCloseTo(0.01 / 10, 15);
   });
 
   it('gm/ID is the matching-vs-bias choice: higher gm/ID lowers offset, raises current spread', () => {

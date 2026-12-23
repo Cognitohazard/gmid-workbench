@@ -174,7 +174,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     {
       name: 'L',
       label: 'length',
-      value: 0.5e-6,
+      value: 0.8e-6,
       min: 0.18e-6,
       max: 2e-6,
       unit: 'm',
@@ -203,7 +203,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 5e-9,
       unit: 'V*m',
       role: 'spec',
-      note: 'Pelgrom A_VT (~5\u00a0mV*um); from the PDK',
+      note: 'Pelgrom A_VT of a matched pair (~5\u00a0mV*um); from the PDK',
     },
     {
       name: 'abeta',
@@ -211,7 +211,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 1e-8,
       unit: 'm',
       role: 'spec',
-      note: 'Pelgrom A_beta (~1%*um); from the PDK',
+      note: 'Pelgrom A_beta of a matched pair (~1%*um); from the PDK',
     },
     { name: 'vstar_floor', label: 'V* floor', value: 0.12, unit: 'V', role: 'spec' },
     {
@@ -228,7 +228,17 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 15e-3,
       unit: 'V',
       role: 'spec',
-      note: 'input offset, 1 sigma',
+      note: 'the largest input offset, at the typed number of sigmas',
+    },
+    {
+      name: 'n_sigma',
+      label: 'offset sigmas',
+      value: 3,
+      unit: '1',
+      role: 'spec',
+      note:
+        'the number of standard deviations of the random offset that the offset target has to ' +
+        'hold; when the check passes at 3, at least 99.7% of the parts are within the target',
     },
     {
       name: 'V_ds',
@@ -260,9 +270,11 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     },
     { name: 'corner', expr: 'fco', unit: 'Hz' }, // flicker corner, for display
     // Pelgrom random mismatch, referred to the input. σ ∝ 1/√(W·L); the β-term refers through gm/ID.
-    { name: 'sigma_vth', expr: 'avt/sqrt(W*L)', unit: 'V' },
-    { name: 'sigma_beta', expr: 'abeta/sqrt(W*L)', unit: '1' },
+    // The coefficients describe a pair, so one device has 1/√2 of the pair's spread.
+    { name: 'sigma_vth', expr: 'avt/sqrt(2*W*L)', unit: 'V' },
+    { name: 'sigma_beta', expr: 'abeta/sqrt(2*W*L)', unit: '1' },
     { name: 'sigma_vos', expr: 'sqrt(2)*sqrt(sigma_vth^2 + (sigma_beta/gm_id)^2)', unit: 'V' },
+    { name: 'vos_max', expr: 'n_sigma*sigma_vos', unit: 'V' },
   ],
   checks: [
     {
@@ -294,7 +306,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       id: 'offset-spec',
       label: 'offset',
       kind: 'spec',
-      lhs: 'sigma_vos',
+      lhs: 'vos_max',
       op: '<=',
       rhs: 'vos_target',
     },

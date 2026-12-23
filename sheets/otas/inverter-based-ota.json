@@ -53,7 +53,15 @@
       "value": 8e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma"
+      "note": "the largest input offset, at the typed number of sigmas"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "V_out_dc",
@@ -70,7 +78,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -78,7 +86,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "sign_p",
@@ -259,7 +267,13 @@
       "name": "vos",
       "expr": "sqrt((pelgrom_vos(avt, abeta, n__W, L_n, n__gm_id)*n__gm)^2 + (pelgrom_vos(avt, abeta, p__W, L_p, p__gm_id)*p__gm)^2)/gm_tot",
       "unit": "V",
-      "note": "estimate: the N and P mismatch offsets, input-referred, each weighted by its device's share of the composite transconductance, as the noise equation weights each device's noise. An offset at one device's gate moves the output current by that device's gm, and the input sees gm_tot, so a device with little of the transconductance contributes little of the offset. Adding the two unweighted would overstate it"
+      "note": "random offset, 1 sigma, an estimate: the offset between two matched inverters, as on the two sides of a pseudo-differential pair, while this sheet draws one. It combines the N and P mismatch offsets, input-referred, each weighted by its device's share of the composite transconductance, as the noise equation weights each device's noise. An offset at one device's gate moves the output current by that device's gm, and the input sees gm_tot, so a device with little of the transconductance contributes little of the offset. Adding the two unweighted would overstate it"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "cgg_in",
@@ -312,7 +326,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

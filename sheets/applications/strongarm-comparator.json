@@ -42,7 +42,7 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 5e-7,
+      "value": 0.6e-6,
       "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",
@@ -63,7 +63,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT from the PDK"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -71,7 +71,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta from the PDK"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "vos_target",
@@ -79,7 +79,15 @@
       "value": 1e-2,
       "unit": "V",
       "role": "spec",
-      "note": "input-referred offset budget, 1 sigma"
+      "note": "the largest input-referred offset, at the typed number of sigmas"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "noise_target",
@@ -146,7 +154,13 @@
       "name": "vos",
       "expr": "pelgrom_vos(avt, abeta, W, L_in, gm_id_in)",
       "unit": "V",
-      "note": "input-pair Pelgrom offset at the sized geometry"
+      "note": "input-pair Pelgrom offset at the sized geometry, 1 sigma"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "tau_reg",
@@ -185,10 +199,10 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target",
-      "note": "input-pair offset under budget"
+      "note": "input-pair offset at n_sigma, under its target"
     },
     {
       "id": "noise-spec",

@@ -17,8 +17,8 @@ from its wiring", says why each band is what it is):
   offset ``vos_sys`` against the input difference the servo settles at, 10 % or 0.5 mV;
 * the current a held wire's source supplies (a current hold, or a held supply), against what the
   sheet's wiring check says that source supplies, 5 % of the largest current on the wire;
-* ``Av``, ``Rout``, ``GBW`` and the thermal part of the input-referred noise density ``vn_in`` at
-  1 kHz, 10 %; ``PM``, 5 degrees.
+* ``Av``, ``Acm``, ``Rout``, ``GBW`` and the thermal part of the input-referred noise density
+  ``vn_in`` at 1 kHz, 10 %; ``PM``, 5 degrees.
 """
 
 from __future__ import annotations
@@ -205,7 +205,7 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
     # Small-signal figures.
     if "av" in sim and "f3db" in sim:
         sim["gbw"] = sim["av"] * sim["f3db"]
-    for name, key, kind in (("Av", "av", "rel"), ("Rout", "rout", "rel"), ("GBW", "gbw", "rel"), ("vn_in", "vn_thermal", "rel")):
+    for name, key, kind in (("Av", "av", "rel"), ("Acm", "acm", "rel"), ("Rout", "rout", "rel"), ("GBW", "gbw", "rel"), ("vn_in", "vn_thermal", "rel")):
         val = figure(net, name)
         if val is None:
             continue
