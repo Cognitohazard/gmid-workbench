@@ -1173,12 +1173,13 @@ describe('exemplar goldens: 5T OTA', () => {
   // vgs(12) plus the body effect, and its partner carries 1/rL of its current at its own drain,
   // one vgs(8) below the supply where the output-side drain is the output. The model's current law
   // gives its gate-source voltage (vgsForCurrentRatio), and the difference is the offset. The
-  // common mode is the tail node plus the mean of the two, so the tail node is a short fixed point:
-  //   tail node    V_tail = (CM_dc − vgs(12) − Δ/2)/1.2 = 0.449097 V,  Δ = −11.880 mV
-  //   tail mirror  (2.5 + 0.449097)/(2.5 + 0.610063) = 0.948244   (reference at vgs(10))
-  //   tail         20 µA × 0.948244                  = 18.965 µA
-  //   pair, output side   18.965 µA × 0.517658       =  9.817 µA
-  //   pair, diode side    18.965 µA × 0.482342       =  9.148 µA   (also the load's diode side)
+  // partner's gate is the non-inverting input, at the common mode, so the tail node is a short
+  // fixed point:
+  //   tail node    V_tail = (CM_dc − vgs(12) − Δ)/1.2 = 0.454056 V,  Δ = −11.890 mV
+  //   tail mirror  (2.5 + 0.454056)/(2.5 + 0.610063) = 0.949838   (reference at vgs(10))
+  //   tail         20 µA × 0.949838                  = 18.997 µA
+  //   pair, output side   18.997 µA × 0.517658       =  9.834 µA
+  //   pair, diode side    18.997 µA × 0.482342       =  9.163 µA   (also the load's diode side)
   const rL = (va + (1.8 - 0.9)) / (va + VGS_GMID8_L05);
   const mirErr = (rL - 1) / (rL + 1);
   /** The resting state for an output level `vOut`, from the closed forms above. */
@@ -1191,7 +1192,7 @@ describe('exemplar goldens: 5T OTA', () => {
       const vdsR = 1.8 - VGS_GMID8_L05 - vTail;
       const ratio = ((1 / rLoad) * (va + vdsO)) / (va + vdsR);
       delta = vgsForCurrentRatio(VGS_GMID12_L05, ratio) - VGS_GMID12_L05;
-      vTail = sourceNodeUnder(1.1 - delta / 2, VGS_GMID12_L05);
+      vTail = sourceNodeUnder(1.1 - delta, VGS_GMID12_L05);
     }
     const iTail = (I_TAIL * (va + vTail)) / (va + VGS_GMID10_L05);
     const iOut = (iTail * rLoad) / (1 + rLoad);
@@ -1281,15 +1282,15 @@ describe('exemplar goldens: 5T OTA', () => {
     expect(block(res, 'inr').bias?.vsb).toBe(node);
     expect(block(res, 'in').bias?.vds).toBeCloseTo(0.9 - node, 12);
     expect(block(res, 'inr').bias?.vds).toBeCloseTo(1.8 - block(res, 'ldr').vgs - node, 12);
-    // Where the model puts them: 0.451 V and 0.683 V. 1e-3 of either is under a millivolt.
+    // Where the model puts them: 0.446 V and 0.678 V. 1e-3 of either is under a millivolt.
     expect(relErr(block(res, 'in').bias!.vds, rest.vdsOut)).toBeLessThan(1e-3);
     expect(relErr(block(res, 'inr').bias!.vds, rest.vdsDiode)).toBeLessThan(1e-3);
     expect(relErr(node, vTail)).toBeLessThan(1e-3);
   });
 
   it('each mirror misses its reference by the drain-voltage ratio of the demo model', () => {
-    // The tail node (0.449 V) sits below the reference's diode drop (0.610 V), so the tail
-    // under-delivers by 1 − 0.948244 = 5.18 %. The output sits 0.9 V below the supply, further
+    // The tail node (0.454 V) sits below the reference's diode drop (0.610 V), so the tail
+    // under-delivers by 1 − 0.949838 = 5.02 %. The output sits 0.9 V below the supply, further
     // than the load's diode drop (0.668 V), so the output side returns 7.32 % more than its
     // diode side carries. Compared as errors, the way the mirror golden above compares its own:
     // 1e-2 of them is 1.7 mV and 2.3 mV of drain-voltage difference.
@@ -1301,7 +1302,7 @@ describe('exemplar goldens: 5T OTA', () => {
 
   it('systematic offset is the difference of the two gate-source voltages at rest', () => {
     // The diode-side transistor carries 1/rL of its partner's current at a drain 232 mV higher;
-    // in the model that takes 11.88 mV less gate-source voltage. The row reads the difference
+    // in the model that takes 11.89 mV less gate-source voltage. The row reads the difference
     // directly — nothing estimated, no transconductance to divide by.
     const { in__vgs, inr__vgs } = res.values;
     expect(res.values.vos_sys).toBe(Math.abs(inr__vgs - in__vgs));
@@ -1347,12 +1348,12 @@ describe('exemplar goldens: 5T OTA', () => {
   it('the pair transconductance takes the diode side’s half through the mirror, as the Miller OTA does', () => {
     // Each pair transistor turns half the differential input into current: the diode side's half
     // reaches the output through the load mirror at its current gain Ai, the output side's half
-    // directly. The output-side transistor carries 9.817 µA at gm/ID 12; its partner 9.148 µA at
+    // directly. The output-side transistor carries 9.834 µA at gm/ID 12; its partner 9.163 µA at
     // the slightly weaker inversion its lower gate drive gives, gm/ID 12.64 in the model. The
     // mirror's output side, 0.232 V further from the supply, has rL = 1.073 times its diode side's
-    // gm, 73.18 µS, and the diode node also carries the diode device's gds of 2.888 µS and the
-    // diode-side pair transistor's of 2.874 µS. So Ai = 1.073 × 73.18/78.94 = 0.995 and
-    // gm_pair = (12.64 × 9.148 µA × 0.995 + 12 × 9.817 µA)/2 = 116.4 µS.
+    // gm, 73.30 µS, and the diode node also carries the diode device's gds of 2.892 µS and the
+    // diode-side pair transistor's of 2.883 µS. So Ai = 1.073 × 73.30/79.08 = 0.995 and
+    // gm_pair = (12.64 × 9.163 µA × 0.995 + 12 × 9.834 µA)/2 = 116.6 µS.
     const { Ai, gm_pair, in__gm, inr__gm, ld__gm, ldr__gm, ldr__gds, inr__gds } = res.values;
     expect(relErr(gm_pair, (inr__gm * Ai + in__gm) / 2)).toBeLessThan(1e-12);
     expect(relErr(Ai, ld__gm / (ldr__gm + ldr__gds + inr__gds))).toBeLessThan(1e-12);
@@ -1386,7 +1387,7 @@ describe('exemplar goldens: 5T OTA', () => {
   });
 
   it('slew rate, GBW and supply current follow from the current the tail delivers', () => {
-    // 20 µA × 0.948244 = 18.965 µA — not the 20 µA the reference is programmed to.
+    // 20 µA × 0.949838 = 18.997 µA — not the 20 µA the reference is programmed to.
     expect(relErr(res.values.SR, iTail / CL)).toBeLessThan(1e-3);
     expect(relErr(res.values.GBW, gmPair / (2 * Math.PI * CL))).toBeLessThan(1e-3);
     // Which quantity each equation reads, exactly: the tail's own current, and the pair's
@@ -1399,13 +1400,13 @@ describe('exemplar goldens: 5T OTA', () => {
 
   it('gain is the pair transconductance into the resistance of the output node', () => {
     // Both conductances are read at the OUTPUT node. The output-side pair transistor carries
-    // 9.817 µA at vds = V_out_dc − V_tail, so its gds is I/(VA + vds) there. The load's output
+    // 9.834 µA at vds = V_out_dc − V_tail, so its gds is I/(VA + vds) there. The load's output
     // side copies the diode side's saturation current I/(1 + vgs(8)/VA) and gds = idSat/VA in the
-    // demo model, so its gds is the diode side's 9.148 µA over (VA + vgs(8)) — the drain voltage
+    // demo model, so its gds is the diode side's 9.163 µA over (VA + vgs(8)) — the drain voltage
     // it sits at cancels. The current that the pair transistor's gds draws comes out of the tail
     // node: half goes back through each pair transistor, and the diode side's half returns to the
-    // output through the mirror, so that gds counts (1 + Ai)/2 times. Rout = 161.2 kΩ, and the gain
-    // is the pair's 116.4 µS into it, 18.76.
+    // output through the mirror, so that gds counts (1 + Ai)/2 times. Rout = 160.7 kΩ, and the gain
+    // is the pair's 116.6 µS into it, 18.74.
     const rout =
       1 / (gdsOf(iOut, L, rest.vdsOut) * ((1 + rest.ai) / 2) + gdsOf(iDiode, L, VGS_GMID8_L05));
     expect(relErr(res.values.Rout, rout)).toBeLessThan(1e-3);
@@ -1430,8 +1431,8 @@ describe('exemplar goldens: 5T OTA', () => {
     // density 4kTγ·(gm + gmb)/gm², each at its own gm (gmb = BODY_FACTOR·gm in the model). A
     // mirror device's 4kTγ·(gm + gmb) of current noise is a current at the output, referred
     // through the pair's transconductance. The load's diode side
-    // carries 9.148 µA at gm/ID 8; its output side is on the same gate at a higher drain voltage,
-    // and gm scales with (VA + vds) exactly as id does, so it has rL times that — 8 × 9.817 µA.
+    // carries 9.163 µA at gm/ID 8; its output side is on the same gate at a higher drain voltage,
+    // and gm scales with (VA + vds) exactly as id does, so it has rL times that — 8 × 9.834 µA.
     // The diode side's noise current reaches the output through the mirror, as the diode side's
     // half of the signal does in gm_pair, so it arrives multiplied by the mirror's gain.
     const referred = (gm: number): number => (vnthM(gm) * gm) / gmPair;
@@ -1463,7 +1464,7 @@ describe('exemplar goldens: 5T OTA', () => {
     // Pelgrom, written out: sigma(vos) of a pair is hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L),
     // and each of its two transistors carries half of that variance at its own gm/ID. The mirror
     // pair's is a current at the output, referred to the input through the pair's
-    // transconductance by gm_ldr/gm_pair — the diode side's gm, 8 × 9.148 µA. The widths are the
+    // transconductance by gm_ldr/gm_pair — the diode side's gm, 8 × 9.163 µA. The widths are the
     // sizer's answers, read from the result the way the capacitance golden reads its own.
     const { avt, abeta, in__W, ldr__W, ldr__gm, gm_pair } = res.values;
     const sigma = (W: number, gmId: number): number =>
@@ -1490,8 +1491,10 @@ describe('exemplar goldens: 5T OTA', () => {
     const reads = (row: string, device: string): boolean =>
       names(row).some((n) => n.startsWith(`${device}__`));
     // About the pair as a whole: both transistors, each at its own operating point.
-    for (const row of ['CM_in', 'gm_pair', 'vn_in', 'vos', 'cgg_in', 'vos_sys'])
+    for (const row of ['gm_pair', 'vn_in', 'vos', 'cgg_in', 'vos_sys'])
       expect([row, reads(row, 'inr'), reads(row, 'in')]).toEqual([row, true, true]);
+    // About the non-inverting input: the transistor on it.
+    expect([...names('CM_in')].sort()).toEqual(['V_tail', 'inr__vgs']);
     // Through the pair's transconductance: the one row for it, and neither transistor's own gm.
     for (const row of ['Av', 'vn_in'])
       expect([
@@ -1542,7 +1545,7 @@ describe('exemplar goldens: 5T OTA', () => {
   });
 
   it('the mirror-node pole is the diode side gm over both mirror gates', () => {
-    // gm_ldr = 8 × the 9.148 µA the diode side carries; the two mirror devices are one width
+    // gm_ldr = 8 × the 9.163 µA the diode side carries; the two mirror devices are one width
     // and one length, so the node carries twice one gate's W·L·Cox.
     const pMir = (8 * iDiode) / (2 * Math.PI * 2 * cggOf(res.values.ldr__W, L));
     expect(relErr(res.values.p_mir, pMir)).toBeLessThan(1e-3);
@@ -1557,14 +1560,14 @@ describe('exemplar goldens: 5T OTA', () => {
 
   it('the design constraint lands the common mode exactly where the spec asked', () => {
     // The tail node is solved, not typed: the engine searches V_tail until CM_in — the tail node
-    // plus the mean of the two gate-source voltages — equals CM_dc. 5 decimals: the search closes
+    // plus the gate-source voltage of the transistor on the non-inverting input — equals CM_dc. 5 decimals: the search closes
     // at SOLVE_TOL_REL x the range's span (~0.7 µV on V_tail), which the CM relation's slope
     // stretches to just under a µV — 6 decimals would ride on luck.
     expect(res.values.CM_in).toBeCloseTo(1.1, 5);
-    expect(res.values.CM_in).toBeCloseTo(
-      res.values.V_tail + (res.values.in__vgs + res.values.inr__vgs) / 2,
-      12,
-    );
+    expect(res.values.CM_in).toBeCloseTo(res.values.V_tail + res.values.inr__vgs, 12);
+    // So the netlist holds that input there, and leaves the other one to the feedback.
+    expect(res.nodes?.levels.vinp?.level).toBeCloseTo(1.1, 12);
+    expect(res.nodes?.levels.vinn?.level).toBeCloseTo(res.values.V_tail + res.values.in__vgs, 12);
   });
 
   it('the common-mode checks hold at defaults', () => {
@@ -1784,13 +1787,14 @@ describe('sheet library: the netlist', () => {
     expect(miss).toBeGreaterThan(NODE_TOL);
     expect(relErr(wrong.nodes!.closureError, miss)).toBeLessThan(1e-6);
     expect(nodesWarnings(wrong).some((m) => m.startsWith('The wiring does not close'))).toBe(true);
-    // The gain-boosted OTA's pair placed twice, with the second transistor's drain moved onto the
-    // PMOS internal node: one sizing then claims two drain-source voltages. The loop through that
-    // drain does not close, and the placements cannot be shown at one operating point.
+    // The fully differential telescopic OTA's pair is placed twice. The second transistor's drain is
+    // moved onto the PMOS internal node of its side, so one sizing then claims two drain-source
+    // voltages. The loop through that drain does not close, and the placements cannot be shown at
+    // one operating point.
     const split = runSheet(
-      rewired('otas/gain-boosted-cascode-ota.json', 'in', [
-        { d: 'a', g: 'vinn', s: 'tail', b: 'gnd' },
-        { d: 'br', g: 'vinp', s: 'tail', b: 'gnd' },
+      rewired('multistage/fd-telescopic-ota.json', 'in', [
+        { d: 'an', g: 'vinp', s: 'tail', b: 'gnd' },
+        { d: 'bp', g: 'vinn', s: 'tail', b: 'gnd' },
       ]),
       table,
       undefined,
@@ -1802,10 +1806,10 @@ describe('sheet library: the netlist', () => {
       shared: false,
       reason: expect.stringMatching(/cannot be shown to share one operating point/),
     });
-    // The diode side's PMOS internal node is solved under its bias line, so the moved drain sits
-    // at V_br, where the diode-side PMOS cascode's source puts it.
-    const vds = split.values.V_a - split.values.V_tail;
-    const drop = split.values.V_br - split.values.V_tail;
+    // The PMOS internal node is solved under its bias line, so the moved drain sits at V_b, where
+    // the PMOS cascode's source puts it.
+    const vds = split.values.V_a - split.values.V_s;
+    const drop = split.values.V_b - split.values.V_s;
     expect(relErr(split.nodes!.closureError, drop - vds)).toBeLessThan(1e-6);
     expect(nodesWarnings(split).some((m) => m.startsWith('The wiring does not close'))).toBe(true);
   });

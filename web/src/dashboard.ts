@@ -15,6 +15,7 @@ import {
   conditionPart,
   conditionPartText,
   CONDITION_SEP,
+  DESCRIPTIVE_KEYS,
   conditionText,
   pdkOf,
   type ConditionKey,
@@ -585,17 +586,6 @@ function restoredSheet(pp: Record<string, unknown>): {
     sheetLost: lost.length ? lost : ['the stored sheet is not a sheet document'],
   };
 }
-
-/** The keys of a sheet that only describe it — its title and the prose beside its pieces. A
- *  restore that could not read one of these loses nothing an evaluation reads. */
-const DESCRIPTIVE_KEYS: ReadonlySet<string> = new Set([
-  'title',
-  'description',
-  'note',
-  'justification',
-  'label',
-  'displayUnit',
-]);
 
 /**
  * The paths of `lost` (sanitizeSheet's record) that can change what an evaluation of the sheet

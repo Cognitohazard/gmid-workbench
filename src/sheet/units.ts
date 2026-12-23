@@ -3,9 +3,12 @@
 // then compared with the one that its entry declares or needs, or with the other side of a check.
 //
 // A difference is a warning only where it is proved. Where a value states no unit, the expression
-// is listed as not checked instead (UnitsNotChecked). Nothing here changes a value or a verdict.
+// is listed as not checked instead (UnitsNotChecked). A difference changes no value and no verdict.
+//
+// One expression gives no number because of its units: `C1 || C2`, because `||` is for resistances
+// (refusalAt).
 
-import { parse } from '../expr';
+import { parse, nameRefusal, refusal, syntaxAt, type SyntaxProblem } from '../expr';
 import {
   compareUnits,
   quantityUnit,
@@ -19,8 +22,8 @@ import {
 } from '../expr/units';
 import { andList, spellUnit } from '../units';
 import type { QAWarning } from '../types';
-import { linesOf } from './lines';
-import { treeOf, type NameMeaning } from './structure';
+import { linesOf, type LinedSheet } from './lines';
+import { treeOf, type NameMeaning, type SheetTree } from './structure';
 import {
   MAX_BLOCK_DEPTH,
   childPath,
@@ -61,10 +64,18 @@ function clashText(what: string, { how, left, right, fn }: UnitClash): string {
   }
 }
 
-/** The units of the expressions that one sheet writes. An equation in which the units do not agree
- *  has no unit for what reads it, so one fault gives one warning. */
-function unitsOf(doc: SheetDoc): SheetUnits {
-  const tree = treeOf(linesOf(doc));
+/** Reads the unit of an expression that the level at `path` writes. `post` says whether the level's
+ *  transistor is sized where the expression is read. */
+type UnitReader = (expr: string, path: string, post?: boolean) => ExpressionUnits;
+
+const READERS = new WeakMap<UnitTree, UnitReader>();
+type UnitTree = Pick<SheetTree, 'meaning'>;
+
+/** The reader of the units of one tree. An equation in which the units do not agree has no unit for
+ *  what reads it, so one fault gives one warning. */
+function unitReader(tree: UnitTree): UnitReader {
+  const known = READERS.get(tree);
+  if (known) return known;
   const equations = new Map<string, UnitRead | undefined>();
 
   const unitOfName = (name: string, path: string, post: boolean): UnitRead | undefined => {
@@ -80,12 +91,12 @@ function unitsOf(doc: SheetDoc): SheetUnits {
         return undefined;
       case 'nothing':
         // On a sheet that sizes a device, this can be a column of the table.
-        return path === '' && doc.givens && !splitProvide(name)
+        return path === '' && m.at.line && !splitProvide(name)
           ? statedUnit(name, undefined)
           : undefined;
     }
   };
-  const read = (expr: string, path: string, post = true): ExpressionUnits => {
+  const read: UnitReader = (expr, path, post = true) => {
     try {
       return readUnit(parse(expr), (name) => unitOfName(name, path, post));
     } catch {
@@ -107,6 +118,44 @@ function unitsOf(doc: SheetDoc): SheetUnits {
     }
     return equations.get(key);
   }
+  READERS.set(tree, read);
+  return read;
+}
+
+/** Why the engine gives no number for an expression that parses: a prefix or an operator in it is also
+ *  a name of the sheet (nameRefusal), or it puts values that are not resistances in parallel with
+ *  `||`. */
+export const refusalAt = (
+  tree: UnitTree,
+  expr: string,
+  path: string,
+  post?: boolean,
+): SyntaxProblem | undefined =>
+  nameRefusal(expr, (n) => !NO_NAME.has(tree.meaning(n, path, post).kind)) ??
+  (expr.includes('||') ? unitReader(tree)(expr, path, post).refused : undefined);
+/** A constant is no name that a sheet gives, so `10k` stays 10 thousand. */
+const NO_NAME: ReadonlySet<NameMeaning['kind']> = new Set(['value', 'nothing']);
+
+/** Why an expression that the level at `path` writes is not read: where its parser stops, or why the
+ *  engine refuses it. */
+export const problemAt = (
+  tree: UnitTree,
+  expr: string,
+  path: string,
+  post?: boolean,
+): SyntaxProblem | undefined => refusalAt(tree, expr, path, post) ?? syntaxAt(expr);
+
+/** problemAt for an expression that a sheet writes itself. */
+export const expressionProblem = (
+  doc: SheetDoc | LinedSheet | undefined,
+  expr: string,
+): SyntaxProblem | undefined =>
+  doc ? problemAt(treeOf('transistors' in doc ? doc : linesOf(doc)), expr, '') : syntaxAt(expr);
+
+/** The units of the expressions that one sheet writes. */
+function unitsOf(doc: SheetDoc): SheetUnits {
+  const tree = treeOf(linesOf(doc));
+  const read = unitReader(tree);
 
   /** What is wrong with one place, in words; or the names whose missing unit leaves it open. */
   const check = (site: ExpressionSite): string | readonly string[] => {
@@ -139,6 +188,22 @@ function unitsOf(doc: SheetDoc): SheetUnits {
   const problems: QAWarning[] = [];
   const notChecked: UnitsNotChecked[] = [];
   for (const site of expressionSites(doc)) {
+    const refused = site.exprs.flatMap((value) => {
+      const p = problemAt(tree, value, '', !site.beforeSizing);
+      return p?.refused ? { value, why: p.problem } : [];
+    });
+    if (refused.length) {
+      const [{ value, why }] = refused;
+      if (site.unsaid)
+        problems.push({
+          rule: 'sheet-parse',
+          severity: 'error',
+          message: `${site.what}: ${refusal(why).message}`,
+          location: site.location,
+          about: { kind: 'entry', field: site.what, value, problem: 'syntax', refused: why },
+        });
+      continue;
+    }
     const found = check(site);
     if (typeof found === 'string')
       problems.push({
@@ -152,7 +217,8 @@ function unitsOf(doc: SheetDoc): SheetUnits {
   return { problems, notChecked };
 }
 
-/** A warning for each expression of a sheet whose units do not agree, its blocks left out. */
+/** A warning for each expression of a sheet whose units do not agree, its blocks left out, and an error
+ *  for each one that the engine refuses (problemAt) where no result says so. */
 export const unitProblems = (doc: SheetDoc): readonly QAWarning[] => unitsOf(doc).problems;
 
 /** The expressions of a sheet and its blocks whose units could not be checked. */

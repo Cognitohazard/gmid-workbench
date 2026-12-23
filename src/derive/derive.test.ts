@@ -189,6 +189,22 @@ describe('deriveColumn', () => {
     expect(out[10]).toBeCloseTo((gm[10] / id[10]) * UT, 12);
   });
 
+  it('refuses columns in parallel that are not resistances, and says what to write', () => {
+    const { grid } = generateDemoDevice();
+    const column = (expr: string) => () => deriveColumn(grid, expr);
+    expect(column('(1/gm) || (1/gds)')).not.toThrow();
+    expect(column('gm || gds')).toThrow('so write "gm + gds"');
+  });
+
+  it('refuses a number whose prefix is also a column', () => {
+    const { grid } = generateDemoDevice();
+    const twice = compileExpr('2m*id');
+    const m = new Float64Array(col(grid, 'id').length).fill(4);
+    const more = { ...grid, quantities: new Map(grid.quantities).set('m', m) };
+    expect(evalColumn(grid, twice)[10]).toBeCloseTo(2e-3 * col(grid, 'id')[10], 12);
+    expect(() => evalColumn(more, twice)).toThrow('can be read as "2e-3" or as "2*m"');
+  });
+
   it('compileExpr + evalColumn evaluate a precompiled expression (compile once)', () => {
     const { grid } = generateDemoDevice();
     const compiled = compileExpr('gm/id');

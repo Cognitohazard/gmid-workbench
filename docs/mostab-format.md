@@ -52,6 +52,7 @@ Keys the importer interprets:
 | `W` (alias `width`) | Characterization channel width | number, m | — |
 | `polarity` (alias `type`) | Declared channel type; see [Sign conventions](#units-and-sign-conventions) | `n`/`nmos`/`nch`/`nfet`/`nmosfet` or `p`/`pmos`/`pch`/`pfet`/`pmosfet` | undeclared |
 | `drawing_grid` | The step that a channel length can be drawn in. A length that the app finds is a whole number of these steps (see [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer)) | number, m | 5e-9, and the result says so |
+| `min_width` | The smallest channel width that the design rules let this device be drawn at. The app checks each transistor sized on the table against it (see [The smallest width](sheet-format.md#the-smallest-width-min_width)) | number above 0, m | no width is checked, and the result says so |
 | `simulator` | Producing simulator, free-form | string | — |
 | `date` | Export date, free-form | string | — |
 | `AVT` | Pelgrom threshold-mismatch coefficient of a matched pair, σ(ΔV_th)·√(W·L) | number, V·m | — |

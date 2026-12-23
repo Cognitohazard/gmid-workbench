@@ -10,7 +10,7 @@ import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
-import { evalCheck, regionCheck } from './checks';
+import { addedChecks, evalCheck } from './checks';
 import { providesOf, type CircuitLevel, type UnreadBlock } from './circuit';
 import { structureMessage } from './describe';
 import { solveFailureOf } from './derived';
@@ -43,6 +43,7 @@ import { noNumberIn, type NoNumber } from './nonumber';
 import { quantityText, rangeText } from './quantity';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
+import { problemAt } from './units';
 import type { Settings } from './settings';
 import type { Cause, Item, ItemRef, WithheldOn } from './states';
 import { assumedLevelRefusal } from './coverage';
@@ -51,7 +52,6 @@ import {
   OWN_DEVICE,
   PATH_SEP,
   deviceName,
-  engineChecks,
   engineSolved,
   failedParams,
   finds,
@@ -371,7 +371,7 @@ export class Report {
   }
 
   /** What a transistor that is not sized follows from. One read beyond its table, or that waits on
-   *  itself, is its own failure. */
+   *  itself, is its own failure, whatever else has no number yet. */
   private originOfDevice(level: CircuitLevel): Origin | undefined {
     const { path } = level;
     const report = this.pass.sized.get(path)?.report;
@@ -379,10 +379,10 @@ export class Report {
     const gate = this.on.gates.withheld.get(`d:${path}W`);
     if (gate) return gate;
     if (!report || report.ok) return undefined;
+    if (report.outside?.length) return { level: path, name: OWN_DEVICE };
     const above = this.notGiven(level);
     if (above) return above;
     if (this.saysNothingMore(level)) return { level: path, name: STRUCTURE };
-    if (report.outside?.length) return { level: path, name: OWN_DEVICE };
     const stated = report.given === undefined ? undefined : this.statement(path, report.given);
     return stated && this.originOfReading(stated);
   }
@@ -539,12 +539,11 @@ export class Report {
     const sized = this.pass.sized.get(path);
     const checks: CheckResult[] = [];
     if (!isLine(at)) {
-      const scope = sheetScope(level, values);
+      const scope = sheetScope(this.pass.of.circuit.tree, level, values);
       const warn = (w: QAWarning): void => say(w, names);
       for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
     }
-    if (place.line && engineChecks(place.line).length)
-      checks.push(regionCheck(place.line, sized ?? {}, nearMiss));
+    if (place.line) checks.push(...addedChecks(place.line, table, sized ?? {}, nearMiss));
 
     // A temperature the table did not state, read by this sheet's own math. A device sized on the
     // table carries the note on its sizing (SizingReport.fallbacks). A sheet that sizes none here
@@ -572,7 +571,7 @@ export class Report {
   private explain(reading: Reading, where: string, say: Say): number | undefined {
     const names = this.levelAt(reading.level) as CircuitLevel;
     const values = this.readBy(reading);
-    const scope = sheetScope(names, values);
+    const scope = sheetScope(this.pass.of.circuit.tree, names, values);
     return evalScalar(reading.src, values, scope, (w) => say(w, { names }), where);
   }
 
@@ -613,7 +612,7 @@ export class Report {
           const v = this.value(`p:${parent.path}${p.name}`);
           if (v !== undefined) values[p.name] = v;
         }
-      const scope = sheetScope(parent, values);
+      const scope = sheetScope(this.pass.of.circuit.tree, parent, values);
       if (evalFinite(expr, values, scope, NO_WARN, key) === undefined)
         out.push({ key, expr, ...(reading ? { reading } : {}), values });
     }
@@ -666,7 +665,7 @@ export class Report {
       const failed = needed && none.find((x) => x.key === k);
       if (!failed) continue;
       const { expr, values, reading } = failed;
-      const scope = sheetScope(parent, values);
+      const scope = sheetScope(this.pass.of.circuit.tree, parent, values);
       evalScalar(
         expr,
         values,
@@ -685,8 +684,9 @@ export class Report {
   /** The findings about the transistor of a level: why it is not sized, or what the sizing notes. */
   private deviceFindings(level: CircuitLevel, say: Say): void {
     const sized = this.pass.sized.get(level.path);
-    if (!sized || (!sized.report.ok && this.notGiven(level))) return;
+    if (!sized) return;
     const { report, notes = [] } = sized;
+    if (!report.ok && !report.outside?.length && this.notGiven(level)) return;
     if (report.ok) {
       for (const w of level.names?.notes ?? []) say(w);
       for (const message of notes)
@@ -721,10 +721,11 @@ export class Report {
 
   /** The values that the parent of a level sets for it and that give no number, but where one waits on
    *  the level itself: the level then has a failure of its own. A transistor that is sized needs none
-   *  of them. */
+   *  of them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
-    const none = parent && member && !this.isSized(level) ? this.noValueIn(parent, member) : [];
+    const settled = this.isSized(level) || !!this.pass.sized.get(path)?.report.outside?.length;
+    const none = parent && member && !settled ? this.noValueIn(parent, member) : [];
     return none.filter(({ reading }) => {
       const from = reading && this.originOfReading(reading);
       return !from || (from !== ITSELF && !from.level.startsWith(path));
@@ -860,15 +861,33 @@ export class Report {
   }
 
   /** The own sheet item of a block that its parent leaves without a value (NoValue), by the
-   *  withholding rule: a name that no entry declares is not defined; items of the parent with no
-   *  value withhold it; else the value its parent sets gives no number. Undefined where every value
-   *  that its parent sets has a number. */
+   *  withholding rule: an expression that is not read (problemAt); a name that no entry declares is
+   *  not defined; items of the parent with no value withhold it; else the value its parent sets gives
+   *  no number. Undefined where every value that its parent sets has a number. */
   private passedItem(level: CircuitLevel): Item | undefined {
     const { parent, member } = level;
     const none = this.missingFor(level);
     if (!parent || !none.length) return undefined;
     const sheet = { kind: 'sheet', path: [], name: '' } as const;
     const inputs = { inputs: none.map((x) => x.key) };
+    for (const { expr } of none) {
+      const syntax = problemAt(this.pass.of.circuit.tree, expr, parent.path);
+      if (syntax)
+        return {
+          ...sheet,
+          status: 'failed',
+          cause: {
+            kind: 'cannot-evaluate',
+            data: {
+              why: 'syntax',
+              name: (member as Member).name,
+              reason: '',
+              ...inputs,
+              syntax: { expression: expr, ...syntax },
+            },
+          },
+        };
+    }
     const sources: ItemRef[] = [];
     const undeclared: string[] = [];
     for (const { expr, values } of none)
@@ -1074,7 +1093,13 @@ export class Report {
     res?: SheetResult,
   ): { value?: number; cause?: Cause } {
     const values = valuesAt(this.pass, level.path);
-    const v = evalFinite(p.hold, values, sheetScope(level, values), NO_WARN, `hold ${p.name}`);
+    const v = evalFinite(
+      p.hold,
+      values,
+      sheetScope(this.pass.of.circuit.tree, level, values),
+      NO_WARN,
+      `hold ${p.name}`,
+    );
     if (v === undefined) {
       const from = res && this.originOfNames(level, p.hold);
       if (from && this.isNotFound(from)) return {};

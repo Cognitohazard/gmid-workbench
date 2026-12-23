@@ -34,11 +34,12 @@ const itemOf = (res: SheetResult, name: string, path: readonly string[] = []) =>
 
 describe('the order of the calculation', () => {
   // Values that depend on each other are searched in an order that follows the file, so each of these
-  // three lands elsewhere within the tolerance of its searches. An offset is a small difference of two
+  // four lands elsewhere within the tolerance of its searches. An offset is a small difference of two
   // large numbers, so it moves the most.
   const together: Record<string, number> = {
     'mirrors-bias/beta-multiplier-bias.json': 1e-5,
     'otas/folded-cascode-ota.json': 1e-4,
+    'otas/gain-boosted-cascode-ota.json': 1e-3,
     'otas/telescopic-cascode-ota.json': 1e-3,
   };
 

@@ -1,7 +1,7 @@
 // The order the full circuit searches a sheet's own solved params in: the structural analysis's
 // sets (searchOrder), at the design point and in a corner check. The analysis reads a
 // device one quantity at a time, so a relation that reads a device's gate voltage does not read
-// its current or width; the four sheets below are the library sheets where that splits a group a
+// its current or width; the five sheets below are the library sheets where that splits a group a
 // whole-device reading joined.
 
 import { describe, expect, it } from 'vitest';
@@ -61,7 +61,8 @@ const calculated = (doc: SheetDoc): string[] =>
 describe('the full circuit searches in the structural analysis order', () => {
   it.each([
     ['multistage/fd-telescopic-ota.json', [['V_a'], ['V_s'], ['V_b']]],
-    ['otas/current-mirror-ota.json', [['V_tail', 'out_share']]],
+    ['multistage/two-stage-miller-ota.json', [['V_tail'], ['out_share']]],
+    ['otas/current-mirror-ota.json', [['V_tail'], ['out_share']]],
     [
       'otas/folded-cascode-ota.json',
       [['V_fold'], ['V_c'], ['V_tail', 'V_fold_r', 'V_c_r', 'out_share']],

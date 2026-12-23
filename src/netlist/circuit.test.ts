@@ -221,6 +221,16 @@ X2 a own m=5`);
     ]);
   });
 
+  it('have the meaning that SPICE gives them, where an equation of a sheet has another', () => {
+    const c = opened(`.param a=2 b=0
+R1 p 0 {a > 1 || b > 1 ? 10M : 1}
+R2 p 0 {a > 1 && !b ? 10MEG : 1}
+R3 p 0 {!(a > 1) ? 1 : 1K}
+R4 p 0 {log(a)}`);
+    const want = [1e-2, 1e7, 1e3, Math.log(2)];
+    c.elements.forEach((e, i) => expect(e.value!.value! / want[i]).toBeCloseTo(1, 12));
+  });
+
   it('stay without a number where SPICE and the app could calculate them differently', () => {
     const c = opened(`.param a={-2^2} b={b+1}
 XM1 a a 0 0 ${NFET} L=1 W={a+5}

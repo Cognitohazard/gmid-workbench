@@ -74,6 +74,7 @@ import {
 import { causeMessage, stepsOf } from './describe';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
+import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
 import {
@@ -786,6 +787,8 @@ interface SolveContext extends Standing {
   readonly at: Record<string, number>;
   /** The params not found, and the failures that say why: empty until one fails. */
   readonly unfound: Map<string, Origin>;
+  /** The transistors that values known before any search put beyond their tables, by path. */
+  beyond: ReadonlySet<string>;
   readonly failed: Failed[];
   readonly pairs: Map<string, PairNames>;
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
@@ -1956,8 +1959,9 @@ function nestedSearch(
 
 /**
  * The params of the sheet at `path` that no search can find, and the failures that say why, added to
- * `ctx.unfound` and `ctx.failed`: each param whose declaration cannot be solved as written, and each
- * whose relation does not read it. What the structure gate withholds fails with the sheet.
+ * `ctx.unfound` and `ctx.failed`: each param whose declaration cannot be solved as written, each whose
+ * relation is not read (problemAt), and each whose relation does not read it. What the structure gate
+ * withholds fails with the sheet.
  */
 function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): void {
   const { ranges, gates, options } = ctx.run;
@@ -2017,6 +2021,25 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
     first = false;
     rest = rest.filter((p) => !names.includes(p.name));
   }
+  // A param whose relation is not read is not searched either: no trial value would give a number.
+  for (const p of doc.params) {
+    if (ctx.unfound.has(`${path}${p.name}`) || imposed(p.name)) continue;
+    const relation = solvedRelation(p);
+    for (const expression of relation ? [relation.lhs, relation.rhs] : []) {
+      const syntax = problemAt(ctx.run.circuit.tree, expression, path);
+      if (!syntax) continue;
+      notFound(p.name);
+      unsearched.set(p.name, 'declaration');
+      fail(
+        {
+          kind: 'cannot-evaluate',
+          data: { why: 'syntax', name: p.name, reason: '', syntax: { expression, ...syntax } },
+        },
+        { param: p.name },
+      );
+      break;
+    }
+  }
   // A param whose relation does not move with it is not searched either: a search would read the
   // same value everywhere and single nothing out. Each is refused on its own item in validation's
   // own words, so a reader of both meets each refusal once.
@@ -2066,9 +2089,9 @@ function refuseOutside(ctx: SolveContext, solving: OpenSheet): void {
  * What the relation of the solved param `id` follows from, where something it reads, directly or
  * through other quantities, has no value whatever the searches find: the first such thing in the
  * order that the expressions read them. That is a param not found, a block that is not evaluated, a
- * transistor with no table, or what the structure gate withholds. A search of such a param has
- * nothing to steer by. With `blocks`, only such a block and such a transistor count, and the params
- * that wait on such a block.
+ * transistor with no table or already beyond its table, or what the structure gate withholds. A search
+ * of such a param has nothing to steer by. With `blocks`, only such a block and such a transistor
+ * count, and the params that wait on one of them.
  */
 function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefined {
   const { gates, options, circuit } = ctx.run;
@@ -2087,9 +2110,10 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
       if (v.startsWith('p:')) {
         if (isImposed(options.imposed, name)) continue;
         const from = ctx.unfound.get(name);
-        if (from && (!blocks || !levels.has(from.level))) return from;
+        if (from && (!blocks || !levels.has(from.level) || from.name === OWN_DEVICE)) return from;
       }
-      if (v.startsWith('d:') && !levels.get(level)?.table) return { level, name: OWN_DEVICE };
+      if (v.startsWith('d:') && (!levels.get(level)?.table || ctx.beyond.has(level)))
+        return { level, name: OWN_DEVICE };
       const gate = blocks ? undefined : gates.withheld.get(v);
       if (gate) return gate;
       const by = relations.get(v);
@@ -2105,6 +2129,16 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
   };
   const relation = relations.get(own);
   return relation && read(relation);
+}
+
+/**
+ * The transistors that the values known before any search put beyond their tables: the circuit
+ * calculated once with no value for each param of `open`. No value that a search finds changes a
+ * typed length or a typed voltage, so these transistors have no operating point at any trial.
+ */
+function beyondBefore(run: Run, open: Iterable<string>): Set<string> {
+  const { sized } = calculationOf(run, open).run({});
+  return new Set([...sized].flatMap(([at, { report }]) => (report.outside?.length ? [at] : [])));
 }
 
 /** Every param of `among` that waits on something not found (waitsOn), added to those not found, and
@@ -2315,6 +2349,7 @@ export function solveTree(run: Run): Solution {
     budget: { left: settings.solveEvaluations },
     at: {},
     unfound: new Map(),
+    beyond: new Set(),
     failed: [],
     pairs: new Map(),
     slope: {},
@@ -2356,7 +2391,9 @@ export function solveTree(run: Run): Solution {
   }
   // A solved param whose relation reads what a block that is not evaluated would provide (directly,
   // or through a device or an equation) is not searched: no value of it gives that block a value.
-  // It waits on the block, as every other reader does, and the block's own item says why.
+  // It waits on the block, as every other reader does, and the block's own item says why. So does one
+  // whose relation reads a transistor that is beyond its table already.
+  if (unknowns.size) ctx.beyond = beyondBefore(run, [...ctx.unfound.keys(), ...unknowns.keys()]);
   withholdReaders(ctx, unknowns.keys(), true);
   for (const [path, sheet] of sheets)
     sheet.unknowns = sheet.unknowns.filter((u) => {

@@ -154,6 +154,21 @@ L,VGS,ID,GM
     }
   });
 
+  it('reads the smallest width of the device, and keeps one that is not above zero unread', () => {
+    const of = (width: string) =>
+      expectOk(
+        parseMostabCsv(
+          `# device: nch\n# min_width: ${width}\nL,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n1e-8,0.5,2e-6,2e-5\n`,
+        ),
+      ).tables[0].meta;
+    expect(of('4.2e-7').minWidth).toBe(4.2e-7);
+    expect(of('4.2e-7').extra).toBeUndefined();
+    for (const bad of ['0', '-4.2e-7', '0.42u']) {
+      expect(of(bad).minWidth).toBeUndefined();
+      expect(of(bad).extra).toEqual({ min_width: bad });
+    }
+  });
+
   it('keeps a recognized header whose value it cannot read, as written, and applies none of it', () => {
     const csv = `# device: nch
 # corner: tt

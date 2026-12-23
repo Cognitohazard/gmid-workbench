@@ -45,6 +45,7 @@ export interface TableMeta {
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
   readonly EF?: number; // slope of the flicker noise along frequency: S(f) = S(1 Hz)/f^EF
   readonly drawingGrid?: number; // step a length can be drawn in [m]
+  readonly minWidth?: number; // smallest channel width that can be drawn [m]
   /**
    * The identity fields the importer filled in because the file did not declare them: `device`
    * when the table is named after the file (or `dev0`), then each condition dimension given its
@@ -185,6 +186,9 @@ export interface EntryAbout {
   readonly value?: unknown;
   readonly key?: string;
   readonly problem: EntryProblem;
+  /** For an expression that the engine refuses (problem `syntax`): why, as SyntaxProblem.problem. The
+   *  field of an expression outside an entry is what it gives, in words (ExpressionSite.what). */
+  readonly refused?: string;
   /** For a field that marks a param the engine solves (problem `solved`): the relation that solves
    *  it, a design constraint or a solve-for. */
   readonly relation?: 'designConstraint' | 'solveFor';

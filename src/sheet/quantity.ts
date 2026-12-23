@@ -33,6 +33,34 @@ export const apartText = (x: number, from: number, unit?: string): string => {
   return quantityText(x, unit, 4);
 };
 
+/** A length that was typed without its prefix. */
+export interface MeantLength {
+  /** The length, in metres. */
+  readonly value: number;
+  /** The same length in the digits that were typed: `0.5 µm`. */
+  readonly text: string;
+}
+
+/** The length that a designer meant by `x`, a length outside the range `held` of a table: the same
+ *  digits in micrometres, or in nanometres, where the table holds that length. A voltage has no such
+ *  reading, because its range starts at 0 V and so holds the digits in millivolts, whatever was
+ *  meant. */
+export const meantLength = (
+  x: number,
+  [lo, hi]: readonly [number, number],
+): MeantLength | undefined =>
+  (
+    [
+      [1e-6, 'µm'],
+      [1e-9, 'nm'],
+    ] as const
+  )
+    .map(([prefix, unit]) => ({
+      value: Number((x * prefix).toPrecision(12)),
+      text: `${quantityText(x, undefined, 6)}${UNIT_SPACE}${unit}`,
+    }))
+    .find(({ value }) => value >= lo && value <= hi);
+
 /** A range as a message quotes it: "[1 µA, 100 µA]". The upper end takes a fourth digit where
  *  three would read it the same as the lower one. */
 export const rangeText = (lo: number, hi: number, unit: string | undefined): string =>

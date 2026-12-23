@@ -156,7 +156,7 @@ def compare(net: dict, meta: dict, sim: dict[str, float]) -> tuple[list[dict], l
         s = sim.get(f"v_{w}")
         if d and d["kind"] in ("supply", "pin", "hold"):
             continue
-        if d and d["kind"] == "input" and not pl["servo"]:
+        if d and d["kind"] == "input" and (d["held"] or not pl["servo"]):
             continue
         if d and d["kind"] == "servo":
             continue

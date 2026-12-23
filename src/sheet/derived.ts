@@ -108,6 +108,8 @@ export function solveFailureOf(c: Cause): SolveFailure {
           why: 'unevaluable',
           message,
         };
+      if (c.data.why === 'syntax')
+        return { kind: 'not-settled', unknowns: [c.data.name], why: 'malformed', message };
       return notASearchOutcome(c, message);
     default:
       return notASearchOutcome(c, message);

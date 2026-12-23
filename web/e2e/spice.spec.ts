@@ -1,5 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, loadDemoPair, pickSheet, addSheet } from './helpers';
+import {
+  DRAIN_BY_EQUATION,
+  loadDemo,
+  loadDemoPair,
+  loadSheetFile,
+  pickSheet,
+  addSheet,
+} from './helpers';
 
 // The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
 // for copying and download; refused, with the engine's reason quoted, for a design not found.
@@ -112,13 +119,11 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   const errors = watchErrors(page);
   await page.goto('/');
   await loadDemo(page);
+  await loadSheetFile(page, DRAIN_BY_EQUATION);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'SC settling to OTA spec');
   // A drain voltage the demo table does not hold: the design is undetermined.
-  const vds = sp.locator('.svar[data-param="V_out_dc"] .num');
-  await vds.fill('1.5');
-  await vds.blur();
+  await pickSheet(sp, DRAIN_BY_EQUATION.title);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   // The panel's reason, line by line: the lead's lines and those behind its "why" (the lead also
   // says where the verdict was asked, which the dialog states in its own header).
@@ -154,4 +159,28 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   await dlg.locator('[data-dialog-close]').click();
   await expect(dlg).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('SPICE export: for a value to correct, the refusal quotes the message at its field', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'SC settling to OTA spec');
+  const vds = sp.locator('.svar[data-param="V_out_dc"] .num');
+  await vds.fill('1.5');
+  await vds.blur();
+  const message = await sp.locator('[data-outside="V_out_dc"]').innerText();
+  expect(message).toContain('1.5\u00a0V');
+  // The verdict line names the field by the same words.
+  const name = await sp.locator('[data-to-correct] button').innerText();
+
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('[data-spice-open]').click();
+  const dlg = page.locator('[data-spice-export="refused"]');
+  await expect(dlg.locator('[data-spice-refusal]')).toContainText('as the sheet panel shows it:');
+  expect(await dlg.locator('[data-spice-reason]').innerText()).toBe(`${name}: ${message}`);
+  await dlg.screenshot({ path: `${SCREENS}/spice-refused-value.png` });
 });

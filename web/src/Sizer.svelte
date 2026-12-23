@@ -578,7 +578,7 @@
     const r = sizing.result;
     const wc = device.meta.W;
     if (!r || wc === undefined || r.W / wc < 1.5) return null;
-    const m = widthCopies(r.W, wc);
+    const m = widthCopies(r.W, wc, device.meta.minWidth);
     const each = r.W / m;
     const pct = (each / wc - 1) * 100;
     return { m, each, pctText: `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%` };
@@ -980,7 +980,11 @@
     {@const wMark = markOf('W', r.W, 'W', 'm', 'result W')}
     {@const gmIdMark = markOf('gm_id', r.gm_id, qLabel('gm_id'), '1/V', 'result gm_id')}
     <p class="feas {r.feasible ? 'ok' : 'bad'}">
-      <span class="g {r.feasible ? 'ok' : 'fail'}">{r.feasible ? '✓' : '✗'}</span>
+      {#if r.feasible && r.tooNarrow}
+        <span class="g near">!</span>
+      {:else}
+        <span class="g {r.feasible ? 'ok' : 'fail'}">{r.feasible ? '✓' : '✗'}</span>
+      {/if}
       <b class="v"
         >W = {formatQuantity(r.W, 'm')}<ErrorMark mark={wMark} about="W" /> · L = {formatQuantity(
           sizeL,

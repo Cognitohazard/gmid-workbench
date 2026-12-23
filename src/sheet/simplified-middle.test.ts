@@ -36,15 +36,15 @@ import { REFS, sheet, table } from './library.fixtures';
 describe.each([
   ['the simple device', () => table],
   ['the realistic device', ekvTable],
-] as const)('repetitions from the middle of each range, on %s', (_device, tableOf) => {
+] as const)('repetitions from the middle of each range, on %s', (device, tableOf) => {
   const REPETITIONS: Record<string, number | undefined> = {
-    // Its params are searched one at a time on the full circuit: no group, nothing repeated.
+    // Their params are searched one at a time on the full circuit: no group, nothing repeated.
     'multistage/fd-telescopic-ota.json': undefined,
-    // A pair is a search inside a search, which repeats nothing.
     'multistage/two-stage-miller-ota.json': undefined,
-    'multistage/two-stage-cascode-comp-ota.json': 2,
-    'otas/five-transistor-ota.json': undefined,
     'otas/current-mirror-ota.json': undefined,
+    // A pair is a search inside a search, which repeats nothing.
+    'otas/five-transistor-ota.json': undefined,
+    'multistage/two-stage-cascode-comp-ota.json': device === 'the simple device' ? 1 : 2,
     'otas/folded-cascode-ota.json': 3,
     'otas/telescopic-cascode-ota.json': 3,
   };
