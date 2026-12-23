@@ -8,7 +8,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Fast iteration.** Much of the design time goes to a manual loop of calculating sizes, running a simulation, waiting for it and nudging a size. Here, the designer writes the calculation once, as equations. One click then sizes the whole circuit again for a new spec, gm/ID, supply voltage or process. A finished design is therefore a starting point for the next one. Simulation is only the final confirmation.
 
-**Accuracy close to simulation.** The tables hold the gm, gds, capacitance and noise that the simulator calculates for each transistor. An equation therefore uses the same numbers as a simulation. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 1 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
+**Accuracy close to simulation.** The tables hold the gm, gds, capacitance and noise that the simulator calculates for each transistor. An equation therefore uses the same numbers as a simulation. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 0.5 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
 
 **Sizes calculated from the targets.** The calculation follows a hand analysis. For example, the gain-bandwidth product sets gm, gm and gm/ID set the current, and the table gives the width. The tool does not try random sizes and keep the best one, as many optimizers do. A check first confirms that the targets and choices fully determine the design, so each size traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
