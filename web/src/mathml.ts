@@ -1,6 +1,6 @@
 // An expression of a sheet as MathML, which the browser draws with fraction bars, roots and
 // subscripts. It reads the tree that the engine evaluates, so the drawing shows the order in which
-// the engine calculates: `-a^2` is drawn as (−a)², because the engine squares −a.
+// the engine calculates: `(-a)^2` is drawn as (−a)², and `-a^2` as −a².
 import { parse, plainNumber, type ExprNode } from '@gmid/mostab-core';
 import { escapeHtml, qLabel } from './labels';
 
@@ -9,13 +9,14 @@ import { escapeHtml, qLabel } from './labels';
 const COND = 0;
 const OR = 1;
 const AND = 2;
-const COMPARE = 3;
-const PAR = 4; // below a sum, so `x + par(a, b)` keeps brackets around a ∥ b
-const SUM = 5;
-const PRODUCT = 6;
-const UNARY = 7;
-const POWER = 8;
-const ATOM = 9;
+const NOT = 3;
+const COMPARE = 4;
+const PAR = 5; // below a sum, so `x + par(a, b)` keeps brackets around a ∥ b
+const SUM = 6;
+const PRODUCT = 7;
+const UNARY = 8;
+const POWER = 9;
+const ATOM = 10;
 
 type Binary = Extract<ExprNode, { type: 'BinaryExpression' }>;
 type Call = Extract<ExprNode, { type: 'CallExpression' }>;
@@ -43,10 +44,10 @@ function binding(n: ExprNode): number {
     case 'ConditionalExpression':
       return COND;
     case 'UnaryExpression':
-      return UNARY;
+      return n.operator === 'not' ? NOT : UNARY;
     case 'BinaryExpression':
-      if (n.operator === '||') return OR;
-      if (n.operator === '&&') return AND;
+      if (n.operator === 'or') return OR;
+      if (n.operator === 'and') return AND;
       if (n.operator in COMPARISONS) return COMPARE;
       if (n.operator === '+' || n.operator === '-') return SUM;
       if (n.operator === '*') return PRODUCT;
@@ -114,7 +115,7 @@ const factors = (n: ExprNode): ExprNode[] =>
   isBinary(n, '*') ? [...factors(n.left), ...factors(n.right)] : [n];
 
 const FUNCTIONS: Readonly<Record<string, string>> = {
-  log: word('ln'),
+  ln: word('ln'),
   log10: subscript(word('log'), '<mn>10</mn>'),
   atan: word('arctan'),
 };
@@ -134,9 +135,9 @@ function draw(n: ExprNode, stack: number): string {
     case 'Identifier':
       return symbol(n.name);
     case 'UnaryExpression': {
-      const sign = { '-': '−', '+': '+', '!': 'not' }[n.operator];
+      const sign = { '-': '−', '+': '+', not: 'not' }[n.operator];
       if (!sign) break;
-      if (sign === 'not') return row(`<mtext>not&nbsp;</mtext>${at(n.argument, UNARY)}`);
+      if (sign === 'not') return row(`<mtext>not&nbsp;</mtext>${at(n.argument, NOT)}`);
       return row(`<mo form="prefix">${sign}</mo>${place(n.argument, PRODUCT, false, stack)}`);
     }
     case 'ConditionalExpression':
@@ -175,9 +176,9 @@ function draw(n: ExprNode, stack: number): string {
         return `<msup>${plain ? row(base) : brackets(base)}${row(draw(right, stack))}</msup>`;
       }
       if (op in COMPARISONS) return row(at(left, PAR) + operator(COMPARISONS[op]) + at(right, PAR));
-      if (op === '&&' || op === '||') {
-        const mine = op === '&&' ? AND : OR;
-        const between = `<mtext>&nbsp;${op === '&&' ? 'and' : 'or'}&nbsp;</mtext>`;
+      if (op === 'and' || op === 'or') {
+        const mine = op === 'and' ? AND : OR;
+        const between = `<mtext>&nbsp;${op}&nbsp;</mtext>`;
         return row(at(left, mine) + between + at(right, mine + 1));
       }
     }

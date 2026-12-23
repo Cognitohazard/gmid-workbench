@@ -86,6 +86,18 @@ const engine = createEngine({});
 const NUMBERS = /(?<![\w.$])(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:[a-z_]\w*)?/g;
 const NAMES = /(?<![\w.$])[a-z_$][\w$]*/g;
 
+/** What `!` of SPICE applies to: a name, a call or brackets, with one more level of brackets inside. */
+const NEGATED = /!\s*((?:[a-z_$][\w$]*\s*)?\((?:[^()]|\([^()]*\))*\)|[a-z_$][\w$]*)/g;
+
+/** An expression of SPICE in the words of the engine, where `||` means in parallel. SPICE calculates
+ *  `!a > b` as (!a) > b, and its `log` is the natural logarithm. */
+const inEngineWords = (s: string): string =>
+  s
+    .replace(NEGATED, '(not $1)')
+    .replace(/\|\|/g, ' or ')
+    .replace(/&&/g, ' and ')
+    .replace(/(?<![\w.$])log\s*\(/g, 'ln(');
+
 /** An expression without the braces or quotation marks around it. */
 const unwrapped = (s: string): string =>
   /^(?:\{(.*)\}|'(.*)'|"(.*)")$/
@@ -125,7 +137,7 @@ export function reading(src: string, frame: Frame, busy: ReadonlySet<Given> = ne
       if (v === undefined) throw new TypeError(`not a number: ${n}`);
       return `(${v})`;
     });
-    const compiled = engine.compile(numbers);
+    const compiled = engine.compile(inEngineWords(numbers));
     if (compiled.names.map(readName).every((r) => r.value !== undefined)) {
       const v = compiled.eval({ resolve: (n) => readName(n).value });
       if (typeof v === 'number' && Number.isFinite(v)) value = v;

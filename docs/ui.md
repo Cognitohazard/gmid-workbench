@@ -278,8 +278,7 @@ hold:
 
 - The browser draws the equation from MathML, so the app needs no library for it.
 - The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
-  brackets where the form needs them. For example, `-a^2` shows as (−a)², because the engine squares
-  −a.
+  brackets where the form needs them. For example, `(-a)^2` shows as (−a)², and `-a^2` shows as −a².
 - A name has the same symbol in an equation and in a label, because both come from `qLabel`.
 - A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
 - Text that is no expression shows as typed, in code font.

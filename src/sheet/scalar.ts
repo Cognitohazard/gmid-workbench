@@ -2,30 +2,40 @@
 // why. Pure; zero DOM.
 
 import { compileExpr } from '../derive';
-import { scalarScope, namesOf } from '../expr';
+import { refusal, scalarScope, namesOf } from '../expr';
 import type { QAWarning, Scope, Value } from '../types';
 import type { CircuitLevel } from './circuit';
+import type { SheetTree } from './structure';
 import { isConstantName } from './types';
+import { refusalAt } from './units';
 
 /** For a reading whose failure is said elsewhere. */
 export const NO_WARN = (): void => {};
 
 export const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** The scope that the expressions of one level read. `named` holds the names that the level gives a
- *  meaning of its own and that are also a constant's: such a name is the level's, so where it has no
- *  number, what reads it has none either, and never reads the constant in its place. */
+/** The scope that the expressions of one level read. */
 interface SheetScope extends Scope {
+  /** The names that the level gives a meaning of its own and that are also a constant's: such a name
+   *  is the level's, so where it has no number, what reads it has none either, and never reads the
+   *  constant in its place. */
   readonly named?: readonly string[];
+  /** Why the engine refuses an expression that parses (refusalAt). */
+  readonly refused?: (src: string) => string | undefined;
 }
 
 export const sheetScope = (
-  { place, names }: Pick<CircuitLevel, 'place' | 'names'>,
+  tree: Pick<SheetTree, 'meaning'>,
+  { path, place, names }: Pick<CircuitLevel, 'path' | 'place' | 'names'>,
   values: Record<string, number>,
 ): SheetScope => {
   const own = [...place.params, ...place.equations].map((x) => x.name);
   const named = [...own, ...(names?.gives ?? [])].filter(isConstantName);
-  return Object.assign(scalarScope(values), named.length ? { named } : {});
+  return {
+    ...scalarScope(values),
+    ...(named.length ? { named } : {}),
+    refused: (src) => refusalAt(tree, src, path),
+  };
 };
 
 /** An expression that is nothing but a decimal number — exactly the spellings `String` emits
@@ -57,9 +67,12 @@ export function evalScalar(
     const lit = Number(src);
     if (Number.isFinite(lit)) return lit;
   }
+  const { named, refused } = scope as SheetScope;
   let compiled;
   try {
     compiled = compileExpr(src);
+    const why = refused?.(src);
+    if (why) throw refusal(why);
   } catch (e) {
     warn({
       rule: 'sheet-parse',
@@ -69,7 +82,6 @@ export function evalScalar(
     });
     return undefined;
   }
-  const { named } = scope as SheetScope;
   for (const n of named ? namesOf(src) : compiled.names) {
     if (
       !Object.prototype.hasOwnProperty.call(values, n) &&

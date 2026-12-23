@@ -74,6 +74,7 @@ import {
 import { causeMessage, stepsOf } from './describe';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
+import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
 import {
@@ -1956,8 +1957,9 @@ function nestedSearch(
 
 /**
  * The params of the sheet at `path` that no search can find, and the failures that say why, added to
- * `ctx.unfound` and `ctx.failed`: each param whose declaration cannot be solved as written, and each
- * whose relation does not read it. What the structure gate withholds fails with the sheet.
+ * `ctx.unfound` and `ctx.failed`: each param whose declaration cannot be solved as written, each whose
+ * relation is not read (problemAt), and each whose relation does not read it. What the structure gate
+ * withholds fails with the sheet.
  */
 function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): void {
   const { ranges, gates, options } = ctx.run;
@@ -2016,6 +2018,25 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
       );
     first = false;
     rest = rest.filter((p) => !names.includes(p.name));
+  }
+  // A param whose relation is not read is not searched either: no trial value would give a number.
+  for (const p of doc.params) {
+    if (ctx.unfound.has(`${path}${p.name}`) || imposed(p.name)) continue;
+    const relation = solvedRelation(p);
+    for (const expression of relation ? [relation.lhs, relation.rhs] : []) {
+      const syntax = problemAt(ctx.run.circuit.tree, expression, path);
+      if (!syntax) continue;
+      notFound(p.name);
+      unsearched.set(p.name, 'declaration');
+      fail(
+        {
+          kind: 'cannot-evaluate',
+          data: { why: 'syntax', name: p.name, reason: '', syntax: { expression, ...syntax } },
+        },
+        { param: p.name },
+      );
+      break;
+    }
   }
   // A param whose relation does not move with it is not searched either: a search would read the
   // same value everywhere and single nothing out. Each is refused on its own item in validation's

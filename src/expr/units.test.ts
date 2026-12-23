@@ -45,6 +45,9 @@ describe('the unit of an expression', () => {
     ['sqrt(4*k*T*2/3/gm)', 'V/sqrt(Hz)'],
     ['k*T/q', 'V'],
     ['par(Rout, 1/gm)', 'ohm'],
+    ['Rout || (1/gm)', 'ohm'],
+    ['dB(gm*Rout)', '1'],
+    ['deg(atan(gm/gds))', '1'],
     ['max(V, 0.05)', 'V'],
     ['noise_rms(vn2, f, f, f, gm*Rout)', 'V'],
     ['20*log10(gm*Rout)', '1'],
@@ -61,6 +64,7 @@ describe('the unit of an expression', () => {
     ['par(Rout, gm)', 'parallel', 'ohm', 'S'],
     ['min(V, dV)', 'compare', 'V', 'mV'],
     ['exp(V)', 'pass', 'V', '1'],
+    ['dB(V)', 'pass', 'V', '1'],
     ['V > 0 ? I : V', 'choose', 'A', 'V'],
   ])('%s joins two units that differ', (expr, how, left, right) => {
     const { clash } = read(expr);
@@ -68,6 +72,24 @@ describe('the unit of an expression', () => {
     expect(unitSpelling(clash!.left)).toBe(left);
     expect(unitSpelling(clash!.right)).toBe(right);
   });
+
+  it.each([
+    ['CL || CL', 'The sign `||` is for resistances only, so write `CL + CL`.'],
+    ['2*(gm || gds)', 'The sign `||` is for resistances only, so write `gm + gds`.'],
+    ['CL || 2p', 'The sign `||` is for resistances only, so write `CL + 2p`.'],
+    ['(cpw*W) || CL || CL', 'The sign `||` is for resistances only, so write `cpw * W + CL + CL`.'],
+    ['Rout || gds', 'The sign `||` is for resistances only, and `gds` is not a resistance.'],
+    ['Rout || I', 'The sign `||` is for resistances only, and `I` is not a resistance.'],
+  ])('refuses %s, which puts no resistances in parallel', (expr, why) => {
+    expect(read(expr).refused).toBe(why);
+  });
+
+  it.each(['Rout || (1/gm)', 'Rout || x', 'x || y', '10k || Rout', 'par(CL, CL)', 'n || Rout'])(
+    'does not refuse %s',
+    (expr) => {
+      expect(read(expr).refused).toBeUndefined();
+    },
+  );
 
   it('takes two spellings of one unit as the same, and a prefix as a difference', () => {
     expect(against('gm', '1/ohm')).toBe('same');

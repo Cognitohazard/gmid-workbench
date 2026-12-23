@@ -1273,12 +1273,22 @@ const PARAM_FIELD: Readonly<Record<string, string>> = {
 
 /** The lines of one field of an entry that is not well formed: a class on a param the engine solves
  *  names the conflict, with the relation that solves it, and its fix; a name that belongs to a check
- *  the engine adds says what that check tests; any other field gives its one line. */
+ *  the engine adds says what that check tests; an expression that the engine refuses says what to
+ *  write; any other field gives its one line. */
 function fieldLines(
   entry: NonNullable<NotReadData['entry']>,
   where: string,
   f: NonNullable<NotReadData['field']>,
 ): Line[] | undefined {
+  if (f.refused) {
+    const written = ex(writtenValue(f.value));
+    return [
+      entry === 'range-end'
+        ? t`Range end ${nm(where)} sets ${nm(f.key ?? '')} to ${written}.`
+        : t`The sheet writes ${f.name} as ${written}.`,
+      refusedLine(f.refused),
+    ];
+  }
   if (
     entry === 'param' &&
     f.name === 'class' &&
@@ -1298,6 +1308,10 @@ function fieldLines(
   if (entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldLines(where, f);
   if (entry === 'simplification') return declarationLines(where, f);
   if (entry === 'device') return deviceFieldLines(where, f);
+  if (f.problem === 'reserved' && entry === 'param')
+    return [
+      t`The word ${nm(where)} is a logical operator in an expression, so no value can have it as its name.`,
+    ];
   // A check that the engine adds. The location is the path of the device's sheet, then the id.
   if (f.problem === 'reserved') {
     const part = checkedPart({ path: where.split('.').slice(0, -1) });
@@ -2128,6 +2142,11 @@ const atEnd = (x: { at?: number; expression: string }): boolean =>
 const syntaxReason = (problem: string): Line | undefined =>
   SYNTAX_REASONS.find(([re]) => re.test(problem))?.[1];
 
+/** Why the engine refuses an expression, with what to write (SyntaxProblem.problem): each part between
+ *  backticks as an expression. */
+const refusedLine = (problem: string): Line =>
+  problem.split('`').map((text, k) => (k % 2 ? ex(text) : { kind: 'text', text }));
+
 /** Each field that states a relation, as a sentence names it. */
 const FIELD_WORD = {
   designConstraint: 'a constraint',
@@ -2291,6 +2310,9 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     return [
       t`${block} is not calculated, because ${parentGivesNo(d.inputs)}.`,
       ...(d.why === 'not-defined' ? [t`The parent sheet does not define ${nm(d.name)}.`] : []),
+      ...(d.why === 'syntax'
+        ? syntaxLines(t`the expression for ${nm(d.inputs[0])}`, d.syntax)
+        : []),
       ...(d.operation
         ? [operationLine(t`the expression for ${nm(d.inputs[0])}`, d.operation)]
         : []),
@@ -2298,6 +2320,11 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
   }
   // A range end whose `set` gives no number against the design run.
   if (d.rangeEnd && d.why === 'syntax') {
+    if (d.syntax?.refused)
+      return [
+        t`Range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to ${ex(d.rangeEnd.expression)}.`,
+        refusedLine(d.syntax.problem),
+      ];
     const why = d.syntax ? syntaxReason(d.syntax.problem) : undefined;
     return [
       t`Range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to ${ex(d.rangeEnd.expression)}, which has a syntax error.`,
@@ -2357,7 +2384,13 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
         ? [t`${subject} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
         : [head, t`The sheet does not define ${nm(d.name)}.`];
     case 'syntax':
-      return [head, ...syntaxLines(subject, d.syntax)];
+      return [
+        head,
+        ...syntaxLines(
+          ref?.kind === 'search' ? t`One side of the relation of ${subject}` : subject,
+          d.syntax,
+        ),
+      ];
     case 'no-column':
       return [
         head,
@@ -2377,9 +2410,11 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
   }
 }
 
-/** Where the parser refuses an expression, and why, as far as each is known. */
+/** Where the parser stops in an expression, and why, as far as each is known; or why the engine
+ *  refuses the expression. */
 const syntaxLines = (subject: Line, s: CannotEvaluateData['syntax']): Line[] => {
   if (s && !s.expression.trim()) return [t`${subject} is empty.`];
+  if (s?.refused) return [t`${subject} is written as ${ex(s.expression)}.`, refusedLine(s.problem)];
   const why = s ? syntaxReason(s.problem) : undefined;
   return [
     s?.at !== undefined && !atEnd(s)
@@ -2721,7 +2756,8 @@ function notReadFix(d: NotReadData): Line | undefined {
       ? t`Change the reference of block ${nm(where)} to a sheet that the library holds.`
       : undefined;
   const f = d.field;
-  if (d.why !== 'field' || !d.entry || !f) return undefined;
+  // The line that says why an expression is refused says what to write.
+  if (d.why !== 'field' || !d.entry || !f || f.refused) return undefined;
   const n = nm(where);
   if (d.entry === 'device') return deviceFieldFix(f);
   if (d.entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldFix(where, f);
@@ -2760,7 +2796,10 @@ function notReadFix(d: NotReadData): Line | undefined {
     return t`Give check ${n} one of these three comparisons.`;
   if (d.entry === 'check' && f.problem === 'duplicate')
     return t`Give each check its own scripting name.`;
-  if (f.problem === 'reserved') return t`Give check ${n} a different scripting name.`;
+  if (f.problem === 'reserved')
+    return d.entry === 'param'
+      ? t`Give ${n} a different name.`
+      : t`Give check ${n} a different scripting name.`;
   return undefined;
 }
 
@@ -2823,6 +2862,8 @@ function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
 }
 
 function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefined {
+  // The line that says why an expression is refused says what to write.
+  if (d.syntax?.refused) return undefined;
   const subject: Line = ref ? itemName(ref) : [nm(d.name)];
   const sweeps = (): Line =>
     t`Load a table that sweeps ${andLines(d.name.split(', ').map((a) => [nm(a)]))}.`;
@@ -2853,7 +2894,7 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.inputs?.length)
     return d.why === 'not-defined'
       ? t`Define ${nm(d.name)} in the parent sheet.`
-      : d.operation
+      : d.operation || d.why === 'syntax'
         ? t`Change the expression for ${nm(d.inputs[0])} in the parent sheet.`
         : undefined;
   if (d.rangeEnd && d.why === 'syntax')

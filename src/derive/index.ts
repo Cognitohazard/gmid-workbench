@@ -22,7 +22,8 @@ import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } f
 import { unreadHeader } from '../parse';
 import { storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
-import { createEngine, namesOf } from '../expr';
+import { createEngine, namesOf, parse, nameRefusal, refusal } from '../expr';
+import { quantityUnit, readUnit } from '../expr/units';
 
 // Compile each standard derived definition once, shared across all calls.
 const ENGINE = createEngine();
@@ -391,13 +392,23 @@ export function compileExpr(src: string): CompiledExpr {
 }
 
 /** Evaluate an already-compiled expression over `grid`, returning a full column. `scalars` as in
- *  tableScope: omitted, the expression reads 27 °C and no width. */
+ *  tableScope: omitted, the expression reads 27 °C and no width. Throws ExprError where the
+ *  expression puts columns that are not resistances in parallel, such as `cgs || cgd`, and where a
+ *  prefix or an operator is also a column (nameRefusal). */
 export function evalColumn(
   grid: Grid,
   compiled: CompiledExpr,
   scalars: Record<string, number> = {},
 ): Float64Array {
-  return asColumn(compiled.eval(tableScope(grid, scalars)), gridSize(grid));
+  const { src } = compiled;
+  const scope = tableScope(grid, scalars);
+  const refused =
+    nameRefusal(src, (name) => scope.resolve(name) !== undefined) ??
+    (src.includes('||')
+      ? readUnit(parse(src), (name) => quantityUnit(name, name)).refused
+      : undefined);
+  if (refused) throw refusal(refused);
+  return asColumn(compiled.eval(scope), gridSize(grid));
 }
 
 /**

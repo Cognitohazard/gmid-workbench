@@ -35,11 +35,11 @@ import {
   GROUND,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
-import { syntaxAt, namesOf } from '../expr';
+import { namesOf } from '../expr';
 import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
 import { assignments, linesOf } from './lines';
 import { partsOf, reach, relationsOf, treeOf, type NameMeaning, type SheetTree } from './structure';
-import { unitsNotChecked } from './units';
+import { expressionProblem, unitsNotChecked } from './units';
 import { widthsNotChecked } from './widths';
 import { noNumberIn } from './nonumber';
 import {
@@ -915,7 +915,7 @@ function requirementCause(
       expression === undefined
         ? undefined
         : expression.trim()
-          ? syntaxAt(expression)
+          ? expressionProblem(doc, expression)
           : { problem: 'empty' };
     if (expression !== undefined && syntax)
       return {
@@ -1018,7 +1018,7 @@ function deviceCause(
       : (doc.givens as unknown as Record<string, string | undefined>)[s.given];
   if (s?.given !== undefined && expression !== undefined) {
     const given = { quantity: s.given, expression };
-    const syntax = syntaxAt(expression);
+    const syntax = expressionProblem(doc, expression);
     const undeclared = syntax ? undefined : reading.undeclared(expression);
     return {
       kind: 'cannot-evaluate',
@@ -1202,7 +1202,7 @@ function withSyntax(cause: Cause, ref: ItemRef, doc: SheetDoc | undefined): Caus
       : (doc?.equations ?? []).filter((e) => e.name === ref.name).map((e) => e.expr);
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
-    const at = syntaxAt(expression);
+    const at = expressionProblem(doc, expression);
     if (at) return { ...cause, data: { ...cause.data, syntax: { expression, ...at } } };
   }
   return cause;

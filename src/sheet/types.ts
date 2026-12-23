@@ -1415,6 +1415,8 @@ export interface ExpressionSite {
   /** Whether it is read before the sizing of the sheet's transistor, as a statement of that
    *  transistor and what the sheet sets for a block are. */
   readonly beforeSizing?: true;
+  /** Whether no result says that it gives no number, so validation says so. */
+  readonly unsaid?: true;
   /** The equation or the check that the place is, where it is one. */
   readonly equation?: SheetEquation;
   readonly check?: SheetCheck;
@@ -1497,18 +1499,19 @@ export function expressionSites(doc: SheetDoc): ExpressionSite[] {
       add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
   for (const a of entries(doc.operatingAxes))
     add(a.param, `range of ${a.param}`, ofParam(doc, a.param), a.lo, a.hi);
+  /** A place that no item of the result is about. */
+  const addUnsaid = (location: string, what: string, unit: string, expr: unknown): void => {
+    if (typeof expr === 'string')
+      out.push({ exprs: [expr], location, what, unit: needed(unit), unsaid: true });
+  };
   const levels: unknown = doc.levels;
   if (isObject(levels))
-    for (const [k, v] of Object.entries(levels))
-      if (typeof v === 'string') add(k, `node ${k}`, needed('V'), v);
+    for (const [k, v] of Object.entries(levels)) addUnsaid(k, `node ${k}`, 'V', v);
   for (const e of entries(doc.elements))
-    if (typeof e.value === 'string')
-      add(e.name, `component ${e.name}`, needed(ELEMENT_UNITS[e.kind]), e.value);
-  for (const a of entries(doc.analyses))
-    if (typeof a.at === 'string') add(a.name, `frequency of ${a.name}`, needed('Hz'), a.at);
+    addUnsaid(e.name, `component ${e.name}`, ELEMENT_UNITS[e.kind], e.value);
+  for (const a of entries(doc.analyses)) addUnsaid(a.name, `frequency of ${a.name}`, 'Hz', a.at);
   for (const s of [doc, ...entries(doc.blocks)].flatMap((d) => entries(d.simplifications)))
-    if (typeof s.vds === 'string')
-      add('simplifications', 'vds of the simplification', needed('V'), s.vds);
+    addUnsaid('simplifications', 'vds of the simplification', 'V', s.vds);
   return out;
 }
 

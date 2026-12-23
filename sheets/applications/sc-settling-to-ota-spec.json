@@ -186,7 +186,7 @@
         "provides": ["gm", "gm_id", "vstar", "W", "cgg"]
       },
       "params": {
-        "GBW_c": "1/(2*pi*beta*(T_s/(2*log(1/eps_d))))",
+        "GBW_c": "1/(2*pi*beta*(T_s/(2*ln(1/eps_d))))",
         "CLeff_c": "CL + (1 - beta)*Cf",
         "gm_id_c": "gm_id_in",
         "L_c": "L_in",
@@ -203,7 +203,7 @@
   "equations": [
     {
       "name": "N_tau",
-      "expr": "log(1/eps_d)",
+      "expr": "ln(1/eps_d)",
       "unit": "1",
       "note": "time constants of linear settling to the dynamic error eps_d"
     },

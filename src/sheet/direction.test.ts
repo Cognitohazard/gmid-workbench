@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  CONSTANT,
-  expressionDirection,
-  printExpr,
-  shownWay,
-  type NameMotion,
-  type Way,
-} from './direction';
+import { CONSTANT, expressionDirection, shownWay, type NameMotion, type Way } from './direction';
 import { createEngine, parse, scalarScope } from '../expr';
+import { printExpr } from '../expr/print';
 
 /** A name that moves `way` from `lo` to `hi` (constant names keep one value). */
 const moves = (way: Way, lo: number, hi = lo, strict = true): NameMotion => ({
@@ -116,22 +110,24 @@ describe('the direction of an expression', () => {
     });
   });
 
-  it('sqrt, log, log10, exp and atan follow their argument', () => {
+  it('sqrt, ln, log10, exp, atan and deg follow their argument', () => {
     const names = { x: up(1, 2), z: down(3, 2) };
-    for (const fn of ['sqrt', 'log', 'log10', 'exp', 'atan']) {
+    for (const fn of ['sqrt', 'ln', 'log10', 'exp', 'atan', 'deg']) {
       expect(dir(`${fn}(x)`, names)).toEqual(rising);
       expect(dir(`${fn}(z)`, names)).toEqual(falling);
     }
   });
 
-  it('abs follows its argument, reversed where it is negative, and needs its sign', () => {
+  it('abs and dB follow their argument, reversed where it is negative, and need its sign', () => {
     const names = { x: up(1, 2), m: up(-3, -2), s: up(-1, 1) };
-    expect(dir('abs(x)', names)).toEqual(rising);
-    expect(dir('abs(m)', names)).toEqual(falling);
-    expect(dir('abs(s)', names)).toEqual({
-      shown: false,
-      reason: { kind: 'sign', form: 'abs', expr: 's', values: [-1, 1] },
-    });
+    for (const fn of ['abs', 'dB']) {
+      expect(dir(`${fn}(x)`, names)).toEqual(rising);
+      expect(dir(`${fn}(m)`, names)).toEqual(falling);
+      expect(dir(`${fn}(s)`, names)).toMatchObject({
+        shown: false,
+        reason: { kind: 'sign', expr: 's', values: [-1, 1] },
+      });
+    }
   });
 
   it('min, max and par take the common direction of their arguments', () => {
@@ -186,9 +182,9 @@ describe('the direction of an expression', () => {
   });
 
   it('refuses a sub-expression that is not finite at an end', () => {
-    expect(dir('log(x) + 1', { x: up(0, 1) })).toEqual({
+    expect(dir('ln(x) + 1', { x: up(0, 1) })).toEqual({
       shown: false,
-      reason: { kind: 'not-finite', expr: 'log(x)', values: [-Infinity, 0] },
+      reason: { kind: 'not-finite', expr: 'ln(x)', values: [-Infinity, 0] },
     });
   });
 
@@ -203,7 +199,9 @@ describe('the direction of an expression', () => {
   it.each([
     'x * y - 3',
     '(x + 1) / (5 - y)',
-    'sqrt(x * y) + log(y)',
+    'sqrt(x * y) + ln(y)',
+    'dB(x * y) + deg(atan(y))',
+    'x || y || 2',
     'par(x, y, 2) * exp(-z)',
     'abs(m) ^ -0.5',
     'min(x, y) - max(z, 0.5)',
