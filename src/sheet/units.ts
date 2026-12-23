@@ -122,27 +122,24 @@ function unitReader(tree: UnitTree): UnitReader {
   return read;
 }
 
-/** Why the engine gives no number for an expression that parses, as SyntaxProblem.problem: it puts
- *  values that are not resistances in parallel with `||`. */
+/** Why the engine gives no number for an expression that parses: it puts values that are not
+ *  resistances in parallel with `||`. */
 export const unitRefusal = (
   tree: UnitTree,
   expr: string,
   path: string,
   post?: boolean,
-): string | undefined =>
+): SyntaxProblem | undefined =>
   expr.includes('||') ? unitReader(tree)(expr, path, post).refused : undefined;
 
 /** Why an expression that the level at `path` writes is not read: where its parser stops, or what its
  *  units refuse. */
-export function problemAt(
+export const problemAt = (
   tree: UnitTree,
   expr: string,
   path: string,
   post?: boolean,
-): SyntaxProblem | undefined {
-  const problem = unitRefusal(tree, expr, path, post);
-  return problem ? { problem, refused: true } : syntaxAt(expr);
-}
+): SyntaxProblem | undefined => unitRefusal(tree, expr, path, post) ?? syntaxAt(expr);
 
 /** problemAt for an expression that a sheet writes itself. */
 export const expressionProblem = (

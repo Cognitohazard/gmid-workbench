@@ -81,7 +81,7 @@ describe('the unit of an expression', () => {
     ['Rout || gds', 'The sign `||` is for resistances only, and `gds` is not a resistance.'],
     ['Rout || I', 'The sign `||` is for resistances only, and `I` is not a resistance.'],
   ])('refuses %s, which puts no resistances in parallel', (expr, why) => {
-    expect(read(expr).refused).toBe(why);
+    expect(read(expr).refused?.problem).toBe(why);
   });
 
   it.each(['Rout || (1/gm)', 'Rout || x', 'x || y', '10k || Rout', 'par(CL, CL)', 'n || Rout'])(

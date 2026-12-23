@@ -401,7 +401,7 @@ export function evalColumn(
 ): Float64Array {
   if (compiled.src.includes('||')) {
     const { refused } = readUnit(parse(compiled.src), (name) => quantityUnit(name, name));
-    if (refused) throw refusal(refused);
+    if (refused) throw refusal(refused.problem);
   }
   return asColumn(compiled.eval(tableScope(grid, scalars)), gridSize(grid));
 }

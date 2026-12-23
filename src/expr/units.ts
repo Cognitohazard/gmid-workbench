@@ -10,7 +10,7 @@
 
 import { CONSTANTS, CONSTANT_UNITS } from '../constants';
 import { AT_ONE_HERTZ, DERIVED_QUANTITIES, namespaceUnit } from '../namespace';
-import { functionUnits, parse, type ExprNode } from './index';
+import { functionUnits, parse, type ExprNode, type SyntaxProblem } from './index';
 import { printExpr } from './print';
 import {
   NONE,
@@ -126,9 +126,9 @@ export interface ExpressionUnits {
   readonly unit?: UnitRead;
   readonly clash?: UnitClash;
   readonly open: readonly string[];
-  /** Why the engine does not calculate the expression, as SyntaxProblem.problem: it puts values that
-   *  are not resistances in parallel with `||`. */
-  readonly refused?: string;
+  /** Why the engine does not calculate the expression: it puts values that are not resistances in
+   *  parallel with `||`. */
+  readonly refused?: SyntaxProblem;
 }
 
 /** Whether a value can be in the unit `powers`, its prefix left aside. A typed number can be in any
@@ -139,18 +139,28 @@ const canBeIn = (u: UnitRead | undefined, powers: Powers): boolean =>
   u.unstated.length > 0 ||
   readings(u).some((p) => equal([...p.slice(0, 5), 0], powers));
 
-/** Why `||` does not join the values `args`, which `parts` give, or undefined where each can be a
- *  resistance. Capacitances and conductances in parallel add. */
+/** Why the `||` of `n` does not join the values `args`, or undefined where each can be a resistance.
+ *  Capacitances and conductances in parallel add. */
 function notInParallel(
-  parts: readonly ExprNode[],
+  n: ExprNode & { type: 'CallExpression' },
   args: readonly (UnitRead | undefined)[],
-): string | undefined {
+): SyntaxProblem | undefined {
+  const parts = n.arguments;
   const wrong = args.findIndex((a) => !canBeIn(a, UNITS.ohm));
-  if (wrong < 0) return undefined;
+  if (!n.infix || wrong < 0) return undefined;
+  const { from: at, to } = n.infix;
   const only = 'The sign `||` is for resistances only';
-  return [UNITS.F, UNITS.S].some((unit) => args.every((a) => canBeIn(a, unit)))
-    ? `${only}, so write \`${parts.map(printExpr).join(' + ')}\`.`
-    : `${only}, and \`${printExpr(parts[wrong])}\` is not a resistance.`;
+  const all = (unit: Powers): boolean => args.every((a) => canBeIn(a, unit));
+  const refused = all(UNITS.F) ? 'capacitances' : all(UNITS.S) ? 'conductances' : 'not-resistance';
+  if (refused === 'not-resistance')
+    return {
+      at,
+      to,
+      refused,
+      problem: `${only}, and \`${printExpr(parts[wrong])}\` is not a resistance.`,
+    };
+  const sum = parts.map(printExpr).join(' + ');
+  return { at, to, refused, problem: `${only}, so write \`${sum}\`.`, use: [sum] };
 }
 
 /**
@@ -193,7 +203,7 @@ export function readUnit(
   resolve: (name: string) => UnitRead | undefined,
 ): ExpressionUnits {
   let clash: UnitClash | undefined;
-  let refused: string | undefined;
+  let refused: SyntaxProblem | undefined;
   const open = new Set<string>();
 
   /** The one unit of two values that must have the same; `how` says what joins them. */
@@ -241,7 +251,7 @@ export function readUnit(
     const fn = n.callee.type === 'Identifier' ? n.callee.name : '';
     const args = n.arguments.map(read);
     const [first] = args;
-    if (n.infix) refused ??= notInParallel(n.arguments, args);
+    refused ??= notInParallel(n, args);
     switch (fn) {
       case 'sqrt':
         return first && power(first, 0.5);

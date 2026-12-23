@@ -38,8 +38,8 @@ jsep.removeUnaryOp('!');
 /** What the engine says of each form that it refuses (SyntaxProblem.problem). */
 const REFUSED = {
   log: 'The name `log` stands for two functions, so write `ln` or `log10`.',
-  '&&': 'Write `and` for a logical and.',
-  '!': 'Write `not` for a logical not.',
+  and: 'Write `and` for a logical and.',
+  not: 'Write `not` for a logical not.',
   or: 'The sign `||` means in parallel, so write `or` for a logical or.',
   mixed: 'Beside another operator, `||` needs brackets, as in `gm*(ro1 || ro2)`.',
 };
@@ -47,9 +47,9 @@ const REFUSED = {
 /** The error of an expression that the engine refuses, from the sentence that says why. */
 export const refusal = (why: string): ExprError => new ExprError(why.replaceAll('`', '"'));
 
-/** Stops at the character `at`, for a form that the engine refuses. */
-function refuse({ index }: jsep.HookScope, why: string, at = index): never {
-  throw Object.assign(refusal(why), { index: at, description: why, refused: true });
+/** Stops at a form that the engine refuses, which stands in the characters from `at` to `to`. */
+function refuse(refused: RefusedForm, at: number, to: number, why: string, use?: string[]): never {
+  throw Object.assign(refusal(why), { index: at, to, description: why, refused, use });
 }
 
 jsep.plugins.register({
@@ -58,7 +58,7 @@ jsep.plugins.register({
     jsep.hooks.add('gobble-expression', function (env) {
       const node = either(this);
       if (!node) return;
-      if (this.char === '?') condition(this, node);
+      if (this.char === '?') condition(node);
       env.node = node;
     });
     jsep.hooks.add('gobble-token', function (env) {
@@ -68,9 +68,10 @@ jsep.plugins.register({
         const argument = gobblePower(this);
         if (!argument) this.throwError('missing unaryOp argument');
         env.node = { type: 'UnaryExpression', operator, argument, prefix: true };
-      } else if (operator === '!') refuse(this, REFUSED['!']);
-      else if (matchAt(this, /log\s*\(/y)) refuse(this, REFUSED.log);
-      else env.node = gobbleNumber(this);
+      } else if (operator === '!') refuse('not', this.index, this.index + 1, REFUSED.not, ['not']);
+      else if (matchAt(this, /log\s*\(/y)) {
+        refuse('log', this.index, this.index + 3, REFUSED.log, ['log10', 'ln']);
+      } else env.node = gobbleNumber(this);
     });
   },
 });
@@ -104,10 +105,10 @@ function joined(
 ): jsep.PossibleExpression {
   let left = part(parser);
   while (left && take(parser, sign)) {
-    condition(parser, left);
+    condition(left);
     const right = part(parser);
     if (!right) return parser.throwError(`Expected expression after ${sign}`);
-    condition(parser, right);
+    condition(right);
     left = { type: 'BinaryExpression', operator: sign, left, right };
   }
   return left;
@@ -120,18 +121,25 @@ function negated(parser: jsep.HookScope): jsep.PossibleExpression {
   if (!take(parser, 'not')) return parallel(parser);
   const argument = negated(parser);
   if (!argument) return parser.throwError('Expected expression after not');
-  condition(parser, argument);
+  condition(argument);
   return { type: 'UnaryExpression', operator: 'not', argument, prefix: true };
 }
 
 /** Refuses a parallel value as a condition: whoever writes it means a logical or. */
-function condition(parser: jsep.HookScope, node: jsep.Expression): void {
-  if (isParallel(node as unknown as Node)) refuse(parser, REFUSED.or);
+function condition(node: jsep.Expression): void {
+  const { infix } = node as unknown as CallExpression;
+  if (infix) refuseSign('or', infix.sign);
 }
+
+/** Refuses the operator at `at`, `||` or `&&`: as a logical one, or for want of brackets. */
+const refuseSign = (form: 'or' | 'and' | 'mixed', at: number): never =>
+  refuse(form, at, at + 2, REFUSED[form], form === 'mixed' ? undefined : [form]);
 
 /** Reads `a || b || c`, which is the call `par(a, b, c)` in another form. */
 function parallel(parser: jsep.HookScope): jsep.PossibleExpression {
   const parts: jsep.Expression[] = [];
+  parser.gobbleSpaces();
+  const start = parser.index;
   let sign = 0;
   do {
     parser.gobbleSpaces();
@@ -142,14 +150,15 @@ function parallel(parser: jsep.HookScope): jsep.PossibleExpression {
     if (parts.length || parser.expr.startsWith(PARALLEL, parser.index)) {
       sign ||= parser.index;
       if (!isSingle(parser, from))
-        refuse(parser, /[<>=]=?|!=/.test(String(part.operator)) ? REFUSED.or : REFUSED.mixed, sign);
+        refuseSign(/[<>=]=?|!=/.test(String(part.operator)) ? 'or' : 'mixed', sign);
     }
     parts.push(part);
   } while (take(parser, PARALLEL));
-  if (parser.expr.startsWith('&&', parser.index)) refuse(parser, REFUSED['&&']);
+  if (parser.expr.startsWith('&&', parser.index)) refuseSign('and', parser.index);
   if (parts.length === 1) return parts[0];
   const callee = { type: 'Identifier', name: 'par' };
-  return { type: 'CallExpression', callee, arguments: parts, infix: true };
+  const to = start + parser.expr.slice(start, parser.index).trimEnd().length;
+  return { type: 'CallExpression', callee, arguments: parts, infix: { from: start, to, sign } };
 }
 
 /** Whether the text from `from` to where the parser stands is one value: a name, a number, a call,
@@ -193,14 +202,21 @@ function gobbleNumber(parser: jsep.HookScope): jsep.Expression | undefined {
     parser.index += raw.length;
     return { type: 'Literal', value, raw };
   }
+  const end = parser.index + raw.length;
   if (letters === 'K')
     refuse(
-      parser,
+      'kelvin',
+      parser.index,
+      end,
       `The number \`${raw}\` can be in thousands or in kelvins, so write \`${digits}k\` or \`${digits}\`.`,
+      [`${digits}k`, digits],
     );
   const prefix = withoutUnit(letters);
-  if (prefix !== undefined)
-    refuse(parser, `A number in an equation has no unit, so write \`${digits}${prefix}\`.`);
+  if (prefix !== undefined) {
+    const use = digits + prefix;
+    const why = `A number in an equation has no unit, so write \`${use}\`.`;
+    refuse('unit', parser.index, end, why, [use]);
+  }
   return undefined;
 }
 
@@ -231,8 +247,9 @@ interface CallExpression {
   type: 'CallExpression';
   arguments: Node[];
   callee: Node;
-  /** Set on a call of `par` that the expression writes as `a || b`. */
-  infix?: true;
+  /** Set on a call of `par` that the expression writes as `a || b`: its characters, from the first
+   *  value to the end of the last one, and the first `||` between them. */
+  infix?: { readonly from: number; readonly to: number; readonly sign: number };
 }
 interface ConditionalExpression {
   type: 'ConditionalExpression';
@@ -253,7 +270,7 @@ type Node = ExprNode;
 
 /** Whether an expression is written `a || b`. */
 export const isParallel = (n: ExprNode): n is CallExpression =>
-  n.type === 'CallExpression' && n.infix === true;
+  n.type === 'CallExpression' && n.infix !== undefined;
 
 // --- known function names ----------------------------------------------------
 
@@ -290,6 +307,12 @@ const REGISTERED: Record<
     arityHelp?: string;
   }
 > = {};
+
+/** The name of every function that an expression can call. */
+export const functionNames = (): readonly string[] => [
+  ...FUNCTION_NAMES,
+  ...Object.keys(REGISTERED),
+];
 
 /** The units a registered function works in: the unit of each argument, absent for one that takes
  *  any unit, and the unit of its result, in which `arg1`, `arg2`, … are the units of the
@@ -352,15 +375,40 @@ export function parse(src: string): ExprNode {
   }
 }
 
+/** A form that the engine refuses:
+ *
+ *  - `log`: a call of `log`, which can be `ln` or `log10`;
+ *  - `and`, `or`, `not`: a logical operator written as `&&`, `||` or `!`;
+ *  - `mixed`: `||` beside another operator without brackets;
+ *  - `kelvin`: a number such as `10K`, in thousands or in kelvins;
+ *  - `unit`: a number with its unit, such as `1.5V`;
+ *  - `capacitances`, `conductances`: `||` between two of these, which add in parallel;
+ *  - `not-resistance`: `||` on any other value that is not a resistance. */
+export type RefusedForm =
+  | 'log'
+  | 'and'
+  | 'or'
+  | 'not'
+  | 'mixed'
+  | 'kelvin'
+  | 'unit'
+  | 'capacitances'
+  | 'conductances'
+  | 'not-resistance';
+
 /** Why the engine does not read an expression. */
 export interface SyntaxProblem {
   /** The character where the parser stops, from 0, in the expression as the sheet writes it. */
   readonly at?: number;
+  /** The character after the part that is wrong, where the problem is about one part. */
+  readonly to?: number;
   /** The parser's description. */
   readonly problem: string;
-  /** Set where the expression is well formed and the engine refuses it. `problem` is then a sentence
-   *  that says what to write, with each name and expression in backticks. */
-  readonly refused?: true;
+  /** Set where the expression is well formed and the engine refuses it: which form it has. `problem`
+   *  is then a sentence that says what to write, with each name and expression in backticks. */
+  readonly refused?: RefusedForm;
+  /** What to write in place of the characters from `at` to `to`, each a choice of the designer. */
+  readonly use?: readonly string[];
 }
 
 /** Why the parser refuses `src`. Undefined for an expression that parses. */
@@ -369,11 +417,13 @@ export function syntaxAt(src: string): SyntaxProblem | undefined {
     jsep(asciiMinus(src));
     return undefined;
   } catch (e) {
-    const { index, description, message, refused } = e as Partial<Record<string, unknown>>;
+    const { index, description, message, to, refused, use } = e as Partial<
+      Error & { index: number; description: string } & SyntaxProblem
+    >;
     return {
       ...(typeof index === 'number' ? { at: index } : {}),
       problem: typeof description === 'string' ? description : String(message ?? e),
-      ...(refused ? { refused: true } : {}),
+      ...(refused ? { to, refused, ...(use ? { use } : {}) } : {}),
     };
   }
 }

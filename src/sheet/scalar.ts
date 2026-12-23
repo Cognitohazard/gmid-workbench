@@ -34,7 +34,7 @@ export const sheetScope = (
   return {
     ...scalarScope(values),
     ...(named.length ? { named } : {}),
-    refused: (src) => unitRefusal(tree, src, path),
+    refused: (src) => unitRefusal(tree, src, path)?.problem,
   };
 };
 

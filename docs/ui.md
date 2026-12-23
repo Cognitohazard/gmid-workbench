@@ -875,6 +875,46 @@ In the Picker, a display unit can change the number that the engine receives. A 
 field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversionText` in
 `pickerSpec.ts`).
 
+### A typed expression
+
+A designer types an expression in one line, and `ExpressionField.svelte` reads it while it is still a
+text. The Viewer uses this field for the custom quantity of a chart axis.
+
+A list completes the name at the cursor. It opens at the second letter of a name, or directly after a
+dot. Each entry gives the name, its meaning and its unit. The meaning is the label of the quantity in
+`src/namespace.ts`, so the list and a chart title use the same words. The first entry is already
+chosen. Up and Down move through the list, Enter or Tab takes the chosen name, and a click takes any
+name. A function comes with its opening bracket. The list holds only the names that the field can
+read, so a quantity whose column is missing from the table is not in it.
+
+Enter, or leaving the field, accepts the line. A line with a mistake is not accepted. The text stays,
+a wavy underline marks the mistake, and one short sentence under the controls says what is wrong.
+The chart, its title and its axis keep the last accepted expression. Escape closes the list first,
+and then it gives the last accepted expression back.
+
+The message has a button for each clear correction, two at most. The app never corrects a line by
+itself, because only the designer knows what the line means. These are the messages:
+
+| Typed                | Message                                              | Buttons                    |
+| -------------------- | ---------------------------------------------------- | -------------------------- |
+| `2 gm`               | A \* is missing.                                     | `add it`                   |
+| `gmm`                | gmm is not defined.                                  | `use gm`                   |
+| `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
+| `10K`                | 10K has two meanings.                                | `use 10k`, `use 10`        |
+| `1.5V`               | A number has no unit here.                           | `use 1.5`                  |
+| `gm*ro1 \|\| ro2`    | Put the parallel part in brackets.                   | `use gm*(ro1 \|\| ro2)`    |
+| `cgs \|\| cgd`       | Capacitors in parallel add.                          | `use cgs + cgd`            |
+| `gm \|\| gds`        | Conductances in parallel add.                        | `use gm + gds`             |
+| `ro \|\| gm`         | \|\| is for resistances only.                        | none                       |
+| `sqrt gm`            | Put what sqrt reads in brackets.                     | none                       |
+| `ft`, without `cgg`  | ft needs the cgg column, which this table lacks.     | none                       |
+
+The name on a button is the nearest name that the field can read (`meantName` in
+`src/expr/typing.ts`). A name that differs only in its case, `_` or `.` comes first, then one with a
+doubled letter, then one that is one or two letters away. If two names are equally near, the message
+has no button. The brackets for `||` are the ones that put resistances in parallel, by the units of
+the names. If more than two places for them do, the message has no button.
+
 ### The feasible range of each choice
 
 The Sensitivity tab answers two questions about each [choice](terms.md#choice). How far can it move
