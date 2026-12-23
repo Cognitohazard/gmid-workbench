@@ -5,9 +5,11 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
 import { carriedBlockWiring, carriedConvention, carriedDocWiring, nodesProblems } from './nodes';
 import { sanitizeSheet } from './load';
+import { describe as describeItem } from './describe';
 import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
 import { asRead, heldDocument, unwired } from './lines.fixtures';
@@ -662,6 +664,25 @@ describe('the current balance at imposed nodes and lone terminals', () => {
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'netlist', names: ['t'] } },
     });
+  });
+
+  it('leaves the verdict undetermined where an input drain of an OTA is on the wrong node', () => {
+    const doc = structuredClone(librarySheet('otas/five-transistor-ota.json'));
+    doc.params.find((p) => p.name === 'vos_target')!.value = 0.03;
+    const run = (d: SheetDoc) => runSheet(d, ekvTable(), undefined, REFS);
+    expect(run(doc).verdict?.verdict).toBe('feasible');
+    // Both input drains are on the output, so only the diode of the mirror is left on its node.
+    (doc.blocks!.find((b) => b.name === 'inr')!.nodes as DeviceNodes).d = 'out';
+    const r = run(doc);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const item = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
+    const { lines, fixText } = describeItem(item, [], { list: r.items });
+    expect(lines.join(' ')).toContain(
+      'The current of transistor ldr arrives at node mir, but nothing takes it from there.',
+    );
+    expect(fixText).toBe(
+      'Correct the nodes of the transistors there, or connect the part that takes the current.',
+    );
   });
 });
 

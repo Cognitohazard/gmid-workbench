@@ -18,7 +18,6 @@ import {
   widthInvariant,
   type CircuitGraph,
   type StructureRelation,
-  type UnknownKind,
   type NameMeaning,
   type SheetTree,
 } from './structure';
@@ -60,12 +59,19 @@ export interface Reading {
 /** One step of the calculation. */
 export type Step =
   /** A param that nothing calculates: a typed value, or one the engine searches for. */
-  | { readonly kind: 'param'; readonly cell: number; readonly level: string; readonly name: string }
+  | {
+      readonly kind: 'param';
+      /** The unknown of the graph that it gives. */
+      readonly id: string;
+      readonly cell: number;
+      readonly level: string;
+      readonly name: string;
+    }
   /** A param that an expression gives (what the parent sets, or a solved relation that is an
    *  assignment), an equation, the voltage of a node, or the current of a component. */
   | {
       readonly kind: 'expression';
-      readonly of: Exclude<UnknownKind, 'device'>;
+      readonly id: string;
       readonly cell: number;
       readonly level: string;
       readonly name: string;
@@ -190,7 +196,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
   const param = (id: string): void => {
     const u = kind.get(id)!;
     const name = u.name.slice(u.level.length);
-    steps.set(id, { kind: 'param', cell: place(id), level: u.level, name });
+    steps.set(id, { kind: 'param', id, cell: place(id), level: u.level, name });
     reads.set(id, []);
   };
   for (const x of graph.relations) {
@@ -210,7 +216,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
       const u = kind.get(id)!;
       steps.set(id, {
         kind: 'expression',
-        of: u.kind as Exclude<UnknownKind, 'device'>,
+        id,
         cell: place(id),
         level: u.level,
         name: u.name.slice(u.level.length),
@@ -561,8 +567,10 @@ export class Calculation {
             this.param(step, trial, this.typed.get(step.level)?.get(step.name)),
           );
         case 'expression': {
-          const v = this.withholds(step) ? undefined : finite(valueOf(step.reading, pass));
-          return put(step.cell, step.of === 'param' ? this.param(step, trial, v) : v);
+          const v = this.held.withheld?.has(step.id)
+            ? undefined
+            : finite(valueOf(step.reading, pass));
+          return put(step.cell, step.id.startsWith('p:') ? this.param(step, trial, v) : v);
         }
         case 'statement': {
           const v = finite(valueOf(step.reading, pass));
@@ -593,11 +601,6 @@ export class Calculation {
     if (imposed === undefined && this.order.sides.get(id)?.calculated === false)
       return finite(own(trial, id));
     return finite(imposed ?? given);
-  }
-
-  private withholds(step: { readonly of: string; level: string; name: string }): boolean {
-    const { withheld } = this.held;
-    return withheld?.has(`${step.of[0]}:${step.level}${step.name}`) === true;
   }
 
   /** What a loop reads of a quantity that a transistor's line states: the stated number. A property

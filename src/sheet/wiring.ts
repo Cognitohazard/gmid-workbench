@@ -376,6 +376,33 @@ interface StatedCurrent {
   readonly current: number;
 }
 
+/** The error of a node whose currents all flow one way. No statement can balance it. */
+function oneWayError(
+  w: string,
+  currents: readonly NodeCurrent[],
+  branches: readonly { terminal: string; current: number }[],
+): QAWarning {
+  const flowing = branches.filter((b) => b.current !== 0);
+  const into = flowing.some((b) => b.current > 0);
+  const [flow, them] = flowing.length > 1 ? ['flow', 'them'] : ['flows', 'it'];
+  return {
+    rule: 'sheet-nodes',
+    severity: 'error',
+    message:
+      `the currents at node ${w} do not balance: ` +
+      `${flowing.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ')} ${flow} ` +
+      `${into ? `into the node, and nothing takes ${them}` : `out of the node, and nothing brings ${them}`}`,
+    location: 'nodes',
+    about: {
+      kind: 'netlist',
+      problem: 'one-way',
+      wires: [w],
+      devices: [...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : [])))],
+      way: into ? 'in' : 'out',
+    },
+  };
+}
+
 /** The current balance at every node that a drain or a source sits on: the sums, the warnings for
  *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors
  *  for nodes whose current has nowhere to go, and the notes for nodes left unbalanced. */
@@ -491,23 +518,7 @@ function currentBalance(
         const said = into(currents, c)!;
         unbalanced(w, source ? [...said, { terminal: source.terminal, current: -residual }] : said);
       }
-    if (rule === 'stuck')
-      stuck.push({
-        rule: 'sheet-nodes',
-        severity: 'error',
-        message:
-          `the currents at node ${w} do not balance: ` +
-          `${branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ')} all flow ` +
-          `${residual > 0 ? 'into the node, and nothing takes them' : 'out of the node, and nothing brings them'}`,
-        location: 'nodes',
-        about: {
-          kind: 'netlist',
-          problem: 'one-way',
-          wires: [w],
-          devices: [...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : [])))],
-          way: residual > 0 ? 'in' : 'out',
-        },
-      });
+    if (rule === 'stuck') stuck.push(oneWayError(w, currents, branches));
     else if (!isImposed) unbalanced(w, branches);
     // An imposed wire where currents arrive and leave — an output the application holds — hides an
     // imbalance in the source that imposes it. A rail, where every current flows the same way, is the
@@ -657,6 +668,10 @@ function nodesCheck(
   }
   const valueOf = (s: VoltageStatement): number | undefined => values.get(s);
   const repeated = plan.left.filter((s): s is CurrentStatement => !isVoltage(s));
+  const typedCurrent = ({ expr }: CurrentStatement): number | undefined => {
+    const current = said({ ...expr, post: false });
+    return current === undefined || !Number.isFinite(current) ? undefined : current;
+  };
   const blocks = blocksOf(plan, valueOf);
   const nodes = nodeVoltages(plan, blocks, closureTol, (w) => cellOf(nodeId(w)));
   // The resistors whose current Kirchhoff's current law gives. The voltages give the other ones.
@@ -674,16 +689,16 @@ function nodesCheck(
       e.element.kind === 'R' && !lawful.has(componentId(e)) && !(levels[e.from] && levels[e.to])
         ? undefined
         : cellOf(componentId(e)),
-    stated: repeated.flatMap(({ label, expr }) => {
-      const current = said({ ...expr, post: false });
-      return current === undefined ? [] : [{ device: label, current: Math.abs(current) }];
+    stated: repeated.flatMap((s) => {
+      const current = typedCurrent(s);
+      return current === undefined ? [] : [{ device: s.label, current }];
     }),
   };
 
   // The statements that could not be read.
   const unread = statements.filter((s) => valueOf(s) === undefined);
-  /** A name that the sheet does not define, where that is why a typed voltage gives no number. */
-  const undefinedIn = ({ expr }: VoltageStatement): string | undefined => {
+  /** A name that the sheet does not define, where that is why a statement gives no number. */
+  const undefinedIn = ({ expr }: { expr?: CurrentStatement['expr'] }): string | undefined => {
     if (!expr) return undefined;
     const { src, at } = sourceOf(expr.src, expr.at, expr.place);
     return tree.reads(src, at.path, false).unplaced[0];
@@ -708,6 +723,14 @@ function nodesCheck(
             : undefined;
       if (typeof signs === 'string') return [signs];
       return why ? [`the wiring check leaves out ${who}, because ${why}`] : [];
+    }),
+    ...repeated.flatMap((s) => {
+      if (typedCurrent(s) !== undefined) return [];
+      const missing = undefinedIn(s);
+      return [
+        `the wiring check does not compare the current of ${deviceWords(s.label)}, because its id gives no number` +
+          (missing === undefined ? '' : `. The sheet does not define ${missing}`),
+      ];
     }),
     ...unread.flatMap((s) =>
       s.terminal

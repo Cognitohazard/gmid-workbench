@@ -47,7 +47,7 @@ import {
 import type { Asked, Circuit } from './circuit';
 import {
   Report,
-  unreadAt,
+  stoppedBy,
   valueText,
   type Failed,
   type PairNames,
@@ -2094,28 +2094,22 @@ function refuseOutside(ctx: SolveContext, solving: OpenSheet): void {
  * count, and the params that wait on one of them.
  */
 function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefined {
-  const { gates, options, circuit } = ctx.run;
+  const { options, circuit } = ctx.run;
   const { graph, levels } = circuit;
   const relations = relationsOf(graph);
   const own = `p:${id}`;
   const seen = new Set([own]);
+  /** Whether it is a block that is not evaluated, or a transistor with no table or beyond its table. */
+  const isBlock = ({ level, name }: Origin): boolean =>
+    !levels.has(level) ||
+    (name === OWN_DEVICE && (!levels.get(level)?.table || ctx.beyond.has(level)));
   const read = (x: StructureRelation): Origin | undefined => {
     for (const v of x.reads) {
       if (seen.has(v)) continue;
       seen.add(v);
-      const name = v.slice('p:'.length);
-      const level =
-        v.startsWith('p:') || v.startsWith('e:') || v.startsWith('d:') ? sheetOf(name) : '';
-      if (!levels.has(level)) return unreadAt(levels, level);
-      if (v.startsWith('p:')) {
-        if (isImposed(options.imposed, name)) continue;
-        const from = ctx.unfound.get(name);
-        if (from && (!blocks || !levels.has(from.level) || from.name === OWN_DEVICE)) return from;
-      }
-      if (v.startsWith('d:') && (!levels.get(level)?.table || ctx.beyond.has(level)))
-        return { level, name: OWN_DEVICE };
-      const gate = blocks ? undefined : gates.withheld.get(v);
-      if (gate) return gate;
+      if (v.startsWith('p:') && isImposed(options.imposed, v.slice('p:'.length))) continue;
+      const stop = stoppedBy(v, circuit, ctx);
+      if (stop && (!blocks || isBlock(stop))) return stop;
       const by = relations.get(v);
       const from = by && by.determines !== null ? read(by) : undefined;
       if (from) return from;
