@@ -467,38 +467,41 @@ test('design sheet: a missed advisory requirement is marked as a miss, and only 
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
-  // At the default gm/ID = 12 two checks fail: headroom, a physical limit, and the GBW. A physical
-  // limit always decides, so it has no box.
+  // At the default gm/ID = 12 and a noise target of 5 nV/√Hz, two checks fail: headroom, a physical
+  // limit, and the noise, which is advisory. A physical limit always decides, so it has no box.
+  const vn = sp.locator('.svar[data-param="vn_target"]').locator('.num');
+  await vn.fill('5');
+  await vn.blur();
   const headroom = sp.locator('.srules tr[data-check="headroom"]');
-  const gbw = sp.locator('.srules tr[data-check="gbw-margin"]');
-  const box = gbw.getByRole('checkbox', { name: /is critical$/ });
-  await box.uncheck();
+  const noise = sp.locator('.srules tr[data-check="noise-spec"]');
+  const box = noise.getByRole('checkbox', { name: /is critical$/ });
+  await expect(box).not.toBeChecked();
   await expect(headroom).toHaveClass(/st-fail/);
   await expect(headroom).toHaveClass(/hl/);
   await expect(headroom.locator('[data-critical]')).toHaveCount(0);
-  await expect(gbw).toHaveClass(/st-fail/);
-  await expect(gbw).not.toHaveClass(/hl/);
-  await expect(gbw.locator('.g')).toHaveText('✗');
-  await expect(gbw.locator('.rmar')).toHaveClass(/neg/);
+  await expect(noise).toHaveClass(/st-fail/);
+  await expect(noise).not.toHaveClass(/hl/);
+  await expect(noise.locator('.g')).toHaveText('✗');
+  await expect(noise.locator('.rmar')).toHaveClass(/neg/);
 
-  // At a lower gm/ID the headroom holds. The missed GBW leaves the design feasible, and the
+  // At a lower gm/ID the headroom holds. The missed noise target leaves the design feasible, and the
   // headline names it.
   const gmId = sp.locator('.svar[data-param="gm_id"]').locator('.num');
   await gmId.fill('8');
   await gmId.blur();
   const badge = sp.locator('[data-feasibility]');
   await expect(badge).toHaveAttribute('data-verdict', 'feasible');
-  await expect(gbw).toHaveClass(/st-fail/);
+  await expect(noise).toHaveClass(/st-fail/);
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /^\s*Feasible at tt, but .+ misses its advisory target: .+ against at least .+\.\s*$/,
+    /^\s*Feasible at tt, but .+ misses its advisory target: .+ against at most .+\.\s*$/,
   );
 
   // As a critical requirement, the same miss decides the verdict. The row keeps its place.
-  const place = await gbw.evaluate((e) => [...e.parentElement!.children].indexOf(e));
+  const place = await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e));
   await box.check();
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(gbw).toHaveClass(/hl/);
-  expect(await gbw.evaluate((e) => [...e.parentElement!.children].indexOf(e))).toBe(place);
+  await expect(noise).toHaveClass(/hl/);
+  expect(await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e))).toBe(place);
 });
 
 test('design sheet: a second sweep param renders a 2-D feasibility heatmap, persisted', async ({
