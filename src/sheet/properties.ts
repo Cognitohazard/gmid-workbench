@@ -27,8 +27,9 @@ import {
   type SheetDoc,
   type SheetBlockReport,
   type SheetResult,
+  type SizingReport,
 } from './types';
-import { linesOf } from './lines';
+import { blockWires, deviceWires, linesOf, placementsOf } from './lines';
 import { partsOf, reach, relationsOf, treeOf, type StructureRelation } from './structure';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
@@ -144,6 +145,7 @@ export function devicePropertySensitivities(
   const columns: PropertyColumn[] = [];
   const moved = new Set<string>();
   for (const { device, point, placements } of sizedDevices(r.doc, base)) {
+    if (!point) continue;
     const placed = placements > 1 ? { placements } : {};
     for (const key of SMALL_SIGNAL_KEYS) {
       if (!(key in point)) {
@@ -267,19 +269,31 @@ export function devicePropertySensitivities(
 export const deviceWords = (device: string): string =>
   device === OWN_DEVICE ? 'the sheet’s own device' : device;
 
-/** Every device the base run sized, by path as findings name it, with its operating point (the
- *  quantities its table gave, see operatingPointOf) and how many places its block puts it. */
-function sizedDevices(
-  doc: SheetDoc,
-  base: SheetResult,
-): { device: string; point: Record<string, number>; placements: number }[] {
-  const out: { device: string; point: Record<string, number>; placements: number }[] = [];
+/** A transistor that a run sized, by path as findings name it: one width and length, in as many places
+ *  as its nodes are written. */
+export interface SizedTransistor {
+  readonly device: string;
+  readonly W: number;
+  readonly L: number;
+  readonly placements: number;
+  /** The quantities its table gave (see operatingPointOf). Absent for a block of a run that did not
+   *  keep them (RunOptions.operatingPoint). */
+  readonly point?: Record<string, number>;
+}
+
+/** Every transistor that the run `base` of `doc` sized. `doc` has its blocks resolved. */
+export function sizedDevices(doc: SheetDoc, base: SheetResult): SizedTransistor[] {
+  const out: SizedTransistor[] = [];
+  const add = (
+    device: string,
+    { W, L }: SizingReport,
+    wires: ReturnType<typeof placementsOf>,
+    point: SizedTransistor['point'],
+  ): void => {
+    out.push({ device, W, L, placements: wires?.length ?? 1, ...(point ? { point } : {}) });
+  };
   if (base.sizing?.ok)
-    out.push({
-      device: OWN_DEVICE,
-      point: operatingPointOf(base.values, base.sizing),
-      placements: 1,
-    });
+    add(OWN_DEVICE, base.sizing, deviceWires(doc), operatingPointOf(base.values, base.sizing));
   const walk = (
     d: SheetDoc | undefined,
     reports: readonly SheetBlockReport[] | undefined,
@@ -288,12 +302,8 @@ function sizedDevices(
     for (const rep of reports ?? []) {
       const block = d?.blocks?.find((b) => b.name === rep.name);
       const at = childPath(path, rep.name);
-      if (rep.sizing?.ok && rep.point)
-        out.push({
-          device: at,
-          point: rep.point,
-          placements: Array.isArray(block?.nodes) ? block.nodes.length : 1,
-        });
+      if (d && rep.sizing?.ok)
+        add(at, rep.sizing, block?.doc && deviceWires(block.doc, blockWires(d, block)), rep.point);
       walk(block?.doc, rep.blocks, at);
     }
   };

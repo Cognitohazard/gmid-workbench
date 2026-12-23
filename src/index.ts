@@ -8,6 +8,7 @@ export * from './units';
 export * from './grid';
 export { diodeGrid, fineGrid, interpolate, sliceGrid, storedReads } from './read';
 export type { DiodeFold, Shift, ShiftBy, StoredRead } from './read';
+export { axisRead, curveAt, type AxisRead } from './read/axis';
 export * from './parse';
 export * from './import';
 export * from './qa';

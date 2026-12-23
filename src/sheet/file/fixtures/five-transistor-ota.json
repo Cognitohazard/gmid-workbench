@@ -1,0 +1,74 @@
+{
+  "formatVersion": 3,
+  "title": "5T OTA",
+  "params": [
+    { "name": "VDD", "label": "supply", "owner": "spec", "value": 1.8, "unit": "V" },
+    { "name": "CL", "label": "load capacitance", "owner": "spec", "value": 2e-12, "unit": "F" },
+    { "name": "Av_target", "label": "gain", "owner": "spec", "value": 15, "unit": "V/V", "displayUnit": "dB" },
+    { "name": "GBW_target", "label": "GBW", "owner": "spec", "value": 8e6, "unit": "Hz" },
+    { "name": "SR_target", "label": "slew rate", "owner": "spec", "value": 5e6, "unit": "V/s", "displayUnit": "V/µs" },
+    { "name": "vn_target", "label": "input noise", "owner": "spec", "value": 3e-8, "unit": "V/sqrt(Hz)", "displayUnit": "nV/sqrt(Hz)" },
+    { "name": "vos_target", "label": "offset", "owner": "spec", "value": 0.01, "unit": "V" },
+    { "name": "PM_target", "label": "phase margin", "owner": "spec", "value": 60, "unit": "deg" },
+    { "name": "V_out_dc", "label": "output DC voltage", "owner": "spec", "value": 0.9, "unit": "V" },
+    { "name": "CM_dc", "label": "input CM", "owner": "spec", "value": 1.1, "unit": "V", "operatingRange": { "min": 1, "max": 1.35 } },
+    { "name": "I_tail", "label": "tail current", "owner": "choice", "value": 2e-5, "unit": "A", "range": { "min": 2e-6, "max": 2e-4 } },
+    { "name": "gm_id_in", "label": "gm/ID of in", "owner": "choice", "value": 12, "unit": "S/A", "range": { "min": 6, "max": 18 } },
+    { "name": "gm_id_ld", "label": "gm/ID of ld", "owner": "choice", "value": 8, "unit": "S/A", "range": { "min": 4, "max": 14 } },
+    { "name": "gm_id_tail", "label": "gm/ID of tail", "owner": "choice", "value": 10, "unit": "S/A", "range": { "min": 4, "max": 16 } },
+    { "name": "L_in", "label": "L of in", "owner": "choice", "value": 5e-7, "unit": "m", "range": { "min": 1.8e-7, "max": 2e-6 } },
+    { "name": "L_tail", "label": "L of tail", "owner": "choice", "value": 5e-7, "unit": "m", "range": { "min": 1.8e-7, "max": 2e-6 } },
+    { "name": "L_ld", "label": "L of ld", "owner": "choice", "value": 5e-7, "unit": "m", "range": { "min": 1.8e-7, "max": 2e-6 } }
+  ],
+  "ports": ["vdd", "vinp", "vinn", "out"],
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc" },
+  "required": { "V(out)": "V_out_dc" },
+  "feedback": { "out": "vinn" },
+  "blocks": [
+    {
+      "name": "bias",
+      "ref": "mirrors-bias/nmos-bias-reference",
+      "ports": { "vdd": "vdd", "vb": "vbn" },
+      "params": { "I_ref": "I_tail", "L_ref": "L_tail", "gm_id_ref": "gm_id_tail" }
+    }
+  ],
+  "transistors": [
+    { "name": "tail", "type": "n", "d": "tail", "g": "vbn", "s": "gnd", "b": "gnd", "L": "L_tail", "W": "bias.ref.W" },
+    { "name": "in", "type": "n", "d": "out", "g": "vinn", "s": "tail", "b": "gnd", "L": "L_in", "gm_id": "gm_id_in" },
+    { "name": "inr", "type": "n", "d": "mir", "g": "vinp", "s": "tail", "b": "gnd", "L": "L_in", "W": "in.W" },
+    { "name": "ldr", "type": "p", "d": "mir", "g": "mir", "s": "vdd", "b": "vdd", "L": "L_ld", "gm_id": "gm_id_ld" },
+    { "name": "ld", "type": "p", "d": "out", "g": "mir", "s": "vdd", "b": "vdd", "L": "L_ld", "W": "ldr.W" }
+  ],
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
+  "equations": [
+    { "name": "gm_pair", "expr": "(inr.gm*ld.gm/ldr.gm + in.gm)/2", "unit": "S" },
+    { "name": "Rout", "expr": "1/(in.gds + ld.gds)", "unit": "ohm" },
+    { "name": "Av", "expr": "gm_pair*Rout", "unit": "V/V" },
+    { "name": "p_out", "expr": "1/(2*pi*Rout*CL)", "unit": "Hz" },
+    { "name": "GBW", "expr": "Av*p_out", "unit": "Hz" },
+    { "name": "p_mir", "expr": "ldr.gm/(2*pi*(ldr.cgg + ld.cgg))", "unit": "Hz" },
+    { "name": "z_mir", "expr": "2*p_mir", "unit": "Hz" },
+    { "name": "PM", "expr": "180 - (atan(GBW/p_out) + atan(GBW/p_mir) - atan(GBW/z_mir))*180/pi", "unit": "deg" },
+    { "name": "SR", "expr": "tail.id/CL", "unit": "V/s" },
+    {
+      "name": "vn_in",
+      "expr": "sqrt(inr.vnth_m^2 + in.vnth_m^2 + (ldr.vnth_m*ld.gm/gm_pair)^2 + (ld.vnth_m*ld.gm/gm_pair)^2)",
+      "unit": "V/sqrt(Hz)"
+    },
+    { "name": "vos", "expr": "sqrt((inr.vos_mm^2 + in.vos_mm^2)/2 + (ldr.vos_mm*ldr.gm/gm_pair)^2)", "unit": "V" },
+    { "name": "vos_sys", "expr": "abs(inr.vgs - in.vgs)", "unit": "V" },
+    { "name": "tail_headroom", "expr": "tail.vds - tail.vdsat", "unit": "V" },
+    { "name": "cgg_in", "expr": "(inr.cgg + in.cgg)/2", "unit": "F" },
+    { "name": "I_q", "expr": "tail.id", "unit": "A" }
+  ],
+  "headroom": { "min": 0.05, "kind": "advisory" },
+  "checks": [
+    { "id": "gain-spec", "label": "gain", "kind": "critical", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    { "id": "gbw-spec", "label": "GBW", "kind": "critical", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    { "id": "pm-spec", "label": "phase margin", "kind": "critical", "lhs": "PM", "op": ">=", "rhs": "PM_target" },
+    { "id": "sr-spec", "label": "slew rate", "kind": "critical", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    { "id": "noise-spec", "label": "noise", "kind": "advisory", "lhs": "vn_in", "op": "<=", "rhs": "vn_target" },
+    { "id": "offset-spec", "label": "offset", "kind": "critical", "lhs": "vos", "op": "<=", "rhs": "vos_target" }
+  ],
+  "provides": ["Rout", "cgg_in", "I_q"]
+}

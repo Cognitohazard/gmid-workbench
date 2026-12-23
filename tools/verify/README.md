@@ -214,9 +214,10 @@ agrees within 0.5 % and `Rout` within 0.4 %.
 Within band but worth knowing:
 
 - **Gain, output resistance, bandwidth and noise agree within 0.8 % on every sheet**, with ideal
-  boosters in the gain-boosted OTA. A sheet takes off the part of the signal current that returns
-  through an output conductance before it reaches the output, at a cascode's source or at a mirror's
-  diode node. Most of the difference left in `GBW` is the drain capacitance of the output devices,
+  boosters in the gain-boosted OTA. On the folded-cascode OTA, the simulated gain is 0.3 % above the
+  sheet, and `GBW` and the thermal noise are 0.1 % below it. A sheet takes off the part of the signal
+  current that returns through an output conductance before it reaches the output, at a cascode's
+  source or at a mirror's diode node. Most of the difference left in `GBW` is the drain capacitance of the output devices,
   which adds to the load in simulation and which those sheets leave out.
 - **`GBW` is the low-frequency gain times the −3 dB frequency, on the sheet and in simulation.** The
   frequency where the gain reaches 1 also depends on the second pole and on any zero. On the

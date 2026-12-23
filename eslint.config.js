@@ -39,6 +39,13 @@ const READS_NAMES = {
   'src/picker/index.ts': 'finds the requirements whose limit is a typed target',
 };
 
+/** The reader and the writer of format version 3. No other file uses them until the calculation reads
+ *  everything that such a file can say, so nothing can show a design that is only partly read. */
+const VERSION_3 = {
+  group: ['**/sheet/file/*', './file/*'],
+  message: 'The calculation does not read all of format version 3 yet, so only its tests use this.',
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -112,8 +119,15 @@ export default tseslint.config(
     },
   },
   {
+    files: ['src/**/*.ts', 'web/src/**/*.ts', 'web/src/**/*.svelte'],
+    ignores: ['src/sheet/file/**'],
+    rules: { 'no-restricted-imports': ['error', { patterns: [VERSION_3] }] },
+  },
+  {
     // eval.ts puts a result together from what the searches find, so it reads search.ts.
     files: ['src/sheet/search.ts'],
-    rules: { 'no-restricted-imports': ['error', { patterns: ['./eval'] }] },
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [VERSION_3, { group: ['./eval'] }] }],
+    },
   },
 );

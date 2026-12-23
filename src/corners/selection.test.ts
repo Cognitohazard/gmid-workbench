@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, toMostabCsv } from '../demo';
 import { importMostab } from '../import';
-import { sheetSensitivities, sweepSheet2 } from '../sheet';
+import { sheetSensitivities } from '../sheet';
 import { rangePoints, type SheetDoc } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import { groupDevices, runConditions, sweepAtCondition, type CharacterizedDevice } from './index';
@@ -104,14 +104,6 @@ describe('the corner selection', () => {
       'V=lo',
       'V=hi',
     ]);
-
-    // The map with its switch on carries those two points in each cell.
-    const map = sweepSheet2(run.doc, 'x_floor', 'slack', device.nominal!, 2, undefined, undefined, {
-      range: 'checked',
-    });
-    expect(map.rangeEnds?.flat().map((cell) => cell.map((e) => e.name))).toEqual(
-      Array(4).fill(['V=lo', 'V=hi']),
-    );
 
     // The sensitivity view reads the same cut sheet: a corner check it ranks is one of the two.
     const [row] = sheetSensitivities(run.doc, device.nominal!, undefined, {

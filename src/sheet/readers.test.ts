@@ -4,7 +4,7 @@
 // fields stay what they were beside the stricter reading.
 
 import { describe as group, it, expect } from 'vitest';
-import { evaluateSheet, runSheet, sweepOf, sweepSheet, sweepSheet2 } from './index';
+import { evaluateSheet, runSheet, sweepOf, sweepSheet } from './index';
 import { resolvedSheet } from './resolve';
 import { sheetSensitivities } from './sensitivity';
 import { devicePropertySensitivities } from './properties';
@@ -268,11 +268,6 @@ group('a sweep', () => {
     });
     expect(plain.verdicts).toEqual(Array(5).fill('feasible'));
     expect(plain.windows).toHaveLength(1);
-  });
-
-  it('gives each cell of a map its verdict', () => {
-    const m = sweepSheet2(ghost, 'gm_id_in', 'gm_id_ld', table, 3, undefined, REFS);
-    expect(m.verdicts).toEqual(Array(3).fill(Array(3).fill('undetermined')));
   });
 
   it('leaves a gap where a value’s item is not ok, though the withheld record holds none', () => {

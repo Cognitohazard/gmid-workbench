@@ -24,7 +24,6 @@ import {
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
-import { drawPattern } from './verdict';
 
 export interface ChartData {
   /** Shared X lattice. */
@@ -961,17 +960,7 @@ export class ChartAdapter {
     // can hold the chart to marking where a limit is missed.
     const raw = this.lastData.lines[this.envelope!.line] ?? [];
     this.el.dataset.below = String(raw.filter((v) => v != null && v < 0).length);
-    drawPattern(
-      ctx,
-      'dots',
-      bbox.left,
-      zero,
-      bbox.width,
-      bottom - zero,
-      this.tok.fail,
-      4 * dpr,
-      1.5 * dpr,
-    );
+    drawDots(ctx, bbox.left, zero, bbox.width, bottom - zero, this.tok.fail, 4 * dpr, 1.5 * dpr);
     ctx.restore();
   }
 
@@ -2099,6 +2088,31 @@ function sameDashes(a: (number[] | null)[], b: (number[] | null)[]): boolean {
     }
   }
   return true;
+}
+
+/** Fills a rectangle with a field of dots, in canvas pixels. The field is anchored to the canvas, so it
+ *  stays in place when the rectangle moves. */
+function drawDots(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  ink: string,
+  step: number,
+  dot: number,
+): void {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = ink;
+  const x0 = Math.floor(x / step) * step;
+  const y0 = Math.floor(y / step) * step;
+  for (let py = y0 + step / 2; py < y + h; py += step)
+    for (let px = x0 + step / 2; px < x + w; px += step)
+      ctx.fillRect(px - dot / 2, py - dot / 2, dot, dot);
+  ctx.restore();
 }
 
 /**

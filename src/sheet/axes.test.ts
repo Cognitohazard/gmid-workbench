@@ -7,17 +7,10 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import { aggregateConditionRuns, groupDevices, runConditions, type ConditionKey } from '../corners';
+import { choiceMap } from '../find';
 import type { DeviceTable } from '../types';
 import { REFS, namedEnds, sheet, table } from './library.fixtures';
-import {
-  evaluateSheet,
-  limitingCheck,
-  runSheet,
-  sheetSensitivities,
-  sweepSheet,
-  sweepSheet2,
-  validateSheet,
-} from './index';
+import { evaluateSheet, runSheet, sheetSensitivities, sweepSheet, validateSheet } from './index';
 import {
   AXES_LOCATION,
   rangePoints,
@@ -367,55 +360,22 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     expect({ ...off, range: undefined }).toEqual({ ...bare, range: undefined });
   });
 
-  it('a map asks every corner per cell when checked, and is the plain map when not', () => {
-    const doc = mk();
-    const on = sweepSheet2(doc, 'x_floor', 'slack', dev, 3, undefined, undefined, {
-      range: 'checked',
-    });
-    const off = sweepSheet2(doc, 'x_floor', 'slack', dev, 3);
-    expect(on.range).toBe('checked');
-    expect(on.rangeEnds?.flat().map((cell) => cell.length)).toEqual(Array(9).fill(4));
-    expect(on.rangeEnds?.[0][0].map((e) => e.name)).toEqual(rangePoints(doc).map((p) => p.name));
-    // A cell's verdict is the design point's either way.
-    expect(on.verdicts).toEqual(off.verdicts);
-    expect(off.range).toBe('not-checked');
-    expect(off.rangeEnds).toBeUndefined();
-    // Asked at every corner, a cell's limiting margin is never looser than the design point's.
-    for (let yi = 0; yi < 3; yi++)
-      for (let xi = 0; xi < 3; xi++) {
-        const a = on.limiting[yi][xi];
-        const b = off.limiting[yi][xi];
-        if (a && b) expect(a.marginPct).toBeLessThanOrEqual(b.marginPct);
-      }
-  });
-
-  it('a map names each cell’s limiting check and its margin, as one run of that cell does', () => {
-    const doc = mk();
-    const map = sweepSheet2(doc, 'x_floor', 'slack', dev, 3);
-    expect(map.limiting).toHaveLength(3);
-    // A reason is given only for a cell that is undetermined.
-    map.verdicts.forEach((row, yi) =>
-      row.forEach((v, xi) => {
-        if (v !== 'undetermined') expect(map.stops[yi][xi]).toBeNull();
-      }),
-    );
-    for (let yi = 0; yi < 3; yi++)
-      for (let xi = 0; xi < 3; xi++) {
-        const cell = evaluateSheet(
-          {
-            ...doc,
-            params: doc.params.map((p) =>
-              p.name === 'x_floor'
-                ? { ...p, value: map.x[xi] }
-                : p.name === 'slack'
-                  ? { ...p, value: map.y[yi] }
-                  : p,
-            ),
-          },
-          dev,
-        );
-        expect(map.limiting[yi][xi] ?? undefined).toEqual(limitingCheck(cell));
-      }
+  it('a map of two choices asks every corner, and names the one where a requirement fails', () => {
+    const map = choiceMap(['slack', 'x_floor'], mk(), dev);
+    expect(map.rows.length).toBeGreaterThan(2);
+    for (const { pieces } of map.rows) {
+      expect(pieces).toHaveLength(1);
+      // The node is at 1 V where V is at its low end, and at 2 V at the design point.
+      expect(pieces[0].ends[1].at).toBeCloseTo(1, 3);
+      expect(pieces[0].ends[1].by).toMatchObject({
+        id: 'node-floor',
+        at: { rangeEnd: 'V=lo,S=lo' },
+        corner: [
+          { param: 'V', end: 'lo' },
+          { param: 'S', end: 'lo' },
+        ],
+      });
+    }
   });
 
   it('a ranking probe on a corner check asks the design point and that one corner only', () => {

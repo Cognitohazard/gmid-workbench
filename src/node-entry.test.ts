@@ -6,11 +6,11 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { generateDemoDevice, toMostabCsv } from './demo';
+import { generateDemoDevice, signedMirrorDemo, toMostabCsv } from './demo';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = join(ROOT, 'dist', 'index.js');
@@ -35,6 +35,14 @@ describe('the core runs under plain Node, as the README says', () => {
       vsb: { min: 0, max: 0.6, step: 0.3 },
     });
     writeFileSync(join(dir, 'nch_1v8__tt__27C.mostab.csv'), toMostabCsv(table));
+    // The composed example's PMOS table, and the library it reads from `sheets/`.
+    writeFileSync(join(dir, 'pch_1v8__tt__27C.mostab.csv'), toMostabCsv(signedMirrorDemo(table)));
+    symlinkSync(join(ROOT, 'sheets'), join(dir, 'sheets'), 'dir');
+    // The netlist that the reader example opens, and that the comparison example compares.
+    writeFileSync(
+      join(dir, 'amp.spice'),
+      'amplifier\n.subckt amp in out vss\nXM1 out in vss vss sky130_fd_pr__nfet_01v8 L=0.5 W=2\n.ends\n',
+    );
     return () => rmSync(dir, { recursive: true, force: true });
   }, 120_000);
 
@@ -51,49 +59,28 @@ describe('the core runs under plain Node, as the README says', () => {
     expect(out.trim()).toBe('function function function');
   });
 
-  it('the first example and the lookup example run as written', () => {
+  it('every example runs as written, one after another in one script', () => {
     const blocks = scriptingExamples();
-    // The opening example (import a table, run a sheet) and the lookup example, which reads the
-    // `table` the first one imported.
-    const first = blocks[0];
-    const lookupBlock = blocks.find((b) => b.includes('lookupByGmId('));
-    expect(first).toContain("from './dist/index.js'");
-    expect(lookupBlock).toBeDefined();
-    const script = [first, lookupBlock, "console.log('example finished');"]
+    // Each block continues from the ones before it, as the README says: the later ones read the
+    // `table` and the imports of the first.
+    expect(blocks.length).toBe(6);
+    expect(blocks[0]).toContain("from './dist/index.js'");
+    const script = [...blocks, "console.log('example finished');"]
       .join('\n')
       .replaceAll("'./dist/index.js'", JSON.stringify(pathToFileURL(DIST).href));
     writeFileSync(join(dir, 'example.mjs'), script);
     const out = execFileSync(process.execPath, ['example.mjs'], { cwd: dir, encoding: 'utf8' });
     expect(out).toContain('example finished');
     // The lookup example's clamp report: nothing off the table, so two empty lists.
+    // The first example's sheet is fully determined and meets its one check.
+    expect(out).toMatch(/^feasible /m);
     expect(out).toContain('[] []');
-  });
-
-  it('the netlist example runs as written', () => {
-    const block = scriptingExamples().find((b) => b.includes('readSpice('));
-    expect(block).toBeDefined();
-    writeFileSync(
-      join(dir, 'amp.spice'),
-      'amplifier\n.subckt amp in out vss\nXM1 out in vss vss sky130_fd_pr__nfet_01v8 L=0.5 W=2\n.ends\n',
-    );
-    const script = `import { readFileSync } from 'node:fs';\n${block}`.replaceAll(
-      "'./dist/index.js'",
-      JSON.stringify(pathToFileURL(DIST).href),
-    );
-    writeFileSync(join(dir, 'netlist.mjs'), script);
-    const out = execFileSync(process.execPath, ['netlist.mjs'], { cwd: dir, encoding: 'utf8' });
+    // The composed example's netlist, with the verdict in its header.
+    expect(out).toMatch(/^\* verdict: /m);
+    // The transistor of the netlist, with every line read and nothing to ask.
     expect(out).toContain("XM1 { d: 'out', g: 'in', s: 'vss', b: 'vss' } 0.000002 5e-7");
     expect(out).toContain('[] [] []');
-  });
-
-  it('the comparison example runs as written, after the examples that it names', () => {
-    const blocks = scriptingExamples();
-    const at = (name: string): string => blocks.find((b) => b.includes(name))!;
-    const script = [blocks[0], at('readSpice('), at('compareNetlist(')]
-      .join('\n')
-      .replaceAll("'./dist/index.js'", JSON.stringify(pathToFileURL(DIST).href));
-    writeFileSync(join(dir, 'compare.mjs'), script);
-    const out = execFileSync(process.execPath, ['compare.mjs'], { cwd: dir, encoding: 'utf8' });
+    // The first example's sheet is the circuit of that netlist.
     expect(out).toContain('same circuit as amp.spice');
   });
 });
