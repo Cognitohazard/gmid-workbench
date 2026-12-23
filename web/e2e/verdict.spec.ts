@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { loadDemo, pickSheet, addSheet } from './helpers';
+import { DRAIN_BY_EQUATION, loadDemo, loadSheetFile, pickSheet, addSheet } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
@@ -98,14 +98,10 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
 }) => {
   await page.goto('/');
   await loadDemo(page);
+  await loadSheetFile(page, DRAIN_BY_EQUATION);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'CS amp, current-source load');
-  // A drain voltage the demo table does not hold (it ends at 1.2 V): block in's device is
-  // outside its table.
-  const vds = sp.locator('.svar[data-param="V_out"] .num');
-  await vds.fill('1.5');
-  await vds.blur();
+  await pickSheet(sp, DRAIN_BY_EQUATION.title);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   // The verdict line names the item once.
   await expect(sp.locator('[data-verdict-reason] .slead .sl')).toHaveCount(1);

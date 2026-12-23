@@ -125,6 +125,7 @@ import {
 } from '../sheet';
 import { pointedAt } from '../sheet/describe';
 import { asksEveryPoint, withValidation } from '../sheet/items';
+import { withoutWidths } from '../sheet/widths';
 import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
 import {
   atPoint,
@@ -1834,14 +1835,19 @@ function readChecks(
 /**
  * The check that decides one point of a run: the worst failing hard check there, else the one
  * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
- * comparison. Read only where the point's checks were measured — the same points the aggregate's
- * tightest margin is read over — so `undefined` at a point not calculated, one that is
- * undetermined or has no operating point, or one with no finite margin. `index` is the point's
- * place in run.points: 0 is the centre.
+ * comparison. A width is the same at every point, so one that is too small is named away from the
+ * design's own point only where nothing else fails, and one that can be drawn is never named. Read
+ * only where the point's checks were measured — the same points the aggregate's tightest margin is
+ * read over — so `undefined` at a point not calculated, one that is undetermined or has no
+ * operating point, or one with no finite margin. `index` is the point's place in run.points: 0 is
+ * the centre.
  */
 export function pointCheck(run: ConditionRun, index: number): NamedMargin | undefined {
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
-  const c = m && (bindingCheck(m.at) ?? limitingCheck(m.at));
+  if (!m) return undefined;
+  const others = withoutWidths(m.at);
+  const own = run.design === 'sized' && index === 0;
+  const c = (own ? undefined : bindingCheck(others)) ?? bindingCheck(m.at) ?? limitingCheck(others);
   return c && { ...c, marginPct: clampMargin(c.marginPct) };
 }
 

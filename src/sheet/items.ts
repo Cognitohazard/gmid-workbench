@@ -16,7 +16,9 @@ import {
   rangePoints,
   OWN_DEVICE,
   PROVIDE_SEP,
+  MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
+  engineCheck,
   regionRequirement,
   withoutRestated,
   type CheckResult,
@@ -36,11 +38,13 @@ import {
   GROUND,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
-import { syntaxAt, namesOf } from '../expr';
+import { namesOf } from '../expr';
 import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
+import { chainOf, setterOf } from './depends';
 import { assignments, linesOf } from './lines';
-import { partsOf, reach, relationsOf, treeOf, type NameMeaning, type SheetTree } from './structure';
-import { unitsNotChecked } from './units';
+import { partsOf, reach, treeOf, type NameMeaning, type SheetTree } from './structure';
+import { expressionProblem, unitsNotChecked } from './units';
+import { widthsNotChecked } from './widths';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -212,7 +216,7 @@ export const under = (block: string, items: readonly Item[]): Item[] =>
 /** Where a sheet stands in the circuit that was calculated: its tree, which knows the tables, and the
  *  path of the sheet. */
 export interface SheetPlace {
-  readonly tree: Pick<SheetTree, 'meaning' | 'graph' | 'endsOf'>;
+  readonly tree: SheetTree;
   readonly path: string;
 }
 
@@ -490,7 +494,8 @@ export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Ite
     }
     if (r.status === 'fail') {
       const [lhs, op, rhs] = splitCheckText(r.text, r.op);
-      const required = r.id === REGION_CHECK_ID ? regionRequirement(doc.givens) : undefined;
+      const added = engineCheck(r.id, doc.givens);
+      const required = added === REGION_CHECK_ID ? regionRequirement(doc.givens) : undefined;
       out.push({
         kind: 'requirement',
         path: [],
@@ -506,23 +511,24 @@ export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Ite
                 region: required.region,
                 ...(r.byDefault ? { regionByDefault: true as const } : {}),
               }
-            : {
-                unit: checkUnit(doc, {
-                  lhs,
-                  rhs,
-                  unit: doc.checks.find((c) => c.id === r.id)?.unit,
+            : added === MIN_WIDTH_CHECK_ID
+              ? { unit: 'm', minWidth: true as const }
+              : {
+                  unit: checkUnit(doc, {
+                    lhs,
+                    rhs,
+                    unit: doc.checks.find((c) => c.id === r.id)?.unit,
+                  }),
                 }),
-              }),
         }),
       });
       continue;
     }
-    // A check that gave no number. The check of a region requirement reads the device.
+    // A check that gave no number. One that the engine adds reads the device.
     const check = doc.checks.find((c) => c.id === r.id);
-    const region = r.id === REGION_CHECK_ID && regionRequirement(doc.givens) !== undefined;
     const ref: ItemRef = { kind: 'requirement', path: [], name: r.id };
     out.push(
-      region
+      engineCheck(r.id, doc.givens)
         ? reading.onDevice(ref, () => requirementCause(r, doc, res.sizing?.ok === true, reading))
         : reading.noNumber(ref, check ? [check.lhs, check.rhs] : [], () =>
             requirementCause(r, doc, res.sizing?.ok === true, reading),
@@ -903,7 +909,7 @@ function requirementCause(
   const undeclared = sides.lhs ?? sides.rhs;
   // The check of a region requirement: what left it without two numbers.
   const region =
-    r.id === REGION_CHECK_ID && regionRequirement(doc.givens) !== undefined
+    engineCheck(r.id, doc.givens) === REGION_CHECK_ID
       ? {
           device: OWN_DEVICE,
           missing: !sized ? ('device' as const) : !l ? ('vds' as const) : ('vdsat' as const),
@@ -917,7 +923,7 @@ function requirementCause(
       expression === undefined
         ? undefined
         : expression.trim()
-          ? syntaxAt(expression)
+          ? expressionProblem(doc, expression)
           : { problem: 'empty' };
     if (expression !== undefined && syntax)
       return {
@@ -978,7 +984,7 @@ function deviceCause(
     };
   if (s?.outside?.length) {
     const o = s.outside[0];
-    return { kind: 'outside-table', data: { ...o, ...setterOf(doc, o.quantity, place) } };
+    return { kind: 'outside-table', data: { ...o, ...setBy(o.quantity, place) } };
   }
   // A table that does not sweep an axis the givens ask for: the refusal is the error, whatever
   // else the givens still leave to declare.
@@ -1020,7 +1026,7 @@ function deviceCause(
       : (doc.givens as unknown as Record<string, string | undefined>)[s.given];
   if (s?.given !== undefined && expression !== undefined) {
     const given = { quantity: s.given, expression };
-    const syntax = syntaxAt(expression);
+    const syntax = expressionProblem(doc, expression);
     const undeclared = syntax ? undefined : reading.undeclared(expression);
     return {
       kind: 'cannot-evaluate',
@@ -1034,30 +1040,19 @@ function deviceCause(
   return { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'givens', reason } };
 }
 
-/** What sets the quantity that a device was sized at: the value that the designer types for it, or the
- *  nodes, where they give the voltage and do not read that value. */
-function setterOf(
-  doc: SheetDoc,
+/** What sets the quantity that the device of a sheet was sized at, as its item records it. */
+function setBy(
   quantity: string,
   { tree, path }: SheetPlace,
-): Pick<OutsideTableData, 'setBy' | 'nodes'> {
-  const setBy = typedSetter(doc, quantity);
-  const id = `d:${path}${quantity}`;
-  const ends = tree.endsOf(id);
-  if (!ends || relationsOf(tree.graph).get(id)?.reads.includes(`p:${path}${setBy}`))
-    return setBy ? { setBy } : {};
-  const nodes = [...new Set(ends)].filter((w) => w !== GROUND);
-  return nodes.length ? { nodes } : {};
-}
-
-/** The value on the sheet that sets the quantity a device was sized at, where the given is that
- *  one name and the designer types its value: a param that is neither solved nor held. */
-function typedSetter(doc: SheetDoc, quantity: string): string | undefined {
-  const key = quantity === 'l' ? 'L' : quantity;
-  const given = (doc.givens as Record<string, string | undefined> | undefined)?.[key]?.trim();
-  if (!given) return undefined;
-  const p = doc.params.find((q) => q.name === given);
-  return p && !engineSolved(p) && !p.hold ? p.name : undefined;
+): Pick<OutsideTableData, 'setBy' | 'setAbove' | 'nodes'> {
+  const lv = tree.levels.get(path);
+  const { typed, nodes = [] } = lv ? setterOf(tree, lv, quantity) : {};
+  if (lv && typed) {
+    const above = chainOf(lv).length - chainOf(typed.at).length;
+    return { setBy: typed.param, ...(above ? { setAbove: above } : {}) };
+  }
+  const moved = [...new Set(nodes)].filter((w) => w !== GROUND);
+  return moved.length ? { nodes: moved } : {};
 }
 
 /** The kind of a param's item: a search where the engine finds the value or a statement holds it. */
@@ -1204,7 +1199,7 @@ function withSyntax(cause: Cause, ref: ItemRef, doc: SheetDoc | undefined): Caus
       : (doc?.equations ?? []).filter((e) => e.name === ref.name).map((e) => e.expr);
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
-    const at = syntaxAt(expression);
+    const at = expressionProblem(doc, expression);
     if (at) return { ...cause, data: { ...cause.data, syntax: { expression, ...at } } };
   }
   return cause;
@@ -1729,6 +1724,7 @@ export function withValidation(
         }
       : res.nodes;
   const notChecked = unitsNotChecked(doc);
+  const noWidth = widthsNotChecked(res);
   return {
     ...res,
     warnings: [
@@ -1742,6 +1738,7 @@ export function withValidation(
     ],
     ...(nodes ? { nodes } : {}),
     ...(notChecked.length ? { unitsNotChecked: notChecked } : {}),
+    ...(noWidth ? { widthsNotChecked: noWidth } : {}),
   };
 }
 

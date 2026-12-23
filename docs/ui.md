@@ -119,9 +119,9 @@ definition. The sentence behind the mark opens the same way.
 state:
 
 - `--ok` marks a feasible sheet, or a point where the sized design is compliant.
-- `--fail` marks a non-compliant sheet or point.
+- `--fail` marks a non-compliant sheet or point. It also marks an entry that you must correct.
 - `--und` marks an undetermined result.
-- `--near` marks a value at or past a limit, for example a value outside the range of the tables. It
+- `--near` marks a value at or past a limit, for example a value outside its own sweep range. It
   also marks a result that used a lesser form of a definition.
 
 Infeasible has no status colour, because it is a proof about the whole design and not one
@@ -279,8 +279,7 @@ hold:
 
 - The browser draws the equation from MathML, so the app needs no library for it.
 - The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
-  brackets where the form needs them. For example, `-a^2` shows as (−a)², because the engine squares
-  −a.
+  brackets where the form needs them. For example, `(-a)^2` shows as (−a)², and `-a^2` shows as −a².
 - A name has the same symbol in an equation and in a label, because both come from `qLabel`.
 - A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
 - Text that is no expression shows as typed, in code font.
@@ -316,6 +315,17 @@ point, the least headroom and the corner where it occurs. A transistor that fail
 headroom is the least. A sheet with no transistor in saturation has no such row. Every other text that gives the
 margin of a saturation check also gives it in millivolts (`checkMarginText` in
 `src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share one axis.
+
+**The [smallest width](terms.md#smallest-width) of all the transistors is one row, directly below
+saturation.** It shows the transistor with the smallest margin, for example `smallest width of cbp`
+with `310 nm / 420 nm  −26 %`. The second line reads `W ≥ smallest width of the table`. The name of
+the row opens a list of every transistor that is checked, the smallest margin first. The list gives
+the width and the limit of the table. A sheet whose tables give no smallest width has no such row.
+
+A width is the same at every corner, so the row names no worst corner. A width that is too small
+shows its values once, at the design point. Any other corner names what else fails there. Where
+nothing else fails, it reads `smallest width of cbp, the same at every corner` (`cornerMiss` in
+`SheetPanel.svelte`).
 
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
@@ -357,7 +367,8 @@ after a dot. Each name in the line opens its row.
   [headroom](terms.md#headroom) of a transistor. For example, it reads
   `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV`. Both are the worst over every
   corner that the panel checked. The place is in the tooltip and in the row. A sheet with no
-  transistor in saturation shows no headroom.
+  transistor in saturation shows no headroom. The tightest one is never a width that can be drawn,
+  because more width than the smallest is no reserve that a designer budgets.
 - **A design that misses a check** shows that check instead, with the ✗ of its row, its value, its
   limit and its margin. For example, it reads
   `Non-compliant at tt · ✗ GBW 8.484 MHz / 100 MHz −92 %`. For an advisory requirement, the word
@@ -372,11 +383,16 @@ after a dot. Each name in the line opens its row.
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A sheet that is checked at several conditions** counts them, as in `Feasible at 5 of 5
   conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
-  corners differ in condition. A design that is sized at one condition and checked at another counts
-  as two conditions.
+  corners differ in condition. A width has no corner, because it is the same at every one. A design
+  that is sized at one condition and checked at another counts as two conditions.
 - **A corner where the sized design has no operating point** has the corner after the ✗. The proof
   opens from `why`. A requirement that fails at a different point comes first, because it has a
   number.
+- **A typed value outside its table** is counted as `to correct`, for example
+  `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
+  (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
+  leads to the card of that block, and the cursor stays where it is. More than six values show the first five and `3 more`, which opens
+  the rest.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -409,11 +425,12 @@ glyph, border and fill, so you can tell them apart without colour:
 
 ### The input range
 
-The input range is a row of Physical limits, directly below the saturation of the transistors, on a
-sheet that has an [input common-mode voltage](sheet-format.md#input-range). It gives the voltages at which every
-transistor stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second
-range is the one that the sheet asks for. The margin is the smaller distance between their ends. The
-row is a result and not a check, so it has no part in the verdict and in the counts of checks.
+The input range is a row of Physical limits, on a sheet that has an
+[input common-mode voltage](sheet-format.md#input-range). It stands directly below the rows for the
+saturation and the smallest width of the transistors. It gives the voltages at which every transistor
+stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second range is
+the one that the sheet asks for. The margin is the smaller distance between their ends. The row is a
+result and not a check, so it has no part in the verdict and in the counts of checks.
 
 The second line of the row is a bar from ground to the supply (`InputRangeBar.svelte`). It has the
 marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
@@ -524,6 +541,13 @@ none.
 A missing unit is not a fault. One line in the notes covers the whole sheet, for example `CL has no
 unit · p_out, SR and component CL not checked`. It names at most three entries and then the count of
 the others. [Units](sheet-format.md#units-unit) says what the check compares.
+
+### Widths that are not checked
+
+A table that gives no smallest width is not a fault. One line in the notes of the Details tab says so,
+and it never repeats for each transistor. Where no table of the design gives one, it reads
+`The tables give no smallest width, so no width is checked.` Where only some give none, it names them:
+`nch_x gives no smallest width, so its widths are not checked.`
 
 ### The sheet panel
 
@@ -876,7 +900,8 @@ table. The last line gives the number of tables that the checks read.
 The source of each table is in a `details` element beside the device selector of the Viewer. It
 lists the device, the source and each value of the condition. Where the file gives them, it also
 lists the width of the characterization, the simulator, the date, the polarity and each other
-metadata field. It always says where the thermal-noise figures come from. A field that the importer
+metadata field. It always says where the thermal-noise figures come from. It also always gives the
+smallest width of the device, or `not given`. A field that the importer
 filled in is marked as assumed, with the reason (`assumedMark` in `App.svelte`).
 
 A missing column is not a data-quality problem, so a table with fewer columns can still read clean.
@@ -906,10 +931,18 @@ data, so stored data is never hidden.
 
 A field for a typed value has a visible border (`.fld`). A changed value has a tint until you save
 it (`.changed`). A value that the engine solved sits on the sunk ground with no border, and you
-cannot edit it (`.solved`). A value outside the range of the tables takes the `--near` colour, and
-the note under it gives that range (`.fld.out`, `.rng.out`). If the app refuses an entry, the field
-turns red, and the old value stays in force. The reason stays under the field until your next entry
-(`markInvalid` in `eng.ts`).
+cannot edit it (`.solved`). If the app refuses an entry, the field turns red, and the old value stays
+in force. The reason stays under the field until your next entry (`markInvalid` in `eng.ts`).
+
+A typed value that lies outside the table of a transistor has the same red field, and it stays as
+typed. The message under it gives the value and the range of the table, for example `L is 0.5 m. The
+table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). It takes the width of the column of its
+field, and at 400 px the full width of the row. A length that only lacks its prefix also has a button
+with the correction, `use 0.5 µm`. The tool never applies a correction by itself. The message at the
+field is the one place that gives this reason. The banner, `why` and the corner of the design point
+leave it out, and a check that waits only on such a value reads `not calculated` with no sentence. The lengths and the voltages of a table are fixed. The range of
+gm/ID follows from the length and the voltages of the transistor, so its message says `At this bias
+the table has`.
 
 A control that you cannot use stays in its place, with its label, and stays in the tab order
 (`disabled.ts`). Its reason shows in one line under it (`.why-disabled`). In a dense row, the reason
@@ -935,8 +968,13 @@ quantities.
 
 Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
 same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
-(`widthCopies`). The line also shows how far each copy is from the table width, because the table
-describes a device at that width.
+(`widthCopies`). A width is never split into copies below the smallest width of the table. The line
+also shows how far each copy is from the table width, because the table describes a device at that
+width.
+
+The Sizer has no requirements, so a width that is too small is a line in its warnings, for example
+`W of 310 nm is below the smallest width of the table, 420 nm.` The line of the result then starts
+with ! in place of ✓. A width that can be drawn gives no line.
 
 A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
 is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.
@@ -950,6 +988,47 @@ undetermined.
 In the Picker, a display unit can change the number that the engine receives. A line under that
 field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversionText` in
 `pickerSpec.ts`).
+
+### A typed expression
+
+A designer types an expression in one line, and `ExpressionField.svelte` reads it while it is still a
+text. The Viewer uses this field for the custom quantity of a chart axis.
+
+A list completes the name at the cursor. It opens at the second letter of a name, or directly after a
+dot. Each entry gives the name, its meaning and its unit. The meaning is the label of the quantity in
+`src/namespace.ts`, so the list and a chart title use the same words. The first entry is already
+chosen. Up and Down move through the list, Enter or Tab takes the chosen name, and a click takes any
+name. A function comes with its opening bracket. The list holds only the names that the field can
+read, so a quantity whose column is missing from the table is not in it.
+
+Enter, or leaving the field, accepts the line. A line with a mistake is not accepted. The text stays,
+a wavy underline marks the mistake, and one short sentence under the controls says what is wrong.
+The chart, its title and its axis keep the last accepted expression. Escape closes the list first,
+and then it gives the last accepted expression back.
+
+The message has a button for each clear correction, two at most. The app never corrects a line by
+itself, because only the designer knows what the line means. These are the messages:
+
+| Typed                | Message                                              | Buttons                    |
+| -------------------- | ---------------------------------------------------- | -------------------------- |
+| `2 gm`               | A \* is missing.                                     | `add it`                   |
+| `gmm`                | gmm is not defined.                                  | `use gm`                   |
+| `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
+| `10K`                | 10K has two meanings.                                | `use 10k`, `use 10`        |
+| `4k*T`               | 4k has two meanings.                                 | `use 4e3`, `use 4*k`       |
+| `1.5V`               | A number has no unit here.                           | `use 1.5`                  |
+| `gm*ro1 \|\| ro2`    | Put the parallel part in brackets.                   | `use gm*(ro1 \|\| ro2)`    |
+| `cgs \|\| cgd`       | Capacitors in parallel add.                          | `use cgs + cgd`            |
+| `gm \|\| gds`        | Conductances in parallel add.                        | `use gm + gds`             |
+| `ro \|\| gm`         | \|\| is for resistances only.                        | none                       |
+| `sqrt gm`            | Put what sqrt reads in brackets.                     | none                       |
+| `ft`, without `cgg`  | ft needs the cgg column, which this table lacks.     | none                       |
+
+The name on a button is the nearest name that the field can read (`meantName` in
+`src/expr/typing.ts`). A name that differs only in its case, `_` or `.` comes first, then one with a
+doubled letter, then one that is one or two letters away. If two names are equally near, the message
+has no button. The brackets for `||` are the ones that put resistances in parallel, by the units of
+the names. If more than two places for them do, the message has no button.
 
 ### The feasible range of each choice
 
@@ -1138,7 +1217,7 @@ When you switch to a different process, a banner says what the switch did (`App.
 back returns to the earlier process. Change mapping asks again which device of the new process takes
 the place of each device. Forget clears the mapping that the app remembered for this pair of
 processes. Each action appears only when it applies. A switch never changes a typed value. A field
-whose value is outside the tables of the new process takes the `--near` colour.
+whose value is outside the tables of the new process reads as any other value to correct.
 
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
 `Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a
@@ -1269,7 +1348,8 @@ the menu is labelled More.
 
 The SPICE export writes the design at its design point, also where a corner fails or has no answer. It
 refuses a design that is infeasible, undetermined or withheld at that point. It then quotes the
-reason that the engine gave (`SpiceExport.svelte`). The Copy and Download buttons stay focusable,
+reason as the sheet panel shows it (`SpiceExport.svelte`). For a value to correct, that is the name of
+the field and its message. The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
 
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in

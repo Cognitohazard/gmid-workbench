@@ -206,7 +206,7 @@ describe('the lines of the library', () => {
       expect(named, file).toEqual(small);
       lines += named.length;
     }
-    expect(lines).toBe(101);
+    expect(lines).toBe(103);
   });
 
   it('gives each document back without the ceiling checks of its lines', () => {

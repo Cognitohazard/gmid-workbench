@@ -62,11 +62,12 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
  * because nothing is connected to it, so its currents balance as at any other node. A resistor and a
  * voltage source can carry a current either way. `currentOf` gives the value of a current source, and
  * only its sign is read. The ports of a block are nodes of the sheet that places it, so they aren't
- * listed.
+ * listed. `ports` asks the same question of other nodes, such as those with a typed voltage.
  */
 export function portsFedFromOutside(
   flat: FlatCircuit,
   currentOf: (source: FlatElement) => number | undefined,
+  ports: readonly string[] = portsOf(flat.sheets[0]),
 ): Set<string> {
   const currents = currentsAt(flat);
   const ways = (c: NodeCurrent): readonly number[] => {
@@ -75,7 +76,7 @@ export function portsFedFromOutside(
     return [c.into * Math.sign(currentOf(c.element) ?? 0)];
   };
   return new Set(
-    portsOf(flat.sheets[0]).filter((w) => {
+    ports.filter((w) => {
       const all = (currents.get(w) ?? []).flatMap(ways);
       return !(all.includes(1) && all.includes(-1));
     }),

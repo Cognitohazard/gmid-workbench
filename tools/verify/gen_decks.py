@@ -22,13 +22,16 @@ Conventions (README "Re-verifying the library from its wiring" says why):
 * ``gnd`` is node 0. A supply wire (``vdd``, ``vsup``) is an ideal source at its level: the held
   level, else the level the sheet's wiring derives, else the sheet's ``VDD``, else 1.8 V.
 * An input wire (``in``, ``vin``, ``vinp``/``vinn``, ``inp``/``inn``) is an ideal source at the
-  sheet's level; a pair is driven as a common mode plus a difference, split evenly.
+  sheet's level. The signal of a pair is a difference, split evenly between the two inputs.
 * An ``I`` element is an ideal current source, ``V`` an ideal voltage source, ``R`` and ``C`` as
   drawn: ``between: [from, to]`` maps to SPICE's ``n+ n-`` directly.
-* A held output where currents arrive and leave (an n drain and a p drain, say), with free input
-  ports, is held by a servo: an ideal integrator that compares the output with its level and moves
-  the input, differentially for a pair. Its loop crosses unity near 10 uHz, so it is open for the
-  ``.ac`` and ``.noise`` analyses, and at DC the input settles wherever the circuit needs it.
+* A held output where currents arrive and leave (an n drain and a p drain, say), with a free input
+  port that can move it, is held by a servo: an ideal integrator that compares the output with its level and moves
+  the input. Where the sheet holds one input of a pair, that input stays at its level and the servo
+  moves the other one; where it holds neither, the servo moves both, in opposite directions. Its loop
+  crosses unity near 10 uHz, so it is open for the ``.ac`` and ``.noise`` analyses, and at DC the
+  input settles wherever the circuit needs it. An input cannot move an output whose devices all have
+  their far ends on held wires, so a current hold keeps that output.
 * Any other held wire a drain or source touches, and a port whose current only a parent can carry
   (one lone drain or diode on it), is held by a current hold: an ideal integrator that injects
   whatever current keeps the wire at its level. It is open above about 10 uHz, and the current it
@@ -226,11 +229,6 @@ def plan(net: dict, variant: dict | None = None) -> dict:
 
     inputs = sorted(w for w, d in drive.items() if d["kind"] == "input")
     free = [w for w in inputs if not drive[w]["held"]]
-    outs = [w for w, d in drive.items() if d["kind"] == "hold" and w == "out"]
-    servo = None
-    if outs and free and len(free) == len(inputs) and len(directions(terms.get("out", []))) == 2:
-        servo = "out"
-        drive["out"]["kind"] = "servo"
     variant = variant or {}
     if "cmfb" in variant:
         loop = variant["cmfb"]
@@ -253,6 +251,23 @@ def plan(net: dict, variant: dict | None = None) -> dict:
             "held": False,
         }
         drive.pop(b["node"], None)
+    # An input cannot move the output where a current hold keeps the far end of every device on it.
+    far = {
+        p["s"] if p["d"] == "out" else p["d"]
+        for dev in net["devices"]
+        for p in dev["placements"]
+        if "out" in (p["d"], p["s"])
+    }
+    cut = bool(far) and all(w in drive and drive[w]["kind"] == "hold" for w in far)
+    servo = None
+    if (
+        free
+        and drive.get("out", {}).get("kind") == "hold"
+        and len(directions(terms["out"])) == 2
+        and not cut
+    ):
+        servo = "out"
+        drive["out"]["kind"] = "servo"
     # Pinned: a wire with no generator on the sheet, driven at the sheet's own level. Held inside:
     # a wire other than an output that the sheet's levels hold, where the application's circuit
     # that holds it is not drawn.
@@ -369,14 +384,25 @@ def deck(net: dict, pl: dict) -> str:
         lv = pl["levels"]
         if "pair" in stim:
             p, n = stim["pair"]
-            cm = (lv[p] + lv[n]) / 2
             diff = lv[p] - lv[n]
-            lines += [
-                f"vcm cm 0 dc {num(cm)}",
-                "vid dif os dc 0 ac 1",
-                f"ep {p} cm dif 0 0.5",
-                f"en {n} cm dif 0 -0.5",
-            ]
+            fixed = [w for w in stim["pair"] if pl["drive"][w]["held"]]
+            if pl["servo"] and fixed:
+                # os is still v(p) - v(n) at DC, and the free input takes all of it.
+                bases = {fixed[0]: "cm", p if fixed[0] == n else n: "free"}
+                lines += [
+                    f"vcm cm 0 dc {num(lv[fixed[0]])}",
+                    "vid dif 0 dc 0 ac 1",
+                    f"efree free cm os 0 {1 if fixed[0] == n else -1}",
+                    f"ep {p} {bases[p]} dif 0 0.5",
+                    f"en {n} {bases[n]} dif 0 -0.5",
+                ]
+            else:
+                lines += [
+                    f"vcm cm 0 dc {num((lv[p] + lv[n]) / 2)}",
+                    "vid dif os dc 0 ac 1",
+                    f"ep {p} cm dif 0 0.5",
+                    f"en {n} cm dif 0 -0.5",
+                ]
         else:
             w = stim["single"]
             diff = 0.0

@@ -119,7 +119,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const landed = err.status === 'ok' && err.attributes?.kind === 'search' && err.attributes.value;
     expect(landed).toBeCloseTo(0, 9);
     const tail = s.cost!.find((c) => c.name === 'V_tail')!;
-    expect(tail.lhs - tail.rhs).toBeCloseTo(simple ? -3.1e-3 : -0.847e-3, 5);
+    expect(tail.lhs - tail.rhs).toBeCloseTo(simple ? -6.204e-3 : -3.255e-3, 5);
     expect(Math.abs(tail.lhs - tail.rhs)).toBeGreaterThan(tail.tolerance);
     // A relation between two currents the blocks provide is in amperes, though the sheet names no
     // unit for either side.
@@ -142,7 +142,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     for (const l of simplifiedText(s).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
     expect(lines).toContain(
-      `At these values on the full circuit, the constraint of V_tail on this sheet is off by ${simple ? '−3.1\u00a0mV' : '−847\u00a0µV'}.`,
+      `At these values on the full circuit, the constraint of V_tail on this sheet is off by ${simple ? '−6.2\u00a0mV' : '−3.26\u00a0mV'}.`,
     );
     // The names in these statements link to no item: every item of the result is the full
     // circuit's.
@@ -184,7 +184,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       const share =
         Math.abs(r.simplified!.values[name] - plain.values[name]) /
         ((p.max as number) - (p.min as number));
-      expect(share, name).toBeLessThan(simple ? 0.004 : 0.0011);
+      expect(share, name).toBeLessThan(simple ? 0.008 : 0.002);
     }
     expect(simplifiedText(r.simplified!).lines).toContain(
       'On the simplified circuit, each transistor has its drain at 0.9\u00a0V.',
@@ -523,24 +523,24 @@ describe.each(DEVICES)(
   (device, tableOf) => {
     const simple = device === 'the simple device';
     /** The repetitions each sheet's group takes on the full circuit, the same from the simplified
-     *  values as from the middle of each range. The fully differential telescopic OTA has no
-     *  group on the full circuit: its params are searched one at a time, and nothing repeats. */
+     *  values as from the middle of each range. The first three sheets have no group on the full
+     *  circuit: their params are searched one at a time, and nothing repeats. */
     const REPETITIONS: Record<string, number | undefined> = {
       'multistage/fd-telescopic-ota.json': undefined,
-      // A pair is a search inside a search, which repeats nothing.
       'multistage/two-stage-miller-ota.json': undefined,
-      'multistage/two-stage-cascode-comp-ota.json': 2,
-      'otas/five-transistor-ota.json': undefined,
       'otas/current-mirror-ota.json': undefined,
+      // A pair is a search inside a search, which repeats nothing.
+      'otas/five-transistor-ota.json': undefined,
+      'multistage/two-stage-cascode-comp-ota.json': simple ? 1 : 2,
       'otas/folded-cascode-ota.json': 3,
       'otas/telescopic-cascode-ota.json': 3,
     };
     const ORDERS: Record<string, string[]> = {
       'multistage/fd-telescopic-ota.json': ['V_s', 'V_a', 'V_b'],
-      'multistage/two-stage-miller-ota.json': ['out_share', 'V_tail'],
-      'multistage/two-stage-cascode-comp-ota.json': ['out_share', 'V_tail', 'V_casco'],
+      'multistage/two-stage-miller-ota.json': ['V_tail', 'out_share'],
+      'multistage/two-stage-cascode-comp-ota.json': ['V_tail', 'out_share', 'V_casco'],
       'otas/five-transistor-ota.json': ['mir_err', 'V_tail'],
-      'otas/current-mirror-ota.json': ['out_share', 'V_tail'],
+      'otas/current-mirror-ota.json': ['V_tail', 'out_share'],
       'otas/folded-cascode-ota.json': ['out_share', 'V_tail', 'V_fold', 'V_c', 'V_fold_r', 'V_c_r'],
       'otas/telescopic-cascode-ota.json': ['out_share', 'V_tail', 'V_a', 'V_b', 'V_ar', 'V_br'],
     };
@@ -749,16 +749,16 @@ describe.each(DEVICES)(
     const simple = device === 'the simple device';
 
     it('decides by the full circuit where both have a solution', () => {
-      // On the realistic device, the full circuit has its tail at 0.827 V with the input pair in
+      // On the realistic device, the full circuit has its tail at 0.813 V with the input pair in
       // triode. CM_in only rises with V_tail there, so this is its one solution.
-      const doc = withValues({ ...fiveT(), simplifications: BARE }, { CM_dc: 1.6 });
+      const doc = withValues({ ...fiveT(), simplifications: BARE }, { CM_dc: 1.58 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
       const s = r.simplified!;
       expect(s.outcome).toBe('found');
-      expect(s.values.V_tail).toBeCloseTo(simple ? 0.861 : 0.799, 3);
+      expect(s.values.V_tail).toBeCloseTo(simple ? 0.844 : 0.784, 3);
       expect(s.start?.from).toEqual(['V_tail', 'mir_err']);
       const lines = expectApart(s);
-      expect(r.values.V_tail).toBeCloseTo(simple ? 0.866 : 0.827, 3);
+      expect(r.values.V_tail).toBeCloseTo(simple ? 0.855 : 0.813, 3);
       expect(r.verdict?.verdict).toBe('non-compliant');
       // The pair is a search inside a search, which repeats nothing.
       expect(lines.filter((l) => /repetition/.test(l))).toEqual([]);

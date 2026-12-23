@@ -94,6 +94,7 @@ const CALLS: Record<string, () => unknown> = {
     core.tableErrorDevice(file, device, key, none, REFS, key, errors, { value: 'Av' }),
   tableErrors: () => core.tableErrors(file, device, key, none, REFS, key),
   typedAxisReads: () => core.typedAxisReads(doc),
+  typedOutside: () => core.typedOutside(doc, res),
   typedVoltages: () => core.typedVoltages(doc),
   unitOfSides: () => core.unitOfSides(doc, 'VDD'),
   unwiredDevices: () => core.unwiredDevices(doc),

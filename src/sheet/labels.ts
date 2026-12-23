@@ -5,7 +5,16 @@
 // (`name`, `id`) is what expressions read; it is never replaced, only shown beside the label.
 
 import type { SheetBlock, SheetCheck, SheetDoc, SheetGivens, SheetVar } from './types';
-import { PATH_SEP, RANGE_END_SEP, REGION_CHECK_ID, regionRequirement, unitOfSides } from './types';
+import {
+  MIN_WIDTH_CHECK_ID,
+  PATH_SEP,
+  RANGE_END_SEP,
+  REGION_CHECK_ID,
+  engineCheck,
+  regionRequirement,
+  unitOfSides,
+  type EngineCheckId,
+} from './types';
 import { formatDisplay } from '../units/display';
 
 /** A parameter in the designer's words, or its scripting name where the sheet gives none. */
@@ -54,8 +63,10 @@ export function paramLabelOf(doc: Pick<SheetDoc, 'params'> | undefined, name: st
   return p ? paramLabel(p) : name;
 }
 
-/** The region check of a device by the region it requires: "saturation", or "triode region". */
-function regionLabel(givens: SheetGivens | undefined): string {
+/** A check that the engine adds to a device, in words: the region it requires ("saturation", or
+ *  "triode region"), or "smallest width". */
+function addedLabel(id: EngineCheckId, givens: SheetGivens | undefined): string {
+  if (id === MIN_WIDTH_CHECK_ID) return 'smallest width';
   const region = regionRequirement(givens)?.region;
   return region === 'triode' ? 'triode region' : (region ?? 'region');
 }
@@ -81,15 +92,20 @@ function holderOf<D extends Partial<Holder>>(
   return { at, path, id };
 }
 
-/** Whether a check is the one that a device's region requirement adds, which no sheet writes. */
-const isRegionCheck = ({ at, id }: { at: Partial<Holder> | undefined; id: string }): boolean =>
-  id === REGION_CHECK_ID && regionRequirement(at?.givens) !== undefined;
+/** Which of the checks that the engine adds this is, if any: no sheet writes those. */
+const addedCheck = ({
+  at,
+  id,
+}: {
+  at: Partial<Holder> | undefined;
+  id: string;
+}): EngineCheckId | undefined => engineCheck(id, at?.givens);
 
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
  *  words; its id where the sheet gives none or has no such check. A check inside a block is named
- *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and the
- *  region check that the engine adds by the region that the block's device requires. A block that only references a
- *  sheet is read through `resolve`, where the reader gives one. */
+ *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and a check
+ *  that the engine adds in the words of addedLabel. A block that only references a sheet is read
+ *  through `resolve`, where the reader gives one. */
 export function checkLabelOf(
   doc: Pick<SheetDoc, 'checks'> | undefined,
   id: string,
@@ -100,28 +116,39 @@ export function checkLabelOf(
   if (c) return checkLabel(c);
   const held = holderOf<Partial<Holder>>(doc, own, resolve);
   const { at, path } = held;
-  if (!path.length) return isRegionCheck(held) ? regionLabel(at?.givens) : own;
+  if (!path.length) {
+    const added = addedCheck(held);
+    return added ? addedLabel(added, at?.givens) : own;
+  }
   const inner = at?.checks?.find((q) => q.id === held.id);
   if (inner) return `${checkLabel(inner)} of ${path.join(PATH_SEP)}`;
-  if (held.id !== REGION_CHECK_ID) return own;
-  return `${regionLabel(at?.givens)} of ${path.join(PATH_SEP)}`;
+  if (held.id !== REGION_CHECK_ID && held.id !== MIN_WIDTH_CHECK_ID) return own;
+  return `${addedLabel(held.id, at?.givens)} of ${path.join(PATH_SEP)}`;
 }
 
+/** The unit each check that the engine adds is measured in. */
+const ADDED_UNIT: Readonly<Record<EngineCheckId, string>> = {
+  [REGION_CHECK_ID]: 'V',
+  [MIN_WIDTH_CHECK_ID]: 'm',
+};
+
 /** The unit a check of `doc` is measured in, by id (checkUnit). The check of a device's region
- *  requirement compares two voltages, also in a block. */
+ *  requirement compares two voltages, and the check of the smallest width two widths, also in a
+ *  block. */
 export function checkUnitOf(
   doc: Pick<SheetDoc, 'params' | 'equations' | 'checks'> | undefined,
   id: string,
 ): string | undefined {
   const c = doc?.checks.find((q) => q.id === ownCheckId(id));
   if (doc && c) return checkUnit(doc, c);
-  return isRegionCheck(holderOf(doc, ownCheckId(id))) ? 'V' : undefined;
+  const added = addedCheck(holderOf(doc, ownCheckId(id)));
+  return added && ADDED_UNIT[added];
 }
 
 /**
  * A side of a check of `doc` as a reader reads it: in the unit the sheet shows that check in,
- * else its own unit, spelled as a reader writes it; in volts for the check of a device's region
- * requirement, and the number alone for any other check the sheet does not write. A check inside a
+ * else its own unit, spelled as a reader writes it; in ADDED_UNIT for a check that the engine adds,
+ * and the number alone for any other check the sheet does not write. A check inside a
  * block is named by its path, as checkLabelOf names it.
  */
 export function checkSideText(

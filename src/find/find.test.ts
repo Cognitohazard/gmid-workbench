@@ -136,6 +136,27 @@ describe('the length it finds', () => {
     expect(at(610 * nm)).toBe('fail');
   });
 
+  it('is the shortest one that the smallest width of the table allows', () => {
+    // At one gm/ID and one current, the width grows with the length.
+    const doc = amp(1);
+    doc.givens = { ...doc.givens!, id: '2u' };
+    const width = (v: number): number =>
+      evaluateSheet(
+        {
+          ...doc,
+          params: [{ ...doc.params[0], value: v, prefer: undefined }, ...doc.params.slice(1)],
+        },
+        device.conditions[0],
+      ).sizing!.W;
+    const [dev] = groupDevices([demo({ minWidth: width(612 * nm) })]);
+    const [l] = find(doc, dev).lengths;
+    expect(um(l.value)).toBe(0.615);
+    expect(l.by).toEqual({ id: 'min-width', at: { key: TT } });
+    expect(foundLines(l, words(doc, [TT], dev)).map(lineText)[1]).toBe(
+      'One 5 nm step shorter, the smallest width fails at the design point.',
+    );
+  });
+
   it('is on its limit where the target falls on the grid', () => {
     expect(um(one(amp(gainAt(600 * nm))).value)).toBe(0.6);
   });
@@ -454,6 +475,20 @@ describe('the feasible range of a choice', () => {
     // The present value moves neither end.
     for (const value of [3, 25])
       expect(range(diode(value), 'gmid', triode).searched).toEqual(searched);
+  });
+
+  it('ends at the smallest width of the table, which a low gm/ID needs least of', () => {
+    const doc = biased(16);
+    doc.params.find((p) => p.name === 'Av_target')!.value = 1;
+    doc.givens = { ...doc.givens!, id: '2u' };
+    const at12 = { ...doc.params.find((p) => p.name === 'gmid')!, value: 12 };
+    const narrow = evaluateSheet(
+      { ...doc, params: doc.params.map((p) => (p.name === 'gmid' ? at12 : p)) },
+      device.conditions[0],
+    ).sizing!.W;
+    const [dev] = groupDevices([demo({ minWidth: narrow * 0.9998 })]);
+    const { searched, ends } = range(doc, 'gmid', dev);
+    expect(ends).toEqual([{ at: 12, by: 'min-width' }, { at: searched!.hi }]);
   });
 
   it('is written with every digit of a length, and the unit once where the ends share it', () => {

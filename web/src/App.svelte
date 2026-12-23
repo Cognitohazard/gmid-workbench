@@ -2288,11 +2288,6 @@
       </span>
     </span>
   {/if}
-  <datalist id="exprs">
-    {#each exprOptions.filter((o) => !('unavailable' in o && o.unavailable)) as o}
-      <option value={o.value} label={o.label}></option>
-    {/each}
-  </datalist>
   <span class="grow"></span>
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
@@ -2692,6 +2687,12 @@
         {/each}
         {#if device.meta.W !== undefined}<dt>char. W</dt>
           <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
+        <dt>smallest width</dt>
+        <dd data-min-width>
+          {device.meta.minWidth === undefined
+            ? 'not given'
+            : formatQuantity(device.meta.minWidth, 'm')}
+        </dd>
         {#if device.meta.simulator}<dt>simulator</dt>
           <dd>{device.meta.simulator}</dd>{/if}
         {#if device.meta.date}<dt>date</dt>

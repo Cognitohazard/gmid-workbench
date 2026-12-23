@@ -3902,7 +3902,7 @@ describe('solved params — what the search guarantees', () => {
     const forms: [string, (x: number) => number][] = [
       ['x^2', (x) => x * x],
       ['sqrt(x)', Math.sqrt],
-      ['log(x)', Math.log],
+      ['ln(x)', Math.log],
       ['1e3*x + 1e9*x^2', (x) => 1e3 * x + 1e9 * x * x],
     ];
     for (const [expr, f] of forms) {
@@ -4339,7 +4339,7 @@ describe('solved params — what the search guarantees', () => {
     // two points it found then lands in it.
     const NaN_ = 'sqrt(-1)';
     const holes = (stretches: [number, number][], expr: string): string =>
-      `${stretches.map(([a, b]) => `(x > ${a} && x < ${b})`).join(' || ')} ? ${NaN_} : (${expr})`;
+      `${stretches.map(([a, b]) => `(x > ${a} and x < ${b})`).join(' or ')} ? ${NaN_} : (${expr})`;
     for (const [stretches, expr, root] of [
       [[[0.8, 0.87]], 'x < 0.3 ? (x - 0.3)/0.3 : 0.2*(x - 0.3)/0.7', 0.3],
       [
@@ -4369,7 +4369,7 @@ describe('solved params — what the search guarantees', () => {
     // The root 0.45 lies inside (0.4, 0.5), where the relation does not evaluate. The sign change
     // across the range is evidence of a root, so this is not no solution; the search could not
     // reach it, and says between which points it lies.
-    const res = evaluateSheet(one('x > 0.4 && x < 0.5 ? sqrt(-1) : (x - 0.45)', 0, 0, 1), dev);
+    const res = evaluateSheet(one('x > 0.4 and x < 0.5 ? sqrt(-1) : (x - 0.45)', 0, 0, 1), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
@@ -4415,7 +4415,7 @@ describe('solved params — what the search guarantees', () => {
   it('reports a range that evaluates only between its probes as not shown, never as no solution', () => {
     // The relation evaluates only on [0.3, 0.45], with a root at 0.4. The ends and the middle all
     // fail, which shows nothing about the stretch between them.
-    const res = evaluateSheet(one('x >= 0.3 && x <= 0.45 ? x - 0.4 : sqrt(-1)', 0, 0, 1), dev);
+    const res = evaluateSheet(one('x >= 0.3 and x <= 0.45 ? x - 0.4 : sqrt(-1)', 0, 0, 1), dev);
     expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
       /^The engine searched x from 0 to 1\. The constraint of x gives no number at any value that the engine tried\./,
     );
@@ -4471,7 +4471,7 @@ describe('a solve reads only a child whose own solve landed', () => {
           value: 0,
           min: 0,
           max: 1,
-          designConstraint: { lhs: 'Q', rhs: 'A > 0.45 && A < 0.55 ? 5 : 0.5' },
+          designConstraint: { lhs: 'Q', rhs: 'A > 0.45 and A < 0.55 ? 5 : 0.5' },
         },
       ],
       equations: [],
@@ -4551,7 +4551,7 @@ describe('a solve reads only a child whose own solve landed', () => {
           designConstraint: { lhs: 'P + 1 + 0*c__X', rhs: '0' },
         },
       ],
-      blocks: [{ name: 'c', doc: level(0), params: { HOT: 'P > 0.9 && P < 1 ? P : 0' } }],
+      blocks: [{ name: 'c', doc: level(0), params: { HOT: 'P > 0.9 and P < 1 ? P : 0' } }],
       equations: [],
       checks: [],
     };

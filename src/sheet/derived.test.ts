@@ -625,7 +625,12 @@ describe('a pair found by a search inside a search, with no solution in its rang
 
 describe('a search whose relation gives no number where it searched', () => {
   it('cannot be calculated, and names the transistor read beyond its table', () => {
-    const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { L_in: 5e-6 });
+    // With the output at 5 V, no tail voltage leaves the input transistor within its table: a low one
+    // puts its drain-source voltage beyond it, and a high one its source-body voltage.
+    const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), {
+      VDD: 5.9,
+      V_out_dc: 5,
+    });
     const res = runSheet(d, table, undefined, REFS);
     const failed = (res.items ?? []).filter(
       (i) => i.kind === 'search' && i.path.length === 0 && i.status === 'failed',
@@ -635,7 +640,7 @@ describe('a search whose relation gives no number where it searched', () => {
       if (f.status !== 'failed') continue;
       const c = f.cause.kind === 'cannot-evaluate' ? f.cause : undefined;
       expect(c?.data.unevaluable).toBeDefined();
-      expect(c?.data.outside?.quantity).toBe('l');
+      expect(c?.data.outside).toMatchObject({ device: 'in', quantity: 'vds' });
     }
     for (const i of res.items ?? [])
       if (i.status === 'failed') expect(i.cause.kind).not.toBe('did-not-settle');
@@ -1238,14 +1243,14 @@ describe('the items of the second audit', () => {
     ]);
     expectSound(res);
     // On the EKV table the first part to fail is the tail, whose sizing derives no transconductance.
-    const ekv = runSheet(withParams(ota, { L_in: 5e-6 }), ekvTable(), undefined, REFS);
+    const ekv = runSheet(withParams(ota, { VDD: 5.9, V_out_dc: 5 }), ekvTable(), undefined, REFS);
     const v = top(ekv, 'search', 'V_tail');
     expect(v).toMatchObject({
       status: 'failed',
       cause: {
         kind: 'cannot-evaluate',
         data: {
-          by: { kind: 'device', path: ['tail'], name: 'givens' },
+          by: { kind: 'device', path: ['in'], name: 'givens' },
           unevaluable: { at: { where: 'nowhere' } },
         },
       },

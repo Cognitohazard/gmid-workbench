@@ -37,6 +37,7 @@ import { wiringOf } from '../sheet/ranges';
 import { partsOf, reach, relationsOf, treeOf } from '../sheet/structure';
 import type { Item, ItemKind, SampleStop, SearchEnd } from '../sheet/states';
 import {
+  GROUND,
   PATH_SEP,
   REGION_CHECK_ID,
   blockPath,
@@ -45,6 +46,7 @@ import {
   joinProvide,
   rangePoints,
   regionRequirement,
+  type DeviceNodes,
 } from '../sheet/types';
 import {
   answered,
@@ -135,8 +137,9 @@ interface Input {
 /**
  * The input voltage of a sheet: the typed voltage that a solved node must give at the gates of a
  * differential pair. The relation of the node has that voltage alone on one side, and its other side
- * reads the gate-source voltage of a pair, whose gates sit on two inputs. An input is a wire with a
- * port, or a wire held at that voltage. Undefined where the sheet has no such voltage.
+ * reads the gate-source voltage of the pair, or of one of its two transistors. The two have different
+ * gates, or share a source node. Each gate that the relation reads sits on an input, which is a wire
+ * with a port, or a wire held at that voltage. Undefined where the sheet has no such voltage.
  *
  * Undefined too where an ideal current source is the tail of the pair. That source works at any
  * voltage, so the range would be wider than that of any real tail.
@@ -163,11 +166,13 @@ function inputOf(sheet: LinedSheet): Input | undefined {
       const read = new Set(
         [...tree.levels.keys()].filter((path) => reads.has(`d:${path}vgs`)).map(blockPath),
       );
-      const pair = devices.flatMap((d) => (read.has(d.name) ? d.wires : []));
-      const gates = new Set(pair.map((w) => w.g));
-      const isInput = (w: string): boolean =>
-        ports?.includes(w) === true || textOf(levels?.[w]) === name;
-      if (gates.size > 1 && [...gates].every(isInput) && !pair.some((w) => ideal.has(w.s)))
+      const placed = devices.flatMap((d) => (read.has(d.name) ? d.wires : []));
+      const sources = new Set(placed.map((w) => w.s).filter((w) => w !== GROUND));
+      const partners = devices.flatMap((d) => d.wires.filter((w) => sources.has(w.s)));
+      const isInput = ({ g }: DeviceNodes): boolean =>
+        ports?.includes(g) === true || textOf(levels?.[g]) === name;
+      const inputs = new Set([...placed, ...partners].filter(isInput).map((w) => w.g));
+      if (inputs.size > 1 && placed.every(isInput) && !placed.some((w) => ideal.has(w.s)))
         return { name, node, given, side };
     }
   }
@@ -468,26 +473,38 @@ class Limits {
  *  voltage before a device is read beyond its table. */
 function outermost(design: Design, side: Side): { end: InputEnd; read: Read } {
   const rail = design.rails[side === 'low' ? 0 : 1];
-  const read = design.at(rail);
+  let read = design.at(rail);
   if (read.at !== undefined) return { end: { value: rail, by: { kind: 'rail' } }, read };
   const why = noAnswer(read.items);
-  const { input } = design;
-  const search = read.items.find(
+  // The search of the node runs at each trial of another search that it depends on, and what it gives
+  // is from one of those trials. So the voltage found first can lie a little past the end. The
+  // evaluation there has no answer, and it gives a voltage nearer to the end.
+  for (let i = 0; i < TRIES && read.at === undefined; i++) {
+    const last = lastBefore(design, read.items, rail);
+    if (!last) break;
+    read = design.at(last.at + (side === 'low' ? END_TOL : -END_TOL));
+    if (read.at !== undefined && last.outside)
+      return { end: { value: read.at, by: { kind: 'table', outside: last.outside } }, read };
+  }
+  return { end: { why }, read };
+}
+
+/** The input voltage nearest the rail at which the failed search of the node still had an answer, and
+ *  what was read outside its table beyond it. */
+function lastBefore(
+  { input }: Design,
+  items: readonly Item[],
+  rail: number,
+): { at: number; outside?: OutsideTable } | undefined {
+  const search = items.find(
     (i) => i.kind === 'search' && i.path.length === 0 && i.name === input.node.name,
   );
   const data = search?.status === 'failed' ? search.cause.data : undefined;
-  // The ends of the search are where the design still has an answer: here the one nearest the rail.
   const given = (e: SearchEnd): number => (input.side === 'lhs' ? e.rhs : e.lhs);
-  const [stepped] = (data && 'ends' in data ? (data.ends ?? []) : [])
+  const [end] = (data && 'ends' in data ? (data.ends ?? []) : [])
     .filter((e) => e.stepped !== undefined)
     .sort((x, y) => Math.abs(given(x) - rail) - Math.abs(given(y) - rail));
-  if (!stepped) return { end: { why }, read };
-  const last = given(stepped);
-  const there = design.at(last + (side === 'low' ? END_TOL : -END_TOL));
-  const outside = stepped.steppedOutside;
-  return there.at !== undefined && outside
-    ? { end: { value: there.at, by: { kind: 'table', outside } }, read: there }
-    : { end: { why }, read: there };
+  return end && { at: given(end), outside: end.steppedOutside };
 }
 
 /**

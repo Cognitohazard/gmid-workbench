@@ -79,6 +79,7 @@ describe('sizedNetlist', () => {
     const net = sizedNetlist(doc, res);
     expect(net.levels.map((l) => [l.wire, l.value])).toEqual([
       ['vdd', res.values.VDD],
+      ['vinp', res.values.CM_dc],
       ['out', res.values.V_out_dc],
     ]);
     expect(net.ports).toEqual([

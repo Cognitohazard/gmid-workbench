@@ -2556,6 +2556,27 @@ describe('worstPointByCheck — where each check is tightest', () => {
     ).toBeUndefined();
   });
 
+  // The size of a transistor is the same at every corner. A width that is too small is said at the
+  // design point, and it does not hide what fails at a corner alone.
+  it('pointCheck names a failing width at a corner only where nothing else fails, and no other width', () => {
+    const at = (design: 'sized' | 'checked', own: number, width: number) => {
+      const run = ran('tt', design, 'non-compliant');
+      const checks = [
+        hardCheck(own),
+        { ...hardCheck(width, 'min-width'), minWidth: true as const },
+      ];
+      return pointCheck(
+        { ...run, result: { ...run.result, checks, items: requirementItems({ checks }) } } as never,
+        0,
+      )?.id;
+    };
+    expect(at('sized', -0.1, -0.3)).toBe('min-width');
+    expect(at('checked', -0.1, -0.3)).toBe('r');
+    expect(at('checked', 0.2, -0.3)).toBe('min-width');
+    expect(at('sized', 0.2, 0.1)).toBe('r');
+    expect(at('checked', 0.2, 0.1)).toBe('r');
+  });
+
   it('lists every check that has a margin, gating or not, a block’s by its path', () => {
     const run = ran('tt', 'sized', 'compliant', 0.4);
     const advisory: CheckResult = { ...hardCheck(0.02, 'adv'), kind: 'advisory' };

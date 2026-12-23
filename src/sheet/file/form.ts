@@ -544,3 +544,29 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   sheets: { list: { entry: () => COPY }, sorted: true },
   metadata: ANYTHING,
 });
+
+/**
+ * Every expression of a sheet, and every name that it provides. The left side of a requirement is one
+ * too. The sheets of its blocks have names of their own, so theirs are not here.
+ */
+export function expressionsOf(sheet: Partial<FileSheet>): Expression[] {
+  const within = (value: unknown, shape: Shape | undefined): unknown[] => {
+    if (!shape || value === undefined) return [];
+    // A key that is needed holds a copy of its shape, with the same `is`.
+    if ('is' in shape) return [EXPRESSION.is, PROVIDED.is].includes(shape.is) ? [value] : [];
+    if ('single' in shape) return within(value, isObject(value) ? shape.or : shape.single);
+    if ('list' in shape)
+      return Array.isArray(value) ? value.flatMap((item) => within(item, shape.list)) : [];
+    if (!isObject(value)) return [];
+    if ('entry' in shape) {
+      const { keys } = shape.entry(value);
+      return Object.keys(keys).flatMap((key) => within(value[key], keys[key]));
+    }
+    return Object.entries(value).flatMap(([name, item]) => [
+      ...within(name, shape.by),
+      ...within(item, shape.names),
+    ]);
+  };
+  const { sheets: _, ...own } = sheet;
+  return within(own, { entry: () => SHEET }) as Expression[];
+}

@@ -1,7 +1,7 @@
 // The lengths that a sheet gives to the search: the edits that give one, take it back or write what was
 // found, and the inputs that a found length depends on. Pure; zero DOM.
 
-import { PATH_SEP } from '../sheet/types';
+import { DESCRIPTIVE_KEYS, PATH_SEP } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import { conditionKeyId } from '../condition';
 import { ContentHash, tableContentHash } from '../content';
@@ -31,7 +31,7 @@ import type { FindResult } from './lengths';
 /** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
  *  change to either that can move a found length raises it, so that every stored length is found
  *  again. A change that rewrites the pinned library numbers (library.pin.test.ts) is such a change. */
-const METHOD = 6;
+const METHOD = 7;
 
 /** The lengths a sheet gives to the search, in the order they are found. */
 export function findOrderOf(doc: SheetDoc): string[] {
@@ -102,20 +102,10 @@ export function withFindPlace(doc: SheetDoc, name: string, at: number): SheetDoc
 
 // --- what a found length was found for -----------------------------------------------------------
 
-/** The keys of a sheet, and of each entry of its lists, that hold words and move no number. */
-const WORDS: ReadonlySet<string> = new Set([
-  'title',
-  'description',
-  'note',
-  'label',
-  'displayUnit',
-  'justification',
-]);
-
-/** `o` without its words. A block's parameter or a node can have the name of such a key, so only the
- *  objects that hold words are read this way. */
+/** `o` without its words, which move no number. A block's parameter or a node can have the name of
+ *  such a key, so only the objects that hold words are read this way. */
 const withoutWords = (o: object): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => !WORDS.has(k)));
+  Object.fromEntries(Object.entries(o).filter(([k]) => !DESCRIPTIVE_KEYS.has(k)));
 
 /** `v` as text that is the same for the same content, with the keys of every object in one order. */
 function contentText(v: unknown): string {

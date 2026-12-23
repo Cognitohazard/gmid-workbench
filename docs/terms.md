@@ -497,6 +497,13 @@ in `CLAUDE.md`. It is the design that the base run sized, with its widths, lengt
 fixed. A corner check evaluates it. See [What "the same design" means at a
 range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 
+## Smallest width
+
+The smallest width is the narrowest channel that the design rules of a process let a device be drawn
+at, for example 420 nm. The table file writes it as `min_width`, and the engine checks each sized
+transistor against it. The screen calls the check `smallest width`, and its id is `min-width`. See
+[The smallest width](sheet-format.md#the-smallest-width-min_width).
+
 ## Solved parameter
 
 A solved parameter is a parameter that carries `solveFor` or `designConstraint`, so the engine finds its
@@ -553,6 +560,13 @@ sizes a device outside it. See [Three ranges](sheet-format.md#three-ranges).
 A tainted node is a node whose voltage follows from a statement on a block of the netlist that does not
 close. The report of the wiring check gives no voltage for it. See
 [What the check reports](sheet-format.md#what-the-check-reports).
+
+## To correct
+
+A value to correct is a value that you typed and that lies outside the table of a transistor that
+reads it, for example a length of 0.5 m. The line under the title counts these values as
+`to correct`, and the message at each field gives the range of the table. A script reads them from
+`typedOutside`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
 
 ## Undetermined
 

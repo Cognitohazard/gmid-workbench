@@ -826,12 +826,12 @@ describe('the search', () => {
   });
 
   // A cell has room for one cause and one fix. A supply too low for the sheets gives the longest
-  // reasons: a set of searches where nothing evaluates, and stacks of blocks that do not fit.
+  // reasons: a transistor outside its table, and stacks of blocks that do not fit.
   it('keeps each reason to one cause and one fix, and says where to read the rest', () => {
     const at = (file: string) => pick(file, { VDD: 0.5 }, 60);
-    const set = at('otas/five-transistor-ota.json');
-    expect(set.cause).toBe(
-      'The constraint of V_tail gives no number at any value that the engine tried. ' +
+    const outside = at('otas/five-transistor-ota.json');
+    expect(outside.cause).toBe(
+      'Transistor ld asks for a drain-source voltage of \u22120.4\u00a0V. ' +
         'Change the voltage of node vdd or of node out, or load a table of transistor ld that ' +
         'holds a drain-source voltage of \u22120.4\u00a0V. Open the sheet for the full reason.',
     );
@@ -841,7 +841,7 @@ describe('the search', () => {
     expect(stack.cause).toMatch(
       / stack above ground of cbp fails: it is \u2212633\.3\u00a0mV, and at least 0\u00a0V is required\. /,
     );
-    for (const c of [set, stack, at('otas/folded-cascode-ota.json')]) {
+    for (const c of [outside, stack, at('otas/folded-cascode-ota.json')]) {
       expect(c.cause!.length).toBeLessThan(280);
       expect(c.cause).toMatch(/ Open the sheet for the full reason\.$/);
     }
@@ -1088,6 +1088,22 @@ describe('the current back-off', () => {
     expect(c.atRangeFloor).toEqual(['I_bias']);
     expect(c.currentAtRangeFloor).toBe(true);
     expect(c.I_q).toBeCloseTo(2e-6, 12);
+  });
+
+  it('stops at the smallest width of the table, and rejects a design that is narrower', () => {
+    const f = 'stages/source-follower.json';
+    const spec = { Av_target: 0.6 };
+    const W = runSheet(withParams(sheet(f), { ...spec, I_bias: 5e-6 }), table, undefined, REFS)
+      .sizing!.W;
+    const c = pick(f, spec, undefined, undefined, {
+      ...table,
+      meta: { ...table.meta, minWidth: W },
+    });
+    expect(c.verdict).toBe('closed');
+    expect(c.worstMargin?.id).toBe('min-width');
+    expect(c.knobs.I_bias).toBeGreaterThanOrEqual(5e-6);
+    expect(c.knobs.I_bias).toBeLessThan(5.2e-6);
+    expect(c.atRangeFloor).toEqual([]);
   });
 
   // With nothing critical to reach, the lowest current is only the end of a slider, so each sheet
