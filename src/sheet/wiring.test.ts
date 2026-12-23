@@ -10,7 +10,7 @@ import { carriedBlockWiring, carriedConvention, carriedDocWiring, nodesProblems 
 import { sanitizeSheet } from './load';
 import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
-import { asRead, heldDocument } from './lines.fixtures';
+import { asRead, heldDocument, unwired } from './lines.fixtures';
 import {
   REFS,
   loadLibrary,
@@ -41,6 +41,7 @@ import type {
   SheetResult,
   SheetVar,
 } from './types';
+import { DEFAULT_SETTINGS } from './settings';
 
 const t = generateDemoDevice({
   vds: { min: 0, max: 1.8, step: 0.05 },
@@ -503,13 +504,33 @@ describe('components', () => {
     expect(wiring(r)).toEqual([]);
   });
 
-  it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
-    // The device's source on a port: out is not reachable from an imposed wire, so the resistor's
-    // current is unknown.
+  it('gives a node behind a resistor the voltage that the current of the balance sets', () => {
+    // The device's source on a port: only the resistor joins out to an imposed wire. It carries the
+    // current of the device, so out is one drop below the supply.
     const r = runSheet(csStage('45000', 'floating'), t);
+    expect(r.nodes!.levels.out.level).toBeCloseTo(1.8 - 45000 * idOf(r, ['m']), 12);
+    expect(r.nodes!.balance.find((b) => b.wire === 'out')!.residual).toBeCloseTo(0, 18);
+  });
+
+  it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
+    // Two resistors to one more port share the current, and no imposed wire reaches the port.
+    const doc = csStage('45000', 'floating');
+    const r = runSheet(
+      {
+        ...doc,
+        ports: [...doc.ports!, 'up'],
+        elements: ['RL', 'RM'].map((name) => ({
+          name,
+          kind: 'R',
+          between: ['up', 'out'],
+          value: 45000,
+        })),
+      },
+      t,
+    );
     expect(r.nodes!.balance.find((b) => b.wire === 'out')).toBeUndefined();
     expect(r.nodes!.notes).toContain(
-      'Node out is not balanced: resistor RL has an end with no trusted voltage, so its current is unknown.',
+      'Node out is not balanced: resistor RM has an end with no trusted voltage, so its current is unknown.',
     );
   });
 
@@ -634,6 +655,13 @@ describe('the current balance at imposed nodes and lone terminals', () => {
     expect(
       wiring(r).some((w) => w.message.startsWith('the currents at node t do not balance')),
     ).toBe(true);
+    // No statement can repair it, so the verdict rests on it.
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const [sheetItem] = r.items!;
+    expect(sheetItem).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'not-determined', data: { why: 'netlist', names: ['t'] } },
+    });
   });
 });
 
@@ -1102,13 +1130,13 @@ describe('edges the tests above leave open', () => {
       checks: [],
     };
     const r = runSheet(doc, t);
-    expect(r.nodes!.balance.find((b) => b.wire === 'o')!.residual).toBeCloseTo(
-      0.05 * idOf(r, ['a']),
-      15,
-    );
-    expect(
-      wiring(r).some((w) => w.message.startsWith('the currents at node o do not balance')),
-    ).toBe(true);
+    // The balance gives p the current of a, and the current that the sheet copies to p is compared.
+    expect(idOf(r, ['p'])).toBe(idOf(r, ['a']));
+    expect(wiring(r).map((w) => w.message)).toEqual([
+      expect.stringMatching(
+        /^the currents at node o do not balance: a\.d −10\u00a0µA, p\.d 10\.5\u00a0µA sum to 500\u00a0nA /,
+      ),
+    ]);
   });
 
   it("reads a selector's value as the walk's own sheet was evaluated, through a parent's override", () => {
@@ -2336,21 +2364,6 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   });
 });
 
-/** The same design with its netlist taken away. The diode connections that the nodes state are first
- *  written on the devices, so each device still reads what its line states. */
-const unwired = (doc: SheetDoc): SheetDoc => {
-  const strip = (d: SheetDoc): SheetDoc => {
-    const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = d;
-    if (!rest.blocks) return rest;
-    const blocks = rest.blocks.map((b) => {
-      const { nodes: _bn, ports: _bp, ...kept } = b;
-      return kept.doc ? { ...kept, doc: strip(kept.doc) } : kept;
-    });
-    return { ...rest, blocks };
-  };
-  return { ...strip(asRead(doc)), nodes: 'none' };
-};
-
 describe('wiring changes no number', () => {
   /** Expects the same result, each number within 1e-9 of its value. */
   const same = (got: unknown, want: unknown, at: string): void => {
@@ -2363,12 +2376,16 @@ describe('wiring changes no number', () => {
     } else expect(got, at).toEqual(want);
   };
 
-  // A transistor of a wired sheet reads the voltages between its nodes, and one of a sheet with no
-  // netlist reads what its line states. The two agree, up to the rounding of a sum.
+  // A transistor of a wired sheet reads the voltages between its nodes and the balance of its currents,
+  // and one of a sheet with no netlist reads what its line states. Where a search makes the two agree,
+  // they differ by what its tolerance leaves, so the searches run to a tolerance below the comparison.
   it('gives every library sheet the same values and checks with its netlist as without it', () => {
+    const settings = { ...DEFAULT_SETTINGS, solveTolRel: 1e-11, solveSweeps: 20 };
     for (const { file, doc } of loadLibrary()) {
-      const wired = runSheet(doc, libraryTable, () => libraryTable, REFS);
-      const bare = runSheet(unwired(doc), libraryTable, () => libraryTable, REFS);
+      const run = (d: SheetDoc) =>
+        runSheet(d, libraryTable, () => libraryTable, REFS, { settings });
+      const wired = run(doc);
+      const bare = run(unwired(doc));
       same(wired.values, bare.values, file);
       same(wired.checks, bare.checks, file);
     }

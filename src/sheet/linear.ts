@@ -212,10 +212,10 @@ export function isLinear(p: Poly): boolean {
  * ONE opaque atom, interned by its canonical spelling, so two relations written as the same
  * non-linear value share one unknown — and a value and its negative share it with opposite signs,
  * the spelling taken with its first monomial positive. Opaque atoms are spelled with a leading `~`
- * so a caller can tell them from plain ones.
+ * so a caller can tell them from plain ones. The form of a linear form is itself.
  */
 export function linearForm(p: Poly): Poly {
-  if (isLinear(p)) return p;
+  if (isLinear(p) || hasOpaque(p)) return p;
   const first = [...p.keys()].sort()[0];
   const k = first !== undefined && (p.get(first) as number) < 0 ? -1 : 1;
   return new Map([[`~(${canon(scale(p, k))})`, k]]);

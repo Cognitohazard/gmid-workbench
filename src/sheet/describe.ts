@@ -1886,6 +1886,10 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
       return [
         t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
+    case 'one-way':
+      return [
+        t`The current of ${andLines(parts)} ${n.way === 'in' ? 'arrives at' : 'leaves'} node ${wire}, but nothing ${n.way === 'in' ? 'takes it from there' : 'brings it there'}.`,
+      ];
     case 'other':
       // Its clauses, each as a sentence.
       if (n.said)
@@ -1965,6 +1969,8 @@ function netlistFix(n: NetlistAbout, at: readonly string[] = []): Line | undefin
       return t`Remove the diode flag, because the nodes give the connection.`;
     case 'level-gate':
       return LEVEL_FIX;
+    case 'one-way':
+      return t`Correct the nodes of the transistors there, or connect the part that ${n.way === 'in' ? 'takes' : 'brings'} the current.`;
     case 'selector':
       return selectorFix(n, at);
     default:

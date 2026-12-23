@@ -7,6 +7,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import type { DeviceTable } from '../types';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
+import { unwired } from './lines.fixtures';
 import {
   evaluateSheet,
   inWordsOfCause,
@@ -605,8 +606,9 @@ describe('the verdict over a block that cannot be read', () => {
     // has a value although the current is not known. One at a stated width needs the current.
     const atRatio = runSheet({ ...d, blocks }, table, devices);
     expect(atRatio.items?.find((i) => i.name === 'V_x')?.status).toBe('ok');
+    // With no netlist, the current comes from the block below, which is not sized.
     const { gm_id: _, ...givens } = d.givens!;
-    const doc = { ...d, givens: { ...givens, W: '1e-5' }, blocks };
+    const doc = unwired({ ...d, givens: { ...givens, W: '1e-5' }, blocks });
     const res = runSheet(doc, table, devices);
     const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
     expect(errors).toHaveLength(1);
@@ -910,12 +912,11 @@ describe('the verdict over a block that cannot be read', () => {
   });
 
   it('keeps an error where the kept finding on a missing value stands for one', () => {
-    // The first input of the block reads the value too, so its device is not sized.
+    // The length of the block reads the value too, so its device is not sized.
     const doc = cloneDoc(sheet('mirrors-bias/degenerated-current-mirror.json'));
     doc.equations.find((e) => e.name === 'irel_ref')!.expr += ' + 0*ref__qq';
     const params = doc.blocks!.find((b) => b.name === 'ref')!.params!;
-    const [first] = Object.keys(params);
-    params[first] += ' + 0*ref__qq';
+    params.L_r += ' + 0*ref__qq';
     const r = runSheet(doc, table, undefined, REFS);
     expect(r.verdict!.verdict).toBe('undetermined');
     expect(stands(r)).toBe(false);

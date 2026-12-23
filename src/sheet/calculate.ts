@@ -18,6 +18,7 @@ import {
   widthInvariant,
   type CircuitGraph,
   type StructureRelation,
+  type UnknownKind,
   type NameMeaning,
   type SheetTree,
 } from './structure';
@@ -61,10 +62,10 @@ export type Step =
   /** A param that nothing calculates: a typed value, or one the engine searches for. */
   | { readonly kind: 'param'; readonly cell: number; readonly level: string; readonly name: string }
   /** A param that an expression gives (what the parent sets, or a solved relation that is an
-   *  assignment), an equation, or the voltage of a node. */
+   *  assignment), an equation, the voltage of a node, or the current of a component. */
   | {
       readonly kind: 'expression';
-      readonly of: 'param' | 'equation' | 'node';
+      readonly of: Exclude<UnknownKind, 'device'>;
       readonly cell: number;
       readonly level: string;
       readonly name: string;
@@ -209,7 +210,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
       const u = kind.get(id)!;
       steps.set(id, {
         kind: 'expression',
-        of: u.kind as 'param' | 'equation' | 'node',
+        of: u.kind as Exclude<UnknownKind, 'device'>,
         cell: place(id),
         level: u.level,
         name: u.name.slice(u.level.length),

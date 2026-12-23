@@ -7,12 +7,14 @@ import { describe, it, expect } from 'vitest';
 import { CONSTANTS } from '../constants';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { REF, resistorsWithoutDcCurrent } from './flat';
+import { formsOf } from './forms';
 import { formatProblems, nodesProblems, sheetFormat, unwiredDevices, wiringRefusal } from './nodes';
 import { openCircuit } from './circuit';
 import type { Poly } from './linear';
 import { quantityText } from './quantity';
 import { wiringOf } from './ranges';
-import { STATEMENT_KINDS, chooseGivers, type NodePlan, type VoltageStatement } from './voltages';
+import { chooseGivers, type NodePlan } from './plan';
+import { STATEMENT_KINDS, type VoltageStatement } from './voltages';
 import { NO_ANSWER_NOTE, blocksOf, dofOf, nodeVoltages } from './wiring';
 import { linesOf } from './lines';
 import { asRead, heldDocument } from './lines.fixtures';
@@ -72,12 +74,13 @@ const held = (w: string, value: number, terms = {}): Said =>
   said(w, REF, value, terms, 'anchor', w, `levels.${w}`);
 
 const TOL = 0.01;
+/** The forms of a sheet with no names. */
+const NO_FORMS = formsOf({ meaning: () => ({ kind: 'nothing' }) as never });
 
 /** The check of a circuit with these statements only. */
 function checked(all: readonly Said[]) {
   const plan: NodePlan = chooseGivers(
-    all,
-    new Map(),
+    { voltages: all, currents: [], laws: [], ids: new Map(), amounts: new Map(), sym: NO_FORMS },
     () => ({ expr: '0', at: '', binds: {} }),
     new Set<string>(),
   );
@@ -506,19 +509,24 @@ describe('the inverter with a held input: both gate claims, and the rank count',
 describe('the current balance', () => {
   it('sums the currents flowing INTO a node nothing holds: an n drain draws its current out, a p drain returns it', () => {
     // On the output wire: the n device's drain carries I_n out of the wire, the p device's drain
-    // carries I_p into it. With the p device given 1.5 times the n device's current, the residual
-    // is I_p - I_n = +0.5 I_n — positive, more current arriving than leaving.
+    // carries I_p into it. The balance gives the p device the current of the n device, so the 1.5
+    // times that the sheet states is left over: I_p - I_n = +0.5 I_n, more arriving than leaving.
     const r = runSheet(inverter({ pFactor: '1.5' }), t);
     const out = r.nodes!.balance.find((b) => b.wire === 'out')!;
     const iN = idOf(r, 'n');
-    expect(out.residual).toBeCloseTo(0.5 * iN, 18);
+    expect(idOf(r, 'p')).toBe(iN);
+    expect(out.residual).toBe(0);
     expect(out.branches).toEqual([
       { terminal: 'n.d', current: -iN },
-      { terminal: 'p.d', current: idOf(r, 'p') },
+      { terminal: 'p.d', current: iN },
     ]);
-    expect(
-      nodesWarnings(r).some((w) => w.message.includes('the currents at node out do not balance')),
-    ).toBe(true);
+    const said = nodesWarnings(r).filter((w) => w.message.includes('do not balance'));
+    expect(said.map((w) => w.message)).toEqual([
+      expect.stringMatching(
+        /^the currents at node out do not balance: n\.d −20\u00a0µA, p\.d 30\u00a0µA sum to 10\u00a0µA /,
+      ),
+    ]);
+    expect(r.verdict?.verdict).toBe(runSheet(inverter(), t).verdict?.verdict);
   });
 
   it('reports a node whose currents agree, and raises nothing for it', () => {
@@ -996,7 +1004,7 @@ describe('a structural diode: the gate on the drain node', () => {
   const wired = (
     givens: Partial<SheetGivens> = {},
     nodes: DeviceNodes = { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
-  ): SheetDoc => own({ formatVersion: 2, nodes }, givens);
+  ): SheetDoc => own({ formatVersion: 2, nodes, ports: ['x'] }, givens);
 
   it('is sized on the vds = vgs diagonal exactly as diode: true is', () => {
     const legacy = runSheet(own({}, { diode: true }), t);
@@ -1035,6 +1043,7 @@ describe('a structural diode: the gate on the drain node', () => {
       polarity: 'n',
       formatVersion: 2,
       params: [],
+      ports: ['x'],
       blocks: [
         block(
           'm',

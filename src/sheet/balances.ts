@@ -52,34 +52,68 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
   return out;
 }
 
-/**
- * The ports of a circuit that something outside feeds: the currents of the sheet can only flow one way
- * there, or none flows there. Examples are a supply, the output of a mirror with one transistor on it,
- * and an input that only gates connect to. Kirchhoff's current law gives the current that enters at such
- * a port, and not its voltage.
- *
- * At any other port the currents can both arrive and leave. Such a port carries no current of its own,
- * because nothing is connected to it, so its currents balance as at any other node. A resistor and a
- * voltage source can carry a current either way. `currentOf` gives the value of a current source, and
- * only its sign is read. The ports of a block are nodes of the sheet that places it, so they aren't
- * listed. `ports` asks the same question of other nodes, such as those with a typed voltage.
- */
-export function portsFedFromOutside(
-  flat: FlatCircuit,
-  currentOf: (source: FlatElement) => number | undefined,
-  ports: readonly string[] = portsOf(flat.sheets[0]),
-): Set<string> {
+/** Gives the value of a current source. Only its sign is read. */
+export type SourceValue = (source: FlatElement) => number | undefined;
+
+/** Whether a component carries a current either way, as the rest of the circuit asks. */
+const eitherWay = (c: NodeCurrent): boolean => 'element' in c && c.element.element.kind !== 'I';
+
+/** The nodes that no source holds and where the transistors and current sources can only bring current,
+ *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
+ *  because these carry a current either way. Each comes with all nodes that are joined to it. */
+function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, readonly string[]> {
   const currents = currentsAt(flat);
-  const ways = (c: NodeCurrent): readonly number[] => {
-    if ('device' in c) return [c.into];
-    if (c.element.element.kind !== 'I') return [1, -1];
-    return [c.into * Math.sign(currentOf(c.element) ?? 0)];
+  const joined = new Map(
+    [...currents.keys(), ...portsOf(flat.sheets[0])].map((w) => [w, new Set([w])]),
+  );
+  for (const c of [...currents.values()].flat()) {
+    if (!('element' in c) || !eitherWay(c)) continue;
+    const all = new Set([...joined.get(c.element.from)!, ...joined.get(c.element.to)!]);
+    for (const w of all) joined.set(w, all);
+  }
+  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  const out = new Map<string, readonly string[]>();
+  for (const [w, nodes] of joined) {
+    const ways = [...nodes]
+      .flatMap((x) => currents.get(x) ?? [])
+      .filter((c) => !eitherWay(c))
+      .map((c) => c.into * ('element' in c ? Math.sign(currentOf(c.element) ?? 0) : 1));
+    if (![...nodes].some((x) => held.has(x)) && !(ways.includes(1) && ways.includes(-1)))
+      out.set(w, [...nodes]);
+  }
+  return out;
+}
+
+/**
+ * How the currents of a node are read: `held` where a source takes what is left over, `stuck` where a
+ * current arrives or leaves and nothing can carry it on, and `balanced` at every other node, where
+ * Kirchhoff's current law holds.
+ *
+ * `fed` is a port that something outside feeds, because the currents of the sheet can only flow one way
+ * there. Examples are a supply and the output of a mirror with one transistor on it. Kirchhoff's current
+ * law gives the current that enters at such a port, and not its voltage. At any other port the currents can both arrive and leave. Such a port carries no
+ * current of its own, because nothing is connected to it. The ports of a block are nodes of the sheet that
+ * places it, so none of them is `fed`.
+ */
+export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced';
+
+/** The nodes that a current reaches, each with its currents and how they are read. */
+export function nodeRules(
+  flat: FlatCircuit,
+  currentOf: SourceValue,
+): Map<string, { readonly currents: readonly NodeCurrent[]; readonly rule: NodeRule }> {
+  const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
+  const oneWay = oneWayNodes(flat, currentOf);
+  const ports = new Set(portsOf(flat.sheets[0]));
+  const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
+    if (held.has(w)) return 'held';
+    const nodes = oneWay.get(w);
+    if (!nodes) return 'balanced';
+    if (ports.has(w)) return 'fed';
+    return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
-  return new Set(
-    ports.filter((w) => {
-      const all = (currents.get(w) ?? []).flatMap(ways);
-      return !(all.includes(1) && all.includes(-1));
-    }),
+  return new Map(
+    [...currentsAt(flat)].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]),
   );
 }
 
@@ -104,8 +138,7 @@ export interface DrivenCircuit {
   /** Each further statement about node voltages, as a form that is zero and is a straight line in node
    *  voltages. For example, `out - 0.9` puts the node `out` at 0.9 V with no source. */
   readonly lines: readonly Poly[];
-  /** The value of a current source, for its sign (portsFedFromOutside). */
-  readonly currentOf: (source: FlatElement) => number | undefined;
+  readonly currentOf: SourceValue;
 }
 
 /** How the balances of a circuit change with its unknowns. */
@@ -130,7 +163,6 @@ export function balanceChanges(
   slopesOf: (device: FlatDevice) => ReadonlySet<SlopeName>,
 ): BalanceChanges {
   const known = (w: string): boolean => w === GROUND || held.has(w);
-  const fed = portsFedFromOutside(flat, currentOf);
   const unknowns = new Set<string>();
   const rows = new Map<string, Map<string, Poly>>();
   const slopes = new Map<string, Slope>();
@@ -146,10 +178,10 @@ export function balanceChanges(
   for (const { wires } of flat.devices)
     for (const { d, g, s, b } of wires)
       for (const w of [d, g, s, b]) if (!known(w)) unknowns.add(w);
-  for (const [w, currents] of currentsAt(flat)) {
+  for (const [w, { currents, rule }] of nodeRules(flat, currentOf)) {
     if (known(w)) continue;
     unknowns.add(w);
-    if (fed.has(w)) continue;
+    if (rule === 'fed') continue;
     rows.set(w, new Map());
     for (const c of currents) {
       if ('device' in c) {

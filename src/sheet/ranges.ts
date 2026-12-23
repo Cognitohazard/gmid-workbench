@@ -12,7 +12,7 @@ import { solvedRelation, writtenOf, type LinedSheet } from './lines';
 import { quantityText, rangeText } from './quantity';
 import type { Level } from './structure';
 import { openRanges, paramsOfTree, spelled } from './validate';
-import { loopsOf, rowOf, type NodePlan } from './voltages';
+import { loopsOf, rowOf, type NodePlan } from './plan';
 
 /** A range read for a param: the physical one that its wiring gives a node, or the table's for a
  *  length — or why none could be read. */
