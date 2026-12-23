@@ -17,66 +17,61 @@ The same equations and tables make four more features possible:
 - **Design across corners.** The same W and L meet every spec across process, temperature and supply.
 - **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process and then sized like a single device.
 
-## The design workflow
+## Design workflow
 
-**The equations stay in their general form.** A design is written as a sheet, which holds its equations and its choices. The intrinsic gain of a transistor stays `gm/gds` there, and no hand model such as λ·ID replaces `gds`. Both quantities come from the table, at the drain and body voltages that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. No device model stands between the equations and the data, so each quantity is as accurate as the simulator that made the tables. A designer who knows the constraints of the circuit can leave out a term on purpose. The tool evaluates exactly what the sheet says.
+**General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. Each quantity is as accurate as the simulator that made the tables. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
 
-**The design is calculated forward.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a chosen gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current per micrometre of width at that gm/ID and at the chosen length, and the width follows. A larger design is a longer chain of the same steps.
+**Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every requirement, and it names the requirement that sets the value.
 
-**Each change evaluates the whole design again.** One changed value runs the whole chain, and the same sheet and tables always give the same design. A sweep of one choice, or a map of two, shows where the design is feasible. A sensitivity table shows which choice moves the tightest spec most. A simulator is needed again only to confirm the final design, and the SPICE export writes the netlist for that run.
+**Performance limits.** The proof of a limit uses only the equations of the sheet and the tables. For a target beyond the limit, the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
 
-**A design must be fully determined before it is evaluated.** The tool proves this from the structure of the sheet. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, everything that depends on it is withheld. The result then names the problem and its fix.
+**Degrees of freedom.** Before the calculation, the tool proves from the structure of the sheet that each degree of freedom is set exactly once. A value, a relation or a named search can set it. If a part of the sheet has a problem, everything that depends on it is withheld. The result names the problem and its fix.
 
-**Feasible range of each open choice.** A sheet can state a target, such as a gain, while some choices are still open. The tool then shows the range that is left for each open choice, such as a length or a gm/ID. Each new choice narrows the other ranges. A choice can also have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every requirement, and it names the requirement that sets the value.
+**Forward calculation.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current density at that gm/ID and length, and the width follows. A larger design is a longer chain of the same steps.
 
-**A value that depends on itself is found by a search across a range.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy. A bracketed search between two bounds then finds the value, with no iteration from a guess.
+**Values that depend on themselves.** The tail voltage of a differential pair sets the `vsb` and the `vds` of the pair. These set its `vgs`, which in turn sets the tail voltage, so no explicit formula gives it. The tool finds such a value with a bracketed search between the voltages of the neighbouring nodes. It uses no starting guess, because a guess causes these problems:
 
-A solver that starts from a guess follows the local slope of the relation, so it can jump, cycle or stall. Table data makes this worse, because interpolation puts kinks in the slopes. A device that leaves saturation also changes its slope sharply. A bracketed search needs only a continuous relation and a sign change between two bounds, for example ground and `V_cm` for `V_tail`. Once it has a bracket, it closes on the root.
+- **Convergence.** A solver that starts from a guess follows the local slope. A kink in the table data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a continuous relation and a sign change between the bounds.
+- **Proof.** A failed solve cannot tell a bad guess from a circuit with no solution. A bracketed search finds the root, proves from a monotonic relation that none exists, or gives the reason why the result is undetermined.
+- **Corners and processes.** A guess that works at the typical corner can fail at a slow corner, at a supply limit or in another process. The bracket of a node voltage comes from the circuit, and the bracket of a length comes from the table. Neither needs a change. For a current, a ratio or a resistance, the designer gives the range.
+- **Traceability.** A guess is not a design decision, but it can change the result. Here, every start comes from the sheet. Three or more linked unknowns start from a declared simplified circuit, or from the middle of each range.
+- **Repeatability.** A solver that starts from its previous answer can give different results in a sweep up and a sweep down. Here, each sample is solved from the sheet alone.
+- **Wrong operating points.** A solver can report the zero-current state of a self-biased reference with no warning. Here, each device must stay in saturation, unless the sheet states a different region. A node voltage is accepted only between its neighbouring nodes, and the range typed in the sheet is searched first.
 
-A failed solve from a guess also cannot tell "no solution" from "bad guess". A bracketed search always ends in one of three ways. It finds the root. Or it proves that no root exists, because the relation is monotonic across the range. Or it reports undetermined, with the reason. That is why a design can be reported as infeasible.
+The last two effects are minor. They remain here only where a circuit has two valid states, such as a latch.
 
-A guess must also lie close enough to the solution for the solver to converge. How close depends on the process and the corner, because the threshold voltage, the supply and the device curves all change. A guess that works on one process or corner can therefore fail on another. A design that converges at the typical corner can fail at a slow corner or at a supply limit. Here, the bracket for a node voltage comes from the voltages of its neighbouring nodes. The bracket for a length comes from the lengths in the table. These brackets need no change when the design moves to another process or is checked at another corner.
+**Verdicts.** Each evaluation ends in one of five verdicts:
 
-For a current, a ratio or a resistance, the designer gives the range.
+- Feasible means that a design was found and that it meets each requirement.
+- Non-compliant means that a requirement fails.
+- Infeasible means that a proof excludes every design.
+- Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass.
+- Undetermined means that no design was found and that no proof excludes one. The result gives the reason.
 
-A guess is not a design decision. It says nothing about the circuit, but it can change the result. A proof that the sheet is fully determined would then mean little, and a number could not be traced to a decision. Here, every start comes from the sheet. A set of three or more linked unknowns starts from the solution of the simplified circuit, or from the middle of each range.
+**Iteration.** The tool evaluates the whole design again after each change, and the same sheet and tables always give the same design. A sweep of one choice or a map of two shows where the design is feasible. A sensitivity table shows which choice moves the tightest spec most.
 
-Two further effects of a guess are minor:
+**Design across corners.** The corners are the loaded process corners and temperatures, and each end of the operating range, such as a supply limit. The result gives the worst-case margin of each spec and the corner where it occurs. It shows how far each choice can move before a spec fails at a corner. It also gives the one-sigma spread of each result from random mismatch.
 
-- A different guess, or a start from the previous answer, can give a different operating point. Suppose a tool starts from the previous answer. It can give one point when a bias current is raised to a value, and another when the current is lowered to that value. A sweep up and a sweep down can then disagree, and so can the app and a script. Here, each evaluation and each sweep sample is solved from the sheet alone.
-- A solver can report a wrong operating point with no warning. A check of the operating point catches most wrong points, such as the zero-current state of a self-biased current reference. Each device must therefore stay in saturation, unless the sheet states a different region. A check cannot find the right point after it rejects a wrong one. A node voltage is therefore accepted only between its neighbouring nodes, and the range typed in the sheet is searched first.
+**Reusable blocks.** A differential pair and a current mirror are blocks of an op amp, and the op amp is a block of a larger design. The table of a characterized block is calculated from the tables of its transistors, with no new simulation. The sizes inside the block stay visible.
 
-These minor effects remain only where a circuit has two valid states, such as a latch.
-
-**Proved performance limits.** The proof uses only the equations of the sheet and the tables. It gives a limit for a spec that no design in the accepted ranges can exceed. If the spec is beyond the limit, no design in those ranges meets it. The result then names the range that sets the limit, and it gives the smallest change of a spec that makes a design possible. A designer can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
-
-**Verdicts.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
-
-**Design across corners.** The tool picks the open choices so that the same W and L meet every spec at each loaded process corner and temperature. This includes each end of the operating range, such as the supply limits or the input common-mode range. The result gives the worst-case margin of each spec and the corner where it occurs. It also shows how far each choice can move before a spec fails at some corner. For random mismatch, it gives the one-sigma spread of each result.
-
-**Designs are hierarchical.** A sheet can include other sheets as building blocks, so a library of analog blocks can be built and reused. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. New values move a design to a new spec, and the tables of another process move it to that process.
-
-A block can also be chosen like a transistor. The table of a cascode pair, for example, is calculated once for each process from the tables of its transistors, with no new simulation. A larger design then reads the pair as one device, and the sizes inside it stay visible.
-
-**Engineers and code agents get the same answers.** The app and a Node script call the same core, so they give the same result for the same sheet.
-
-**The data stays on the user's machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file, which opens offline or from any static web server.
+**Final simulation.** The SPICE export writes the sized design as a netlist, so a simulator can confirm it.
 
 [docs/how-it-works.md](docs/how-it-works.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
 
 ## Features
 
-- The sheet panel evaluates a design sheet. A sweep of one choice or a map of two shows where the design is feasible.
+- The library has 45 sheets, from current mirrors and bias circuits to OTAs and multistage amplifiers.
 - A sheet holds each transistor as one line, as in SPICE. The tool takes the voltages and the current of the transistor from the wiring.
 - The process switch moves the open design to the tables of another process in one click.
+- The picker searches the library for an amplifier topology that meets a given specification.
 - The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
-- The picker searches the library of 45 sheets for an amplifier topology that meets a given specification.
 - The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or typed expression.
 - The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
-- The SPICE export writes a sized design as a netlist that ngspice runs as written.
 - The netlist comparison lists where a sheet and a schematic differ in connections, device types, mirror ratios or exchanged inputs.
 - The importer checks the quality of each table, and it shows each problem as a warning.
 - The table error beside a result estimates how far the number can be off because a device sits between two points of the table.
+- A Node script calls the same core as the app, so engineers and code agents get the same results.
+- The app is one HTML file that runs offline in the browser. Characterization data under a non-disclosure agreement stays on the user's machine.
 
 ## Quick start
 
