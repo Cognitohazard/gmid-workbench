@@ -17,7 +17,7 @@ import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
 const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
-import { createEngine, scalarScope, namesOf } from '../expr';
+import { createEngine, refusal, scalarScope, namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
@@ -36,7 +36,7 @@ import {
   loopOf,
 } from './depends';
 import { treeOf, type Level, type SheetTree, partsOf, reach } from './structure';
-import { unitProblems } from './units';
+import { expressionProblem, unitProblems } from './units';
 import {
   blockWires,
   composedWiringProblems,
@@ -1730,13 +1730,21 @@ function rangeProblems(doc: SheetDoc): QAWarning[] {
             about: { kind: 'entry', field: 'set', key: k, problem: 'solved' },
           });
         }
-        if (typeof expr !== 'string' || !parses(expr)) {
+        const unread = endProblem(doc, expr);
+        if (unread) {
           out.push({
             rule: 'sheet-range',
             severity: 'error',
-            message: `range end "${name}": the expression for "${k}" does not parse`,
+            message: `range end "${name}": the expression for "${k}" ${unread.says}`,
             location: name,
-            about: { kind: 'entry', field: 'set', key: k, value: expr, problem: 'syntax' },
+            about: {
+              kind: 'entry',
+              field: 'set',
+              key: k,
+              value: expr,
+              problem: 'syntax',
+              ...(unread.refused ? { refused: unread.refused } : {}),
+            },
           });
         }
         const read = setReads(doc, expr);
@@ -1756,6 +1764,19 @@ function rangeProblems(doc: SheetDoc): QAWarning[] {
   }
   if (doc.operatingRange?.length || doc.operatingAxes?.length) out.push(...complianceReach(doc));
   return out;
+}
+
+/** What a finding says of an end of a range that is not read, and why the engine refuses it where it
+ *  does (expressionProblem). Undefined for an end that is read. */
+function endProblem(
+  doc: SheetDoc,
+  expr: unknown,
+): { readonly says: string; readonly refused?: string } | undefined {
+  const p = typeof expr === 'string' ? expressionProblem(doc, expr) : { problem: '' };
+  if (!p) return undefined;
+  return p.refused
+    ? { says: `is refused. ${refusal(p.problem).message}`, refused: p.problem }
+    : { says: 'does not parse' };
 }
 
 /** The constant scope a design-point read of an axis's ends evaluates against. */
@@ -1798,8 +1819,9 @@ function axisProblems(doc: SheetDoc): QAWarning[] {
       );
     for (const end of ['lo', 'hi'] as const) {
       const expr = a[end];
-      if (typeof expr !== 'string' || !parses(expr)) {
-        error(`the operating axis "${param}": its ${end} end does not parse`);
+      const unread = endProblem(doc, expr);
+      if (typeof expr !== 'string' || unread) {
+        error(`the operating axis "${param}": its ${end} end ${unread?.says}`);
         readable = false;
         continue;
       }

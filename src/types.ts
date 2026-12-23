@@ -185,6 +185,9 @@ export interface EntryAbout {
   readonly value?: unknown;
   readonly key?: string;
   readonly problem: EntryProblem;
+  /** For an expression that the engine refuses (problem `syntax`): why, as SyntaxProblem.problem. The
+   *  field of an expression outside an entry is what it gives, in words (ExpressionSite.what). */
+  readonly refused?: string;
   /** For a field that marks a param the engine solves (problem `solved`): the relation that solves
    *  it, a design constraint or a solve-for. */
   readonly relation?: 'designConstraint' | 'solveFor';

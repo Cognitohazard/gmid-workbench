@@ -189,6 +189,13 @@ describe('deriveColumn', () => {
     expect(out[10]).toBeCloseTo((gm[10] / id[10]) * UT, 12);
   });
 
+  it('refuses columns in parallel that are not resistances, and says what to write', () => {
+    const { grid } = generateDemoDevice();
+    const column = (expr: string) => () => deriveColumn(grid, expr);
+    expect(column('(1/gm) || (1/gds)')).not.toThrow();
+    expect(column('gm || gds')).toThrow('so write "gm + gds"');
+  });
+
   it('compileExpr + evalColumn evaluate a precompiled expression (compile once)', () => {
     const { grid } = generateDemoDevice();
     const compiled = compileExpr('gm/id');

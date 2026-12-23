@@ -10,6 +10,7 @@
 // the same strict sign at both ends keeps it everywhere between. No other source of sign is used.
 
 import { parse, scalarFunction, type ExprNode } from '../expr';
+import { printExpr } from '../expr/print';
 import { CONSTANTS } from '../constants';
 
 /** How a shown quantity moves as the unknown rises. */
@@ -100,57 +101,6 @@ const scaled = (d: Shown, sign: number): Shown => (sign > 0 ? d : reversed(d));
 const endSign = (v: readonly [number, number]): number =>
   v[0] > 0 && v[1] > 0 ? 1 : v[0] < 0 && v[1] < 0 ? -1 : 0;
 
-// --- printing a sub-expression for a reason ------------------------------------------------------
-
-const PRECEDENCE: Readonly<Record<string, number>> = {
-  '||': 1,
-  '&&': 2,
-  '==': 6,
-  '!=': 6,
-  '<': 7,
-  '>': 7,
-  '<=': 7,
-  '>=': 7,
-  '+': 9,
-  '-': 9,
-  '*': 10,
-  '/': 10,
-  '^': 11,
-};
-/** A sign binds looser than a power and tighter than a product: `-a ^ 2` is -(a ^ 2). */
-const SIGN = 10.5;
-
-/** `n` written back as source, with only the parentheses its structure needs. */
-export function printExpr(n: ExprNode): string {
-  const wrap = (child: ExprNode, min: number): string => {
-    const s = printExpr(child);
-    const p = child.type === 'BinaryExpression' ? (PRECEDENCE[child.operator] ?? 0) : 99;
-    return p < min || child.type === 'ConditionalExpression' ? `(${s})` : s;
-  };
-  switch (n.type) {
-    case 'Literal':
-      return n.raw;
-    case 'Identifier':
-      return n.name;
-    case 'UnaryExpression':
-      return `${n.operator}${wrap(n.argument, SIGN)}`;
-    case 'BinaryExpression': {
-      const p = PRECEDENCE[n.operator] ?? 0;
-      // A power groups from the right (2 ^ 3 ^ 2 is 512) and every other operator from the left, so
-      // the operand on the other side needs parentheses at equal precedence. A sign in front of the
-      // base of a power would apply to the whole power.
-      if (n.operator !== '^') return `${wrap(n.left, p)} ${n.operator} ${wrap(n.right, p + 1)}`;
-      const base =
-        n.left.type === 'UnaryExpression' ? `(${printExpr(n.left)})` : wrap(n.left, p + 1);
-      return `${base} ^ ${wrap(n.right, p)}`;
-    }
-    case 'CallExpression':
-      return `${printExpr(n.callee)}(${n.arguments.map(printExpr).join(', ')})`;
-    case 'ConditionalExpression':
-      return `${wrap(n.test, 2)} ? ${printExpr(n.consequent)} : ${printExpr(n.alternate)}`;
-  }
-}
-
 // --- the rules -----------------------------------------------------------------------------------
 
 /** What the rules know about one sub-expression: its direction and its value at both ends. */
@@ -165,7 +115,7 @@ export interface NameMotion<R = never> {
   readonly ends: readonly [number, number];
 }
 
-const UNARY_SAME = new Set(['sqrt', 'log', 'log10', 'exp', 'atan']);
+const UNARY_SAME = new Set(['sqrt', 'ln', 'log10', 'exp', 'atan', 'deg']);
 
 /**
  * The direction of `expr` as the unknown rises across a range, from the direction and end values
@@ -179,9 +129,9 @@ const UNARY_SAME = new Set(['sqrt', 'log', 'log10', 'exp', 'atan']);
  * | a * b                              | each factor's direction, reversed where the other is negative |
  * | a / b                              | as a * (1/b); b must keep one sign                            |
  * | a ^ k, k constant                  | a's direction, reversed for negative k; a must be positive    |
- * | sqrt, log, log10, exp, atan        | the argument's direction                                      |
- * | abs                                | the argument's, reversed where it is negative                 |
- * | min, max, par                      | the common direction of the arguments (par: all positive)     |
+ * | sqrt, ln, log10, exp, atan, deg    | the argument's direction                                      |
+ * | abs, dB                            | the argument's, reversed where it is negative                 |
+ * | min, max, par and `a || b`         | the common direction of the arguments (par: all positive)     |
  * | anything else reading a moving one | not shown                                                     |
  *
  * Any form whose parts are all constant is constant.
@@ -239,7 +189,7 @@ function visit<R>(n: ExprNode, names: Readonly<Record<string, NameMotion<R>>>): 
           a.dir.shown ? reversed(a.dir) : a.dir,
           at(a, (x) => -x),
         );
-      // '!'
+      // 'not'
       const ends = at(a, (x) => (x ? 0 : 1));
       return known(allConstant([a]) ?? noRule('logical not'), ends);
     }
@@ -249,7 +199,7 @@ function visit<R>(n: ExprNode, names: Readonly<Record<string, NameMotion<R>>>): 
       const fn = n.callee.type === 'Identifier' ? n.callee.name : '';
       const args = n.arguments.map((a) => visit(a, names));
       const failed = args.find((a) => !a.dir.shown);
-      const unary = UNARY_SAME.has(fn) || fn === 'abs' || fn === 'sign';
+      const unary = UNARY_SAME.has(fn) || fn === 'abs' || fn === 'dB' || fn === 'sign';
       if (unary && args.length === 1) {
         const a = args[0];
         const f = scalarFunction(fn)!;
@@ -257,7 +207,7 @@ function visit<R>(n: ExprNode, names: Readonly<Record<string, NameMotion<R>>>): 
         if (!a.dir.shown) return known(a.dir, ends);
         if (a.dir.way === 'constant') return known(CONSTANT, ends);
         if (UNARY_SAME.has(fn)) return known(a.dir, ends);
-        if (fn === 'abs') {
+        if (fn === 'abs' || fn === 'dB') {
           const s = endSign(a.ends);
           return known(
             s === 0
@@ -432,8 +382,8 @@ const BINARY: Readonly<Record<string, (x: number, y: number) => number>> = {
   '<=': (x, y) => +(x <= y),
   '==': (x, y) => +(x === y),
   '!=': (x, y) => +(x !== y),
-  '&&': (x, y) => +(!!x && !!y),
-  '||': (x, y) => +(!!x || !!y),
+  and: (x, y) => +(!!x && !!y),
+  or: (x, y) => +(!!x || !!y),
 };
 
 /** The direction of a product a·b: each factor's direction, scaled by the other's sign. A factor

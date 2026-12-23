@@ -6,6 +6,7 @@ import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { resolvedSheet, runSheet, validateSheet } from './index';
 import { cloneDoc, type SheetDoc } from './types';
 import { unitsNotChecked, unitsNotCheckedText } from './units';
+import { describe as describeItem, standardProblems } from './describe';
 
 const warned = (doc: SheetDoc): (string | undefined)[][] =>
   validateSheet(doc)
@@ -207,5 +208,158 @@ describe('a unit that is not stated', () => {
         { name: 'vos', path: '', without: ['avt', '300'] },
       ]),
     ).toBe('CL, avt and 300 have no unit · p_out, GBW, SR and 2 more not checked');
+  });
+});
+
+describe('values in parallel that are not resistances', () => {
+  const WHY = 'The sign || is for resistances only, so write C1 + C2.';
+  /** A sheet of two capacitances and a resistance, changed by `over`. */
+  const caps = (over: Partial<SheetDoc>): SheetDoc => ({
+    title: 'caps',
+    polarity: 'n',
+    params: [
+      { name: 'C1', value: 1e-12, unit: 'F' },
+      { name: 'C2', value: 1e-12, unit: 'F' },
+      { name: 'R1', value: 1e3, unit: 'ohm' },
+    ],
+    equations: [],
+    checks: [],
+    ...over,
+  });
+  const half = (name: string, expr: string) => ({ name, expr, unit: 'F' });
+  const child = (over: Partial<SheetDoc> = {}): SheetDoc => ({
+    title: 'child',
+    polarity: 'n',
+    params: [{ name: 'C', value: 1e-12, unit: 'F' }],
+    equations: [half('y', 'C*2')],
+    checks: [],
+    ...over,
+  });
+  const check = (lhs: string, rhs: string) => ({
+    id: 'k',
+    label: 'k',
+    kind: 'spec' as const,
+    lhs,
+    op: '>=' as const,
+    rhs,
+    unit: 'F',
+  });
+  /** The lines of each item that failed, on the sheet and at the ends of its ranges. */
+  const said = (doc: SheetDoc): string[][] => {
+    const r = runSheet(doc);
+    return [r.items ?? [], ...(r.rangeEnds ?? []).map((e) => e.items ?? [])]
+      .flat()
+      .filter((i) => i.status === 'failed')
+      .map((i) => [...describeItem(i).lines]);
+  };
+
+  it.each<[string, SheetDoc, string]>([
+    [
+      'an equation',
+      caps({ equations: [half('Ct', 'C1 || C2'), half('twice', '2*Ct')] }),
+      'Ct is written as C1 || C2.',
+    ],
+    [
+      'a check',
+      caps({ checks: [check('C1 || C2', '1p')] }),
+      'The left side of k is written as C1 || C2.',
+    ],
+    [
+      'a constraint',
+      caps({
+        params: [
+          ...caps({}).params,
+          {
+            name: 'Cx',
+            value: 1e-12,
+            unit: 'F',
+            min: 1e-13,
+            max: 1e-11,
+            designConstraint: { lhs: 'Cx', rhs: 'C1 || C2' },
+          },
+        ],
+        checks: [check('Cx', '1f')],
+      }),
+      'Cx is written as C1 || C2.',
+    ],
+    [
+      'a value set for a block',
+      caps({ blocks: [{ name: 'b', doc: child(), params: { C: 'C1 || C2' } }] }),
+      'The expression for C is written as C1 || C2.',
+    ],
+    [
+      'an end of the operating range',
+      caps({ operatingRange: [{ name: 'hot', set: { C1: 'C1 || C2' } }] }),
+      'Range end hot sets C1 to C1 || C2.',
+    ],
+  ])('give no number in %s, and the result says what to write', (_place, doc, written) => {
+    const lines = said(doc);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) {
+      expect(l).toContain(written);
+      expect(l).toContain(WHY);
+      for (const x of l) expect(standardProblems(x), x).toEqual([]);
+    }
+    expect(runSheet(doc).verdict?.verdict).toBe('undetermined');
+  });
+
+  it('withhold what reads them and nothing else', () => {
+    const r = runSheet(
+      caps({
+        equations: [half('Ct', 'C1 || C2'), half('twice', '2*Ct'), half('sum', 'C1 + C2')],
+      }),
+    );
+    expect(r.values.Ct).toBeUndefined();
+    expect(r.values.twice).toBeUndefined();
+    expect(r.values.sum).toBeCloseTo(2e-12, 24);
+  });
+
+  it('are refused inside a block, by the units of the block', () => {
+    const doc = caps({
+      blocks: [{ name: 'b', doc: child({ equations: [half('y', 'C || C')] }), params: {} }],
+    });
+    expect(said(doc)).toEqual([
+      [
+        'y in block b gives no number.',
+        'y in block b is written as C || C.',
+        'The sign || is for resistances only, so write C + C.',
+      ],
+    ]);
+  });
+
+  it('are an error of validation in a component and at a node, where no equation reads them', () => {
+    const doc = caps({
+      formatVersion: 2,
+      ports: ['a'],
+      elements: [{ name: 'CL', kind: 'C', between: ['a', 'gnd'], value: 'C1 || C2' }],
+    });
+    expect(validateSheet(doc).filter((w) => w.rule === 'sheet-parse')).toMatchObject([
+      { severity: 'error', location: 'CL', about: { value: 'C1 || C2' } },
+    ]);
+    const lines = said(doc);
+    expect(lines).toEqual([['The sheet writes component CL as C1 || C2.', WHY]]);
+  });
+});
+
+describe('an expression that the engine refuses', () => {
+  it('says what to write in a relation that a search solves', () => {
+    const doc: SheetDoc = {
+      title: 'log',
+      polarity: 'n',
+      params: [
+        { name: 'x', value: 1, min: 0.5, max: 3, designConstraint: { lhs: 'log(x)', rhs: '0.5' } },
+      ],
+      equations: [],
+      checks: [],
+    };
+    expect(
+      (runSheet(doc).items ?? []).flatMap((i) =>
+        i.status === 'failed' ? describeItem(i).lines : [],
+      ),
+    ).toEqual([
+      'x gives no number.',
+      'x is written as log(x).',
+      'The name log stands for two functions, so write ln or log10.',
+    ]);
   });
 });

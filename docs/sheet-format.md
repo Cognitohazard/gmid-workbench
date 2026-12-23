@@ -214,10 +214,9 @@ evaluation.
 A parameter with a finite `min`/`max` (where `max > min`) is what a sweep can walk; without
 them, the parameter is a fixed scalar. Stored `value`s are SI throughout — the JSON holds
 `2e-12` farads. In the GUI, numeric fields **display and accept engineering notation**
-(`2p`, `500n`, `20u`, `1meg`, `1.8`), parsed with the SPICE/SI suffix convention
-(`m` = milli, `meg` = mega, `u` = micro; case-insensitive) and normalized on entry, so a field
-showing `2p` writes `2e-12` back to the JSON. A malformed entry is rejected and the field
-restores its last value.
+(`2p`, `500n`, `20u`, `1meg`, `1.8`) with [the prefixes that an equation
+reads](#the-expression-language). The value is normalized on entry, so a field showing `2p` writes
+`2e-12` back to the JSON. A malformed entry is rejected and the field restores its last value.
 
 ## Inline math in prose
 
@@ -517,20 +516,45 @@ only because it reads such an equation decides nothing either.
 Every expression string — the givens' fields, equations, and both sides of a check — is evaluated by
 the same small engine. It works over flat scalars in the sheet's namespace.
 
-**Operators:** `+ - * / ^` (`^` is exponentiation), unary minus, the comparison operators
-`> < >= <= == !=`, the logical operators `&& || !`, and the `cond ? a : b` ternary.
-Comparisons and logic are scalar.
+**Operators:** `+ - * / ^` (`^` is exponentiation), unary minus, `||` (in parallel), the comparison
+operators `> < >= <= == !=`, the logical operators `and`, `or` and `not`, and the `cond ? a : b`
+ternary. Comparisons and logic are scalar.
 
 Powers read as in a hand equation. A minus sign applies to the whole power, so `-a^2` is `-(a^2)`.
 Stacked powers group from the right, so `2^3^2` is `2^9`, which is 512. An exponent can have a sign,
 as in `a^-2`.
 
-**Engineering-notation literals:** a number glued to an SI/SPICE suffix is rewritten before
-parsing — `100n`, `2p`, `1.5u`, `10meg`, `4k`, `3g`, `2t`. So `gm = "2*pi*GBW*2p"` is legal.
+**In parallel:** `ro1 || ro2` is the resistance of the two in parallel, and `a || b || c` takes more
+than two. It gives the same number as `par(ro1, ro2)`. These rules keep one meaning for each
+expression:
 
-**Built-in functions:** `sqrt`, `log` (natural log), `log10`, `exp`, `abs`, `atan`, `sign`;
-the variadic `min`/`max`; and `par(a, b, …)` — the parallel combination `1 / Σ(1/xᵢ)`, useful
-for combining conductances or capacitances.
+- `||` is for resistances only. Capacitances and conductances in parallel add, so the engine refuses
+  `C1 || C2` and says to write `C1 + C2`. It reads the kind of a value from its
+  [unit](#units-unit), so it cannot refuse a value that states no unit.
+- Beside `+`, `-`, `*` or `/`, a parallel value needs brackets, as in `gm*(ro1 || ro2)`. The engine
+  refuses `gm*ro1 || ro2`, because a designer can read it in two ways.
+- Logic has its own words, as in `Vov > 0.1 and gain > 20`. The engine refuses `&&`, `!`, and `||`
+  between two comparisons, and it says which word to write.
+
+**Numbers with a prefix:** a letter directly after a number is an SI prefix, as in the numeric fields.
+So `gm = "2*pi*GBW*2p"` is legal. The prefixes are `f`, `p`, `n`, `u` or `µ`, `m`, `k`, `M`, `G` and
+`T`. The case counts, so `10m` is 10 milli and `10M` is 10 mega. `meg` in any case also means mega,
+and `g` and `t` also mean giga and tera. A number in an equation has no unit, so write `1.5` and not
+`1.5V`. A netlist that you import keeps the meaning that SPICE gives its numbers, where `M` is milli.
+
+**Built-in functions:**
+
+| Function | Value |
+| --- | --- |
+| `sqrt(x)`, `exp(x)`, `abs(x)`, `sign(x)` | The square root, the exponential, the absolute value and the sign. |
+| `ln(x)`, `log10(x)` | The natural logarithm and the logarithm to base 10. The engine refuses `log(x)`, because the name stands for either. |
+| `dB(x)` | `20*log10(abs(x))`, for a ratio of two voltages or of two currents, such as a gain. For a ratio of two powers, write `10*log10(x)`. |
+| `atan(x)`, `deg(x)` | The arc tangent in radians, and an angle in radians changed to degrees, as in `deg(atan(f/fp))`. |
+| `min(a, b, …)`, `max(a, b, …)` | The least and the greatest of the values. |
+| `par(a, b, …)` | `1 / Σ(1/xᵢ)`, for resistances in parallel, or for capacitances or conductances in series. |
+
+The argument of `exp`, `atan`, `dB` and `deg` has no unit. [The unit check](#units-unit) warns where it
+has one.
 
 **Named constants** (always in scope): `pi`, `k` (Boltzmann), `q` (elementary charge), `T`
 (the table's characterization temperature, in kelvin), `UT` (thermal voltage `kT/q`), and

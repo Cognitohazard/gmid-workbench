@@ -8,6 +8,7 @@ import type { CheckKind, CheckOp, Region, SolveRange } from './types';
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
+import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -80,6 +81,7 @@ export interface NotReadData {
     readonly value?: unknown;
     readonly key?: string;
     readonly problem: EntryProblem;
+    readonly refused?: string;
     readonly relation?: 'designConstraint' | 'solveFor';
   };
   /** Set where the finding came from validating the document before it was evaluated, rather
@@ -216,9 +218,9 @@ export interface CannotEvaluateData {
   /** For a device whose sizing derives a quantity that is not a positive finite number: which
    *  quantity, and the value it came to. */
   readonly sizing?: { readonly quantity: 'gm' | 'gm_id' | 'id' | 'W'; readonly value: number };
-  /** For a syntax error: the expression as the sheet writes it, the character position (from 0)
-   *  where the parser refuses it, where that is known, and the parser's words for why. */
-  readonly syntax?: { readonly expression: string; readonly at?: number; readonly problem: string };
+  /** For a syntax error, or an expression that the engine refuses: the expression as the sheet writes
+   *  it, and why it is not read. */
+  readonly syntax?: { readonly expression: string } & SyntaxProblem;
   /** For a range end whose `set` gives no number against the design run: the end, the param it
    *  sets, and the expression, as the sheet writes it. */
   readonly rangeEnd?: {

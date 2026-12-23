@@ -1399,6 +1399,8 @@ export interface ExpressionSite {
   /** Whether it is read before the sizing of the sheet's transistor, as a statement of that
    *  transistor and what the sheet sets for a block are. */
   readonly beforeSizing?: true;
+  /** Whether it is an end of a range. The check of the ranges says where one is not read. */
+  readonly range?: true;
   /** The equation or the check that the place is, where it is one. */
   readonly equation?: SheetEquation;
   readonly check?: SheetCheck;
@@ -1470,9 +1472,21 @@ export function expressionSites(doc: SheetDoc): ExpressionSite[] {
     }
   for (const e of entries(doc.operatingRange))
     for (const [k, v] of Object.entries(e.set ?? {}))
-      add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
+      out.push({
+        exprs: [v],
+        location: e.name,
+        what: `${k} at ${e.name}`,
+        unit: ofParam(doc, k),
+        range: true,
+      });
   for (const a of entries(doc.operatingAxes))
-    add(a.param, `range of ${a.param}`, ofParam(doc, a.param), a.lo, a.hi);
+    out.push({
+      exprs: [a.lo, a.hi],
+      location: a.param,
+      what: `range of ${a.param}`,
+      unit: ofParam(doc, a.param),
+      range: true,
+    });
   const levels: unknown = doc.levels;
   if (isObject(levels))
     for (const [k, v] of Object.entries(levels))

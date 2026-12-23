@@ -33,11 +33,11 @@ import {
   GROUND,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
-import { syntaxAt, namesOf } from '../expr';
+import { namesOf } from '../expr';
 import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
 import { assignments, linesOf } from './lines';
 import { partsOf, reach, relationsOf, treeOf, type NameMeaning, type SheetTree } from './structure';
-import { unitsNotChecked } from './units';
+import { expressionProblem, unitsNotChecked } from './units';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -910,7 +910,7 @@ function requirementCause(
       expression === undefined
         ? undefined
         : expression.trim()
-          ? syntaxAt(expression)
+          ? expressionProblem(doc, expression)
           : { problem: 'empty' };
     if (expression !== undefined && syntax)
       return {
@@ -1013,7 +1013,7 @@ function deviceCause(
       : (doc.givens as unknown as Record<string, string | undefined>)[s.given];
   if (s?.given !== undefined && expression !== undefined) {
     const given = { quantity: s.given, expression };
-    const syntax = syntaxAt(expression);
+    const syntax = expressionProblem(doc, expression);
     const undeclared = syntax ? undefined : reading.undeclared(expression);
     return {
       kind: 'cannot-evaluate',
@@ -1194,10 +1194,15 @@ function withSyntax(cause: Cause, ref: ItemRef, doc: SheetDoc | undefined): Caus
   const sources =
     ref.kind === 'requirement'
       ? (doc?.checks ?? []).filter((c) => c.id === ref.name).flatMap((c) => [c.lhs, c.rhs])
-      : (doc?.equations ?? []).filter((e) => e.name === ref.name).map((e) => e.expr);
+      : [
+          ...(doc?.equations ?? []).filter((e) => e.name === ref.name).map((e) => e.expr),
+          ...(doc?.params ?? [])
+            .filter((p) => p.name === ref.name)
+            .flatMap((p) => [p.designConstraint?.lhs, p.designConstraint?.rhs, p.solveFor, p.hold]),
+        ];
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
-    const at = syntaxAt(expression);
+    const at = expressionProblem(doc, expression);
     if (at) return { ...cause, data: { ...cause.data, syntax: { expression, ...at } } };
   }
   return cause;
@@ -1269,7 +1274,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
     },
   }),
   'sheet-parse': (w, ref, stage) =>
-    ref.kind === 'value' || ref.kind === 'requirement'
+    ref.kind === 'value' || ref.kind === 'requirement' || ref.kind === 'search'
       ? { kind: 'cannot-evaluate', data: { why: 'syntax', name: ref.name, reason: w.message } }
       : entryNotWellFormed('expression')(w, ref, stage),
   'sheet-param': (w, ref, stage) => {
@@ -1427,6 +1432,13 @@ function nextCause(prior: Cause, found: Cause): Cause {
     prior.data.why === 'syntax' &&
     found.kind === 'not-read' &&
     found.data.field?.problem === 'syntax';
+  // A search that never gets a number from its relation follows from a relation that is not read.
+  const unread =
+    prior.kind === 'cannot-evaluate' &&
+    prior.data.unevaluable !== undefined &&
+    found.kind === 'cannot-evaluate' &&
+    found.data.why === 'syntax';
+  if (unread) return found;
   // A check whose operator the engine does not know is the evaluation's finding too: the check is
   // not judged there, which its run reads.
   const sameOperator =
