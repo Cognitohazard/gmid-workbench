@@ -28,10 +28,12 @@ import { CONSTANTS, FLICKER_SLOPE_DEFAULT, thermalScalars } from '../constants';
 import {
   DERIVED_FORMS,
   availabilityOf,
-  capacitanceNote,
   fallbackMessage,
   widthHeaderText,
   metaScalars,
+  readerNotes,
+  readsNoted,
+  type ReaderNote,
   pointScope,
   tableFallbacks,
   unavailableText,
@@ -114,11 +116,10 @@ export interface SizeResult {
    * and temperature were declared.
    */
   fallbacks: FallbackNote[];
-  /** What every figure read from the gate capacitance owes its reader, fT among them: present where
-   *  the table holds only the channel part of it (see capacitanceNote). It is also in `warnings`,
-   *  because the readout shows fT; a design sheet leaves it out there and says it where a part of the
-   *  sheet reads such a figure. */
-  capacitance?: string;
+  /** What the table owes to each reader of some figures (see readerNotes). A note about a figure of
+   *  the sizer's readout is also in `warnings`. A design sheet leaves it out there and says it where
+   *  a part of the sheet reads such a figure. */
+  readerNotes: ReaderNote[];
   /** The readout figures (SIZER_READOUT) this table cannot compute, each as the sentence that says
    *  which column it needs. They are also in `warnings`; a caller that does not show the readout
    *  (a design sheet) leaves them out, as it does the fallback notes. */
@@ -474,7 +475,9 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // reads it re-derived from the same scaled bases, each by the form this table reads it by.
   // Pass-through columns stay out of that scope.
   const scaledScope = pointScope(bases);
-  const quantities: Record<string, number> = { ...bases, ...passthrough };
+  // The header of the slope is read as the quantity `ef`, and is not reported beside it.
+  const { EF: _header, ...reported } = bases;
+  const quantities: Record<string, number> = { ...reported, ...passthrough };
   // Which derived quantities this point reports is decided without evaluating any: the names
   // `bases` holds are the ones a forward lookup reads (see reportsDerived).
   const has = (n: string): boolean => Object.prototype.hasOwnProperty.call(bases, n);
@@ -483,12 +486,18 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     if (stored(key)) continue; // kept as read, above
     quantities[key] = scaledScope.resolve(key) as number;
   }
+  // The slope of the flicker noise is a value of every device: a table that states none is read at
+  // the stand-in, which its note says where something reads it.
+  quantities.ef ??= scaledScope.resolve('ef') as number;
   // Which of those forms are not the definition is one fact about the table, said on every sizing
   // — and so is a temperature the table did not declare, which kT was taken at.
   const fallbacks = tableFallbacks(q.table);
   warnings.push(...fallbacks.map(fallbackMessage));
-  const capacitance = capacitanceNote(q.table.meta);
-  if (capacitance) warnings.push(capacitance);
+  // The readout shows fT, and its noise over a band reads the corner fco.
+  const notes = readerNotes(q.table);
+  for (const { about, note } of notes)
+    if (['ft', 'fco'].some((key) => quantities[key] !== undefined && readsNoted(about, key)))
+      warnings.push(note);
   // A figure the readout shows that the table cannot compute is said, in the words the app shows
   // beside it, never left as an empty value.
   const unavailable: string[] = [];
@@ -557,7 +566,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     warnings,
     unavailable,
     fallbacks,
-    ...(capacitance ? { capacitance } : {}),
+    readerNotes: notes,
     outside,
     ...(perturbed ? { perturbed } : {}),
   };

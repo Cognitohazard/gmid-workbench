@@ -29,7 +29,7 @@ import type {
   QAWarning,
   Scope,
 } from '../types';
-import { compileExpr, metaScalars } from '../derive';
+import { compileExpr } from '../derive';
 import { scalarScope, type ExprNode as Node } from '../expr';
 import { UNIT_SPACE, andList, formatQuantity } from '../units';
 import { percentText, quantityText } from './quantity';
@@ -45,6 +45,7 @@ import {
   IDENTIFIER,
   MAX_BLOCK_DEPTH,
   META_PUBLISHED,
+  sheetScalars,
   NODE_KEYS,
   OWN_DEVICE,
   PARAM_CONVENTIONS,
@@ -3039,7 +3040,7 @@ export function statedTwice(
     const table = tableAt(chain);
     if (!META_PUBLISHED.has(name)) return undefined;
     if (!table) return named || chain.some((b) => b.device !== undefined) ? null : undefined;
-    return metaScalars(table.meta)[name];
+    return sheetScalars(table.meta)[name];
   };
   const sym = symbolsOf(doc, {}, ids, literals, constantAt);
   const written = new Set<string>();

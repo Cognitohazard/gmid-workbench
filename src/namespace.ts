@@ -1,5 +1,5 @@
 import type { BaseQuantity, DerivedQuantity, Grid } from './types';
-import { CONSTANTS, GAMMA_DEFAULT_LABEL } from './constants';
+import { CONSTANTS, FLICKER_SLOPE_DEFAULT, GAMMA_DEFAULT_LABEL } from './constants';
 
 /**
  * The canonical base quantities — the stored vocabulary. This is the *namespace*
@@ -63,8 +63,8 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
   // table carries it, and is GAMMA_DEFAULT where it does not (see the `gamma` definition below).
   // `gmb` above is what separates the body effect out of the channel noise (Sid = 4kTγ·(gm + gmb)).
   { key: 'gamma', unit: '1', required: false },
-  // slope EF of the flicker noise, S(f) = sfl/f^EF: a stored column wins, then the table's `# EF:`
-  // header, then FLICKER_SLOPE_DEFAULT, which the result says it used.
+  // slope of the flicker noise, S(f) = sfl/f^ef: a stored column wins, then the table's `# EF:`
+  // header, then FLICKER_SLOPE_DEFAULT (see the `ef` definition below).
   { key: 'ef', unit: '1', required: false },
   { key: 'igd', unit: 'A', required: false, perWidth: true },
   { key: 'igs', unit: 'A', required: false, perWidth: true },
@@ -198,6 +198,20 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // are MEASURED-only, resolvable solely when the table carries `sfl`.
   { key: 'svfl', expr: 'sfl/(gm^2)', unit: 'V^2/Hz' }, // input-referred flicker PSD @1Hz (data)
   { key: 'vnfl', expr: 'sqrt(sfl)/gm', unit: 'V/sqrt(Hz)' }, // input-referred flicker density @1Hz (data)
+  // The slope of the flicker noise. `EF` is the table's header (see metaScalars), as `T` is.
+  {
+    key: 'ef',
+    expr: 'EF',
+    unit: '1',
+    fallbacks: [
+      {
+        without: ['EF'],
+        expr: String(FLICKER_SLOPE_DEFAULT),
+        says: 'the flicker noise is taken to fall as 1/f',
+        whereRead: true,
+      },
+    ],
+  },
   // Flicker corner: the frequency where the flicker tail equals the thermal floor.
   // Since S_fl(f) = sfl/f^ef and S_th = sth, they cross at f = (sfl/sth)^(1/ef) — drain or
   // input-referred (both PSDs divide by gm²), data-only (needs sth and sfl).

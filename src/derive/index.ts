@@ -18,13 +18,7 @@ import {
   isPassthroughKey,
   passthroughName,
 } from '../namespace';
-import {
-  DEFAULT_CORNER,
-  DEFAULT_TEMP_C,
-  FLICKER_SLOPE_DEFAULT,
-  GAMMA_DEFAULT_LABEL,
-  thermalScalars,
-} from '../constants';
+import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
 import { unreadHeader } from '../parse';
 import { storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
@@ -173,7 +167,8 @@ export interface FallbackNote {
  * Every derived quantity this grid computes by a fallback, in namespace order — decided once per
  * table, by its columns (and `scalars`, its metadata; see metaScalars). A base quantity the table
  * stores (a `gamma` column) is read as stored and owes no note; a quantity it cannot compute by
- * any form is not read at all, so it owes none either. Omit `scalars` and a form reading the width
+ * any form is not read at all, so it owes none either. A fallback whose note is owed only where
+ * something reads the quantity is left to readerNotes. Omit `scalars` and a form reading the width
  * is judged as if the table had none (see tableScope).
  */
 export function derivedFallbacks(grid: Grid, scalars: Record<string, number> = {}): FallbackNote[] {
@@ -182,7 +177,7 @@ export function derivedFallbacks(grid: Grid, scalars: Record<string, number> = {
   for (const quantity of DERIVED_FORMS.keys()) {
     if (BASE_KEYS.has(quantity) && grid.quantities.has(quantity)) continue;
     const f = derivedForm(quantity, has)?.fallback;
-    if (f) out.push({ quantity, missing: f.without, form: f.expr, says: f.says });
+    if (f && !f.whereRead) out.push({ quantity, missing: f.without, form: f.expr, says: f.says });
   }
   return out;
 }
@@ -224,25 +219,6 @@ export function identityNotes(meta: TableMeta): FallbackNote[] {
   return out;
 }
 
-/** The note a table that stores flicker noise owes where it states no slope for it, neither as an
- *  `ef` column nor in its `# EF:` header: the noise is then read as pure 1/f noise. */
-function slopeNotes({ grid, meta }: DeviceTable): FallbackNote[] {
-  if (!grid.quantities.has('sfl') || grid.quantities.has('ef') || meta.EF !== undefined) return [];
-  const unread = unreadHeader(meta, 'EF');
-  return [
-    {
-      quantity: 'ef',
-      missing: ['ef'],
-      header: unread ? `# ${unread[0]}:` : '# EF:',
-      ...(unread ? { unread: unread[1] } : {}),
-      form: String(FLICKER_SLOPE_DEFAULT),
-      says:
-        'flicker noise is taken to fall as 1/f, so the corner fco and the noise over a band are ' +
-        'off where the slope of the device is different',
-    },
-  ];
-}
-
 /** What the ratio each quantity is drawn through between table points is called (READ_PER). */
 const RATIO_NAME: Readonly<Record<string, string>> = { gm: 'gm/ID', gds: 'gm/gds' };
 
@@ -266,7 +242,6 @@ const drawnNotes = (grid: Grid): FallbackNote[] =>
 export function tableFallbacks(table: DeviceTable): FallbackNote[] {
   return [
     ...derivedFallbacks(table.grid, metaScalars(table.meta)),
-    ...slopeNotes(table),
     ...drawnNotes(table.grid),
     ...identityNotes(table.meta),
   ];
@@ -332,11 +307,7 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
       // A value taken in place of a header: stated as the value assumed — the temperature as the
       // one the figures are read at, any other field by its name.
       assumed.add(
-        f.quantity === 'T'
-          ? `at ${f.form} (assumed)`
-          : f.quantity === 'ef'
-            ? `flicker slope ${f.form} (assumed)`
-            : `${f.quantity} ${f.form} (assumed)`,
+        f.quantity === 'T' ? `at ${f.form} (assumed)` : `${f.quantity} ${f.form} (assumed)`,
       );
       continue;
     }
@@ -453,13 +424,13 @@ export function evalColumn(
  * the table temperature `meta.temp` → `T`/`UT` overrides (so the γ-model
  * noise quantities and any temperature-aware author math evaluate at the table's
  * characterization temperature, not the 27 °C engine default), and the slope of the
- * flicker noise `meta.EF` → `ef`. A stored column of the same name still wins — it
+ * flicker noise `meta.EF` → `EF`, which the definition of `ef` reads. A stored column of the same name still wins — it
  * is resolved before scalars in tableScope.
  */
 export function metaScalars(meta: TableMeta): Record<string, number> {
   const s: Record<string, number> = { ...thermalScalars(meta.temp) };
   if (meta.W !== undefined && Number.isFinite(meta.W)) s.w = meta.W;
-  if (meta.EF !== undefined) s.ef = meta.EF;
+  if (meta.EF !== undefined) s.EF = meta.EF;
   return s;
 }
 
@@ -500,3 +471,4 @@ export function deriveColumn(
 
 export * from './availability';
 export * from './capacitance';
+export * from './readernotes';

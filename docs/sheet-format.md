@@ -285,8 +285,8 @@ Once sized, the operating point is merged into the namespace as flat scalars: `g
 `id`, `W`, `vgs`, `vstar`, `cgg`, the intrinsic gain `av0`, the thermal-noise density `vnth_m`
 (read from the table's own noise where it stores it; see
 [Body effect and noise-model defaults](#body-effect-and-noise-model-defaults)), the stored noise
-PSDs `svth`/`svfl`, the flicker corner `fco`, the slope of the flicker noise `ef` where the table
-states it, the gm/ID `ceiling`,
+PSDs `svth`/`svfl`, the flicker corner `fco`, the slope `ef` of the flicker noise (1, with a
+warning, where the table gives none), the gm/ID `ceiling`,
 and so on — every base and derived quantity the table supports, reported at the **sized
 width** (see [The width contract](#the-width-contract)). Equations and checks read these by name.
 

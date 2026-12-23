@@ -2,12 +2,11 @@
 // that BSIM prints as `cgg`, `cgs` and `cgd`, without the overlap at the edges of the gate. The
 // columns look alike, and fT read from the channel part alone is too high. Pure, DOM-free.
 
-import type { DeviceTable, TableMeta } from '../types';
+import type { DeviceTable } from '../types';
 import { strides } from '../grid';
-import { expressionReads, derivedFrom } from './index';
 
 /** The columns that the overlap belongs in. */
-const GATE_CAPACITANCES = ['cgg', 'cgs', 'cgd'] as const;
+export const GATE_CAPACITANCES = ['cgg', 'cgs', 'cgd'] as const;
 
 /**
  * |cgd| per width [F/m] below which the column holds the channel part alone, read where the channel
@@ -80,21 +79,3 @@ export function withGateCapacitance(table: DeviceTable): DeviceTable {
   if ((was === 'channel') === channel) return table;
   return { ...table, meta: channel ? { ...meta, gateCapacitance: 'channel' } : meta };
 }
-
-/** What a figure read from the gate capacitance of a table that holds only the channel part owes
- *  its reader. `table` names the table in the sentence. Undefined where the table owes nothing. */
-export const capacitanceNote = (meta: TableMeta, table = 'the table'): string | undefined =>
-  meta.gateCapacitance === 'channel'
-    ? `${table} has no overlap capacitance, so cgg, cgs and cgd read low and fT reads high`
-    : undefined;
-
-/** The fix that goes with capacitanceNote. */
-export const CAPACITANCE_FIX = 'Load a table that holds the total gate capacitance.';
-
-const throughCapacitance = derivedFrom(GATE_CAPACITANCES);
-
-/** Whether a name is a gate capacitance or a derived quantity defined through one, such as fT. */
-export const isCapacitanceReader = (name: string): boolean => throughCapacitance(name);
-
-/** Whether an expression reads a gate capacitance, itself or through a derived quantity. */
-export const readsCapacitance = (src: string): boolean => expressionReads(src, throughCapacitance);

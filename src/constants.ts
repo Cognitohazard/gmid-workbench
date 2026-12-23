@@ -37,12 +37,11 @@ export const GAMMA_DEFAULT_LABEL: string = Number.isInteger(GAMMA_DEFAULT)
  *  states none is read at: pure 1/f noise. A table's own `# EF:` header or `ef` column shadows it. */
 export const FLICKER_SLOPE_DEFAULT = 1;
 
-/** Named constants available to every expression (pi, k, q, T, eps, UT, gamma, ef). */
+/** Named constants available to every expression (pi, k, q, T, eps, UT, gamma). */
 export const CONSTANTS: Readonly<Record<string, number>> = {
   ...PHYS,
   UT,
   gamma: GAMMA_DEFAULT,
-  ef: FLICKER_SLOPE_DEFAULT,
 };
 
 /** Absolute temperature [K] for a table temperature in °C. */

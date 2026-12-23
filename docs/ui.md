@@ -732,7 +732,9 @@ missing column costs.
 
 A table can lack the overlap capacitance. The data-quality line then gives the full sentence with the
 fix. The Sizer, and each chart that reads a gate capacitance or fT, show a short mark. A sheet gives
-one warning for each such table and names what reads it. It gives none where nothing reads it.
+one warning for each such table and names what reads it. It gives none where nothing reads it. A table
+that gives no slope of the flicker noise is treated the same way, for each reader of `ef` or `fco`. The
+data-quality line then stays silent, because the table is complete for every other figure.
 
 ### Header chips
 

@@ -1,10 +1,11 @@
-// A table that holds only the channel part of the gate capacitance is named once on a run, with the
-// parts of the sheet that read it.
+// A table that lacks the overlap capacitance or the slope of the flicker noise is named once on a
+// run, with the parts of the sheet that read such a figure.
 
 import { describe, expect, it } from 'vitest';
 import { withGateCapacitance } from '../derive';
 import { generateDemoDevice, withColumns } from '../demo';
 import { runCaveats } from '../picker';
+import type { DeviceTable } from '../types';
 import { runSheet, type SheetDoc, type SheetResult } from './index';
 
 const demo = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
@@ -65,7 +66,10 @@ describe('a table with only the channel part of the gate capacitance', () => {
   it('owes nothing where no part of the sheet reads a capacitance', () => {
     const doc = device({ equations: [{ name: 'A_v', expr: 'gm/gds', unit: '1' }] });
     const res = runSheet(doc, channel);
-    expect(res.sizing?.capacitance?.table).toBe(channel.id.device);
+    expect(res.sizing?.readerNotes).toMatchObject({
+      table: channel.id.device,
+      notes: [{ about: 'gate-capacitance' }],
+    });
     expect(said(res)).toEqual([]);
   });
 
@@ -93,5 +97,74 @@ describe('a table with only the channel part of the gate capacitance', () => {
       ],
       items: 1,
     });
+  });
+});
+
+describe('the slope of the flicker noise', () => {
+  const sloped = (EF: number | undefined, device: string): DeviceTable => {
+    const { EF: _ef, ...meta } = demo.meta;
+    return {
+      ...demo,
+      id: { ...demo.id, device },
+      meta: EF === undefined ? meta : { ...meta, EF },
+    };
+  };
+  const own = sloped(0.8, 'own');
+  const input = sloped(1.2, 'input');
+  const none = sloped(undefined, 'none');
+  /** A sheet whose one transistor is a block, with the noise over a band at the slope `ef`. */
+  const composed = (ef: string): SheetDoc => ({
+    title: 'noise of an input device',
+    polarity: 'n',
+    params: [],
+    equations: [{ name: 'v_n', expr: `noise_rms(M1__svth_m, M1__fco, 1, 1e6, ${ef})`, unit: 'V' }],
+    checks: [],
+    blocks: [
+      {
+        name: 'M1',
+        device: 'input',
+        params: {},
+        doc: device({ provides: ['svth_m', 'fco', 'ef'] }),
+      },
+    ],
+  });
+  const slopeSaid = (res: SheetResult) =>
+    res.warnings.filter((w) => w.rule === 'sheet-flicker-slope');
+
+  it('belongs to a device, so a sheet with no transistor of its own has none', () => {
+    const at = (name: string) => (name === 'input' ? input : undefined);
+    const right = runSheet(composed('M1__ef'), own, at);
+    expect(right.values.M1__ef).toBe(1.2);
+    expect(right.values.v_n).toBeGreaterThan(0);
+    const bare = runSheet(composed('ef'), own, at);
+    expect(bare.values.v_n).toBeUndefined();
+    expect(bare.warnings.map((w) => w.message)).toContain(
+      'Nothing defines ef, which v_n reads. Define ef, or change v_n.',
+    );
+  });
+
+  it('is 1 for a device on a table that states none, which the sheet says where it reads it', () => {
+    const res = runSheet(composed('M1__ef'), own, () => none);
+    expect(res.values.M1__ef).toBe(1);
+    expect(res.values.v_n).toBeGreaterThan(0);
+    expect(slopeSaid(res).map((w) => [w.symbol, w.message])).toEqual([
+      [
+        'none',
+        'table none gives no slope of the flicker noise, so fco and the noise over a band assume ' +
+          'a slope of 1. What reads it here: equation "v_n". ' +
+          'Add a "# EF:" line with the slope to the table.',
+      ],
+    ]);
+  });
+
+  it('is no caveat of a sheet that reads neither it nor the corner', () => {
+    const plain = device({ equations: [{ name: 'v', expr: 'vnth_m', unit: 'V/sqrt(Hz)' }] });
+    const res = runSheet(plain, none);
+    expect(slopeSaid(res)).toEqual([]);
+    expect(runCaveats(res, plain)).toEqual(runCaveats(runSheet(plain, own), plain));
+    const corner = device({ equations: [{ name: 'f_c', expr: 'fco', unit: 'Hz' }] });
+    expect(runCaveats(runSheet(corner, none), corner).sentences).toContain(
+      'no flicker slope, so a slope of 1 is assumed: table none',
+    );
   });
 });

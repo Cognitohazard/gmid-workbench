@@ -13,8 +13,8 @@
     parseSI,
     asciiMinus,
     noiseSource,
-    capacitanceNote,
-    readsCapacitance,
+    expressionReadsNoted,
+    readerNotes,
     readsGamma,
     linearScaleText,
     tableFallbacks,
@@ -33,7 +33,7 @@
     type CursorInfo,
     type Marker,
   } from './chart';
-  import OverlapNote from './OverlapNote.svelte';
+  import ReaderMark from './ReaderMark.svelte';
   import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
@@ -195,15 +195,16 @@
       ? `noise: ${per[0].label}`
       : `noise: ${per.map((p) => `${p.device}: ${p.label}`).join('; ')}`;
   });
-  // A chart that reads a gate capacitance, itself or through fT, says for each table drawn when that
-  // table holds only the channel part of it.
-  const capacitanceNotes = $derived(
-    cfg.render !== 'sheet' && (readsCapacitance(cfg.yExpr) || readsCapacitance(cfg.xExpr))
-      ? tablesAll.flatMap((t) => {
-          const note = capacitanceNote(t.meta);
-          return note ? [{ note, name: tablesAll.length > 1 ? deviceKey(t) : undefined }] : [];
-        })
-      : [],
+  // What each table drawn owes to a chart that reads a gate capacitance or the flicker slope, itself
+  // or through a quantity such as fT.
+  const tableNotes = $derived(
+    cfg.render === 'sheet'
+      ? []
+      : tablesAll.flatMap((t) =>
+          readerNotes(t)
+            .filter((n) => [cfg.yExpr, cfg.xExpr].some((src) => expressionReadsNoted(n.about, src)))
+            .map((said) => ({ said, name: tablesAll.length > 1 ? deviceKey(t) : undefined })),
+        ),
   );
   const overlaid = $derived(overlays.length > 0);
   // Dash by device: the primary (table 0) is always solid; overlays cycle dash-only patterns so
@@ -1093,8 +1094,8 @@
   {#if noiseNote}<p class="pnote" title={CONTROL_HELP.noiseSource} data-noise-note>
       {noiseNote}
     </p>{/if}
-  {#each capacitanceNotes as { note, name } (name)}<p class="pwarn wrap">
-      ! <OverlapNote {note} {name} />
+  {#each tableNotes as { said, name } (`${said.about} ${name}`)}<p class="pwarn wrap">
+      ! <ReaderMark {said} {name} />
     </p>{/each}
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}

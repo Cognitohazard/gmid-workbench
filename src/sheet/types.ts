@@ -5,7 +5,7 @@
 // identities, which the engine checks for DC consistency after sizing and never solves — no
 // level derived from it is fed back into the design. Pure data; zero DOM imports.
 
-import type { AxisGap, OutsideTable, QAWarning } from '../types';
+import type { AxisGap, OutsideTable, QAWarning, TableMeta } from '../types';
 import type {
   DesignVerdict,
   SizedVerdict,
@@ -17,7 +17,13 @@ import type {
   WithheldOn,
 } from './states';
 import type { StructureFinding } from './gate';
-import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
+import {
+  compileExpr,
+  metaScalars,
+  type FallbackNote,
+  type NoiseSource,
+  type ReaderNote,
+} from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
@@ -1005,12 +1011,20 @@ export const providePrefix = (chain: readonly { name: string }[]): string =>
 export const childPath = (path: string, name: string): string =>
   path ? `${path}${PATH_SEP}${name}` : name;
 
-/** The table scalars a sizing re-reads into its scope beside the device quantities (metaScalars).
- *  Read off metaScalars itself rather than listed again. The probe must supply EVERY metadata
+/** The scalars of a table that a sheet reads by their own names: those of metaScalars without the
+ *  slope of the flicker noise. The slope belongs to one device, so a sheet reads it as the quantity
+ *  `ef` of that device, and a sheet with no transistor of its own has none. */
+export function sheetScalars(meta: TableMeta): Record<string, number> {
+  const { EF: _slope, ...scalars } = metaScalars(meta);
+  return scalars;
+}
+
+/** The table scalars a sizing re-reads into its scope beside the device quantities (sheetScalars).
+ *  Read off sheetScalars itself rather than listed again. The probe must supply EVERY metadata
  *  field, because the key set follows the fields present: thermalScalars yields nothing for a
- *  missing temp, `w` needs `W` and `ef` needs `EF`, so a slimmer probe would silently shrink the set. */
+ *  missing temp and `w` needs `W`, so a slimmer probe would silently shrink the set. */
 export const META_PUBLISHED: ReadonlySet<string> = new Set(
-  Object.keys(metaScalars({ W: 1, temp: 27, EF: 1 })),
+  Object.keys(sheetScalars({ W: 1, temp: 27 })),
 );
 
 /** Every name a sized device puts in its sheet's scope: the namespace quantities, the selectors,
@@ -1889,11 +1903,10 @@ export interface SizingReport {
    *  Like `noise`, a fact about the table, carried on the sizing so a result says which of its
    *  rows rest on a lesser form. Present on a sizing that succeeded and fell back somewhere. */
   fallbacks?: FallbackNote[];
-  /** Present where the table this device was sized on holds only the channel part of the gate
-   *  capacitance: the table, and what each figure read from it leaves out (see
-   *  SizeResult.capacitance). A run says it once for each table that something reads a capacitance
-   *  from (channelCapacitanceWarnings). */
-  capacitance?: { table: string; note: string };
+  /** What the table this device was sized on owes to each reader of some figures, with the table (see
+   *  readerNotes). A run says each one once for each table, where something reads such a figure
+   *  (readerWarnings). Absent where the table owes nothing. */
+  readerNotes?: { table: string; notes: ReaderNote[] };
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };

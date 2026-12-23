@@ -26,9 +26,8 @@ import {
 } from './tablecheck';
 import { CONSTANTS } from '../constants';
 import type { DeviceTable } from '../types';
-import { DEVICE_NAMES, type SizingReport } from './types';
+import { DEVICE_NAMES, sheetScalars, type SizingReport } from './types';
 import type { TransistorLine } from './lines';
-import { metaScalars } from '../derive';
 import { identifiersOf, type StructureRelation, type StructureUnknown } from './structure';
 
 /** Why a search's relation is not shown to move one way, or why a search is not a proof although
@@ -265,7 +264,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
     };
     const endOf = (n: string, e: 0 | 1): number => valueIn(level.values[e], n);
     const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
-    const scalars = level.table ? metaScalars(level.table.meta) : {};
+    const scalars = level.table ? sheetScalars(level.table.meta) : {};
     for (const n of identifiersOf(rel.expr)) {
       const bound = rel.binds?.[n];
       const ends: [number, number] = [endOf(n, 0), endOf(n, 1)];

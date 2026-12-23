@@ -57,7 +57,7 @@ Keys the importer interprets:
 | `AVT` | Pelgrom threshold-mismatch constant | number, V·m | — |
 | `ABETA` | Pelgrom current-factor mismatch constant | number, m | — |
 | `FCO` | 1/f (flicker) noise corner frequency | number, Hz | — |
-| `EF` | Slope of the flicker noise along frequency: `S(f) = sfl/f^EF` | number above 0 | 1, and the result says so |
+| `EF` | Slope of the flicker noise along frequency: `S(f) = sfl/f^EF` | number above 0 | 1, and each result that reads the slope says so |
 
 Polarity is honored **only** from this explicit declaration — it is never inferred
 from the device name or sniffed from data signs. An unrecognized polarity value
@@ -230,8 +230,8 @@ the width only for devices built from fingers of that width. For another layout,
 
 The flicker noise at a frequency `f` is `sfl/f^EF`, and it equals the thermal noise at the corner
 `fco = (sfl/sth)^(1/EF)`. EF is one number for each device in the BSIM4 models of the bundled
-tables, from 0.84 to 1.2, so it is a header line. A result on a table that stores `sfl` and no
-slope takes EF as 1 and says so.
+tables, from 0.84 to 1.2, so it is a header line. On a table that gives no slope, `ef` is 1. Each
+result that reads `ef` or `fco` there says so.
 
 The channel's thermal noise is `Sid = 4kTγ·(gm + gmb)`: in saturation its noise conductance is
 `gm + gmb`, not `gm` alone. The thermal-noise figures a design sheet reads are defined from it:

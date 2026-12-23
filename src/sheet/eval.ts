@@ -16,14 +16,7 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import {
-  capacitanceNote,
-  compileExpr,
-  fallbackMessage,
-  metaScalars,
-  noiseSource,
-  tableFallbacks,
-} from '../derive';
+import { compileExpr, fallbackMessage, readerNotes, noiseSource, tableFallbacks } from '../derive';
 import {
   AXIS_DEFAULT_BIAS,
   BASE_QUANTITIES,
@@ -93,6 +86,7 @@ import {
   type SimplifiedReport,
   type SolveFailure,
   type SolveRange,
+  sheetScalars,
 } from './types';
 import {
   assumedLevelRefusal,
@@ -130,7 +124,7 @@ import {
   spelled,
   type OpenRanges,
 } from './validate';
-import { channelCapacitanceWarnings, readersOf } from './reads';
+import { readerWarnings, readersOf } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   hasDesign,
@@ -1015,7 +1009,7 @@ function runSizing(
   const fellBack = new Set([
     ...res.fallbacks.map(fallbackMessage),
     ...res.unavailable,
-    ...(res.capacitance ? [res.capacitance] : []),
+    ...res.readerNotes.map((n) => n.note),
   ]);
   for (const m of res.warnings) {
     if (fellBack.has(m)) continue;
@@ -1031,8 +1025,9 @@ function runSizing(
     noise: noiseSource(table.grid),
   };
   if (res.fallbacks.length) report.fallbacks = res.fallbacks;
-  const capacitance = capacitanceNote(table.meta, `table ${table.id.device}`);
-  if (capacitance) report.capacitance = { table: table.id.device, note: capacitance };
+  const { device } = table.id;
+  if (res.readerNotes.length)
+    report.readerNotes = { table: device, notes: readerNotes(table, `table ${device}`) };
   if (res.perturbed) report.perturbed = res.perturbed;
   if (read.length) report.passthrough = read;
   if (Object.keys(sliced.bias).length) report.bias = sliced.bias;
@@ -2182,7 +2177,7 @@ function evaluateLine(
   node.budget.counted++;
   const warnings: QAWarning[] = [];
   const withheld: Withheld = new Map();
-  const values: Record<string, number> = table ? { ...metaScalars(table.meta) } : {};
+  const values: Record<string, number> = table ? { ...sheetScalars(table.meta) } : {};
   for (const p of line.entries) values[p.name] = p.value;
   const sized = sizeLine(
     line,
@@ -2610,7 +2605,7 @@ function withColumns(doc: LinedSheet, table: DeviceTable): StructureReport {
       ...doc.params.map((p) => p.name),
       ...doc.equations.map((e) => e.name),
       ...membersOf(doc).flatMap(namesProvided),
-      ...Object.keys(metaScalars(table.meta)),
+      ...Object.keys(sheetScalars(table.meta)),
     ]);
     const columns = new Set(
       passthroughKeys(table.grid).map((c) => {
@@ -2810,7 +2805,7 @@ function evaluateOnce(
   const declares = (n: string): boolean =>
     doc.params.some((p) => p.name === n) || doc.equations.some((e) => e.name === n);
   if (table)
-    for (const [n, v] of Object.entries(metaScalars(table.meta))) if (!declares(n)) values[n] = v;
+    for (const [n, v] of Object.entries(sheetScalars(table.meta))) if (!declares(n)) values[n] = v;
 
   // 1. Seed top-level scalar params (a parent supplies a child's via its block's params). A solved
   //    param takes the value the search is probing in place of its stored one.
@@ -3247,7 +3242,7 @@ export function evaluateLines(
   const res = rangePoints(doc).length
     ? evaluateWithRange(doc, table, resolveDevice, asked)
     : evaluateNode(doc, table, resolveDevice, 0, asked);
-  notes.push(...channelCapacitanceWarnings(doc, res));
+  notes.push(...readerWarnings(doc, res));
   return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
 }
 

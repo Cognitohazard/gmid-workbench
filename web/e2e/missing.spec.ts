@@ -116,7 +116,7 @@ test('a table without the overlap capacitance says so where fT is read', async (
 
   // A chart of fT says it, and one that reads no capacitance does not.
   const p0 = page.locator('.grid .panel').first();
-  const note = p0.locator('[data-capacitance-note]');
+  const note = p0.locator('[data-reader-note]');
   const ySel = p0.locator('.qpick').first();
   await pickQuantity(ySel, 'ft');
   await expect(note).toHaveText('no overlap capacitance in the table · Cgg low, fT high');
@@ -130,8 +130,38 @@ test('a table without the overlap capacitance says so where fT is read', async (
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.warns [data-capacitance-note]')).toHaveText(
+  await expect(sizer.locator('.warns [data-reader-note]')).toHaveText(
     'no overlap capacitance in the table · Cgg low, fT high',
   );
   await page.screenshot({ path: 'e2e/__screens__/channel-capacitance-sizer.png' });
+});
+
+test('a table without the slope of the flicker noise says so where the corner is read', async ({
+  page,
+}) => {
+  const lines = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8').split('\n');
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'no-slope.mostab.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(lines.filter((l) => !l.startsWith('# EF:')).join('\n')),
+  });
+  await confirmImport(page);
+
+  const p0 = page.locator('.grid .panel').first();
+  const note = p0.locator('[data-reader-note]');
+  await pickQuantity(p0.locator('.qpick').first(), 'fco');
+  await expect(note).toHaveText('no flicker slope in the table · 1/f assumed');
+  await expect(note).toHaveAttribute('title', /Add a "# EF:" line/);
+  await pickQuantity(p0.locator('.qpick').first(), 'gm_gds');
+  await expect(note).toHaveCount(0);
+
+  // The noise over a band in the Sizer reads the slope.
+  await page.locator('[data-view="sizer"]').click();
+  const sizer = page.locator('aside.sizer');
+  await sizer.getByPlaceholder('1/V').fill('15');
+  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
+  await expect(sizer.locator('.warns [data-reader-note]')).toHaveText(
+    'no flicker slope in the table · 1/f assumed',
+  );
 });

@@ -6,13 +6,7 @@ import { importMostab } from '../import';
 import { tableContentHash } from '../content';
 import type { DeviceTable } from '../types';
 import { compileExpr, evalColumn } from './index';
-import {
-  capacitanceNote,
-  gateCapacitance,
-  isCapacitanceReader,
-  readsCapacitance,
-  withGateCapacitance,
-} from './capacitance';
+import { gateCapacitance, withGateCapacitance } from './capacitance';
 
 const plain = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 const W = plain.meta.W as number;
@@ -77,24 +71,10 @@ describe('gateCapacitance', () => {
     const marked = withGateCapacitance(channel);
     expect(marked.meta.gateCapacitance).toBe('channel');
     expect(tableContentHash(marked)).toBe(tableContentHash(channel));
-    expect(capacitanceNote(marked.meta)).toMatch(/^the table has no overlap capacitance/);
     // A table that holds the total is returned as it is, and a record that no longer holds goes.
     const total = withCgd(3e-10);
     expect(withGateCapacitance(total)).toBe(total);
     expect(withGateCapacitance({ ...total, meta: marked.meta }).meta).toEqual(total.meta);
-    expect(capacitanceNote(total.meta)).toBeUndefined();
-  });
-});
-
-describe('the figures read through a gate capacitance', () => {
-  it('are the three columns and every quantity defined through one', () => {
-    for (const k of ['cgg', 'cgs', 'cgd', 'ft'])
-      expect([k, isCapacitanceReader(k)]).toEqual([k, true]);
-    for (const k of ['cdd', 'cjd', 'gm_id', 'fco', 'x'])
-      expect([k, isCapacitanceReader(k)]).toEqual([k, false]);
-    expect(readsCapacitance('gm/(2*pi*(cgg + 1e-15))')).toBe(true);
-    expect(readsCapacitance('gm/gds')).toBe(false);
-    expect(readsCapacitance('gm/(')).toBe(false);
   });
 });
 

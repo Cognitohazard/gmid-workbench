@@ -941,7 +941,8 @@ function byAxis(
  * table and so was not sized (SizingReport.outside); devices sized on a
  * table of the other polarity, or read as n-channel because their sheet's polarity cannot be read
  * (the run's `sheet-polarity` warnings); tables read for a gate capacitance of which they hold only
- * the channel part (its `sheet-channel-capacitance` warnings). Empty when the run
+ * the channel part, or for a flicker slope that they do not give (its `sheet-channel-capacitance`
+ * and `sheet-flicker-slope` warnings). Empty when the run
  * rests on none of them. A device whose noise is its table's own, by its definition, owes no
  * sentence.
  */
@@ -991,14 +992,14 @@ export function runCaveats(res: SheetResult, doc?: SheetDoc): RunCaveats {
     );
     items += otherPolarity.length;
   }
-  const channelOnly = res.warnings.flatMap((w) =>
-    w.rule === 'sheet-channel-capacitance' ? [w.symbol ?? ''] : [],
-  );
-  if (channelOnly.length) {
-    sentences.push(
-      `no overlap capacitance, so cgg reads low and fT reads high: table ${channelOnly.join(', ')}`,
-    );
-    items += channelOnly.length;
+  for (const [rule, says] of [
+    ['sheet-channel-capacitance', 'no overlap capacitance, so cgg reads low and fT reads high'],
+    ['sheet-flicker-slope', 'no flicker slope, so a slope of 1 is assumed'],
+  ]) {
+    const tables = res.warnings.flatMap((w) => (w.rule === rule ? [w.symbol ?? ''] : []));
+    if (!tables.length) continue;
+    sentences.push(`${says}: table ${tables.join(', ')}`);
+    items += tables.length;
   }
   if (unreadPolarity.length) {
     sentences.push(

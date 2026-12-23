@@ -330,7 +330,7 @@ describe('γ from the table where it carries thermal noise, the default where it
   it('declares every fallback so that it is the form a table lacking exactly its columns uses', () => {
     // A table holding every base quantity except a fallback's `without` columns, and every metadata
     // scalar, picks that fallback: the declaration and the selection agree for every quantity.
-    const all = new Set([...BASE_QUANTITIES.map((q) => q.key), 'T', 'UT']);
+    const all = new Set([...BASE_QUANTITIES.map((q) => q.key), 'T', 'UT', 'EF']);
     for (const q of DERIVED_QUANTITIES) {
       for (const f of q.fallbacks ?? []) {
         const has = (n: string): boolean => all.has(n) && !f.without.includes(n) && n !== q.key;
@@ -468,16 +468,10 @@ describe('the slope of the flicker noise', () => {
     expect(at(withColumns(header, { ef: 1.25 }), 'fco') / ratio ** (1 / 1.25)).toBeCloseTo(1, 12);
   });
 
-  it('is said to be 1 only where a table with flicker noise states none', () => {
-    const said = (t: DeviceTable) => tableFallbacks(t).filter((n) => n.quantity === 'ef');
-    expect(said(dev)).toEqual([]);
-    expect(said(withColumns(none, { ef: 0.9 }))).toEqual([]);
-    expect(said(withoutColumns(none, ['sfl']))).toEqual([]);
-    expect(said(none)).toMatchObject([{ missing: ['ef'], header: '# EF:', form: '1' }]);
-    expect(fallbackMessage(said(none)[0])).toMatch(/flicker noise is taken to fall as 1\/f/);
-    expect(noiseLabel(noiseSource(none.grid), tableFallbacks(none))).toMatch(
-      /flicker slope 1 \(assumed\)/,
-    );
+  it('is 1 at every point of a table that states none, with or without flicker noise', () => {
+    expect(at(none, 'ef')).toBe(1);
+    expect(at(withoutColumns(none, ['sfl']), 'ef')).toBe(1);
+    expect(at({ ...dev, meta: { ...dev.meta, EF: 0.8 } }, 'ef')).toBe(0.8);
   });
 });
 

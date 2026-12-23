@@ -386,6 +386,9 @@ export interface DerivedFallback {
   readonly expr: string;
   /** What reading the quantity this way costs, in a clause the note ends with. */
   readonly says: string;
+  /** Set where most results on a table do not read the quantity: the note is then given only where
+   *  something reads it (see readerNotes), and not on each sizing. */
+  readonly whereRead?: true;
 }
 
 /** Definition of a derived quantity as an expression over the base namespace. */

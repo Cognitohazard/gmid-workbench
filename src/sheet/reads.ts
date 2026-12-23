@@ -2,7 +2,7 @@
 // element values and solved relations, each as a message names it. A fact about a table, such as an
 // assumed temperature, is said once with the parts of the sheet that rest on it.
 
-import { CAPACITANCE_FIX, isCapacitanceReader } from '../derive';
+import { readsNoted, type NotedFigures, type ReaderNote } from '../derive';
 import type { QAWarning } from '../types';
 import { belowOf, isLine, membersOf, placeOf, type LinedSheet, type TransistorLine } from './lines';
 import {
@@ -39,58 +39,73 @@ export function readersOf(doc: LinedSheet, reads: (name: string) => boolean): st
   return out;
 }
 
+/** The rule of the warning about each kind of noted figure. */
+const RULE: Readonly<Record<NotedFigures, string>> = {
+  'gate-capacitance': 'sheet-channel-capacitance',
+  'flicker-slope': 'sheet-flicker-slope',
+};
+
 /**
- * One warning for each table that holds only the channel part of the gate capacitance and that this
- * run reads a capacitance from: the table, what its figures leave out, and every part of the tree
- * that reads one — a gate capacitance itself or a quantity defined through it, such as fT, of the
- * sheet's own device or of a block's. A device sized on such a table with nothing that reads its
- * capacitance owes no warning.
+ * The notes that the tables of a run owe to each reader of some figures (readerNotes), each as one
+ * warning for one table. The warning names every part of the tree that reads such a figure, of the
+ * sheet's own device or of a block's. A table owes nothing where no part reads one.
  */
-export function channelCapacitanceWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[] {
-  const found = new Map<string, { note: string; readers: string[]; location: string }>();
-  const say = (sizing: SizingReport, path: string, readers: readonly string[]): void => {
-    if (!sizing.capacitance || !readers.length) return;
-    const { table, note } = sizing.capacitance;
-    const entry = found.get(table) ?? { note, readers: [], location: path || OWN_DEVICE };
-    entry.readers.push(...readers.map((r) => (path ? blockMessage(path, r) : r)));
-    found.set(table, entry);
-  };
-  /** Whether a name read in `at` is a capacitance of its transistor. An equation takes the place of
-   *  the device quantity of its name. */
-  const ofDevice = (at: LinedSheet | TransistorLine): ((name: string) => boolean) => {
-    const shadowed = new Set(placeOf(at).equations.map((e) => e.name));
-    return (name) => !shadowed.has(name) && isCapacitanceReader(name);
+export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[] {
+  const found = new Map<
+    string,
+    { table: string; said: ReaderNote; readers: string[]; location: string }
+  >();
+  /** Adds what `readers` finds for each note of the table a device was sized on. */
+  const say = (
+    sizing: SizingReport | undefined,
+    path: string,
+    readers: (about: NotedFigures) => readonly string[],
+  ): void => {
+    if (!sizing?.readerNotes) return;
+    const { table, notes } = sizing.readerNotes;
+    for (const said of notes) {
+      const names = readers(said.about);
+      if (!names.length) continue;
+      const key = `${said.about} ${table}`;
+      const entry = found.get(key) ?? { table, said, readers: [], location: path || OWN_DEVICE };
+      entry.readers.push(...names.map((r) => (path ? blockMessage(path, r) : r)));
+      found.set(key, entry);
+    }
   };
   const visit = (at: LinedSheet | TransistorLine, ran: TreeSizings, path: string): void => {
-    if (ran.sizing?.capacitance)
-      say(ran.sizing, path, [
-        ...(placeOf(at).line?.states.ft ? ['the fT the device is sized for'] : []),
-        ...(isLine(at) ? [] : readersOf(at, ofDevice(at))),
-      ]);
+    say(ran.sizing, path, (about) => [
+      ...(placeOf(at).line?.states.ft && readsNoted(about, 'ft')
+        ? ['the fT the device is sized for']
+        : []),
+      ...(isLine(at) ? [] : readersOf(at, (name) => ofDevice(at, about, name))),
+    ]);
     if (isLine(at)) return;
     const members = new Map(membersOf(at).map((m) => [m.name, m]));
     for (const child of ran.blocks ?? []) {
       const member = members.get(child.name);
       const below = member && belowOf(member);
       if (!below) continue;
-      if (child.sizing?.capacitance) {
-        const provided = ofDevice(below);
-        // What this sheet reads through a name that the member provides.
-        const readers = readersOf(at, (name) => {
+      // What this sheet reads through a name that the member provides.
+      say(child.sizing, path, (about) =>
+        readersOf(at, (name) => {
           const [from, key] = splitProvide(name) ?? [];
-          return from === child.name && key !== undefined && provided(key);
-        });
-        say(child.sizing, path, readers);
-      }
+          return from === child.name && key !== undefined && ofDevice(below, about, key);
+        }),
+      );
       visit(below, child, childPath(path, child.name));
     }
   };
   visit(sheet, res, '');
-  return [...found].map(([table, { note, readers, location }]) => ({
-    rule: 'sheet-channel-capacitance',
+  return [...found.values()].map(({ table, said, readers, location }) => ({
+    rule: RULE[said.about],
     severity: 'warning',
-    message: `${note}. What reads it here: ${readers.join(', ')}. ${CAPACITANCE_FIX}`,
+    message: `${said.note}. What reads it here: ${readers.join(', ')}. ${said.fix}`,
     location,
     symbol: table,
   }));
 }
+
+/** Whether a name read in `at` is a noted figure of its transistor. An equation takes the place of
+ *  the device quantity of its name. */
+const ofDevice = (at: LinedSheet | TransistorLine, about: NotedFigures, name: string): boolean =>
+  readsNoted(about, name) && !placeOf(at).equations.some((e) => e.name === name);

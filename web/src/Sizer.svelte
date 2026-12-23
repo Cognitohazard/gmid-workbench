@@ -31,7 +31,7 @@
   import type { ErrorMark as Mark } from './errorHost.svelte';
   import { errorText, estimateLine, gapText, reasonHtml, typeset } from './errortext';
   import Help from './Help.svelte';
-  import OverlapNote from './OverlapNote.svelte';
+  import ReaderMark from './ReaderMark.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
   import { sizingBias, reduceForSizing, LENGTH_AXIS } from './dashboard';
@@ -786,8 +786,10 @@
        next to the L control that selects the geometry. -->
   {#if sizing.result?.warnings?.length}
     <ul class="warns">
-      {#each sizing.result.warnings as w}<li>
-          {#if w === sizing.result.capacitance}<OverlapNote note={w} />{:else}{@html markNames(
+      {#each sizing.result.warnings as w}
+        {@const said = sizing.result.readerNotes.find((n) => n.note === w)}
+        <li>
+          {#if said}<ReaderMark {said} />{:else}{@html markNames(
               w,
               names.quantities,
               names.columns,
