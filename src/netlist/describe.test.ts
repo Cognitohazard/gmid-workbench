@@ -16,13 +16,20 @@ import {
   subcircuit,
   twoStage,
   twoStageText,
+  type Case,
 } from './compare.fixtures';
+import type { Comparison } from './compare';
 import {
   comparisonOutcome,
   deviceTypeText,
   differenceTexts,
+  extraSummary,
   foundTexts,
+  namesText,
+  portsSummary,
+  transistorsSummary,
   undecidedText,
+  type DifferenceRow,
 } from './describe';
 
 const c = twoStage();
@@ -165,9 +172,7 @@ describe('the sentence of a difference', () => {
   it('asks about two devices that nothing tells apart', () => {
     const r = compare(c, text, { table: (d) => (d.polarity === 'p' ? 'pmos' : 'nch_lvt') });
     const [open] = r.deviceTypes.filter((d) => d.same === undefined);
-    expect(plain(deviceTypeText(open))).toBe(
-      'Is nch_lvt in the sheet the same device as nmos in the netlist?',
-    );
+    expect(plain(deviceTypeText(open))).toBe('Is nch_lvt the same device as nmos?');
     expect(comparisonOutcome(r, 'ota.spice').text).toBe(
       'same circuit as ota.spice, 1 device type not checked',
     );
@@ -176,6 +181,117 @@ describe('the sentence of a difference', () => {
   it('names a component by its block', () => {
     const r = compare(c, edited(text, ['Iiref vdd vbn 20u\n', '']));
     expect(r.extra.map((x) => x.part)).toEqual(['bias__iref']);
+  });
+});
+
+describe('the row of a difference', () => {
+  /** The rows of a comparison as plain text: what differs, the sheet, the netlist, what to look at. */
+  const rows = (x: Case, r: Comparison): string[][] =>
+    differenceTexts(r, x.doc).map(({ row }) =>
+      [row.what, row.sheet, row.netlist, ...(row.look ? [row.look] : [])].map(plain),
+    );
+  const row = (...edits: readonly Edit[]): string[][] =>
+    rows(c, compare(c, edited(text, ...edits)));
+  const five = load('otas/five-transistor-ota.json');
+  const fiveText = subcircuit(five, 'vinp vinn out vdd');
+  const looks = (names: string): unknown =>
+    expect.stringMatching(new RegExp(`^look at ${names} and \\d+ more results?$`));
+
+  it('has the ratio of a width or a length', () => {
+    expect(row(['m=3', 'm=2'])).toEqual([['W of ld2', '3 × bias', '2 × bias']]);
+    expect(row(['W=1.03142u L=0.5u m=3', 'W=1.03142u L=1u m=3'])).toEqual([
+      ['L of ld2', '1 × bias', '2 × bias'],
+    ]);
+  });
+
+  it('has the width of a finger, and keeps the sentence with the consequence', () => {
+    const r = compare(c, edited(text, ['W=1.03142u L=0.5u m=3', 'W=3.09426u L=0.5u']));
+    expect(rows(c, r)).toEqual([
+      ['finger width of ld2', 'not stated', '3.094 µm, and 1.031 µm in bias'],
+    ]);
+    expect(differenceTexts(r, c.doc)[0].row.headSaysMore).toBe(true);
+  });
+
+  it('has the devices without the name of their library', () => {
+    const table = (d: { polarity: string }) => `sky130_fd_pr__${d.polarity}fet_01v8`;
+    const lvt = fiveText
+      .replace(/ nmos /g, ' sky130_fd_pr__nfet_01v8_lvt ')
+      .replace(/^(Mldr? .*) pmos /gm, '$1 sky130_fd_pr__pfet_01v8_lvt ');
+    const circuit = circuitOf(lvt, (m) => ({
+      kind: 'mos',
+      polarity: m.includes('pfet') ? 'p' : 'n',
+      unit: 1,
+      width: 'all-fingers',
+    }));
+    expect(rows(five, compareWith(five, circuit, { table }))).toEqual([
+      [expect.stringMatching(/^device of \w+ and 3 more$/), 'nfet_01v8', 'nfet_01v8_lvt'],
+      ['device of ldr and ld', 'pfet_01v8', 'pfet_01v8_lvt'],
+    ]);
+  });
+
+  it('says where a terminal is on each side', () => {
+    const gate = /^(Mld \S+ )\S+/m;
+    expect(rows(five, compare(five, fiveText.replace(gate, '$1vbn')))).toEqual([
+      ['gate of ld', 'node mir', 'node vbn', looks('.*, .*')],
+    ]);
+    // One node of the netlist that is two in the sheet gives the same kind of row.
+    expect(row(['CCc o1 out 3p', 'CCc z out 3p\nRz o1 z 1k'])).toEqual([
+      ['Cc', 'node o1', 'node z', looks('.*, .*')],
+    ]);
+  });
+
+  it('says that one node is two where as many terminals are on both', () => {
+    const gates = /^(Mldr? \S+ )\S+/gm;
+    expect(rows(five, compare(five, fiveText.replace(gates, '$1vx')))).toEqual([
+      ['node mir', 'one node', 'nodes vx and mir', looks('.*, .*')],
+    ]);
+  });
+
+  it('never has the same node on both sides', () => {
+    // The nodes `mir` and `vbn` of the sheet are one node in the netlist, by the name of the smaller.
+    const [kept, gone] = ['vbn', 'mir'];
+    const merged = fiveText.replace(new RegExp(`\\b${gone}\\b`, 'g'), kept);
+    expect(rows(five, compare(five, merged))).toEqual([
+      ['node vbn', 'nodes mir and vbn', 'one node', looks('.*, .*')],
+    ]);
+  });
+
+  it('names what each of the exchanged ports has on both sides, in the order of the ports', () => {
+    const swapped = fiveText
+      .replace(/\bvinp\b/g, 'X')
+      .replace(/\bvinn\b/g, 'vinp')
+      .replace(/\bX\b/g, 'vinn');
+    expect(rows(five, compare(five, swapped))).toEqual([
+      ['vinp and vinn', 'gates of inr and in', 'gates of in and inr'],
+    ]);
+    // An input that is exchanged with the output has more parts there.
+    const out = fiveText
+      .replace(/\bvinp\b/g, 'X')
+      .replace(/\bout\b/g, 'vinp')
+      .replace(/\bX\b/g, 'out');
+    const [r] = rows(five, compare(five, out));
+    expect(r[1]).not.toBe(r[2]);
+  });
+
+  it('has a part that only one side has', () => {
+    expect(row(plus('M9 out en 0 0 nmos W=1u L=0.5u'))).toEqual([
+      ['M9', 'no such part', 'n-channel transistor', looks('.*')],
+    ]);
+    expect(row(plus('Rx out vbn 1k'))).toEqual([
+      ['Rx', 'no such part', '1 kΩ from out to vbn', looks('.*')],
+    ]);
+    expect(row(['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', ''])).toEqual([
+      ['ld2', 'n-channel transistor', 'no such part'],
+    ]);
+    expect(row(['CCc o1 out 3p\n', ''])).toEqual([['Cc', '3 pF from o1 to out', 'no such part']]);
+  });
+
+  it('does not say that a part is missing where a line was not read', () => {
+    const r = compare(c, edited(text, ['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3', 'Mld2 out']));
+    expect(rows(c, r)).toEqual([['ld2', 'n-channel transistor', 'not found']]);
+    const [d] = differenceTexts(r, c.doc);
+    expect(d.row.headSaysMore).toBe(true);
+    expect(d.netlist.map(plain)).toEqual(['not found']);
   });
 });
 
@@ -229,6 +345,76 @@ describe('what was found', () => {
   });
 });
 
+describe('the short line of what needs nothing', () => {
+  const said = (t: string): string => transistorsSummary(compare(c, t));
+  it('counts the transistors, and those that are not compared', () => {
+    expect(said(text)).toBe('all 8 found, W and L equal in all 8');
+    expect(said(edited(text, ['m=3', 'm=2']))).toBe('all 8 found, W or L differs in 1 of 8');
+    expect(said(edited(text, ['W=1.03142u L=0.5u m=3', 'W=w2 L=0.5u']))).toBe(
+      'all 8 found, W and L equal in all 7, sizes of 1 not compared',
+    );
+    expect(
+      transistorsSummary(
+        compare(c, text, { table: (d) => (d.polarity === 'p' ? 'pmos' : undefined) }),
+      ),
+    ).toMatch(/, device of \d not compared$/);
+  });
+  it('counts the ports that are not checked', () => {
+    expect(portsSummary(compare(c, text))).toMatch(/^all \d found$/);
+    const other = text.replace(/\bvinp\b/g, 'PLUS').replace(/\bvinn\b/g, 'MINUS');
+    expect(portsSummary(compare(c, other))).toMatch(/^all \d found, 2 not checked$/);
+  });
+  it('names the sources and loads of each side', () => {
+    expect(plain(extraSummary(compare(c, text)))).toBe('');
+    expect(plain(extraSummary(compare(c, edited(text, ['CCL', '* CCL']))))).toBe(
+      'CL only in the sheet',
+    );
+  });
+  it('counts the names that a short list leaves out', () => {
+    const names = (n: number) =>
+      plain(namesText(['a', 'b', 'c', 'd'].slice(0, n).map((x) => [{ kind: 'name', text: x }])));
+    expect([1, 2, 3, 4].map(names)).toEqual(['a', 'a and b', 'a, b and c', 'a, b and 2 more']);
+  });
+});
+
+/** What is wrong with the cells of a row: one is empty, one breaks the standard, or both sides read
+ *  the same. */
+const rowProblems = ({ what, sheet, netlist, look }: DifferenceRow): string[] => {
+  const cells = [what, sheet, netlist, ...(look ? [look] : [])];
+  const row = cells.map(plain).join(' | ');
+  return [
+    ...(cells.every(plain) ? [] : [`a cell is empty: ${row}`]),
+    ...cells.flatMap(standardProblems).map((p) => `${p}: ${row}`),
+    ...(plain(sheet) === plain(netlist) ? [`both sides read the same: ${row}`] : []),
+  ];
+};
+
+it('no row reads the same on both sides, for each library circuit and each two nodes joined', () => {
+  const broken: string[] = [];
+  let rows = 0;
+  for (const { doc } of loadLibrary()) {
+    const x = caseOf(doc);
+    if (!x.net.circuit) continue;
+    const lines = spiceText(x.net).split('\n');
+    const isPart = (l: string): boolean => /^[MRC]/.test(l);
+    const nodes = [...new Set(lines.filter(isPart).flatMap((l) => l.split(/ +/).slice(1, 3)))];
+    nodes.forEach((node, i) => {
+      const next = nodes[(i + 1) % nodes.length];
+      const joined = lines.map((l) =>
+        isPart(l) ? l.replace(new RegExp(`(?<= )${node}(?= )`, 'g'), next) : l,
+      );
+      const r = compareWith(x, circuitOf(joined.join('\n')));
+      if (r.state !== 'compared') return;
+      for (const d of differenceTexts(r, x.doc)) {
+        rows++;
+        broken.push(...rowProblems(d.row));
+      }
+    });
+  }
+  expect([...new Set(broken)]).toEqual([]);
+  expect(rows).toBeGreaterThan(100);
+});
+
 it('every sentence keeps the standard, for each library circuit and each part changed', () => {
   const broken: string[] = [];
   for (const { doc } of loadLibrary()) {
@@ -251,9 +437,11 @@ it('every sentence keeps the standard, for each library circuit and each part ch
         const texts = differenceTexts(r, x.doc);
         for (const s of [...texts.flatMap((d) => [d.head, ...d.look]), ...foundTexts(r)])
           for (const p of standardProblems(s)) broken.push(`${p}: ${plain(s)}`);
-        for (const d of texts)
+        for (const d of texts) {
           if (!d.sheet.length || !d.netlist.length)
             broken.push(`one side is empty: ${plain(d.head)}`);
+          broken.push(...rowProblems(d.row));
+        }
       }
     });
   }

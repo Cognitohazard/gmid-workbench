@@ -2,7 +2,7 @@
 // equations to look at again. The app and a script read the same words, and each name of the sheet or
 // of the file is a segment of its own. No sentence says that an equation is right or wrong.
 
-import { andLines, nm, quantityText, t, upperFirst, type Line } from '../sheet/describe';
+import { andLines, lineText, nm, quantityText, t, upperFirst, type Line } from '../sheet/describe';
 import { PATH_SEP, namesOf, splitProvide, type SheetDoc } from '../sheet/types';
 import {
   blocksOfComponent,
@@ -23,8 +23,22 @@ import {
 } from './compare';
 import { equationsAt, sheetAt, type Reader } from './readers';
 
+/** One difference as a row of short cells, so that a reader sees both sides at once. */
+export interface DifferenceRow {
+  /** What differs: `gate of ld`, `W of tail`. */
+  readonly what: Line;
+  /** What the sheet has there, and what the netlist has. */
+  readonly sheet: Line;
+  readonly netlist: Line;
+  /** The first expressions that read a part there, and how many more do. Absent where none does. */
+  readonly look?: Line;
+  /** Whether the head sentence of the difference says more than the row. */
+  readonly headSaysMore: boolean;
+}
+
 /** One difference as the reader is shown it. */
 export interface DifferenceText {
+  readonly row: DifferenceRow;
   /** What differs, in one sentence. */
   readonly head: Line;
   /** What the sheet has there, and what the netlist has. */
@@ -118,6 +132,28 @@ function phrases(at: readonly TerminalAt[]): Line[] {
   return [...of, ...at.filter((x) => x.terminal === 'end').map((x) => componentName(x.part))];
 }
 
+/** Lines as a list that counts the rest: up to `whole` of them stand as they are, and of more than
+ *  that the first `shown`. */
+const counted = (items: readonly Line[], whole: number, shown: number): Line =>
+  phrased(
+    items.length > whole
+      ? [...items.slice(0, shown), t`${String(items.length - shown)} more`]
+      : items,
+  );
+/** Terminals as the cell of a row, in the order given: `gates of in and inr`, `gate of in and 3 more`. */
+function terminalsCell(at: readonly TerminalAt[]): Line {
+  const [a, b] = at;
+  if (at.length === 2 && a.terminal === b.terminal && a.terminal !== 'end')
+    return t`${plural(TERMINAL_WORDS[a.terminal])} of ${transistorName(a.part)} and ${transistorName(b.part)}`;
+  const one = ({ part, terminal }: TerminalAt): Line =>
+    terminal === 'end'
+      ? componentName(part)
+      : t`${TERMINAL_WORDS[terminal]} of ${transistorName(part)}`;
+  return at.length ? counted(at.map(one), 2, 1) : t`no part that was found`;
+}
+/** Names as a short list: `V1, V4 and V2`, `l2, w2 and 9 more`. */
+export const namesText = (names: readonly Line[]): Line => counted(names, 3, 2);
+
 /** The lines of a part in the netlist, each up to its first named value: its nodes and its model. */
 const quoted = (lines: readonly { text: string }[]): Line[] =>
   lines.map(({ text }) => code(text.split(/\s+\S+\s*=/)[0]));
@@ -142,13 +178,22 @@ function readerNames(readers: readonly Reader[]): Line[] {
   ];
 }
 
-/** The sentences that say which expressions read a part at these terminals. */
-function lookAgain(doc: SheetDoc, at: readonly TerminalAt[], where: string): Line[] {
-  if (!at.length) return [];
+/** Which expressions read a part at these terminals, in sentences and as the short line of a row. */
+function lookAgain(
+  doc: SheetDoc,
+  at: readonly TerminalAt[],
+  where: string,
+): { look: Line[]; short?: Line } {
+  if (!at.length) return { look: [] };
   const { direct, later } = equationsAt(doc, at);
-  if (!direct.length) return [t`No equation reads a part ${where}.`];
+  if (!direct.length) return { look: [t`No equation reads a part ${where}.`] };
   const one = direct.length === 1;
-  return [
+  const first = [...direct]
+    .sort((a, b) => Number(!!a.block) - Number(!!b.block))
+    .slice(0, 2)
+    .flatMap((r) => readerNames([r]));
+  const rest = direct.length + later - first.length;
+  const look = [
     t`Look at ${listed(readerNames(direct))} again, because ${one ? 'it reads' : 'they read'} a part ${where}.`,
     ...(later
       ? [
@@ -156,6 +201,10 @@ function lookAgain(doc: SheetDoc, at: readonly TerminalAt[], where: string): Lin
         ]
       : []),
   ];
+  return {
+    look,
+    short: t`look at ${phrased([...first, ...(rest ? [t`${count(rest, 'more result')}`] : [])])}`,
+  };
 }
 
 /** The expression that ties a size of a transistor to the size of another one, where the sheet writes
@@ -201,9 +250,12 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
       .map((e) => ({ part: e.id, terminal: 'end' as const })),
   ];
 
+  const NO_PART = t`no such part`;
+  const NOT_FOUND = t`not found`;
   const added = (id: string): DifferenceText => {
     const device = netlist.get(id);
-    const part = device ?? netlistComponents.get(id)!;
+    const component = netlistComponents.get(id);
+    const part = (device ?? component)!;
     const known = (key: string): string[] => {
       const wire = sheetNode.get(key);
       return wire !== undefined && !supplies.has(wire) ? [wire] : [];
@@ -215,13 +267,27 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
             text: t`a ${TERMINAL_WORDS[k]} at ${nm(wire)}`,
           })),
         )
-      : [...new Set(netlistComponents.get(id)!.nodes.flatMap(known))].map((wire) => ({
+      : [...new Set(component!.nodes.flatMap(known))].map((wire) => ({
           wire,
           text: t`a component at ${nm(wire)}`,
         }));
+    const again = lookAgain(doc, [...new Set(ends.map((e) => e.wire))].flatMap(atNode), 'there');
+    // A transistor of the sheet without nodes can be this one.
+    const none = device && c.unwired.length ? NOT_FOUND : NO_PART;
     return {
+      row: {
+        what: [nm(id)],
+        sheet: none,
+        netlist: device
+          ? t`${device.polarity}-channel transistor`
+          : component?.nodes.length === 2
+            ? componentText(component, inNetlist)
+            : (quoted(part.lines)[0] ?? []),
+        ...(again.short ? { look: again.short } : {}),
+        headSaysMore: false,
+      },
       head: t`${nm(id)} is only in the netlist.`,
-      sheet: [t`no such part`],
+      sheet: [none],
       netlist: quoted(part.lines),
       look: [
         ...(device && c.unwired.length
@@ -229,23 +295,28 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
               t`It can be ${orLines(c.unwired.map(transistorName))}, which has no nodes in the sheet.`,
             ]
           : []),
-        ...(ends.length
-          ? [
-              t`It adds ${andLines(ends.map((e) => e.text))}.`,
-              ...lookAgain(doc, [...new Set(ends.map((e) => e.wire))].flatMap(atNode), 'there'),
-            ]
-          : []),
+        ...(ends.length ? [t`It adds ${andLines(ends.map((e) => e.text))}.`, ...again.look] : []),
       ],
     };
   };
 
   const missing = (id: string): DifferenceText => {
     const d = sheet.get(id);
+    const what = d ? transistorName(id) : componentName(id);
+    const none = c.read ? NO_PART : NOT_FOUND;
     return {
+      row: {
+        what,
+        sheet: d
+          ? t`${d.polarity}-channel transistor`
+          : componentText(sheetComponents.get(id)!, inSheet),
+        netlist: none,
+        headSaysMore: !c.read,
+      },
       head: upperFirst(
         c.read
-          ? t`${d ? transistorName(id) : componentName(id)} is only in the sheet.`
-          : t`${d ? transistorName(id) : componentName(id)} is only in the sheet, or in a line that was not read.`,
+          ? t`${what} is only in the sheet.`
+          : t`${what} is only in the sheet, or in a line that was not read.`,
       ),
       sheet: [
         d
@@ -254,7 +325,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
             )}`
           : componentText(sheetComponents.get(id)!, inSheet),
       ],
-      netlist: [t`no such part`],
+      netlist: [none],
       look: [],
     };
   };
@@ -291,26 +362,60 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
       sharing(phrased([...phrases(few.terminals), t`the rest of ${name(n.node)}`])),
       t`${name(n.node)} is one node in the ${n.shared} and two nodes in the ${other}.`,
     ];
+    const again = lookAgain(
+      doc,
+      at.filter((x) => found.has(x.part)),
+      both ? 'at this node' : 'at one of these nodes',
+    );
+    // Where one or two terminals sit apart from more others, the row says where they are on each side.
+    // Otherwise it says that one node is two. It also says so where those few are at nodes of one name
+    // on both sides, because the others are then the ones that moved.
+    const apartFrom = few.terminals.length ? few : many;
+    const isFew = few.terminals.length < Math.min(many.terminals.length, 3);
+    const moved =
+      isFew && lineText(name(n.node)).toLowerCase() !== lineText(far(apartFrom.node)).toLowerCase();
+    const one = moved ? t`node ${name(n.node)}` : t`one node`;
+    const split = moved
+      ? t`node ${far(apartFrom.node)}`
+      : t`nodes ${far(few.node)} and ${far(many.node)}`;
     return {
+      row: {
+        what: moved ? terminalsCell(apartFrom.terminals) : t`node ${name(n.node)}`,
+        sheet: both ? one : split,
+        netlist: both ? split : one,
+        ...(again.short ? { look: again.short } : {}),
+        headSaysMore: false,
+      },
       head: upperFirst(heads.find((h) => wordsIn(h) <= MAX_WORDS)!),
       sheet: both ? joined : [...apart, ...between],
       netlist: both ? [...apart, ...between] : joined,
-      look: lookAgain(
-        doc,
-        at.filter((x) => found.has(x.part)),
-        both ? 'at this node' : 'at one of these nodes',
-      ),
+      look: again.look,
     };
   };
 
   const misnamed = (wires: readonly string[]): DifferenceText => {
     const pairs = wires.map((w) => c.ports.find((p) => p.port === w)!);
-    const holds = (key: string): Line => {
+    /** The terminals at a node of the netlist, by the names of the sheet. */
+    const atKey = (key: string): TerminalAt[] => {
       const wire = sheetNode.get(key);
-      const at = wire === undefined ? [] : phrases(atNode(wire));
+      return wire === undefined ? [] : atNode(wire);
+    };
+    const holds = (key: string): Line => {
+      const at = phrases(atKey(key));
       return t`node ${inNetlist(key)} has ${at.length ? phrased(at) : 'none of the parts that were found'}`;
     };
+    /** One cell for all of these ports, with their terminals in the order of the ports. */
+    const cell = (each: readonly (readonly TerminalAt[])[]): Line =>
+      each.every((at) => at.length)
+        ? terminalsCell(each.flat())
+        : andLines(each.map(terminalsCell));
     return {
+      row: {
+        what: namesText(wires.map(inSheet)),
+        sheet: cell(wires.map(atNode)),
+        netlist: cell(pairs.map((p) => atKey(p.named ?? p.node!))),
+        headSaysMore: false,
+      },
       head:
         wires.length > 1
           ? t`${andLines(wires.map(inSheet))} are exchanged.`
@@ -331,6 +436,12 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
     const one = d.parts.sheet.length === 1;
     const isOne = d.parts.netlist.length === 1;
     return {
+      row: {
+        what: t`device of ${counted(d.parts.sheet.map(transistorName), 2, 1)}`,
+        sheet: [nm(a)],
+        netlist: [nm(b)],
+        headSaysMore: false,
+      },
       head: upperFirst(
         t`${listed(d.parts.sheet.map(transistorName))} ${one ? 'is' : 'are'} ${nm(a)} in the sheet and ${nm(b)} in the netlist.`,
       ),
@@ -349,6 +460,12 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
     if (d.of === 'fingers') {
       const [wa, wb] = drawn.map((x) => sizeText(x.fingers![0].width, 'm'));
       return {
+        row: {
+          what: t`finger width of ${a}`,
+          sheet: t`not stated`,
+          netlist: t`${wa}, and ${wb} in ${b}`,
+          headSaysMore: true,
+        },
         head: upperFirst(
           t`${a} has fingers of ${wa} and ${b} of ${wb}, so their currents don't follow W.`,
         ),
@@ -370,6 +487,12 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
     ];
     const tie = tieOf(doc, d.part, of, d.reference);
     return {
+      row: {
+        what: t`${of} of ${a}`,
+        sheet: t`${ratioText(d.ratio.sheet)} ${b}`,
+        netlist: t`${ratioText(d.ratio.netlist)} ${b}`,
+        headSaysMore: false,
+      },
       head: upperFirst(
         d.relation === 'pair' || (of === 'L' && ratioText(d.ratio.sheet) === '1 ×')
           ? t`${a} and ${b} have the same ${of} in the sheet, and not in the netlist.`
@@ -399,19 +522,18 @@ export const undecidedText = (g: Comparison['undecided'][number]): Line =>
     t`${andLines(g.sheet.map(transistorName))} can ${g.sheet.length > 1 ? 'each ' : ''}be ${orLines(g.netlist.map(inFile))}.`,
   );
 
-/** What to ask about two device names that can be one device: `Is nch_lvt in the sheet the same device
- *  as nch_lvt_mac in the netlist?` Without a table there is nothing to ask, and the text says so. */
+/** What to ask about two device names that can be one device: `Is nch_lvt the same device as
+ *  nch_lvt_mac?` The first is the table of the sheet, and the second the model of the netlist.
+ *  Without a table there is nothing to ask, and the text says so. */
 export const deviceTypeText = (d: DeviceTypePair): Line =>
   d.sheet === undefined
     ? upperFirst(
         t`${listed(d.parts.sheet.map(transistorName))} ${d.parts.sheet.length === 1 ? 'has' : 'have'} no table, so the device is not compared.`,
       )
-    : t`Is ${nm(d.sheet)} in the sheet the same device as ${nm(d.netlist)} in the netlist?`;
+    : t`Is ${nm(d.sheet)} the same device as ${nm(d.netlist)}?`;
 
-/** What was found, and what could not be compared, in sentences. */
-export function foundTexts(c: Comparison): Line[] {
-  const all = c.sheet.length;
-  const found = all - c.onlySheet.length;
+/** The transistors that were found, those with sizes on both sides, and those whose sizes differ. */
+function foundIn(c: Comparison) {
   const pairs = c.pairs.map((p) => ({
     sheet: c.sheet.find((d) => d.id === p.sheet)!,
     netlist: c.netlist.find((d) => d.id === p.netlist)!,
@@ -420,8 +542,18 @@ export function foundTexts(c: Comparison): Line[] {
     const differ = sizesDiffer(p.sheet, p.netlist);
     return differ === undefined ? [] : [{ id: p.sheet.id, differ }];
   });
-  const other = sized.filter((x) => x.differ).length;
-  const one = sized.length === 1 && transistorName(sized[0].id);
+  return {
+    all: c.sheet.length,
+    found: c.sheet.length - c.onlySheet.length,
+    paired: pairs.length,
+    sized,
+    other: sized.filter((x) => x.differ).length,
+  };
+}
+
+/** What of the transistors could not be compared, in sentences. */
+export function notComparedTexts(c: Comparison): Line[] {
+  const all = c.sheet.length;
   const unsized = c.sheet.filter((d) => !d.W || !d.L);
   const size = unsized.every((d) => d.L) ? 'W' : 'W or L';
   const open = [
@@ -432,20 +564,6 @@ export function foundTexts(c: Comparison): Line[] {
     ),
   ];
   return [
-    found < all
-      ? t`${String(found)} of ${String(all)} transistors of the sheet are found.`
-      : all === 1
-        ? t`The transistor of the sheet is found.`
-        : t`All ${String(all)} transistors of the sheet are found.`,
-    ...(!sized.length
-      ? []
-      : one
-        ? [other ? t`W or L of ${one} differs.` : t`W and L of ${one} are equal.`]
-        : other === 0
-          ? [t`W and L are equal in all ${String(sized.length)}.`]
-          : [
-              t`W or L differs in ${other === sized.length ? 'all' : `${other} of`} ${String(sized.length)}.`,
-            ]),
     ...(unsized.length === 1
       ? [t`${transistorName(unsized[0].id)} has no ${size} yet, so its sizes are not compared.`]
       : unsized.length
@@ -462,6 +580,75 @@ export function foundTexts(c: Comparison): Line[] {
       (path) => t`${transistorName(path)} has no nodes in the sheet, so it is not compared.`,
     ),
   ].map(upperFirst);
+}
+
+/** What was found, and what could not be compared, in sentences. */
+export function foundTexts(c: Comparison): Line[] {
+  const { all, found, sized, other } = foundIn(c);
+  const one = sized.length === 1 && transistorName(sized[0].id);
+  return [
+    ...[
+      found < all
+        ? t`${String(found)} of ${String(all)} transistors of the sheet are found.`
+        : all === 1
+          ? t`The transistor of the sheet is found.`
+          : t`All ${String(all)} transistors of the sheet are found.`,
+      ...(!sized.length
+        ? []
+        : one
+          ? [other ? t`W or L of ${one} differs.` : t`W and L of ${one} are equal.`]
+          : other === 0
+            ? [t`W and L are equal in all ${String(sized.length)}.`]
+            : [
+                t`W or L differs in ${other === sized.length ? 'all' : `${other} of`} ${String(sized.length)}.`,
+              ]),
+    ].map(upperFirst),
+    ...notComparedTexts(c),
+  ];
+}
+
+const allOf = (n: number): string => (n === 2 ? 'both' : `all ${n}`);
+const foundOf = (n: number, all: number): string =>
+  n < all ? `${n} of ${all} found` : all === 1 ? 'found' : `${allOf(all)} found`;
+
+/** The transistors in a few words: `all 6 found, W or L differs in 2 of 6`. It counts what could not
+ *  be compared, and {@link notComparedTexts} has the reasons. */
+export function transistorsSummary(c: Comparison): string {
+  const { all, found, paired, sized, other } = foundIn(c);
+  const without = paired - sized.length;
+  const devices = c.deviceTypes
+    .filter((d) => d.sheet === undefined)
+    .reduce((n, d) => n + d.parts.sheet.length, 0);
+  const of = other && other < sized.length ? `${other} of ${sized.length}` : allOf(sized.length);
+  const where = all === 1 ? '' : ` in ${of}`;
+  return [
+    foundOf(found, all),
+    ...(sized.length ? [`${other ? 'W or L differs' : 'W and L equal'}${where}`] : []),
+    ...(without
+      ? [without === paired ? 'sizes not compared' : `sizes of ${without} not compared`]
+      : []),
+    ...(devices ? [`device of ${devices} not compared`] : []),
+    ...(c.unwired.length ? [`${c.unwired.length} without nodes in the sheet`] : []),
+  ].join(', ');
+}
+
+/** The ports in a few words: `all 5 found, 2 not checked`. */
+export function portsSummary(c: Comparison): string {
+  const open = uncheckedPorts(c).length;
+  const found = c.ports.filter((p) => p.by !== 'none').length;
+  return `${foundOf(found, c.ports.length)}${open ? `, ${open} not checked` : ''}`;
+}
+
+/** The sources and loads that only one side has and that are no difference:
+ *  `CL only in the sheet, V1 and V2 only in the netlist`. */
+export function extraSummary(c: Comparison): Line {
+  const on = (side: 'sheet' | 'netlist'): Line[] => {
+    const names = c.extra
+      .filter((x) => !x.difference && x.side === side)
+      .map((x) => (side === 'sheet' ? componentName(x.part) : inFile(x.part)));
+    return names.length ? [t`${namesText(names)} only in the ${side}`] : [];
+  };
+  return commas([...on('sheet'), ...on('netlist')]);
 }
 
 /** The outcome in a few words, for the line under the checks. `same` is true only where nothing

@@ -781,40 +781,74 @@ The result is held in memory only. It goes away when a connection of the sheet c
 panel shows another sheet, and when the page loads again. A new value for a choice keeps it, and the
 sizes are then compared again.
 
-The left column of the dialog lists what differs. Each entry has one sentence, what the sheet has,
-what the netlist has, and the equations to look at again. The sentences come from the core
-(`differenceTexts` in `src/netlist/describe.ts`), so a script gets the same ones. An entry for a
-connection names the node and what shares it. It never says which part is wrong, because several
-wrong connections can look the same. No text says that an equation is right.
+The dialog is 720 px wide and has one column. The differences come first, then what you must answer,
+then one closed line for each thing that needs nothing from you.
 
-A device type that differs is an entry too, with one entry for each pair of types. The sheet is sized
-on the tables of its own device, so its gm/ID, voltages and widths do not hold for another one. The
-name of a table is compared with the name of the model in the netlist. When the names differ and the
-process does not tell whether they are one device, the group Device types asks. No answer is
-selected in advance, and the question stays after the answer, so that you can change it.
+**Differences** are a table with one closed row each. The row has what differs, what the sheet has and
+what the netlist has, for example `gate of ld`, `node mir` and `node ib`. At 400 px the three columns
+stay side by side. A cell has at most two terminals or parts, and it counts the rest, as in
+`gate of in and 3 more`. When equations read the place of a difference, a second line in `--muted`
+names the first two and counts the others. A click anywhere on the row opens it. It then shows the
+names of the parts, the full connections and what to look at again.
 
-Two short lists do not count as differences. They hold the sources, capacitors and resistors that
-only one side has, because these are often in the testbench. A resistor or capacitor of the netlist
-counts when the sheet states such parts of its own. A source inside the subcircuit always counts.
+The cells and the sentences come from the core (`differenceTexts` in `src/netlist/describe.ts`), so a
+script gets the same ones. A row for a connection says where a terminal is on each side. It never says
+which side is wrong, because several wrong connections can look the same. When as many terminals are
+on both parts of a divided node, the row names the node, and one side says `one node`. It also does so
+when a terminal is at nodes of one name on both sides, because the other terminals moved. No text says
+that an equation is right. When nothing differs, one sentence stands in place of the table.
 
-The right column lists the ports first. Each one says how it was paired: `same name`, `your choice`
-or `from the circuit, not checked`. When only the circuit pairs the two inputs, an exchange of them
-does not show. So the screen asks you to confirm these ports or to choose another node. One choice
-settles an exchange: the other port then gets the free node and says `exchanged with vinp`. Then come
-the transistors that were found, the lines that were not read, and the names without a value. W and
-L of the two sides are listed and do not count, because a schematic can hold older sizes. The ratio
-of a mirror and the equal sizes of a matched pair do count.
+A device type that differs is a row too, with one row for each pair of types. The sheet is sized on
+the tables of its own device, so its gm/ID, voltages and widths do not hold for another one. The name
+of a table is compared with the name of the model in the netlist.
+
+**Questions** are one sentence each, with `yes` and `no`, and no answer is selected in advance. Parts
+that fit in more than one way come first, with a list for each part.
+
+- A device type is asked about when the names differ and the process does not tell whether they are
+  one device. After the answer the question moves to the line Your answers, where you can change it.
+- The ports are one question, because only the connections pair them, so an exchange of the two inputs
+  does not show. `yes` confirms all of them. `no` opens the list of ports, and the question stays until
+  each port has a node. One choice settles an exchange, because the other port then gets the free
+  node. More than three ports are counted in the question, and their list is open.
+
+When a question goes away, the focus moves to the next one, or to the first closed line.
+
+A line of the netlist that can hold a part and was not read stands in the open under the questions,
+with its reason. When a file has more than three of these lines, the first three stand there and the
+rest are counted.
+
+**Closed lines** have a name and a summary, such as `Transistors` with
+`all 6 found, W or L differs in all 6`. Each opens in place, and a line with nothing to say is left out.
+Whatever was not compared or not read is counted in a summary, so nothing is dropped without a
+number.
+
+- Transistors opens the table that shows which is which, with W and L of both sides. These sizes do
+  not count as differences, because a schematic can hold older ones. The ratio of a mirror and the
+  equal sizes of a matched pair do count.
+- Ports opens the list of ports. Each one says how it was paired: `same name`, `your choice`,
+  `exchanged with vinp` or `from the circuit, not checked`.
+- Sources and loads holds the sources, capacitors and resistors that only one side has. They do not
+  count, because they are often in the testbench. A resistor or capacitor of the netlist counts when
+  the sheet states such parts of its own. A source inside the subcircuit always counts.
+- Lines not read, Names without a value and Notes hold what the reader says about the file.
+- Your answers holds what you said about the models and the device types.
 
 When too much differs, each entry would be a guess. This is so when more than a quarter of the
 transistors of the sheet have no partner. It is also so when one has none, and the transistors left
 over on both sides are more than half of those in the sheet. Extra transistors in the netlist alone
 do not count here, because a sheet can describe a part of a schematic. The dialog then shows no
-differences. It lists the transistors of the sheet, and you pair the ones that you recognize.
+differences. It lists the transistors of the sheet, and you pair the ones that you recognize. This
+screen has two columns, with the ports and what was not read on the right.
 
 When the file does not say the channel type of a model, the unit of a size or the width that `W`
 means, the dialog asks first. A name such as `nch_lvt` selects an answer in advance, with
-`from the name` beside it. The group Your answers ends the right column, because a wrong answer
+`from the name` beside it. These answers stand in the line Your answers, because a wrong answer
 changes the sizes. Its action `change` goes back to the questions with the answers selected.
+
+The foot of the dialog says that the sheet does not change and that the netlist stays on the computer.
+It shows where you open a file, answer about models or pair the parts of another circuit. A result has
+no foot.
 
 ### Export, empty screens, import and settings
 
