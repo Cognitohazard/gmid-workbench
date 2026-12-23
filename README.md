@@ -399,6 +399,7 @@ needs to know:
     it has `verdict` and `complete`.
   - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement
     passes, in place of a verdict for each cell of a grid.
+  - `stopLines` gives the text of a sample without a design, with its fix, in place of `stopFix`.
   - `aggregateConditionRuns` gives `verdict` in place of `feasibility`, and `checkedPoints` in place
     of `compliance`. `checkedPoints` leaves out the design point.
   - A sized netlist (`sizedNetlist`) has `verdict` in place of `feasible`.

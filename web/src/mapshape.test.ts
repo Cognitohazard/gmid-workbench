@@ -129,7 +129,8 @@ describe('the shapes of a map', () => {
     expect(inside(open, { x: 10, y: 10 })).toBe(true);
     expect(inside(open, { x: 90, y: 10 })).toBe(true);
     expect(inside(open, { x: 50, y: 65 })).toBe(true);
-    expect(inside(open, { x: 50, y: 10 })).toBe(false);
+    // The stretch of the second row does not go on in the first, so more rows can come between them.
+    expect(inside(open, { x: 50, y: 10 })).toBe(true);
     expect(shapeOf([row(40)]).open).toEqual([]);
   });
   it('show the two limits that cross where nothing passes', () => {
@@ -144,9 +145,9 @@ describe('the shapes of a map', () => {
     });
     const { clear, edges } = shapeOf([conflict(20, 80, 40), conflict(60, 60, 30)]);
     expect(clear).toEqual([]);
-    expect(edges.map((e) => [e.id, e.line.map((d) => d.y)])).toEqual([
-      ['gain', [20, 40]],
-      ['sat', [60, 70]],
+    expect(edges.map((e) => [e.id, e.line.map((d) => d.y), e.fails])).toEqual([
+      ['gain', [20, 40], 'below'],
+      ['sat', [60, 70], 'above'],
     ]);
   });
 });
@@ -179,7 +180,7 @@ describe('the place of a label', () => {
   const crowd = { width: 300, height: 200, clear, lines: [line], boxes: [] };
 
   it('is outside the clear part, near the middle of its edge', () => {
-    const { at, form } = besideEdge(line, [{ w: 60, h: 20 }], crowd)!;
+    const { at, form } = besideEdge({ line }, [{ w: 60, h: 20 }], crowd)!;
     expect(form).toBe(0);
     expect(at.x + 30).toBeLessThan(100);
     expect(at.y).toBeCloseTo(100);
@@ -187,7 +188,7 @@ describe('the place of a label', () => {
   it('takes the next form where the first one is too wide, and none where nothing fits', () => {
     expect(
       besideEdge(
-        line,
+        { line },
         [
           { w: 120, h: 20 },
           { w: 70, h: 40 },
@@ -195,7 +196,7 @@ describe('the place of a label', () => {
         crowd,
       )?.form,
     ).toBe(1);
-    expect(besideEdge(line, [{ w: 120, h: 20 }], crowd)).toBeUndefined();
+    expect(besideEdge({ line }, [{ w: 120, h: 20 }], crowd)).toBeUndefined();
   });
   it('is on the side of its own edge, and not past another one', () => {
     const other = [
@@ -208,12 +209,31 @@ describe('the place of a label', () => {
       clear: [[...other, { x: 100, y: 200 }, { x: 100, y: 0 }]],
       lines: [other, line],
     };
-    expect(besideEdge(line, [{ w: 60, h: 20 }], narrow)!.at.x).toBeGreaterThan(100);
-    expect(besideEdge(other, [{ w: 80, h: 20 }], narrow)).toBeUndefined();
+    expect(besideEdge({ line }, [{ w: 60, h: 20 }], narrow)!.at.x).toBeGreaterThan(100);
+    expect(besideEdge({ line: other }, [{ w: 80, h: 20 }], narrow)).toBeUndefined();
+  });
+  it('is between two limits that cross, where each of them fails', () => {
+    const [near, far] = [40, 120].map((y) => [
+      { x: 0, y },
+      { x: 300, y },
+    ]);
+    const empty = { ...crowd, clear: [], lines: [near, far] };
+    const size = [{ w: 60, h: 20 }];
+    for (const [line, fails] of [
+      [near, 'below'],
+      [far, 'above'],
+    ] as const) {
+      const { at } = besideEdge({ line, fails }, size, empty)!;
+      expect(at.y).toBeGreaterThan(40);
+      expect(at.y).toBeLessThan(120);
+      // With less room between them than a label needs, it is left out.
+      const close = { ...empty, lines: [near, near.map(({ x }) => ({ x, y: 60 }))] };
+      expect(besideEdge({ line: near, fails: 'below' }, size, close)).toBeUndefined();
+    }
   });
   it('is clear of a mark', () => {
     const boxes = [{ x0: 40, x1: 90, y0: 90, y1: 110 }];
-    const { at } = besideEdge(line, [{ w: 60, h: 20 }], { ...crowd, boxes })!;
+    const { at } = besideEdge({ line }, [{ w: 60, h: 20 }], { ...crowd, boxes })!;
     expect(Math.abs(at.y - 100)).toBeGreaterThan(20);
   });
   it('in the clear part is where it fits', () => {

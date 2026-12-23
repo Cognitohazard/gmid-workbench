@@ -26,6 +26,10 @@
   // The plot of the map of two choices. The clear part has a fill, and each of its edges has the colour
   // of the requirement that sets it, with a label that says what fails beyond it. What is not
   // calculated yet is hatched. The shapes and the places of the labels come from mapshape.ts.
+  //
+  // The plot is SVG, and not a chart behind the ChartAdapter, because uPlot draws curves against one
+  // axis and this plot is made of areas and labelled edges. A pointer move draws only the cross and its
+  // label again, and not the areas, the edges or their labels.
   import { readsOn, type Limit, type SheetVar } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
   import { SERIES } from './chart';
@@ -132,6 +136,7 @@
   const shape = $derived(
     across && up ? mapShape(map, across, up, width, height) : { clear: [], edges: [], open: [] },
   );
+  const clearPath = $derived(shape.clear.map((a) => pathOf(a, true)).join(''));
   const xAxis = $derived(across && axisWords(map.x, params[0], words, across, 2.25 * type.rem));
   const yAxis = $derived(up && axisWords(map.y, params[1], words, up, 1.5 * type.rem));
 
@@ -212,7 +217,7 @@
     };
     const labels = groups.flatMap((g) => {
       const forms = formsOf(g);
-      const spot = besideEdge(g.edges[0].line, forms, crowd);
+      const spot = besideEdge(g.edges[0], forms, crowd);
       if (!spot) return [];
       const form = forms[spot.form];
       boxes.push({
@@ -263,7 +268,7 @@
     paint.putImageData(image, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    ctx.clip(new Path2D(shape.clear.map((a) => pathOf(a, true)).join('')));
+    ctx.clip(new Path2D(clearPath));
     ctx.drawImage(small, 0, 0, cols * CELL, rows * CELL);
   });
 
@@ -340,12 +345,18 @@
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(45)"><path class="hatch" d="M0,0V6" /></pattern
         >
+        <mask id="{uid}-left">
+          <rect {width} {height} fill="white" />
+          <path d={clearPath} fill="black" />
+        </mask>
       </defs>
-      {#each shape.open as area, k (k)}
-        <path data-map-open d={pathOf(area, true)} fill="url(#{uid}-hatch)" />
-      {/each}
+      <g mask="url(#{uid}-left)">
+        {#each shape.open as area, k (k)}
+          <path data-map-open d={pathOf(area, true)} fill="url(#{uid}-hatch)" />
+        {/each}
+      </g>
       {#if !colour && shape.clear.length}
-        <path data-map-clear class="clear" d={shape.clear.map((a) => pathOf(a, true)).join('')} />
+        <path data-map-clear class="clear" d={clearPath} />
       {/if}
       {#each xAxis?.ticks ?? [] as t (t.at)}<path class="grid" d="M{t.at},0V{height}" />{/each}
       {#each yAxis?.ticks ?? [] as t (t.at)}<path class="grid" d="M0,{t.at}H{width}" />{/each}

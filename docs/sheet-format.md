@@ -3092,8 +3092,8 @@ design point only. The [feasible range of a choice](#the-feasible-range-of-a-cho
 of the operating range and every checked condition, so it can be shorter.
 
 **Why a sample has no design.** For each sample of a sweep, `stops` holds the
-failed items that leave it with no design. It is null where the sample has one. `stopClause`,
-`stopLines` and `stopFix` write an entry as text, for example "the engine found no solution for
+failed items that leave it with no design. It is null where the sample has one. `stopClause`
+and `stopLines` write an entry as text, for example "the engine found no solution for
 V_tail". In a corner check, `unsized` marks a sample whose design has no size at `base`, so the
 engine checked nothing at `key`. `failing` lists the critical checks that fail at each sample of a
 one-parameter sweep. The curve of a named result holds the item that each of its gaps waits on in

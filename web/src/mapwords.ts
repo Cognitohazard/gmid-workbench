@@ -11,9 +11,9 @@ import {
   choiceText,
   gateArea,
   missedChecks,
+  opening,
   sameCondition,
   checkDisplayUnit,
-  checkLabelOf,
   checkSideText,
   conditionWords,
   displayConversion,
@@ -26,6 +26,7 @@ import {
   lineText,
   paramLabelOf,
   parseEng,
+  sampleValue,
   spellUnit,
   type CheckResult,
   type ChoiceMap,
@@ -50,10 +51,6 @@ export interface FailWords {
 
 const RELATION: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
 const LEAVES = { saturation: 'saturation', triode: 'the triode region' } as const;
-/** A label that starts with a plain word takes a capital at the start of a sentence, and a symbol stays
- *  as it is. */
-const opening = (s: string): string =>
-  /^[a-z]{3,}(\s|$)/.test(s) ? s[0].toUpperCase() + s.slice(1) : s;
 
 const isNumber = (s: string): boolean => {
   try {
@@ -78,14 +75,13 @@ export function failWords(l: Limit, w: MapWords): FailWords {
   const check = l.id === undefined ? undefined : w.checks.get(l.id);
   if (check?.region) {
     const device = l.id!.split('.').slice(0, -1).join('.');
-    const text = `leaves ${LEAVES[check.region]}`;
-    return device ? { device, text } : { text: opening(text) };
+    const left = LEAVES[check.region];
+    return device ? { device, text: `leaves ${left}` } : { text: `Leaves ${left}` };
   }
   const target = targetOf(l, w);
+  const name = lineText(opening(limitName(l, w)));
   return {
-    text: target
-      ? `${opening(checkLabelOf(w.doc, l.id!))} ${target.check.op === '>=' ? 'below' : 'above'} ${target.limit}`
-      : opening(lineText(limitName(l, w))),
+    text: target ? `${name} ${target.check.op === '>=' ? 'below' : 'above'} ${target.limit}` : name,
   };
 }
 
@@ -194,9 +190,13 @@ export function spokenMap(
   ].join(', ');
 }
 
-/** The design at a place in a few words: its tightest requirement with the margin, and its gate area.
- *  A design without a verdict says that. */
-export function placeText(runs: readonly ConditionRun[], w: MapWords): string {
+/** The design at a place in a few words: its tightest requirement with the margin, its gate area, and
+ *  the result that colours the map. A design without a verdict says that. */
+export function placeText(
+  runs: readonly ConditionRun[],
+  w: MapWords,
+  colour?: { readonly name: string; readonly unit?: string },
+): string {
   const asked = runs.filter((r) => w.keys.some((k) => sameCondition(k, r.key)));
   const { tightest, verdict } = aggregateConditionRuns(asked);
   const result = (runs.find((r) => r.design === 'sized') ?? runs[0])?.result;
@@ -205,7 +205,15 @@ export function placeText(runs: readonly ConditionRun[], w: MapWords): string {
     tightest && verdict?.verdict !== 'undetermined'
       ? `${lineText(limitName({ id: tightest.id, at: tightest }, w))} ${checkMarginText(tightest)}`
       : VERDICT_WORDS.undetermined;
-  return [said, ...(area === undefined ? [] : [areaText(area)])].join(' · ');
+  const shown = colour && colour.name !== GOAL ? colour : undefined;
+  const value = shown && sampleValue(result, shown.name);
+  return [
+    said,
+    ...(area === undefined ? [] : [areaText(area)]),
+    ...(shown
+      ? [`${shown.name} ${value == null ? 'not calculated' : colourText(value, shown, w)}`]
+      : []),
+  ].join(' · ');
 }
 
 /** The other requirements that a design misses, after the one of the edge. */

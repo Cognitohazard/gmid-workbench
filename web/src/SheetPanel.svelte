@@ -2241,7 +2241,7 @@
   const plotNames = $derived(
     swept ? swept.values.map((c) => c.name) : cfg.equations.map((e) => e.name),
   );
-  // A pick holds while a new sweep is on its way, so the map asked for alongside it keeps it too.
+  // A pick holds while a new sweep is on its way, and after it where the sweep has that result.
   const plotted = $derived(!swept || plotNames.includes(plotPick) ? plotPick : '');
   /** The plotted result's curve on the sweep shown. */
   const curve = $derived(plotted ? swept?.values.find((c) => c.name === plotted) : undefined);

@@ -4,6 +4,8 @@
 // No DOM.
 
 import {
+  axisRead,
+  curveAt,
   joined,
   readsOn,
   type ChoiceMap,
@@ -53,6 +55,8 @@ export interface Edge {
   readonly id: string;
   readonly line: Line;
   readonly ends: readonly EdgeEnd[];
+  /** The side of the line where the requirement fails, where no clear part shows it. */
+  readonly fails?: 'above' | 'below';
 }
 
 /** A stretch of a row, or a part of one, with what ends it on each side. */
@@ -104,40 +108,23 @@ function stripsOf(rows: readonly MapRow[]): Post[][] {
 /** How many straight pieces a curve has between two calculated values. */
 const PIECES = 8;
 
-/**
- * A smooth curve through `dots`, whose x only grows: it goes through each of them, and between two of
- * them it never leaves the values they have (a monotone cubic, after Fritsch and Carlson).
- */
+/** A smooth curve through `dots`, whose x only grows. It is the curve that a table is read along, so it
+ *  goes through each of them, and between two of them it never leaves the values they have. */
 export function smooth(dots: Line): Line {
-  const n = dots.length;
-  if (n < 3) return dots;
-  const slope = dots.slice(1).map((d, i) => (d.y - dots[i].y) / (d.x - dots[i].x));
-  const tangent = dots.map((_, i) => {
-    if (i === 0) return slope[0];
-    if (i === n - 1) return slope[n - 2];
-    const [a, b] = [slope[i - 1], slope[i]];
-    if (a * b <= 0) return 0;
-    const [left, right] = [dots[i].x - dots[i - 1].x, dots[i + 1].x - dots[i].x];
-    const [p, q] = [2 * right + left, right + 2 * left];
-    return (p + q) / (p / a + q / b);
-  });
-  return dots.flatMap((d, i) => {
-    const e = dots[i + 1];
-    if (!e) return [d];
-    const w = e.x - d.x;
-    return Array.from({ length: PIECES }, (_, k) => {
-      const t = k / PIECES;
-      const [t2, t3] = [t * t, t * t * t];
-      return {
-        x: d.x + w * t,
-        y:
-          (2 * t3 - 3 * t2 + 1) * d.y +
-          (t3 - 2 * t2 + t) * w * tangent[i] +
-          (3 * t2 - 2 * t3) * e.y +
-          (t3 - t2) * w * tangent[i + 1],
-      };
-    });
-  });
+  if (dots.length < 3) return dots;
+  const xs = dots.map((d) => d.x);
+  const y = (i: number): number => dots[i]?.y ?? NaN;
+  return dots.flatMap((d, i) =>
+    i === dots.length - 1
+      ? [d]
+      : Array.from({ length: PIECES }, (_, k) => {
+          const read = axisRead(xs, i, k / PIECES);
+          return {
+            x: d.x + read.width * read.t,
+            y: curveAt(read, y(i - 1), d.y, y(i + 1), y(i + 2)),
+          };
+        }),
+  );
 }
 
 const half = (a: Dot, b: Dot): Dot => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -229,23 +216,23 @@ export function mapShape(
             ends: [{ at: at(x, side.at), by: side.by, beyond: { x: side.beyond, y: side.at } }],
           });
   if (!rows.some((r) => r.pieces.length)) edges.push(...crossing(rows, at));
-  return { clear, edges, open: rowsLeft ? openParts(rows, y, across, up, width, height) : [] };
+  return { clear, edges, open: rowsLeft ? openParts(rows, y, across, width, height) : [] };
 }
 
 /** Two requirements that leave no value between them, over the rows where they do: the last value that
  *  each one allows. */
 function crossing(rows: readonly MapRow[], at: (x: number, y: number) => Dot): Edge[] {
-  const out: { id: string; last: number; dots: Dot[]; ends: EdgeEnd[] }[] = [];
+  const out: (Omit<Edge, 'line'> & { last: number; dots: Dot[]; ends: EdgeEnd[] })[] = [];
   rows.forEach(({ x, none }, i) => {
     if (none?.why !== 'conflict') return;
-    for (const [by, value] of [
-      [none.near, none.near.from],
-      [none.far, none.far.to],
+    for (const [by, value, fails] of [
+      [none.near, none.near.from, 'below'],
+      [none.far, none.far.to, 'above'],
     ] as const) {
       if (value === undefined) continue;
       const id = by.id ?? '';
-      let run = out.find((r) => r.id === id && r.last === i - 1);
-      if (!run) out.push((run = { id, last: i, dots: [], ends: [] }));
+      let run = out.find((r) => r.id === id && r.fails === fails && r.last === i - 1);
+      if (!run) out.push((run = { id, fails, last: i, dots: [], ends: [] }));
       run.last = i;
       run.dots.push(at(x, value));
       run.ends.push({ at: at(x, value), by, beyond: { x, y: value } });
@@ -254,13 +241,13 @@ function crossing(rows: readonly MapRow[], at: (x: number, y: number) => Dot): E
   return out.filter((r) => r.dots.length > 1).map((r) => ({ ...r, line: smooth(r.dots) }));
 }
 
-/** The parts of an unfinished map with no row: before the first one, after the last one, and beside a
- *  stretch that does not go on in the next row, because more rows are calculated between the two. */
+/** The parts of an unfinished map with no row: before the first one, after the last one, and between two
+ *  rows where a stretch of one does not go on in the other, because more rows are calculated there. The
+ *  clear part that does go on between them is not left out. */
 function openParts(
   rows: readonly MapRow[],
   { searched }: ChoiceMap['y'],
   across: PlotAxis,
-  up: PlotAxis,
   width: number,
   height: number,
 ): Line[] {
@@ -272,12 +259,10 @@ function openParts(
   rows.slice(1).forEach((row, i) => {
     const [a, b] = [rows[i], row].map(spansOf);
     const joins = joined(a, b);
-    const beside = [
-      ...a.filter((_, k) => !joins.some((j) => j.pieces[0] === k)),
-      ...b.filter((_, k) => !joins.some((j) => j.pieces[1] === k)),
-    ];
-    for (const [lo, hi] of beside)
-      out.push(box(across.at(rows[i].x), up.at(hi), across.at(row.x), up.at(lo)));
+    const goesOn = [a, b].every((own, side) =>
+      own.every((_, k) => joins.some((j) => j.pieces[side] === k)),
+    );
+    if (!goesOn) out.push(box(across.at(rows[i].x), 0, across.at(row.x), height));
   });
   return out;
 }
@@ -444,9 +429,13 @@ function along(line: Line, part: number): { at: Dot; across: Dot } | undefined {
   return undefined;
 }
 
-/** Where the label of an edge stands: outside the clear part, near the middle of its line. Undefined
- *  where no form of it fits. */
-export function besideEdge(line: Line, sizes: Sizes, crowd: Crowd): Placed | undefined {
+/** Where the label of an edge stands: on the side where its requirement fails, near the middle of its
+ *  line. Undefined where no form of it fits. */
+export function besideEdge(
+  { line, fails }: Pick<Edge, 'line' | 'fails'>,
+  sizes: Sizes,
+  crowd: Crowd,
+): Placed | undefined {
   const paths = pathsOf(crowd.lines);
   const long = lengthOf(line);
   for (const [form, size] of sizes.entries()) {
@@ -465,8 +454,10 @@ export function besideEdge(line: Line, sizes: Sizes, crowd: Crowd): Placed | und
             y: at.y + across.y * far * side,
           });
           const place = from(reach + away);
-          // On the side of the edge where its requirement fails, and not past another edge.
-          if (inside(crowd.clear, from(2)) || past(place, line, crowd.lines)) continue;
+          const passes = fails
+            ? from(2).y < at.y !== (fails === 'above')
+            : inside(crowd.clear, from(2));
+          if (passes || past(place, line, crowd.lines)) continue;
           if (free(place, size, crowd, paths, false)) best = { at: place, form, cost };
         }
       }

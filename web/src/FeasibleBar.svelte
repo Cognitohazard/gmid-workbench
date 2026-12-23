@@ -4,6 +4,7 @@
   // is an end of the bar. Two limits that cross face away from each other, with a gap between them.
   import type { FeasibleRange, SearchedRange } from '@gmid/mostab-core';
   import BarTrack from './BarTrack.svelte';
+  import { plotAxis } from './mapshape';
   let {
     spoken,
     value,
@@ -34,13 +35,9 @@
     sweep: 'end of the sweep range',
   } as const;
 
+  const axis = $derived(searched && plotAxis(searched, 100));
   /** A value as a place on the bar, in percent. */
-  const at = (v: number): number => {
-    if (!searched) return 50;
-    const { lo, hi, scale } = searched;
-    const part = scale === 'log' ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo);
-    return Math.min(Math.max(100 * part, 0), 100);
-  };
+  const at = (v: number): number => (axis ? Math.min(Math.max(axis.at(v), 0), 100) : 50);
   type Span = { kind: 'removed' | 'allowed' | 'open' | 'gap'; from: number; to: number };
   const conflict = $derived(range?.none?.why === 'conflict' ? range.none : undefined);
   const gap = $derived(

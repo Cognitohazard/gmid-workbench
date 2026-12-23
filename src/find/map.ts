@@ -15,13 +15,13 @@ import {
   MARGIN_SNAP_REL,
   choiceKnobs,
   namedResults,
+  sampleValue,
   sweepable,
   type RunOptions,
   type SheetDoc,
   type SheetRefIndex,
   type SheetVar,
 } from '../sheet';
-import { givesValue } from '../sheet/items';
 import type { ConditionKey, DeviceTable } from '../types';
 import { gateArea } from './goal';
 import { middle, placeFor, searchedIn, type Place, type SearchedRange, type Steps } from './places';
@@ -261,10 +261,7 @@ class Mapping {
       if (!this.#results.length) this.#results = namedResults(probe.doc, result);
       this.#designs.set(this.#key(values), {
         ...(area === undefined ? {} : { area }),
-        values: this.#results.map(({ name }) => {
-          const v = givesValue(result, name) ? result.values[name] : NaN;
-          return Number.isFinite(v) ? v : null;
-        }),
+        values: this.#results.map(({ name }) => sampleValue(result, name)),
       });
     });
   }

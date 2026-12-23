@@ -73,7 +73,7 @@ export const ordinal = (n: number): string =>
 
 /** A name that opens a sentence: a label that starts with a plain word takes a capital, and a symbol
  *  or an id stays as the sheet writes it. */
-const opening = (l: Line): Line => {
+export const opening = (l: Line): Line => {
   const [first, ...rest] = l;
   return first?.kind === 'name' && /^[a-z]{3,}(\s|$)/.test(first.text)
     ? [{ ...first, text: first.text[0].toUpperCase() + first.text.slice(1) }, ...rest]

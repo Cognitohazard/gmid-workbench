@@ -137,6 +137,12 @@ describe('a calculated place', () => {
       /^\S.* [+−]\d+\u00a0% · [\d.]+\u00a0µm²$/,
     );
   });
+  it('gives the value of the result that colours the map', () => {
+    const [runs, plain] = [runsOf({ L_x: 1.2e-6 }), placeText(runsOf({ L_x: 1.2e-6 }), words)];
+    expect(placeText(runs, words, { name: 'span', unit: 'm' })).toBe(`${plain} · span 2.4\u00a0µm`);
+    expect(placeText(runs, words, { name: GOAL })).toBe(plain);
+    expect(placeText(runs, words, { name: 'gone' })).toBe(`${plain} · gone not calculated`);
+  });
   it('names the other requirements that fail beyond an edge', () => {
     const fails = runsOf({ L_x: 2e-6 });
     expect(alsoText(fails, 'size', words)).toBe('also gm/ID against L');

@@ -706,7 +706,8 @@ place of the margin chart when you pick a second choice.
 
 **It checks what the verdict checks.** It has no setting of its own for conditions. A link beside the
 lists says what it checks, for example `at 9 conditions` or `at tt · 27 °C`, and a click opens
-`Check at`. So the mark of your design is in the feasible part exactly when the sheet is feasible.
+`Check at`. The mark of your design is in the feasible part exactly when no critical requirement fails
+at a corner that the sheet checks.
 
 **You ask for it.** `Draw map` starts it, because it takes from half a minute to several minutes. The
 button then reads `Stop`, the tab reads `running`, and the count of the rows stands beside it. The rows
@@ -716,7 +717,8 @@ their values. Any other change clears it, and the button comes back. After `Stop
 **The feasible part has a fill, and each of its edges is a requirement.**
 
 - The fill is `--map-clear`. The rest has the ground of the page, which means that no design was found
-  there. The part that is not calculated yet is hatched.
+  there. The part that is not calculated yet is hatched. Where more rows can come between two rows, all
+  of the space between them is hatched, except the feasible part that goes on.
 - An edge has the colour of its requirement. The requirements take `--s1` to `--s4` in the order of the
   sheet, and the physical limits follow. A fifth edge is ink.
 - A label on the side that fails says what fails, for example `Gain below 32 dB` or
@@ -736,19 +738,20 @@ rounds down. Where your design fails, its requirement stands there, for example 
 the two values of a design into the sheet, and a line under the map offers to undo that.
 
 **Point at a place to read its design.** The label gives the two values at once. After 0.3 s, it adds
-the tightest requirement and the gate area of the calculated design. A click writes the two values. On
-a touch screen, the first tap shows the label with `use`. The arrow keys move the place, Enter writes
-it and Escape leaves it.
+the tightest requirement and the gate area of the calculated design, and its value of the result that
+colours the map. A click writes the two values. On a touch screen, the first tap shows the label with
+`use`. The arrow keys move the place, Enter writes it and Escape leaves it.
 
 **A colour is one result over the feasible part.** You pick the result or the gate area. The fill then
 takes the colormap, the edges are ink on a halo of the ground, and a scale gives the smallest and the
-largest value. The colour is read between calculated designs. It is logarithmic where the largest value
-is ten times the smallest or more, and the scale then says `log`.
+largest value. The colour is read between calculated designs, so it is for a look at the trend. The
+label at a place gives the calculated value. The colour is logarithmic where the largest value is ten
+times the smallest or more, and the scale then says `log`.
 
 **Where no pair passes, the line above the map reads `none found`.** The map then shows the two edges
-that cross, so you see which requirements leave no room between them. When the same requirement fails at
-each place, the line says so, for example `none found · gain fails everywhere`. The screen never says
-that no design exists.
+that cross, so you see which requirements leave no room between them. Each label stands on the side
+where its requirement fails. When the same requirement fails at each place, the line says so, for
+example `none found · gain fails everywhere`. The screen never says that no design exists.
 
 In a panel narrower than 44 rem, the map is square and as wide as the panel, and the table stands under
 it.

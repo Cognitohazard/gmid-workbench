@@ -172,7 +172,7 @@ const NO_VALUES: SheetResult = { values: {}, checks: [], warnings: [] };
 
 /** A named result at one evaluated sample, or null where the sample does not determine it (see
  *  SweepCurve): a value the evaluation withheld, or one that is not finite. */
-function sampleValue(res: SheetResult | undefined, name: string): number | null {
+export function sampleValue(res: SheetResult | undefined, name: string): number | null {
   if (!res || !givesValue(res, name)) return null;
   const v = res.values[name];
   return Number.isFinite(v) ? v : null;

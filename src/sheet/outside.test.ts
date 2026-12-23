@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { gapGroups, lineText, outsideMessage, stopClause, stopFix, stopLines } from './describe';
+import { gapGroups, lineText, outsideMessage, stopClause, stopLines } from './describe';
 import { whyUnmeasured } from './eval';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
 import { sheet, REFS, table as demoTable } from './library.fixtures';
@@ -149,11 +149,11 @@ describe('a sweep across the edge of the table', () => {
       'the device of this sheet is outside its table',
     );
     // The fix names the drain voltage just past the edge.
-    const fix = lineText(stopFix(last.aboveStop!)!);
-    expect(fix).toMatch(
-      /^Change VD, or load a table .* that holds a drain-source voltage above 1\.2\sV\.$/,
+    expect(stopLines(last.aboveStop!).map(lineText)).toContainEqual(
+      expect.stringMatching(
+        /^Change VD, or load a table .* that holds a drain-source voltage above 1\.2\sV\.$/,
+      ),
     );
-    expect(stopLines(last.aboveStop!).map(lineText)).toContain(fix);
   });
 
   it('gives each sample without a design its cause, and each other sample its failing checks', () => {

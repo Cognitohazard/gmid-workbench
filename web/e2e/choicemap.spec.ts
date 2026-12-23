@@ -170,6 +170,11 @@ test('a result colours the clear part, and a scale gives its values', async ({ p
   await colour.selectOption('GBW');
   await expect(map.locator('[data-map-scale="GBW"]')).toContainText(/Hz\s+[\d.]+\u00a0\S*Hz\s+GBW/);
   await sp.screenshot({ path: `${SCREENS}/choice-map-colour.png` });
+  // The colour is read between designs, and the label at a place gives the calculated value.
+  await map.locator('[data-map-plot]').hover(await at(map, 0.15, 0.4));
+  await expect(map.locator('[data-map-tip="place"] .outcome')).toHaveText(
+    /µm² · GBW [\d.]+\u00a0\S*Hz$/,
+  );
   await colour.selectOption('');
   await expect(map.locator('[data-map-scale]')).toHaveCount(0);
 });

@@ -132,7 +132,7 @@
   const outcome = $derived.by(() => {
     if (pointed?.kind !== 'place') return undefined;
     const runs = host.runsAt(pointed.x, pointed.y);
-    return runs && placeText(runs, words);
+    return runs && placeText(runs, words, coloured);
   });
 
   let also = $state.raw<{ id: string; text: string }>();
@@ -362,8 +362,11 @@
     color: var(--muted);
   }
   .scale i {
-    width: 10rem;
+    flex: 0 1 10rem;
     height: 0.625rem;
+  }
+  .scale span {
+    white-space: nowrap;
   }
   .tip {
     padding: var(--s-1) var(--s-2);
