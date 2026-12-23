@@ -1,0 +1,470 @@
+// The circuit that one evaluation calculates: each sheet and each transistor of the tree, with the
+// table it is sized on, how the circuit reads it, and what stands in the way of evaluating it. On
+// the simplified circuit, a transistor that a declared simplification covers is read as that
+// declaration says. One graph says what depends on what (structure.ts), with the names that the
+// tables give, and everything that asks about dependence reads that graph. Pure; zero DOM.
+
+import type { DeviceTable } from '../types';
+import { noTableMessage } from './describe';
+import {
+  belowOf,
+  formatOf,
+  isLine,
+  namesProvided,
+  placeOf,
+  writtenOf,
+  type LinedSheet,
+  type Member,
+  type Place,
+  type TransistorLine,
+} from './lines';
+import { formatProblems, selectorSources } from './nodes';
+import { circuitGraph, type CircuitGraph } from './structure';
+import type { NotReadData, UnresolvedDevice } from './states';
+import { tableNames, type TableNames } from './transistor';
+import {
+  MAX_BLOCK_DEPTH,
+  PATH_SEP,
+  firstSimplification,
+  joinProvide,
+  namesOf,
+  sheetScalars,
+  structureOrigin,
+  type SelectorSource,
+  type SimplificationName,
+} from './types';
+
+/** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
+ *  the name the caller shows a reader for it, out. A binding is whatever the caller writes into a
+ *  sheet (an app may store an identity key no reader should meet); without a namer, a sentence
+ *  quotes the binding as stored. */
+export type BindingNamer = (binding: string) => string;
+
+/** Resolve a device id to its lookup table (for a block that names its own device).
+ *  Absent ⇒ children inherit the parent's table. The resolver may also say how to name a binding
+ *  in a sentence (`nameOf`), for the one sentence the engine writes about a binding it could not
+ *  resolve; a plain function is a resolver without one. */
+export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
+  readonly nameOf?: BindingNamer;
+  /** Why a binding gives no table (see UnresolvedDevice); without it, the device is taken as not
+   *  loaded. */
+  readonly whyNot?: (binding: string) => UnresolvedDevice;
+  /** Where the caller gives the sheet no table of its own device, why (see UnresolvedDevice): the
+   *  sizing then names that device and the fix, rather than that there is no device. */
+  readonly ownDevice?: { readonly name: string; readonly problem: UnresolvedDevice };
+  /** The binding of each loaded device of a channel type, of the process the run is about: what a
+   *  block that declares its type and names no device is bound by (bindLinesByPolarity). */
+  readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
+};
+
+/** A block that is not evaluated, and why. */
+export interface UnreadBlock {
+  message: string;
+  /** The device it names, where that is why. */
+  device?: NotReadData['device'];
+  /** The block is this name's only one and its sheet is known, so what it would provide is withheld
+   *  on it, as a block's withheld outputs are: what reads them follows from this block, rather than
+   *  failing on a name that is not defined. A duplicate name provides nothing of its own (its first
+   *  sibling does), and an unnamed block declares nothing. */
+  own?: boolean;
+  /** The values its parent sets that are no param of it, where that is why. */
+  notParams?: readonly string[];
+}
+
+/**
+ * The sheet or line a block of a sheet is evaluated on with its table, or why it is not evaluated: it
+ * has no name, no sheet answers its reference, its name is used twice, its format is one this app
+ * does not read, it is nested too deep, its device table does not resolve, or its parent sets a value
+ * that is no param of it. Without that value it is another design than the author wrote. `seen` holds the names
+ * of the blocks before it, and this one's is added. A duplicate or empty name would silently
+ * overwrite the outputs of the block before it, so a direct call of evaluateSheet, which runs no
+ * validation, is refused it here.
+ */
+function blockRead(
+  {
+    table,
+    resolveDevice,
+    depth,
+  }: Pick<CircuitLevel, 'table' | 'depth'> & Pick<Asked, 'resolveDevice'>,
+  block: Member,
+  seen: Set<string>,
+): { at: LinedSheet | TransistorLine; table: DeviceTable | undefined } | UnreadBlock {
+  const { name } = block;
+  if (!name.trim()) return { message: 'a block has an empty name' };
+  const again = seen.has(name);
+  seen.add(name);
+  const at = belowOf(block);
+  // A ref that reached evaluation unmaterialized (the caller skipped resolveSheetRefs,
+  // or resolution failed and already named why) must never size on nothing.
+  if (!at) {
+    const ref = isLine(block) ? undefined : block.ref;
+    return {
+      message:
+        ref !== undefined
+          ? `block "${name}": unresolved reference "${ref}" — resolve against a sheet library before evaluation`
+          : `block "${name}" has neither an embedded doc nor a ref`,
+      own: !again,
+    };
+  }
+  if (again)
+    return {
+      message: `duplicate block name "${name}" — the block was skipped, not silently merged`,
+    };
+  // A child document in a format this app does not read is kept as stored, never evaluated.
+  if (!isLine(at) && formatOf(at) === 'unknown')
+    return { message: `block "${name}": ${formatProblems(writtenOf(at))[0].message}`, own: true };
+  if (depth >= MAX_BLOCK_DEPTH)
+    return {
+      message: `block "${name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
+      own: true,
+    };
+  // A child names its own device id (else it inherits the parent table). A named device that the
+  // resolver cannot supply fails closed with a clear, attributed message — rather than the generic
+  // "no device to size against" the sizing would otherwise raise.
+  const noTable = (device: NonNullable<NotReadData['device']>): UnreadBlock => ({
+    message: noTableMessage(name, device),
+    device,
+    own: true,
+  });
+  // A block that declares a channel type no single loaded device of the process has (see
+  // bindLinesByPolarity): not sized on the other type's table, but withheld, with the fix.
+  if (block.device === undefined && block.channel) {
+    const { polarity, candidates, process } = block.channel;
+    return noTable({
+      binding: '',
+      // "of this process" only where the tables declare one: else the bench is the whole scope.
+      name: `${polarity}-channel device${process ? ' of this process' : ''}`,
+      problem: candidates.length ? 'unchosen' : 'no-type',
+      ...(candidates.length ? { candidates } : {}),
+    });
+  }
+  const bound = block.device === undefined ? table : resolveDevice?.(block.device);
+  if (block.device !== undefined && !bound)
+    return noTable({
+      binding: block.device,
+      name: resolveDevice?.nameOf?.(block.device) ?? block.device,
+      problem: resolveDevice?.whyNot?.(block.device) ?? 'not-loaded',
+    });
+  const { params } = placeOf(at);
+  const notParams = Object.keys(block.params ?? {}).filter(
+    (k) => !params.some((p) => p.name === k),
+  );
+  if (notParams.length)
+    return {
+      message: `block "${name}": override "${notParams[0]}" does not match any child param`,
+      own: true,
+      notParams,
+    };
+  return { at, table: bound };
+}
+
+/** The selectors of a node, read once for each document, table and resolver (selectorSources). */
+const SELECTOR_SOURCES = new WeakMap<
+  LinedSheet,
+  WeakMap<object, WeakMap<object, SelectorSource[]>>
+>();
+
+function selectorsOf(
+  doc: LinedSheet,
+  table: DeviceTable | undefined,
+  resolveDevice: DeviceResolver | undefined,
+  depth: number,
+): SelectorSource[] {
+  // A document the evaluation already set from its tables keeps the sources read from the one the
+  // sheet wrote, so the note still says what the sheet typed.
+  const written = WRITTEN_SOURCES.get(doc);
+  if (written) return written;
+  let byTable = SELECTOR_SOURCES.get(doc);
+  if (!byTable) SELECTOR_SOURCES.set(doc, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  let out = byResolver.get(resolveDevice ?? NO_KEY);
+  if (!out)
+    byResolver.set(
+      resolveDevice ?? NO_KEY,
+      (out = selectorSources(doc, table, resolveDevice, depth)),
+    );
+  return out;
+}
+
+/** The sources each document `withTableSelectors` wrote was read from, by that document. */
+const WRITTEN_SOURCES = new WeakMap<LinedSheet, SelectorSource[]>();
+const TABLE_SELECTED = new WeakMap<LinedSheet, WeakMap<object, WeakMap<object, LinedSheet>>>();
+
+/**
+ * `doc` with each axis-sign selector that a table sets (selectorSources) at the table's sign, in
+ * its own params and in the sheet of every block below it, each read against the table its devices
+ * are sized on. Everything the evaluation reads of the document before it evaluates (the wiring's
+ * search ranges, the structural analysis) then reads the value the evaluation uses. The same
+ * document where no selector changes; read once per document, table and resolver.
+ */
+export function withTableSelectors(
+  doc: LinedSheet,
+  table: DeviceTable | undefined,
+  resolve: DeviceResolver | undefined,
+  depth = 0,
+): LinedSheet {
+  let byTable = TABLE_SELECTED.get(doc);
+  if (!byTable) TABLE_SELECTED.set(doc, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  const known = byResolver.get(resolve ?? NO_KEY);
+  if (known) return known;
+  const sources = selectorSources(doc, table, resolve, depth);
+  const set = new Map(
+    sources.flatMap((x) =>
+      x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
+    ),
+  );
+  const blocks =
+    depth < MAX_BLOCK_DEPTH
+      ? doc.blocks.map((b) => {
+          if (!b.doc || (b.device !== undefined && !resolve?.(b.device))) return b;
+          const own = b.device !== undefined ? resolve?.(b.device) : table;
+          const child = withTableSelectors(b.doc, own, resolve, depth + 1);
+          return child === b.doc ? b : { ...b, doc: child };
+        })
+      : doc.blocks;
+  const changed = set.size > 0 || blocks.some((b, i) => b !== doc.blocks[i]);
+  const out: LinedSheet = changed
+    ? {
+        ...doc,
+        params: doc.params.map((p) => (set.has(p.name) ? { ...p, value: set.get(p.name)! } : p)),
+        blocks,
+      }
+    : doc;
+  if (changed) WRITTEN_SOURCES.set(out, sources);
+  byResolver.set(resolve ?? NO_KEY, out);
+  return out;
+}
+
+const NO_KEY = {};
+
+/** A simplification that covers a transistor, as it is declared. */
+export interface Declaration {
+  readonly name: SimplificationName;
+  /** The drain voltage the transistor is read at: its own gate voltage, or the expression typed. */
+  readonly vds: 'own-gate' | string;
+  /** Where it is declared: the path of the block whose sheet or entry declares it. */
+  readonly at: readonly string[];
+  /** The level whose names the typed voltage reads, as a path prefix. */
+  readonly level: string;
+}
+
+/** One sheet of the tree, or one named transistor, as the circuit has it. */
+export interface CircuitLevel {
+  /** Its path in the tree, as a prefix: `''` at the top, `amp.` for a block. */
+  readonly path: string;
+  readonly depth: number;
+  readonly at: LinedSheet | TransistorLine;
+  readonly place: Place;
+  readonly parent?: CircuitLevel;
+  /** The entry of the parent that places it. */
+  readonly member?: Member;
+  /** Its blocks and named transistors that are evaluated, in the file's order. */
+  readonly below: readonly CircuitLevel[];
+  /** Its blocks that are not, each with why. */
+  readonly unread: ReadonlyMap<Member, UnreadBlock>;
+  readonly table: DeviceTable | undefined;
+  /** Its transistor, as this circuit reads it. */
+  readonly line?: TransistorLine;
+  /** Whether the transistor is read on its diode diagonal because a declaration says so. */
+  readonly bySimplification: boolean;
+  /** On the simplified circuit, the declaration that covers the level. */
+  readonly cover?: Declaration;
+  /** The names the sheet reads the transistor's table by. */
+  readonly names?: TableNames;
+  /** The scalars of the table that the level reads by their own names. */
+  readonly scalars: Readonly<Record<string, number>>;
+  readonly selectors: readonly SelectorSource[];
+}
+
+/** What a circuit is opened from. */
+export interface Asked {
+  readonly doc: LinedSheet;
+  readonly table: DeviceTable | undefined;
+  readonly resolveDevice: DeviceResolver | undefined;
+  /** Absent, the full circuit, as the sheet states it; `simplified`, the same circuit read under the
+   *  simplifications declared on it. */
+  readonly circuit?: 'simplified';
+}
+
+export interface Circuit {
+  readonly top: CircuitLevel;
+  /** Every level that is evaluated, each after the one above it, by path. */
+  readonly levels: ReadonlyMap<string, CircuitLevel>;
+  /** What depends on what in the whole tree. */
+  readonly graph: CircuitGraph;
+  /** On the simplified circuit, each declaration that was read, in the order of the tree. */
+  readonly declared: readonly Declaration[];
+}
+
+/** The first simplification a list declares that the engine evaluates, read where it is declared. A
+ *  name the engine does not evaluate covers nothing (validation refuses it). */
+function declarationIn(
+  list: unknown,
+  at: readonly string[],
+  level: string,
+): Declaration | undefined {
+  const s = firstSimplification(list);
+  if (!s) return undefined;
+  const vds = s.form === 'bare' ? 'own-gate' : typeof s.vds === 'string' ? s.vds : 'NaN';
+  return { name: s.name, vds, at, level };
+}
+
+/** A transistor's line as the simplified circuit reads it under `s`: a device that is not
+ *  diode-connected is read at a drain voltage equal to its own gate voltage (the diode diagonal),
+ *  or at the typed one. A diode-connected device, and any device no declaration covers, is read as
+ *  stated. */
+function simplifiedLine(line: TransistorLine, s: Declaration | undefined): TransistorLine {
+  if (!s || line.diode === true) return line;
+  return s.vds === 'own-gate'
+    ? { ...line, diode: true, states: { ...line.states, vds: undefined } }
+    : {
+        ...line,
+        states: { ...line.states, vds: { expr: s.vds, written: s.vds, at: s.level } },
+      };
+}
+
+/** The levels of a tree from its top down. */
+function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> {
+  const { resolveDevice, circuit } = asked;
+  const levels = new Map<string, CircuitLevel>();
+  const declared: Declaration[] = [];
+  const read = (
+    list: unknown,
+    at: readonly string[],
+    level: string,
+    above: Declaration | undefined,
+  ): Declaration | undefined => {
+    if (!circuit) return undefined;
+    const own = declarationIn(list, at, level);
+    if (own) declared.push(own);
+    return own ?? above;
+  };
+  const open = (
+    at: LinedSheet | TransistorLine,
+    table: DeviceTable | undefined,
+    from: Pick<CircuitLevel, 'path' | 'depth' | 'parent' | 'member'>,
+    entry: Declaration | undefined,
+    chain: readonly string[],
+  ): CircuitLevel => {
+    const place = placeOf(at);
+    const cover = isLine(at) ? entry : read(at.simplifications, chain, from.path, entry);
+    const line = place.line && simplifiedLine(place.line, cover);
+    // The names the sheet gives a meaning of its own: its params, its equations, its blocks'
+    // outputs and the table's own scalars (`T`, `UT`, `w`).
+    const scalars = table ? sheetScalars(table.meta) : {};
+    const used = new Set([
+      ...place.params.map((p) => p.name),
+      ...place.equations.map((e) => e.name),
+      ...place.members.flatMap(namesProvided),
+      ...Object.keys(scalars),
+    ]);
+    const below: CircuitLevel[] = [];
+    const unread = new Map<Member, UnreadBlock>();
+    const level: CircuitLevel = {
+      ...from,
+      at,
+      place,
+      below,
+      unread,
+      table,
+      ...(line ? { line } : {}),
+      bySimplification: cover?.vds === 'own-gate' && place.line?.diode !== true,
+      ...(cover ? { cover } : {}),
+      ...(line && table ? { names: tableNames(line, table, used) } : {}),
+      scalars: Object.fromEntries(
+        Object.entries(scalars).filter(
+          ([n]) => ![...place.params, ...place.equations].some((x) => x.name === n),
+        ),
+      ),
+      selectors: isLine(at) ? [] : selectorsOf(at, table, resolveDevice, from.depth),
+    };
+    levels.set(from.path, level);
+    const seen = new Set<string>();
+    for (const member of place.members) {
+      const found = blockRead({ table, depth: from.depth, resolveDevice }, member, seen);
+      if (!('at' in found)) {
+        unread.set(member, found);
+        continue;
+      }
+      const path = `${from.path}${member.name}${PATH_SEP}`;
+      const at = [...chain, member.name];
+      below.push(
+        open(
+          found.at,
+          found.table,
+          { path, depth: from.depth + 1, parent: level, member },
+          read(member.simplifications, at, from.path, cover),
+          at,
+        ),
+      );
+    }
+    return level;
+  };
+  return {
+    top: open(asked.doc, asked.table, { path: '', depth: 0 }, undefined, []),
+    levels,
+    declared,
+  };
+}
+
+/**
+ * The circuit that `asked` describes. Its graph is read once for each structure (sameStructure) and
+ * each set of names that the tables give, because the typed values of a sheet and the numbers in a
+ * table change nothing about what depends on what.
+ */
+export function openCircuit(asked: Asked): Circuit {
+  const levels = openLevels(asked);
+  const origin = structureOrigin(asked.doc);
+  let byNames = GRAPHS.get(origin);
+  if (!byNames) GRAPHS.set(origin, (byNames = new Map()));
+  const key = [
+    levels.declared.map((d) => `${d.level}${d.at.join(PATH_SEP)}:${d.vds}`).join(),
+    ...[...levels.levels.values()].map(
+      (lv) => `${lv.path}${lv.names ? signatureOf(lv.names) : ''}`,
+    ),
+  ].join('|');
+  let graph = byNames.get(key);
+  if (!graph) {
+    const at = (path: string): CircuitLevel | undefined => levels.levels.get(path);
+    graph = circuitGraph(asked.doc, {
+      lineAt: (path, line) => at(path)?.line ?? line,
+      columns: (path) => {
+        const names = at(path)?.names;
+        return (
+          names && new Set([...names.columns.values()].filter((n): n is string => n !== undefined))
+        );
+      },
+      gives: (path, name) => at(path)?.names?.gives.has(name) ?? false,
+    });
+    byNames.set(key, graph);
+  }
+  return { ...levels, graph };
+}
+const GRAPHS = new WeakMap<LinedSheet, Map<string, CircuitGraph>>();
+
+/** What the graph reads of a table's names, as text. */
+const signatureOf = ({ gives, columns }: TableNames): string =>
+  `(${[...gives].join()};${[...columns.values()].join()})`;
+
+/** What a block that is not evaluated would provide to `parent`, as the parent reads it: the keys
+ *  its sheet declares, or, where its sheet is not known or not read (a reference no library answers,
+ *  a format this app does not read), every `block__key` name the parent reads. */
+export function providesOf(parent: LinedSheet, block: Member): string[] {
+  const at = belowOf(block);
+  if (at && (isLine(at) || (formatOf(at) !== 'unknown' && Array.isArray(at.provides))))
+    return [...placeOf(at).provides];
+  const prefix = joinProvide(block.name, '');
+  const found = new Set<string>();
+  const visit = (v: unknown): void => {
+    if (typeof v === 'string') {
+      for (const n of namesOf(v)) if (n.startsWith(prefix)) found.add(n.slice(prefix.length));
+    } else if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object')
+      for (const [k, x] of Object.entries(v)) if (k !== 'doc') visit(x);
+  };
+  visit(writtenOf(parent));
+  return [...found];
+}

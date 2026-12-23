@@ -10,7 +10,9 @@ import { createEngine } from '../expr';
 import { DERIVED_FORMS } from '../derive';
 import { SMALL_SIGNAL_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
-import { evaluateSheet, operatingPointOf, type DeviceResolver } from './eval';
+import type { DeviceResolver } from './circuit';
+import { evaluateSheet } from './eval';
+import { operatingPointOf } from './report';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
 import { incompleteReason, outsideMessage } from './describe';
@@ -20,7 +22,6 @@ import {
   engineSolved,
   OWN_DEVICE,
   outsideIn,
-  solvedRelation,
   solvedValuesIn,
   treeCheckResults,
   withoutRange,
@@ -28,6 +29,7 @@ import {
   type SheetBlockReport,
   type SheetResult,
 } from './types';
+import { solvedRelation } from './lines';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';

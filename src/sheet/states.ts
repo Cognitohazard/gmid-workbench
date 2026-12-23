@@ -101,6 +101,7 @@ export interface NotDeterminedData {
     | 'decision-twice'
     | 'assumed-level'
     | 'range-outside'
+    | 'beyond-wires'
     | 'netlist'
     | 'loop'
     | 'operating-range'
@@ -119,6 +120,13 @@ export interface NotDeterminedData {
     readonly search: readonly [number, number];
     readonly wires: readonly [number, number];
   }[];
+  /** For a node voltage that its own relation gives beyond the range that the nodes around it permit:
+   *  the value, and that range. */
+  readonly beyond?: {
+    readonly value: number;
+    readonly unit?: string;
+    readonly wires: readonly [number, number];
+  };
   /** For a value that more than one statement sets: each value, and the fields that set it. */
   readonly statements?: readonly {
     readonly name: string;

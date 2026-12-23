@@ -1,14 +1,12 @@
-// Evaluate a design sheet and the tree it composes. One evaluation seeds the params, evaluates
-// the blocks, sizes the device (sizeDevice), then evaluates the equations in document order and
-// each check into a signed-margin result. Solved params are found around that by one-unknown
-// searches inside their stated ranges (search, settle, solveTree), and a declared operating range
-// re-evaluates the sized design at each end. Reuses the expression engine (compileExpr), the
-// bind-any-2 sizing and the constant scope verbatim, and solves no circuit: a declared netlist is
-// checked against the finished result (nodes.ts) and never feeds back into it. Pure,
+// Evaluate a design sheet and the tree it composes. The circuit of the tree (circuit.ts) is
+// calculated in the order of what depends on what (calculate.ts), and the result is put together
+// from that calculation (report.ts). Solved params that the calculation does not give are found
+// around it by one-unknown searches inside their ranges (search, settle, solveTree), and a declared
+// operating range evaluates the sized design again at each end. No circuit is solved: a declared
+// netlist is checked against the finished result (nodes.ts) and never feeds back into it. Pure,
 // deterministic, never throws. Zero DOM.
 
-import { LookupRangeError, SizingQuantityError } from '../types';
-import type { AxisGap, DeviceTable, OutsideTable, QAWarning, Scope, Value } from '../types';
+import type { DeviceTable, OutsideTable, QAWarning } from '../types';
 import {
   bindLinesByPolarity,
   polarityBindingNote,
@@ -16,24 +14,9 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import { compileExpr, fallbackMessage, readerNotes, noiseSource, tableFallbacks } from '../derive';
-import {
-  AXIS_DEFAULT_BIAS,
-  BASE_QUANTITIES,
-  DERIVED_QUANTITIES,
-  affixedColumn,
-  engineNameReason,
-  passthroughKeys,
-  passthroughName,
-} from '../namespace';
+import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { additiveCoefficient, scalarScope, syntaxAt } from '../expr';
-import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
-import { fixTable } from '../series';
-import { offHull } from '../grid';
-import { diodeGrid } from '../read';
 import {
-  CHECK_OPS,
-  BIAS_AXES,
   MAX_BLOCK_DEPTH,
   outsideIn,
   OWN_DEVICE,
@@ -41,34 +24,19 @@ import {
   imposedIn,
   childPath,
   solvedValuesIn,
-  causeInParent,
   engineSolved,
-  finds,
   holds,
-  joinProvide,
   constraintIssue,
   constrained,
   deviceName,
-  selectorText,
-  signText,
-  type SelectorSource,
-  statesDrain,
-  engineChecks,
-  prefixBlockPath,
   prefixBlockWarning,
-  REGION_CHECK_ID,
-  regionRequirement,
   lastSolveFailure,
   isConstantName,
   namesOf,
-  DEVICE_NAMES,
   ranged,
   failedParams,
-  type Unsearched,
   solveFailedIn,
-  unfoundIn,
   declarationWhy,
-  solvedRelation,
   PROVIDE_SEP,
   unitOfSides,
   stands,
@@ -85,7 +53,6 @@ import {
   type SimplifiedReport,
   type SolveFailure,
   type SolveRange,
-  sheetScalars,
 } from './types';
 import {
   assumedLevelRefusal,
@@ -94,22 +61,52 @@ import {
   type SizedHardware,
 } from './coverage';
 import {
-  sameStructure,
-  searchOrderOfLines,
+  restsOn,
+  circuitGraph,
   searchPlan,
+  searchSets,
   sheetOf,
-  structureOf,
-  structureOfLines,
-  structureOrigin,
+  type CircuitGraph,
   type SearchInside,
   type SearchStep,
-  type StructureReport,
+  type StructureRelation,
 } from './structure';
+import {
+  Calculation,
+  missingBehind,
+  valueOf,
+  valuesAt,
+  type Pass,
+  type Reading,
+} from './calculate';
+import {
+  openCircuit,
+  withTableSelectors,
+  type Asked,
+  type Circuit,
+  type Declaration,
+  type DeviceResolver,
+} from './circuit';
+import {
+  Report,
+  spanOf,
+  unreadAt,
+  valueText,
+  withItems,
+  type Failed,
+  type PairNames,
+  type Solved,
+  type Solving,
+  type Standing,
+} from './report';
 import {
   STRUCTURE,
   readingSolved,
-  structureGate,
+  structureGates,
+  type Origin,
+  undeterminedBy,
   type StructureGate,
+  type StructureGates,
   type StructureFinding,
 } from './gate';
 import { relationDirection, type ProofDirection, type ProofLevel, type ProofReason } from './proof';
@@ -119,14 +116,11 @@ import {
   duplicateNames,
   openRanges,
   netlistRefused,
-  notReadByItsRelation,
-  notReadMessage,
   paramsOfTree,
-  devicesReadBy,
   spelled,
   type OpenRanges,
 } from './validate';
-import { readerWarnings, readersOf } from './reads';
+import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   hasDesign,
@@ -136,81 +130,54 @@ import {
   type Item,
   type Verdict,
   type ItemRef,
-  type NotReadData,
-  type UnresolvedDevice,
   type RelationField,
   type SearchData,
   type SearchEnd,
   type UnevaluableAt,
   type UnevaluablePoint,
-  type WithheldOn,
   withSet,
 } from './states';
-import {
-  causeMessage,
-  gapsMessage,
-  noTableMessage,
-  outsideMessage,
-  refusedIn,
-  stepsOf,
-  structureMessage,
-} from './describe';
+import { causeMessage, outsideMessage, refusedIn, stepsOf, structureMessage } from './describe';
 import { quantityText, rangeText, sideText } from './quantity';
-import { failOn, solveFailureOf } from './derived';
+import { NO_WARN, evalFinite } from './scalar';
+import { failOn } from './derived';
 import {
   blockLists,
-  advisoryValues,
   designVerdict,
   endVerdict,
   itemsOf,
   notCalculated,
-  resolveWithheld,
   standingFindings,
-  withReasons,
-  searchItems,
   structureCause,
-  under,
   withFindings,
   withStatements,
 } from './items';
-import { noNumberIn, type NoNumber } from './nonumber';
 import {
-  balancedBy,
   belowOf,
-  blockWires,
   formatOf,
   isLine,
   linesOf,
   membersOf,
-  namesProvided,
-  ownLine,
   placeOf,
   writtenOf,
+  solvedRelation,
   type LinedSheet,
   type Member,
   type TransistorLine,
 } from './lines';
 import {
-  flattened,
   formatProblems,
   linearValue,
-  readsParentSelector,
   solvedWiring,
   STANDALONE,
   statedTwice,
   unwalkedReport,
-  selectorSources,
   withNodes,
   withoutWalk,
   type SolvedWire,
   type SolvedWiring,
-  type WiringMode,
 } from './nodes';
 import type {
-  SizingReport,
-  CheckOp,
-  CheckResult,
-  CheckStatus,
   SheetBlockReport,
   SheetDoc,
   RangePoint,
@@ -220,28 +187,7 @@ import type {
   SheetVar,
 } from './types';
 
-/** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
- *  the name the caller shows a reader for it, out. A binding is whatever the caller writes into a
- *  sheet (an app may store an identity key no reader should meet); without a namer, a sentence
- *  quotes the binding as stored. */
-export type BindingNamer = (binding: string) => string;
-
-/** Resolve a device id to its lookup table (for a block that names its own device).
- *  Absent ⇒ children inherit the parent's table. The resolver may also say how to name a binding
- *  in a sentence (`nameOf`), for the one sentence the engine writes about a binding it could not
- *  resolve; a plain function is a resolver without one. */
-export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
-  readonly nameOf?: BindingNamer;
-  /** Why a binding gives no table (see UnresolvedDevice); without it, the device is taken as not
-   *  loaded. */
-  readonly whyNot?: (binding: string) => UnresolvedDevice;
-  /** Where the caller gives the sheet no table of its own device, why (see UnresolvedDevice): the
-   *  sizing then names that device and the fix, rather than that there is no device. */
-  readonly ownDevice?: { readonly name: string; readonly problem: UnresolvedDevice };
-  /** The binding of each loaded device of a channel type, of the process the run is about: what a
-   *  block that declares its type and names no device is bound by (bindLinesByPolarity). */
-  readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
-};
+export type { BindingNamer, DeviceResolver } from './circuit';
 
 /** A resolver as bindLinesByPolarity reads it: a binding's type is its table's. */
 export const channelLookup = (
@@ -262,1666 +208,9 @@ export const channelLookup = (
  *  default of Settings.nearMiss, 5% of the bound. */
 export const AMBER_BAND = DEFAULT_SETTINGS.nearMiss;
 
-/** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
-const TINY = 1e-300;
-
-export { MARGIN_PCT_CAP } from './quantity';
-
-/** Swallow diagnostics for a probe that is re-evaluated many times — the caller reports
- *  once, with its own message, instead of once per probe. */
-const NO_WARN = (): void => {};
-
-/**
- * Margins within this relative distance of zero snap to exactly 0. Two mechanisms park a
- * check ON its own boundary by construction: a spec set by its own givens (given
- * gm = 2π·GBW·CL, then check GBW >= GBW_target) lands within floating-point rounding, and
- * a range end lands CM_in within the constraint's landing tolerance of the very range end
- * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
- * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
- * either verdict is a coin flip. 1e-5 covers the constraint case with margin while staying two
- * orders below the ~0.05% the sizer resolves between table points — a check "failing" by
- * less than the data can distinguish is not failing, it is sitting on the boundary,
- * and the snap reads it as the deterministic near-miss (amber) that it is.
- */
-export const MARGIN_SNAP_REL = 1e-5;
-
-/** How far a diode-connected device's drain voltage may sit from its gate voltage, relative to
- *  the gate voltage, before the difference is the table's hull rather than interpolation. */
-const HULL_SNAP = 1e-6;
-
-/** How far a stated bias may sit from the one value a table was taken at and still be that
- *  value: float rounding at volt scale, the allowance a swept axis's ends are read with. */
-const HULL_SNAP_V = 1e-9;
-
-const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
-/** The scope one sheet's expressions read. `named` holds the names the sheet declares that are also
- *  a constant's: such a name is the sheet's, so where it has no number, what reads it has none
- *  either, and never reads the constant in its place. */
-interface SheetScope extends Scope {
-  readonly named?: readonly string[];
-}
-
-const sheetScope = (doc: LinedSheet, values: Record<string, number>): SheetScope => {
-  const named = [...doc.params, ...doc.equations].map((x) => x.name).filter(isConstantName);
-  return Object.assign(scalarScope(values), named.length ? { named } : {});
-};
-
-/** An expression that is nothing but a decimal number — exactly the spellings `String` emits
- *  for a finite value, plus a leading sign. Deliberately narrower than `Number`, which also
- *  accepts hex, binary and `Infinity` literals the expression grammar need not share. */
-const NUMERIC_LITERAL = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
-
-/**
- * Compile + evaluate one expression to a scalar against `scope`, or undefined when it
- * cannot resolve (parse error, an undeclared free name, an eval error, or — defensively
- * — an array result, which a scalar-only sheet scope never actually produces). Pushes a
- * warning for each failure. A finite-but-`Infinity`/`NaN` numeric result IS returned so
- * the caller can classify it (an equation drops it; a check side surfaces as `na`).
- */
-function evalScalar(
-  src: string,
-  values: Record<string, number>,
-  scope: Scope,
-  warn: (w: QAWarning) => void,
-  where: string,
-): number | undefined {
-  // A bare number is its own value: it compiles to itself and has no free names, so the whole
-  // path below is a no-op for it. Worth short-circuiting because the fixed-hardware transformation
-  // MINTS such sources (see coverage.ts numExpr), one per solved geometry per sample, and each
-  // one is a permanent entry in the compile memo that can never be hit again. Anything the
-  // pattern does not cover — a non-decimal spelling, a value that overflows to infinity — falls
-  // through to the parser, which stays the authority on what the grammar accepts.
-  if (NUMERIC_LITERAL.test(src)) {
-    const lit = Number(src);
-    if (Number.isFinite(lit)) return lit;
-  }
-  let compiled;
-  try {
-    compiled = compileExpr(src);
-  } catch (e) {
-    warn({
-      rule: 'sheet-parse',
-      severity: 'error',
-      message: `${where}: ${msg(e)}`,
-      location: where,
-    });
-    return undefined;
-  }
-  const { named } = scope as SheetScope;
-  for (const n of named ? namesOf(src) : compiled.names) {
-    if (
-      !Object.prototype.hasOwnProperty.call(values, n) &&
-      (!isConstantName(n) || named?.includes(n))
-    ) {
-      warn({
-        rule: 'sheet-undeclared',
-        severity: 'warning',
-        message: `${where}: "${n}" is not defined`,
-        location: where,
-        symbol: n,
-      });
-      return undefined;
-    }
-  }
-  let v: Value;
-  try {
-    v = compiled.eval(scope);
-  } catch (e) {
-    warn({
-      rule: 'sheet-eval',
-      severity: 'warning',
-      message: `${where}: ${msg(e)}`,
-      location: where,
-    });
-    return undefined;
-  }
-  if (v instanceof Float64Array) {
-    // defensive — the sheet scope is scalar-only, so this never fires, but
-    // the engine's Value type allows arrays, so we refuse one rather than mis-read it.
-    warn({
-      rule: 'sheet-array',
-      severity: 'warning',
-      message: `${where}: expression is array-valued, expected a scalar`,
-      location: where,
-    });
-    return undefined;
-  }
-  return v;
-}
-
-/** evalScalar for a value that has to be a finite number: undefined for one that did not resolve,
- *  and for one that resolved to infinity or NaN, which the caller then refuses in its own words. */
-function evalFinite(
-  src: string,
-  values: Record<string, number>,
-  scope: Scope,
-  warn: (w: QAWarning) => void,
-  where: string,
-): number | undefined {
-  const v = evalScalar(src, values, scope, warn, where);
-  return v !== undefined && Number.isFinite(v) ? v : undefined;
-}
-
-/**
- * The table a device is sized on, as slices kept for the next sizing that reads the same ones: along
- * the diode diagonal (diodeFolded) for a device that is diode-connected, then at the bias point
- * (atBias). A slice computes a column when it is asked for, from points kept with the stored table
- * (see read/), so a solver probe at a new drain voltage computes only what it reads.
- *
- * Each cache is held weakly by the table it was cut from, so it goes with that table. The bias cache
- * is also bounded, least recently used first out, because a solver probe asks for a new drain
- * voltage each time. Its hits are mostly devices sized one after another at the same point (the two
- * sides of a pair), so a short memory keeps nearly all of them.
- */
-const AT_BIAS = new WeakMap<DeviceTable, Map<string, DeviceTable>>();
-const AT_BIAS_CAP = 16;
-
-/** `make()`, remembered under `key` among the at most `cap` entries `caches` keeps for `owner`;
- *  the least recently used is dropped first. */
-function remembered<K, T>(
-  caches: WeakMap<DeviceTable, Map<K, T>>,
-  owner: DeviceTable,
-  key: K,
-  cap: number,
-  make: () => T,
-): T {
-  let m = caches.get(owner);
-  if (!m) caches.set(owner, (m = new Map()));
-  const hit = m.get(key);
-  if (hit !== undefined) {
-    // Re-insert so insertion order tracks recency and the cap evicts the coldest entry.
-    m.delete(key);
-    m.set(key, hit);
-    return hit;
-  }
-  if (m.size >= cap) m.delete(m.keys().next().value as K);
-  const out = make();
-  m.set(key, out);
-  return out;
-}
-
-/** The table sliced at each `[axis, value]`. */
-const atBias = (t: DeviceTable, steps: readonly (readonly [string, number])[]): DeviceTable =>
-  steps.length === 0
-    ? t
-    : remembered(AT_BIAS, t, steps.map(([a, v]) => `${a}=${v}`).join('|'), AT_BIAS_CAP, () =>
-        fixTable(t, Object.fromEntries(steps)),
-      );
-
-/** The table along the diode diagonal. Carries the fold's own clamp report along with the table,
- *  so a caller cannot hold one without the other. */
-const DIODE_FOLD = new WeakMap<DeviceTable, { table: DeviceTable; clamped: boolean }>();
-function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
-  let fold = DIODE_FOLD.get(t);
-  if (!fold) {
-    const f = diodeGrid(t.grid);
-    DIODE_FOLD.set(t, (fold = { table: { ...t, grid: f.grid }, clamped: f.clamped }));
-  }
-  return fold;
-}
-
-/**
- * One thing a device's givens use that its table does not sweep: the reason in words, and the
- * sweep a table would need to answer it.
- *
- * A table that sweeps an axis can be read anywhere along it. One that does not was taken at a
- * single point, and a device is sized on it only if that is the point its givens state:
- *
- *  - an axis with ONE value says where the table was taken;
- *  - no axis at all says nothing — except body bias, where a table with no `vsb` column is taken
- *    as characterized with the source tied to the body (the namespace default, vsb = 0).
- *
- * Anything else is REFUSED rather than read from the table as it stands: the numbers would belong
- * to a different operating point than the one written down, and a warning beside them does not
- * make them right.
- */
-/** What a table that does not sweep `axis` holds on it: the one value it was taken at, or, with no
- *  column, the default the importer reads it at, where the axis has one. */
-function heldOn(table: DeviceTable, axis: string): Pick<AxisGap, 'held' | 'noColumn'> {
-  const own = table.grid.axes.find((a) => a.name === axis);
-  if (own) return { held: [own.values[0], own.values[0]] };
-  const def = AXIS_DEFAULT_BIAS.get(axis);
-  return { noColumn: true, ...(def === undefined ? {} : { held: [def, def] as const }) };
-}
-
-/**
- * Whether `v` is the one point `at` a table was taken at on an axis it does not sweep — equal
- * beyond float rounding only. A voltage rounds at volt scale wherever the table sits: a supply
- * expression such as `3.3 - 1.1*3` lands 4e-16 below zero and is still a source at the body, on
- * a table taken at vsb = 0 as on any other. A length has no such floor (a micron is 1e-6), so it
- * is held to its own magnitude (see offHull).
- */
-const takenAt = (axis: string, at: number, v: number): boolean =>
-  axis === 'l' ? !offHull([at], v) : Math.abs(v - at) <= HULL_SNAP_V * Math.max(1, Math.abs(at));
-
-/**
- * A given that states `v` on an axis its table does NOT sweep: undefined — the device is sized
- * there, silently — when `v` is the point the table was taken at, else what is missing.
- */
-function unsweptGiven(table: DeviceTable, axis: string, v: number): AxisGap | undefined {
-  const own = table.grid.axes.find((a) => a.name === axis);
-  const at = own ? own.values[0] : AXIS_DEFAULT_BIAS.get(axis);
-  if (at !== undefined && takenAt(axis, at, v)) return undefined;
-  return { axis, asked: v, ...heldOn(table, axis) };
-}
-
-/**
- * Collapse the table's bias axes (vds/vsb) to the operating point before sizing: a value
- * DECLARED in the givens wins; a live axis the givens do not declare takes the namespace
- * default when the table characterizes that point, and is reported as ASSUMED so the
- * coordinate is never silently invented; with neither, the axis stays live and sizing fails
- * with guidance. The drain voltage has no default and is never left out: givens that state
- * neither a `vds` nor a diode connection fail the sizing on any table (see statesDrain).
- * A value declared on an axis the table does not sweep is held against the one
- * point the table was taken at, and sized there or refused (see AxisGap); `lacking` arrives
- * holding what the caller already found missing, so one device is refused in one message. An
- * undeclared axis's default is held against that point too, and has to be declared where the
- * table was taken somewhere else.
- * Returns the sliced table, the applied coordinates, and which of them were assumed rather than
- * authored — all three reach the SizingReport.
- */
-function applyStatedBias(
-  line: TransistorLine,
-  table: DeviceTable,
-  values: Record<string, number>,
-  scope: Scope,
-  warn: (w: QAWarning) => void,
-  lacking: AxisGap[],
-  bySimplification = false,
-):
-  | {
-      table: DeviceTable;
-      bias: Record<string, number>;
-      /** Each declared axis value as the givens state it, before any clamp to the table. */
-      stated: Record<string, number>;
-      assumed: string[];
-      /** Declared bias values beyond what the table holds: the device is not sized on them. */
-      outside: OutsideTable[];
-      /** A diode connection folded the vds axis; `clamped` when the vgs sweep leaves the
-       *  characterized vds range somewhere, so part of the diagonal reads the table's edge, and
-       *  `range` that vds range. */
-      diode?: { clamped: boolean; range: [number, number] };
-    }
-  | ({ error: string; from?: unknown } & Pick<
-      SizingReport,
-      'given' | 'needs' | 'unswept' | 'gaps'
-    >) {
-  let t = table;
-  const bias: Record<string, number> = {};
-  const stated: Record<string, number> = {};
-  /** The axes the givens must state, with what the table holds on each. */
-  const needs: AxisGap[] = [];
-  const assumed: string[] = [];
-  const outside: OutsideTable[] = [];
-  let diode: { clamped: boolean; range: [number, number] } | undefined;
-  // The slices are taken once every axis has been read (atBias), in the order they are found
-  // here; slicing one bias axis leaves the others as they were, so each is read off `t` the same.
-  const steps: [string, number][] = [];
-  const slice = (axis: string, live: { values: ArrayLike<number> }, v: number): number => {
-    const lo = live.values[0];
-    const hi = live.values[live.values.length - 1];
-    const applied = v < lo ? lo : v > hi ? hi : v;
-    steps.push([axis, applied]);
-    bias[axis] = applied;
-    return applied;
-  };
-  // A diode connection is resolved BEFORE the per-axis loop: it collapses vds without being
-  // given a coordinate, because the wiring supplies one that moves with vgs. The applied value
-  // then varies across the slice, so `bias.vds` would be a single number that is true nowhere —
-  // the report says "diode" instead, which is the whole content of the operating point here.
-  if (line.diode === true) {
-    const live = t.grid.axes.find((a) => a.name === 'vds' && a.values.length > 1);
-    if (live) {
-      const fold = diodeFolded(t);
-      // Where the vgs sweep runs past the characterized vds range the fold reads the table's
-      // edge. That is a fact about the table, not about this device: whether the device's own
-      // point lies there is known only once it is sized, and is said there (see runSizing).
-      diode = {
-        clamped: fold.clamped,
-        range: [live.values[0], live.values[live.values.length - 1]],
-      };
-      t = fold.table;
-    } else lacking.push({ axis: 'vds', diode: true, ...heldOn(t, 'vds') });
-  }
-
-  // Every sized device states its drain voltage, whatever its table holds: a table that sweeps
-  // vds cannot be collapsed without one, and a table taken at one drain voltage, or with no vds
-  // column, would size the device from whatever point it happens to hold. So the omission is the
-  // author's to fix on all three, and `vds` is asked for like any other axis left to declare.
-  const drain = !statesDrain({ vds: line.states.vds?.expr, diode: line.diode });
-
-  for (const axis of BIAS_AXES) {
-    // The connection already fixed it — or nothing states it, which is said below.
-    if (axis === 'vds' && (line.diode === true || drain)) continue;
-    const live = t.grid.axes.find((a) => a.name === axis && a.values.length > 1);
-    const declared = line.states[axis]?.expr;
-    if (declared !== undefined) {
-      const v = evalFinite(declared, values, scope, warn, `given ${axis}`);
-      if (v === undefined)
-        return {
-          error: `given ${axis} did not resolve to a finite number`,
-          given: axis,
-          from: declared,
-        };
-      stated[axis] = v;
-      if (!live) {
-        // Nothing to slice: the table was taken at one point on this axis. Where the given
-        // states that point there is nothing to do and nothing to say; anywhere else the device
-        // is refused, because the table as it stands would answer for a different bias.
-        const refused = unsweptGiven(t, axis, v);
-        if (refused) lacking.push(refused);
-        continue;
-      }
-      // sliceGrid clamps to the hull, so a value past it would be read at the table's edge: the
-      // device is not sized there at all (runSizing refuses it on `outside`). Beyond float
-      // rounding only: an expression landing a few ULP outside the axis reads the end node it
-      // was aiming at, which is no read beyond the table.
-      slice(axis, live, v);
-      if (offHull(live.values, v))
-        outside.push({
-          device: OWN_DEVICE,
-          quantity: axis,
-          asked: v,
-          held: [live.values[0], live.values[live.values.length - 1]],
-        });
-    } else if (live) {
-      // Undeclared, but the table has this axis live. An axis the namespace gives a safe default
-      // (vsb = 0, body-grounded) takes it — but ONLY when the table characterizes that point: if
-      // the default is outside the swept range, it is not honest (slice would silently clamp to the
-      // nearest slice), so fail closed like vds and make the author pin a real value.
-      const def = AXIS_DEFAULT_BIAS.get(axis);
-      const lo = live.values[0];
-      const hi = live.values[live.values.length - 1];
-      if (def !== undefined && lo <= def && def <= hi) {
-        slice(axis, live, def);
-        // Assumed, not authored — reported rather than warned; see SizingReport.assumed.
-        assumed.push(axis);
-      } else needs.push({ axis, held: [lo, hi] });
-    } else {
-      // Undeclared, and nothing to slice. The default an undeclared axis takes is a claim about
-      // the operating point like any other, so it is held against the one value the table was
-      // taken at: a table characterized at vsb = 0.3 on every row does not answer for a source
-      // at the body, and reading it as if it did would size the device somewhere nobody wrote
-      // down. The author states the value — the same fail-closed path a sweep that leaves the
-      // default out takes above. (The drain voltage has no default, and never gets here unstated.)
-      //
-      // Where the table was taken at the default — one node there, or no column, which the
-      // importer reads as characterized there — the device is sized at it, and that is the same
-      // assumption a table sweeping the axis makes: reported as assumed, at the point it was read.
-      const own = t.grid.axes.find((a) => a.name === axis);
-      const def = AXIS_DEFAULT_BIAS.get(axis);
-      if (def === undefined) continue;
-      if (own && !takenAt(axis, own.values[0], def)) {
-        needs.push({ axis, ...heldOn(t, axis) });
-      } else {
-        bias[axis] = own ? own.values[0] : def;
-        assumed.push(axis);
-      }
-    }
-  }
-  return (
-    biasRefusal(lacking, drain ? [{ axis: 'vds' }, ...needs] : needs, bySimplification) ?? {
-      table: atBias(t, steps),
-      bias,
-      stated,
-      assumed,
-      outside,
-      ...(diode ? { diode } : {}),
-    }
-  );
-}
-
-/**
- * Why a device's operating point cannot be placed on its table, once every axis has been read:
- * what the table lacks (`lacking`), and what the givens must state (`needs`): the drain voltage they
- * leave out (see statesDrain), and any other axis left to declare. Undefined when nothing stands
- * in the way.
- */
-function biasRefusal(
-  lacking: readonly AxisGap[],
-  needs: readonly AxisGap[],
-  bySimplification: boolean,
-): { error: string; needs?: string[]; unswept?: string[]; gaps: AxisGap[] } | undefined {
-  // What the table lacks comes first: no declaration the author could add would make it answer.
-  // An axis that still needs declaring rides along as data, so the fix for it stays on offer.
-  const gaps = [...(lacking.length ? lacking : needs)];
-  if (!gaps.length) return undefined;
-  return {
-    error: gapsMessage(gaps, lacking.length > 0, bySimplification),
-    gaps,
-    ...(lacking.length ? { unswept: lacking.map((g) => g.axis) } : {}),
-    ...(needs.length ? { needs: needs.map((g) => g.axis) } : {}),
-  };
-}
-
-/** Where a sized device sits relative to its saturation edge: the drain-source voltage its givens
- *  state (signed, in the table's axis convention) and the sizing's own vdsat. Either is absent
- *  when the sizing has none to give — no vdsat column, a device that did not size. */
-interface RegionPoint {
-  vds?: number;
-  vdsat?: number;
-}
-
-/**
- * Put a sizing's operating point in scope: gm/gm_id/id/W/vgs/vstar/cgg/vnth_m/… and every
- * pass-through column the table carries (`passthrough`, as the sizing reports them), which is how
- * a sheet reads a quantity the format has no name for. Returns the names the pass-through columns
- * were put in scope under.
- *
- * A pass-through column never replaces a name the sheet already means something by, and is never
- * replaced by one: an expression constant or a scalar the sizing writes (the sizing already reports
- * such a column under its affixed name, see passthroughName), a param, a child's provide, or an
- * equation (`equations`, which are written after the sizing). Otherwise a column called `k` would
- * replace Boltzmann's constant in every equation after the sizing, on this table and no other.
- * Such a column is read under its affixed name, `table__<column>`, and a warning names it, so the
- * sheet's meaning of the name stands and the column stays readable. Only where the affixed name is
- * taken as well is the column left out of scope, with a warning saying so. Namespace quantities are
- * always put in scope: they are how the sheet reads its device.
- */
-function mergeSized(
-  values: Record<string, number>,
-  quantities: Record<string, number>,
-  passthrough: readonly string[],
-  table: DeviceTable,
-  equations: ReadonlySet<string>,
-  warn: (w: QAWarning) => void,
-): string[] {
-  if (!passthrough.length) {
-    Object.assign(values, quantities);
-    return [];
-  }
-  // The names are judged before anything is written: a quantity's key is unique, so none written
-  // here could take one of them.
-  const used = (n: string): boolean =>
-    Object.prototype.hasOwnProperty.call(values, n) || equations.has(n);
-  const columnOf = new Map(passthroughKeys(table.grid).map((c) => [passthroughName(c), c]));
-  /** Each pass-through name the sizing reports, and the name it is put in scope under (undefined:
-   *  left out). */
-  const target = new Map<string, string | undefined>();
-  const note = (column: string, message: string): void =>
-    warn({
-      rule: 'sheet-passthrough',
-      severity: 'warning',
-      message,
-      location: 'givens',
-      symbol: column,
-    });
-  for (const name of passthrough) {
-    const column = columnOf.get(name) ?? name;
-    const why =
-      name === column
-        ? used(name)
-          ? `the sheet already defines "${column}"`
-          : undefined
-        : engineNameReason(column);
-    const to = name === column && why !== undefined ? affixedColumn(column) : name;
-    if (why === undefined) target.set(name, name);
-    else if (!used(to)) {
-      target.set(name, to);
-      note(
-        column,
-        `the table's "${column}" column is read as "${to}": ${why}, which keeps its meaning`,
-      );
-    } else {
-      target.set(name, undefined);
-      const both =
-        name === column
-          ? `the sheet already defines both "${column}" and "${to}"`
-          : `${why}, and the sheet already defines "${to}"`;
-      note(
-        column,
-        `the table's "${column}" column is not read: ${both} — rename the column in the export ` +
-          `to read it`,
-      );
-    }
-  }
-  for (const [key, v] of Object.entries(quantities)) {
-    if (!target.has(key)) values[key] = v;
-    else {
-      const to = target.get(key);
-      if (to !== undefined) values[to] = v;
-    }
-  }
-  return [...target.values()].filter((n): n is string => n !== undefined);
-}
-
-/** Where a line is sized. */
-interface SizingPlace {
-  table: DeviceTable | undefined;
-  /** The scope of the sheet that holds the line, which its statements read, and its record. */
-  scope: Scope;
-  values: Readonly<Record<string, number>>;
-  /** The record that takes the operating point: `values` for the sheet's own transistor. */
-  into: Record<string, number>;
-  /** The names that `into` has no number for, each with its cause. */
-  withheld: Withheld;
-  /** The names of the equations that are written to `into` after the sizing. */
-  equations: ReadonlySet<string>;
-  warn: (w: QAWarning) => void;
-}
-
-/** One transistor as sized: its report, and the point its region check reads. */
-interface Sized {
-  report: SizingReport;
-  point: RegionPoint;
-}
-
-/**
- * Size one transistor from its line: the one path for the sheet's own and for each named one. On the
- * simplified circuit it is read as the declaration covering it says. A transistor that did not size
- * because a statement read a withheld name publishes nothing, and what reads its quantities follows
- * from the same block. One read beyond its table is its own failure, and what reads it follows from
- * the transistor.
- */
-function sizeLine(
-  line: TransistorLine,
-  at: SizingPlace,
-  { covered, perturb, resolveDevice }: Pick<NodeRef, 'covered' | 'perturb' | 'resolveDevice'>,
-): Sized {
-  const { into, withheld } = at;
-  const { cause, ...sized } = runSizing(
-    simplifiedLine(line, covered),
-    at,
-    perturb?.device === OWN_DEVICE ? { key: perturb.key, factor: perturb.factor } : undefined,
-    covered?.vds === 'own-gate' && line.diode !== true,
-    at.table ? undefined : resolveDevice?.ownDevice,
-  );
-  // The sizing writes its quantities under their own names. A param of that name with no value
-  // keeps none.
-  for (const n of withheld.keys()) delete into[n];
-  const from = sized.report.outside?.length ? OWN_DEVICE : cause;
-  if (!sized.report.ok && from !== undefined)
-    for (const n of DEVICE_NAMES) if (!(n in into)) withheld.set(n, from);
-  return sized;
-}
-
-/** Resolve the statements, call sizeDevice, and merge its operating point into `into` (through
- *  mergeSized, so a pass-through column never shadows a name the sheet uses, `equations` among
- *  them). Returns the report and the point the region check reads, taken from the statements and the
- *  sizing rather than from `into`, where a param or equation of the same name could stand in for
- *  them — empty where the device did not size. `cause` is the block that a statement with no number
- *  follows from. */
-function runSizing(
-  line: TransistorLine,
-  { table, scope, values, into, withheld, equations, warn }: SizingPlace,
-  perturb?: SizeQuery['perturb'],
-  /** The device is read on its diode diagonal because a declared simplification says so, not
-   *  because it is diode-connected (see simplifiedLine). */
-  bySimplification = false,
-  /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
-  unresolved?: SizingReport['unresolved'],
-): Sized & { cause?: string } {
-  const { states } = line;
-  // Every sizing failure surfaces an error warning AND an ok:false report, so the device's item is
-  // failed no matter which path failed (no silent unsized "feasible" design). A
-  // given that did not resolve because it read a name a block withheld follows from that block,
-  // and says so (`from`, the given's source).
-  const fail = (
-    error: string,
-    why: Pick<
-      SizingReport,
-      'needs' | 'outside' | 'unswept' | 'gaps' | 'notPositive' | 'unresolved' | 'given'
-    > = {},
-    from?: unknown,
-  ): Sized & { cause?: string } => {
-    const cause = from === undefined ? undefined : causeIn(withheld, from, values);
-    warn({
-      rule: 'sheet-givens',
-      severity: 'error',
-      message: error,
-      location: 'givens',
-      ...(cause !== undefined ? { cause } : {}),
-    });
-    const report: SizingReport = {
-      ok: false,
-      W: NaN,
-      L: NaN,
-      vgs: NaN,
-      id: NaN,
-      error,
-      ...(why.needs?.length ? { needs: why.needs } : {}),
-      ...(why.outside?.length ? { outside: why.outside } : {}),
-      ...(why.unswept?.length ? { unswept: why.unswept } : {}),
-      ...(why.gaps?.length ? { gaps: why.gaps } : {}),
-      ...(why.notPositive ? { notPositive: why.notPositive } : {}),
-      ...(why.unresolved ? { unresolved: why.unresolved } : {}),
-      ...(why.given ? { given: why.given } : {}),
-    };
-    return { report, point: {}, ...(cause !== undefined ? { cause } : {}) };
-  };
-  // A device the givens read beyond its table is not sized: one error naming each read, generated
-  // from its record, and the records themselves on the report (SizingReport.outside).
-  const beyond = (outside: readonly OutsideTable[]): Sized =>
-    fail(outside.map(outsideMessage).join(' '), {
-      outside: outside.map((r) => ({ ...r, device: OWN_DEVICE })),
-    });
-
-  if (!table)
-    return unresolved
-      ? fail(noTableMessage(undefined, unresolved), { unresolved })
-      : fail('no device to size against');
-
-  const supplied = BINDABLE.filter((k) => states[k] !== undefined);
-  const problem = bindProblem(supplied);
-  if (problem) return fail(`givens ${problem}`);
-
-  const length = states.L?.expr as string;
-  const L = evalFinite(length, values, scope, warn, 'given L');
-  if (L === undefined)
-    return fail('given L did not resolve to a finite number', { given: 'L' }, length);
-
-  // A table taken at ONE length says which: a device is sized on it at that length and refused
-  // at any other, like a bias on an axis the table does not sweep (see AxisGap). A table with no
-  // length axis at all records no length anywhere, so there is nothing to hold the given against;
-  // the lookup refuses that table in its own words below.
-  const lacking: AxisGap[] = [];
-  const lAxis = table.grid.axes.find((a) => a.name === 'l');
-  if (lAxis?.values.length === 1) {
-    const refused = unsweptGiven(table, 'l', L);
-    if (refused) lacking.push(refused);
-  }
-
-  const sliced = applyStatedBias(line, table, values, scope, warn, lacking, bySimplification);
-  if ('error' in sliced) {
-    const refused = fail(sliced.error, sliced, sliced.from);
-    if (bySimplification && sliced.unswept?.includes('vds')) refused.report.bySimplification = true;
-    return refused;
-  }
-
-  // A length beyond the ones the table holds, or a stated bias beyond its sweep, is a read beyond
-  // the table: refused before anything is sized on the table's edge.
-  const outside: OutsideTable[] = [];
-  if (lAxis && lAxis.values.length > 1 && offHull(lAxis.values, L))
-    outside.push({
-      device: OWN_DEVICE,
-      quantity: 'l',
-      asked: L,
-      held: [lAxis.values[0], lAxis.values[lAxis.values.length - 1]],
-    });
-  outside.push(...sliced.outside);
-  if (outside.length) return beyond(outside);
-
-  const q: SizeQuery = {
-    table: sliced.table,
-    L,
-    ...(perturb ? { perturb } : {}),
-  };
-  for (const k of supplied) {
-    const stated = states[k]?.expr as string;
-    const v = evalFinite(stated, values, scope, warn, `given ${k}`);
-    if (v === undefined)
-      return fail(`given ${k} did not resolve to a finite number`, { given: k }, stated);
-    q[k] = v;
-  }
-
-  let res: SizeResult;
-  try {
-    res = sizeDevice(q);
-  } catch (e) {
-    // A target the inverse lookup cannot reach on this slice — a gm/ID past the ceiling, a
-    // current or transconductance the density sweep does not hold at this width — is a read
-    // beyond the table like any other: the record of what was asked and what the slice reaches.
-    if (e instanceof LookupRangeError)
-      return beyond([
-        { device: OWN_DEVICE, quantity: e.key, asked: e.target, held: [e.min, e.max] },
-      ]);
-    let m = msg(e);
-    // The lookup's "extra non-degenerate axis" error is accurate but not actionable in
-    // sheet vocabulary — point the author at the fix.
-    if (m.includes('non-degenerate axis'))
-      m += ' — declare the operating point in the givens to collapse the axis';
-    return fail(
-      `sizing failed: ${m}`,
-      e instanceof SizingQuantityError
-        ? { notPositive: { quantity: e.quantity, value: e.value } }
-        : {},
-    );
-  }
-  // A gate voltage the givens bind past the table's vgs sweep is read at its edge by the sizer,
-  // which says so (SizeResult.outside); the sheet does not keep such a sizing.
-  if (res.outside.length) return beyond(res.outside);
-  // A diode connection is read on the vds = vgs diagonal. Where the gate voltage this device
-  // landed on lies past the characterized vds range, the fold read the table's edge instead: the
-  // folded table's own `vds` column says which drain voltage the point was taken at. Judged for
-  // this device's point alone — a table whose vgs sweep merely starts below its first vds value
-  // says nothing about a diode that settles well inside the range.
-  const vdsRead = res.quantities.vds;
-  if (
-    sliced.diode?.clamped &&
-    Number.isFinite(vdsRead) &&
-    Math.abs(vdsRead - res.vgs) > HULL_SNAP * Math.max(1, Math.abs(res.vgs))
-  )
-    return beyond([
-      { device: OWN_DEVICE, quantity: 'vds', asked: res.vgs, held: sliced.diode.range },
-    ]);
-
-  const read = mergeSized(into, res.quantities, res.passthrough, table, equations, warn);
-  // Not in the quantities bag; named in SIZING_SCALARS, which tells validation they are written.
-  into.ceiling = res.ceiling;
-  into.feasible = res.feasible ? 1 : 0;
-  // Surface the sizer's own engineering notes as advisory sheet warnings — same pattern children
-  // use at evalBlocks. The notes about fallback forms are a fact about the table, like `noise`, so
-  // they are carried beside it on the report instead, once per device rather than once per
-  // warning list.
-  // So are the readout figures it could not compute, which a sheet reads only where it names them.
-  const fellBack = new Set([
-    ...res.fallbacks.map(fallbackMessage),
-    ...res.unavailable,
-    ...res.readerNotes.map((n) => n.note),
-  ]);
-  for (const m of res.warnings) {
-    if (fellBack.has(m)) continue;
-    warn({ rule: 'sheet-givens', severity: 'warning', message: m, location: 'givens' });
-  }
-  const report: SizingReport = {
-    ok: true,
-    W: res.W,
-    L,
-    W0: res.quantities.w0,
-    vgs: res.vgs,
-    id: res.id,
-    gmIds: [res.floor, res.ceiling],
-    noise: noiseSource(table.grid),
-  };
-  if (res.fallbacks.length) report.fallbacks = res.fallbacks;
-  const { device } = table.id;
-  if (res.readerNotes.length)
-    report.readerNotes = { table: device, notes: readerNotes(table, `table ${device}`) };
-  if (res.perturbed) report.perturbed = res.perturbed;
-  if (read.length) report.passthrough = read;
-  if (Object.keys(sliced.bias).length) report.bias = sliced.bias;
-  // The drain voltage the region check compares: the one the givens STATE, which the table holds
-  // (a stated drain voltage it does not hold was refused above). On a diode diagonal the folded
-  // table's own column is the drain voltage.
-  const point: RegionPoint = {
-    vds: sliced.stated.vds ?? (sliced.diode ? res.quantities.vds : undefined),
-    vdsat: res.quantities.vdsat,
-  };
-  if (sliced.assumed.length) report.assumed = sliced.assumed;
-  return { report, point };
-}
-
-/** Evaluate one check's two sides and classify into a signed-margin CheckResult; `nearMiss` is
- *  the margin below which a pass reads amber (Settings.nearMiss). */
-function evalCheck(
-  check: SheetDoc['checks'][number],
-  values: Record<string, number>,
-  scope: Scope,
-  warn: (w: QAWarning) => void,
-  nearMiss: number,
-): CheckResult {
-  const text = `${check.lhs} ${check.op} ${check.rhs}`;
-  const lhs = evalScalar(check.lhs, values, scope, warn, `check "${check.id}" lhs`);
-  const rhs = evalScalar(check.rhs, values, scope, warn, `check "${check.id}" rhs`);
-  const said = { id: check.id, kind: check.kind, op: check.op, text };
-  // A comparison the engine does not know has no meaning to judge the two sides by.
-  if (!CHECK_OPS.has(check.op))
-    return {
-      ...classify(said, undefined, undefined, nearMiss),
-      lhsValue: lhs ?? NaN,
-      rhsValue: rhs ?? NaN,
-    };
-  return classify(said, lhs, rhs, nearMiss, check.tolPct);
-}
-
-/** A check's two sides, already evaluated, as a signed-margin CheckResult — the one reading of a
- *  comparison that authored checks and the engine's own region check share. A pass by a relative
- *  margin under `nearMiss` reads amber. */
-function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region'>,
-  lhs: number | undefined,
-  rhs: number | undefined,
-  nearMiss: number,
-  tolPct?: number,
-): CheckResult {
-  const lhsValue = lhs ?? NaN;
-  const rhsValue = rhs ?? NaN;
-  const base = { ...check, lhsValue, rhsValue };
-
-  if (lhs === undefined || rhs === undefined || !Number.isFinite(lhs) || !Number.isFinite(rhs)) {
-    return {
-      ...base,
-      margin: NaN,
-      marginPct: NaN,
-      rawMargin: NaN,
-      status: 'na',
-      detail: 'a side did not resolve to a finite number',
-    };
-  }
-
-  let margin: number;
-  if (check.op === '>=') margin = lhs - rhs;
-  else if (check.op === '<=') margin = rhs - lhs;
-  else {
-    // '==' : the SIGNED distance INSIDE the tolerance band (≥ 0 ⟺ within tolerance ⟺ pass), so
-    // the zero line is the real pass/fail boundary on the chart and in the margin column, exactly
-    // like '>='/'<='. tolPct is relative to |rhs|, so it is inert when rhs is 0 (exact match only).
-    margin = ((tolPct ?? 0) / 100) * Math.abs(rhs) - Math.abs(lhs - rhs);
-  }
-  // The operands are finite (guarded above) but the margin itself may not be — a
-  // non-finite tolPct poisons the '==' arithmetic, and NaN compares false against 0,
-  // which would read as a silent pass. A margin that did not compute is `na`, never pass.
-  if (!Number.isFinite(margin)) {
-    return {
-      ...base,
-      margin: NaN,
-      marginPct: NaN,
-      rawMargin: NaN,
-      status: 'na',
-      detail: 'margin did not compute to a finite number (check tolPct)',
-    };
-  }
-  // Kept before the snap: the verdict wants the snapped value, a DERIVATIVE wants the honest
-  // one (see CheckResult.rawMargin).
-  const rawMargin = margin;
-  // see MARGIN_SNAP_REL — a spec set by its own givens must not coin-flip on FP noise
-  const snapped =
-    margin !== 0 && Math.abs(margin) <= MARGIN_SNAP_REL * Math.max(Math.abs(lhs), Math.abs(rhs));
-  if (snapped) margin = 0;
-  const marginPct = margin / Math.max(Math.abs(rhs), TINY);
-
-  let status: CheckStatus;
-  if (margin < 0) status = 'fail';
-  else if (snapped)
-    // A SNAPPED zero always reads amber, whatever the operator: the check is sitting on
-    // its boundary by construction, and for '==' the alternative would be worse than a
-    // coin flip — a margin just OUTSIDE the tolerance band silently reading full pass.
-    status = 'amber';
-  else if (check.op === '==')
-    status = 'pass'; // '==' is pass/fail only — no near-miss (amber) band
-  else status = marginPct < nearMiss ? 'amber' : 'pass';
-  return { ...base, margin, marginPct, rawMargin, status };
-}
-
-/**
- * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
- * saturation, `abs(vds) <= vdsat` in triode, with the stated drain voltage and the sizing's vdsat.
- * A physical check like any authored one, so it gates feasibility, sweeps and compliance the same
- * way. Everything that leaves it without two numbers — no vdsat column, a device that did not
- * size, a region the validator refuses — reads `na`, which a hard check fails closed on.
- *
- * The magnitude is compared only where the stated voltage points the way the table's own vds axis
- * does. One of the other sign is a device with its drain and source the other way round: the
- * table characterizes no such point (the sizing reads it at the axis's edge, with a warning), and
- * its magnitude clearing vdsat says nothing about saturation, so the check fails, in either
- * region, with the reason.
- */
-function regionCheck(
-  line: TransistorLine,
-  { report: sizing, point }: Partial<Sized>,
-  nearMiss: number,
-): CheckResult {
-  const required = regionRequirement(line);
-  const region = required?.region;
-  const op: CheckOp = region === 'triode' ? '<=' : '>=';
-  const check = {
-    id: REGION_CHECK_ID,
-    kind: 'physical' as const,
-    op,
-    text: `abs(vds) ${op} vdsat`,
-    ...(required?.byDefault ? { byDefault: true as const } : {}),
-    ...(region === 'saturation' || region === 'triode' ? { region } : {}),
-  };
-  // `vds` is the drain-source voltage where the check has one, so that the result shows which of
-  // its two sides is missing.
-  const na = (detail: string, vds?: number): CheckResult => ({
-    ...classify(check, vds, undefined, nearMiss),
-    detail,
-  });
-  if (region !== 'saturation' && region !== 'triode')
-    return na(`region "${String(region)}" is neither saturation nor triode`);
-  if (line.diode === true)
-    return na('a diode connection ties vds to vgs, so it declares no region');
-  if (!sizing?.ok) return na('the device was not sized');
-  if (point?.vds === undefined || !Number.isFinite(point.vds))
-    return na('the drain-source voltage the givens state is not known');
-  if (point.vdsat === undefined || !Number.isFinite(point.vdsat))
-    return na('the table has no vdsat column', Math.abs(point.vds));
-  // A stated drain voltage the table does not hold — beyond its sweep, or pointing against its vds
-  // axis (a reversed device, drain and source the other way round) — never gets here: the device
-  // is not sized on it (SizingReport.outside).
-  return classify(check, Math.abs(point.vds), point.vdsat, nearMiss);
-}
-
-/**
- * What one node of a tree could not compute because a composed block's outputs were withheld — the
- * block did not settle, or was not evaluated — by name, each with the path of the block it traces
- * back to (QAWarning.cause). A child's provided names (`bias__W`) enter it where the child's
- * outputs are withheld, and an equation that read one enters it in turn, so a check two steps
- * downstream still names the block. An expression that fails because it reads one of these is a
- * consequence of that block, not a finding of its own.
- */
-type Withheld = Map<string, string>;
-
-/** The block a failure to evaluate `src` against `values` traces back to: where every name it reads
- *  that is not defined there was withheld, the block the first of them was withheld for. A name
- *  missing for any other reason — a misspelling — is a finding of its own, and so is `src`'s
- *  failure. */
-function causeIn(
-  withheld: ReadonlyMap<string, string>,
-  src: unknown,
-  values: Readonly<Record<string, number>>,
-): string | undefined {
-  if (!withheld.size) return undefined;
-  let cause: string | undefined;
-  for (const n of namesOf(src)) {
-    if (Object.prototype.hasOwnProperty.call(values, n)) continue;
-    // A sheet name withheld is read before a constant of the same name, as the evaluator reads it.
-    const from = withheld.get(n);
-    if (from === undefined) {
-      if (isConstantName(n)) continue;
-      return undefined;
-    }
-    cause ??= from;
-  }
-  return cause;
-}
-
-/** A result that stands for a block that was not evaluated: nothing sized, nothing checked. */
-const NOT_EVALUATED: SheetResult = { values: {}, checks: [], warnings: [] };
-const NOT_REACHED: Evaluated = { res: NOT_EVALUATED, pass: NOT_EVALUATED };
-
-/**
- * The params of a block, or the entries of a transistor line, with their values overridden by
- * expressions evaluated in the PARENT scope as built so far: parent params, constants, and the
- * provides of EARLIER siblings (children evaluate in document order — the ratified idiom for a
- * later block carrying a value an earlier block derived, e.g. giving a spec exactly on the input
- * device and feeding the derived current to the branch blocks). Children run before the parent's
- * own sizing, so they never see the parent's sized device (that reverse coupling stays deferred),
- * and a forward sibling reference fails closed as undeclared.
- *
- * Fail-closed: a declared override is the parent EXPLICITLY supplying a value, so one that
- * cannot resolve to a finite number must NOT silently fall back to the child's embedded
- * default — that would size a different design than the author wired and could still read
- * feasible. A failed override raises an error (so the block's item is failed) and returns ok:false,
- * and the caller then does not evaluate the child at all: sized on its own default it would report
- * a design nobody wired, and its findings would read as findings about this one.
- *
- * An override that failed because it read a name a sibling withheld (see Withheld) follows from
- * that sibling, and says so (`cause`). Where every failed override does, so does the child: its
- * outputs are withheld with the same cause. One that failed on its own makes this block the cause.
- */
-function applyBlockParams(
-  block: Member,
-  params: readonly SheetVar[],
-  parentValues: Record<string, number>,
-  parentScope: Scope,
-  warn: (w: QAWarning) => void,
-  withheld: ReadonlyMap<string, string>,
-  parent: LinedSheet,
-): { params: readonly SheetVar[]; ok: boolean; cause?: string } & OverrideRead {
-  const read: OverrideRead = { unresolved: [], unknownKeys: [], undeclared: [], sources: [] };
-  if (!block.params) return { params, ok: true, ...read };
-  /** The child's params whose value from the parent gave no number. */
-  const unresolved = read.unresolved;
-  const childParams = new Map(params.map((p) => [p.name, p]));
-  const overrides: Record<string, number> = {};
-  let ok = true;
-  /** The block every failed override traces back to so far; null once one failed on its own. */
-  let cause: string | null | undefined;
-  for (const [k, expr] of Object.entries(block.params)) {
-    // An override key that names no child param is the same failure as an unresolvable
-    // one: the parent explicitly supplied a value (typo and all) that will NOT reach the
-    // child, so the child would size a different design than the author wired — and its
-    // embedded default could still read feasible. Fail closed, by name.
-    const child = childParams.get(k);
-    if (child === undefined) {
-      ok = false;
-      cause = null;
-      read.unknownKeys.push(k);
-      warn({
-        rule: 'sheet-block-param',
-        severity: 'error',
-        message: `block "${block.name}": override "${k}" does not match any child param (refusing to size the child on its embedded defaults)`,
-        location: block.name,
-      });
-      continue;
-    }
-    // Overriding a param the CHILD solves does nothing: the child searches it in its own range
-    // whatever is wired in, so the number the parent wired is not the one the child uses. Say so:
-    // silently dropping an explicit wiring is the same class of surprise the unmatched-key error
-    // above exists to prevent, and this one is easy to write by accident.
-    if (engineSolved(child)) {
-      warn({
-        rule: 'sheet-block-param',
-        severity: 'warning',
-        message:
-          constrained(child) && child.designConstraint.held
-            ? `block "${block.name}": override "${k}" sets a param the child holds — a node under a gate, or a current its balance fixes — and this is a corner check, so the child re-solves it and the override is ignored`
-            : `block "${block.name}": override "${k}" sets a param the child SOLVES — the engine searches it in its own range, so the override is ignored entirely`,
-        location: block.name,
-      });
-    }
-    const v = evalFinite(expr, parentValues, parentScope, warn, `block "${block.name}" param ${k}`);
-    if (v === undefined) {
-      ok = false;
-      unresolved.push(k);
-      readOverride(read, expr, parentValues, withheld, parent);
-      read.operation ??= noNumberIn(expr, parentValues);
-      const from = causeIn(withheld, expr, parentValues);
-      cause = from === undefined || cause === null ? null : (cause ?? from);
-      warn({
-        rule: 'sheet-block-param',
-        severity: 'error',
-        message: `block "${block.name}": override "${k}" did not resolve to a finite number — the block is not evaluated, rather than sized on its own default`,
-        location: block.name,
-        ...(from !== undefined ? { cause: from } : {}),
-      });
-      continue;
-    }
-    overrides[k] = v;
-  }
-  return {
-    params: params.map((p) =>
-      Object.prototype.hasOwnProperty.call(overrides, p.name)
-        ? { ...p, value: overrides[p.name] }
-        : p,
-    ),
-    ok,
-    ...(cause ? { cause } : {}),
-    ...read,
-  };
-}
-
-/** A sheet or a transistor line with the values its parent sets (applyBlockParams): the same one
- *  where it sets none. */
-function withPassed(
-  at: LinedSheet | TransistorLine,
-  params: readonly SheetVar[],
-): LinedSheet | TransistorLine {
-  if (isLine(at)) return params === at.entries ? at : { ...at, entries: params };
-  if (params === at.params) return at;
-  const sheet: LinedSheet = { ...at, params: [...params] };
-  // Only typed values differ: the structural analysis of the block is read once for all of them.
-  sameStructure(sheet, at);
-  return sheet;
-}
-
-/** The block's own sheet item, where what its parent sets for it gives no number (OverrideRead). */
-function overrideItem(name: string, r: OverrideRead): Item {
-  const sheet = { kind: 'sheet', path: [], name: '' } as const;
-  const inputs = r.unresolved.length ? { inputs: r.unresolved } : {};
-  if (r.unknownKeys.length)
-    return {
-      ...sheet,
-      status: 'failed',
-      cause: {
-        kind: 'not-read',
-        data: {
-          why: 'field',
-          where: name,
-          message: `block "${name}": override "${r.unknownKeys[0]}" does not match any child param`,
-          entry: 'block',
-          field: { name: 'params', key: r.unknownKeys[0], problem: 'unknown-name' },
-        },
-      },
-    };
-  if (r.undeclared.length)
-    return {
-      ...sheet,
-      status: 'failed',
-      cause: {
-        kind: 'cannot-evaluate',
-        data: { why: 'not-defined', name: r.undeclared[0], reason: '', ...inputs },
-      },
-    };
-  if (r.sources.length)
-    return {
-      ...sheet,
-      status: 'withheld',
-      on: r.sources.map((o) => ({ ...o, frame: 'parent', ...inputs }) as WithheldOn),
-    };
-  return {
-    ...sheet,
-    status: 'failed',
-    cause: {
-      kind: 'cannot-evaluate',
-      data: {
-        why: 'not-finite',
-        name,
-        reason: '',
-        ...inputs,
-        ...(r.operation ? { operation: r.operation } : {}),
-      },
-    },
-  };
-}
-
-/** What the expressions a parent sets for a block read, where they give no number, by the
- *  withholding rule: the child's params they are for; the keys that name no child param; the names
- *  they read that no entry of the parent declares; the items of the parent they read that have no
- *  value (a block, a search, a value); and, where each name they read has one, the operation that
- *  gives none in the first of them. */
-interface OverrideRead {
-  unresolved: string[];
-  unknownKeys: string[];
-  undeclared: string[];
-  sources: ItemRef[];
-  operation?: NoNumber;
-}
-
-/** Adds to `read` the names `expr` reads that have no value, as the withholding rule sorts them. */
-function readOverride(
-  read: OverrideRead,
-  expr: string,
-  values: Readonly<Record<string, number>>,
-  withheld: ReadonlyMap<string, string>,
-  parent: LinedSheet,
-): void {
-  const add = (r: ItemRef): void => {
-    if (
-      !read.sources.some(
-        (x) => x.kind === r.kind && x.name === r.name && x.path.join('.') === r.path.join('.'),
-      )
-    )
-      read.sources.push(r);
-  };
-  for (const n of namesOf(expr)) {
-    if (Object.prototype.hasOwnProperty.call(values, n) && Number.isFinite(values[n])) continue;
-    const from = withheld.get(n);
-    // A constant's name the sheet neither defines nor withholds is the constant.
-    if (
-      from === undefined &&
-      isConstantName(n) &&
-      !Object.prototype.hasOwnProperty.call(values, n) &&
-      !parent.params.some((q) => q.name === n) &&
-      !parent.equations.some((e) => e.name === n)
-    )
-      continue;
-    const blockOf = (path: string): ItemRef | undefined =>
-      membersOf(parent).some((b) => b.name === path.split(PATH_SEP)[0])
-        ? { kind: 'sheet', path: path.split(PATH_SEP), name: '' }
-        : undefined;
-    if (from !== undefined) {
-      add(blockOf(from) ?? { kind: 'search', path: [], name: from });
-      continue;
-    }
-    const p = parent.params.find((q) => q.name === n);
-    if (p) {
-      add({ kind: engineSolved(p) || p.hold ? 'search' : 'value', path: [], name: n });
-      continue;
-    }
-    if (parent.equations.some((e) => e.name === n)) {
-      add({ kind: 'value', path: [], name: n });
-      continue;
-    }
-    const [b, key] = n.split(PROVIDE_SEP);
-    const block = key !== undefined ? blockOf(b) : undefined;
-    if (block) {
-      add(block);
-      continue;
-    }
-    if (!read.undeclared.includes(n)) read.undeclared.push(n);
-  }
-}
-
-/** The block a child's withheld output `key` traces back to, in its parent's terms: the block inside
- *  the child that the child's own record names for it (SheetResult.withheld), or the child itself. */
-function childCause(name: string, res: SheetResult, key: string): string {
-  const inner = res.withheld?.[key];
-  // Withheld on a param of the child that no search found, or by its structure gate: the block
-  // itself is the cause.
-  return inner === undefined || inner === STRUCTURE || unfoundIn(res).has(inner)
-    ? name
-    : causeInParent(name, inner);
-}
-
-/** A child's warning as its parent lists it (prefixBlockWarning). One that follows from the child's
- *  own failed search — its cause is a param of the child that search did not find (see
- *  SheetResult.withheld) — follows, in the parent's terms, from the block itself. */
-function childWarning(name: string, res: SheetResult, w: QAWarning): QAWarning {
-  if (w.cause === undefined || (w.cause !== STRUCTURE && !unfoundIn(res).has(w.cause)))
-    return prefixBlockWarning(name, w);
-  return { ...prefixBlockWarning(name, { ...w, cause: undefined }), cause: name };
-}
-
-/** What `block` provides to `parent`: the keys its sheet declares, or, where its sheet is not
- *  known or not read (a reference no library answers, a format this app does not read), every
- *  `block__key` name the parent reads. */
-function providesOf(parent: LinedSheet, block: Member): string[] {
-  const at = belowOf(block);
-  if (at && (isLine(at) || (formatOf(at) !== 'unknown' && Array.isArray(at.provides))))
-    return [...placeOf(at).provides];
-  const prefix = joinProvide(block.name, '');
-  const found = new Set<string>();
-  const visit = (v: unknown): void => {
-    if (typeof v === 'string') {
-      for (const n of namesOf(v)) if (n.startsWith(prefix)) found.add(n.slice(prefix.length));
-    } else if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === 'object')
-      for (const [k, x] of Object.entries(v)) if (k !== 'doc') visit(x);
-  };
-  visit(writtenOf(parent));
-  return [...found];
-}
-
-/** The selectors of a node, read once for each document, table and resolver (selectorSources). */
-const SELECTOR_SOURCES = new WeakMap<
-  LinedSheet,
-  WeakMap<object, WeakMap<object, SelectorSource[]>>
->();
-
-function selectorSourcesOf(node: NodeRef): SelectorSource[] {
-  const { doc, table, resolveDevice } = node;
-  // A document the evaluation already set from its tables keeps the sources read from the one the
-  // sheet wrote, so the note still says what the sheet typed.
-  const written = WRITTEN_SOURCES.get(doc);
-  if (written) return written;
-  let byTable = SELECTOR_SOURCES.get(doc);
-  if (!byTable) SELECTOR_SOURCES.set(doc, (byTable = new WeakMap()));
-  let byResolver = byTable.get(table ?? NO_KEY);
-  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
-  let out = byResolver.get(resolveDevice ?? NO_KEY);
-  if (!out)
-    byResolver.set(
-      resolveDevice ?? NO_KEY,
-      (out = selectorSources(doc, table, resolveDevice, node.depth)),
-    );
-  return out;
-}
-
-/** The sources each document `withTableSelectors` wrote was read from, by that document. */
-const WRITTEN_SOURCES = new WeakMap<LinedSheet, SelectorSource[]>();
-const TABLE_SELECTED = new WeakMap<LinedSheet, WeakMap<object, WeakMap<object, LinedSheet>>>();
-
-/**
- * `doc` with each axis-sign selector that a table sets (selectorSources) at the table's sign, in
- * its own params and in the sheet of every block below it, each read against the table its devices
- * are sized on. Everything the evaluation reads of the document before it evaluates (the wiring's
- * search ranges, the structural analysis) then reads the value the evaluation uses. The same
- * document where no selector changes; read once per document, table and resolver.
- */
-function withTableSelectors(
-  doc: LinedSheet,
-  table: DeviceTable | undefined,
-  resolve: DeviceResolver | undefined,
-  depth = 0,
-): LinedSheet {
-  let byTable = TABLE_SELECTED.get(doc);
-  if (!byTable) TABLE_SELECTED.set(doc, (byTable = new WeakMap()));
-  let byResolver = byTable.get(table ?? NO_KEY);
-  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
-  const known = byResolver.get(resolve ?? NO_KEY);
-  if (known) return known;
-  const sources = selectorSources(doc, table, resolve, depth);
-  const set = new Map(
-    sources.flatMap((x) =>
-      x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
-    ),
-  );
-  const blocks =
-    depth < MAX_BLOCK_DEPTH
-      ? doc.blocks.map((b) => {
-          if (!b.doc || (b.device !== undefined && !resolve?.(b.device))) return b;
-          const own = b.device !== undefined ? resolve?.(b.device) : table;
-          const child = withTableSelectors(b.doc, own, resolve, depth + 1);
-          return child === b.doc ? b : { ...b, doc: child };
-        })
-      : doc.blocks;
-  const changed = set.size > 0 || blocks.some((b, i) => b !== doc.blocks[i]);
-  const out: LinedSheet = changed
-    ? {
-        ...doc,
-        params: doc.params.map((p) => (set.has(p.name) ? { ...p, value: set.get(p.name)! } : p)),
-        blocks,
-      }
-    : doc;
-  if (changed) WRITTEN_SOURCES.set(out, sources);
-  byResolver.set(resolve ?? NO_KEY, out);
-  return out;
-}
-
-/** What the result says of each selector whose value a table gives or whose tables disagree: a
- *  note naming the selector, the table and the sign, and an error for a conflict, on the netlist
- *  check's terms so the selector's item carries it. */
-function selectorWarnings(selectors: readonly SelectorSource[]): QAWarning[] {
-  return selectors.flatMap((s): QAWarning[] => {
-    if (s.from === 'table')
-      return [
-        { rule: 'sheet-selector', severity: 'info', message: selectorText(s), location: s.name },
-      ];
-    // The typed value stands because a table its devices read records no direction: said, so a
-    // device the typed sign puts past its table points back to it.
-    if (s.from === 'declared' && s.devices.some((d) => d.sign === undefined))
-      return [
-        { rule: 'sheet-selector', severity: 'warning', message: selectorText(s), location: s.name },
-      ];
-    if (s.from === 'conflict')
-      return [
-        {
-          rule: 'sheet-nodes',
-          severity: 'error',
-          message:
-            `param "${s.name}" is an axis-sign selector, and the devices that read it are sized on ` +
-            `tables whose vgs axes run opposite ways: ${s.devices
-              .filter((d) => d.sign !== undefined)
-              .map(
-                (d) =>
-                  `${deviceName(d.device)} on table ${d.table} (${signText(d.sign as number)})`,
-              )
-              .join(', ')} — size them on tables of one convention, or give each its own selector`,
-          location: 'nodes',
-          about: {
-            kind: 'netlist',
-            problem: 'selector',
-            devices: s.devices.map((d) => d.device),
-            param: s.name,
-            tables: s.devices.flatMap((d) =>
-              d.sign === undefined ? [] : [{ device: d.device, table: d.table, sign: d.sign }],
-            ),
-          },
-        },
-      ];
-    return [];
-  });
-}
-
-/** `rec[key]` where `rec` holds `key` itself, never what a plain object inherits: a param named
- *  `constructor` or `toString` is no member of a record of values. */
-const ownOf = (
-  rec: Readonly<Record<string, number>> | undefined,
-  key: string,
-): number | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
-
 /** Whether a run imposes `name` (EvaluateOptions.imposed). */
 const isImposed = (imposed: Readonly<Record<string, number>> | undefined, name: string): boolean =>
   imposed !== undefined && Object.hasOwn(imposed, name);
-
-/** A block that is not evaluated, and why. */
-interface UnreadBlock {
-  message: string;
-  /** The device it names, where that is why. */
-  device?: NotReadData['device'];
-  /** The block is this name's only one and its sheet is known, so what it would provide is withheld
-   *  on it, as a block's withheld outputs are: what reads them follows from this block, rather than
-   *  failing on a name that is not defined. A duplicate name provides nothing of its own (its first
-   *  sibling does), and an unnamed block declares nothing. */
-  own?: boolean;
-}
-
-/**
- * The sheet or line a block of `node` is evaluated on with its table, or why it is not evaluated: it
- * has no name, no sheet answers its reference, its name is used twice, its format is one this app
- * does not read, it is nested too deep, or its device table does not resolve. `seen` holds the names
- * of the blocks before it, and this one's is added. A duplicate or empty name would silently
- * overwrite the outputs of the block before it, so a direct call of evaluateSheet, which runs no
- * validation, is refused it here.
- */
-function blockRead(
-  { table, resolveDevice, depth }: NodeRef,
-  block: Member,
-  seen: Set<string>,
-): { at: LinedSheet | TransistorLine; table: DeviceTable | undefined } | UnreadBlock {
-  const { name } = block;
-  if (!name.trim()) return { message: 'a block has an empty name' };
-  const again = seen.has(name);
-  seen.add(name);
-  const at = belowOf(block);
-  // A ref that reached evaluation unmaterialized (the caller skipped resolveSheetRefs,
-  // or resolution failed and already named why) must never size on nothing.
-  if (!at) {
-    const ref = isLine(block) ? undefined : block.ref;
-    return {
-      message:
-        ref !== undefined
-          ? `block "${name}": unresolved reference "${ref}" — resolve against a sheet library before evaluation`
-          : `block "${name}" has neither an embedded doc nor a ref`,
-      own: !again,
-    };
-  }
-  if (again)
-    return {
-      message: `duplicate block name "${name}" — the block was skipped, not silently merged`,
-    };
-  // A child document in a format this app does not read is kept as stored, never evaluated.
-  if (!isLine(at) && formatOf(at) === 'unknown')
-    return { message: `block "${name}": ${formatProblems(writtenOf(at))[0].message}`, own: true };
-  if (depth >= MAX_BLOCK_DEPTH)
-    return {
-      message: `block "${name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
-      own: true,
-    };
-  // A child names its own device id (else it inherits the parent table). A named device that the
-  // resolver cannot supply fails closed with a clear, attributed message — rather than the generic
-  // "no device to size against" the sizing would otherwise raise.
-  const noTable = (device: NonNullable<NotReadData['device']>): UnreadBlock => ({
-    message: noTableMessage(name, device),
-    device,
-    own: true,
-  });
-  // A block that declares a channel type no single loaded device of the process has (see
-  // bindLinesByPolarity): not sized on the other type's table, but withheld, with the fix.
-  if (block.device === undefined && block.channel) {
-    const { polarity, candidates, process } = block.channel;
-    return noTable({
-      binding: '',
-      // "of this process" only where the tables declare one: else the bench is the whole scope.
-      name: `${polarity}-channel device${process ? ' of this process' : ''}`,
-      problem: candidates.length ? 'unchosen' : 'no-type',
-      ...(candidates.length ? { candidates } : {}),
-    });
-  }
-  if (block.device === undefined) return { at, table };
-  const bound = resolveDevice?.(block.device);
-  if (bound) return { at, table: bound };
-  return noTable({
-    binding: block.device,
-    name: resolveDevice?.nameOf?.(block.device) ?? block.device,
-    problem: resolveDevice?.whyNot?.(block.device) ?? 'not-loaded',
-  });
-}
-
-/** The report of a block that is not evaluated: one item, its own sheet item, failed as not read. A
- *  reference carries the sheet it names, so the block's own list and its parent's give one
- *  sentence. */
-function unreadReport(block: Member, { message, device }: UnreadBlock): SheetBlockReport {
-  const at = belowOf(block);
-  /** The sheet the block refers to, where no sheet answers. */
-  const ref = isLine(block) || at ? undefined : block.ref;
-  const where = block.name;
-  return {
-    name: where,
-    title: at ? placeOf(at).title : (ref ?? ''),
-    provides: {},
-    checks: [],
-    items: [
-      {
-        kind: 'sheet',
-        path: [],
-        name: '',
-        status: 'failed',
-        cause: {
-          kind: 'not-read',
-          data:
-            ref !== undefined
-              ? {
-                  why: 'reference',
-                  where,
-                  message,
-                  field: { name: 'ref', value: ref, problem: 'no-sheet' },
-                }
-              : { why: 'field', where, message, entry: 'block', ...(device ? { device } : {}) },
-        },
-      },
-    ],
-  };
-}
-
-/**
- * Evaluate each block and each named transistor in the file's order, merge its `provide`d scalars
- * into the parent `values` as flat `name__key` names, roll up its warnings (prefixed + attributed),
- * and return a per-child report. Runs BEFORE the parent's sizing/equations so the parent can
- * reference a child's outputs anywhere — including its own givens (e.g. a cascode carrying the
- * child's current). Fail-closed: a child's items are part of its parent's list, so a child that is
- * not evaluated, or that fails a requirement, decides the parent's verdict too.
- *
- * `warn` raises this node's own findings; `rollUp` passes a child's on, already attributed to its
- * block. Every output a child does not publish because it failed enters `withheld`, with the block
- * it traces back to, so what this node then cannot compute from it says where it comes from.
- */
-function evalBlocks(
-  node: NodeRef,
-  standing: Standing,
-  values: Record<string, number>,
-  scope: Scope,
-  warn: (w: QAWarning) => void,
-  rollUp: (w: QAWarning) => void,
-  withheld: Withheld,
-): SheetBlockReport[] {
-  const {
-    doc: parent,
-    resolveDevice,
-    depth,
-    budget,
-    settings,
-    found,
-    imposed,
-    perturb,
-    circuit,
-    covered,
-    path: here,
-    declared,
-    cornerCheckTree,
-    solving,
-  } = node;
-  const reports: SheetBlockReport[] = [];
-  const seenNames = new Set<string>();
-  for (const block of membersOf(parent)) {
-    const read = blockRead(node, block, seenNames);
-    if (!('at' in read)) {
-      warn({
-        rule: 'sheet-block',
-        severity: 'error',
-        message: read.message,
-        location: block.name,
-      });
-      if (read.own)
-        for (const key of providesOf(parent, block))
-          withheld.set(joinProvide(block.name, key), block.name);
-      reports.push(unreadReport(block, read));
-      continue;
-    }
-    const { at, table: childTable } = read;
-    const { title, params, provides: keys } = placeOf(at);
-    const {
-      params: passed,
-      ok: paramsOk,
-      cause,
-      unresolved,
-      unknownKeys,
-      undeclared,
-      sources,
-      operation,
-    } = applyBlockParams(block, params, values, scope, warn, withheld, parent);
-    const child = withPassed(at, passed);
-    /** Withhold `key` of this block's outputs, as following from `from`. */
-    const withhold = (key: string, from: string): void =>
-      void withheld.set(joinProvide(block.name, key), from);
-    // A child's wiring is read once the whole tree has settled (see finishWiring), in the mode its
-    // parent asks for: a block that names the wires its child's device sits on, or whose device
-    // reads a selector the parent declares, asks for that device's operating point; a child that
-    // states wiring joins the parent's walk and reports its imposed levels and element values — no
-    // child walks itself (see flattened, withNodes).
-    const mode: WiringMode = {
-      wired: blockWires(parent, block) !== undefined || readsParentSelector(parent, block),
-      flattened: flattened(at),
-    };
-    // An override that did not resolve leaves the child with no inputs of the parent's to size on.
-    // It is not evaluated: sized on its own defaults, it would report a design nobody wired —
-    // checks passing on it, a device sized at a current no circuit carries — and its findings
-    // would read as findings about this sheet. Its outputs are withheld, from the block whose
-    // withheld outputs the override read where that is why it failed, and from this one otherwise.
-    if (!paramsOk) {
-      const report: SheetBlockReport = {
-        name: block.name,
-        title,
-        provides: {},
-        checks: [],
-        // Not evaluated, by the withholding rule over what its parent sets for it: a key that
-        // names no param of the child is an entry not well formed; a name no entry declares is not
-        // defined; items of the parent that have no value withhold it; else the value its parent
-        // sets gives no number.
-        items: [
-          overrideItem(block.name, { unresolved, unknownKeys, undeclared, sources, operation }),
-        ],
-      };
-      for (const key of keys) withhold(key, cause ?? block.name);
-      PENDING_WIRING.set(report, { at: child, ...NOT_REACHED, table: childTable, mode });
-      reports.push(report);
-      continue;
-    }
-    // evaluateBlock, not evaluateSheet: a composed child never evaluates its own range ends —
-    // the parent owns range claims (validation says so at the block).
-    // On the simplified circuit the child is covered by its block entry's declaration, else by
-    // the one covering this sheet; its own document's, read below, is nearer still.
-    const path = [...(here ?? []), block.name];
-    const evaluated = evaluateChild(
-      at,
-      child,
-      { values, scope },
-      childTable,
-      resolveDevice,
-      depth + 1,
-      budget,
-      settings,
-      found?.blocks.get(block.name),
-      {
-        ...imposedFor(block.name, imposed, perturb),
-        ...(cornerCheckTree ? { cornerCheckTree } : {}),
-        solving: solving?.blocks.get(block.name),
-      },
-      circuit ? childCircuit(declared, circuit, path, covered, block, parent) : {},
-      { ...standing, path: `${standing.path}${block.name}${PATH_SEP}` },
-    );
-    const { res } = evaluated;
-
-    // Roll up child warnings, attributed to the block, so the message points at the block that
-    // raised it.
-    for (const w of res.warnings) rollUp(childWarning(block.name, res, w));
-
-    // Expose the child's declared `provides` as flat parent scalars — but ONLY when every search of
-    // the child's own params landed. Where one found nothing or did not settle, the child has no
-    // design: withhold them all, so dependent parent math goes `na`.
-    const provides: Record<string, number> = {};
-    const published = !solveFailedIn(res);
-    if (published) {
-      for (const key of keys) {
-        const v = res.values[key];
-        if (v !== undefined && Number.isFinite(v)) {
-          provides[key] = v;
-          values[joinProvide(block.name, key)] = v;
-        }
-      }
-    }
-    // A child that failed — its solve, or anything else that stops it standing — leaves the outputs
-    // it did not publish withheld, as following from it, or from the block inside it its own
-    // failure follows from.
-    if (!published || !stands(res))
-      for (const key of keys)
-        if (!(key in provides)) withhold(key, childCause(block.name, res, key));
-    // An output the child's structure gate withheld, where the child's design stands: it follows
-    // from the block too.
-    for (const key of keys)
-      if (!(key in provides) && res.withheld?.[key] === STRUCTURE) withhold(key, block.name);
-    const report: SheetBlockReport = {
-      name: block.name,
-      title,
-      ...(res.sizing ? { sizing: res.sizing } : {}),
-      provides,
-      checks: res.checks,
-      ...(res.blocks ? { blocks: res.blocks } : {}),
-      ...(res.holdValues ? { holdValues: res.holdValues } : {}),
-      ...(res.solve ? { solve: res.solve } : {}),
-      ...solvedOf(params, res),
-      ...(res.imposed ? { imposed: res.imposed } : {}),
-      ...(res.items ? { items: res.items } : {}),
-    };
-    PENDING_WIRING.set(report, { at: child, ...evaluated, table: childTable, mode });
-    reports.push(report);
-  }
-  return reports;
-}
 
 /**
  * Every block of `doc`'s tree that names no device and is sized on a table declaring the other
@@ -2044,29 +333,6 @@ function inheritedPolarityMismatch(
   };
 }
 
-/** The share of a node's imposed values and perturbation that falls to its block `name`, its names
- *  unqualified (see EvaluateOptions.imposed, .perturb). */
-function imposedFor(
-  name: string,
-  imposed: NodeRef['imposed'],
-  perturb: NodeRef['perturb'],
-): Pick<NodeRef, 'imposed' | 'perturb'> {
-  const prefix = `${name}${PATH_SEP}`;
-  const own: Record<string, number> = {};
-  for (const [k, v] of Object.entries(imposed ?? {}))
-    if (k.startsWith(prefix)) own[k.slice(prefix.length)] = v;
-  const device =
-    perturb?.device === name
-      ? OWN_DEVICE
-      : perturb?.device.startsWith(prefix)
-        ? perturb.device.slice(prefix.length)
-        : undefined;
-  return {
-    ...(Object.keys(own).length ? { imposed: own } : {}),
-    ...(perturb && device !== undefined ? { perturb: { ...perturb, device } } : {}),
-  };
-}
-
 /** The one warning a run that held solved params at given values carries (see
  *  EvaluateOptions.imposed): which they are, and that their relations were not checked. None where
  *  nothing was held. */
@@ -2089,493 +355,104 @@ function imposedWarnings(res: SheetResult): QAWarning[] {
   ];
 }
 
-/** The values a sheet's own solved params came out at in `res`, as a block report carries them;
- *  nothing where it solves none. */
-function solvedOf(params: readonly SheetVar[], res: SheetResult): Pick<SheetBlockReport, 'solved'> {
-  const out = solvedValuesIn({ params }, { values: res.values });
-  return Object.keys(out).length ? { solved: out } : {};
-}
-
-/** A number for each object that keys a child's evaluation (a document, a table), so the key can
- *  be a string. Weak, so it holds nothing alive. */
-const OBJECT_IDS = new WeakMap<object, number>();
-let lastObjectId = 0;
-function objectId(o: object): number {
-  let id = OBJECT_IDS.get(o);
-  if (id === undefined) OBJECT_IDS.set(o, (id = ++lastObjectId));
-  return id;
-}
-
-/**
- * A composed child evaluated as its tree's evaluation goes: once for each distinct input, and read
- * back from the tree's budget after that (SolveBudget.children). A parent search re-evaluates
- * every block on every probe, and most blocks read nothing the probe moved — a bias leg, a mirror
- * reference — so they would be evaluated again exactly as before.
- *
- * What a child evaluates to is decided by its sheet or its line as authored (`src`), the values its
- * block overrides (`at`, which differs from `src` only in those values), its table, how deep it
- * sits, where the searches of its own params stand (standingKey), and how its children find their
- * devices, which is the same for the whole tree.
- *
- * Params whose value is not a number are not keyed; such a child is evaluated every time.
- */
-function evaluateChild(
-  src: LinedSheet | TransistorLine,
-  at: LinedSheet | TransistorLine,
-  parent: Pick<SizingPlace, 'values' | 'scope'>,
-  table: DeviceTable | undefined,
-  resolveDevice: DeviceResolver | undefined,
-  depth: number,
-  budget: SolveBudget,
-  settings: Settings,
-  found: FoundNode | undefined,
-  hold: Pick<NodeRef, 'imposed' | 'perturb' | 'cornerCheckTree' | 'solving'>,
-  simplified: Pick<NodeRef, 'circuit' | 'covered' | 'path' | 'declared'>,
-  standing: Standing,
-): Evaluated {
-  const values = (isLine(at) ? at.entries : at.params).map((p) => p.value);
-  const opts = { budget, settings, found, ...hold, ...simplified };
-  const evaluate = (): Evaluated => {
-    if (!isLine(at)) return evaluateBlock(at, table, resolveDevice, depth, opts, standing);
-    const res = evaluateLine(at, parent, table, { resolveDevice, ...opts });
-    return { res, pass: res };
-  };
-  if (!values.every((v) => typeof v === 'number')) return evaluate();
-  // String(v) tells every two numbers apart but the two zeros, which are kept apart here. The
-  // ranges read for this child's params that state none depend on where in the tree it sits, so
-  // a child that has any is keyed by them too.
-  const key =
-    `${objectId(src)}|${table ? objectId(table) : 0}|${depth}|` +
-    values.map((v) => (Object.is(v, -0) ? '-0' : String(v))).join(',') +
-    (found?.key ? `|${found.key}` : '') +
-    (hold.imposed || hold.perturb
-      ? `|${JSON.stringify([hold.imposed ?? {}, hold.perturb ?? {}])}`
-      : '') +
-    // The simplified circuit of a child is another evaluation than its full circuit, and so is
-    // each declaration that may cover it.
-    (simplified.circuit ? `|simplified:${JSON.stringify(simplified.covered ?? null)}` : '') +
-    standingKey(standing);
-  // A child read back from memory read its own declaration when it was evaluated.
-  const known = budget.children.get(key);
-  if (known) return known;
-  const evaluated = evaluate();
-  budget.children.set(key, evaluated);
-  return evaluated;
-}
-
-/** Where the searches of a block's params, and of the blocks' below it, stand (Standing), as the
- *  memory of evaluated blocks is keyed by it; empty where none of them is searched. */
-function standingKey({ path, at, unfound, failed, pairs }: Standing): string {
-  const below = <T>(all: Iterable<readonly [string, T]>): (readonly [string, T])[] =>
-    [...all].filter(([n]) => n.startsWith(path));
-  const parts = [
-    below(Object.entries(at)),
-    below(unfound),
-    failed.filter((f) => f.path.startsWith(path)).map(objectId),
-    below(pairs),
-  ];
-  return parts.some((p) => p.length) ? `|${JSON.stringify(parts)}` : '';
-}
-
-/**
- * A named transistor evaluated where it stands: its statements read the scope of the sheet that
- * holds it (`parent`). The result reads as a block's does. It holds the transistor's quantities and
- * the line's entries under their own names, and its one check is the region (engineChecks).
- */
-function evaluateLine(
-  line: TransistorLine,
-  parent: Pick<SizingPlace, 'values' | 'scope'>,
-  table: DeviceTable | undefined,
-  node: Pick<NodeRef, 'settings' | 'resolveDevice' | 'perturb' | 'covered'>,
-): SheetResult {
-  const warnings: QAWarning[] = [];
-  const withheld: Withheld = new Map();
-  const values: Record<string, number> = table ? { ...sheetScalars(table.meta) } : {};
-  for (const p of line.entries) values[p.name] = p.value;
-  const sized = sizeLine(
-    line,
-    {
-      ...parent,
-      table,
-      into: values,
-      withheld,
-      equations: NO_NAMES,
-      warn: (w) => void warnings.push(w),
-    },
-    node,
-  );
-  const checks = engineChecks(line).length
-    ? [regionCheck(line, sized, node.settings.nearMiss)]
-    : [];
-  return withItems(writtenOf(line), {
-    values,
-    sizing: sized.report,
-    checks,
-    warnings,
-    ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
-  });
-}
-const NO_NAMES: ReadonlySet<string> = new Set();
-
-/** A child's wiring, to be read once its tree has settled: what withNodes needs of it. Keyed by
- *  the child's report, so only the reports of the evaluation a tree keeps are ever read. A child
- *  result read back from the tree's memory (see evaluateChild) is shared by the reports of every
- *  probe that read it; each report still names its own entry, so the walk reads the one the
- *  settled tree kept. */
-interface PendingWiring extends Evaluated {
-  at: LinedSheet | TransistorLine;
-  table: DeviceTable | undefined;
-  mode: WiringMode;
-}
-/** A block evaluated once. */
-interface Evaluated {
-  /** Its result, with how the searches of its params ended. */
-  res: SheetResult;
-  /** The evaluation alone, which a search of one of its own params reads. */
-  pass: SheetResult;
-}
-const PENDING_WIRING = new WeakMap<SheetBlockReport, PendingWiring>();
-
-/** Every quantity a device's table gives at its point, base and derived, in the namespace's order. */
-const POINT_KEYS: readonly string[] = [
-  ...new Set([...BASE_QUANTITIES.map((q) => q.key), ...DERIVED_QUANTITIES.map((q) => q.key)]),
-];
-
-/**
- * A sized device's full operating point, read from the values of the evaluation that sized it:
- * every namespace quantity, base and derived, and every pass-through column the sizing read (see
- * SizingReport.passthrough), that has a finite value. The quantities are the ones the sizing put in
- * scope (mergeSized), so the point is exactly what the sheet's equations read.
- */
-export function operatingPointOf(
-  values: Readonly<Record<string, number>>,
-  sizing: Pick<SizingReport, 'passthrough'>,
-): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const k of [...POINT_KEYS, ...(sizing.passthrough ?? [])]) {
-    const v = values[k];
-    if (v !== undefined && Number.isFinite(v)) out[k] = v;
-  }
-  return out;
-}
-
-/**
- * The wiring of every child in a settled tree, read once: the child's device point and held
- * levels where its parent's walk reads them, and the selector check of a child that states no
- * wiring — innermost first, so each check counts what its own children found. Every solver probe
- * of the tree before this one is thrown away unread. Where the tree's point is not `sized`, nothing
- * is walked or checked, and each child that would have run its own check reports not-evaluated
- * (see unwalkedReport). A child's findings are attributed to its block path and follow the tree's
- * own warnings; each one also fails an item of the child, which every block above it lists.
- */
-function finishWiring(
-  res: SheetResult,
-  sized: boolean,
-  settings: Settings,
-  keepPoint = false,
-): SheetResult {
-  if (!res.blocks?.length) return res;
-  const extra: QAWarning[] = [];
-  const visit = (
-    reports: readonly SheetBlockReport[],
-    path: readonly string[],
-  ): SheetBlockReport[] =>
-    reports.map((report) => {
-      const below = report.blocks ? visit(report.blocks, [...path, report.name]) : undefined;
-      let out: SheetBlockReport = below ? { ...report, blocks: below } : report;
-      /** The findings this block's own wiring check raised. */
-      let found: readonly QAWarning[] = [];
-      const pending = PENDING_WIRING.get(report);
-      // The parent withholds the outputs of a child one of whose params no search found: its point
-      // is withheld the same way.
-      if (keepPoint && pending && out.sizing?.ok && !solveFailedIn(pending.res))
-        out = { ...out, point: operatingPointOf(pending.res.values, out.sizing) };
-      // The report the check would have written, saying it did not run: none where the parent's
-      // walk covers the child, or where the child is read only for its device point.
-      if (pending && !sized) out = withoutWalk(pending.at, out, pending.mode);
-      else if (pending) {
-        const walked = withNodes(
-          pending.at,
-          { ...pending.res, ...(out.blocks ? { blocks: out.blocks } : {}), warnings: [] },
-          pending.table,
-          pending.mode,
-          settings,
-        );
-        const at = [...path, report.name];
-        for (const w of walked.warnings) extra.push(prefixBlockPath(at, w));
-        found = walked.warnings;
-        out = {
-          ...out,
-          ...(walked.terminals ? { terminals: walked.terminals } : {}),
-          ...(walked.nodes ? { nodes: walked.nodes } : {}),
-          ...(walked.wiringValues ? { wiringValues: walked.wiringValues } : {}),
-        };
-      }
-      // The block's items: its own, with what its wiring check found, and each block below it as
-      // that block now reads.
-      if (out.items && (below || found.length))
-        out = {
-          ...out,
-          items: resolveWithheld(
-            withFindings(
-              [
-                ...out.items.filter((i) => i.path.length === 0),
-                ...(out.blocks ?? []).flatMap((b) => under(b.name, b.items ?? [])),
-              ],
-              found,
-              pending && writtenOf(pending.at),
-              'evaluation',
-            ),
-          ),
-        };
-      return out;
-    });
-  const blocks = visit(res.blocks, []);
-  return { ...res, blocks, warnings: [...res.warnings, ...extra] };
-}
-
-/** One node of a sheet tree as it is evaluated: its document, its table, how its children find
- *  theirs, how deep it sits, the tree's shared evaluation budget, and the settings the whole tree
- *  is evaluated under. */
-interface NodeRef {
-  doc: LinedSheet;
-  table: DeviceTable | undefined;
-  resolveDevice: DeviceResolver | undefined;
-  depth: number;
-  budget: SolveBudget;
-  settings: Settings;
-  /** The ranges read at the top of the tree for this node's params that state none, and its
-   *  blocks' (see rangesOfTree). */
-  found?: FoundNode;
-  /** This node's share of EvaluateOptions.imposed and .perturb, its own names unqualified. */
-  imposed?: Readonly<Record<string, number>>;
-  perturb?: Readonly<{ device: string; key: string; factor: number }>;
-  /** The circuit this node is evaluated on: absent, the full circuit, as the sheet states it;
-   *  `simplified`, the same circuit read under the simplifications declared on it and above it
-   *  (see SimplifiedReport). The two are never mixed in one tree. */
-  circuit?: 'simplified';
-  /** On the simplified circuit, the declaration that covers this node's own device: its own, else
-   *  its block entry's, else the one covering its parent. */
-  covered?: SimplificationRead;
-  /** On the simplified circuit, this node's path from the top, which a declaration on it or on
-   *  one of its block entries is reported at. */
-  path?: readonly string[];
-  /** On the simplified circuit, each declaration as it was read, by where it is declared: shared
-   *  by the whole tree, so the report gives the drain voltage a typed declaration was read at with
-   *  the values its sheet was given. */
-  declared?: Map<string, SimplificationRead>;
-  /** The simplifications the structural analysis reads the search order of the tree under
-   *  (searchOrder), on the simplified circuit (see simplifiedReport); none on the full circuit. */
-  assume?: readonly SimplificationName[];
+/** A circuit to evaluate, with how its caller asked for it. */
+interface Run {
+  readonly asked: Asked;
+  readonly circuit: Circuit;
+  readonly settings: Settings;
+  readonly options: Pick<EvaluateOptions, 'imposed' | 'perturb' | 'cornerCheck'>;
+  /** What the check before the calculation withholds. The simplified circuit has the statements of the
+   *  full one, so both read the one of the full circuit. */
+  readonly gates: StructureGates;
+  /** The range read for each param that states none, by path (rangesOfTree). */
+  readonly ranges: ReadonlyMap<string, FoundRange>;
   /** Where the top sheet's own solved params start, by name, in place of the middle of each range:
    *  the simplified circuit's values, where it found every one (see simplifiedStart). Only what the
    *  other members of a group are held at while one is searched; each search still brackets its
    *  own range and takes no starting value. A block's params start at the middle. */
-  start?: Readonly<Record<string, number>>;
-  /** What the solve of the tree reads of this node before it searches anything. */
-  solving?: Solving;
-  /** The node is of a sized design (a range end, another condition), at the top or in a block: its
-   *  document is the held one, which validation never read (see structureGateOf). */
-  cornerCheckTree?: true;
+  readonly start?: Readonly<Record<string, number>>;
 }
 
 /**
- * The structure gate of one node (gate.ts), or none where its statements determine one design. Read
- * from the structural analysis the search order reads; a name that analysis cannot place is looked
- * for again among the columns of the table the node's device is sized on, since a pass-through
- * column is a quantity of that device.
+ * The structure gate of a circuit (gate.ts), with the names that a level declares twice and, at the
+ * top, the loops of the wiring that state a wire twice. Read once for each graph and each set of
+ * imposed params, except the wiring, which the tables can change.
  */
-function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGate | undefined {
-  const { doc, table } = node;
-  let report = structureOf(doc);
-  // An output of a block whose sheet is not known declares nothing the analysis can see: the
-  // block's own item says why it is not evaluated, and what reads it waits on that block.
-  const docless = doc.blocks.filter((b) => !b.doc).map((b) => joinProvide(b.name, ''));
-  if (docless.length)
-    report = {
-      ...report,
-      unresolved: report.unresolved.filter((q) => !docless.some((pre) => q.startsWith(pre))),
-    };
-  const wiring = wiringFindings(node);
-  const duplicates = duplicateNames(doc);
-  // The common case, every library sheet: nothing to find.
-  if (
-    !duplicates.length &&
-    !report.unresolved.length &&
-    !report.cycles.length &&
-    !report.over.length &&
-    !report.under.some((u) => u.startsWith('p:'))
-  )
-    return wiring.length
-      ? { problems: wiring, params: new Set(), equations: new Set(), device: false }
-      : undefined;
-  const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
-  if (ownUnplaced && table && ownLine(doc)) report = withColumns(doc, table);
-  const gate = structureGate(report, {
-    // A param a run imposes is no unknown of that run: it takes its value as a typed one does.
-    imposed: Object.keys(node.imposed ?? {}),
-    refused,
-    duplicates,
-  });
-  const problems = [...gate.problems, ...wiring];
-  return problems.length ? { ...gate, problems } : undefined;
+function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): StructureGates {
+  const { graph, levels } = circuit;
+  const imposed = Object.keys(options.imposed ?? {});
+  let byImposed = GATES.get(graph);
+  if (!byImposed) GATES.set(graph, (byImposed = new Map()));
+  const key = imposed.join();
+  let gates = byImposed.get(key);
+  if (!gates) {
+    gates = structureGates(graph, {
+      imposed,
+      duplicates: (path) => {
+        const at = levels.get(path)?.at;
+        return at && !isLine(at) ? duplicateNames(at) : [];
+      },
+      waits: (path, name) => {
+        const [block] = splitProvide(name) ?? [];
+        const level = levels.get(path);
+        const member = level?.place.members.find((m) => m.name === block);
+        // The graph has no level for a block without a sheet, nor for one nested too deep.
+        return !!level && !!member && (!belowOf(member) || level.depth >= MAX_BLOCK_DEPTH);
+      },
+    });
+    byImposed.set(key, gates);
+  }
+  // A sized design's lines are rewritten by the hold (its width fixed, its gate voltage read from
+  // the table), which can turn a loop the author wrote as an identity into one of two statements:
+  // the count reads the design as written, at the design point.
+  const wiring = options.cornerCheck ? [] : wiringFindings(asked, graph);
+  if (!wiring.length) return gates;
+  const top = gates.levels.get('') ?? NOTHING_WITHHELD;
+  const problems = [...top.problems, ...wiring];
+  return { ...gates, levels: new Map(gates.levels).set('', { ...top, problems }) };
 }
+const GATES = new WeakMap<CircuitGraph, Map<string, StructureGates>>();
+const NOTHING_WITHHELD: StructureGate = {
+  problems: [],
+  params: new Set(),
+  equations: new Set(),
+  device: false,
+  design: false,
+};
 
 /**
  * The loops of the wiring that state a wire twice (statedTwice), as findings of the structure gate:
  * read at the top of the full circuit, where the wiring check runs, with the devices' tables as the
  * evaluation resolves them. A loop reads only unknowns that read no solved param. Read once per
- * document and table.
+ * graph, table and resolver, because the axes of a block's table set the signs of its device's
+ * relations.
  */
-function wiringFindings(node: NodeRef): StructureFinding[] {
-  const { doc } = node;
-  // A sized design's lines are rewritten by the hold (its width fixed, its gate voltage read from
-  // the table), which can turn a loop the author wrote as an identity into one of two statements:
-  // the count reads the design as written, at the design point.
-  if (node.depth !== 0 || node.circuit || node.cornerCheckTree) return [];
-  // Keyed by everything the count reads besides the document: the top table, and the resolver that
-  // gives each block's table, whose axes set the signs of its device's relations.
-  const byTable = cachedMap(WIRING_FINDINGS, structureOrigin(doc));
-  const byResolver = cachedMap(byTable, node.table ?? NO_KEY);
-  const key = node.resolveDevice ?? NO_KEY;
-  let found = byResolver.get(key);
+function wiringFindings(asked: Asked, graph: CircuitGraph): readonly StructureFinding[] {
+  const { doc, table, resolveDevice } = asked;
+  let byTable = WIRING_FINDINGS.get(graph);
+  if (!byTable) WIRING_FINDINGS.set(graph, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  let found = byResolver.get(resolveDevice ?? NO_KEY);
   if (!found) {
     // A netlist validation refuses is reported in its own words; it is not counted again here.
-    const solved = netlistRefused(writtenOf(doc)) ? undefined : readingSolved(structureOf(doc));
+    const solved = netlistRefused(writtenOf(doc)) ? undefined : readingSolved(graph);
     found = solved
-      ? statedTwice(doc, tablesBelow(node), (id) => !solved.has(id)).map((s) => ({
+      ? statedTwice(doc, tablesBelow(asked), (id) => !solved.has(id)).map((s) => ({
           why: 'wiring' as const,
           names: s.wires,
           relations: s.relations,
         }))
       : [];
-    byResolver.set(key, found);
+    byResolver.set(resolveDevice ?? NO_KEY, found);
   }
   return found;
 }
-const WIRING_FINDINGS = new WeakMap<object, WeakMap<object, WeakMap<object, StructureFinding[]>>>();
+const WIRING_FINDINGS = new WeakMap<
+  CircuitGraph,
+  WeakMap<object, WeakMap<object, readonly StructureFinding[]>>
+>();
 const NO_KEY = {};
-/** The map `outer` holds under `key`, made empty where it holds none. */
-function cachedMap<V>(outer: WeakMap<object, WeakMap<object, V>>, key: object): WeakMap<object, V> {
-  let inner = outer.get(key);
-  if (!inner) outer.set(key, (inner = new WeakMap()));
-  return inner;
-}
-
-/** The names a solved param's own relation reads, other than the param. */
-function relationReads(p: SheetVar): string[] {
-  const sides = [p.designConstraint?.lhs, p.designConstraint?.rhs, p.solveFor, p.hold];
-  return [...new Set(sides.flatMap((e) => namesOf(e)))].filter((n) => n !== p.name);
-}
-
-/** The blocks of a result that were not evaluated at all (their own item failed as not read):
- *  what they withhold does not depend on any value the parent tries. */
-const unreadBlocks = (res: SheetResult): Set<string> =>
-  new Set(
-    (res.blocks ?? [])
-      .filter((b) =>
-        b.items?.some(
-          (i) => i.kind === 'sheet' && i.status === 'failed' && i.cause.kind === 'not-read',
-        ),
-      )
-      .map((b) => b.name),
-  );
-
-/**
- * The solved params of `doc` whose relations read what a block withholds in `probe` (an evaluation
- * at the stored values), each with the block it waits on: directly, through this sheet's device or
- * an equation the probe withholds on that block, or through another solved param that waits on
- * one. A param already not found, or imposed, is left as it is.
- */
-function waitingOnBlocks(
-  doc: LinedSheet,
-  probe: SheetResult,
-  unfound: ReadonlyMap<string, string>,
-  imposed: Readonly<Record<string, number>> | undefined,
-): Map<string, string> {
-  const unread = unreadBlocks(probe);
-  const byBlock = (n: string): string | undefined => {
-    const c = probe.withheld?.[n];
-    return c !== undefined && unread.has(c) && !(n in probe.values) ? c : undefined;
-  };
-  const out = new Map<string, string>();
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const p of doc.params) {
-      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || isImposed(imposed, p.name))
-        continue;
-      for (const n of relationReads(p)) {
-        const block = out.get(n) ?? byBlock(n);
-        if (block === undefined) continue;
-        out.set(p.name, block);
-        grew = true;
-        break;
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * The node's solved params whose relations validation refuses as ones that do not read them
- * (notReadByItsRelation): refused by the solve in validation's words, before any search, and left
- * out of the structure gate's count. Validation reads the sheet as written: a sized design's
- * document it never reads, so there none is refused this way and the gate reports each itself. The
- * walk validation makes runs only for a relation the analysis already finds not reaching its own
- * param, since the analysis reads each quantity and validation the device whole.
- */
-function refusedParams(node: NodeRef): string[] {
-  if (node.cornerCheckTree) return [];
-  const { doc } = node;
-  const report = structureOf(doc);
-  const candidates = new Set(
-    report.relations
-      .filter(
-        (x) =>
-          x.determines === null &&
-          x.level === '' &&
-          !(report.depends[x.id] ?? []).includes(`p:${x.about}`),
-      )
-      .map((x) => x.about),
-  );
-  if (!candidates.size) return [];
-  return doc.params
-    .filter(
-      (p) => candidates.has(p.name) && engineSolved(p) && notReadByItsRelation(writtenOf(doc), p),
-    )
-    .map((p) => p.name);
-}
-
-/** The structural analysis of a sized document whose names include columns of `table`: each
- *  pass-through column under the name the sizing puts it in scope by (mergeSized), its own or,
- *  where the engine or the sheet's scope already holds that name, `table__<column>`. Read once per
- *  document and table. */
-function withColumns(doc: LinedSheet, table: DeviceTable): StructureReport {
-  const origin = structureOrigin(doc);
-  let byTable = WITH_COLUMNS.get(origin);
-  if (!byTable) WITH_COLUMNS.set(origin, (byTable = new WeakMap()));
-  let report = byTable.get(table);
-  if (!report) {
-    // The names the sheet's scope already holds where the sizing merges its columns: its params,
-    // its equations, its blocks' outputs and the table's metadata scalars (`T`, `UT`, `w`).
-    const own = new Set([
-      ...doc.params.map((p) => p.name),
-      ...doc.equations.map((e) => e.name),
-      ...membersOf(doc).flatMap(namesProvided),
-      ...Object.keys(sheetScalars(table.meta)),
-    ]);
-    const columns = new Set(
-      passthroughKeys(table.grid).map((c) => {
-        const name = passthroughName(c);
-        return name === c && own.has(c) ? affixedColumn(c) : name;
-      }),
-    );
-    report = structureOfLines(doc, { columns: (path) => (path === '' ? columns : undefined) });
-    byTable.set(table, report);
-  }
-  return report;
-}
-const WITH_COLUMNS = new WeakMap<LinedSheet, WeakMap<DeviceTable, StructureReport>>();
 
 /** The simplifications a document declares on itself, by name: the ones its findings must not ask
  *  to declare again. */
@@ -2595,75 +472,10 @@ function separatedBy(doc: LinedSheet, names: readonly string[]): SimplificationN
   // without one.
   if (names.length < 2) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
-  return SIMPLIFICATION_NAMES.filter((s) =>
-    names.every((n) =>
-      searchOrderOfLines(doc, [s])
-        .map(own)
-        .some((set) => set.length === 1 && set[0] === n),
-    ),
-  );
-}
-
-/** How a block is evaluated on the simplified circuit: covered by its entry's declaration, else by
- *  the one covering its parent; its own document's, read where it is evaluated, is nearer still. */
-function childCircuit(
-  declared: NodeRef['declared'],
-  circuit: 'simplified',
-  path: readonly string[],
-  covered: SimplificationRead | undefined,
-  block: Member,
-  parent: LinedSheet,
-): Pick<NodeRef, 'circuit' | 'covered' | 'path' | 'declared'> {
-  const own = noted(
-    declared,
-    declarationIn(block.simplifications, parent, path),
-    `entry:${path.join(PATH_SEP)}`,
-  );
-  const by = own ?? covered;
-  return { circuit, path, ...(by ? { covered: by } : {}), ...(declared ? { declared } : {}) };
-}
-
-/** Note a declaration read on the simplified circuit (NodeRef.declared); none where nothing is
- *  declared there. */
-function noted(
-  declared: NodeRef['declared'],
-  read: SimplificationRead | undefined,
-  where: string,
-): SimplificationRead | undefined {
-  if (read && declared) declared.set(where, read);
-  return read;
-}
-
-/** The first simplification a list declares that the engine evaluates, read where it is declared:
- *  a typed drain voltage reads `doc`'s typed params and the constants. A name the engine does not
- *  evaluate covers nothing (validation refuses it). */
-function declarationIn(
-  list: unknown,
-  doc: LinedSheet,
-  at: readonly string[],
-): SimplificationRead | undefined {
-  const s = firstSimplification(list);
-  if (!s) return undefined;
-  if (s.form === 'bare') return { name: s.name, vds: 'own-gate', at };
-  const values: Record<string, number> = {};
-  for (const p of doc.params) if (Number.isFinite(p.value)) values[p.name] = p.value;
-  const vds =
-    typeof s.vds === 'string'
-      ? evalFinite(s.vds, values, scalarScope(values), NO_WARN, 'simplification vds')
-      : undefined;
-  return { name: s.name, vds: vds ?? NaN, at };
-}
-
-/** A transistor's line as the simplified circuit reads it under `s`: a device that is not
- *  diode-connected is read at a drain voltage equal to its own gate voltage (the diode diagonal),
- *  or at the typed one. A diode-connected device, and any device no declaration covers, is read as
- *  stated. */
-function simplifiedLine(line: TransistorLine, s: SimplificationRead | undefined): TransistorLine {
-  if (!s || line.diode === true) return line;
-  const typed = String(s.vds);
-  return s.vds === 'own-gate'
-    ? { ...line, diode: true, states: { ...line.states, vds: undefined } }
-    : { ...line, states: { ...line.states, vds: { expr: typed, written: typed } } };
+  return SIMPLIFICATION_NAMES.filter((s) => {
+    const sets = searchSets(circuitGraph(doc, { assume: [s] })).map(own);
+    return names.every((n) => sets.some((set) => set.length === 1 && set[0] === n));
+  });
 }
 
 /** Whether a document's tree declares a simplification the engine evaluates, on a sheet or on a
@@ -2692,273 +504,9 @@ type FoundRange =
   | (Pick<SolveRange, 'range' | 'note' | 'wires' | 'wiring'> & { from: 'wiring' | 'table' })
   | { why: string; wires?: string[] };
 
-/** The ranges read for one sheet of a tree (see rangesOfTree): its own params', by name, each
- *  block's below it, and a key that says them all, for the memo of child results. */
-interface FoundNode {
-  ranges: ReadonlyMap<string, FoundRange>;
-  blocks: ReadonlyMap<string, FoundNode>;
-  key: string;
-}
-
-/** What in a sheet's own math reads the table's temperature scalars, `T` and `UT` (see
- *  metaScalars), each as a message names it. None where the sheet shadows both with a name of its
- *  own. */
-function temperatureReaders(doc: LinedSheet): string[] {
-  let out = TEMPERATURE_READERS.get(doc);
-  if (!out) {
-    const own = new Set([...doc.params.map((p) => p.name), ...doc.equations.map((e) => e.name)]);
-    out = readersOf(doc, (n) => (n === 'T' || n === 'UT') && !own.has(n));
-    TEMPERATURE_READERS.set(doc, out);
-  }
-  return out;
-}
-
-/** temperatureReaders, by document: a search evaluates one document at every probe. */
-const TEMPERATURE_READERS = new WeakMap<LinedSheet, string[]>();
-
 /** A value that is a plain object (not null, not an array). */
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** Where the searches of a tree stand when it is evaluated. Each solved param of the tree goes by
- *  its path in it: `V_x` for the top sheet's own, `amp.V_x` for a block's. */
-interface Standing {
-  /** The path of the sheet being evaluated, as a prefix of the names below: `''` at the top,
-   *  `amp.` for a block. */
-  readonly path: string;
-  /** The value each param is evaluated at: the point a search is trying, or where one landed. */
-  readonly at: Readonly<Record<string, number>>;
-  /** The params not found, each with its cause as its own sheet names it (see withUnfound). */
-  readonly unfound: ReadonlyMap<string, string>;
-  /** The failures raised so far, in the order the solve met them. */
-  readonly failed: readonly Failed[];
-  /** The params found as a pair by a search inside a search, with the pair's two names. */
-  readonly pairs: ReadonlyMap<string, PairNames>;
-}
-
-/** Nothing searched: each param at its stored value. */
-const AS_STORED: Standing = {
-  path: '',
-  at: {},
-  unfound: new Map(),
-  failed: [],
-  pairs: new Map(),
-};
-
-/** The entries of `all` that are the evaluated sheet's own, by their own names. */
-function ownIn<T>(path: string, all: ReadonlyMap<string, T>): Map<string, T> {
-  const own = [...all].filter(
-    ([n]) => n.startsWith(path) && !n.slice(path.length).includes(PATH_SEP),
-  );
-  return new Map(own.map(([n, v]) => [n.slice(path.length), v]));
-}
-const ownUnfound = ({ path, unfound }: Standing): Map<string, string> => ownIn(path, unfound);
-
-/**
- * One evaluation pass of a sheet and its blocks, with each solved param where `standing` puts it;
- * everything else behaves as if the doc had those values. One pass over the whole tree is one
- * evaluation charged to its budget.
- *
- * The params `standing` names as not found are not seeded, and enter `withheld` from the start, so
- * whatever reads them — directly or through other values — is withheld in turn, exactly as a
- * composed block's withheld outputs are.
- */
-function evaluateOnce(node: NodeRef, standing: Standing = AS_STORED): SheetResult {
-  const { doc, table } = node;
-  const gated = node.solving?.gated;
-  if (node.depth === 0) node.budget.left--;
-  const warnings: QAWarning[] = [];
-  const unfound = ownUnfound(standing);
-  const withheld: Withheld = new Map(unfound);
-  // A name with no number because another item failed makes the warning about it a consequence: it
-  // carries that item as its cause. Only this node's own names are read so — a child's warnings
-  // arrive already attributed (rollUp), in the child's own namespace.
-  const warn = (w: QAWarning): void => {
-    const cause =
-      w.cause === undefined && w.rule === 'sheet-undeclared' && w.symbol !== undefined
-        ? withheld.get(w.symbol)
-        : undefined;
-    // A param of this sheet is defined, whether or not a search found it: one withheld has no value
-    // because its search did not land, which the search says, and is never "not defined".
-    if (cause !== undefined && doc.params.some((p) => p.name === w.symbol)) return;
-    // A name the structure gate withheld: the gate's own finding says why it has no value.
-    if (cause === STRUCTURE) return;
-    warnings.push(cause === undefined ? w : { ...w, cause });
-  };
-  const rollUp = (w: QAWarning): void => void warnings.push(w);
-  const values: Record<string, number> = {};
-
-  // 0. Device-metadata scalars — the same scope derive/tableScope uses: T/UT (so
-  //    temperature-aware author math and the γ-model noise evaluate at the table's
-  //    characterization temperature) and the characterization width `w`. A name the sheet
-  //    declares is the sheet's: where it has no number, the table's is not read in its place.
-  const declares = (n: string): boolean =>
-    doc.params.some((p) => p.name === n) || doc.equations.some((e) => e.name === n);
-  if (table)
-    for (const [n, v] of Object.entries(sheetScalars(table.meta))) if (!declares(n)) values[n] = v;
-
-  // 1. Seed top-level scalar params (a parent supplies a child's via its block's params). A solved
-  //    param takes the value the search is probing in place of its stored one.
-  for (const p of doc.params) {
-    if (unfound.has(p.name)) continue;
-    const v =
-      ownOf(standing.at, `${standing.path}${p.name}`) ?? ownOf(node.imposed, p.name) ?? p.value;
-    if (Number.isFinite(v)) values[p.name] = v;
-    // A choice given to the search with nothing found for it (withFound): what reads it is withheld
-    // on its own item, which says so.
-    else if (finds(p)) {
-      withheld.set(p.name, p.name);
-      warn({
-        rule: 'sheet-find',
-        severity: 'error',
-        message: `no value was found for "${p.name}", so what reads it is not calculated`,
-        location: p.name,
-      });
-    }
-  }
-  // 1b. A declared axis-sign selector is a fact about a table, not a decision: it takes the axis
-  //     direction of the tables its devices read, as T, UT and w are read from the table, and the
-  //     result says so (selectorWarnings). Where none records a direction the typed value stands.
-  const selectors = selectorSourcesOf(node);
-  for (const s of selectors) {
-    if (s.from === 'table') values[s.name] = s.value;
-    // Tables that disagree leave it no value: what reads it is withheld on its own item, never
-    // evaluated at the typed value the engine just said is wrong for one of them.
-    if (s.from === 'conflict') {
-      delete values[s.name];
-      withheld.set(s.name, s.name);
-    }
-  }
-  for (const w of selectorWarnings(selectors)) warn(w);
-  const scope = sheetScope(doc, values); // closes over the mutated `values`
-
-  // 2. Compose children FIRST, so the parent can reference their provided scalars
-  //    (name__key) in its own givens/equations/checks.
-  const blocks = membersOf(doc).length
-    ? evalBlocks(node, standing, values, scope, warn, rollUp, withheld)
-    : undefined;
-
-  // 3. Size the sheet's own transistor, where it states one. One the structure gate withholds is
-  //    not sized, and what reads it follows from the gate.
-  const own = ownLine(doc);
-  if (own && gated?.device)
-    for (const n of DEVICE_NAMES) if (!(n in values)) withheld.set(n, STRUCTURE);
-  const equations = new Set(doc.equations.map((e) => e.name));
-  const sized =
-    own && !gated?.device
-      ? sizeLine(own, { table, scope, values, into: values, withheld, equations, warn }, node)
-      : undefined;
-  const sizing = sized?.report;
-  for (const n of withheld.keys()) delete values[n];
-
-  // 3b. A structural problem confined to equations leaves the design standing: it is said here, and
-  //     each equation it is about fails with it (itemsOf). One that reaches the design is the
-  //     solve's failure instead.
-  //     A value that a block does not provide has a finding of its own, by its name, because the
-  //     sheet's validation finds the same (standingFindings).
-  if (gated && !gated.device && !gated.design) {
-    const raise = (
-      problems: readonly StructureFinding[],
-      symbol?: string,
-      severity: 'warning' | 'error' = 'warning',
-    ): void => {
-      if (problems.length)
-        warn({
-          rule: 'sheet-structure',
-          severity,
-          message: structureMessage(problems),
-          location: problems[0].relations[0] ?? '',
-          ...(symbol !== undefined ? { symbol } : {}),
-        });
-    };
-    const provided = (f: StructureFinding): string | undefined =>
-      f.why === 'unresolved' && f.names.length === 1 && splitProvide(f.names[0])
-        ? f.names[0]
-        : undefined;
-    // A name declared twice is refused by the sheet's validation, in the same words.
-    const twice = (f: StructureFinding): boolean => f.why === 'duplicate';
-    for (const f of gated.problems) if (twice(f)) raise([f], undefined, 'error');
-    raise(gated.problems.filter((f) => provided(f) === undefined && !twice(f)));
-    for (const f of gated.problems) if (provided(f) !== undefined) raise([f], provided(f));
-  }
-
-  // 4. Author equations, in document order. An equation that cannot RESOLVE (missing quantity,
-  //    parse error) is skipped with a plain warning — graceful degradation for optional
-  //    data. An equation that resolves but computes NON-FINITE from finite inputs (sqrt of a
-  //    negative headroom, a division by zero) means the design math itself broke at this
-  //    point, so it is an error: feasibility must fail closed even when no check happens to
-  //    reference the equation. An equation that only advisory requirements read decides nothing, as
-  //    they do (Status.advisory), so there it is a warning.
-  let advisory: ReadonlySet<string> | undefined;
-  for (const equation of doc.equations) {
-    // An equation the structure gate withholds is not evaluated.
-    if (gated?.equations.has(equation.name)) {
-      withheld.set(equation.name, STRUCTURE);
-      delete values[equation.name];
-      continue;
-    }
-    const r = evalScalar(equation.expr, values, scope, warn, `equation "${equation.name}"`);
-    // An equation takes the place of a device quantity of its name, also where it has no number.
-    delete values[equation.name];
-    if (r === undefined) {
-      // Undefined because it read a withheld name: whatever reads it next follows from the same
-      // block.
-      const cause = causeIn(withheld, equation.expr, values);
-      if (cause !== undefined) withheld.set(equation.name, cause);
-      continue;
-    }
-    if (!Number.isFinite(r)) {
-      advisory ??= advisoryValues(writtenOf(doc));
-      warn({
-        rule: 'sheet-nonfinite',
-        severity: advisory.has(equation.name) ? 'warning' : 'error',
-        message: `equation "${equation.name}" evaluated to a non-finite number from resolved inputs`,
-        location: equation.name,
-      });
-      continue;
-    }
-    values[equation.name] = r;
-  }
-
-  // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region this
-  //    device must operate in.
-  const { nearMiss } = node.settings;
-  const checks = doc.checks.map((check) => evalCheck(check, values, scope, warn, nearMiss));
-  if (own && engineChecks(own).length) checks.push(regionCheck(own, sized ?? {}, nearMiss));
-
-  // 5b. A temperature the table did not state, read by this sheet's own math. A device sized on
-  //     the table carries the note on its sizing (SizingReport.fallbacks); a sheet that sizes
-  //     none here would read the 27 °C default silently, so it says so itself.
-  if (table && !sizing?.ok && table.meta.filled?.includes('temp')) {
-    const readers = temperatureReaders(doc);
-    const note = readers.length ? tableFallbacks(table).find((n) => n.quantity === 'T') : undefined;
-    if (note)
-      warn({
-        rule: 'sheet-table-temperature',
-        severity: 'warning',
-        message:
-          `${readers.join(', ')} ${readers.length > 1 ? 'read' : 'reads'} the table's ` +
-          `temperature (T or U_T), and no device here is sized on that table to say so: ` +
-          fallbackMessage(note),
-        location: 'T',
-      });
-  }
-
-  const out: SheetResult = {
-    values,
-    sizing,
-    checks,
-    warnings,
-    ...(blocks ? { blocks } : {}),
-    ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
-    ...(selectors.length ? { selectors } : {}),
-    ...(node.solving?.unsearched.size
-      ? { unsearched: Object.fromEntries(node.solving.unsearched) }
-      : {}),
-    ...(gated ? { structure: gated.problems } : {}),
-  };
-  return out;
-}
 
 /** How close a solved param must be to its root, as a fraction of its value or of its stated
  *  range (see tolAt): the default of Settings.solveTolRel, which says why. */
@@ -2983,168 +531,10 @@ export const SOLVE_SWEEPS = DEFAULT_SETTINGS.solveSweeps;
  *  a closed bracket, can carry one search a few tens of probes past it. */
 const SEARCH_MAX_PROBES = 200;
 
-/** The evaluations left to one composed evaluation, shared by every node of the tree, and the
- *  result of each child it has evaluated so far, by its inputs (see evaluateChild). */
-interface SolveBudget {
-  left: number;
-  readonly children: Map<string, Evaluated>;
-}
-
-/** One failure of the solve, about params of one sheet of the tree, with that sheet's evaluation
- *  where the solve stopped on it (see withUnfound). */
-interface Failed {
-  /** The sheet's path, as a prefix (Standing.path). Everything below is in that sheet's names. */
-  path: string;
-  /** The param whose own statement failed, where the failure is about that one param's statement:
-   *  its item carries it (searchItems). */
-  param?: string;
-  /** The params a failure of their own statements is about, where it is about several (a missing
-   *  range): each one's item carries it (searchItems). */
-  params?: readonly string[];
-  failure: SolveFailure;
-  /** The cause today's failure record was derived from. */
-  cause: Cause;
-  probe: SheetResult;
-}
-
-/**
- * One sheet's evaluation with how the searches of its own params ended: each failure about one of
- * them raised as an error, in the order the solve met them, the last of them the solve outcome,
- * and the range of each param searched (withRanges).
- */
-function withOutcome(node: NodeRef, res: SheetResult, standing: Standing): SheetResult {
-  const { solving } = node;
-  if (!solving) return res;
-  const failed = standing.failed.filter((f) => f.path === standing.path);
-  const unfound = ownUnfound(standing);
-  let out = res;
-  if (failed.length) {
-    for (const f of failed)
-      out = failedWith(out, f.failure, solveCause(node.doc, f.probe, f.failure));
-    // The findings that follow from the params not found come after the failures they follow from,
-    // so the solve's own message stays the first error a reader meets, as on the probe.
-    const causes = new Set(unfound.values());
-    const follows = (w: QAWarning): boolean => w.cause !== undefined && causes.has(w.cause);
-    out = {
-      ...out,
-      solve: failed[failed.length - 1].failure,
-      items: searchItems(failed, unfound),
-      warnings: [...out.warnings.filter((w) => !follows(w)), ...out.warnings.filter(follows)],
-    };
-  } else if (
-    solving.unknowns.length &&
-    // A param that waits on a block one of whose searches failed did not settle; the block says why.
-    (!standing.failed.length || solving.unknowns.every((u) => !unfound.has(u.p.name)))
-  )
-    out = { ...out, solve: { kind: 'settled' } };
-  return withRanges(out, node, solving);
-}
-
-/**
- * The tree evaluated with what its solve did not find withheld (`ctx.unfound`). Their values are
- * trial values, not answers, and so is everything computed from them. Those params are not seeded
- * (evaluateOnce), so each of them, and everything that reads one directly or through other values —
- * an equation, a device whose givens read it, a block whose override reads it, a check — is
- * withheld with its cause (SheetResult.withheld), and a check that reads one is `na`. What reads
- * none of them is evaluated from the same inputs as in every probe, and reads the same. The params
- * found keep the values they landed on, unless one landed by reading a param not found, which is
- * then not found either. It needs no budget: only a search stops on a budget that ran out.
- */
-function withUnfound(ctx: SolveContext): SheetResult {
-  // A solved param kept is one that landed, but where its relation reads a param not found, it
-  // landed on that param's trial value, and is not found either. Each pass withholds at least one
-  // more param or ends, so this ends.
-  for (;;) {
-    const evaluated = evaluateOnce(ctx, standingOf(ctx));
-    const more = readersOfUnfound(ctx, evaluated, [...ctx.unknowns.values()], causesAt);
-    if (!more.size) return evaluated;
-    for (const [id, c] of more) ctx.unfound.set(id, c);
-  }
-}
-
-/**
- * Those of `among` not yet in `ctx.unfound` whose relation, in `tree` — evaluated with what is not
- * found withheld — reads a name withheld for a param not found, or for a block one of whose searches
- * failed, each with that cause in its own sheet's names. Such a param cannot be searched: its
- * relation reads a value nobody found.
- */
-function readersOfUnfound(
-  ctx: SolveContext,
-  tree: SheetResult,
-  among: readonly Unknown[],
-  causes: (ctx: SolveContext, path: string) => Set<string> = ownCausesAt,
-): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const u of among) {
-    if (ctx.unfound.has(u.id)) continue;
-    const res = resultAt(tree, u.path);
-    const withheld = new Map(Object.entries(res.withheld ?? {}));
-    const c = causeIn(withheld, u.lhs, res.values) ?? causeIn(withheld, u.rhs, res.values);
-    if (c !== undefined && causes(ctx, u.path).has(c)) out.set(u.id, c);
-  }
-  return out;
-}
-
-/** The causes of the params not found of the sheet at `path`, in that sheet's names. */
-const ownCausesAt = (ctx: SolveContext, path: string): Set<string> =>
-  new Set(ownIn(path, ctx.unfound).values());
-
-/** What a value of the sheet at `path` can be withheld for once a search failed, in that sheet's
- *  names: ownCausesAt, and each block below it that holds a failure. */
-function causesAt(ctx: SolveContext, path: string): Set<string> {
-  const out = ownCausesAt(ctx, path);
-  for (const f of ctx.failed) {
-    if (f.path === path || !f.path.startsWith(path)) continue;
-    const names = f.path.slice(path.length, -PATH_SEP.length).split(PATH_SEP);
-    names.forEach((_, i) => out.add(names.slice(0, i + 1).join(PATH_SEP)));
-  }
-  return out;
-}
-
-/** An evaluation whose solve failed. Its finding names the first param the failure is about, unless
- *  no search ran because the statements could not be solved as written, and carries the block the
- *  failure traces back to, where it has one, as its cause. */
-function failedWith(res: SheetResult, failure: SolveFailure, cause?: string): SheetResult {
-  return {
-    ...res,
-    solve: failure,
-    warnings: [
-      ...res.warnings,
-      {
-        rule: 'sheet-solve',
-        severity: 'error',
-        message: failure.message,
-        ...(failure.kind === 'not-settled' && failure.why === 'malformed'
-          ? {}
-          : { location: failedParams(failure)[0] }),
-        ...(cause !== undefined ? { cause } : {}),
-      },
-    ],
-  };
-}
-
-/** The block a failed solve of `doc` traces back to, where it has one: the relation of a param it
- *  names reads, in the evaluation it failed on, a name a composed block withheld (see Withheld).
- *  Such a search had nothing to steer by; the block that withheld it is the finding. */
-function solveCause(doc: LinedSheet, res: SheetResult, f: SolveFailure): string | undefined {
-  if (!res.withheld) return undefined;
-  const withheld = new Map(Object.entries(res.withheld));
-  for (const name of failedParams(f)) {
-    const p = doc.params.find((q) => q.name === name);
-    const rel = p && solvedRelation(p);
-    const c =
-      rel && (causeIn(withheld, rel.lhs, res.values) ?? causeIn(withheld, rel.rhs, res.values));
-    // What the structure gate withheld is this failure's own: the gate's failure is the root.
-    if (c !== undefined && c !== STRUCTURE) return c;
-  }
-  return undefined;
-}
-
 /**
  * Evaluate a sheet document — the single public entry. A doc that declares an operating
  * range dispatches to the range wrapper; everything else, the range-end runs themselves included,
- * goes through evaluateNode, and every block through evaluateBlock. Neither has a range branch, so
- * "range ends evaluate only at the top" holds with no runtime guard to maintain.
+ * goes through evaluateNode, which has no range branch, so range ends evaluate only at the top.
  * `opts.cornerCheck` marks a sized design asked about at another condition, and `opts.settings`
  * gives the tolerances and caps the whole evaluation runs under (see EvaluateOptions).
  */
@@ -3267,101 +657,10 @@ export interface EvaluateOptions {
   centre?: SheetResult;
 }
 
-/** How one node of a tree is evaluated (see evaluateNode, evaluateBlock): what its caller asked, and
- *  the tree's evaluation budget. */
-interface NodeOptions extends EvaluateOptions {
-  budget?: SolveBudget;
-  /** The ranges read at the top of the tree for this node's params that state none; absent at
-   *  the top, which reads them (see rangesOfTree). */
-  found?: FoundNode;
-  /** The circuit the node is evaluated on, and on the simplified one the declaration covering it
-   *  from above and its path (see NodeRef). */
-  circuit?: NodeRef['circuit'];
-  covered?: NodeRef['covered'];
-  path?: NodeRef['path'];
-  declared?: NodeRef['declared'];
-  /** A block of a sized design (see NodeRef.cornerCheckTree); the top of one says `held`. */
-  cornerCheckTree?: true;
-  /** What the solve of the tree reads of this node (see NodeRef.solving). */
-  solving?: Solving;
-}
-
-/** A node as its options give it: on the simplified circuit, with its own declaration, which is the
- *  nearest to its device, read here with the values the node was given. */
-function nodeOf(
-  doc: LinedSheet,
-  table: DeviceTable | undefined,
-  resolveDevice: DeviceResolver | undefined,
-  depth: number,
-  opts: NodeOptions,
-): NodeRef {
-  const settings = opts.settings ?? DEFAULT_SETTINGS;
-  const path = opts.path ?? [];
-  const covered = opts.circuit
-    ? (noted(
-        opts.declared,
-        declarationIn(doc.simplifications, doc, path),
-        `sheet:${path.join(PATH_SEP)}`,
-      ) ?? opts.covered)
-    : undefined;
-  return {
-    doc,
-    table,
-    resolveDevice,
-    depth,
-    budget: opts.budget ?? freshBudget(settings),
-    settings,
-    ...(opts.found ? { found: opts.found } : {}),
-    ...(opts.imposed ? { imposed: opts.imposed } : {}),
-    ...(opts.perturb ? { perturb: opts.perturb } : {}),
-    ...(opts.circuit ? { circuit: opts.circuit, path } : {}),
-    ...(opts.declared ? { declared: opts.declared } : {}),
-    ...(covered ? { covered } : {}),
-    ...(opts.cornerCheck === true || opts.cornerCheckTree
-      ? { cornerCheckTree: true as const }
-      : {}),
-    ...(opts.solving ? { solving: opts.solving } : {}),
-  };
-}
-
-/**
- * A block evaluated where its parent is: once, with the values its parent sets, and each solved
- * param of its own where the solve of the tree puts it. A block searches nothing. Its wiring is
- * read when the whole tree has settled (finishWiring).
- */
-function evaluateBlock(
-  doc: LinedSheet,
-  table: DeviceTable | undefined,
-  resolveDevice: DeviceResolver | undefined,
-  depth: number,
-  opts: NodeOptions,
-  standing: Standing,
-): Evaluated {
-  const node = nodeOf(doc, table, resolveDevice, depth, opts);
-  const pass = evaluateOnce(node, standing);
-  return { res: withReport(node, withOutcome(node, pass, standing), standing), pass };
-}
-
-/** A solved sheet's evaluation with its held expressions, its items and its verdict, and each param
- *  that the run imposes at a given value named on it, because its relation was not read. */
-function withReport(node: NodeRef, solved: SheetResult, standing: Standing): SheetResult {
-  const { doc, imposed } = node;
-  const written = writtenOf(doc);
-  const res = withSettledInSet(
-    withItems(written, withHeld(doc, solved)),
-    node.solving?.together,
-    ownIn(standing.path, standing.pairs),
-  );
-  const held = doc.params
-    .filter((p) => engineSolved(p) && isImposed(imposed, p.name))
-    .map((p) => p.name);
-  return held.length ? withImposedMarks(written, { ...res, imposed: held }, held) : res;
-}
-
 /**
  * Evaluate a sheet tree from its top: solve every open value of it (solveTree). Then, and only where
  * the evaluation stands (see stands) with every device read on its table, every node's wiring is
- * read on that settled design: the blocks' (finishWiring), then the top's own walk (withNodes)
+ * read on that settled design: the blocks' (Report.withWiring), then the top's own walk (withNodes)
  * — so a solver probe's intermediate value is never a wiring disagreement, and a point with no
  * sized design reports not-evaluated rather than findings (see withoutWalk).
  * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its design-point
@@ -3376,8 +675,9 @@ function evaluateNode(
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   // The items and the verdict name the entries of the file.
   const written = writtenOf(doc);
-  const found = rangesOfTree(doc, { table, resolveDevice });
-  const node = nodeOf(doc, table, resolveDevice, 0, { ...opts, ...(found ? { found } : {}) });
+  const asked: Asked = { doc, table, resolveDevice };
+  const opened = { asked, circuit: openCircuit(asked), settings, options: opts };
+  const run: Run = { ...opened, gates: gatesOf(opened), ranges: rangesOfTree(asked) };
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
   // beside the result (simplifiedReport); never where the run holds hardware or solved values.
   // Where the simplified circuit found every solved param, the full circuit starts from there.
@@ -3387,23 +687,19 @@ function evaluateNode(
     opts.perturb === undefined &&
     declaresSimplification(doc) &&
     solvesSomething(doc)
-      ? simplifiedReport(node)
+      ? simplifiedReport(run)
       : undefined;
   const start = simple ? simplifiedStart(doc, simple) : undefined;
-  const solution = solveTree(start ? { ...node, start } : node);
-  const simplified = simple ? withFullCircuit(node, simple, solution, start) : undefined;
-  const { node: solving, standing } = solution;
-  const solved = withReport(solving, solution.res, standing);
+  const solution = solveTree(start ? { ...run, start } : run);
+  const simplified = simple ? withFullCircuit(run, simple, solution) : undefined;
+  const solved = solution.report.at('').res;
   // A corner check's result carries its sized-design verdict, written by the function that writes a range
   // end's: a held centre and its ends are separate points, each read from its own list.
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the sized design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
-    const blocks = withSimplificationReads(
-      doc,
-      blockLists(written, r.items, r.blocks, opts.cornerCheck === true),
-      simplified?.declared,
-    );
+    const lists = blockLists(written, r.items, r.blocks, opts.cornerCheck === true);
+    const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,
       warnings: standingFindings(written, r.items ?? [], r.warnings),
@@ -3429,173 +725,27 @@ function evaluateNode(
   const keepPoint = opts.operatingPoint === true;
   // The wiring is read only where there is a sized design to read it on.
   const sized = stands(res) && !outsideIn(res).length;
-  const wired = finishWiring(res, sized, settings, keepPoint);
+  const wired = solution.report.withWiring(res, sized, settings, keepPoint);
   const out = sized ? withNodes(doc, wired, table, STANDALONE, settings) : withoutWalk(doc, wired);
-  return top(withItems(written, out, opts.assumed));
-}
-
-/** The evaluation with its item list and the verdict the list gives (SheetResult.items). */
-const withItems = (
-  doc: SheetDoc,
-  res: SheetResult,
-  assumed: readonly string[] = [],
-): SheetResult => {
-  const items = withFindings(itemsOf(doc, res), res.warnings, doc, 'evaluation');
-  // A design that rests on a level the sheet marks as assumed is not determined by its sheet: each
-  // assumed value says so, by its path.
-  for (const a of assumed) {
-    const parts = a.split(PATH_SEP);
-    const ref = { kind: 'value' as const, path: parts.slice(0, -1), name: parts[parts.length - 1] };
-    const at = items.findIndex(
-      (i) =>
-        i.kind === 'value' &&
-        i.name === ref.name &&
-        i.path.join(PATH_SEP) === ref.path.join(PATH_SEP),
-    );
-    const failed: Item = {
-      ...ref,
-      status: 'failed',
-      cause: {
-        kind: 'not-determined',
-        data: { why: 'assumed-level', names: [a], message: assumedLevelRefusal(assumed) },
-      },
-    };
-    if (at < 0) items.push(failed);
-    else if (items[at].status === 'ok') items[at] = failed;
-  }
-  const resolved = resolveWithheld(items);
-  return {
-    ...res,
-    checks: withReasons(res.checks, resolved),
-    items: resolved,
-    verdict: designVerdict(doc, resolved),
-  };
-};
-
-/** The items of a run with each solved param it imposed at a given value marked so: the value it
- *  was held at, and the relation that was not checked there; and the verdict they give. */
-function withImposedMarks(doc: SheetDoc, res: SheetResult, held: readonly string[]): SheetResult {
-  if (!res.items) return res;
-  const items = res.items.map((i): Item => {
-    if (i.kind !== 'search' || i.path.length || !held.includes(i.name) || i.status !== 'ok')
-      return i;
-    const p = doc.params.find((q) => q.name === i.name) as SheetVar;
-    const { lhs, rhs } = solvedRelation(p) as { lhs: string; rhs: string };
-    return {
-      kind: i.kind,
-      path: i.path,
-      name: i.name,
-      status: 'ok',
-      attributes: {
-        kind: 'imposed',
-        value: res.values[i.name],
-        ...(p.unit !== undefined ? { unit: p.unit } : {}),
-        relation: { lhs, rhs, field: constrained(p) ? 'designConstraint' : 'solveFor' },
-      },
-    };
-  });
-  return { ...res, items, verdict: designVerdict(doc, items) };
-}
-
-/**
- * How far from zero a current balance may read where the design is sized, as a fraction of its
- * param's own magnitude. The balance is zero by construction — the device was sized to carry the
- * current the param sets — so what is left is rounding, some ten orders below this; anything
- * larger is a hold that does not balance what it names.
- */
-const BALANCE_TOL_REL = 1e-6;
-
-/** The finished run with each of the doc's `hold` expressions evaluated against it (see
- *  SheetResult.holdValues). One that does not evaluate fails the run: a corner check would have
- *  nothing to hold it at. So does a current balance (a hold that reads a device's current, see
- *  balancedBy) that is not zero here: held at whatever it read, it would carry an offset between
- *  the two currents to every condition the design is asked about, and the declaration that the
- *  two are one current would be false at the very point it was made. */
-function withHeld(doc: LinedSheet, res: SheetResult): SheetResult {
-  const params = doc.params.filter(holds);
-  if (params.length === 0) return res;
-  const scope = scalarScope(res.values);
-  const held: Record<string, number> = {};
-  // A hold that reads a value this run withholds because of a param this sheet's own failed solve
-  // did not find, or of a block that is not evaluated at all (directly, or through this sheet's
-  // device or an equation), has no value to record, and is no false or unreadable declaration
-  // either: it waits on what it reads, and that item is the finding.
-  const unfound =
-    res.solve && res.solve.kind !== 'settled' ? new Set(failedParams(res.solve)) : new Set();
-  const unread = unreadBlocks(res);
-  const withheld = new Map(Object.entries(res.withheld ?? {}));
-  let out = res;
-  for (const p of params) {
-    const from = causeIn(withheld, p.hold, res.values);
-    if (from !== undefined && (unfound.has(from) || unread.has(from))) continue;
-    const v = evalFinite(p.hold, res.values, scope, NO_WARN, `hold ${p.name}`);
-    const falseHere = (balance?: { reads: number; tolerance: number }): SheetResult => {
-      const cause: Cause = {
-        kind: 'statement-false',
-        data: { path: [], param: p.name, statement: p.hold, ...(balance ? { balance } : {}) },
-      };
-      const failed = failedWith(out, solveFailureOf(cause));
-      return {
-        ...failed,
-        items: [
-          ...(failed.items ?? []),
-          { kind: 'search', path: [], name: p.name, status: 'failed', cause },
-        ],
-      };
-    };
-    if (v === undefined) {
-      // No number where the design is sized: not a false statement, but one that cannot be read,
-      // and what the engine found giving none.
-      const cause: Cause = {
-        kind: 'cannot-evaluate',
-        data: {
-          why: 'not-finite',
-          name: p.name,
-          reason: '',
-          hold: { path: [], param: p.name, statement: p.hold },
-          ...holdNoNumberBy(doc, out, p.hold),
-        },
-      };
-      const failed = failedWith(out, solveFailureOf(cause));
-      out = {
-        ...failed,
-        items: [
-          ...(failed.items ?? []),
-          { kind: 'search', path: [], name: p.name, status: 'failed', cause },
-        ],
-      };
-      continue;
-    }
-    const tol = BALANCE_TOL_REL * Math.abs(res.values[p.name] ?? p.value);
-    if (balancedBy(doc, p).length && !(Math.abs(v) <= tol)) {
-      out = falseHere({ reads: v, tolerance: tol });
-      continue;
-    }
-    held[p.name] = v;
-  }
-  return { ...out, holdValues: held };
+  // The list that the solve wrote stands where the wiring adds no finding to it.
+  const listed = out.warnings === solved.warnings && out.blocks === solved.blocks;
+  return top(listed && !opts.assumed?.length ? out : withItems(written, out, opts.assumed));
 }
 
 /** A search whose relation gives no number across its stretch, at one point only, or across its
- *  crossing: it cannot be calculated, with where, and what the engine found giving no number. */
-function unevaluableCause(
-  member: SearchData,
-  at: UnevaluableAt,
-  reason: string,
-  outside: OutsideTable | undefined,
-): Cause {
+ *  crossing: it cannot be calculated, with where, and what the engine found giving no number. `lead`
+ *  is the point that gives the reason. */
+function unevaluableCause(member: SearchData, at: UnevaluableAt, lead?: UnevaluablePoint): Cause {
   // What stopped it, for a reader of the cause alone: the part read beyond its table where there
-  // was one, else the first item that failed at the low end (nowhere) or at the last point on
-  // the first side of the crossing that gave no number.
-  const lead =
-    at.where === 'nowhere' ? at.points[0] : at.where === 'crossing' ? at.points[1] : undefined;
+  // was one, else the first item that failed at `lead`.
+  const outside = lead && outsideOf(lead.failed);
   const by = outside ? deviceRef(outside.device) : lead?.failed[0]?.ref;
   return {
     kind: 'cannot-evaluate',
     data: {
       why: 'not-finite',
       name: member.unknown,
-      reason,
+      reason: lead?.reason ?? '',
       unevaluable: { member, at },
       ...(by ? { by } : {}),
       ...(outside ? { outside } : {}),
@@ -3613,70 +763,39 @@ const fixedIn = (doc: LinedSheet, expr: string): boolean =>
     return isConstantName(n) && !doc.equations.some((e) => e.name === n);
   });
 
-/** What a hold that gives no number reads that has none: the first name it reads with no value,
- *  as the item it is, with the record of a device read beyond its table where that is why. */
-function holdNoNumberBy(
-  doc: LinedSheet,
-  res: SheetResult,
-  expr: string,
-): { by?: ItemRef; outside?: OutsideTable } {
-  for (const n of namesOf(expr)) {
-    if (n in res.values || (isConstantName(n) && res.withheld?.[n] === undefined)) continue;
-    const [b, key] = n.split(PROVIDE_SEP);
-    const report = key !== undefined ? res.blocks?.find((r) => r.name === b) : undefined;
-    if (report) {
-      const o = report.sizing?.outside?.[0];
-      return o
-        ? { by: { kind: 'device', path: [b], name: OWN_DEVICE }, outside: o }
-        : { by: { kind: 'sheet', path: [b], name: '' } };
-    }
-    if (ownLine(doc) && DEVICE_NAMES.has(n)) {
-      const o = res.sizing?.outside?.[0];
-      return { by: { kind: 'device', path: [], name: OWN_DEVICE }, ...(o ? { outside: o } : {}) };
-    }
-    const p = doc.params.find((q) => q.name === n);
-    if (p)
-      return { by: { kind: engineSolved(p) || p.hold ? 'search' : 'value', path: [], name: n } };
-    if (doc.equations.some((e) => e.name === n))
-      return { by: { kind: 'value', path: [], name: n } };
-  }
-  return {};
-}
-
-/** One solved param as a search reads it: its relation (`lhs - rhs` reads zero at the answer), the
- *  range it may be searched in and where that range came from, and how messages name it. */
-interface Unknown {
+/** One solved param as a search reads it: the range it may be searched in and where that range came
+ *  from, and how messages name it. */
+interface Unknown extends Solved {
   /** Its path in the tree, by which the solve knows it (see Standing). */
-  id: string;
+  readonly id: string;
   /** The path of the sheet that holds it, as a prefix: `''` at the top. */
-  path: string;
+  readonly path: string;
   /** That sheet: its relation reads this sheet's names. */
-  doc: LinedSheet;
-  p: SheetVar;
-  lhs: string;
-  rhs: string;
+  readonly doc: LinedSheet;
+  /** Its relation as the sheet writes it: `lhs - rhs` reads zero at the answer. */
+  readonly lhs: string;
+  readonly rhs: string;
   /** A node under a gate, re-solved in a corner check (see SheetVar.hold). */
-  fromHold: boolean;
-  what: string;
+  readonly fromHold: boolean;
   /** The stretch one search runs over: the author's range, or a stage's (see searchStaged). */
-  lo: number;
-  hi: number;
+  readonly lo: number;
+  readonly hi: number;
   /** The span of the range: the tolerance is never coarser than Settings.solveTolRel of it (see
    *  tolAt). */
-  span: number;
+  readonly span: number;
   /** The smallest magnitude the param takes in its range, which the tolerance is never finer
    *  than a fraction of: the span where the range reaches zero (see tolAt). */
-  least: number;
-  /** Where the param may be searched, and where that came from (see searchRanges). */
-  range: SolveRange;
+  readonly least: number;
 }
 
 function unknownOf(
   doc: LinedSheet,
+  path: string,
   p: SheetVar,
-  { path = '', found }: { path?: string; found?: FoundNode } = {},
+  ranges: ReadonlyMap<string, FoundRange>,
 ): Unknown {
-  const read = found?.ranges.get(p.name);
+  const id = `${path}${p.name}`;
+  const read = ranges.get(id);
   const { lhs, rhs } = solvedRelation(p) as { lhs: string; rhs: string };
   const held = constrained(p) && p.designConstraint.held === true;
   const what = `${held ? 'hold' : 'solved'} param "${p.name}"`;
@@ -3696,7 +815,6 @@ function unknownOf(
   const [lo, hi] = range.range;
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
-  const id = `${path}${p.name}`;
   return { id, path, doc, p, lhs, rhs, fromHold: held, what, lo, hi, span, least, range };
 }
 
@@ -3740,32 +858,6 @@ function docAtPath(doc: LinedSheet, path: readonly string[]): LinedSheet | undef
   return d;
 }
 
-/**
- * The range each solved param of the top sheet may be searched in, and where it came from (see
- * SolveRange). A block's solved params keep their author's range. Sets each record, and returns the
- * unknowns whose author's range lies wholly outside the wiring's, with the message that says so.
- *
- * The wiring's range of a param that is the level of a wire (solvedWiring) runs from the highest
- * of the wires below that wire to the lowest of those above it. Every bound is one the wire cannot
- * cross wherever the design is asked about, so each neighbour is placed only by what holds it
- * there:
- *  1. a level the wiring states through params the node does not solve — gnd, an imposed wire, a wire
- *     one relation from those whose relation reads only such params: its value at this point;
- *  2. a gate held at a hold's value in a corner check (`"vbn": "V_a + casc_n__vgs"`, the
- *     hold's design constraint `held`): that value, which the run holds it at;
- *  3. a wire whose level is another param the node solves: the outer end of where that param can
- *     land — its own range, the wiring's included where it has one (read below);
- *  4. otherwise it cannot be placed: its level is set by a device, and moves with the operating
- *     point — the walk reads it only once the design is solved.
- * A side is bounded by the wires on it that can be placed; a side with none leaves no range to
- * read, and so does a wire placed below another placed above it.
- *
- * Rule 3 reads a range this function is still deriving, so the ranges are read together: every
- * param starts at its author's range, each round derives every wiring range from the current ones
- * and widens each param's to cover its wiring range, and the rounds stop when nothing widens. Each
- * end is one of finitely many numbers (a stated level, an ideal bias's value, an author's end), and
- * the ranges only widen, so the rounds end.
- */
 /** A wire-level param's reading of the wiring: its range between the wires around it, or why none
  *  was read. */
 type WiringRead =
@@ -3897,13 +989,13 @@ function idealBiasesOf(doc: LinedSheet, wiring: SolvedWiring | undefined): Map<s
   return idealBias;
 }
 
-/** The table each block chain below a node is sized on: the node's, or the one the last block on the
+/** The table each block chain below the top is sized on: the top's, or the one the last block on the
  *  way down that names a device resolves to. */
 const tablesBelow =
-  (node: Pick<NodeRef, 'table' | 'resolveDevice'>) =>
+  ({ table, resolveDevice }: Asked) =>
   (chain: readonly Member[]): DeviceTable | undefined => {
-    let t = node.table;
-    for (const b of chain) if (b.device !== undefined) t = node.resolveDevice?.(b.device);
+    let t = table;
+    for (const b of chain) if (b.device !== undefined) t = resolveDevice?.(b.device);
     return t;
   };
 
@@ -3912,19 +1004,16 @@ const tablesBelow =
  * (openRanges), read once at the top of the tree, where the whole netlist is: a param that is a
  * node's voltage is searched in its physical range, between the wires its devices' channels join
  * its wire to (see readWiringRanges), wherever in the tree it is declared; a param that is a
- * device's length, over the lengths the tables it is read on hold. Each sheet of the tree reads its
- * own params' under its block (FoundNode). One whose range cannot be read says why, and its solve is
- * refused with that reason (constraintIssue). Undefined where every solved param states a range, so
- * a sheet that states them all is solved exactly as before.
+ * device's length, over the lengths the tables it is read on hold. Each is given by its path. One
+ * whose range cannot be read says why, and its solve is refused with that reason (constraintIssue).
  */
-function rangesOfTree(
-  doc: LinedSheet,
-  node: Pick<NodeRef, 'table' | 'resolveDevice'>,
-): FoundNode | undefined {
+function rangesOfTree(asked: Asked): ReadonlyMap<string, FoundRange> {
+  const { doc } = asked;
+  const found = new Map<string, FoundRange>();
   const written = writtenOf(doc);
   const params = paramsOfTree(written);
   const open = openRanges(written, params);
-  if (!open) return undefined;
+  if (!open) return found;
   const solved: string[] = [];
   const reach = new Map<string, [number, number]>();
   const values = new Map<string, number>();
@@ -3936,7 +1025,7 @@ function rangesOfTree(
       if (ranged(p)) reach.set(atom, [p.min, p.max]);
     } else values.set(atom, p.value);
   }
-  const tableAt = tablesBelow(node);
+  const tableAt = tablesBelow(asked);
   const wiring = solvedWiring(doc, tableAt, solved);
   const isSolved = new Set(solved);
   const reads = readWiringRanges(
@@ -3983,55 +1072,60 @@ function rangesOfTree(
         `the longest the table reaches`,
     };
   };
-  const build = (o: OpenRanges): FoundNode => {
-    const ranges = new Map([...o.params].map(([name, q]) => [name, read(q.atom, q.lengths)]));
-    const blocks = new Map([...o.blocks].map(([name, c]) => [name, build(c)]));
-    const key = [
-      ...[...ranges].map(([n, f]) => `${n}=${'range' in f ? f.range.join(',') : 'none'}`),
-      ...[...blocks].map(([n, c]) => `${n}{${c.key}}`),
-    ].join(';');
-    return { ranges, blocks, key };
+  const add = (o: OpenRanges, path: string): void => {
+    for (const [name, q] of o.params) found.set(`${path}${name}`, read(q.atom, q.lengths));
+    for (const [name, below] of o.blocks) add(below, `${path}${name}${PATH_SEP}`);
   };
-  return build(open);
+  add(open, '');
+  return found;
+}
+
+/** Where the searches of the top sheet's own params start (startInWiring). */
+interface Start {
+  /** The params held at the simplified circuit's values, with those values. */
+  readonly held: Readonly<Record<string, number>>;
+  /** Those that its wiring does not allow at their values. */
+  readonly refused: readonly StartRefusal[];
+  /** The devices that do not size where the searches would start. */
+  readonly unsized?: { device: string; outside?: OutsideTable }[];
 }
 
 /**
- * The simplified circuit's values the full circuit's params may be held at (NodeRef.start): each
+ * The simplified circuit's values the full circuit's params may be held at (Run.start): each
  * one that lies inside the range the full circuit's wiring allows its wire, read with every other
  * param held at its own simplified value; and, for each that does not, where it lies and which
- * wire bounds it (StartRefusal), kept for the report by the start it came from. The simplified
- * circuit does not read a drain, so its values can order two wires the full circuit cannot. Only
- * the top sheet's own params are held so, and `all` are the tree's.
+ * wire bounds it (StartRefusal), kept for the report. The simplified circuit does not read a drain,
+ * so its values can order two wires the full circuit cannot. Only the top sheet's own params are
+ * held so. One that its relation gives is calculated, and only bounds its neighbours here.
  */
 function startInWiring(
-  node: NodeRef,
-  all: readonly Unknown[],
+  { run, calc, unknowns: all }: Pick<SolveContext, 'run' | 'calc' | 'unknowns'>,
+  { unknowns, calculated }: OpenSheet,
   start: Readonly<Record<string, number>>,
-): Record<string, number> {
-  const known = STARTS_HELD.get(start);
-  if (known) return known.held;
-  const { doc } = node;
-  const unknowns = all.filter((u) => u.path === '');
-  const names = unknowns.map((u) => u.p.name);
+): Start {
+  const { doc } = run.asked;
+  const own = [...unknowns, ...calculated];
+  const names = own.map((u) => u.p.name);
   const solved = new Set(names);
-  const wiring = solvedWiring(doc, tablesBelow(node), names);
+  const searched = new Set(unknowns.map((u) => u.p.name));
+  const wiring = solvedWiring(doc, tablesBelow(run.asked), names);
   const values = new Map(doc.params.map((p) => [p.name, p.value]));
-  const byName = new Map(unknowns.map((u) => [u.p.name, u]));
+  const byName = new Map(own.map((u) => [u.p.name, u]));
   // Read again until nothing more is refused: a param sent to the middle of its range bounds its
   // neighbours there, not at its simplified value.
   const held: Record<string, number> = {};
   const refused: StartRefusal[] = [];
-  for (const u of unknowns) if (start[u.p.name] !== undefined) held[u.p.name] = start[u.p.name];
+  for (const n of names) if (start[n] !== undefined) held[n] = start[n];
   for (let round = 0; round <= unknowns.length; round++) {
     const reads = readWiringRanges(
       wiring,
       names,
       new Map(
-        unknowns.map((u): [string, [number, number]] => {
+        own.map((u): [string, [number, number]] => {
           const v = held[u.p.name];
           if (v !== undefined) return [u.p.name, [v, v]];
           if (start[u.p.name] !== undefined) {
-            const mid = (u.lo + u.hi) / 2;
+            const mid = middleOf(u);
             return [u.p.name, [mid, mid]];
           }
           return [u.p.name, u.range.author ?? u.range.range];
@@ -4072,7 +1166,8 @@ function startInWiring(
     // that param is not held at its value either.
     for (const f of [...now]) {
       const other = [...(wiring?.wires ?? [])].find(
-        ([q, w]) => q !== f.name && w.wires.includes(f.wire) && held[q] !== undefined,
+        ([q, w]) =>
+          q !== f.name && searched.has(q) && w.wires.includes(f.wire) && held[q] !== undefined,
       );
       if (!other || now.some((g) => g.name === other[0])) continue;
       const q = byName.get(other[0]) as Unknown;
@@ -4092,42 +1187,53 @@ function startInWiring(
   // The full circuit evaluated once where its searches would start: a device it cannot size
   // there sends every member to the middle of its range, so a search fails for a reason of the
   // circuit and not of where it started.
-  const unsized = Object.keys(held).length
+  const kept = Object.fromEntries(Object.entries(held).filter(([n]) => searched.has(n)));
+  const unsized = Object.keys(kept).length
     ? unsizedIn(
-        evaluateOnce({
-          doc,
-          table: node.table,
-          resolveDevice: node.resolveDevice,
-          depth: node.depth,
-          budget: freshBudget(node.settings),
-          settings: node.settings,
-          ...(node.found ? { found: node.found } : {}),
-          imposed: Object.fromEntries(all.map((u) => [u.id, held[u.id] ?? (u.lo + u.hi) / 2])),
-        }),
+        calc.run(
+          Object.fromEntries([...all.values()].map((u) => [u.id, kept[u.id] ?? middleOf(u)])),
+        ),
       )
     : [];
-  const kept = unsized.length ? {} : held;
-  STARTS_HELD.set(start, { held: kept, refused, ...(unsized.length ? { unsized } : {}) });
-  return kept;
+  return unsized.length ? { held: {}, refused, unsized } : { held: kept, refused };
 }
 
-/** What startInWiring read of each start, by the start: kept so the report reads the same. */
-const STARTS_HELD = new WeakMap<
-  Readonly<Record<string, number>>,
-  {
-    held: Record<string, number>;
-    refused: StartRefusal[];
-    unsized?: { device: string; outside?: OutsideTable }[];
-  }
->();
+/** Where a search with nothing to start from starts: the middle of its range. */
+const middleOf = (u: Unknown): number => (u.lo + u.hi) / 2;
 
+/**
+ * The range each solved param of the top sheet may be searched in, and where it came from (see
+ * SolveRange). A block's solved params keep their author's range. Sets each record, and returns the
+ * params whose author's range lies wholly outside the wiring's, with the message that says so.
+ *
+ * The wiring's range of a param that is the level of a wire (solvedWiring) runs from the highest
+ * of the wires below that wire to the lowest of those above it. Every bound is one the wire cannot
+ * cross wherever the design is asked about, so each neighbour is placed only by what holds it
+ * there:
+ *  1. a level the wiring states through params the node does not solve — gnd, an imposed wire, a wire
+ *     one relation from those whose relation reads only such params: its value at this point;
+ *  2. a gate held at a hold's value in a corner check (`"vbn": "V_a + casc_n__vgs"`, the
+ *     hold's design constraint `held`): that value, which the run holds it at;
+ *  3. a wire whose level is another param the node solves: the outer end of where that param can
+ *     land — its own range, the wiring's included where it has one (read below);
+ *  4. otherwise it cannot be placed: its level is set by a device, and moves with the operating
+ *     point — the walk reads it only once the design is solved.
+ * A side is bounded by the wires on it that can be placed; a side with none leaves no range to
+ * read, and so does a wire placed below another placed above it.
+ *
+ * Rule 3 reads a range this function is still deriving, so the ranges are read together: every
+ * param starts at its author's range, each round derives every wiring range from the current ones
+ * and widens each param's to cover its wiring range, and the rounds stop when nothing widens. Each
+ * end is one of finitely many numbers (a stated level, an ideal bias's value, an author's end), and
+ * the ranges only widen, so the rounds end.
+ */
 function searchRanges(
-  node: NodeRef,
+  asked: Asked,
   unknowns: readonly Unknown[],
 ): { u: Unknown; message: string }[] {
-  const { doc } = node;
+  const { doc } = asked;
   const solved = new Set(unknowns.map((u) => u.p.name));
-  const wiring = solvedWiring(doc, tablesBelow(node), [...solved]);
+  const wiring = solvedWiring(doc, tablesBelow(asked), [...solved]);
   const values = new Map(doc.params.map((p) => [p.name, p.value]));
   const valueOf = (atom: string): number | undefined =>
     solved.has(atom) ? undefined : values.get(atom);
@@ -4147,7 +1253,7 @@ function searchRanges(
   for (const u of unknowns) {
     const author = u.range.author;
     if (!author) continue;
-    const span = (lo: number, hi: number): string => rangeOf(u, lo, hi);
+    const span = (lo: number, hi: number): string => spanOf(u, lo, hi);
     const r = reads.get(u.p.name);
     if (!r) {
       const why = wiring ? 'it is not the voltage of any node' : 'the sheet names no wiring';
@@ -4201,15 +1307,6 @@ function searchRanges(
   return outside;
 }
 
-/**
- * Search one unknown in stages (see searchRanges): the author's range as written — so wherever it
- * holds a root the wiring's range holds too, the answer is the one the author's range alone gives,
- * to the last digit — and then, when that stage finds no root, or one outside where the circuit can
- * put the wire, the whole wiring range. A root found there outside the author's range is used: the
- * author's range picks which root is meant where there are several, and bounds nothing (the region
- * and saturation checks say what the design requires). A budget that ran out is the search's answer
- * at once; nothing a second stage does can give it back.
- */
 /** What one search read at the two ends of its stretch (SolveContext.searchedEnds). */
 interface SearchedEnds {
   u: Unknown;
@@ -4219,156 +1316,26 @@ interface SearchedEnds {
   alone: boolean;
 }
 
-/**
- * The declaration covering each level of a node's tree on the simplified circuit, by level path
- * (`''`, `in.`): the node's own, then for a block its entry's, else its parent's, and the block's own
- * document's nearer still — the order evaluation reads them in (see childCircuit, evaluateNode).
- */
-function coverageOf(node: NodeRef): Map<string, SimplificationRead | undefined> {
-  return coverageOfTree(node.doc, node.path ?? [], node.circuit ? node.covered : undefined);
-}
-
-/** coverageOf for a document at `at`, covered from above by `top`. */
-function coverageOfTree(
-  root: LinedSheet,
-  at: readonly string[],
-  top: SimplificationRead | undefined,
-): Map<string, SimplificationRead | undefined> {
-  const out = new Map<string, SimplificationRead | undefined>();
-  const visit = (
-    doc: LinedSheet,
-    path: string,
-    at: readonly string[],
-    covered: SimplificationRead | undefined,
-  ): void => {
-    out.set(path, covered);
-    for (const block of membersOf(doc)) {
-      const child = belowOf(block);
-      if (!child) continue;
-      const below = `${path}${block.name}${PATH_SEP}`;
-      const here = [...at, block.name];
-      const by = declarationIn(block.simplifications, doc, here) ?? covered;
-      if (isLine(child)) out.set(below, by);
-      else visit(child, below, here, declarationIn(child.simplifications, child, here) ?? by);
-    }
-  };
-  visit(root, '', at, top);
-  return out;
-}
-
-/**
- * The top result's blocks, each with how the simplified circuit reads its device
- * (SheetBlockReport.simplification), on a sheet whose tree declares a simplification: the
- * declaration covering it by the rule evaluation reads them in (coverageOf), and whether it is
- * diode-connected as stated (simplifiedLine leaves such a device as it is).
- */
-function withSimplificationReads(
-  doc: LinedSheet,
-  blocks: SheetBlockReport[] | undefined,
-  declared: readonly SimplificationRead[] | undefined,
-): SheetBlockReport[] | undefined {
-  // Only a run that solved the simplified circuit read the declarations, with the values each
-  // sheet was given there; any other run says nothing of it.
-  if (!blocks || !declared || !declaresSimplification(doc)) return blocks;
-  const coverage = coverageOfTree(doc, [], declarationIn(doc.simplifications, doc, []));
-  // The declaration as the simplified circuit read it, with the values each sheet was given there:
-  // the last one noted at that place, where a sheet's own is noted after its entry's. One that run
-  // never read is left out rather than read from a document's defaults.
-  const asRead = (c: SimplificationRead | undefined): SimplificationRead | null | undefined => {
-    if (!c) return null;
-    const same = declared.filter(
-      (d) => d.name === c.name && d.at.join(PATH_SEP) === c.at.join(PATH_SEP),
-    );
-    return same.length ? same[same.length - 1] : undefined;
-  };
-  const stamp = (
-    members: readonly Member[],
-    list: SheetBlockReport[],
-    path: string,
-  ): SheetBlockReport[] =>
-    list.map((r) => {
-      const member = members.find((b) => b.name === r.name);
-      const child = member && belowOf(member);
-      if (!child) return r;
-      const { line, members: below } = placeOf(child);
-      const here = `${path}${r.name}${PATH_SEP}`;
-      const read = asRead(coverage.get(here));
-      const blocks = r.blocks ? stamp(below, r.blocks, here) : undefined;
-      return {
-        ...r,
-        ...(blocks ? { blocks } : {}),
-        ...(line && read !== undefined
-          ? { simplification: { read, diode: line.diode === true } }
-          : {}),
-      };
-    });
-  return stamp(membersOf(doc), blocks, '');
-}
-
-/** The structure graph a proof walks for a node, on the circuit the node is evaluated on: each
- *  level's device read with the line that circuit gives it. Built once per node and coverage. */
-function proofGraph(node: NodeRef): StructureReport {
-  const coverage = node.circuit ? coverageOf(node) : undefined;
-  const key = coverage ? JSON.stringify([...coverage]) : '';
-  let byKey = PROOF_GRAPH.get(node.doc);
-  if (!byKey) PROOF_GRAPH.set(node.doc, (byKey = new Map()));
-  let graph = byKey.get(key);
-  if (!graph) {
-    graph = structureOfLines(
-      node.doc,
-      coverage ? { lineAt: (path, line) => simplifiedLine(line, coverage.get(path)) } : {},
-    );
-    byKey.set(key, graph);
-  }
-  return graph;
-}
-const PROOF_GRAPH = new WeakMap<LinedSheet, Map<string, StructureReport>>();
-
-/** What one evaluation of a tree made of the block at `path`, given as a prefix (`amp.`): its result,
- *  its table, and its sheet or line with the values its parent set. Undefined at the top, and where
- *  that block was not reached. */
-function blockAt(tree: SheetResult, path: string): PendingWiring | undefined {
-  let run: PendingWiring | undefined;
-  for (const name of path.split(PATH_SEP).filter(Boolean)) {
-    const report = (run?.res ?? tree).blocks?.find((b) => b.name === name);
-    run = report && PENDING_WIRING.get(report);
-    if (!run) return undefined;
-  }
-  return run;
-}
-
-/** The result of the sheet at `path` in one evaluation of a tree; NOT_EVALUATED for a block that was
- *  not evaluated. */
-const resultAt = (tree: SheetResult, path: string): SheetResult =>
-  path === '' ? tree : (blockAt(tree, path)?.pass ?? NOT_EVALUATED);
-
-/** One level of a node's tree as the two ends of a search read it (see ProofLevel). */
+/** One level of the circuit as the two ends of a search read it (see ProofLevel). */
 function proofLevel(
-  node: NodeRef,
-  coverage: Map<string, SimplificationRead | undefined> | undefined,
-  lo: SheetResult,
-  hi: SheetResult,
+  { levels }: Circuit,
+  lo: Pass,
+  hi: Pass,
   path: string,
-  others: readonly SheetResult[] = [],
+  others: readonly Pass[],
 ): ProofLevel | undefined {
-  const down = (res: SheetResult) => {
-    const run = path === '' ? { ...node, at: node.doc, res } : blockAt(res, path);
-    return run && { r: run.res, table: run.table, line: placeOf(run.at).line };
-  };
-  const a = down(lo);
-  const b = down(hi);
-  if (!a || !b) return undefined;
-  const more = others.map(down);
-  if (more.some((m) => !m)) return undefined;
-  const cover = coverage?.get(path);
+  const level = levels.get(path);
+  if (!level) return undefined;
+  const [a, b, ...more] = [lo, hi, ...others].map((pass) => ({
+    values: valuesAt(pass, path),
+    sizing: pass.sized.get(path)?.report,
+  }));
   return {
-    values: [a.r.values, b.r.values],
-    sizing: [a.r.sizing, b.r.sizing],
-    ...(more.length
-      ? { more: more.map((m) => ({ values: m!.r.values, sizing: m!.r.sizing })) }
-      : {}),
-    ...(a.table ? { table: a.table } : {}),
-    ...(a.line ? { line: simplifiedLine(a.line, cover) } : {}),
+    values: [a.values, b.values],
+    sizing: [a.sizing, b.sizing],
+    ...(more.length ? { more } : {}),
+    ...(level.table ? { table: level.table } : {}),
+    ...(level.line ? { line: level.line } : {}),
   };
 }
 
@@ -4377,7 +1344,7 @@ function proofLevel(
 const walkedRelation = (
   ctx: SolveContext,
   rec: SearchedEnds,
-): ReturnType<typeof relationDirection> => walkBetween(ctx, rec.u, rec.u, rec.lo.res, rec.hi.res);
+): ReturnType<typeof relationDirection> => walkBetween(ctx, rec.u, rec.u, rec.lo.pass, rec.hi.pass);
 
 /** The direction of `of`'s relation as `by` rises from the evaluation `lo` to the evaluation `hi`
  *  (see walkRelation), with `moving` saying how other solved params of the node move meanwhile, and
@@ -4387,19 +1354,18 @@ function walkBetween(
   ctx: SolveContext,
   of: Unknown,
   by: Unknown,
-  lo: SheetResult,
-  hi: SheetResult,
+  lo: Pass,
+  hi: Pass,
   moving?: ReadonlyMap<string, Shown>,
-  more: readonly SheetResult[] = [],
+  more: readonly Pass[] = [],
 ): ReturnType<typeof relationDirection> {
-  const graph = proofGraph(ctx);
-  const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
+  const { circuit } = ctx.run;
   return relationDirection({
-    relations: graph.relations,
-    unknowns: graph.unknowns,
+    relations: circuit.graph.relations,
+    unknowns: circuit.graph.unknowns,
     relation: `c:${of.id}`,
     unknown: `p:${by.id}`,
-    level: (path) => proofLevel(ctx, coverage, lo, hi, path, more),
+    level: (path) => proofLevel(circuit, lo, hi, path, more),
     ...(moving ? { moving } : {}),
   });
 }
@@ -4439,10 +1405,12 @@ function proofOf(
   if (!across.shown) return across;
   // A sheet that declares a simplification is also solved on its simplified circuit: a proof made
   // here, on the full circuit, says which circuit it is about.
-  return !ctx.circuit && declaresSimplification(ctx.doc)
-    ? { ...across, fullCircuit: true }
-    : across;
+  return besideSimplified(ctx.run) ? { ...across, fullCircuit: true } : across;
 }
+
+/** Whether a run is of the full circuit of a sheet that is solved on its simplified circuit too. */
+const besideSimplified = ({ asked }: Run): boolean =>
+  !asked.circuit && declaresSimplification(asked.doc);
 
 /** A proof that fails on a param it reads where another search landed (the `landed` reason). */
 const notLanded = (
@@ -4481,15 +1449,12 @@ function landedBrackets(
   return out;
 }
 
-/** The node evaluated at `at` for a proof, or why it gives nothing to read: the budget ran out, or
- *  a device is read beyond its table or refused. */
-function proofRead(
-  ctx: SolveContext,
-  at: Record<string, number>,
-): SheetResult | 'budget' | 'corner' {
+/** The circuit calculated at `at` for a proof, or why it gives nothing to read: the budget ran out,
+ *  or a device is read beyond its table or refused. */
+function proofRead(ctx: SolveContext, at: Record<string, number>): Pass | 'budget' | 'corner' {
   if (ctx.budget.left <= 0) return 'budget';
-  const r = evaluateOnce(ctx, standingOf(ctx, at));
-  return outsideIn(r).length || refusedIn(r).length ? 'corner' : r;
+  const pass = evaluate(ctx, at);
+  return offTable(pass) ? 'corner' : pass;
 }
 
 /**
@@ -4528,12 +1493,12 @@ function acrossBrackets(
     // A param that rises with the unknown is at the low end of its bracket at the low corner. The
     // two corners off that diagonal put every param at its other end. The walk reads them too, so
     // a value that it takes for a constant must read the same at all four corners.
-    const corner = (high: boolean, flip = false): SheetResult | 'budget' | 'corner' => {
+    const corner = (high: boolean, flip = false): Pass | 'budget' | 'corner' => {
       const at: Record<string, number> = { ...ctx.at, [u.p.name]: high ? rec.hi.x : rec.lo.x };
       members.forEach((m, i) => (at[m.name] = m.at[(up[i] === high) !== flip ? 1 : 0]));
       return proofRead(ctx, at);
     };
-    const read: SheetResult[] = [];
+    const read: Pass[] = [];
     for (const [high, flip] of [
       [false, false],
       [true, false],
@@ -4548,13 +1513,13 @@ function acrossBrackets(
     const moving = new Map(
       members.map((m, i) => [`p:${m.name}`, shownWay(up[i] ? 'rising' : 'falling', true)]),
     );
-    const walk = walkBetween(ctx, u, u, a, b, moving, [...read.slice(2), rec.lo.res, rec.hi.res]);
+    const walk = walkBetween(ctx, u, u, a, b, moving, [...read.slice(2), rec.lo.pass, rec.hi.pass]);
     if (!walk.direction.shown) {
       why ??= walk.direction.reason;
       continue;
     }
-    const ga = relationAt(u, a);
-    const gb = relationAt(u, b);
+    const ga = relationAt(a, u);
+    const gb = relationAt(b, u);
     // A corner where the relation gives no number shows no sign change.
     if (ga === undefined || gb === undefined)
       return notLanded(first, ctx.budget.left <= 0 ? 'budget' : 'corner');
@@ -4605,7 +1570,7 @@ function nestedProofOf(
     reason: { kind: 'nested', inner: inner.p.name, step, ...(why ? { why } : {}) },
   });
   if (u.fromHold || inner.fromHold) return { shown: false, reason: { kind: 'hold' } };
-  if (u.path !== '') return { shown: false, reason: { kind: 'block' } };
+  if (u.path !== '' || inner.path !== '') return { shown: false, reason: { kind: 'block' } };
   if (stage !== 'physical' || u.range.from !== 'wiring')
     return { shown: false, reason: { kind: 'range' } };
   const rec = ctx.searchedEnds?.get(u.p.name);
@@ -4618,7 +1583,7 @@ function nestedProofOf(
   const [ilo, ihi] = w;
   // The four corners, each one evaluation with both members typed in; one that does not read the
   // design (a device beyond its table, or refused) leaves the box unread.
-  const corner = (xo: number, xi: number): SheetResult | undefined => {
+  const corner = (xo: number, xi: number): Pass | undefined => {
     const r = proofRead(ctx, { ...ctx.at, [u.p.name]: xo, [inner.p.name]: xi });
     return typeof r === 'string' ? undefined : r;
   };
@@ -4632,8 +1597,8 @@ function nestedProofOf(
   const walk = (
     of: Unknown,
     by: Unknown,
-    a: SheetResult,
-    b: SheetResult,
+    a: Pass,
+    b: Pass,
     innerWay?: 'rising' | 'falling',
   ): ReturnType<typeof relationDirection> =>
     walkBetween(
@@ -4675,7 +1640,7 @@ function nestedProofOf(
       ...outer.direction,
       checks: [...outer.direction.checks, ...across.direction.checks, ...edge.direction.checks],
       nested: { inner: inner.p.name },
-      ...(!ctx.circuit && declaresSimplification(ctx.doc) ? { fullCircuit: true as const } : {}),
+      ...(besideSimplified(ctx.run) ? { fullCircuit: true as const } : {}),
     };
   };
   // The diagonal the inner member moved along between the two ends first; its reason is the one
@@ -4697,7 +1662,7 @@ function nestedProofOf(
     for (const y of at[0] === at[1] ? [] : at) {
       const r = proofRead(ctx, { ...ctx.at, [u.p.name]: end.x, [inner.p.name]: y });
       if (typeof r === 'string') return notLanded(inner.p.name, r);
-      const gy = relationAt(u, r);
+      const gy = relationAt(r, u);
       if (gy === undefined)
         return notLanded(inner.p.name, ctx.budget.left <= 0 ? 'budget' : 'corner');
       if (Math.sign(gy) !== Math.sign(g)) return notLanded(inner.p.name, 'tolerance');
@@ -4706,6 +1671,15 @@ function nestedProofOf(
   return proof;
 }
 
+/**
+ * Search one unknown in stages (see searchRanges): the author's range as written — so wherever it
+ * holds a root the wiring's range holds too, the answer is the one the author's range alone gives,
+ * to the last digit — and then, when that stage finds no root, or one outside where the circuit can
+ * put the wire, the whole wiring range. A root found there outside the author's range is used: the
+ * author's range picks which root is meant where there are several, and bounds nothing (the region
+ * and saturation checks say what the design requires). A budget that ran out is the search's answer
+ * at once; nothing a second stage does can give it back.
+ */
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   const over = (lo: number, hi: number): Found => search(ctx, { ...u, lo, hi }, how);
   const first = over(u.lo, u.hi);
@@ -4715,104 +1689,70 @@ function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   return over(wlo, whi);
 }
 
-/** A solved sheet's result with the range each of its solved params may be searched in
- *  (SheetResult.ranges), and a `sheet-range` note for each that is a wire's level, saying where its
- *  range came from — and, for one that landed outside its author's range, where it landed. None for
- *  one `refused`, whose range lies outside the wiring's and whose error says so. Nothing for a
- *  block, whose ranges are its author's (see searchRanges). */
-function withRanges(
-  res: SheetResult,
-  node: NodeRef,
-  { unknowns, outside: refused }: Solving,
-): SheetResult {
-  if (!unknowns.length) return res;
-  // Below the top a block's ranges are its author's (see searchRanges), except a param that states
-  // none, which was searched in the range read for it: that is said, never used silently.
-  if (node.depth > 0) {
-    const read = unknowns.filter((u) => !u.range.author && !refused.includes(u));
-    if (!read.length) return res;
-    return {
-      ...res,
-      warnings: [
-        ...res.warnings,
-        ...read.map((u): QAWarning => ({
-          rule: 'sheet-range',
-          severity: 'info',
-          message: u.range.note,
-          location: u.p.name,
-        })),
-      ],
-    };
-  }
-  const settled = res.solve?.kind === 'settled';
-  const ranges = unknowns.map((u): SolveRange => {
-    const x = res.values[u.p.name];
-    const author = u.range.author;
-    if (!author) return u.range;
-    const [a, b] = author;
-    if (!settled || u.range.from !== 'wiring' || !Number.isFinite(x) || (x >= a && x <= b))
-      return u.range;
-    return {
-      ...u.range,
-      outside: x,
-      note:
-        `${u.range.note} — it landed at ${valueOf(u, x)}, outside the author's range ` +
-        `${rangeOf(u, a, b)}: min/max pick which root is meant where there are several, and do ` +
-        `not bound the answer`,
-    };
-  });
-  const notes: QAWarning[] = ranges
-    .filter((r, i) => r.wires && !refused.includes(unknowns[i]))
-    .map((r) => ({ rule: 'sheet-range', severity: 'info', message: r.note, location: r.param }));
-  return {
-    ...res,
-    ranges,
-    ...(notes.length ? { warnings: [...res.warnings, ...notes] } : {}),
-  };
+/** What the solve reads of one sheet before it searches anything, with each solved param as a search
+ *  reads it. */
+interface OpenSheet extends Solving {
+  unknowns: readonly Unknown[];
+  outside: readonly Unknown[];
+  calculated: readonly Unknown[];
 }
 
-/** A value, and a range, of an unknown as a message quotes them. */
-const valueOf = (u: Unknown, x: number): string => quantityText(x, u.p.unit);
-const rangeOf = (u: Unknown, lo: number, hi: number): string => rangeText(lo, hi, u.p.unit);
-
-/** The tree as its solve goes: the top node, and where each solved param of the tree stands, by its
- *  path (see Standing). Each probe evaluates the tree with these values. */
-type SolveContext = NodeRef & {
+/** The solve of a circuit as it goes: where each solved param of the tree stands, by its path (see
+ *  Standing). Each trial calculates the circuit with these values. */
+interface SolveContext extends Standing {
+  readonly run: Run;
+  readonly sheets: ReadonlyMap<string, OpenSheet>;
+  calc: Calculation;
+  /** The last calculation, which the next one starts from. Shared by the copies of one solve. */
+  readonly last: { pass?: Pass };
+  /** The evaluations left: one for each calculation of the circuit. */
+  readonly budget: { left: number };
   /** Every param of the tree that is searched. */
-  unknowns: ReadonlyMap<string, Unknown>;
-  at: Record<string, number>;
+  readonly unknowns: ReadonlyMap<string, Unknown>;
+  readonly at: Record<string, number>;
   /** The params not found, and the failures that say why: empty until one fails. */
-  unfound: Map<string, string>;
-  failed: Failed[];
-  pairs: Map<string, PairNames>;
+  readonly unfound: Map<string, Origin>;
+  readonly failed: Failed[];
+  readonly pairs: Map<string, PairNames>;
   /** The slope of each param's relation at its root, as its search read it: what the tolerance of
    *  that relation is taken from where it is read again (tolOf). */
-  slope: Record<string, number>;
+  readonly slope: Record<string, number>;
   /** The most repetitions a set of the top sheet's own params took to settle (settle); 0 where it
    *  has none. */
   sweeps: number;
   /** The two ends each search read, by its param, kept so that a later search's proof can ask
    *  whether a param it reads has only one root (see proofOf). */
-  searchedEnds: Map<string, SearchedEnds>;
+  readonly searchedEnds: Map<string, SearchedEnds>;
   /** The bracket each param that a search of it alone landed on was found in; undefined for one
    *  taken at an end of its range by its tolerance (see Bracket). A proof that reads the param reads
    *  its relation across that bracket. A member of a pair or a group has no entry: its bracket is
    *  about its root at the others' landed values. */
-  brackets: Map<string, Bracket | undefined>;
-  /** The params still at the simplified circuit's value they started from (NodeRef.start): none
+  readonly brackets: Map<string, Bracket | undefined>;
+  /** The params still at the simplified circuit's value they started from (Run.start): none
    *  has landed on this circuit yet. */
-  seeded: Set<string>;
+  readonly seeded: Set<string>;
   /** Each answer found so far for what is found again at each trial, by the values it follows from
    *  (SearchInside.reads), so that a trial that asks the same question again takes one evaluation
    *  and no search. */
-  again: Map<SearchInside, Map<string, Pick<SolveContext, 'at' | 'slope' | 'pairs'>>>;
-};
+  readonly again: Map<SearchInside, Map<string, Pick<SolveContext, 'at' | 'slope' | 'pairs'>>>;
+}
 
-/** Where the tree's solve stands, for one evaluation of it with the values `at`. */
-const standingOf = (
-  { unfound, failed, pairs, at: now }: SolveContext,
-  at: Readonly<Record<string, number>> = now,
-): Standing => ({ path: '', at, unfound, failed, pairs });
+/** The circuit calculated once with each solved param at `at`, and those not found left without a
+ *  value. */
+function evaluate(ctx: SolveContext, at: Readonly<Record<string, number>> = ctx.at): Pass {
+  ctx.budget.left--;
+  const trial: Record<string, number> = {};
+  for (const [id, x] of Object.entries(at)) if (!ctx.unfound.has(id)) trial[id] = x;
+  return (ctx.last.pass = ctx.calc.run(trial, ctx.last.pass));
+}
+
+/** Whether a transistor at or below the sheet at `path` was read beyond its table, or on an axis that
+ *  its table does not sweep. */
+const offTable = (pass: Pass, path = ''): boolean =>
+  [...pass.sized].some(
+    ([at, { report }]) =>
+      at.startsWith(path) && !!(report.outside?.length || report.unswept?.length),
+  );
 
 /** How one search is taken beside the other values of its set. */
 interface How {
@@ -4824,36 +1764,21 @@ interface How {
   readonly inside?: SearchInside;
 }
 
-/** `lhs - rhs` of an unknown's relation at an evaluation of the tree; undefined when either side
- *  does not resolve to a finite number. Diagnostics go to `warn`, swallowed by default: a relation
- *  that stops resolving is reported once, with the solve's own message, not once per probe. */
-function relationAt(
-  u: Unknown,
-  tree: SheetResult,
-  warn: (w: QAWarning) => void = NO_WARN,
-): number | undefined {
-  const res = resultAt(tree, u.path);
-  const scope = scalarScope(res.values);
-  const where = `relation ${u.p.name}`;
-  const l = evalFinite(u.lhs, res.values, scope, warn, where);
-  const r = evalFinite(u.rhs, res.values, scope, warn, where);
-  return l === undefined || r === undefined ? undefined : l - r;
+/** `lhs - rhs` of an unknown's relation in a calculation; undefined when either side gives no finite
+ *  number. */
+function relationAt(pass: Pass, u: Unknown): number | undefined {
+  const { lhs, rhs } = relationSides(pass, u);
+  return lhs === undefined || rhs === undefined ? undefined : lhs - rhs;
 }
 
-/** What is wrong with the declarations of `names` that cannot be solved as written: a param that
- *  carries two relations is a decision made twice; anything else (a half-written constraint, a
- *  range that is missing) is a decision missing. */
-
-/** Each side of an unknown's relation at an evaluation of the tree, where it gives a finite
- *  number. */
-function relationSides(u: Unknown, tree: SheetResult): { lhs?: number; rhs?: number } {
-  const res = resultAt(tree, u.path);
-  const scope = scalarScope(res.values);
-  const where = `relation ${u.p.name}`;
-  return {
-    lhs: evalFinite(u.lhs, res.values, scope, NO_WARN, where),
-    rhs: evalFinite(u.rhs, res.values, scope, NO_WARN, where),
+/** Each side of an unknown's relation in a calculation, where it gives a finite number. */
+function relationSides(pass: Pass, u: Unknown): { lhs?: number; rhs?: number } {
+  const sides = pass.of.order.sides.get(u.id);
+  const read = (side: Reading | undefined): number | undefined => {
+    const v = side && valueOf(side, pass);
+    return v !== undefined && Number.isFinite(v) ? v : undefined;
   };
+  return { lhs: read(sides?.lhs), rhs: read(sides?.rhs) };
 }
 
 /** A device as an item names it, from the path a finding names it by: `givens` for the sheet's
@@ -4909,11 +1834,11 @@ function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): 
     range: u.range,
     searched: [u.lo, u.hi],
     stage: stageOf(u),
-    ...(ctx.circuit ? { circuit: ctx.circuit } : {}),
+    ...(ctx.run.asked.circuit ? { circuit: ctx.run.asked.circuit } : {}),
     ...(also.length
       ? {
           given: also.map((o) => ({
-            name: o.p.name,
+            name: pairNames(u, o).inner,
             value: ctx.at[o.id],
             ...(o.p.unit !== undefined ? { unit: o.p.unit } : {}),
             ...(ctx.seeded.has(o.id) ? { start: 'simplified' as const } : {}),
@@ -4923,18 +1848,84 @@ function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): 
   };
 }
 
-/** Why an unknown's relation did not evaluate at a probe, in the words the evaluation of its sheet
- *  gives: a device its table cannot answer for first (no range or re-bias changes that), then the
- *  first error the evaluation raised — a device that did not size there, typically. */
-function whyNot(u: Unknown, tree: SheetResult): string {
-  const res = resultAt(tree, u.path);
-  const refused = refusedIn(res);
-  if (refused.length) return refused.join(' ');
-  const error = res.warnings.find((w) => w.severity === 'error');
-  if (error) return error.message;
-  // Nothing in the evaluation failed, so the relation itself reads something that is not there.
+/** An item that failed in one calculation, with its cause. */
+interface Stopped {
+  readonly ref: ItemRef;
+  readonly cause: Cause;
+}
+
+/** What leaves the relation of `u` without a number in a calculation: each item of its sheet that
+ *  failed there and that the relation waits on. A transistor read beyond its table is one, as
+ *  `outside-table`. An item that the relation does not read says nothing about it. */
+function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
+  const { order } = pass.of;
+  const sides = order.sides.get(u.id);
+  const { cells, unsized } = missingBehind(pass, sides ? [sides.lhs, sides.rhs] : []);
+  if (!cells.size) return [];
+  const transistors = new Set<string>();
+  const levels = new Set<string>();
+  for (const c of cells) {
+    const step = order.givenBy.get(c);
+    if (step?.kind === 'transistor' || step?.kind === 'statement') transistors.add(step.level);
+    levels.add(order.levels[c]);
+  }
+  const waitsOn = ({ kind, path, name }: ItemRef): boolean => {
+    const level = u.path + path.map((n) => n + PATH_SEP).join('');
+    if (kind === 'device') return transistors.has(level);
+    if (kind === 'sheet') return [...levels].some((l) => l.startsWith(level));
+    return ['p', 'e'].some((k) => {
+      const c = order.cell.get(`${k}:${level}${name}`);
+      return c !== undefined && cells.has(c);
+    });
+  };
+  const doc = writtenOf(u.doc);
+  const { pass: res } = new Report(pass, on).at(u.path);
+  const failed = withFindings(itemsOf(doc, res), res.warnings, doc, 'evaluation').flatMap(
+    (i): Stopped[] => {
+      if (i.status !== 'failed' || i.kind === 'requirement') return [];
+      const ref = { kind: i.kind, path: i.path, name: i.name };
+      return waitsOn(ref) ? [{ ref, cause: i.cause }] : [];
+    },
+  );
+  // The item of a transistor waits first on what it is not given, such as its current. The relation
+  // can read only its operating point, which needs no current and lies beyond the table.
+  for (const level of unsized) {
+    if (!level.startsWith(u.path)) continue;
+    const [outside] = pass.sized.get(level)?.report.outside ?? [];
+    const path = level.slice(u.path.length, -PATH_SEP.length);
+    if (
+      outside &&
+      !failed.some((f) => f.ref.kind === 'device' && f.ref.path.join(PATH_SEP) === path)
+    )
+      failed.push({ ref: deviceRef(path), cause: { kind: 'outside-table', data: outside } });
+  }
+  return failed;
+}
+
+/** The first read beyond a table among what stopped a relation, with the transistor by its path. */
+const outsideOf = (stopped: readonly Stopped[]): OutsideTable | undefined => {
+  for (const { ref, cause } of stopped)
+    if (cause.kind === 'outside-table') {
+      const { quantity, asked, held } = cause.data;
+      return { device: ref.path.join(PATH_SEP) || OWN_DEVICE, quantity, asked, held };
+    }
+  return undefined;
+};
+
+/** Why an unknown's relation gives no number: what stopped it (stoppedAt), or the relation itself
+ *  where everything that it reads has a number. */
+function whyNot(pass: Pass, u: Unknown, [first]: readonly Stopped[]): string {
+  if (first) return causeMessage(first.cause, first.ref);
   const said: string[] = [];
-  relationAt(u, tree, (w) => void said.push(w.message));
+  const values = valuesAt(pass, u.path);
+  for (const side of [u.lhs, u.rhs])
+    evalFinite(
+      side,
+      values,
+      scalarScope(values),
+      (w) => void said.push(w.message),
+      `relation ${u.p.name}`,
+    );
   return said[0] ?? `${sideText(u.lhs)} - (${sideText(u.rhs)}) does not resolve to a finite number`;
 }
 
@@ -4950,53 +1941,62 @@ interface Landed {
   inside?: SolveContext;
 }
 
-/** One probe: the tree evaluated with the unknown at `x`, and its relation there or why not. */
+/** One probe: the circuit calculated with the unknown at `x`, and its relation there or why not. */
 interface Probe {
-  x: number;
-  tree: SheetResult;
-  /** The evaluation of the unknown's own sheet in it. */
-  res: SheetResult;
-  g?: number;
+  readonly x: number;
+  readonly pass: Pass;
+  readonly g?: number;
   /** Each side of the relation, where both give a number (`g` is their difference). */
-  lhs?: number;
-  rhs?: number;
-  why?: string;
+  readonly lhs?: number;
+  readonly rhs?: number;
+  /** What leaves the relation without a number here, read where it is asked for (stoppedAt). For the
+   *  outer search of a pair whose inner search found nothing, the inner member's search. */
+  readonly stopped: () => readonly Stopped[];
   /** For the outer search of a pair (see nestedPair): the inner member where its search at this
-   *  probe landed, with the slope it read there, or its search's failure. */
-  inner?: Landed | { name: string; failure: Cause };
+   *  probe landed, with the slope it read there. */
+  readonly inner?: Landed;
   /** The solve as what was found again at this probe left it (SearchStep.inside). */
-  inside?: SolveContext;
+  readonly inside?: SolveContext;
 }
 
 /** A search that lands on the probe `p`. */
 const landedOn = (p: Probe, slope: number, bracket?: Bracket): Found => ({
   ok: true,
-  tree: p.tree,
+  pass: p.pass,
   x: p.x,
   slope,
   ...(bracket ? { bracket } : {}),
-  ...(p.inner && 'x' in p.inner ? { inner: p.inner } : {}),
+  ...(p.inner ? { inner: p.inner } : {}),
   ...(p.inside ? { inside: p.inside } : {}),
 });
 
-/** How the search of a set ended. `ok` only for an answer that was reached; every failure carries the
- *  last evaluation and the outcome that names it. */
+/** A search or a set of them that found nothing. */
+interface NotFound {
+  readonly ok: false;
+  /** The param whose search failed. */
+  readonly u: Unknown;
+  /** The calculation that shows why, and the solve as it stood there. */
+  readonly pass: Pass;
+  readonly on: SolveContext;
+  readonly failure: SolveFailure;
+  readonly cause: Cause;
+}
+
+/** How the search of a set ended. `ok` only for an answer that was reached. */
 type Outcome =
   | {
-      ok: true;
-      tree: SheetResult;
-      sweeps?: number;
+      readonly ok: true;
+      readonly pass: Pass;
+      readonly sweeps?: number;
       /** The solve as what was found again at the answer left it (SearchStep.inside). */
-      inside?: SolveContext;
+      readonly inside?: SolveContext;
     }
-  | { ok: false; tree: SheetResult; failure: SolveFailure; cause: Cause };
+  | NotFound;
 
-/** A search's answer: where the unknown landed, the evaluation of the tree there, and the relation's
- *  slope at the root — what converts the param's tolerance into the relation's units wherever the
- *  relation is read again (see holdsAt). */
-type Found =
-  | ({ ok: true; tree: SheetResult } & Landed)
-  | { ok: false; tree: SheetResult; failure: SolveFailure; cause: Cause };
+/** A search's answer: where the unknown landed, the calculation there, and the relation's slope at the
+ *  root, which converts the param's tolerance into the relation's units wherever the relation is
+ *  read again (see holdsAt). */
+type Found = ({ readonly ok: true; readonly pass: Pass } & Landed) | NotFound;
 
 /** The last stretch a search closed on: its two ends read the relation with opposite signs, or are
  *  one point where it reads exactly zero, so the exact root lies inside it wherever the relation is
@@ -5050,15 +2050,13 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
 
   const found = ends(s);
   if ('ok' in found) return found;
-  const { lo, hi, stretch } = found;
+  const { lo, hi, whole, stretch } = found;
   const gLo = lo.g as number;
   const gHi = hi.g as number;
   // Both ends must read the design for no crossing to be a finding about it: each the range's own
   // end (none stepped past a stretch that was not read), and neither with a device read beyond its
   // table or refused.
-  const endsRead =
-    stepsOf(stretch).length === 0 &&
-    [lo, hi].every((e) => !outsideIn(e.res).length && !refusedIn(e.res).length);
+  const endsRead = whole && [lo, hi].every((e) => !offTable(e.pass, u.path));
   ctx.searchedEnds.set(u.id, { u, lo, hi, endsRead, alone: also.length === 0 });
   // Stepping in from one end can come all the way back to the other: as far as halving can tell,
   // the relation evaluates at that end alone, which shows nothing about the rest of the range.
@@ -5066,17 +2064,12 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     return gLo === 0
       ? landedOn(lo, 0, [lo.x, lo.x])
       : s.fail(
-          unevaluableCause(
-            s.data(),
-            {
-              where: 'one-point',
-              // The two ends met, so either gives the point: the one stepped in holds the reason.
-              end: stretch.find((e) => e.stepped !== undefined) ?? stretch[0],
-              stepped: stepsOf(stretch),
-            },
-            '',
-            undefined,
-          ),
+          unevaluableCause(s.data(), {
+            where: 'one-point',
+            // The two ends met, so either gives the point: the one stepped in holds the reason.
+            end: stretch().find((e) => e.stepped !== undefined) ?? stretch()[0],
+            stepped: stepsOf(stretch()),
+          }),
           lo,
         );
   const unsingled = degenerate(s, lo, hi, stretch);
@@ -5104,7 +2097,7 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     const data = s.data();
     return s.fail(
       noSolutionCause(
-        { ...data, ends: stretch, ended: { kind: 'sign' } },
+        { ...data, ends: stretch(), ended: { kind: 'sign' } },
         endsRead,
         endsRead
           ? nest
@@ -5164,7 +2157,7 @@ function searchWith(ctx: SolveContext, s: Searcher, { also, nest }: How): Found 
     if (s.probes() >= SEARCH_MAX_PROBES)
       return s.fail({
         kind: 'limit',
-        data: { members: [s.data()], limit: 'probes', count: SEARCH_MAX_PROBES, ends: stretch },
+        data: { members: [s.data()], limit: 'probes', count: SEARCH_MAX_PROBES, ends: stretch() },
       });
     if (Math.abs(e) >= tol1 && Math.abs(fa) > Math.abs(fb)) {
       const r0 = fb / fa;
@@ -5219,7 +2212,7 @@ interface Searcher {
   u: Unknown;
   /** The unknown's tolerance at `x`, in its own units (tolAt). */
   tol(x: number): number;
-  /** The tree evaluated with the unknown at `x`; undefined when the budget ran out. */
+  /** The circuit calculated with the unknown at `x`; undefined when the budget ran out. */
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
   probes(): number;
@@ -5261,7 +2254,7 @@ interface Step {
   reason: string;
   outside?: OutsideTable;
   /** The first item that failed at the point, where no read beyond a table explains it. */
-  failed?: { ref: ItemRef; cause: Cause };
+  failed?: Stopped;
 }
 
 function searcher(
@@ -5275,35 +2268,38 @@ function searcher(
   const tol = (x: number): number => tolAt(u, x, solveTolRel);
   let probes = 0;
   let stopped = false;
-  let last: SheetResult | undefined;
-  /** A failed search, carrying `at` — the evaluation that shows why — or else the last one. */
+  let last: Pass | undefined;
+  /** A failed search, carrying `at`, the probe that shows why, or else the last calculation. */
   const fail = (cause: Cause, at?: Probe): Found => {
-    // Only the budget can stop a search before its first probe; the tree is evaluated once even
+    // Only the budget can stop a search before its first probe; the circuit is calculated once even
     // then, so the failure still carries a result to read.
-    last ??= evaluateOnce(ctx, standingOf(ctx));
-    return { ok: false, tree: at?.tree ?? last, ...failOn(cause) };
+    last ??= evaluate(ctx);
+    return { ok: false, u, pass: at?.pass ?? last, on: at?.inside ?? ctx, ...failOn(cause) };
   };
   const data = (): SearchData => ({
     ...searchDataOf(ctx, u, also),
-    ...(nest ? { nested: { inner: nest.p.name } } : {}),
+    ...(nest ? { nested: { inner: pairNames(u, nest).inner } } : {}),
   });
-  /** The relation as the evaluation `tree` reads it, with the unknown at `x`. */
-  const read = (x: number, tree: SheetResult, found: Pick<Probe, 'inner' | 'inside'>): Probe => {
-    const { lhs, rhs } = relationSides(u, tree);
-    const at = { x, tree, res: resultAt(tree, u.path), ...found };
-    return lhs === undefined || rhs === undefined
-      ? { ...at, why: whyNot(u, tree) }
-      : { ...at, g: lhs - rhs, lhs, rhs };
+  /** The relation as `pass` reads it, with the unknown at `x`. */
+  const read = (x: number, pass: Pass, found: Pick<Probe, 'inner' | 'inside'>): Probe => {
+    const { lhs, rhs } = relationSides(pass, u);
+    let known: readonly Stopped[] | undefined;
+    return {
+      x,
+      pass,
+      ...found,
+      stopped: () => (known ??= stoppedAt(pass, found.inside ?? ctx, u)),
+      ...(lhs === undefined || rhs === undefined ? {} : { g: lhs - rhs, lhs, rhs }),
+    };
   };
   const probe = (x: number): Probe | undefined => {
     if (ctx.budget.left <= 0) return undefined;
     probes++;
     const at = { ...ctx.at, [u.id]: x };
-    if (nest) return nestedProbe(x, at);
+    if (nest) return nestedProbe(nest, x, at);
     const within = inside && runInside({ ...ctx, at }, inside);
-    const tree = within?.tree ?? evaluateOnce(ctx, standingOf(ctx, at));
-    last = tree;
-    const p = read(x, tree, within ? { inside: within.ctx } : {});
+    last = within?.pass ?? evaluate(ctx, at);
+    const p = read(x, last, within ? { inside: within.ctx } : {});
     // A relation that did not evaluate because the budget ran out inside this probe — a search
     // inside it stopping short — says nothing about this point: the search is out of budget, and
     // says so in the budget's words rather than as anything about the relation.
@@ -5312,17 +2308,23 @@ function searcher(
   /** A probe of the outer search of a pair: the inner member searched for with this one at `x`,
    *  and this relation read where it landed. Where the inner search finds nothing, this relation
    *  gives no number at `x`, and the probe carries the inner search's failure as the reason. */
-  function nestedProbe(x: number, at: Record<string, number>): Probe | undefined {
-    const inner = nest as Unknown;
+  function nestedProbe(inner: Unknown, x: number, at: Record<string, number>): Probe | undefined {
     const found = searchStaged({ ...ctx, at }, inner, { also: [u], inside });
-    last = found.tree;
-    if (!found.ok) {
-      if (outOfBudget(found.failure) || ctx.budget.left <= 0) return undefined;
-      const failure = { name: inner.p.name, failure: found.cause };
-      const res = resultAt(found.tree, u.path);
-      return { x, tree: found.tree, res, why: causeMessage(found.cause), inner: failure };
-    }
-    return read(x, found.tree, { inner: found });
+    last = found.pass;
+    if (found.ok) return read(x, found.pass, { inner: found });
+    if (outOfBudget(found.failure) || ctx.budget.left <= 0) return undefined;
+    // The calculation is the inner search's last trial, so an item that failed there says nothing
+    // about this relation, except where it is why the inner relation gave no number.
+    const path = pairNames(u, inner).inner.split(PATH_SEP);
+    const name = path.pop() as string;
+    return {
+      x,
+      pass: found.pass,
+      stopped: () =>
+        found.cause.kind === 'cannot-evaluate'
+          ? stoppedAt(found.pass, found.on, inner)
+          : [{ ref: { kind: 'search', path, name }, cause: found.cause }],
+    };
   }
   return {
     u,
@@ -5386,50 +2388,16 @@ function searcher(
   };
 }
 
-/** Every item that failed in one evaluation of the node, with its cause: what a point that does
- *  not evaluate was stopped by. A device read beyond its table is one, as `outside-table`. A
- *  requirement that fails and a statement that is false stop nothing from evaluating, so neither
- *  is one. */
-function failedAt(doc: SheetDoc, res: SheetResult): { ref: ItemRef; cause: Cause }[] {
-  return withFindings(itemsOf(doc, res), res.warnings, doc, 'evaluation').flatMap((i) =>
-    i.status === 'failed' && i.cause.kind !== 'fails' && i.cause.kind !== 'statement-false'
-      ? [{ ref: { kind: i.kind, path: i.path, name: i.name }, cause: i.cause }]
-      : [],
-  );
-}
-
 /** A point a search tried that gave no number, as UnevaluableAt holds it. */
 const unevaluablePoint = (s: Searcher, p: Probe): UnevaluablePoint => ({
   x: p.x,
-  reason: p.why ?? '',
-  failed: stoppedAt(s, p),
+  reason: whyNot(p.pass, s.u, p.stopped()),
+  failed: p.stopped(),
 });
 
-/** What stopped a probe that gave no number (failedAt). For the outer search of a pair whose inner
- *  search found nothing at the probe: the inner member's search item, with that search's cause. The
- *  probe's evaluation is the inner search's last trial, so an item that failed there says nothing
- *  about the outer relation. The exception is an inner search whose relation gave no number, which
- *  the items of its evaluation explain. A block with no table fails in every evaluation of the
- *  sheet, so it is one of them only where the relation reads it. */
-function stoppedAt(s: Searcher, p: Probe): { ref: ItemRef; cause: Cause }[] {
-  const inner = innerStopped(p);
-  if (inner) return inner;
-  const doc = writtenOf(s.u.doc);
-  const failed = failedAt(doc, p.res);
-  const noTable = (c: Cause): boolean => c.kind === 'not-read' && c.data.device !== undefined;
-  if (!failed.some((f) => noTable(f.cause))) return failed;
-  const read = devicesReadBy(doc, s.u.p.name);
-  return failed.filter(
-    (f) => !noTable(f.cause) || read.has(f.ref.path.join(PATH_SEP) || OWN_DEVICE),
-  );
-}
-
-/** The inner search's failure at a probe of a pair's outer search (see stoppedAt), as the item
- *  that stopped the probe; undefined where it found the inner member, or gave no number. */
-const innerStopped = (p: Probe): { ref: ItemRef; cause: Cause }[] | undefined =>
-  p.inner && 'failure' in p.inner && p.inner.failure.kind !== 'cannot-evaluate'
-    ? [{ ref: { kind: 'search', path: [], name: p.inner.name }, cause: p.inner.failure }]
-    : undefined;
+/** The two ends of what a search read, for a failure to report. What stopped the search short of an
+ *  end of its range takes a report of the circuit there, so it is read where a failure asks. */
+type Stretch = () => readonly [SearchEnd, SearchEnd];
 
 /** The two ends a search brackets between: the ends of the stated range, each stepped inward to
  *  the nearest point that evaluates where the relation does not evaluate there, with what each
@@ -5439,26 +2407,22 @@ const innerStopped = (p: Probe): { ref: ItemRef; cause: Cause }[] | undefined =>
  *  or a value found again at each point was not found there — so a search whose end moved has not
  *  read the range the circuit allows, and finding no crossing in what is left proves nothing about
  *  it. */
-function ends(
-  s: Searcher,
-): { lo: Probe; hi: Probe; stretch: readonly [SearchEnd, SearchEnd] } | Found {
+function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Stretch } | Found {
   const { u } = s;
   let lo = s.probe(u.lo);
   if (!lo) return s.exhausted();
   let hi = s.probe(u.hi);
   if (!hi) return s.exhausted();
-  let loStep: Step | undefined;
-  let hiStep: Step | undefined;
+  let badLo: Probe | undefined;
+  let badHi: Probe | undefined;
   /** Why an end was stepped in: the words of the point that failed, and the read beyond a table
    *  there, where there was one. */
   const stepOf = (bad: Probe): Step => {
-    const why = bad.why as string;
-    const [inner] = innerStopped(bad) ?? [];
-    if (inner) return { reason: why, failed: inner };
-    const outside = outsideIn(bad.res)[0];
-    if (outside) return { reason: why, outside };
-    const [failed] = stoppedAt(s, bad);
-    return { reason: why, ...(failed ? { failed } : {}) };
+    const stopped = bad.stopped();
+    const reason = whyNot(bad.pass, u, stopped);
+    const outside = outsideOf(stopped);
+    if (outside) return { reason, outside };
+    return { reason, ...(stopped[0] ? { failed: stopped[0] } : {}) };
   };
   if (lo.g === undefined || hi.g === undefined) {
     let mid: Probe | undefined;
@@ -5468,16 +2432,8 @@ function ends(
       // Three failed points show nothing about the rest of the range: a stretch that evaluates
       // between them, with a root in it, is not ruled out. So this is not "no solution".
       if (mid.g === undefined) {
-        const outside = outsideIn(lo.res)[0];
-        return s.fail(
-          unevaluableCause(
-            s.data(),
-            { where: 'nowhere', points: [lo, mid, hi].map((p) => unevaluablePoint(s, p)) },
-            lo.why as string,
-            outside,
-          ),
-          lo,
-        );
+        const points = [lo, mid, hi].map((p) => unevaluablePoint(s, p));
+        return s.fail(unevaluableCause(s.data(), { where: 'nowhere', points }, points[0]), lo);
       }
     }
     const at = mid ?? (lo.g === undefined ? hi : lo);
@@ -5487,27 +2443,25 @@ function ends(
     const nearHi = hi.g === undefined ? near[near.length - 1] : undefined;
     if (nearLo) {
       lo = nearLo.at;
-      loStep = stepOf(nearLo.bad);
+      badLo = nearLo.bad;
     }
     if (nearHi) {
       hi = nearHi.at;
-      hiStep = stepOf(nearHi.bad);
+      badHi = nearHi.bad;
     }
     if (nearLo?.before) hi = nearLo.before;
     if (nearHi?.before) lo = nearHi.before;
   }
-  return { lo, hi, stretch: [s.endOf(lo, loStep), s.endOf(hi, hiStep)] };
+  let read: ReturnType<Stretch> | undefined;
+  const stretch = (): ReturnType<Stretch> =>
+    (read ??= [s.endOf(lo, badLo && stepOf(badLo)), s.endOf(hi, badHi && stepOf(badHi))]);
+  return { lo, hi, whole: !badLo && !badHi, stretch };
 }
 
 /** A relation that singles out no value of its unknown across `lo`..`hi` (quoted as `range`): a
  *  held expression whose rest cancels its own param's term, or one that reads the same at both
  *  ends and the middle. Undefined when the relation does tell values apart. */
-function degenerate(
-  s: Searcher,
-  lo: Probe,
-  hi: Probe,
-  stretch: readonly [SearchEnd, SearchEnd],
-): Found | undefined {
+function degenerate(s: Searcher, lo: Probe, hi: Probe, stretch: Stretch): Found | undefined {
   const { u } = s;
   const gLo = lo.g as number;
   const gHi = hi.g as number;
@@ -5523,7 +2477,7 @@ function degenerate(
         noSolutionCause(
           {
             ...s.data(),
-            ends: stretch,
+            ends: stretch(),
             ended: { kind: 'hold-flat', moves: Math.abs(gHi - gLo), own },
           },
           false,
@@ -5541,7 +2495,7 @@ function degenerate(
     if (!mid) return s.exhausted();
     if (mid.g === gLo)
       return s.fail(
-        noSolutionCause({ ...s.data(), ends: stretch, ended: { kind: 'flat' } }, false),
+        noSolutionCause({ ...s.data(), ends: stretch(), ended: { kind: 'flat' } }, false),
         hi,
       );
   }
@@ -5565,7 +2519,7 @@ function acceptClosed(
   s: Searcher,
   lo: Probe,
   hi: Probe,
-  stretch: readonly [SearchEnd, SearchEnd],
+  stretch: Stretch,
   b: Probe,
   c: Probe,
   narrow: boolean,
@@ -5613,7 +2567,7 @@ function acceptClosed(
       noSolutionCause(
         {
           ...s.data(),
-          ends: stretch,
+          ends: stretch(),
           ended: { kind: 'step', at: s.endOf(b), band: bandAt(b, slope, tol) },
         },
         false,
@@ -5640,7 +2594,7 @@ function acceptClosed(
  */
 function stepAround(
   s: Searcher,
-  stretch: readonly [SearchEnd, SearchEnd],
+  stretch: Stretch,
   next: Probe,
   b: Probe,
   c: Probe,
@@ -5656,49 +2610,52 @@ function stepAround(
   if (!(stuck && next.x > stuck[0] && next.x < stuck[1]) && (pb !== b || pc !== c))
     // pb keeps b's sign and pc keeps c's, so they still bracket the crossing.
     return { half: [pb, pc], stuck: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)] };
-  const outside = outsideIn(nearB.bad.res)[0];
+  const points = [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s, p));
   return s.fail(
     unevaluableCause(
       s.data(),
       {
         where: 'crossing',
-        ends: stretch,
+        ends: stretch(),
         between: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)],
-        reason: nearB.bad.why as string,
-        points: [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s, p)),
+        reason: points[1].reason,
+        points,
       },
-      nearB.bad.why as string,
-      outside,
+      points[1],
     ),
     next,
   );
 }
 
-/** An unknown's tolerance in its relation's units, where the evaluation `tree` puts it: its slope
- *  at the root times its own tolerance there (tolAt), widened by the relation's rounding
- *  (roundingOf). A relation read within it puts the param within that tolerance of its root, by
- *  the slope its last search read. */
+/** An unknown's tolerance in its relation's units, where a calculation puts it: its slope at the root
+ *  times its own tolerance there (tolAt), widened by the relation's rounding (roundingOf). A
+ *  relation read within it puts the param within that tolerance of its root, by the slope its last
+ *  search read. */
 function tolOf(
   u: Unknown,
-  tree: SheetResult,
+  pass: Pass,
   slope: Readonly<Record<string, number>>,
   tolRel: number,
 ): number {
-  const { lhs, rhs } = relationSides(u, tree);
-  const x = resultAt(tree, u.path).values[u.p.name] ?? u.span;
+  const { lhs, rhs } = relationSides(pass, u);
+  const x = solvedAt(pass, u) ?? u.span;
   return slope[u.id] * tolAt(u, x, tolRel) + roundingOf(lhs, rhs);
 }
 
-/** Whether an unknown's relation, read from an evaluation, is within its tolerance (tolOf) — the
+/** The value of a solved param in a calculation. */
+const solvedAt = ({ of, values }: Pass, { id }: Pick<Unknown, 'id'>): number | undefined =>
+  values[of.order.cell.get(`p:${id}`) as number];
+
+/** Whether an unknown's relation, read from a calculation, is within its tolerance (tolOf) — the
  *  test a settled set and a verified solve both apply. */
 function holdsAt(
   u: Unknown,
-  tree: SheetResult,
+  pass: Pass,
   slope: Readonly<Record<string, number>>,
   tolRel: number,
 ): boolean {
-  const g = relationAt(u, tree);
-  return g !== undefined && Math.abs(g) <= tolOf(u, tree, slope, tolRel);
+  const g = relationAt(pass, u);
+  return g !== undefined && Math.abs(g) <= tolOf(u, pass, slope, tolRel);
 }
 
 /** A param where its search landed: its value and its slope, and those of every param found with it
@@ -5734,7 +2691,7 @@ function land(ctx: SolveContext, u: Unknown, { x, slope, inside }: Landed): void
 function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInside): Outcome {
   const { solveSweeps, solveTolRel } = ctx.settings;
   const { doc } = set[0];
-  let tree: SheetResult | undefined;
+  let pass: Pass | undefined;
   /** What was found again at the last landing (SearchStep.inside). */
   let kept: SolveContext | undefined;
   let moves: number[] = [];
@@ -5742,7 +2699,7 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
     moves = set.map(() => 0);
     // On the first sweep a member that finds nothing — no root, or nothing that evaluates — was
     // searched with members it reads still where they started: the middle of their ranges, or the
-    // simplified circuit's values (NodeRef.start). It is put back at the
+    // simplified circuit's values (Run.start). It is put back at the
     // end of that sweep's order and searched again once others have landed, and again after that
     // while something new has landed since it was last put back. Each putting back needs a new
     // landing, and a sweep has only so many, so this ends. Only a budget that ran out, which
@@ -5776,8 +2733,7 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
         );
         const declared = declaredOn(doc);
         return {
-          ok: false,
-          tree: found.tree,
+          ...found,
           // The member that failed keeps its own cause, with the set it was one of; a budget
           // that ran out is the set's own failure.
           ...failOn(
@@ -5797,16 +2753,16 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
       }
       moves[i] = Math.abs(found.x - ctx.at[u.id]);
       land(ctx, u, found);
-      tree = found.tree;
+      pass = found.pass;
       kept = found.inside;
       landed++;
     }
-    // `tree` is the last member's accepted probe, evaluated with every other member at the value
+    // `pass` is the last member's accepted probe, calculated with every other member at the value
     // it landed on in this sweep.
-    if (set.every((u) => holdsAt(u, tree as SheetResult, ctx.slope, solveTolRel)))
+    if (set.every((u) => holdsAt(u, pass as Pass, ctx.slope, solveTolRel)))
       return {
         ok: true,
-        tree: tree as SheetResult,
+        pass: pass as Pass,
         sweeps: sweep + 1,
         ...(kept ? { inside: kept } : {}),
       };
@@ -5818,7 +2774,9 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
   const declared = declaredOn(doc);
   return {
     ok: false,
-    tree: tree as SheetResult,
+    u: set[worst],
+    pass: pass as Pass,
+    on: kept ?? ctx,
     ...failOn({
       kind: 'did-not-settle',
       data: {
@@ -5837,6 +2795,14 @@ function settle(ctx: SolveContext, set: readonly Unknown[], inside?: SearchInsid
       },
     }),
   };
+}
+
+/** The two members of a pair by their names in the sheet that holds both. */
+function pairNames(outer: Unknown, inner: Unknown): PairNames {
+  let from = 0;
+  const [a, b] = [outer.path, inner.path];
+  for (let i = 0; i < a.length && a[i] === b[i]; i++) if (a[i] === PATH_SEP) from = i + 1;
+  return { outer: outer.id.slice(from), inner: inner.id.slice(from) };
 }
 
 /**
@@ -5873,7 +2839,7 @@ function nestedPair(ctx: SolveContext, set: readonly Unknown[], inside?: SearchI
   if (first.ok || first.cause.kind === 'no-solution' || outOfBudget(first.failure)) return first;
   const second = nestedSearch(ctx, inner, outer, inside);
   if (second.ok || second.cause.kind === 'no-solution') return second;
-  return { ok: false, tree: first.tree, ...failOn(swapTried(first.cause)) };
+  return { ...first, ...failOn(swapTried(first.cause)) };
 }
 
 /** A failed outer search of a pair, marked as one whose pair was also searched with the roles
@@ -5911,131 +2877,36 @@ function nestedSearch(
   const at = found.inner as Landed;
   land(ctx, inner, at);
   land(ctx, outer, found);
-  const names = { outer: outer.p.name, inner: inner.p.name };
+  const names = pairNames(outer, inner);
   ctx.pairs.set(outer.id, names);
   ctx.pairs.set(inner.id, names);
-  return { ok: true, tree: found.tree, ...(at.inside ? { inside: at.inside } : {}) };
-}
-
-/** One sheet of a tree as its solve finds it before anything is searched. */
-interface OpenSheet {
-  /** Its path in the tree, as a prefix (Standing.path). */
-  readonly path: string;
-  readonly node: NodeRef;
-  readonly solving: Solving;
-  readonly gate?: StructureGate;
-  /** Its params whose relation does not read them (refusedParams). */
-  readonly refused: readonly string[];
-  /** Whether a block of it is not evaluated at all (blockRead). */
-  readonly unread: boolean;
-}
-
-/** What the solve of a tree reads of one sheet of it before it searches anything, and of each block
- *  below that is evaluated. Its params are filled in by refuseUnsearchable and solveTree. */
-interface Solving {
-  /** The sheet's own solved params that are searched. */
-  unknowns: Unknown[];
-  /** Those of them whose author's range lies outside the wiring's: refused before any search. */
-  outside: Unknown[];
-  /** Its solved params that are not searched, and why (Unsearched): what follows from one says so
-   *  in those words, never that a search did not find it. */
-  readonly unsearched: Map<string, Unsearched>;
-  /** Its params that are settled in a set of more than two. */
-  readonly together: Set<string>;
-  /** What the structure gate withholds from every evaluation of the sheet (see structureGateOf):
-   *  equations not evaluated, and whether the device is not sized. Its params are withheld as
-   *  not found. */
-  readonly gated?: {
-    readonly problems: readonly StructureFinding[];
-    /** Whether a problem reaches a param the sheet solves: it then has no design. */
-    readonly design: boolean;
-    readonly equations: ReadonlySet<string>;
-    readonly device: boolean;
-  };
-  readonly blocks: ReadonlyMap<string, Solving>;
-}
-
-/** The sheets of a tree from `node` down, each parent before its blocks: the structure gate of each
- *  read, and each block with its table and its share of what its parent was asked. */
-function openSheets(node: NodeRef, path = ''): OpenSheet[] {
-  const refused = refusedParams(node);
-  const gate = structureGateOf(node, refused);
-  const below: OpenSheet[] = [];
-  const blocks = new Map<string, Solving>();
-  const seen = new Set<string>();
-  let unread = false;
-  for (const block of membersOf(node.doc)) {
-    const read = blockRead(node, block, seen);
-    if (!('at' in read)) unread = true;
-    if (!('at' in read) || isLine(read.at)) continue;
-    const child: NodeRef = {
-      ...node,
-      doc: read.at,
-      table: read.table,
-      depth: node.depth + 1,
-      found: node.found?.blocks.get(block.name),
-      imposed: imposedFor(block.name, node.imposed, undefined).imposed,
-    };
-    const sheets = openSheets(child, `${path}${block.name}${PATH_SEP}`);
-    blocks.set(block.name, sheets[0].solving);
-    below.push(...sheets);
-  }
-  const solving: Solving = {
-    unknowns: [],
-    outside: [],
-    unsearched: new Map(),
-    together: new Set(),
-    blocks,
-    ...(gate
-      ? {
-          gated: {
-            problems: gate.problems,
-            design: gate.params.size > 0,
-            equations: new Set(gate.equations),
-            device: gate.device,
-          },
-        }
-      : {}),
-  };
-  return [{ path, node, solving, refused, unread, ...(gate ? { gate } : {}) }, ...below];
+  return { ok: true, pass: found.pass, ...(at.inside ? { inside: at.inside } : {}) };
 }
 
 /**
- * The params of one sheet that no search can find, and the failures that say why, added to
- * `ctx.unfound` and `ctx.failed`: what the structure gate withholds, each param whose declaration
- * cannot be solved as written, each whose relation does not read it, and each that waits on a block
- * that is not evaluated. Returns the sheet's params that are left to search. `stored` evaluates the
- * tree with every solved param at its stored value.
+ * The params of the sheet at `path` that no search can find, and the failures that say why, added to
+ * `ctx.unfound` and `ctx.failed`: each param whose declaration cannot be solved as written, and each
+ * whose relation does not read it. What the structure gate withholds fails with the sheet.
  */
-function refuseUnsearchable(
-  ctx: SolveContext,
-  { path, node, solving, gate, refused, unread }: OpenSheet,
-  stored: () => SheetResult,
-): Unknown[] {
-  const { doc, found, imposed } = node;
-  const { unsearched } = solving;
-  const unfound = (n: string): boolean => ctx.unfound.has(`${path}${n}`);
-  const notFound = (n: string, cause = n): void => void ctx.unfound.set(`${path}${n}`, cause);
-  const fail = (
-    cause: Cause,
-    about: Pick<Failed, 'param' | 'params'> = {},
-    tree = stored(),
-  ): void =>
-    void ctx.failed.push({ path, probe: resultAt(tree, path), ...failOn(cause), ...about });
+function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): void {
+  const { ranges, gates, options } = ctx.run;
+  const { unsearched } = ctx.sheets.get(path) as Solving;
+  const imposed = (n: string): boolean => isImposed(options.imposed, `${path}${n}`);
+  const notFound = (n: string): void =>
+    void ctx.unfound.set(`${path}${n}`, { level: path, name: n });
+  const fail = (cause: Cause, about: Pick<Failed, 'param' | 'params'> = {}): void =>
+    void ctx.failed.push({ path, ...failOn(cause), ...about });
   // A problem that reaches the design itself (a searched param, the device) leaves the sheet with
   // no design: the sheet's item fails with it. One confined to equations leaves the design standing;
   // each equation it is about fails with it instead (itemsOf), and the run goes on.
-  if (gate && (gate.params.size || gate.device)) {
-    for (const n of gate.params) notFound(n, STRUCTURE);
+  const gate = gates.levels.get(path);
+  if (gate?.design)
     fail(
       structureCause(
         gate.problems,
         [...new Set(doc.params.map((p) => p.name))].filter((n) => gate.params.has(n)),
       ),
-      {},
-      evaluateOnce(ctx, standingOf(ctx, {})),
     );
-  }
   // One home for the structural checks (validateSheet raises the same words as errors); checked
   // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
   // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
@@ -6045,13 +2916,13 @@ function refuseUnsearchable(
   // other solved param is searched where its relation reads none of them.
   // An imposed param takes its value and is not searched: no declaration of it is read, so none can
   // be a problem (a missing range touches nothing).
-  let rest = doc.params.filter((p) => !isImposed(imposed, p.name));
+  let rest = doc.params.filter((p) => !imposed(p.name));
   const nextIssue = (): ReturnType<typeof constraintIssue> =>
     constraintIssue(rest, (p) => {
-      const f = found?.ranges.get(p.name);
+      const f = ranges.get(`${path}${p.name}`);
       return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
     });
-  let first = !gate || !(gate.params.size || gate.device);
+  let first = !gate?.design;
   for (let issue = nextIssue(); issue; issue = nextIssue()) {
     const { params: names, message } = issue;
     for (const n of names) {
@@ -6075,50 +2946,31 @@ function refuseUnsearchable(
     first = false;
     rest = rest.filter((p) => !names.includes(p.name));
   }
-  // A param whose relation does not read it is not searched either: a search would read the same
-  // value everywhere and single nothing out. Each is refused on its own item in validation's own
-  // words, so a reader of both meets each refusal once, on the item validation's finding is about.
-  for (const n of refused) {
-    const p = doc.params.find((q) => q.name === n);
-    if (!p || unfound(n) || isImposed(imposed, n)) continue;
-    notFound(n);
-    unsearched.set(n, 'not-read');
-    fail(
-      {
-        kind: 'not-determined',
-        data: { why: 'decision-missing', names: [n], message: notReadMessage(p) },
-      },
-      { param: n },
-    );
+  // A param whose relation does not move with it is not searched either: a search would read the
+  // same value everywhere and single nothing out. Each is refused on its own item in validation's
+  // own words, so a reader of both meets each refusal once.
+  for (const { name } of doc.params) {
+    const id = `${path}${name}`;
+    if (!gates.unread.has(id) || ctx.unfound.has(id) || imposed(name)) continue;
+    notFound(name);
+    unsearched.set(name, 'not-read');
+    fail(structureCause([undeterminedBy(name)]), { param: name });
   }
-  // A solved param whose relation reads what a block that is not evaluated at all withholds
-  // (directly, or through this sheet's device or an equation) is not searched: no value of it
-  // gives that block a value. It waits on the block, as every other reader does, and the block's
-  // own item says why.
-  if (unread)
-    for (const [n, block] of waitingOnBlocks(
-      doc,
-      resultAt(stored(), path),
-      ownIn(path, ctx.unfound),
-      imposed,
-    ))
-      notFound(n, block);
-  return doc.params
-    .filter((p) => engineSolved(p) && !unfound(p.name) && !isImposed(imposed, p.name))
-    .map((p) => unknownOf(doc, p, { path, found }));
 }
 
 /** Refuses each param of the top sheet whose author's range lies wholly outside the one its wiring
- *  gives it (searchRanges): it is not found. */
-function refuseOutside(ctx: SolveContext, solving: Solving, stored: () => SheetResult): void {
-  const outside = searchRanges(ctx, solving.unknowns);
+ *  gives it (searchRanges): it is not found. One that its relation gives is calculated whatever its
+ *  author's range, so its range only bounds its neighbours. */
+function refuseOutside(ctx: SolveContext, solving: OpenSheet): void {
+  const outside = searchRanges(ctx.run.asked, [...solving.unknowns, ...solving.calculated]).filter(
+    ({ u }) => solving.unknowns.includes(u),
+  );
   if (!outside.length) return;
   solving.outside = outside.map((o) => o.u);
   const names = solving.outside.map((u) => u.p.name);
-  for (const n of names) ctx.unfound.set(n, n);
+  for (const n of names) ctx.unfound.set(n, { level: '', name: n });
   ctx.failed.push({
     path: '',
-    probe: stored(),
     ...failOn({
       kind: 'not-determined',
       data: {
@@ -6142,41 +2994,114 @@ function refuseOutside(ctx: SolveContext, solving: Solving, stored: () => SheetR
   });
 }
 
+/** The relations of a graph by the unknown each one determines, or by the param it is solved for. */
+const RELATIONS = new WeakMap<CircuitGraph, ReadonlyMap<string, StructureRelation>>();
+function relationsOf(graph: CircuitGraph): ReadonlyMap<string, StructureRelation> {
+  let known = RELATIONS.get(graph);
+  if (!known)
+    RELATIONS.set(
+      graph,
+      (known = new Map(graph.relations.map((x) => [x.determines ?? `p:${x.about}`, x]))),
+    );
+  return known;
+}
+
+/**
+ * What the relation of the solved param `id` follows from, where something it reads, directly or
+ * through other quantities, has no value whatever the searches find: the first such thing in the
+ * order that the expressions read them. That is a param not found, a block that is not evaluated, or
+ * what the structure gate withholds. A search of such a param has nothing to steer by. With
+ * `blocks`, only the blocks that are not evaluated count, and the params that wait on one.
+ */
+function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefined {
+  const { gates, options, circuit } = ctx.run;
+  const { graph, levels } = circuit;
+  const relations = relationsOf(graph);
+  const own = `p:${id}`;
+  const seen = new Set([own]);
+  const read = (x: StructureRelation): Origin | undefined => {
+    for (const v of x.reads) {
+      if (seen.has(v)) continue;
+      seen.add(v);
+      const name = v.slice('p:'.length);
+      const level =
+        v.startsWith('p:') || v.startsWith('e:') || v.startsWith('d:') ? sheetOf(name) : '';
+      if (!levels.has(level)) return unreadAt(levels, level);
+      if (v.startsWith('p:')) {
+        if (isImposed(options.imposed, name)) continue;
+        const from = ctx.unfound.get(name);
+        if (from && (!blocks || !levels.has(from.level))) return from;
+      }
+      const gate = blocks ? undefined : gates.withheld.get(v);
+      if (gate) return gate;
+      const by = relations.get(v);
+      const from = by && by.determines !== null ? read(by) : undefined;
+      if (from) return from;
+    }
+    // An output of a block whose sheet is not known is a name that nothing defines.
+    const at = x.unplaced ? levels.get(x.at ?? x.level) : undefined;
+    for (const n of at ? namesOf(x.expr) : []) {
+      const block = splitProvide(n)?.[0];
+      const member = at!.place.members.find((m) => m.name === block);
+      if (member && at!.unread.get(member)?.own)
+        return { level: `${at!.path}${member.name}${PATH_SEP}`, name: STRUCTURE };
+    }
+    return undefined;
+  };
+  const relation = relations.get(own);
+  return relation && read(relation);
+}
+
+/** Every param of `among` that waits on something not found (waitsOn), added to those not found, and
+ *  every one that waits on one of them. */
+function withholdReaders(ctx: SolveContext, among: Iterable<string>, blocks = false): void {
+  const left = new Set([...among].filter((id) => !ctx.unfound.has(id)));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const id of left) {
+      const from = waitsOn(ctx, id, blocks);
+      if (!from) continue;
+      ctx.unfound.set(id, from);
+      left.delete(id);
+      grew = true;
+    }
+  }
+}
+
 /**
  * Finds the params of `steps`, one step after the other, each with every earlier one held at the
- * values it landed on, and returns the tree evaluated with all of them where they landed. A step of
- * one is one search; a step of two is a search inside a search (nestedPair); a larger one is settled
- * by a fixed number of sweeps (settle).
+ * values it landed on, and returns the circuit calculated with all of them where they landed. A step
+ * of one is one search; a step of two is a search inside a search (nestedPair); a larger one is
+ * settled by a fixed number of sweeps (settle).
  *
  * A step that fails is not found, each of its params its own cause, and the search goes on. A later
  * one is then searched only where its relations read nothing that was not found, because what reads
  * such a value has nothing to steer by; otherwise it is not found either, as following from what it
  * reads. A step that holds a param not found is not found whole: its members read each other.
  */
-function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): SheetResult {
-  let last: SheetResult | undefined;
-  const now = (): SheetResult => (last ??= evaluateOnce(ctx, standingOf(ctx)));
-  const notFound = (names: readonly string[], causeOf: (id: string) => string): void => {
+function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): Pass {
+  let last: Pass | undefined;
+  /** The params not found so far, by what each follows from. */
+  const notFound = (names: readonly string[], causeOf: (id: string) => Origin): void => {
     for (const id of names) if (!ctx.unfound.has(id)) ctx.unfound.set(id, causeOf(id));
     last = undefined;
   };
   /** Finds one step, or says why it is not found; whether it was. */
-  const run = ({ path, names, inside }: SearchStep): boolean => {
-    const without = names.find((id) => ctx.unfound.has(id));
-    if (without !== undefined) {
-      const cause = ctx.unfound.get(without) as string;
-      notFound(names, () => cause);
-      return false;
-    }
-    const members = names.map((id) => ctx.unknowns.get(id) as Unknown);
-    if (ctx.unfound.size || path !== '') {
-      const reads = readersOfUnfound(ctx, now(), members);
-      if (reads.size) {
-        const cause = reads.values().next().value as string;
-        notFound(names, (id) => reads.get(id) ?? cause);
+  const run = ({ names, inside }: SearchStep): boolean => {
+    if (ctx.unfound.size) {
+      const waits = new Map(
+        names.flatMap((id) => {
+          const from = ctx.unfound.get(id) ?? waitsOn(ctx, id);
+          return from ? [[id, from] as const] : [];
+        }),
+      );
+      const [first] = waits.values();
+      if (first) {
+        notFound(names, (id) => waits.get(id) ?? first);
         return false;
       }
     }
+    const members = names.map((id) => ctx.unknowns.get(id) as Unknown);
     let outcome: Outcome;
     if (members.length === 1) {
       const [u] = members;
@@ -6189,25 +3114,25 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): SheetResult 
     } else if (members.length === 2) outcome = nestedPair(ctx, members, inside);
     else outcome = settle(ctx, members, inside);
     if (!outcome.ok) {
-      const { failure, cause, tree } = outcome;
+      const { failure, cause, pass, on, u } = outcome;
+      const { path } = u;
       const failed = failedParams(failure);
-      ctx.failed.push({ path, probe: resultAt(tree, path), failure, cause });
+      const from = new Report(pass, on).blockBehind(path, failed);
+      ctx.failed.push({ path, failure, cause, ...(from !== undefined ? { from } : {}) });
       notFound(names, (id) => {
-        const name = id.slice(path.length);
-        return failed.includes(name) ? name : failed[0];
+        const name = sheetOf(id) === path ? id.slice(path.length) : '';
+        return { level: path, name: failed.includes(name) ? name : failed[0] };
       });
       return false;
     }
-    if (path === '') ctx.sweeps = Math.max(ctx.sweeps, outcome.sweeps ?? 0);
+    if (members[0].path === '') ctx.sweeps = Math.max(ctx.sweeps, outcome.sweeps ?? 0);
     if (outcome.inside) {
       const { unfound, failed, pairs } = outcome.inside;
       for (const [id, cause] of unfound) ctx.unfound.set(id, cause);
       ctx.failed.push(...failed.slice(ctx.failed.length));
       for (const [id, pair] of pairs) ctx.pairs.set(id, pair);
     }
-    // A block says on its own report that a search inside a search found its pair, so the tree is
-    // read again once it has.
-    last = path !== '' && members.length === 2 ? undefined : outcome.tree;
+    last = outcome.pass;
     return true;
   };
   steps.forEach((step, i) => {
@@ -6217,15 +3142,12 @@ function runSteps(ctx: SolveContext, steps: readonly SearchStep[]): SheetResult 
     const { inside } = step;
     if (!found && inside && steps[i + 1]?.inside !== inside) last = runSteps(ctx, inside.steps);
   });
-  return now();
+  return last ?? evaluate(ctx);
 }
 
-/** What is found again at one trial of a search (SearchStep.inside), and the tree as it leaves it. It
+/** What is found again at one trial of a search (SearchStep.inside), and the circuit as it leaves it. It
  *  works on a copy of where the solve stands: only the trial the search lands on is kept (land). */
-function runInside(
-  given: SolveContext,
-  inside: SearchInside,
-): { ctx: SolveContext; tree: SheetResult } {
+function runInside(given: SolveContext, inside: SearchInside): { ctx: SolveContext; pass: Pass } {
   const ctx: SolveContext = {
     ...given,
     at: { ...given.at },
@@ -6235,7 +3157,7 @@ function runInside(
     pairs: new Map(given.pairs),
   };
   // Where something is not found, what is read can be withheld, so no answer is kept.
-  if (given.unfound.size) return { ctx, tree: runSteps(ctx, inside.steps) };
+  if (given.unfound.size) return { ctx, pass: runSteps(ctx, inside.steps) };
   const known = ctx.again.get(inside) ?? new Map();
   ctx.again.set(inside, known);
   const key = JSON.stringify(inside.reads.map((id) => given.at[id]));
@@ -6244,9 +3166,9 @@ function runInside(
     Object.assign(ctx.at, found.at);
     Object.assign(ctx.slope, found.slope);
     for (const [id, pair] of found.pairs) ctx.pairs.set(id, pair);
-    return { ctx, tree: evaluateOnce(ctx, standingOf(ctx)) };
+    return { ctx, pass: evaluate(ctx) };
   }
-  const tree = runSteps(ctx, inside.steps);
+  const pass = runSteps(ctx, inside.steps);
   if (!ctx.unfound.size) {
     const names = namesIn(inside.steps);
     const only = <T>(all: Iterable<[string, T]>): [string, T][] =>
@@ -6257,59 +3179,85 @@ function runInside(
       pairs: new Map(only(ctx.pairs)),
     });
   }
-  return { ctx, tree };
+  return { ctx, pass };
 }
 
 /** Every param that some steps find, with those found inside them. */
 const namesIn = (steps: readonly SearchStep[]): Set<string> =>
   new Set(steps.flatMap((s) => [...s.names, ...(s.inside ? namesIn(s.inside.steps) : [])]));
 
-/** A tree as its solve leaves it. */
+/** A circuit as its solve leaves it. */
 interface Solution {
-  /** The top sheet's evaluation, with how its searches ended. */
-  res: SheetResult;
-  /** The top node with what the solve read of it. */
-  node: NodeRef;
-  standing: Standing;
+  readonly report: Report;
+  /** Where the searches of the top sheet started, where the simplified circuit gave them a start. */
+  readonly start?: Start;
   /** Where the top sheet settled: the slope of each param's relation at its root (tolOf), and the
    *  most repetitions a set of its own params took, 0 where it has none. */
-  settled?: { slope: Readonly<Record<string, number>>; sweeps: number };
+  readonly settled?: { slope: Readonly<Record<string, number>>; sweeps: number };
+}
+
+/** The circuit of a run ready to be calculated: what the run holds, what the structure gate withholds
+ *  and the params not found. */
+function calculationOf(
+  { asked, circuit, gates, options }: Run,
+  unfound: Iterable<string>,
+): Calculation {
+  const { imposed, perturb } = options;
+  const unresolved = asked.resolveDevice?.ownDevice;
+  return new Calculation(circuit, {
+    withheld: new Set([...gates.withheld.keys(), ...[...unfound].map((id) => `p:${id}`)]),
+    loops: gates.loops,
+    ...(imposed ? { imposed } : {}),
+    ...(perturb
+      ? {
+          perturb: {
+            level: perturb.device === OWN_DEVICE ? '' : `${perturb.device}${PATH_SEP}`,
+            key: perturb.key,
+            factor: perturb.factor,
+          },
+        }
+      : {}),
+    ...(unresolved ? { unresolved } : {}),
+  });
 }
 
 /**
- * Resolve every solved param of a sheet and of its blocks — every param carrying a
- * `designConstraint` (a `hold` becomes one in a corner check) or a `solveFor`. Each has a relation
- * that must read zero and a range the author states — and, on the top sheet, where it is a wire's
- * level, the range the wiring puts its wire in (searchRanges) — and each is found by one-unknown
- * searches: the author's range first, then the rest of the wiring's (searchStaged, search). An
- * author's range wholly outside the wiring's is refused before anything is searched. The result
- * carries each param's range and where it came from (withRanges).
+ * Finds every solved param of a circuit: every param of a sheet or of a block that carries a
+ * `designConstraint` (a `hold` becomes one in a corner check) or a `solveFor`. One whose relation says
+ * what it equals is calculated with everything else (see calculate in structure.ts). Each other one
+ * has a relation that must read zero and a range the author states, and, on the top sheet, where it
+ * is a wire's level, the range the wiring puts its wire in (searchRanges). It is found by
+ * one-unknown searches: the author's range first, then the rest of the wiring's (searchStaged,
+ * searchWith). An author's range wholly outside the wiring's is refused before anything is searched.
  *
- * There is one list of searches for the tree, because a block is a part of the circuit like any
- * other: which value is found before which follows from what reads what, not from the sheet that
- * holds it. A block is evaluated and searches nothing. The params are grouped by the structural
- * analysis into sets that read each other, in the order their relations read each other
- * (searchPlan, runSteps): a device is read one quantity at a time, so a relation that reads a
- * device's gate voltage does not thereby read its current.
+ * There is one list of searches for the circuit, because a block is a part of it like any other:
+ * which value is found before which follows from what reads what, not from the sheet that holds it.
+ * The params are grouped by the structural analysis into sets that read each other, in the order
+ * their relations read each other (searchPlan, runSteps): a device is read one quantity at a time, so
+ * a relation that reads a device's gate voltage does not thereby read its current.
  *
- * The values a search starts from never come from the document: before anything is searched,
- * every solved param is placed at the middle of its stated range. So no stored value reaches any
- * evaluation of the solve, and the answer is the same whatever the panel was showing — the
- * stored value is a display default and nothing more.
+ * The values a search starts from never come from the document: before anything is searched, every
+ * searched param is placed at the middle of its range. So no stored value reaches any calculation of
+ * the solve, and the answer is the same whatever the panel was showing.
  *
- * Settled is reported only after VERIFICATION: every solved param's relation, read from the
- * evaluation that is returned, within its tolerance — each param within its own tolerance of its
- * root (tolAt), by the slope its search read. That evaluation has every solved param at its final
+ * Settled is reported only after verification: every searched param's relation, read from the
+ * calculation that is returned, within its tolerance — each param within its own tolerance of its
+ * root (tolAt), by the slope its search read. That calculation has every searched param at its final
  * value; a relation a missed dependency left behind would show here.
  */
-function solveTree(given: NodeRef): Solution {
-  const sheets = openSheets(given);
-  const { solving } = sheets[0];
+function solveTree(run: Run): Solution {
+  const { circuit, gates, options, settings } = run;
+  const sheets = new Map<string, OpenSheet>();
   const unknowns = new Map<string, Unknown>();
   const ctx: SolveContext = {
-    ...given,
-    solving,
+    run,
+    settings,
+    gates,
+    sheets,
     unknowns,
+    calc: calculationOf(run, []),
+    last: {},
+    budget: { left: settings.solveEvaluations },
     at: {},
     unfound: new Map(),
     failed: [],
@@ -6321,78 +3269,166 @@ function solveTree(given: NodeRef): Solution {
     seeded: new Set(),
     again: new Map(),
   };
-  const node: NodeRef = { ...given, solving };
-  let atStored: SheetResult | undefined;
-  const stored = (): SheetResult => (atStored ??= evaluateOnce(node));
-  // What no search can find, before any param counts as searched: an evaluation at the stored
-  // values says nothing of how a search ended.
-  const open = sheets.map((sheet) => refuseUnsearchable(ctx, sheet, stored));
-  sheets.forEach((sheet, i) => {
-    sheet.solving.unknowns = open[i];
-    for (const u of open[i]) unknowns.set(u.id, u);
-  });
-  if (solving.unknowns.length) refuseOutside(ctx, solving, stored);
+  const levels = [...circuit.levels.values()].flatMap(({ path, at }) =>
+    isLine(at) ? [] : [{ path, doc: at }],
+  );
+  for (const { path } of levels)
+    sheets.set(path, {
+      unknowns: [],
+      outside: [],
+      calculated: [],
+      unsearched: new Map(),
+      together: new Set(),
+    });
+  for (const { path, doc } of levels) refuseUnsearchable(ctx, path, doc);
+  const { sides } = ctx.calc.order;
+  for (const { path, doc } of levels) {
+    const open = doc.params
+      .filter((p) => {
+        const id = `${path}${p.name}`;
+        return (
+          engineSolved(p) &&
+          !ctx.unfound.has(id) &&
+          !gates.withheld.has(`p:${id}`) &&
+          !isImposed(options.imposed, id)
+        );
+      })
+      .map((p) => unknownOf(doc, path, p, run.ranges));
+    const sheet = sheets.get(path) as OpenSheet;
+    sheet.calculated = open.filter((u) => sides.get(u.id)?.calculated);
+    sheet.unknowns = open.filter((u) => !sides.get(u.id)?.calculated);
+    for (const u of sheet.unknowns) unknowns.set(u.id, u);
+  }
+  // A solved param whose relation reads what a block that is not evaluated would provide (directly,
+  // or through a device or an equation) is not searched: no value of it gives that block a value.
+  // It waits on the block, as every other reader does, and the block's own item says why.
+  withholdReaders(ctx, unknowns.keys(), true);
+  for (const [path, sheet] of sheets)
+    sheet.unknowns = sheet.unknowns.filter((u) => {
+      const open = !ctx.unfound.has(`${path}${u.p.name}`);
+      if (!open) unknowns.delete(u.id);
+      return open;
+    });
+  const top = sheets.get('') as OpenSheet;
+  refuseOutside(ctx, top);
+  ctx.calc = calculationOf(run, ctx.unfound.keys());
 
   // A param held at the simplified circuit's value while the others of its group are searched only
   // where the full circuit's wiring allows that value; anywhere else at the middle of its range.
-  const all = [...unknowns.values()];
-  const start = given.start ? startInWiring(node, all, given.start) : {};
-  for (const u of all) {
-    ctx.at[u.id] = start[u.id] ?? (u.lo + u.hi) / 2;
-    if (start[u.id] !== undefined) ctx.seeded.add(u.id);
+  const start = run.start ? startInWiring(ctx, top, run.start) : undefined;
+  for (const u of unknowns.values()) {
+    const from = start?.held[u.id];
+    ctx.at[u.id] = from ?? middleOf(u);
+    if (from !== undefined) ctx.seeded.add(u.id);
   }
-  const steps = searchPlan(given.doc, given.assume ?? [], [
-    ...unknowns.keys(),
-    ...ctx.unfound.keys(),
-  ]);
-  const solvingAt = new Map(sheets.map((s) => [s.path, s.solving]));
-  const markTogether = ({ path, names, inside }: SearchStep): void => {
+  const steps = searchPlan(circuit.graph, [...unknowns.keys()]);
+  const markTogether = ({ names, inside }: SearchStep): void => {
     if (names.length > 2)
-      for (const id of names) solvingAt.get(path)?.together.add(id.slice(path.length));
+      for (const id of names) sheets.get(sheetOf(id))?.together.add(id.slice(sheetOf(id).length));
     inside?.steps.forEach(markTogether);
   };
   steps.forEach(markTogether);
 
-  let tree = runSteps(ctx, steps);
+  let pass = runSteps(ctx, steps);
   // Every param that landed is read again: one whose relation reads a value a later search moved is
   // off its tolerance, and is not found. Where a search failed, one that reads a param not found
-  // gives no number here, and withUnfound withholds it.
-  const { solveTolRel } = given.settings;
-  const off = all.filter(
+  // gives no number here, and withholdReaders withholds it.
+  const { solveTolRel } = settings;
+  const off = [...unknowns.values()].filter(
     (u) =>
       !ctx.unfound.has(u.id) &&
-      !holdsAt(u, tree, ctx.slope, solveTolRel) &&
-      (!ctx.failed.length || relationAt(u, tree) !== undefined),
+      !holdsAt(u, pass, ctx.slope, solveTolRel) &&
+      (!ctx.failed.length || relationAt(pass, u) !== undefined),
   );
-  for (const { path } of sheets) {
+  for (const { path } of levels) {
     const own = off.filter((u) => u.path === path);
-    if (own.length) ctx.failed.push(offTolerance(ctx, path, own, tree));
+    if (own.length) ctx.failed.push(offTolerance(ctx, path, own, pass));
   }
-  for (const u of off) ctx.unfound.set(u.id, u.p.name);
-  if (ctx.failed.length) tree = withUnfound(ctx);
-  const standing = standingOf(ctx);
-  const res = withOutcome(node, tree, standing);
+  for (const u of off) ctx.unfound.set(u.id, { level: u.path, name: u.p.name });
+  // The values of the params not found are trial values, not answers, and so is everything
+  // calculated from them. So the circuit is calculated once more without them: what reads one,
+  // directly or through other values, has no number, and what reads none of them reads the same.
+  // It needs no budget: only a search stops on a budget that ran out.
+  const without = (): Pass => {
+    withholdReaders(ctx, unknowns.keys());
+    return evaluate(ctx);
+  };
+  if (ctx.unfound.size) pass = without();
+  while (refuseBeyondWires(ctx, top, pass)) pass = without();
+  const report = new Report(pass, ctx);
   return {
-    res,
-    node,
-    standing,
-    ...(res.solve?.kind === 'settled' ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } } : {}),
+    report,
+    ...(start ? { start } : {}),
+    ...(report.at('').res.solve?.kind === 'settled'
+      ? { settled: { slope: ctx.slope, sweeps: ctx.sweeps } }
+      : {}),
   };
 }
 
+/**
+ * Refuses the first param of the top sheet, in the order they are calculated, that its relation gives a
+ * value beyond the range that the nodes around it permit: no circuit has that voltage, whether or not
+ * a transistor reads it. It is not found, and a search that read it failed or landed because of it,
+ * so what that search found is not an answer either. Whether there was one.
+ */
+function refuseBeyondWires(ctx: SolveContext, { calculated }: OpenSheet, pass: Pass): boolean {
+  const { graph } = ctx.run.circuit;
+  const { cell } = ctx.calc.order;
+  const { solveTolRel } = ctx.settings;
+  const place = new Map(ctx.calc.order.steps.map((s, i) => ['cell' in s ? s.cell : -1, i]));
+  const placeOfParam = (u: Unknown): number => place.get(cell.get(`p:${u.id}`) as number) as number;
+  for (const u of [...calculated].sort((a, b) => placeOfParam(a) - placeOfParam(b))) {
+    const x = solvedAt(pass, u);
+    const wires = u.range.wiring?.range;
+    if (x === undefined || !wires || ctx.unfound.has(u.id)) continue;
+    const tol = tolAt(u, x, solveTolRel);
+    if (x >= wires[0] - tol && x <= wires[1] + tol) continue;
+    const from = { level: u.path, name: u.p.name };
+    const rests = restsOn(graph, (r) => (r.determines === `p:${u.id}` ? [u.id] : []));
+    const relations = relationsOf(graph);
+    const reads = (id: string): boolean => {
+      const relation = relations.get(`p:${id}`);
+      return relation !== undefined && rests(relation).has(u.id);
+    };
+    const kept = ctx.failed.filter(
+      (f) => !failedParams(f.failure).some((n) => reads(`${f.path}${n}`)),
+    );
+    ctx.failed.splice(0, ctx.failed.length, ...kept);
+    for (const id of ctx.unfound.keys()) if (reads(id)) ctx.unfound.set(id, from);
+    ctx.unfound.set(u.id, from);
+    ctx.failed.push({
+      path: u.path,
+      param: u.p.name,
+      ...failOn({
+        kind: 'not-determined',
+        data: {
+          why: 'beyond-wires',
+          names: [u.p.name],
+          message:
+            `${u.what}: the statements of the sheet give ${valueText(u, x)}, and the nodes around it ` +
+            `permit ${valueText(u, wires[0])} to ${valueText(u, wires[1])}`,
+          beyond: { value: x, wires, ...(u.p.unit !== undefined ? { unit: u.p.unit } : {}) },
+        },
+      }),
+    });
+    ctx.calc = calculationOf(ctx.run, ctx.unfound.keys());
+    delete ctx.last.pass;
+    return true;
+  }
+  return false;
+}
+
 /** The failure of the params `off` of the sheet at `path`, whose relations read off their tolerance
- *  in `tree`. */
+ *  in `pass`. */
 function offTolerance(
   ctx: SolveContext,
   path: string,
   off: readonly Unknown[],
-  tree: SheetResult,
+  pass: Pass,
 ): Failed {
   const { solveTolRel: tolRel } = ctx.settings;
-  const probe = resultAt(tree, path);
   return {
     path,
-    probe,
     ...failOn({
       kind: 'did-not-settle',
       data: {
@@ -6402,13 +3438,13 @@ function offTolerance(
           kind: 'verification',
           tolRel,
           off: off.map((u) => {
-            const { lhs, rhs } = relationSides(u, tree);
-            const x = probe.values[u.p.name];
+            const { lhs, rhs } = relationSides(pass, u);
+            const x = solvedAt(pass, u);
             return {
               name: u.p.name,
               ...(lhs !== undefined ? { lhs } : {}),
               ...(rhs !== undefined ? { rhs } : {}),
-              tolerance: tolOf(u, tree, ctx.slope, tolRel),
+              tolerance: tolOf(u, pass, ctx.slope, tolRel),
               ...(x !== undefined && u.least <= Math.abs(x) && Math.abs(x) < u.span
                 ? { ofValue: true as const }
                 : {}),
@@ -6420,101 +3456,76 @@ function offTolerance(
   };
 }
 
-/** A pair's outer and inner member, by name. */
-interface PairNames {
-  readonly outer: string;
-  readonly inner: string;
-}
-
-/** Each search item of the node's own that was found in a set of several, marked with how: settled
- *  in a set by repetition, or found in a pair by a search inside a search. */
-function withSettledInSet(
-  res: SheetResult,
-  together: ReadonlySet<string> | undefined,
-  nested: ReadonlyMap<string, PairNames> | undefined,
-): SheetResult {
-  if ((!together?.size && !nested?.size) || !res.items) return res;
-  return {
-    ...res,
-    items: res.items.map((i) => {
-      if (
-        i.kind !== 'search' ||
-        i.path.length !== 0 ||
-        i.status !== 'ok' ||
-        i.attributes?.kind !== 'search'
-      )
-        return i;
-      const pair = nested?.get(i.name);
-      if (pair) return { ...i, attributes: { ...i.attributes, nested: pair } };
-      return together?.has(i.name)
-        ? { ...i, attributes: { ...i.attributes, settledInSet: true } }
-        : i;
-    }),
-  };
-}
-
-/** A tree's evaluation budget, whole (Settings.solveEvaluations). */
-const freshBudget = (settings: Settings): SolveBudget => ({
-  left: settings.solveEvaluations,
-  children: new Map(),
-});
-
-/**
- * The sheet solved on its simplified circuit (see SimplifiedReport), before the full circuit is:
- * each device a declaration covers is read as it says (simplifiedLine), and the solved params are
- * searched in the structural analysis's order, the sheet's own one at a time. `node` is the top
- * of the tree as the full circuit will be solved. It runs on a budget of its own, so the full
- * circuit's budget is untouched. The full circuit reads one thing back: where every solved param
- * was found here, its own searches start from these values (simplifiedStart). What this costs on
- * the full circuit is read once that is solved (withFullCircuit).
- */
+/** A sheet solved on its simplified circuit (simplifiedReport). */
 interface Simplified {
-  report: SimplifiedReport;
+  readonly report: SimplifiedReport;
+  readonly circuit: Circuit;
+  /** What each declaration of the circuit reads. */
+  readonly reads: ReadonlyMap<Declaration, SimplificationRead>;
   /** The solve of the simplified circuit, where it was searched. */
-  solution?: Solution;
+  readonly solution?: Solution;
   /** Each of the sheet's own solved params where the simplified circuit found it: the root its
    *  search landed on, before the report rounds one within its search's tolerance of zero. The
    *  full circuit starts from these and is held at them; the report shows `report.values`. */
-  values: Record<string, number>;
+  readonly values: Readonly<Record<string, number>>;
 }
 
-function simplifiedReport(node: NodeRef): Simplified {
-  const { doc, settings } = node;
-  const top: NodeRef = {
-    doc,
-    table: node.table,
-    resolveDevice: node.resolveDevice,
-    depth: 0,
-    budget: freshBudget(settings),
-    settings,
-    ...(node.found ? { found: node.found } : {}),
-    circuit: 'simplified',
-    path: [],
-    declared: new Map(),
-  };
-  const covered = noted(top.declared, declarationIn(doc.simplifications, doc, []), 'sheet:');
+/** Each declaration of a simplified circuit with the drain voltage that it reads in `pass`. */
+const readsOf = (pass: Pass): Map<Declaration, SimplificationRead> =>
+  new Map(
+    pass.of.circuit.declared.map((d): [Declaration, SimplificationRead] => {
+      const { name, at, vds } = d;
+      if (vds === 'own-gate') return [d, { name, vds, at }];
+      const values = valuesAt(pass, d.level);
+      const v = evalFinite(vds, values, scalarScope(values), NO_WARN, 'simplification vds');
+      return [d, { name, vds: v ?? NaN, at }];
+    }),
+  );
+
+/**
+ * The sheet solved on its simplified circuit (see SimplifiedReport), before the full circuit is:
+ * each device a declaration covers is read as it says (openCircuit), and the solved params are
+ * searched in the structural analysis's order, the sheet's own one at a time. `run` is the full
+ * circuit's. This one has a budget of its own, so the full circuit's budget is untouched. The full
+ * circuit reads one thing back: where every solved param was found here, its own searches start
+ * from these values (simplifiedStart). What this costs on the full circuit is read once that is
+ * solved (withFullCircuit).
+ */
+function simplifiedReport(full: Run): Simplified {
+  const { settings, gates, ranges } = full;
+  const asked: Asked = { ...full.asked, circuit: 'simplified' };
+  const { doc } = asked;
+  const circuit = openCircuit(asked);
   // The sheet's own solved params in the order the structural analysis gives under the
   // simplification covering the sheet. A group they leave together is not searched here. A param
   // whose relation does not read it is refused by the full circuit's solve, once; here it is held
   // at its value and left out, as no search of it would single anything out.
-  const refused = refusedParams(top);
+  const refused = doc.params.filter((p) => gates.unread.has(p.name)).map((p) => p.name);
   const held = Object.fromEntries(
     doc.params.flatMap((p) =>
       refused.includes(p.name) && Number.isFinite(p.value) ? [[p.name, p.value]] : [],
     ),
   );
-  const assume = covered ? [covered.name] : [];
+  const run: Run = {
+    asked,
+    circuit,
+    settings,
+    gates,
+    ranges,
+    options: Object.keys(held).length ? { imposed: held } : {},
+  };
   const own = doc.params.map((p) => p.name).filter((n) => !refused.includes(n));
-  const sets = searchOrderOfLines(doc, assume).map((s) => s.filter((n) => own.includes(n)));
+  const sets = searchSets(circuit.graph).map((s) => s.filter((n) => own.includes(n)));
   const order = sets.flat();
   const together = sets.filter((s) => s.length > 1);
   if (together.length) {
-    // Collect what the tree declares, without solving: one evaluation reads every declaration.
-    evaluateOnce(covered ? { ...top, covered } : top);
+    const reads = readsOf(calculationOf(run, []).run({}));
     const by = separatedBy(doc, together.flat());
     return {
+      circuit,
+      reads,
       report: {
-        declared: [...(top.declared as Map<string, SimplificationRead>).values()],
+        declared: [...reads.values()],
         outcome: 'not-separated',
         items: [],
         values: {},
@@ -6525,12 +3536,9 @@ function simplifiedReport(node: NodeRef): Simplified {
       values: {},
     };
   }
-  const solution = solveTree({
-    ...(covered ? { ...top, covered } : top),
-    assume,
-    ...(Object.keys(held).length ? { imposed: held } : {}),
-  });
-  const res = withItems(writtenOf(doc), withHeld(doc, solution.res));
+  const solution = solveTree(run);
+  const reads = readsOf(solution.report.pass);
+  const { res } = solution.report.at('');
   const items = (res.items ?? []).filter(
     (i) =>
       (i.kind === 'search' && !(i.path.length === 0 && refused.includes(i.name))) ||
@@ -6551,12 +3559,12 @@ function simplifiedReport(node: NodeRef): Simplified {
     const p = doc.params.find((q) => q.name === n);
     if (a?.kind !== 'search' || !p) return v;
     const [lo, hi] = a.range.range;
-    const tol = tolAt(unknownOf(doc, p, { found: node.found }), 0, settings.solveTolRel);
+    const tol = tolAt(unknownOf(doc, '', p, ranges), 0, settings.solveTolRel);
     return lo < 0 && 0 < hi && Math.abs(v) < tol ? 0 : v;
   };
   const shown = Object.fromEntries(Object.entries(values).map(([n, v]) => [n, shownOf(n, v)]));
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
-  // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
+  // Read again from the last calculation, a relation of the sheet's own that no longer holds was
   // moved by a search after its own: the order missed a dependency.
   const changed = items.flatMap((i) =>
     i.kind === 'search' &&
@@ -6573,7 +3581,7 @@ function simplifiedReport(node: NodeRef): Simplified {
       : [],
   );
   const report: SimplifiedReport = {
-    declared: [...(top.declared as Map<string, SimplificationRead>).values()],
+    declared: [...reads.values()],
     outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
     items,
     values: found ? shown : {},
@@ -6582,7 +3590,37 @@ function simplifiedReport(node: NodeRef): Simplified {
   };
   const units = found ? unitsOfSolved(doc, '', values) : {};
   if (Object.keys(units).length) report.units = units;
-  return { report, solution, values: found ? values : {} };
+  return { circuit, reads, report, solution, values: found ? values : {} };
+}
+
+/**
+ * The top result's blocks, each with how the simplified circuit reads its device
+ * (SheetBlockReport.simplification): the declaration that covers it, and whether it is
+ * diode-connected as stated, because no declaration changes how such a device is read.
+ */
+function withSimplificationReads(
+  simplified: Pick<Simplified, 'circuit' | 'reads'>,
+  blocks: readonly SheetBlockReport[],
+  path = '',
+): SheetBlockReport[] {
+  return blocks.map((r) => {
+    const here = `${path}${r.name}${PATH_SEP}`;
+    const level = simplified.circuit.levels.get(here);
+    if (!level) return r;
+    const { place, cover } = level;
+    return {
+      ...r,
+      ...(r.blocks ? { blocks: withSimplificationReads(simplified, r.blocks, here) } : {}),
+      ...(place.line
+        ? {
+            simplification: {
+              read: cover ? (simplified.reads.get(cover) as SimplificationRead) : null,
+              diode: place.line.diode === true,
+            },
+          }
+        : {}),
+    };
+  });
 }
 
 /** Where the full circuit's own solved params start: the simplified circuit's values, where it
@@ -6607,43 +3645,50 @@ function simplifiedStart(
  * tolerance the full solve holds it to (the slope its own search read, else the simplified one's).
  */
 function withFullCircuit(
-  node: NodeRef,
+  run: Run,
   { report, solution: simplified, values }: Simplified,
   full: Solution,
-  start: Readonly<Record<string, number>> | undefined,
 ): SimplifiedReport {
-  const { doc, settings } = node;
-  const own = doc.params.filter((p) => engineSolved(p)).map((p) => p.name);
+  const { asked, settings, ranges } = run;
+  const { doc } = asked;
+  const { sides } = full.report.pass.of.order;
+  const isCalculated = (n: string): boolean => sides.get(n)?.calculated === true;
+  // One that its relation gives starts nowhere: nothing searches for it.
+  const own = doc.params.filter((p) => engineSolved(p) && !isCalculated(p.name)).map((p) => p.name);
   const repetitions = full.settled?.sweeps;
-  const read = start ? STARTS_HELD.get(start) : undefined;
+  const read = full.start;
   const held = read?.held ?? {};
   const withStart: SimplifiedReport = {
     ...report,
     start: {
       from: own.filter((n) => n in held),
       middle: own.filter((n) => !(n in held)),
-      settled: !solveFailedIn(full.res),
+      settled: !solveFailedIn(full.report.at('').res),
       ...(repetitions ? { repetitions } : {}),
-      ...(read?.refused.length ? { refused: read.refused } : {}),
+      ...(read?.refused.length ? { refused: [...read.refused] } : {}),
       ...(read?.unsized ? { unsized: read.unsized } : {}),
       // A pair is a search inside a search, which starts from neither member's value: only a
       // member of a larger set is held while another is searched.
-      grouped: searchOrderOfLines(doc)
+      grouped: searchSets(run.circuit.graph)
         .map((set) => set.filter((n) => own.includes(n)))
         .filter((set) => set.length > 2)
         .flat(),
     },
   };
   if (report.outcome !== 'found' || !simplified) return withStart;
-  const at = evaluateOnce({ ...node, budget: freshBudget(settings), imposed: values });
+  const at = calculationOf({ ...run, options: { imposed: values } }, []).run({});
   // A device the held evaluation cannot size leaves every relation that reads it without a cost.
   const unread = unsizedIn(at);
-  const slope = (full.settled ?? simplified.settled)?.slope ?? {};
+  // The relation of a param that it gives moves one for one with the param.
+  const slope = {
+    ...Object.fromEntries([...sides].flatMap(([n, x]) => (x.calculated ? [[n, 1]] : []))),
+    ...(full.settled ?? simplified.settled)?.slope,
+  };
   const cost: SimplificationCost[] = [];
   for (const p of doc.params) {
     if (!engineSolved(p) || !(p.name in values) || !(p.name in slope)) continue;
-    const u = unknownOf(doc, p, { found: node.found });
-    const { lhs, rhs } = relationSides(u, at);
+    const u = unknownOf(doc, '', p, ranges);
+    const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
     const unit = sidesUnit(doc, u.lhs, u.rhs);
     cost.push({
@@ -6663,20 +3708,24 @@ function withFullCircuit(
   };
 }
 
-/** Each device of an evaluation that did not size, by its path, with its read beyond its table
- *  where that is why. */
-function unsizedIn(
-  res: Pick<SheetResult, 'sizing' | 'blocks'>,
-  at = '',
-): { device: string; outside?: OutsideTable }[] {
-  const out: { device: string; outside?: OutsideTable }[] = [];
-  const s = res.sizing;
-  if (s && !s.ok) {
-    const o = s.outside?.[0];
-    out.push({ device: at, ...(o ? { outside: { ...o, device: at || OWN_DEVICE } } : {}) });
-  }
-  for (const b of res.blocks ?? []) out.push(...unsizedIn(b, childPath(at, b.name)));
-  return out;
+/** Each transistor of a calculation that is not sized, by its path, with its read beyond its table
+ *  where that is why. One that waits on a value with no number is not here, because it follows from
+ *  what leaves that value without one. */
+const unsizedIn = (pass: Pass): { device: string; outside?: OutsideTable }[] =>
+  [...pass.of.circuit.levels.keys()].flatMap((path) => {
+    const report = pass.sized.get(path)?.report;
+    if (!report || report.ok) return [];
+    if (missingBehind(pass, statementOf(pass, path, report.given)).cells.size) return [];
+    const device = path.slice(0, -PATH_SEP.length);
+    const o = report.outside?.[0];
+    return [{ device, ...(o ? { outside: { ...o, device: device || OWN_DEVICE } } : {}) }];
+  });
+
+/** The statement of a transistor's line about the quantity that left it without a size, if one did. */
+function statementOf({ of: { order } }: Pass, path: string, quantity?: string): Reading[] {
+  const cell = order.cell.get(`s:${path}${quantity}`);
+  const step = cell === undefined ? undefined : order.givenBy.get(cell);
+  return step?.kind === 'statement' ? [step.reading] : [];
 }
 
 /** The unit of each solved param of a tree named in `values`, by the same path. */
@@ -6708,8 +3757,8 @@ function unitsOfSolved(
  * Each end's verdict says what that design, HELD FIXED (see coverage.ts), is there — conditional on
  * there being a design at all. Where the base run sizes the design, it has one when every device,
  * search and sheet item is ok (hasDesign); where it does not, no end has a verdict, because the
- * engine never landed on hardware to check — a failed solve withholds what it did not find
- * (withUnfound), and "the devices that do not read it sized" is nowhere near enough to have
+ * engine never landed on hardware to check — a failed solve withholds what it did not find,
+ * and "the devices that do not read it sized" is nowhere near enough to have
  * produced an instance. A value that gives no number and a check that fails do not gate: a centre
  * that misses its spec is still a design, and whether it holds across its claimed range is still a
  * real question.

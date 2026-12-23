@@ -2997,7 +2997,7 @@ describe('composition semantics (ratified)', () => {
     expect(validateSheet(doc).some((w) => w.rule === 'sheet-block-param')).toBe(false);
   });
 
-  it('a FORWARD sibling reference fails closed at eval and is named statically by the validator', () => {
+  it('a block can read a block that the file lists after it', () => {
     const doc: SheetDoc = {
       title: 'p',
       polarity: 'n',
@@ -3009,17 +3009,14 @@ describe('composition semantics (ratified)', () => {
         { name: 'a', doc: leaf('I_bias') },
       ],
     };
-    const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.blocks?.[0].verdict?.verdict).toBe(undefined);
-    expect(
-      validateSheet(doc).some(
-        (w) => w.rule === 'sheet-block-param' && /document order/.test(w.message),
-      ),
-    ).toBe(true);
+    const res = evaluateSheet(doc, dev);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.a__id).toBeCloseTo(20e-6, 12);
+    expect(res.values.b__id).toBeCloseTo(10e-6, 12);
+    expect(validateSheet(doc).filter((w) => w.rule === 'sheet-block-param')).toEqual([]);
   });
 
-  it('a child referencing the parent SIZED device fails closed (reverse coupling stays off)', () => {
+  it('a child reads the width of the device that its parent sizes', () => {
     const doc: SheetDoc = {
       title: 'p',
       polarity: 'n',
@@ -3034,8 +3031,8 @@ describe('composition semantics (ratified)', () => {
       blocks: [{ name: 'c', doc: leaf('I_bias'), params: { I_bias: 'W * 1e-3' } }],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.blocks?.[0].verdict?.verdict).toBe('undetermined'); // W is sized AFTER children — not in scope
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.c__id).toBeCloseTo(res.values.W * 1e-3, 15);
   });
 
   it('duplicate block names are skipped fail-closed even via the unvalidated entrypoint', () => {
@@ -3965,16 +3962,10 @@ describe('solved params — what the search guarantees', () => {
     for (const v of [-0.9, 0, 2.9, 100]) expect(at(v)).toBe(answer);
   });
 
-  it("verifies the answer it returns, in the param's terms: a dependency the plan could not see is reported, never returned settled", () => {
-    // The param `gm` is overwritten by the sized device's own gm (10 x I) once the device is
-    // sized, so A's relation exp(20*A) = exp(10 + 50*gm) reads the device — which reads I — while
-    // the structural plan reads the param and sees no edge from A to I. A is searched first, with
-    // I at the middle of its range (5.05e-5 A, so A lands at 0.5 + 50*5.05e-4/20 = 0.50126); I
-    // then lands at 2e-5 A, which moves A's root to 0.5005. A is 7.6e-4 of its range off — and
-    // the relation, an exponential, reads about 3.4e2 there against a whole-range spread of
-    // 4.9e8, which a tolerance in the relation's own units would wave through. In the param's
-    // terms (its slope at the root times 1e-6 of its range, about 0.45) it is far off, and the
-    // solve says it did not settle instead of returning it.
+  it('finds the current of a device before a param that reads its gm, where a param of the sheet is also named gm', () => {
+    // The relation exp(20*A) = exp(10 + 50*gm) reads the gm of the sized device, which is 10 x I and
+    // not the typed param. So I is found first, at 2e-5 A, although A comes first in the file, and A
+    // is 0.5 + 50*2e-4/20 = 0.5005.
     const doc: SheetDoc = {
       title: 'shadow',
       polarity: 'n',
@@ -3995,13 +3986,9 @@ describe('solved params — what the search guarantees', () => {
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
-    expect(solve).toEqual([
-      expect.stringMatching(
-        /^When the engine checked the solution, the two sides for A differed by 3\d\d\.$/,
-      ),
-    ]);
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.values.I).toBeCloseTo(2e-5, 9);
+    expect(Math.abs(res.values.A - 0.5005)).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
   it("settles a dependent pair to its root in the param's terms, even on a steep relation", () => {
@@ -4077,45 +4064,32 @@ describe('solved params — what the search guarantees', () => {
   });
 
   it('reads the slope at an exact root from just beside it, not from the bracket around it', () => {
-    // A's relation 100(A - r)^3 + 0.01(A - r) is hit exactly at A = r = 0.5 by the search's first
-    // halving, while the bracket still spans half the range — across it the slope is 25, at the
-    // root it is 0.01. r reads the shadowed `gm` (10 x I, see the verification test), which I
-    // then moves, so r ends 1.0e-4 lower and A sits that far off its root. By the slope at the
-    // root that is far outside A's tolerance and the solve says it did not settle; by the slope
-    // across the bracket it would pass, and a design 1e-4 of the range off would read settled.
-    const I0 = (1e-6 + 1e-4) / 2; // where I sits while A is searched: the middle of its range
+    // The relation 100(A - B)^3 + 0.01(A - B) is hit exactly at A = B = 0.5 by the first halving of
+    // the search, while the bracket still spans half the range. Across it the slope is 25, and at the
+    // root it is 0.01. B then moves by 1e-4. By the slope at the root, that leaves A far outside its
+    // tolerance, and A is searched again. By the slope across the bracket, A would pass where it is.
+    const p = (name: string, lhs: string, rhs: string): SheetVar => ({
+      name,
+      value: 0,
+      min: 0,
+      max: 1,
+      designConstraint: { lhs, rhs },
+    });
     const doc: SheetDoc = {
       title: 'exact root',
       polarity: 'n',
       params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'gm', value: 1 },
-        { name: 'I0', value: I0 },
-        {
-          name: 'A',
-          value: 0,
-          min: 0,
-          max: 1,
-          designConstraint: { lhs: '100*(A - r)^3 + 0.01*(A - r)', rhs: '0' },
-        },
-        { name: 'I', value: 0, min: 1e-6, max: 1e-4, designConstraint: { lhs: 'I*1e5', rhs: '2' } },
+        p('A', '100*(A - B)^3 + 0.01*(A - B)', '0'),
+        p('B', '2*B', '1.0002 + 0.001*(C - 0.5)'),
+        p('C', '2*C', '1 + 0.001*(A - 0.5)'),
       ],
-      givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
-      equations: [{ name: 'r', expr: '0.5 + (gm - 10*I0)/3' }],
+      equations: [],
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    // A did not verify, so it has no answer to show: withheld, as its own cause. I verified where
-    // it landed, and keeps that value.
-    expect(res.values.A).toBeUndefined();
-    expect(res.withheld?.A).toBe('A');
-    expect(res.values.I).toBeCloseTo(2e-5, 9);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
-      expect.stringMatching(
-        /^When the engine checked the solution, the two sides for A differed by 1\.02e-6\.$/,
-      ),
-    ]);
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.values.B).toBeCloseTo(0.5001, 6);
+    expect(Math.abs(res.values.A - res.values.B)).toBeLessThanOrEqual(2 * SOLVE_TOL_REL);
   });
 
   it('settles a solvable set the same way whichever member the document lists first', () => {
@@ -4482,9 +4456,9 @@ describe('solved params — what the search guarantees', () => {
     const res = evaluateSheet(one('x', 0, 0, 1, 1), dev);
     expect(res.warnings).toEqual([]);
     const doc = one('x', 0, 0, 1);
-    doc.params[0].designConstraint = { lhs: 'x', rhs: 'T/2 + 5' };
+    doc.params[0].designConstraint = { lhs: '2*x', rhs: 'T/2 + 5' };
     const msg = evaluateSheet(doc, dev).warnings.find((w) => w.rule === 'sheet-solve')?.message;
-    expect(msg).toContain('The constraint of x is x = T/2 + 5.');
+    expect(msg).toContain('The constraint of x is 2*x = T/2 + 5.');
   });
 
   it('validation refuses a relation that does not read the param it solves', () => {
@@ -4496,8 +4470,8 @@ describe('solved params — what the search guarantees', () => {
         .filter((w) => w.severity === 'error')
         .map((w) => w.message),
     ).toEqual([
-      'param "x": its relation y - (T) does not read x, so it cannot single x out — write the ' +
-        'relation in terms of the param it solves',
+      'Nothing determines x, since no relation moves with it. Give x a relation that moves with ' +
+        'it, or type its value.',
     ]);
     // A relation that reads x, even one that cancels it, is left to the search, which says so.
     const cancels = one('x - x + T', 1, 0, 1);
@@ -5978,8 +5952,11 @@ describe('a block whose inputs failed', () => {
     for (const name of ['a', 'b']) {
       const r = res.blocks?.find((x) => x.name === name);
       expect(r?.verdict?.verdict, name).toBe(undefined);
-      expect(r?.sizing, name).toBeUndefined();
-      expect(r?.checks, name).toEqual([]);
+      expect(r?.sizing?.ok, name).toBe(false);
+      expect(
+        r?.checks.map((c) => c.status),
+        name,
+      ).toEqual(['na', 'na']);
       expect(r?.provides, name).toEqual({});
     }
     // Nothing was sized for a or b, so nothing about their sizing is reported.
@@ -6002,9 +5979,10 @@ describe('a block whose inputs failed', () => {
     const waiting = res.warnings.filter((w) => w.rule === 'sheet-follow-on');
     expect(res.warnings.slice(0, waiting.length)).toEqual(waiting);
     expect(waiting.map((w) => w.message)).toEqual([
-      '1 value, 3 requirements and 1 transistor are not calculated, because the statements do ' +
-        'not determine G in block m.',
-      '2 blocks are not calculated, because the statements do not determine I in block m.',
+      '1 value, 1 requirement and 2 blocks are not calculated, because the statements do not ' +
+        'determine I in block m.',
+      '2 requirements and 1 transistor are not calculated, because the statements do not ' +
+        'determine G in block m.',
     ]);
   });
 

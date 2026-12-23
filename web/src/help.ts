@@ -188,7 +188,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   paramRole:
     'spec = the requirement (supply, load, targets) an adopter retargets freely; choice = the author’s decisions (gm/ID, L, bias current) tuned to meet it.',
   foundGroup:
-    'Values that nobody types: a search finds each one, for example the voltage of the tail node. The line under a value gives the range that was searched.',
+    'Values that nobody types: the engine finds each one, for example the voltage of the tail node. Where a search found the value, the line under it gives the range that was searched.',
   exampleSpec:
     'The specification this sheet opens with — supply, load and the targets it is checked against. Each target is a plausible number for a circuit of this class, chosen so the example evaluates; it is not a requirement of the circuit or of any application. Replace every one with your design’s own before reading a verdict as yours.',
   worstAt: `This is where the requirement comes closest to failing, or fails worst, over every corner measured. Only corners where the engine calculated every value are read.`,

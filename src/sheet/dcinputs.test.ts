@@ -4,13 +4,13 @@
 // not anything the engine computed.
 
 import { describe, it, expect } from 'vitest';
+import { withColumns } from '../demo';
 import { compileExpr } from '../derive';
 import { additiveCoefficient } from '../expr';
 import { dcInputs, EXAMPLES, exprRoots, runSheet, validateSheet } from './index';
 import { reachedGivens } from './validate';
-import { searchOrder, searchOrderOfLines } from './structure';
-import { cornerCheckShape } from './coverage';
-import { linesOf } from './lines';
+import { searchOrder } from './structure';
+import { heldShape } from './lines.fixtures';
 import { holdAsConstraint, holds, rangePoints } from './types';
 import { GIVENS_FLAGS, type SheetGivens, type SheetDoc, type SheetVar } from './types';
 import { loadLibrary, REFS, sheet, table, notACircuit } from './library.fixtures';
@@ -169,6 +169,14 @@ const overriding = (child: SheetDoc, name: string): SheetDoc => ({
 const dcFindings = (doc: SheetDoc) =>
   validateSheet(doc).filter((w) => w.rule === 'sheet-dc-inputs' && w.severity === 'error');
 
+/** The devices of a run that wait on themselves, each by the path of its block. */
+const looped = (doc: SheetDoc, on = table): string[] =>
+  (runSheet(notACircuit(doc), on).items ?? []).flatMap((i) =>
+    i.status === 'failed' && i.cause.kind === 'not-determined' && i.cause.data.why === 'loop'
+      ? [i.path.join('.')]
+      : [],
+  );
+
 describe('sheet-dc-inputs — every voltage a device is biased from carries a class', () => {
   it('an unclassified voltage root is an error naming the param and the device it sizes', () => {
     const doc: SheetDoc = {
@@ -293,10 +301,7 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
       blocks: [{ name: 'c', doc: leaf() }],
     };
     const typo: SheetDoc = leaf({ vds: 'vd - vdd_typo' });
-    for (const doc of [refOnly, unprovided, typo]) {
-      const cycles = dcInputs(doc).cycles;
-      expect(cycles).toEqual([]);
-    }
+    for (const doc of [refOnly, unprovided, typo]) expect(looped(doc)).toEqual([]);
   });
 
   it('before the sizing runs `w` is the table width, not the device: a given in unit widths is no loop', () => {
@@ -315,15 +320,16 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
   });
 
   it("a sizing child's provided pass-through column is that child's device", () => {
-    // `foo` is none of c's params or equations, so c can only publish it from its sizing — the
+    // `foo` is none of c's params or equations, so c can only publish it from its sizing: the
     // table read at c's operating point. c's drain is the top device's own vgs, and the top
     // device's drain is c__foo: each device's sizing rests on the other's, with nothing solving the
-    // loop, so both are reported.
+    // loop. The first of the two fails, and the other waits on it.
     const doc: SheetDoc = {
       ...leaf({ vds: 'c__foo' }),
       blocks: [{ name: 'c', doc: { ...leaf(), provides: ['foo'] }, params: { vd: 'vgs' } }],
     };
-    expect(dcInputs(doc).cycles.map((c) => c.device)).toEqual(['givens', 'c']);
+    const gm = table.grid.quantities.get('gm') as Float64Array;
+    expect(looped(doc, withColumns(table, { foo: gm }))).toEqual(['']);
   });
 
   it("a sizing child's provided equation or param is followed into the child, not read as its device", () => {
@@ -558,15 +564,16 @@ describe('hold — the solve order is checked on the document a range end really
     // there the cascode reads no tail at all: two sets of one, the node, then the tail.
     expect(errors(stack({ hold: 'V_a + casc__vgs' }))).toEqual([]);
     expect(searchOrder(stack({ hold: 'V_a + casc__vgs' }))).toEqual([['V_tail']]);
-    expect(
-      searchOrderOfLines(cornerCheckShape(linesOf(stack({ hold: 'V_a + casc__vgs' })))),
-    ).toEqual([['V_a'], ['V_tail']]);
+    expect(searchOrder(heldShape(stack({ hold: 'V_a + casc__vgs' })))).toEqual([
+      ['V_a'],
+      ['V_tail'],
+    ]);
   });
 
   it('refuses nothing across levels: a param of the sheet and one of its block can read each other', () => {
     // The parent constrains P against the child's Q; the child constrains Q against X/2; the parent
     // wires X = P. The two are one set of the one list of searches. The fixed-hardware form finds X
-    // from its hold instead, so there Q no longer reads P. Neither has anything to refuse.
+    // from its hold instead, so there Q is calculated from it. Neither has anything to refuse.
     const doc: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -596,7 +603,7 @@ describe('hold — the solve order is checked on the document a range end really
     };
     expect(errors(doc)).toEqual([]);
     expect(searchOrder(doc)).toEqual([['P', 'c.Q']]);
-    expect(searchOrderOfLines(cornerCheckShape(linesOf(doc)))).toEqual([['c.X'], ['c.Q'], ['P']]);
+    expect(searchOrder(heldShape(doc))).toEqual([['c.X'], ['P']]);
   });
 
   it('counts a held expression among the expressions a sheet reads', () => {
@@ -672,16 +679,52 @@ describe('sheet-dc-inputs — a device may not depend on its own operating point
     ],
   });
 
-  it('is a cycle error naming the device', () => {
-    const errs = dcFindings(loop(false));
-    expect(errs).toHaveLength(1);
-    expect(errs[0].message).toMatch(/depends on its own operating point/);
-    expect(errs[0].message).toMatch(/this sheet's own device/);
+  it('is an error that names the device, and what is on the loop waits on the device', () => {
+    const res = runSheet(notACircuit(loop(false)), table);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
+      'The statements of the sheet do not determine one design. The device of this sheet depends ' +
+        'on its own operating point. No statement solves this loop.',
+    ]);
+    expect(res.sizing).toMatchObject({ ok: false, loop: expect.arrayContaining(['vgs', 'c.p']) });
+    const onDevice = { status: 'withheld', on: [{ kind: 'device', path: [], name: 'givens' }] };
+    for (const name of ['p', 'x'])
+      expect(res.items?.find((i) => i.path[0] === 'c' && i.name === name)).toMatchObject(onDevice);
   });
 
   it('is accepted when a solveFor closes it', () => {
-    expect(dcFindings(loop(true))).toEqual([]);
+    expect(looped(loop(true))).toEqual([]);
     expect(dcInputs(loop(true)).solved).toEqual(['vgs_est']);
+  });
+
+  it('shows what the loop does not touch, and withholds what reads it', () => {
+    // The current of `a` follows from its own width, so neither of the two is known. Its gm/ID, its
+    // length and its drain voltage place its operating point all the same. `b` copies its current.
+    const part = (params: SheetVar[] = []): SheetDoc => ({ ...leaf({}, params), checks: [] });
+    const doc = notACircuit({
+      title: 't',
+      polarity: 'n',
+      params: [],
+      equations: [
+        { name: 'vov', expr: 'a__vgs - 0.4' },
+        { name: 'twice', expr: '2*b__id' },
+      ],
+      checks: [],
+      blocks: [
+        { name: 'a', doc: { ...part(), provides: ['id', 'W', 'vgs'] }, params: { I: 'a__W * 1' } },
+        { name: 'b', doc: part(), params: { I: 'a__id' } },
+      ],
+    });
+    const res = runSheet(doc, table);
+    expect(looped(doc)).toEqual(['a']);
+    expect(res.values.vov).toBeCloseTo(runSheet(notACircuit(part()), table).values.vgs - 0.4, 12);
+    expect(res.values).not.toHaveProperty('twice');
+    const on = (name: string, path: string[] = []) => {
+      const item = res.items?.find((i) => i.name === name && i.path.join() === path.join());
+      return item?.status === 'withheld' ? item.on.map((r) => [...r.path, r.name].join('.')) : item;
+    };
+    expect(on('twice')).toEqual(['a.givens']);
+    expect(on('', ['b'])).toEqual(['a.givens']);
   });
 });
 
@@ -1100,7 +1143,8 @@ describe('exprRoots — the residual reading', () => {
     const r = exprRoots(doc, '', 'P + V_x', residual('P'));
     expect(r.constraints).toEqual(['V_x']);
     expect(r.crossings.solved).toEqual([]);
-    expect(searchOrder(doc)).toEqual([['V_up'], ['V_x'], ['P']]);
+    // The relations of V_up and V_x say what each one equals, so only P is searched.
+    expect(searchOrder(doc)).toEqual([['P']]);
   });
 
   it('follows a quantity the givens name through that expression alone: a branch current is not its tail node', () => {

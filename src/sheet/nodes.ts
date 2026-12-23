@@ -2034,7 +2034,7 @@ export function selectorSources(
           list.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
       }
     }
-    // Only the blocks the evaluation sizes (evalBlocks): one named once, whose sheet it reads,
+    // Only the blocks the evaluation reads: one named once, whose sheet it reads,
     // within the nesting limit, and whose binding resolves.
     if (depth + chain.length >= MAX_BLOCK_DEPTH) return;
     const seen = new Set<string>();

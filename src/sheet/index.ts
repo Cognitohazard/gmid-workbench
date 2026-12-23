@@ -18,7 +18,7 @@ import {
   withParams,
 } from './types';
 export { sweepable } from './types';
-import { MARGIN_PCT_CAP } from './eval';
+import { MARGIN_PCT_CAP } from './quantity';
 import type {
   CheckKind,
   CheckResult,
@@ -82,22 +82,21 @@ export * from './load';
 export * from './overrides';
 export * from './labels';
 export * from './headroom';
-// Named rather than `export *`: these two modules, and structure.ts below, also export what takes a
+// Named rather than `export *`: these modules, and structure.ts below, also export what takes a
 // sheet with its transistors as lines (see lines.ts), a form that is not public API.
 export {
   AMBER_BAND,
-  MARGIN_PCT_CAP,
-  MARGIN_SNAP_REL,
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
   channelLookup,
   evaluateSheet,
-  operatingPointOf,
   withVerdict,
-  type BindingNamer,
-  type DeviceResolver,
   type EvaluateOptions,
 } from './eval';
+export { MARGIN_PCT_CAP } from './quantity';
+export { MARGIN_SNAP_REL } from './checks';
+export { operatingPointOf } from './report';
+export type { BindingNamer, DeviceResolver } from './circuit';
 export {
   bindDeclaredPolarity,
   polarityBindingNote,
@@ -911,16 +910,13 @@ export {
   analyzeStructure,
   decomposeGraph,
   identifiersOf,
-  sameStructure,
   searchOrder,
-  structureOrigin,
   summarizeStructure,
   widthInvariant,
   type Decomposition,
   type RelationKind,
   type StructureAssumption,
   type StructureGraph,
-  type StructureMode,
   type StructureOptions,
   type StructureRelation,
   type StructureReport,

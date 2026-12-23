@@ -107,11 +107,10 @@ export interface SheetVar {
    *  for a gain in V/V, `V/µs` for a slew rate in V/s. The engine still reads `unit`. */
   displayUnit?: string;
   /**
-   * Marks this param as SOLVED FOR the value it must agree with, closing a bias loop the
-   * composition DAG cannot express. Children evaluate in document order and can only read
-   * earlier siblings, so a real circuit's cyclic bias (a mirror device's drain sits on the node
-   * its own current sets) has to be cut somewhere; the author cuts it with a param, and this
-   * field says what the param stands for. The engine then chooses the param so that
+   * Marks this param as SOLVED FOR the value it must agree with, closing a bias loop. Each value is
+   * calculated after what it reads, so a real circuit's cyclic bias (a mirror device's drain sits on
+   * the node its own current sets) has to be cut somewhere; the author cuts it with a param, and
+   * this field says what the param stands for. The engine then chooses the param so that
    * `param - solveFor` reads zero, instead of leaving a human to retune the slider until an
    * advisory check goes green.
    *
@@ -144,7 +143,7 @@ export interface SheetVar {
    * `value` is only the displayed default; the solved value replaces it. A constrained param is not
    * sweepable (sweep the spec on the other side of the constraint instead). A sheet may solve
    * several params; ones that depend on each other are settled by repeating the one-unknown
-   * searches a fixed number of times (see searchOrder in structure.ts, and SOLVE_SWEEPS in eval.ts).
+   * searches a fixed number of times (see searchSets in structure.ts, and SOLVE_SWEEPS in eval.ts).
    *
    * `held` is set by the engine, never authored: it marks the constraint a corner check
    * generates from a `hold` (see below), and validation refuses a document that writes it.
@@ -468,8 +467,8 @@ export function constraintIssue(
 }
 
 /**
- * One named author expression (an intermediate `let` or an output), evaluated in
- * document order against earlier values + the sized device's quantities + constants.
+ * One named author expression (an intermediate `let` or an output), calculated after what it reads:
+ * params, other equations, what the blocks provide, the sized device's quantities and constants.
  * Mirrors a DerivedQuantity {key, expr, unit} — one definition, no hand-rolled formula.
  */
 export interface SheetEquation {
@@ -870,13 +869,6 @@ export const MAX_BLOCK_DEPTH = 8;
  *  so a caller that narrows gets `solveFor` as a plain string instead of casting it. */
 export function torn(p: SheetVar): p is SheetVar & { solveFor: string } {
   return typeof p.solveFor === 'string' && p.solveFor !== '';
-}
-
-/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
- *  a design constraint, the param less the value it names for a solveFor. */
-export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
-  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
-  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
 }
 
 /** A param the ENGINE resolves rather than the author setting — torn or constrained, both found by
@@ -1955,6 +1947,9 @@ export interface SizingReport {
   unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
   /** A sizing that failed because the expression of a given gives no number: which given. */
   given?: string;
+  /** A device that is not sized because a value its givens read follows from the device itself, and no
+   *  search closes the loop: the quantities on it, by their paths. */
+  loop?: readonly string[];
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
@@ -2360,17 +2355,6 @@ const isSolveFailure = (o: SolveOutcome | undefined): o is SolveFailure =>
 /** The params a failed solve names. */
 export const failedParams = (f: SolveFailure): string[] =>
   f.kind === 'no-solution' ? [f.unknown] : f.kind === 'not-settled' ? f.unknowns : [f.param];
-
-/** The solved params of this sheet that its own failed solve did not find, which its withheld
- *  record names as causes (see SheetResult.withheld). Empty where its solve did not fail. */
-export function unfoundIn(res: {
-  solve?: SolveOutcome;
-  withheld?: Readonly<Record<string, string>>;
-}): Set<string> {
-  if (!isSolveFailure(res.solve) || !res.withheld) return new Set();
-  const named = new Set(failedParams(res.solve));
-  return new Set(Object.values(res.withheld).filter((c) => named.has(c)));
-}
 
 /**
  * Why a solved param was not searched:

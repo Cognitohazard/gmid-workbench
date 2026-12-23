@@ -30,7 +30,8 @@ import type {
   SheetSensitivityResult,
   SheetVar,
 } from './types';
-import { evaluateSheet, type DeviceResolver } from './eval';
+import type { DeviceResolver } from './circuit';
+import { evaluateSheet } from './eval';
 import type { Settings } from './settings';
 import { validateSheet } from './validate';
 import { resolvedSheet, type SheetRefIndex } from './resolve';

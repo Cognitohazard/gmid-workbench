@@ -6,12 +6,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet, validateSheet } from './index';
-import { asRead, heldDocument } from './lines.fixtures';
+import { asRead, heldDocument, heldShape } from './lines.fixtures';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
-import { engineSolved, holds, type SheetDoc } from './types';
+import type { DeviceTable } from '../types';
+import { engineSolved, PATH_SEP, type SheetDoc } from './types';
 
 /** How the engine found each of the sheet's own solved params that it found: by one search of its
  *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
@@ -43,24 +44,27 @@ const expected = (sets: string[][], names: readonly string[]): Record<string, Fo
 /** The document the engine evaluates at the design point: resolved, diodes read from the wires. */
 const evaluated = (doc: SheetDoc): SheetDoc => asRead(resolvedSheet(doc, REFS).doc);
 
-/** The analysis's sets cut to the sheet's own params: those the engine solves, and in a
- *  corner check the holds too. */
-function ownSets(doc: SheetDoc, mode: 'size' | 'verify'): string[][] {
-  const own = new Set(
-    doc.params.filter((p) => engineSolved(p) || (mode === 'verify' && holds(p))).map((p) => p.name),
-  );
-  return analyzeStructure(doc, { refs: REFS, mode })
-    .sets.map((s) => s.params.map((p) => p.slice(2)).filter((p) => own.has(p)))
+/** The analysis's sets cut to the sheet's own params that the engine searches. */
+const ownSets = (doc: SheetDoc): string[][] =>
+  analyzeStructure(doc)
+    .sets.map((s) => s.params.map((p) => p.slice(2)).filter((p) => !p.includes(PATH_SEP)))
     .filter((s) => s.length > 0);
-}
+
+/** The params that the engine solves by calculating what their relation says they equal. */
+const calculated = (doc: SheetDoc): string[] =>
+  analyzeStructure(doc).relations.flatMap((x) =>
+    x.kind === 'constraint' && x.determines !== null && !x.about.includes(PATH_SEP)
+      ? [x.about]
+      : [],
+  );
 
 describe('the full circuit searches in the structural analysis order', () => {
   it.each([
     ['multistage/fd-telescopic-ota.json', [['V_a'], ['V_s'], ['V_b']]],
-    ['otas/current-mirror-ota.json', [['V_nmir'], ['V_tail', 'out_share']]],
+    ['otas/current-mirror-ota.json', [['V_tail', 'out_share']]],
     [
       'otas/folded-cascode-ota.json',
-      [['V_fold'], ['V_c'], ['V_bp'], ['V_tail', 'V_fold_r', 'V_c_r', 'out_share']],
+      [['V_fold'], ['V_c'], ['V_tail', 'V_fold_r', 'V_c_r', 'out_share']],
     ],
     [
       'otas/telescopic-cascode-ota.json',
@@ -68,7 +72,7 @@ describe('the full circuit searches in the structural analysis order', () => {
     ],
   ])('%s: searches one at a time what reads no other', (path, sets) => {
     const doc = sheet(path);
-    expect(ownSets(doc, 'size')).toEqual(sets);
+    expect(ownSets(evaluated(doc))).toEqual(sets);
     expect(searchOrder(evaluated(doc))).toEqual(sets);
     // What the engine searched: each param alone or with its set, as the sets say.
     const found = settled(runSheet(doc, table, undefined, REFS).items);
@@ -78,22 +82,22 @@ describe('the full circuit searches in the structural analysis order', () => {
   it('every library sheet, at the design point and held: the sets are the analysis’s own', () => {
     for (const { file, doc } of loadLibrary()) {
       const res = runSheet(doc, table, undefined, REFS);
-      const design = ownSets(doc, 'size');
+      const design = ownSets(evaluated(doc));
       expect(searchOrder(evaluated(doc)), file).toEqual(design);
       const found = settled(res.items);
       expect(found, file).toEqual(expected(design, Object.keys(found)));
-      // Each range end evaluates the design held, read as the analysis reads it in verify mode.
+      // Each range end evaluates the design held, which has the shape that validation reads.
       const held = heldDocument(evaluated(doc), res).doc;
-      const heldSets = ownSets(doc, 'verify');
+      const heldSets = ownSets(heldShape(evaluated(doc)));
       expect(searchOrder(held), file).toEqual(heldSets);
       for (const e of res.rangeEnds ?? []) {
         const atEnd = settled(e.items);
         expect(atEnd, `${file} ${e.name}`).toEqual(expected(heldSets, Object.keys(atEnd)));
       }
-      // Every param the engine solves is in one set: none is left to be searched outside the
-      // order.
+      // Every param the engine solves is calculated or in one set: none is left to be searched
+      // outside the order.
       for (const d of [evaluated(doc), held])
-        expect(searchOrder(d).flat().sort(), file).toEqual(
+        expect([...searchOrder(d).flat(), ...calculated(d)].sort(), file).toEqual(
           d.params
             .filter(engineSolved)
             .map((p) => p.name)
@@ -102,35 +106,37 @@ describe('the full circuit searches in the structural analysis order', () => {
     }
   }, 60_000);
 
-  it('takes a relation that reads a name nothing places to read every solved param', () => {
-    // z's relation reads `nope`, which nothing on the sheet places: the evaluation could find it
-    // anywhere, a column of a device's table say, so z is not searched ahead of x, which it may
-    // wait on. The analysis alone, which reads `nope` as nothing, would search z first.
+  it('finds a param before a relation that reads a column of the table that the param sets', () => {
+    // The relation of z reads `rate`, a column that the table passes through. It is a quantity of the
+    // transistor of the sheet, whose length is x, so x is found first although z is declared first.
+    const l = table.grid.quantities.get('l') as Float64Array;
+    const passed: DeviceTable = {
+      ...table,
+      grid: {
+        ...table.grid,
+        quantities: new Map([...table.grid.quantities, ['rate', l.map((v) => v * 1e6)]]),
+      },
+      passthrough: new Set(['rate']),
+    };
     const doc: SheetDoc = {
       title: 'pair',
       polarity: 'n',
       params: [
-        { name: 'z', value: 1, min: 0, max: 10, designConstraint: { lhs: 'z + nope', rhs: '1' } },
-        { name: 'x', value: 1, min: 0, max: 10, designConstraint: { lhs: 'b', rhs: 'T' } },
-        { name: 'T', value: 5 },
+        { name: 'z', value: 1, min: 0, max: 10, designConstraint: { lhs: '2*z', rhs: 'rate' } },
+        { name: 'x', value: 1, min: 0.2, max: 2, designConstraint: { lhs: '2*x', rhs: '1' } },
       ],
-      equations: [
-        { name: 'a', expr: '2*x + 1' },
-        { name: 'b', expr: 'a + z' },
-      ],
+      givens: { L: 'x*1e-6', id: '1e-5', gm_id: '10', vds: '0.6' },
+      equations: [],
       checks: [],
     };
-    expect(ownSets(doc, 'size')).toEqual([['z'], ['x']]);
-    expect(searchOrder(doc)).toEqual([['z', 'x']]);
-    // Through an equation it reads, too.
-    const through: SheetDoc = {
-      ...doc,
-      params: doc.params.map((p) =>
-        p.name === 'z' ? { ...p, designConstraint: { lhs: 'z + c', rhs: '1' } } : p,
-      ),
-      equations: [...doc.equations, { name: 'c', expr: 'nope * 2' }],
-    };
-    expect(searchOrder(through)).toEqual([['z', 'x']]);
+    const res = evaluateSheet(doc, passed);
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.values.x).toBeCloseTo(0.5, 6);
+    expect(res.values.z).toBeCloseTo(0.25, 6);
+    // Without the column nothing places the name. z has no number, and x does not wait on it.
+    const without = evaluateSheet(doc, table);
+    expect(without.withheld?.z).toBeDefined();
+    expect(without.values.x).toBeCloseTo(0.5, 6);
   });
 
   it('orders a param the analysis places in no set by what it reads', () => {
@@ -143,7 +149,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       params: [
         { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + X', rhs: '5' } },
         { name: 'Y', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X', rhs: '2' } },
-        { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X', rhs: '2' } },
+        { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: '2*X', rhs: '4' } },
       ],
       equations: [],
       checks: [],
@@ -163,7 +169,9 @@ describe('the full circuit searches in the structural analysis order', () => {
     ).toEqual([['search', ['Y']]]);
     expect(res.structure).toBeUndefined();
     expect(
-      validateSheet(doc).some((w) => w.severity === 'error' && /does not read Y/.test(w.message)),
+      validateSheet(doc).some(
+        (w) => w.severity === 'error' && /^Nothing determines Y/.test(w.message),
+      ),
     ).toBe(true);
   });
 
@@ -205,43 +213,5 @@ describe('the full circuit searches in the structural analysis order', () => {
     };
     expect(validateSheet(plain).filter((w) => w.severity === 'error')).toEqual([]);
     expect(evaluateSheet(plain).values.A).toBeCloseTo(300.15, 3);
-  });
-
-  it('takes a parent relation that reads a block’s solved param resting on an unplaced name to read every solved param', () => {
-    // The block solves Q from a relation that reads `nope`; P reads Q. P is therefore not searched
-    // ahead of R, which it may wait on through whatever `nope` turns out to be.
-    const doc: SheetDoc = {
-      title: 'parent',
-      polarity: 'n',
-      params: [
-        { name: 'P', value: 0, min: 0, max: 1, designConstraint: { lhs: 'P + c__Q', rhs: '1' } },
-        { name: 'R', value: 0, min: 0, max: 2, designConstraint: { lhs: 'R + P', rhs: '2' } },
-      ],
-      equations: [],
-      checks: [],
-      blocks: [
-        {
-          name: 'c',
-          doc: {
-            title: 'child',
-            polarity: 'n',
-            provides: ['Q'],
-            params: [
-              {
-                name: 'Q',
-                value: 0,
-                min: 0,
-                max: 1,
-                designConstraint: { lhs: 'Q + nope', rhs: '0.5' },
-              },
-            ],
-            equations: [],
-            checks: [],
-          },
-        },
-      ],
-    };
-    expect(ownSets(doc, 'size')).toEqual([['P'], ['R']]);
-    expect(searchOrder(doc)).toEqual([['P', 'R', 'c.Q']]);
   });
 });

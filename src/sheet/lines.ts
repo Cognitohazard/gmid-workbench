@@ -16,6 +16,7 @@ import {
   FORMAT_VERSION,
   GIVENS_KEYS,
   META_PUBLISHED,
+  constrained,
   engineSolved,
   givenIsExpression,
   holds,
@@ -27,6 +28,7 @@ import {
   sameStructure,
   splitProvide,
   structureOrigin,
+  torn,
   type DeviceNodes,
   type SheetBlock,
   type SheetCheck,
@@ -47,6 +49,9 @@ export interface Statement {
   /** The same expression as the file writes it, in the names of the line's entries. For a sheet's
    *  own transistor the two are one text. */
   readonly written: string;
+  /** The level whose names `written` reads, as a path prefix (`''`, `amp.`), where that is not the
+   *  transistor's own: a drain voltage that a simplification declared above it types. */
+  readonly at?: string;
 }
 
 /** One transistor of a sheet. */
@@ -189,6 +194,20 @@ export function passedTo(member: Member, name: string): string | undefined {
   const src: unknown = member.params[name];
   const p = placeOf(at).params.find((q) => q.name === name);
   return typeof src === 'string' && p && !engineSolved(p) ? src : undefined;
+}
+
+/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
+ *  a design constraint, the param less the value it names for a solveFor. */
+export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
+  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
+  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
+}
+
+/** What a solved param equals where its relation says so in one step: the other side, for each side of
+ *  the relation that is the param alone. */
+export function assignments(p: SheetVar): string[] {
+  const { lhs, rhs } = solvedRelation(p) ?? { lhs: '', rhs: '' };
+  return [...(lhs.trim() === p.name ? [rhs] : []), ...(rhs.trim() === p.name ? [lhs] : [])];
 }
 
 /** The names a member puts in the scope of its sheet (see providedNames). */

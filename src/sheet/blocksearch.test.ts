@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet } from './index';
 import { linesOf } from './lines';
-import { searchOrder, searchPlan } from './structure';
+import { circuitGraph, searchOrder, searchPlan } from './structure';
 import type { SheetBlock, SheetDoc, SheetResult, SheetVar } from './types';
 
 /** A param solved from `lhs = rhs`, searched from `min` to `max`. */
@@ -105,17 +105,10 @@ describe('one list of searches for a sheet and its blocks', () => {
   it('searches a loop through two blocks at the sheet, and each block’s param again at each trial', () => {
     const doc = loop(0.5, 0.5);
     expect(searchOrder(doc)).toEqual([['P', 'a.X', 'b.X']]);
-    expect(searchPlan(linesOf(doc), [], ['P', 'a.X', 'b.X'])).toEqual([
+    expect(searchPlan(circuitGraph(linesOf(doc)), ['P', 'a.X', 'b.X'])).toEqual([
       {
-        path: '',
         names: ['P'],
-        inside: {
-          steps: [
-            { path: 'a.', names: ['a.X'] },
-            { path: 'b.', names: ['b.X'] },
-          ],
-          reads: ['P'],
-        },
+        inside: { steps: [{ names: ['a.X'] }, { names: ['b.X'] }], reads: ['P'] },
       },
     ]);
   });
@@ -154,7 +147,7 @@ describe('one list of searches for a sheet and its blocks', () => {
 describe('a search inside a block that finds nothing', () => {
   const none = (name: string): SheetBlock => ({
     name,
-    doc: sheetOf([solved('X', '5', 0, 1)], [], ['X']),
+    doc: sheetOf([solved('X', '5', 0, 1, '2*X')], [], ['X']),
   });
 
   it('withholds what reads the block, and the search for every other param goes on', () => {
@@ -175,9 +168,9 @@ describe('a search inside a block that finds nothing', () => {
     expect(errors(res)[0]).toMatch(/^block "b": No value of X from 0 to 1 makes /);
   });
 
-  it('is reported where another param of the same block is one of a loop with the sheet', () => {
-    // P and c.Y read each other. X is in the same block and fails on its own, so the block publishes
-    // nothing: P waits on the block, and the block on X.
+  it('leaves a loop of the sheet with another param of the same block to be found', () => {
+    // P and c.Y read each other. X is in the same block, neither of them reads it, and no value of it
+    // from 0 to 1 satisfies its relation.
     const doc = (x: string): SheetDoc =>
       sheetOf(
         [solved('P', '1 - c__Y')],
@@ -186,7 +179,7 @@ describe('a search inside a block that finds nothing', () => {
             name: 'c',
             params: { A: 'P' },
             doc: sheetOf(
-              [{ name: 'A', value: 1 }, solved('Y', 'A/2'), solved('X', x, 0, 1)],
+              [{ name: 'A', value: 1 }, solved('Y', 'A/2'), solved('X', x, 0, 1, '2*X')],
               [],
               ['Y', 'X'],
             ),
@@ -196,10 +189,8 @@ describe('a search inside a block that finds nothing', () => {
     const res = evaluateSheet(doc('5'));
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(errors(res).join(' ')).toMatch(/of X from 0 to 1 makes /);
-    expect(res.values.P).toBeUndefined();
-    // With X found, the loop closes.
-    const fixed = evaluateSheet(doc('0.5'));
-    expect(errors(fixed)).toEqual([]);
-    expect(fixed.values.P).toBeCloseTo(2 / 3, 5);
+    expect(res.values.P).toBeCloseTo(2 / 3, 5);
+    expect(res.values.c__Y).toBeCloseTo(1 / 3, 5);
+    expect(res.withheld).toEqual({ c__X: 'c' });
   });
 });

@@ -150,8 +150,8 @@ describe('a failed top-level search withholds what it did not find', () => {
       title: 'chain',
       polarity: 'n',
       params: [
-        { name: 'p', value: 0, min: 0, max: 1, designConstraint: { lhs: 'p', rhs: '5' } },
-        { name: 'q', value: 0, min: 0, max: 10, designConstraint: { lhs: 'q', rhs: 'p*2' } },
+        { name: 'p', value: 0, min: 0, max: 1, designConstraint: { lhs: '2*p', rhs: '10' } },
+        { name: 'q', value: 0, min: 0, max: 10, designConstraint: { lhs: 'q/2', rhs: 'p' } },
       ],
       equations: [],
       checks: [],
@@ -163,79 +163,54 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.withheld).toMatchObject({ p: 'p', q: 'p' });
   });
 
-  it('withholds a param that landed by reading one read off its tolerance', () => {
-    // A reads r, which reads gm — the device's, sized on I, which is searched after A: a
-    // dependency the plan cannot see, so A lands, I moves, and A is read off its tolerance. B is
-    // searched after A and reads it: it landed on A's trial value, and is not found either. I
-    // reads neither, and keeps where it landed.
-    const I0 = (1e-6 + 1e-4) / 2;
-    const doc: SheetDoc = {
-      title: 'exact root',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'gm', value: 1 },
-        { name: 'I0', value: I0 },
-        {
-          name: 'A',
-          value: 0,
-          min: 0,
-          max: 1,
-          designConstraint: { lhs: '100*(A - r)^3 + 0.01*(A - r)', rhs: '0' },
-        },
-        { name: 'I', value: 0, min: 1e-6, max: 1e-4, designConstraint: { lhs: 'I*1e5', rhs: '2' } },
-        { name: 'B', value: 0, min: 0, max: 1, designConstraint: { lhs: 'B', rhs: 'A*0.5' } },
-      ],
-      givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
-      equations: [{ name: 'r', expr: '0.5 + (gm - 10*I0)/3' }],
-      checks: [],
-    };
-    const res = evaluateSheet(doc, dev);
-    expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'verification', unknowns: ['A'] });
-    // A missed dependency is never a design: the verdict says the sheet is not determined.
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.values.A).toBeUndefined();
-    expect(res.values.B).toBeUndefined();
-    expect(res.withheld).toMatchObject({ A: 'A', B: 'A' });
-    expect(res.values.I).toBeCloseTo(2e-5, 9);
-    expect(res.sizing?.ok).toBe(true);
+  /** A reads r, and r reads gm. The sheet types gm, and its transistor also gives one: the number
+   *  that r reads is the transistor's, which is sized on I. So I is found before A. */
+  const throughGm = (rest: SheetVar[]): SheetDoc => ({
+    title: 'a value that waits on the transistor',
+    polarity: 'n',
+    params: [
+      { name: 'L', value: 0.5e-6 },
+      { name: 'gm', value: 1 },
+      { name: 'I0', value: 1e-5 },
+      {
+        name: 'A',
+        value: 0,
+        min: 0,
+        max: 1,
+        designConstraint: { lhs: '100*(A - r)^3 + 0.01*(A - r)', rhs: '0' },
+      },
+      { name: 'I', value: 0, min: 1e-6, max: 1e-4, designConstraint: { lhs: 'I*1e5', rhs: '2' } },
+      ...rest,
+    ],
+    givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
+    equations: [{ name: 'r', expr: '0.5 + 1000*(gm - 10*I0)' }],
+    checks: [],
   });
 
-  it('reads every param that landed again where another search failed', () => {
-    // The sheet above, with F, whose search fails: no F in [0, 1] reads 20. A still lands before
-    // I moves, and is read off its tolerance though the solve did not end settled.
-    const I0 = (1e-6 + 1e-4) / 2;
-    const doc: SheetDoc = {
-      title: 'exact root and a failure',
-      polarity: 'n',
-      params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'gm', value: 1 },
-        { name: 'I0', value: I0 },
-        {
-          name: 'A',
-          value: 0,
-          min: 0,
-          max: 1,
-          designConstraint: { lhs: '100*(A - r)^3 + 0.01*(A - r)', rhs: '0' },
-        },
-        { name: 'I', value: 0, min: 1e-6, max: 1e-4, designConstraint: { lhs: 'I*1e5', rhs: '2' } },
-        { name: 'F', value: 0, min: 0, max: 1, designConstraint: { lhs: 'F', rhs: '20' } },
-      ],
-      givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
-      equations: [{ name: 'r', expr: '0.5 + (gm - 10*I0)/3' }],
-      checks: [],
-    };
-    const res = evaluateSheet(doc, dev);
+  it('finds the current of a transistor before a value that reads its gm under a name of the sheet', () => {
+    const res = evaluateSheet(
+      throughGm([
+        { name: 'B', value: 0, min: 0, max: 1, designConstraint: { lhs: '2*B', rhs: 'A' } },
+      ]),
+      dev,
+    );
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.values.I).toBeCloseTo(2e-5, 9);
+    expect(res.values.A).toBeCloseTo(0.6, 5);
+    expect(res.values.B).toBeCloseTo(0.3, 5);
+  });
+
+  it('finds every value that a failed search does not reach', () => {
+    // No F in [0, 1] satisfies its relation. A and I do not read F.
+    const res = evaluateSheet(
+      throughGm([
+        { name: 'F', value: 0, min: 0, max: 1, designConstraint: { lhs: '2*F', rhs: '40' } },
+      ]),
+      dev,
+    );
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.values.A).toBeUndefined();
-    expect(res.values.F).toBeUndefined();
-    expect(res.withheld).toMatchObject({ A: 'A', F: 'F' });
-    const a = res.items?.find((i) => i.kind === 'search' && i.name === 'A');
-    expect(a).toMatchObject({
-      status: 'failed',
-      cause: { kind: 'did-not-settle', data: { why: { kind: 'verification' } } },
-    });
+    expect(res.withheld).toEqual({ F: 'F' });
+    expect(res.values.A).toBeCloseTo(0.6, 5);
     expect(res.values.I).toBeCloseTo(2e-5, 9);
   });
 
@@ -371,8 +346,7 @@ describe('a failed top-level search withholds what it did not find', () => {
       );
       // The refusal is the one error: nothing that reads x is a finding of its own.
       expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-        'param "x": its relation k - (2) does not read x, so it cannot single x out — write the ' +
-          'relation in terms of the param it solves',
+        'Nothing determines x, since no relation moves with it. Give x a relation that moves with it, or type its value.',
       ]);
     }
     expect(waiting(runSheet(doc))).toEqual([
@@ -485,9 +459,9 @@ describe('what a failed search does not touch is still searched', () => {
       polarity: 'n',
       params: [
         { name: 'c', value: 0, min: 0, max: 10, designConstraint: { lhs: 'c*2', rhs: '3' } },
-        { name: 'p', value: 0, min: 0, max: 1, designConstraint: { lhs: 'p', rhs: 'c + 5' } },
-        { name: 'q', value: 0, min: 0, max: 10, designConstraint: { lhs: 'q', rhs: 'c*2' } },
-        { name: 'r', value: 0, min: 0, max: 10, designConstraint: { lhs: 'r', rhs: 'p*2' } },
+        { name: 'p', value: 0, min: 0, max: 1, designConstraint: { lhs: '2*p', rhs: 'c + 10' } },
+        { name: 'q', value: 0, min: 0, max: 10, designConstraint: { lhs: 'q/2', rhs: 'c' } },
+        { name: 'r', value: 0, min: 0, max: 10, designConstraint: { lhs: 'r/2', rhs: 'p' } },
       ],
       equations: [],
       checks: [],
@@ -547,7 +521,7 @@ describe('a block whose own search fails withholds in its own report', () => {
     params: [
       { name: 'L', value: 0.5e-6 },
       { name: 'I', value: 1e-5 },
-      { name: 'x', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'x', rhs: '5' } },
+      { name: 'x', value: 0.5, min: 0, max: 1, designConstraint: { lhs: '2*x', rhs: '10' } },
     ],
     givens: { L: 'L', id: 'x*1e-5', gm_id: '10', vds: '0.6' },
     equations: [],
@@ -575,8 +549,10 @@ describe('a block whose own search fails withholds in its own report', () => {
     expect(c.sizing?.ok).toBe(false);
     expect(c.checks.find((r) => r.id === 'xcap')?.status).toBe('na');
     expect(c.checks.find((r) => r.id === 'ipos')?.status).toBe('pass');
-    // The parent withholds what it reads from the child as following from the block itself.
-    expect(res.withheld).toMatchObject({ c__x: 'c', c__I: 'c', y: 'c' });
+    // The parent withholds what follows from the search as following from the block itself, and
+    // reads what the search does not reach.
+    expect(res.withheld).toEqual({ c__x: 'c', y: 'c' });
+    expect(res.values.c__I).toBe(1e-5);
     for (const w of res.warnings) if (w.cause !== undefined) expect(w.cause).toBe('c');
   });
 });

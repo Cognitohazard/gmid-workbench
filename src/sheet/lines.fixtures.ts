@@ -1,6 +1,6 @@
 // What the tests of the engine read through the transistor lines (lines.ts), as a document again.
 
-import { cornerCheckDoc, type SizedHardware } from './coverage';
+import { cornerCheckDoc, cornerCheckShape, type SizedHardware } from './coverage';
 import { linesOf, writtenOf } from './lines';
 import type { SheetDoc } from './types';
 
@@ -15,3 +15,6 @@ export function heldDocument(
   const held = cornerCheckDoc(linesOf(doc), base);
   return { ...held, doc: writtenOf(held.doc) };
 }
+
+/** The shape of the document that a corner check of `doc` evaluates, before any design exists. */
+export const heldShape = (doc: SheetDoc): SheetDoc => writtenOf(cornerCheckShape(linesOf(doc)));

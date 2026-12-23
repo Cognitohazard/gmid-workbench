@@ -75,7 +75,23 @@ describe('evaluating under settings', () => {
   });
 
   it('stops a solve at the evaluation budget it is given, and says how large it was', () => {
-    const res = runSheet(sheet('otas/folded-cascode-ota.json'), table, undefined, REFS, {
+    // Four pairs, each found by a search inside a search.
+    const params = [1, 2, 3, 4].flatMap((i) => [
+      { name: `A${i}`, value: 1, min: 0, max: 10, solve: [`A${i}*A${i} + B${i}`, '18'] },
+      { name: `B${i}`, value: 1, min: 0, max: 10, solve: [`B${i}*B${i} + A${i}`, '8'] },
+    ]);
+    const doc: SheetDoc = {
+      title: 'four pairs',
+      polarity: 'n',
+      params: params.map(({ solve: [lhs, rhs], ...p }) => ({
+        ...p,
+        designConstraint: { lhs, rhs },
+      })),
+      equations: [],
+      checks: [],
+    };
+    expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
+    const res = runSheet(doc, table, undefined, undefined, {
       settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 },
     });
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
