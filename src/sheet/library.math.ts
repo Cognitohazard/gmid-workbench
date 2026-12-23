@@ -19,7 +19,7 @@ export const va = (L: number): number => VA_PER_L * L;
  *  channel-length-modulation law; every output-node golden goes through it. */
 export const gdsOf = (id: number, L: number, vds: number): number => id / (va(L) + vds);
 
-/** Ratio of two devices' Pelgrom current spread, sigma(dI/I) = hypot(gm_id*A_VT, A_beta)/sqrt(W*L),
+/** Ratio of two devices' Pelgrom current spread, sigma(dI/I) = hypot(gm_id*A_VT, A_beta)/sqrt(2*W*L),
  *  for an output device `K` times the reference width at the same length. Written out rather
  *  than read back from `mismatch()` so the golden stays an independent closed form; the
  *  matching constants come from the sheet under test, so retuning a sheet cannot leave a

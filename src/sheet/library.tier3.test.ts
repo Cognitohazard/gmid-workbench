@@ -1837,9 +1837,9 @@ describe('tier-3 goldens: inverter-based OTA', () => {
   const vovP = 1.8 - vIn - vthDemo(L);
   const gmIdP = 2 / vovP;
   const gmTot = I_BIAS * (10 + gmIdP); // 200 µS + 52.40 µS
-  /** Pelgrom, written out: sigma(vos) of a pair is sqrt(2)·hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L). */
+  /** Pelgrom, written out: sigma(vos) of a pair is hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L). */
   const sigma = (W: number, gmId: number): number =>
-    (Math.SQRT2 * Math.hypot(res.values.avt, res.values.abeta / gmId)) / Math.sqrt(W * L);
+    Math.hypot(res.values.avt, res.values.abeta / gmId) / Math.sqrt(W * L);
   const hardFails = (r: SheetResult): string[] =>
     r.checks.filter((c) => isHardCheck(c.kind) && c.status === 'fail').map((c) => c.id);
 
@@ -1958,7 +1958,7 @@ describe('tier-3 goldens: inverter-based OTA', () => {
     // carries the current in a sixteenth of its width. So the composite gm/ID is 12.62, where two
     // devices in moderate inversion would give 20 or more, and the gain is 21.45 against a target
     // of 30; and the narrow PMOS has the mismatch of a small device, which puts the offset at
-    // 13.7 mV against a budget of 8 mV even at its one-fifth weight. The defaults are a design for
+    // 9.7 mV against a budget of 8 mV even at its one-fifth weight. The defaults are a design for
     // a process whose thresholds nearly fill the supply, and are not moved to close here.
     expect(res.feasible).toBe(false);
     expect(hardFails(res)).toEqual(['gain-spec', 'offset-spec']);
@@ -1971,8 +1971,8 @@ describe('tier-3 goldens: inverter-based OTA', () => {
       (sigma(res.values.n__W, 10) * 10) / (10 + gmIdP),
       (sigma(res.values.p__W, gmIdP) * gmIdP) / (10 + gmIdP),
     );
-    expect(relErr(offset.marginPct, 1 - vos / 8e-3)).toBeLessThan(1e-3); // −71.7 %
-    expect(offset.marginPct).toBeLessThan(-0.5);
+    expect(relErr(offset.marginPct, 1 - vos / 8e-3)).toBeLessThan(1e-3); // −21.4 %
+    expect(offset.marginPct).toBeLessThan(-0.2);
     // Every other check holds, the PMOS's saturation among them.
     expect(res.checks.filter((c) => c.status === 'fail').map((c) => c.id)).toEqual([
       'gain-spec',

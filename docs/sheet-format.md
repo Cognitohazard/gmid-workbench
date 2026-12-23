@@ -580,7 +580,10 @@ cannot):
 | `pelgrom_irel(avt, abeta, W, L, gm_id)` | Pelgrom current spread σ(ΔI/I) [1] of one device. |
 
 `avt` is the Pelgrom threshold coefficient [V·m] and `abeta` the current-factor coefficient
-[m]. These σ scale as 1/√(W·L), so pass the **sized** `W` and `L`.
+[m]. Both describe the difference between the two devices of a matched pair, so a pair has
+σ(ΔV_th) = `avt`/√(W·L), and one device has 1/√2 of that. Some PDK model files give the spread of
+one device instead. Multiply such a value by √2 before you type it. These σ scale as 1/√(W·L), so
+pass the **sized** `W` and `L`.
 
 ## Checks (`checks`)
 

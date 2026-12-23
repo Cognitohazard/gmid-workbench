@@ -32,8 +32,8 @@ describe('an axis-sign selector read from its table', () => {
       const res = otaOn(pmos, typed);
       expect(res.verdict?.verdict, `typed ${typed}`).toBe('non-compliant');
       expect(res.values.ld_sign).toBe(-1);
-      // The systematic offset, against the 10 mV the sheet asks for.
-      expect(res.values.vos).toBeCloseTo(16.16e-3, 4);
+      // The random offset at one sigma, against the 10 mV the sheet asks for.
+      expect(res.values.vos).toBeCloseTo(11.43e-3, 4);
       expect(res.verdict?.failed.map((f) => f.name)).toEqual(['offset-spec']);
       expect(res.selectors).toEqual([
         {

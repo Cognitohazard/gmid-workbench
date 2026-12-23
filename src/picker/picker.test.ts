@@ -304,9 +304,8 @@ describe('the search', () => {
 
   // The same sheet at the tight spec — which is its shipped default — is the repair case. The
   // search ranks the knobs against `offset-spec` and moves one of them: the input pair goes
-  // further into weak inversion, to the top of its slider, and that alone closes the sheet.
-  // Stage 2 backs the programmed current off from there until the offset target binds again, at
-  // 18.3 µA. Pinned after the algorithm was frozen; the assertion below re-evaluates that point
+  // further into weak inversion, and that alone closes the sheet. Stage 2 backs the programmed
+  // current off from there until the offset target binds again, at 12.7 µA. Pinned after the algorithm was frozen; the assertion below re-evaluates that point
   // standalone rather than trusting the search's own verdict.
   it('repairs the five-transistor OTA at its tight spec, and the endpoint stands alone', () => {
     const c = pick('otas/five-transistor-ota.json', {
@@ -323,8 +322,8 @@ describe('the search', () => {
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 9, supplied: 9 });
     expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in']);
-    expect(c.knobs.I_tail).toBeCloseTo(1.83125e-5, 12);
-    expect(c.knobs.gm_id_in).toBe(18);
+    expect(c.knobs.I_tail).toBeCloseTo(1.26875e-5, 12);
+    expect(c.knobs.gm_id_in).toBe(16);
     expect(c.atRangeFloor).toEqual([]);
     // The knob values above are a SEARCH OUTCOME: where this search lands on this sheet, pinned
     // so a change to either is noticed. They are not derived by hand and say nothing on their
@@ -450,25 +449,26 @@ describe('the search', () => {
 
   // The margin at a cut is an artifact OF the cut. Two budgets on one sheet and one spec give
   // two different "fails by X%" numbers, on two different checks, because the search stopped in
-  // two different places: one knob moved, the offset still short by 9.2%; two knobs moved, the
-  // swing short by 5.8%. Neither may be read as the design's property — which is why both causes
+  // two different places: one knob moved, the offset still short by 9.3%; two knobs moved, the
+  // swing short by 5.8%. The offset target is tight, so that the offset is still short after one. Neither may be read as the design's property — which is why both causes
   // lead with the stop rather than the number.
   it('never lets a margin quoted at a search cut stand as the design property', () => {
-    const tight = pick('otas/telescopic-cascode-ota.json', {}, 36);
-    const looser = pick('otas/telescopic-cascode-ota.json', {}, 46);
+    const vos_target = 5.65e-3;
+    const tight = pick('otas/telescopic-cascode-ota.json', { vos_target }, 36);
+    const looser = pick('otas/telescopic-cascode-ota.json', { vos_target }, 46);
     expect(tight.verdict).toBe('did-not-close');
     expect(looser.verdict).toBe('did-not-close');
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
     expect(tight.worstMargin?.id).toBe('offset-spec');
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.0915, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.0928, 3);
     expect(looser.worstMargin?.id).toBe('swing');
     expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
     for (const c of [tight, looser]) {
       expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. There, /);
       const hand = runSheet(
-        withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
+        withParams(sheet('otas/telescopic-cascode-ota.json'), { vos_target, ...c.knobs }),
         table,
         undefined,
         REFS,

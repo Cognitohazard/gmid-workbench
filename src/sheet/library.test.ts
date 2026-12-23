@@ -1434,14 +1434,14 @@ describe('exemplar goldens: 5T OTA', () => {
   });
 
   it('random offset counts each pair transistor and refers the mirror pair through the diode side', () => {
-    // Pelgrom, written out: sigma(vos) of a pair is sqrt(2)·hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L),
+    // Pelgrom, written out: sigma(vos) of a pair is hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L),
     // and each of its two transistors carries half of that variance at its own gm/ID. The mirror
     // pair's is a current at the output, referred to the input through the pair's
     // transconductance by gm_ldr/gm_pair — the diode side's gm, 8 × 9.148 µA. The widths are the
     // sizer's answers, read from the result the way the capacitance golden reads its own.
     const { avt, abeta, in__W, ldr__W, ldr__gm, gm_pair } = res.values;
     const sigma = (W: number, gmId: number): number =>
-      (Math.SQRT2 * Math.hypot(avt, abeta / gmId)) / Math.sqrt(W * L);
+      Math.hypot(avt, abeta / gmId) / Math.sqrt(W * L);
     const gmIdDiode = gmIdDemo(VGS_GMID12_L05 + rest.delta);
     const model = Math.hypot(
       Math.hypot(sigma(in__W, 12), sigma(in__W, gmIdDiode)) / Math.SQRT2,
