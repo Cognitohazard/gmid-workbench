@@ -153,9 +153,9 @@ function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
     p.designConstraint?.rhs === input ? { ...p, max: 0.9 } : p,
   );
   const [run] = runConditions({ ...doc, params, operatingRange }, demo, [TT], none, REFS);
-  const states = new Map(run.result!.rangeEnds!.map((e) => [e.name, e.state]));
+  const verdicts = new Map(run.result!.rangeEnds!.map((e) => [e.name, e.verdict?.verdict]));
   const outAt = (point: string): string[] => {
-    expect(states.get(point)).not.toBe('no-answer');
+    expect(verdicts.get(point)).toMatch(/^(non-)?compliant$/);
     return [...treeCheckResults(run.result!)].flatMap(([id, c]) =>
       id.startsWith(`${point}@`) && id.endsWith('.region') && c.margin < 0
         ? [id.slice(point.length + 1, -'.region'.length)]
