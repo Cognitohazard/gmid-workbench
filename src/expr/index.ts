@@ -22,7 +22,8 @@ import { withoutUnit } from './symbols';
 // - `2^3^2` is 2^(3^2), and a sign before a power applies to the whole power: `-a^2` is -(a^2).
 // - `a || b` is a in parallel with b. Its two sides are single values, because `gm*a || b` has two
 //   readings. Logic is written `or`, `and` and `not`, and `not a > b` is not (a > b).
-// - A number takes the prefixes of a value field: `10M` is mega and `10m` is milli.
+// - A number takes the prefixes of a value field: `10M` is mega and `10m` is milli. A prefix that is
+//   also a name in the expression gives the number two readings.
 //
 // A form that a designer can read in two ways is refused, with a sentence that says what to write.
 //
@@ -80,6 +81,9 @@ function matchAt(parser: jsep.HookScope, pattern: RegExp): RegExpExecArray | nul
   pattern.lastIndex = parser.index;
   return pattern.exec(parser.expr);
 }
+
+/** The words that are operators, so no value can have one as its name. */
+export const LOGIC_WORDS: ReadonlySet<string> = new Set(['or', 'and', 'not']);
 
 const SIGNS = {
   or: /or(?![\w\u0080-\uffff])/y,
@@ -141,8 +145,9 @@ function parallel(parser: jsep.HookScope): jsep.PossibleExpression {
       return parts.length ? parser.throwError(`Expected expression after ${PARALLEL}`) : part;
     if (parts.length || parser.expr.startsWith(PARALLEL, parser.index)) {
       sign ||= parser.index;
-      if (!isSingle(parser, from))
-        refuse(parser, /[<>=]=?|!=/.test(String(part.operator)) ? REFUSED.or : REFUSED.mixed, sign);
+      if (/^(?:[<>=]=?|!=|or|and|not)$/.test(String(part.operator)))
+        refuse(parser, REFUSED.or, sign);
+      if (!isSingle(parser, from)) refuse(parser, REFUSED.mixed, sign);
     }
     parts.push(part);
   } while (take(parser, PARALLEL));
@@ -176,12 +181,51 @@ function gobblePower(parser: jsep.HookScope): jsep.PossibleExpression {
   return { type: 'BinaryExpression', operator: POWER, left: base, right: exponent };
 }
 
+const DIGITS = String.raw`((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)`;
+/** The prefixes of a value field without tera, because `T` is the temperature, and the small `g`. */
+const PREFIXES = String.raw`(?:[fpnu\u00b5\u03bcmkMGg]|[mM][eE][gG])`;
 /** A number, the spaces after it and the letters that follow. The no-break space is the one that the
  *  app writes between a value and its unit. */
-const NUMBER =
-  /((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([ \u00a0]*)([A-Za-z_\u00a1-\uffff][\w\u00a1-\uffff]*)/y;
-/** The prefixes of a value field, and the small `g` and `t`, which have one meaning. */
-const PREFIX = /^(?:[fpnu\u00b5\u03bcmkMGTgt]|[mM][eE][gG])$/;
+const NUMBER = new RegExp(
+  String.raw`${DIGITS}([ \u00a0]*)([A-Za-z_\u00a1-\uffff][\w\u00a1-\uffff]*)`,
+  'y',
+);
+const PREFIX = new RegExp(`^${PREFIXES}$`);
+/** A number with a prefix, or an operator that is a word, anywhere in an expression. */
+const NAMELIKE = new RegExp(
+  String.raw`(?<![\w.\u00a1-\uffff])(?:${DIGITS}(${PREFIXES})|or|and|not)(?![\w\u00a1-\uffff])`,
+  'g',
+);
+
+const prefixed = (digits: string, letters: string): number =>
+  parseSI(digits + (letters === 'g' ? 'G' : letters));
+
+/** What the engine says of a number whose prefix is also a name, such as `2n` beside a value `n`. */
+function twoReadings([raw, digits, letters]: readonly string[]): string {
+  const power = Math.round(Math.log10(prefixed('1', letters)));
+  const plain = /e/i.test(digits) ? String(prefixed(digits, letters)) : `${digits}e${power}`;
+  return `The number \`${raw}\` can be read as \`${plain}\` or as \`${digits}*${letters}\`, so write one of the two.`;
+}
+
+const NAMELIKE_IN = new Map<string, readonly RegExpExecArray[]>();
+
+/** Why the engine refuses an expression with a prefix or an operator that is also a name there, as
+ *  SyntaxProblem.problem: `2n` beside a value `n`, or `not + 1` beside a value `not`. Undefined where
+ *  there is none. */
+export function nameRefusal(src: string, isName: (word: string) => boolean): string | undefined {
+  let words = NAMELIKE_IN.get(src);
+  if (!words) NAMELIKE_IN.set(src, (words = [...asciiMinus(src).matchAll(NAMELIKE)]));
+  const found = words.find(([word, , letters]) => isName(letters ?? word));
+  if (!found) return undefined;
+  return found[2]
+    ? twoReadings(found)
+    : `The word \`${found[0]}\` is a logical operator, so give the value \`${found[0]}\` a different name.`;
+}
+
+/** Whether `k` after a number can be the Boltzmann constant: in `4k*T`, which is 4kT by hand, and not
+ *  in `4*k*T*10k`, where the constant stands already. */
+const besideTemperature = (src: string): boolean =>
+  /(?<![\w.])T(?!\w)/.test(src) && !/(?<![\w.])k(?!\w)/.test(src);
 
 /** Reads a number with a prefix. Nothing where no prefix follows it, which jsep then reads. */
 function gobbleNumber(parser: jsep.HookScope): jsep.Expression | undefined {
@@ -189,9 +233,10 @@ function gobbleNumber(parser: jsep.HookScope): jsep.Expression | undefined {
   if (!found) return undefined;
   const [raw, digits, space, letters] = found;
   if (!space && PREFIX.test(letters)) {
-    const value = parseSI(digits + (/^[gt]$/.test(letters) ? letters.toUpperCase() : letters));
+    if (letters === 'k' && besideTemperature(parser.expr))
+      refuse(parser, twoReadings([raw, digits, letters]));
     parser.index += raw.length;
-    return { type: 'Literal', value, raw };
+    return { type: 'Literal', value: prefixed(digits, letters), raw };
   }
   if (letters === 'K')
     refuse(

@@ -534,16 +534,27 @@ expression:
 - Beside `+`, `-`, `*` or `/`, a parallel value needs brackets, as in `gm*(ro1 || ro2)`. The engine
   refuses `gm*ro1 || ro2`, because a designer can read it in two ways.
 - Logic has its own words, as in `Vov > 0.1 and gain > 20`. The engine refuses `&&`, `!`, and `||`
-  between two comparisons, and it says which word to write.
+  between two comparisons, and it says which word to write. No param and no equation can have one of
+  the three words as its name.
 
-An expression that the engine refuses has no number, and nothing that reads it has one. The sheet still
-loads, the engine evaluates the rest of it, and the result says what to write.
+An expression that the engine refuses has no number, and nothing that reads it has one. The engine
+evaluates the rest of the sheet, and the result says what to write. Validation refuses the sheet itself
+where the expression is a component value, a node voltage, the frequency of an analysis, the drain
+voltage of a simplification or an end of a range.
 
 **Numbers with a prefix:** a letter directly after a number is an SI prefix, as in the numeric fields.
-So `gm = "2*pi*GBW*2p"` is legal. The prefixes are `f`, `p`, `n`, `u` or `µ`, `m`, `k`, `M`, `G` and
-`T`. The case counts, so `10m` is 10 milli and `10M` is 10 mega. `meg` in any case also means mega,
-and `g` and `t` also mean giga and tera. A number in an equation has no unit, so write `1.5` and not
-`1.5V`. A netlist that you import keeps the meaning that SPICE gives its numbers, where `M` is milli.
+So `gm = "2*pi*GBW*2p"` is legal. The prefixes are `f`, `p`, `n`, `u` or `µ`, `m`, `k`, `M` and `G`.
+The case counts, so `10m` is 10 milli and `10M` is 10 mega. `meg` in any case also means mega, and `g`
+also means giga. There is no prefix for tera, because `T` is the temperature. A number in an equation
+has no unit, so write `1.5` and not `1.5V`. A netlist that you import keeps the meaning that SPICE gives
+its numbers, where `M` is milli.
+
+A prefix can also be a name in the expression, and the number then has two readings. The engine refuses
+it and gives both, so that you write the one that you mean:
+
+- On a sheet with a value `n`, the engine refuses `2n*UT`. Write `2*n*UT` or `2e-9*UT`.
+- `k` is the Boltzmann constant, so the engine refuses `4k*T`. Write `4*k*T`, or `4e3*T` for 4000 times
+  the temperature. In an expression that reads `T` and `k`, such as `4*k*T*10k`, `10k` is 10 thousand.
 
 **Built-in functions:**
 

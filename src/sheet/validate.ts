@@ -17,7 +17,7 @@ import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
 const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
-import { createEngine, refusal, scalarScope, namesOf } from '../expr';
+import { LOGIC_WORDS, createEngine, refusal, scalarScope, namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
@@ -959,6 +959,7 @@ export function validateSheet(
   // Which params of the tree may state no range is a question of the whole tree, asked at its top.
   const open = _open ?? new Set(openRanges(doc).map(({ p }) => p));
   out.push(...duplicateProblems(doc));
+  out.push(...logicNameProblems(doc));
   out.push(...paramProblems(doc, open));
   out.push(...givensProblems(doc, wiredAsDiode));
   out.push(...checkProblems(doc));
@@ -1119,6 +1120,19 @@ const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
     message: structureMessage([finding]),
     location: finding.names[0],
   }));
+
+/** A param or an equation named with a word of the logic, which every expression reads as the operator:
+ *  `not + 1` is not (+1). */
+const logicNameProblems = (doc: SheetDoc): QAWarning[] =>
+  [...doc.params, ...doc.equations]
+    .filter(({ name }) => LOGIC_WORDS.has(name))
+    .map(({ name }) => ({
+      rule: 'sheet-param',
+      severity: 'error',
+      message: `"${name}" is a logical operator, so no value can have this name`,
+      location: name,
+      about: { kind: 'entry', field: 'name', value: name, problem: 'reserved' },
+    }));
 
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: SheetDoc, open: ReadonlySet<SheetVar>): QAWarning[] {

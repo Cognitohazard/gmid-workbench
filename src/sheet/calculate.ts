@@ -30,7 +30,7 @@ import {
   type Stated,
 } from './transistor';
 import { isConstantName } from './types';
-import { unitRefusal } from './units';
+import { refusalAt } from './units';
 
 // ---------------------------------------------------------------------------------------------
 // The order
@@ -51,8 +51,8 @@ export interface Reading {
   /** The names it reads that stand for nothing. One is enough for it to give no number. */
   readonly unplaced: readonly string[];
   readonly literal?: number;
-  /** Absent for a bare number, for an expression that does not parse, and for one that its units
-   *  refuse (unitRefusal). */
+  /** Absent for a bare number, for an expression that does not parse, and for one that the
+   *  engine refuses (refusalAt). */
   readonly compiled?: CompiledExpr;
 }
 
@@ -161,7 +161,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
     } catch {
       return from;
     }
-    if (unitRefusal(tree, src, from.level, x.kind !== 'given')) return from;
+    if (refusalAt(tree, src, from.level, x.kind !== 'given')) return from;
     const lv = levels.get(from.level);
     for (const n of names) {
       const id = x.binds?.[n];
