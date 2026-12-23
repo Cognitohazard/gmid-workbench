@@ -35,19 +35,26 @@ test('equations: a long equation breaks, then stacks its terms, then scrolls in 
   await page.screenshot({ path: 'e2e/__screens__/equations-1280.png' });
 
   await page.setViewportSize({ width: 400, height: 900 });
-  // The terms of the resistance stand on two lines, and those of the noise one below the other.
-  const tops = () =>
-    equation('Rout_n')
-      .locator('math')
-      .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
-  await expect.poll(async () => (await tops())[1] - (await tops())[0]).toBeGreaterThan(10);
+  // The offset has no room beside its name and its value. It takes the next line, and there the
+  // width under the value too. The gain stays on the line of its name.
+  const place = (name: string) =>
+    equation(name).evaluate((el) => {
+      const value = el.parentElement!.querySelector('.sval')!.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return { below: box.top >= value.bottom - 1, under: box.right > value.left };
+    });
+  await expect.poll(() => place('vos')).toEqual({ below: true, under: true });
+  expect(await place('Av')).toEqual({ below: false, under: false });
   await expect(equation('vn_in').locator('msqrt > mtable > mtr')).toHaveCount(4);
-  // The offset is too wide in every form, so its box scrolls and takes the focus.
-  await expect(equation('vos')).toHaveAttribute('tabindex', '0');
   await expect(equation('vn_in')).not.toHaveAttribute('tabindex');
   expect(await pastTheEdge(page)).toBeLessThanOrEqual(0);
   await equation('vn_in').scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'e2e/__screens__/equations-400.png' });
+
+  // Here the offset is too wide in every form, so its box scrolls and takes the focus.
+  await page.setViewportSize({ width: 320, height: 900 });
+  await expect(equation('vos')).toHaveAttribute('tabindex', '0');
+  await expect(equation('vn_in')).not.toHaveAttribute('tabindex');
 
   // With room again, the terms stand side by side again.
   await page.setViewportSize({ width: 1280, height: 900 });

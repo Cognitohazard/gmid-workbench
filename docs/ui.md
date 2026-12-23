@@ -276,8 +276,9 @@ A long equation takes the first of these steps that makes it fit:
    goes first.
 3. The equation scrolls sideways in its own box, and the page never does.
 
-Under Values, each value stands in a column at the right of the equations. The row of an equation is
-at most 48 rem wide, so on a wide screen the value stays near its equation.
+Under Values, each value stands in a column at the right of the equations. On a wide
+screen that column ends at 48 rem, so the value stays near its equation. An equation on a line of its
+own can use the whole width.
 
 ## Components
 

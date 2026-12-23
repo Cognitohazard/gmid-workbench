@@ -5845,16 +5845,14 @@
                 )}
                 <div class="srow" data-item={itemKey({ kind: 'value', path: [], name: eq.name })}>
                   <div class="seq">
-                    <span class="seqn"
-                      ><span><b>{@html qLabel(eq.name)}</b> =</span>
-                      <Equation expr={eq.expr} /></span
-                    >
+                    <span><b>{@html qLabel(eq.name)}</b> =</span>
+                    <Equation expr={eq.expr} />
                     {#if noNumber(eq.name)}
-                      <span class="sval v-none" title={itemTitle(valueItem(eq.name))}
+                      <span class="seqv sval v-none" title={itemTitle(valueItem(eq.name))}
                         >— {VERDICT_WORDS['not-calculated']}</span
                       >
                     {:else}
-                      <span
+                      <span class="seqv"
                         ><span class="sval"
                           >{formatDisplay(
                             res.values[eq.name],
@@ -7152,23 +7150,27 @@
     padding: var(--s-0) 0;
     border-bottom: 1px solid var(--rule);
   }
-  /* The equation, and its value in a column of its own. */
+  /* The name, the equation, and the value in a column of its own. */
   .seq {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--s-3);
+    /* On a wide screen the space past 48rem is a column of its own, so the value stays near its
+       equation. An equation on its own line can use it. */
+    grid-template-columns: auto minmax(0, 1fr) auto max(0px, 100% - 48rem);
     align-items: baseline;
-    max-width: 48rem; /* on a wide screen the value stays near its equation */
     color: var(--ink);
   }
-  /* An equation too long for the line of its name takes the next line. */
-  .seqn {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-  }
-  .seqn :global(.eqbox) {
+  .seq :global(.eqbox) {
+    justify-self: start;
     margin-left: var(--s-2);
+    max-width: calc(100% - var(--s-2));
+  }
+  /* An equation too long for the line of its name takes the next line, over the whole row. */
+  .seq :global(.eqbox.long) {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .seqv {
+    grid-area: 1 / 3;
+    margin-left: var(--s-3);
   }
   .seq .sval {
     font-family: var(--mono);

@@ -9,6 +9,9 @@
 
   let box = $state<HTMLElement>();
   let stack = $state(0);
+  // Whether the equation is too long for one line of its first place. The row around it can then
+  // give it a line of its own (`.long`).
+  let long = $state(false);
   let scrolls = $state(false);
   const html = $derived(equationHtml(expr, stack));
 
@@ -32,7 +35,7 @@
     };
   });
 
-  /** Takes the fewest stacked levels at which the equation fits, or as many as change it. */
+  /** First finds whether one line of the first place is enough. Then takes the fewest stacked levels at which the equation fits, or as many as change it. */
   function fit(el: HTMLElement): void {
     const overflows = (): boolean => {
       el.style.width = '';
@@ -42,11 +45,16 @@
       el.style.width = `${el.scrollWidth}px`;
       return el.scrollWidth > el.clientWidth;
     };
-    const show = (level: number): void => {
+    const show = (level: number, toLong = long): void => {
       stack = level;
+      long = toLong;
       flushSync();
     };
-    show(0);
+    show(0, false);
+    const cut = overflows();
+    let line = 0;
+    for (const part of el.querySelectorAll('.eqn > *')) line += part.getBoundingClientRect().width;
+    if (cut || line > el.clientWidth + 1) show(0, true);
     while (overflows() && equationHtml(expr, stack + 1) !== html) show(stack + 1);
     scrolls = overflows();
   }
@@ -56,6 +64,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <span
   class="eqbox"
+  class:long
   title={expr}
   bind:this={box}
   role={scrolls ? 'group' : undefined}
