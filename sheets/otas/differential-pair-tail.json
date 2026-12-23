@@ -22,6 +22,15 @@
       "note": "DC gain target: 20 (26 dB) is the range of a bare half-micron pair at moderate inversion, the class of a preamplifier or an open-loop transconductor. An example, to be replaced with the design's own spec"
     },
     {
+      "name": "CMRR_target",
+      "label": "CMRR",
+      "value": 1000,
+      "unit": "V/V",
+      "displayUnit": "dB",
+      "role": "spec",
+      "note": "common-mode rejection target: 1000 is 60 dB. An example, to be replaced with the design's own spec"
+    },
+    {
       "name": "GBW_target",
       "label": "GBW",
       "value": 8e6,
@@ -385,7 +394,7 @@
     {
       "id": "gbw-spec",
       "label": "GBW",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target"
@@ -405,7 +414,7 @@
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
-      "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
+      "note": "thermal noise only. The check is advisory, because the value leaves out flicker noise, which can be the larger part inside the bandwidth. Each device's thermal noise comes from the table where the table carries it, and from the gamma = 1 estimate where it does not"
     },
     {
       "id": "offset-spec",
@@ -446,11 +455,11 @@
     {
       "id": "cmrr-spec",
       "label": "CMRR",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "CMRR",
       "op": ">=",
-      "rhs": "1000",
-      "note": "estimate: a longer tail L (lower tail gds) lifts CMRR; sim owns the real number"
+      "rhs": "CMRR_target",
+      "note": "an estimate: a longer tail L lowers the output conductance of the tail and raises the CMRR. A simulation confirms the number"
     }
   ],
   "operatingAxes": [

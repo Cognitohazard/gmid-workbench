@@ -52,6 +52,7 @@ import type {
 import { quantityText } from '../sheet/quantity';
 import type { Axis, DeviceTable, TableMeta } from '../types';
 import {
+  advisoryPoints,
   aggregateConditionRuns,
   HELD_PRECEDENCE,
   sizedVerdictOver,
@@ -2654,6 +2655,71 @@ describe('worstPointByCheck — where each check is tightest', () => {
       for (const e of r.result!.rangeEnds ?? [])
         expect(e.warnings.filter((w) => w.rule === 'sheet-polarity')).toEqual([]);
     }
+  });
+});
+
+describe('advisoryPoints', () => {
+  const ref = (name: string) => ({ kind: 'requirement' as const, path: [], name });
+  const missedAt = (name: string, marginPct: number) => ({
+    ...ref(name),
+    cause: {
+      kind: 'fails' as const,
+      data: {
+        text: { lhs: name, op: '>=' as const, rhs: 'limit' },
+        lhs: 1 + marginPct,
+        rhs: 1,
+        margin: marginPct,
+        marginPct,
+        hard: false,
+      },
+    },
+  });
+  /** `run` with the advisory lists of its points, the centre first. */
+  const withLists = (
+    run: ConditionRun,
+    ...lists: Pick<Verdict, 'missed' | 'notCalculated'>[]
+  ): ConditionRun => ({
+    ...run,
+    points: run.points.map((p, i) => ({
+      ...p,
+      ...(p.verdict ? { verdict: { ...p.verdict, ...lists[i] } } : {}),
+    })),
+  });
+
+  it('lists each one once, at the design point before a corner, then the worst first', () => {
+    const tt = withLists(
+      ran('tt', 'sized', 'complies', 0.4, [end('hi', 'complies')]),
+      { missed: [missedAt('gbw', -0.1)] },
+      { missed: [missedAt('gbw', -0.5), missedAt('room', -0.2)] },
+    );
+    const ss = withLists(ran('ss', 'checked', 'complies', 0.4), {
+      missed: [missedAt('room', -0.3), missedAt('noise', -0.9)],
+    });
+    const { missed } = advisoryPoints([tt, ss]);
+    expect(missed.map((m) => [m.ref.name, m.key, m.rangeEnd, m.fails?.marginPct])).toEqual([
+      ['gbw', key('tt'), undefined, -0.1],
+      ['noise', key('ss'), undefined, -0.9],
+      ['room', key('ss'), undefined, -0.3],
+    ]);
+    expect(missed.map((m) => m.atDesign)).toEqual([true, false, false]);
+  });
+
+  it('lists one with no number only where no point misses it', () => {
+    const tt = withLists(
+      ran('tt', 'sized', 'complies', 0.4, [end('hi', 'complies')]),
+      { notCalculated: [ref('gbw'), ref('noise')] },
+      { missed: [missedAt('gbw', -0.5)] },
+    );
+    const read = advisoryPoints([tt]);
+    expect(read.missed.map((m) => [m.ref.name, m.rangeEnd])).toEqual([['gbw', 'hi']]);
+    expect(read.notCalculated.map((m) => m.ref.name)).toEqual(['noise']);
+  });
+
+  it('reads nothing from a point whose verdict does not say what the design is', () => {
+    const open = withLists(ran('tt', 'sized', 'no-answer', 0.4, [], 'off-hull'), {
+      missed: [missedAt('gbw', -0.1)],
+    });
+    expect(advisoryPoints([open])).toEqual({ missed: [], notCalculated: [] });
   });
 });
 

@@ -321,8 +321,14 @@
     'did-not-close': 'search did not close; verdict at the point it reached',
     'could-not-be-searched': 'not searched',
   };
+  /** A search that reached a limit left choices untried, so its line names the limit. */
+  const RAN_OUT: Record<NonNullable<PickerCandidate['limit']>, string> = {
+    time: 'search ran out of time; verdict at the point it reached',
+    evaluations: 'search ran out of evaluations; verdict at the point it reached',
+  };
   function searchText(c: PickerCandidate): string {
-    return `${SEARCH[c.verdict]} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
+    const how = c.verdict === 'did-not-close' && c.limit ? RAN_OUT[c.limit] : SEARCH[c.verdict];
+    return `${how} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
   }
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
@@ -351,7 +357,7 @@
     if (c.cause) return c.cause;
     return c.worstMargin
       ? `tightest check: ${checkName(c.path, c.worstMargin.id)}`
-      : 'no hard check could be measured at this point';
+      : 'no critical requirement could be measured at this point';
   }
 
   /** The margin column, and the one case where it must refuse to print a number: when the core
@@ -362,11 +368,11 @@
   }
 
   function marginTitle(c: PickerCandidate): string {
-    if (!c.worstMargin) return 'no hard check could be measured at this point';
+    if (!c.worstMargin) return 'no critical requirement could be measured at this point';
     const at = checkName(c.path, c.worstMargin.id);
-    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${at}`;
+    if (marginSpeaksFor(c)) return `worst critical margin at this point: ${at}`;
     // No requirement fails here, so the margin of one that passes says nothing about the reason.
-    return `No requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
+    return `No critical requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that

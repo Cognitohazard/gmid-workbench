@@ -165,7 +165,7 @@
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
-      "note": "read from the table's own noise where it carries it, and from the γ = 1 estimate otherwise; the simulator owns noise sign-off"
+      "note": "thermal noise only. The check is advisory, because the value leaves out flicker noise, which can be the larger part inside the bandwidth. The thermal noise comes from the table where the table carries it, and from the γ = 1 estimate where it does not"
     }
   ],
   "provides": ["Rout", "cgg_in", "I_q"],

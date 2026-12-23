@@ -46,6 +46,7 @@
   import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
   import { axisUnit, baseUnit, qLabel } from './labels';
+  import { copyAsTyped } from './mathml';
   import { commitEng, fieldText } from './eng';
   import Panel from './Panel.svelte';
   import Help from './Help.svelte';
@@ -2143,6 +2144,7 @@
 
 <!-- The header's condition menu and the viewer row's chart menu close on Escape and on a press
      outside them, as a menu does. -->
+<svelte:document oncopy={copyAsTyped} />
 <svelte:window
   onkeydown={(e) => {
     if (e.key !== 'Escape') return;

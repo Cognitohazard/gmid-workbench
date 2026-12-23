@@ -73,8 +73,9 @@ rule for it, the motivation is a decision of this guide.
 
 6. **The app works offline, from one file.** The offline build is one HTML file that holds
    everything, for machines with no network. This comes from the rule in `CLAUDE.md` that the app
-   runs only in the client, with no network after it loads. So the app uses the fonts of the
-   operating system and loads nothing while it runs.
+   runs only in the client, with no network after it loads. So the app loads nothing
+   while it runs. Its text uses the fonts of the operating system, and the file holds one small font
+   for the brackets and roots of equations.
 
 7. **Every designer can read and reach everything.** Some designers cannot tell colours apart. Some
    use only a keyboard, and some use a tablet. This is a decision of this guide. So colour is never
@@ -143,10 +144,7 @@ and not an opacity, so its contrast is known. This guide names the tokens and do
 values, so a change to a token needs no change here.
 
 **Hold the contrast that each mark needs.** Text holds a contrast of 4.5:1 against its ground, and
-a field edge or a chart mark holds 3:1. So faint ink and the advisory colour are two tokens.
-`--faint` carries text. `--advisory` marks only the dashed edge and the margin bar of an advisory
-check, because its contrast is too low for text. Each token holds its ratio against `--bg` in both
-themes.
+a field edge or a chart mark holds 3:1. Each token holds its ratio against `--bg` in both themes.
 
 The series colours `--s1` to `--s4` also stay apart for a reader with a colour-vision deficiency,
 with one exception. In the dark theme, the blue `--s1` and the magenta `--s4` are close for
@@ -175,8 +173,9 @@ with its meaning, in the same pull request.
    (`--field`), so a field stands out from the ground. This serves motivation 5.
 
 3. **A dashed line means that a thing is open or does not decide.** An undetermined verdict
-   (`.v-open`), a point that the engine did not run, a length that the search has not found yet, an
-   advisory check and an empty screen with no data all use a dashed line. A dashed line never marks a failure, because an open question is not a
+   (`.v-open`), a point that the engine did not run, a length that the search has not found yet, the
+   line of an advisory requirement on the margin chart and an empty screen with no data all use a
+   dashed line. A dashed line never marks a failure, because an open question is not a
    warning. Inside a chart of the Viewer, a dash pattern only tells series apart. This serves
    motivation 2.
 
@@ -212,8 +211,11 @@ with its meaning, in the same pull request.
 
 ## Numbers and text
 
-The app uses two font families. Words use `--sans`, and each value, unit and expression uses
-`--mono`. Both fonts come with the operating system, so the offline file holds no font.
+The app uses two font families. Words and equations use `--sans`, and each value, unit and scripting
+name uses `--mono`. Both fonts come with the operating system. The offline file also holds a font of
+4 kB with only the brackets, bars, root and parallel sign of equations, because some computers have
+no font whose signs grow. It is a subset of STIX Two Math, and the file holds its licence
+(`web/src/fonts/OFL.txt`).
 
 The type scale has six tokens. `--t-title` is for the titles of sheets and screens. `--t-note` is
 the smallest size of the scale, at 11.5 px. Only secondary notes use it, for example a search range
@@ -263,31 +265,80 @@ names of table quantities are typeset, for example with a subscript (`qLabel` in
 scripting name of a quantity opens on a click, so you can reach it with a keyboard or a touch. Write
 headings, group headings, buttons and count chips in sentence case, for example `Load tables`.
 
+### Equations
+
+An equation shows in typeset form, with fraction bars, roots, powers, subscripts and ∥ for parallel
+resistances, because a designer reads that form faster than the typed text (`Equation.svelte`,
+`mathml.ts`). The equations under Values, the relation of a check, a bias that the sheet states as an
+expression, and the definitions in the list of quantities use it. An expression inside a sentence of
+the engine shows as typed, because a fraction would push the lines of the sentence apart. These rules
+hold:
+
+- The browser draws the equation from MathML, so the app needs no library for it.
+- The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
+  brackets where the form needs them. For example, `-a^2` shows as (−a)², because the engine squares
+  −a.
+- A name has the same symbol in an equation and in a label, because both come from `qLabel`.
+- A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
+- Text that is no expression shows as typed, in code font.
+- The tooltip gives the equation as typed, and a copy of the selection writes it as typed.
+
+A long equation takes the first of these steps that makes it fit:
+
+1. It takes the line below its name, and it breaks before a plus, a minus or a comparison.
+2. The terms under a root and the arguments of a function stand one below the other. The outer level
+   goes first.
+3. The equation scrolls sideways in its own box, and the page never does.
+
+Under Values, each value stands in a column at the right of the equations. On a wide
+screen that column ends at 48 rem, so the value stays near its equation. An equation on a line of its
+own can use the whole width.
+
 ## Components
 
 ### The checks and the verdict
 
-The checks table (`table.ct`) puts its rows in three groups. Requirements are the specification of
-the application. Physical limits are conditions that must hold for the design to be physically
-possible. Advisory checks warn of a near miss. Requirements and physical limits are hard checks, so
-each of them can decide the verdict (`isHardCheck` in `src/sheet/types.ts`). An advisory check never
-decides the verdict. The colour of the left edge shows the group. Each row shows its margin as a
-signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 % and
-at 100 %.
+The checks table (`table.ct`) puts its rows in two groups. Requirements are the targets of the
+application, in the order of the sheet. Physical limits are conditions that must hold for the design
+to be physically possible. The colour of the left edge shows the group. Each row shows its margin as
+a signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 %
+and at 100 %.
 
-The main line of a check row has four cells: the name, the value and the limit, the margin and the
-bar. A second line under it gives the relation and the worst condition in full. Text in a check row
+The designer marks each requirement as critical or advisory with the box at the right end of its row,
+under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
+the requirement is advisory, so it never decides the verdict. The box writes the kind of the check
+into the open sheet ([Check kinds](sheet-format.md#check-kinds)). A row keeps its place when you
+click its box. A physical limit and a check that the engine adds have no box, because they always
+decide. For a screen reader, the label of the box names the requirement, as in `gain is critical`.
+
+A missed advisory requirement has the ✗, the red margin and the red bar of any miss. Only the row of
+a critical requirement or of a physical limit gets the failure tint, because only that miss changes
+the verdict.
+
+The main line of a check row has the name, the value and the limit, the margin, the bar and the box.
+On a phone-width panel, the box stays at the right end of the name, and the numbers go on a line of
+their own. A second line under it gives the relation and the worst condition in full. Text in a check row
 never ends in an ellipsis, because a cut relation hides the number that the row checks.
 
 The verdict sentence is the line under the head row of the sheet panel (`.sverdict` in
 `SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and
 the reason in the words of the engine. It starts with the verdict and never with the label of a
-check. For a feasible design, the sentence names the tightest requirement, with its value, its limit
-and its margin. That requirement tells you how much room the design has left. It is the tightest one
-over every point that the panel checked, so the sentence also names its end of the operating range,
-for example `at CM_dc = 1.35 V`. When the design point is feasible and a requirement fails at a
-corner, the sentence names that requirement. The sentence does not name a physical limit there. Over several conditions, the sentence gives the count of the compliant
-corners instead.
+check. For a feasible design, the sentence names the tightest critical requirement, with its value,
+its limit and its margin. That requirement tells you how near the verdict is to a change. The
+sentence says `the tightest critical one` when the sheet also has an advisory requirement. It is the
+tightest one over every point that the panel checked, so the sentence also names its end of the operating range,
+for example `at CM_dc = 1.35 V`. When the design point is feasible and a critical requirement fails
+at a corner, the sentence names that requirement. The sentence does not name a physical limit there.
+Over several conditions, the sentence gives the count of the compliant corners instead.
+
+A feasible design can miss an advisory target, so the sentence then names that target in place of
+the tightest requirement (`missedTargets` in `src/sheet/describe.ts`). For example, it reads
+`Feasible at tt, but GBW misses its advisory target: 8.484 MHz against at least 100 MHz.` It names
+two missed targets after their count. For more than two, it gives the count and the worst one. A miss
+at the design point comes before a miss at a corner. When a critical requirement fails at a corner,
+the sentence still names that failure first, and the missed target gets a sentence of its own. An
+advisory target that gives no number is named as not calculated. Each named requirement opens its
+row.
 
 If a corner is undetermined, the sentence names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
@@ -401,7 +452,7 @@ Each tab label shows the state of its tab after a dot, for example "Sweep · inp
 ### A length found from the requirements
 
 You can give a channel length to a search. It finds the length nearest the end that you prefer at
-which every hard requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
+which every critical requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
 The screen says `find` and `found`, because the app already has a view called Picker.
 
 **One list sets who chooses the length.** Each length has a list beside its value with `typed`,
@@ -497,12 +548,11 @@ corner of a condition, the reason stands once, after the name of the condition (
 there are unknown. The chips, the count and the corner table all read it so (`pointState` in
 `src/corners/index.ts`).
 
-An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
-after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in
-`SheetPanel.svelte`). Those words are in muted ink, as an advisory row is, because they decide
-nothing. When the panel checks several corners, the checks table gives the worst margin of each
-check across them. An advisory check that fails at any corner then shows a grey ✗, and its worst
-margin is red. Its row gets no failure tint, because it does not decide the verdict.
+An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
+says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
+`SheetPanel.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
+panel checks several corners, the checks table gives the worst margin of each check across them. A
+requirement that fails at any corner then shows the ✗, and its worst margin is red.
 
 The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
 (`.sscroll`). In a narrow panel, each row puts its detail on a second line. The column heads hide
@@ -540,8 +590,8 @@ leaves this range continues in a narrow strip past a break in the axis. The key 
 example `above 100 %`. The height of the plot follows its width (`PLOT_ASPECT`).
 
 The look of a line comes from its group and its order in the sheet, never from its value
-(`checkLineStyles` in `chart.ts`). Requirements use `--s1` to `--s4`, and a fifth requirement uses
-ink. Advisory checks are muted and dashed. The physical limits show as one ink line, which is the
+(`checkLineStyles` in `chart.ts`). Critical requirements use `--s1` to `--s4`, and a fifth
+one uses ink. Advisory requirements are muted and dashed. The physical limits show as one ink line, which is the
 tightest of them at each point. Where that line is below 0, dots in the `--fail` colour fill the
 band down to 0. A hover on that line, or the keyboard focus on its entry in the key, draws each
 physical limit faintly.
@@ -782,6 +832,10 @@ A field of the form matches a parameter of a sheet only when the name and the un
 name can carry two quantities, for example a noise density and an integrated noise voltage. The
 quiescent current reads as a bound, with `≤`, when a current that the search can move sits at the
 lowest value the sheet allows. That value limits the search, so the circuit may need less.
+
+The line under each verdict says how the search ended. A search that reached one of its limits reads
+"search ran out of time" or "search ran out of evaluations", because it left choices untried. The
+verdict above it belongs to the point that the search reached.
 
 The column "What limits it" gives its reason in this order: what ended the search, one requirement
 that fails at the point it reached, then one fix. The end of the search comes first, because the

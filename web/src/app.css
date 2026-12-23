@@ -39,17 +39,16 @@
   /* The simplified circuit: a step toward the design, never the design */
   --sim: #4a4f86;
   --sim-tint: #f1f1f8;
-  /* Series: four requirement hues in sheet order, and the advisory line */
+  /* Series: four requirement hues in sheet order */
   --s1: #2a5fc0;
   --s2: #e0662a;
   --s3: #0a9a7c;
   --s4: #a3307a;
-  --advisory: #7a818b;
   /* The soft shadow under a popover */
   --shadow: rgb(0 0 0 / 0.12);
 
-  /* Families: words in the system UI face, every value, unit and expression in monospace. The
-     operating system ships both, so the offline build carries no font file. */
+  /* Families: words and equations in the system UI face, every value and unit in monospace. The
+     operating system ships both. */
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -133,7 +132,6 @@
     --s2: #e8743a;
     --s3: #13a886;
     --s4: #c65fd0;
-    --advisory: #7d8590;
     --shadow: rgb(0 0 0 / 0.5);
   }
 }
@@ -167,7 +165,6 @@
   --s2: #e8743a;
   --s3: #13a886;
   --s4: #c65fd0;
-  --advisory: #7d8590;
   --shadow: rgb(0 0 0 / 0.5);
 }
 
@@ -380,6 +377,46 @@ input[aria-invalid='true'] {
   max-width: 22rem;
   text-align: left;
   color: var(--muted);
+}
+
+/* ---------- An expression in typeset form (mathml.ts, Equation.svelte) */
+/* Only the brackets, bars, root and parallel sign, which grow with what they hold. Some computers
+   have no font with such signs. tools/equation_signs_font.py makes the file. */
+@font-face {
+  font-family: 'Equation Signs';
+  src: url('./fonts/equation-signs.woff2') format('woff2');
+}
+/* The font of the signs also gives the distances in roots, fractions and scripts. The names, digits
+   and small signs are in the font of the interface. Safari draws no minus at all when the first font
+   lacks one. */
+math {
+  font-family: 'Equation Signs', var(--sans);
+}
+math :is(mi, mn, mtext, mo:not([stretchy='true'])) {
+  font-family: var(--sans), 'Equation Signs';
+}
+/* A fraction inside a fraction keeps the size of the text, because a smaller one is hard to read.
+   One depth for every part also stops Firefox from changing the size of a subscript set below. */
+math * {
+  math-style: normal;
+  math-depth: 0;
+}
+math mfrac > * {
+  padding: 1px 2px;
+}
+math :is(msub, msup) > :nth-child(2) {
+  font-size: 0.78em;
+}
+math mtd {
+  padding: 1px 0;
+  text-align: left;
+}
+math .cases mtd + mtd {
+  padding-left: 1em;
+}
+/* Text that is no expression, as typed. */
+.eqn code {
+  overflow-wrap: anywhere;
 }
 
 /* ---------- The table error beside a number, and the reason it opens (ErrorMark, ErrorReason). */
@@ -640,8 +677,8 @@ select.sel {
   margin: 0;
 }
 
-/* ---------- Checks table: rows grouped by kind; the kind is the left edge (ink for requirements,
-   grey dashed for advisory, a hairline for physical limits) */
+/* ---------- Checks table: rows in two groups; the left edge tells the group (ink for
+   requirements, a hairline for physical limits) */
 table.ct {
   border-collapse: collapse;
   width: 100%;
@@ -667,13 +704,6 @@ table.ct tr.grp td {
   color: var(--muted);
   padding-top: 0.625rem;
   border-bottom: 1px solid var(--ink);
-}
-table.ct tr.adv td {
-  color: var(--muted);
-}
-table.ct tr.adv td.name {
-  border-left: 2px dashed var(--advisory);
-  padding-left: 0.375rem;
 }
 table.ct tr.req td.name {
   border-left: 2px solid var(--ink);

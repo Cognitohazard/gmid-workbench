@@ -282,7 +282,9 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
   const lead = others.length
     ? t`With ${andLines(others)}, ${lengthText(value)}`
     : t`${lengthText(value)}`;
-  const every = unmoved.length ? 'every other requirement' : 'every requirement';
+  // An advisory requirement does not limit the length, so it can fail at this one.
+  const critical = w.doc.checks.some((c) => c.kind === 'advisory') ? 'critical ' : '';
+  const every = `every ${unmoved.length ? 'other ' : ''}${critical}requirement`;
   const lines: Line[] = [];
   if (by) lines.push(t`${lead} passes ${every}.`, ...oneStep(l, range, by, w));
   else {

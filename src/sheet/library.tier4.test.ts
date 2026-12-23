@@ -28,7 +28,7 @@ import { describe, it, expect } from 'vitest';
 import { BODY_FACTOR, scaleQuantities } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
-import { runSheet } from './index';
+import { bindingCheck, runSheet } from './index';
 import { resolveSheetRefs } from './resolve';
 import { withParams, type SheetDoc, type SheetResult } from './types';
 import {
@@ -414,16 +414,18 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(v.vos_sys).toBe(Math.abs(v.in__vgs - v.ino__vgs));
     expect(v.in__vgs).toBeGreaterThan(v.ino__vgs);
     expect(relErr(v.vos_sys, delta)).toBeLessThan(1e-2);
-    // The check reads that row against its budget of 1 mV. It advises and never gates: the sheet
-    // is feasible with the offset five times over.
+    // The check reads that row against its target of 1 mV, and it decides the verdict: the offset
+    // is five times the target, so the design is non-compliant.
     expect(statusOf(res, 'systematic-offset')).toBe('fail');
     expect(res.checks.find((c) => c.id === 'systematic-offset')?.lhsValue).toBe(v.vos_sys);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('non-compliant');
+    expect(bindingCheck(res)?.id).toBe('systematic-offset');
     // With the second stage at the mirror's diode drop the two sides sit at one set of levels and
     // carry one current, and the check passes.
     const matched = runSheet(withParams(doc, { gm_id_s2: 8 }), table, undefined, REFS);
     expect(matched.values.vos_sys).toBeLessThan(v.vos_sys / 100);
     expect(statusOf(matched, 'systematic-offset')).toBe('pass');
+    expect(matched.verdict?.verdict).toBe('feasible');
   });
 
   it('bandwidth and slew follow what the first stage delivers; the RHP zero is the second stage’s', () => {
@@ -711,7 +713,6 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     expect(mirrorAlone).toBeLessThan(v.vos_sys);
     expect(statusOf(res, 'systematic-offset')).toBe('fail');
     expect(res.checks.find((c) => c.id === 'systematic-offset')?.lhsValue).toBe(v.vos_sys);
-    expect(res.feasible).toBe(true);
     // With the second stage at the mirror's diode drop the two sides sit at one set of levels:
     // the output-side cascode's source lands on the diode side's and nothing is missing.
     const matched = runSheet(withParams(doc, { gm_id_s2: 8 }), table, undefined, REFS);
@@ -786,9 +787,8 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // gm1/(2·gm_c), which sets the gain margin.
     expect(v.PM - pmOf(v.gm1, v.gm2)).toBeGreaterThan(30);
     expect(Math.abs(v.gain_margin + 20 * Math.log10(v.gm1 / (2 * v.gm_casc)))).toBeLessThan(1);
-    // 6.12 dB against the 6 dB target: inside the near-miss band, which reads amber and feasible.
+    // 6.12 dB against the 6 dB target: inside the near-miss band, which reads amber and holds.
     expect(statusOf(res, 'gain-margin')).toBe('amber');
-    expect(res.feasible).toBe(true);
   });
 
   it('the loop gain peaks again at the pair, which the first-crossing margin cannot see', () => {
@@ -819,9 +819,12 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     expect(exact.wLast).toBeGreaterThan(exact.wPeak);
     expect(exact.lastPm!).toBeLessThan(v.PM_target / 2);
     expect(v.PM).toBeGreaterThan(v.PM_target);
-    // Advisory, like the margins: the check fails and the design stays feasible.
-    expect(statusOf(res, 'loop-gain-peak')).toBe('fail');
-    expect(res.feasible).toBe(true);
+    // The peak decides the verdict, like the margins. With the systematic offset, it is one of the
+    // two requirements that this design misses.
+    expect(
+      res.checks.filter((c) => c.kind === 'spec' && c.status === 'fail').map((c) => c.id),
+    ).toEqual(['loop-gain-peak', 'systematic-offset']);
+    expect(res.verdict?.verdict).toBe('non-compliant');
   });
 
   it('every device the design needs saturated says so', () => {

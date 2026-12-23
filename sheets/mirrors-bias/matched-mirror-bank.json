@@ -150,7 +150,7 @@
     {
       "id": "gain-error",
       "label": "gain error",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "abs(gain_err)",
       "op": "<=",
       "rhs": "err_target",

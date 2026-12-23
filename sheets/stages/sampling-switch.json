@@ -181,7 +181,7 @@
     {
       "id": "charge-injection",
       "label": "charge injection",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "dv_inj",
       "op": "<=",
       "rhs": "dv_inj_target",

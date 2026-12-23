@@ -759,7 +759,7 @@
     {
       "id": "gbw-spec",
       "label": "GBW",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target"
@@ -779,16 +779,16 @@
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
-      "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
+      "note": "thermal noise only. The check is advisory, because the value leaves out flicker noise, which can be the larger part inside the bandwidth. Each device's thermal noise comes from the table where the table carries it, and from the gamma = 1 estimate where it does not"
     },
     {
       "id": "pm-spec",
       "label": "phase margin",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "PM",
       "op": ">=",
       "rhs": "PM_target",
-      "note": "estimate: margin left at crossover once the mirror node is paid for; advisory, since an open-loop OTA needs none of it and sim owns the real stability"
+      "note": "an estimate of the margin left at crossover after the pole of the mirror node. A simulation confirms the stability. An OTA that runs open loop needs no phase margin, so make the check advisory there"
     },
     {
       "id": "input-sat-margin",

@@ -550,8 +550,8 @@
           : failing.length
             ? `the requirements that fail on this plane are ${failing.join(' and ')}.`
             : openCells.length
-              ? 'no hard requirement fails in a cell that has a design.'
-              : 'no hard requirement fails on this plane.',
+              ? 'no critical requirement fails in a cell that has a design.'
+              : 'no critical requirement fails on this plane.',
       )}
       {@render sentences(openCells)}
     </div>

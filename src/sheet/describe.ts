@@ -2454,7 +2454,9 @@ function marginLine(d: FailsData): Line[] {
  * margin +20 %". `at` names the end of the operating range it is tightest at: "the tightest is gain
  * at CM_dc = 1.35 V, 32.06 dB against …". One that fails at that end, where the design point holds,
  * says so. The check's label never opens the clause, so it keeps the case the sheet writes it in.
- * `side` writes a value of the check's sides in the reader's display unit.
+ * `side` writes a value of the check's sides in the reader's display unit. `critical` says that the
+ * sheet has advisory requirements too, so the clause says which ones the tightest is taken over:
+ * "the tightest critical one is offset, …".
  */
 export function tightestBrief(
   c: {
@@ -2466,13 +2468,14 @@ export function tightestBrief(
   ref: ItemRef,
   side: (v: number) => string,
   at?: string,
+  critical = false,
 ): Line {
   const margin = Math.abs(c.rhs) > 0 ? t`, margin ${marginText(c.marginPct)}` : t``;
   const place = at === undefined ? '' : ` at ${at}`;
   const lead =
     c.marginPct < 0
       ? t`the ${itemName(ref)} fails${place}`
-      : t`the tightest is ${itemName(ref)}${place}`;
+      : t`the tightest ${critical ? 'critical one ' : ''}is ${itemName(ref)}${place}`;
   return t`${lead}, ${side(c.lhs)} against ${requires(c.op)} ${side(c.rhs)}${margin}`;
 }
 
@@ -2485,6 +2488,56 @@ export function tightestBrief(
 export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
   const margin = Math.abs(d.rhs) > 0 ? t`, margin ${marginText(d.marginPct)}` : t``;
   return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
+}
+
+/** An advisory requirement a headline names: the requirement, its numbers where it is missed, and the
+ *  place where it is read, absent at the design point. */
+export interface AdvisoryNamed {
+  readonly ref: ItemRef;
+  readonly fails?: Pick<FailsData, 'text' | 'lhs' | 'rhs'>;
+  readonly at?: string;
+}
+
+/**
+ * The advisory targets that a design misses, as the clause a headline adds after its verdict and
+ * "but". One is named with its value and its limit: "GBW misses its advisory target: 8.484 MHz
+ * against at least 100 MHz". Two are named after their count, the second with its numbers only at
+ * the design point. More give the count and the first, which is the worst. `also` writes the clause
+ * as a sentence of its own, after one that names a failure: "an advisory target is missed too: …".
+ * `side` writes a value of a requirement's sides in the reader's display unit.
+ */
+export function missedTargets<T extends AdvisoryNamed>(
+  missed: readonly T[],
+  side: (of: T, v: number) => string,
+  also = false,
+): Line {
+  const place = (m: T): string => (m.at === undefined ? '' : ` at ${m.at}`);
+  const values = (m: T): Line =>
+    m.fails
+      ? t`${side(m, m.fails.lhs)} against ${requires(m.fails.text.op)} ${side(m, m.fails.rhs)}`
+      : [];
+  const full = (m: T): Line => t`${itemName(m.ref)}${place(m)}, ${values(m)}`;
+  const [first, second] = missed;
+  if (!first) return [];
+  if (!second)
+    return also
+      ? t`an advisory target is missed too: ${full(first)}`
+      : t`${itemName(first.ref)} misses its advisory target${place(first)}: ${values(first)}`;
+  const count = `${missed.length} advisory targets are missed${also ? ' too' : ''}`;
+  return missed.length > 2
+    ? t`${count}; the worst is ${full(first)}`
+    : t`${count}: ${full(first)}, and ${second.at === undefined ? full(second) : t`${itemName(second.ref)}${place(second)}`}`;
+}
+
+/** The advisory targets that give no number, as a clause: "the advisory target GBW is not
+ *  calculated". */
+export function uncalculatedTargets(targets: readonly AdvisoryNamed[]): Line {
+  const names = andLines(
+    targets.map((m) => t`${itemName(m.ref)}${m.at === undefined ? '' : ` at ${m.at}`}`),
+  );
+  return targets.length > 1
+    ? t`the advisory targets ${names} are not calculated`
+    : t`the advisory target ${names} is not calculated`;
 }
 
 /** Why a device whose sheet states no region has a region check at all. */

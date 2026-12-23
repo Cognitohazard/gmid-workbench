@@ -43,8 +43,8 @@ first answer; `complies` and the per-range-end `state` carry the second.
 
 | outcome | meaning |
 |---|---|
-| `complies` | the sized design was measured at that point and every hard check holds |
-| `does-not-comply` | it was measured there and a hard check fails |
+| `complies` | the sized design was measured at that point and every critical check holds |
+| `does-not-comply` | it was measured there and a critical check fails |
 | `no-answer` | the question was asked and could not be answered: a solve did not land — a search that found no crossing included, wherever its range came from (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)) — or did not settle, a device was asked for a point its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or the design rests on a voltage classed `assumed` |
 | `not-run` | the question was never asked: there is no design to hold, or no table loaded at that condition |
 
@@ -161,7 +161,7 @@ Each entry in `params` is a named scalar input:
 | `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
-| `prefer` | `"min"` \| `"max"`, optional | Gives this choice to the search: the app finds the length nearest that end at which every hard requirement passes. Only a choice that is the length of a device may carry it (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
+| `prefer` | `"min"` \| `"max"`, optional | Gives this choice to the search: the app finds the length nearest that end at which every critical requirement passes. Only a choice that is the length of a device may carry it (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
 | `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search stays inside it. Absent: the lengths that the tables hold. |
 | `found` | object, optional | `{ "value": …, "for": … }`: the length that the search found, and a fingerprint of the inputs it was found for. The app writes it. |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
@@ -462,8 +462,10 @@ and constants:
 An equation that cannot resolve (a missing quantity, a parse error) is skipped with a warning —
 graceful degradation for an optional figure of merit. An equation that resolves but evaluates to a
 non-finite number from finite inputs (a `sqrt` of a negative headroom, a divide by zero) means
-the design math itself broke, so it is an **error** that fails feasibility closed — even if no
-hard check happens to reference that equation.
+the design math itself broke, so the verdict is undetermined, even if no check reads that equation.
+There is one exception. If only advisory requirements read the equation, it decides nothing, so it is a
+warning, and the verdict lists those requirements in `notCalculated`. An equation that has no number
+only because it reads such an equation decides nothing either.
 
 ## The expression language
 
@@ -501,7 +503,7 @@ the difference is worth stating once.
 `gmb` is **data**. It is an optional base quantity like `gds` or `cgg`: present when the table
 carries it, absent otherwise. A sheet's own expression that reads it has no fallback: a sheet
 that writes `gm + gmb` on a table without a `gmb` column gets a skipped equation and a named
-warning, and any hard check reading that equation goes `na`, which fails feasibility closed. That
+warning, and any critical check reading that equation goes `na`, which fails feasibility closed. That
 is on purpose — a `gmb = 0` assumption would make the same sheet compute different physics on
 different tables while both looked green, and would show a model zero where the tool promises
 data. Wherever the body terminal is not tied to the source, `gmb` belongs in the expression;
@@ -589,26 +591,34 @@ different units share one axis on a sweep chart.
 | `op` | `">="` \| `"<="` \| `"=="` | The comparison. |
 | `tolPct` | number, optional | Relative tolerance for `==` only (percent of \|rhs\|). |
 | `note` | string, optional | The check's physical meaning, for the next designer. |
-| `justification` | string, optional | A note explaining a relaxed advisory check. |
+| `justification` | string, optional | A note that says why a requirement is advisory. |
 | `label` | string, optional | The check in the designer's words (`"gain"`, `"input headroom"`). Shown in place of `id`, which stays the scripting name and is shown on demand. Display only. |
 | `unit` | string, optional | The unit both sides are in. Needed only where neither side is a parameter or equation that states one; otherwise it is read from that side. Display only. |
 | `displayUnit` | string, optional | The unit both sides are shown in, when not their own (see the parameter field). Where it is absent, a side that is a parameter with a `displayUnit` lends it: a gain checked against a target shown in dB is shown in dB. Display only. |
 
 ### Check kinds
 
-The `kind` decides whether a check **gates feasibility**:
+The `kind` of a check says what a miss does to the verdict:
 
-- **`physical`** — a hard physical floor (the design is unphysical if it fails), e.g.
-  `gm_id <= ceiling` or a saturation-headroom floor. Gates feasibility. A block that only sizes
-  one transistor needs no `gm_id <= ceiling` check (see
-  [A block of one transistor](#a-block-of-one-transistor)).
-- **`spec`** — a hard application spec (the design misses its purpose if it fails), e.g.
-  an input-noise or offset target. Gates feasibility.
-- **`advisory`** — a soft advisory (a near-miss heads-up). It is shown but **never blocks
-  feasibility**. A red advisory check on an otherwise-green sheet is by design: the sheet is
-  feasible and the advisory check is telling you a soft target is close or missed.
+- **`spec`** is a critical requirement of the application, for example an offset target. If it fails,
+  the design is non-compliant.
+- **`advisory`** is a requirement of the application that decides nothing. If it fails, the verdict
+  stays as it is, and the result names the missed target beside it.
+- **`physical`** is a limit that must hold for the design to be physically possible, for example
+  a saturation margin. It always decides, as a critical requirement does. A block that only sizes one
+  transistor needs no `gm_id <= ceiling` check (see [A block of one
+  transistor](#a-block-of-one-transistor)).
 
-Both physical and spec checks gate; the split is documentation of *why* a check is hard.
+A **critical check** is a `spec` or a `physical` check. The designer chooses between `spec` and
+`advisory` for each requirement, with the `critical` box in its row of the checks table. The box
+writes the kind into the open sheet. A requirement belongs to the sheet that states it. So a critical
+requirement inside a block also decides the verdict of the parent, and the parent cannot change its
+kind.
+
+If an advisory requirement gives no number, for example because the table lacks a column, it decides
+nothing either. The same is true for an equation that only advisory requirements read. A mistake in
+the sheet is different. A syntax error in an advisory requirement, or an undefined name in an
+equation that it reads, leaves the verdict undetermined until you correct the sheet.
 
 ### Status and the amber near-miss band
 
@@ -621,8 +631,8 @@ Each check reports one of four statuses:
 | `fail` | Does not hold (negative margin). |
 | `na` | A side could not be computed (an undeclared name, an eval error, or a non-finite value). |
 
-`na` is **never a silent pass**: a hard check that reads `na` fails feasibility closed, exactly
-as a `fail` would. The 5% amber band applies to `>=`/`<=`; an `==` check is pass/fail only (its
+`na` is **never a silent pass**: a critical check that reads `na` leaves the design undetermined,
+unless a different critical check fails. The 5% amber band applies to `>=`/`<=`; an `==` check is pass/fail only (its
 `tolPct` band already defines the acceptable window, so there is no second near-miss band).
 
 ### Zero-margin snap and the fix-then-test pitfall
@@ -663,8 +673,9 @@ not know about — and check that:
 { "name": "GBW",  "expr": "gm/(2*pi*Cout)" }
 ```
 
-Now the `GBW >= GBW_target` advisory check is meaningful: it fails by exactly the amount the sized
-`cgg` loads the output, which is a real design fact the given value hid.
+Now the check `GBW >= GBW_target` tells you something: it fails by exactly the amount that the sized
+`cgg` loads the output, which the given value hid. The design meets its target when `gm` has a margin
+for that load.
 
 ## Feasibility
 
@@ -672,12 +683,12 @@ A sheet is **feasible** only when all of the following hold (it fails closed oth
 
 - declared givens sized successfully, and the sizer's own verdict (`gm/ID` at or below the
   data `ceiling`) held;
-- every **hard** check (physical and spec) is `pass` or `amber`;
+- every critical check (`physical` and `spec`) is `pass` or `amber`;
 - every composed child is feasible;
 - no error-severity warning was raised (including structural validation errors).
 
-Advisory checks are excluded from this aggregate. A sheet with no givens and no children is feasible
-whenever its hard checks hold. Nothing that happens at an end of the sheet's operating range
+Advisory requirements are excluded from this aggregate. A sheet with no givens and no children is
+feasible whenever its critical checks hold. Nothing that happens at an end of the sheet's operating range
 enters it: that is compliance, a separate answer (see [The operating
 range](#the-operating-range-operatingrange)).
 
@@ -807,14 +818,24 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
-| `fails` | fails | requirement | A check does not hold. Only a hard check that fails decides the verdict. |
+| `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. |
 
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
 data keep the two keys, so a script can also tell them apart.
 
-Only `no-solution` can make a design infeasible, and only `fails` on a hard check can make it
+Only `no-solution` can make a design infeasible, and only `fails` on a critical check can make it
 non-compliant (`verdictOf` in `states.ts`). A search that fails as one member of a set proves
 nothing, because the engine kept the other members where they stood.
+
+The verdict also names the advisory requirements that did not decide it, those of blocks included:
+
+- `missed` lists each advisory requirement that fails, with its two sides and its margin in
+  `cause.data`. A feasible design can have such a list.
+- `notCalculated` lists each advisory requirement that gives no number.
+
+Each list is absent where it would be empty. The verdict of a range end or of a checked condition has
+the same two lists. `advisoryPoints` reads them over several runs. It lists each requirement once, at
+the design point if it is missed there, else at the point where it fails worst.
 
 ## The width contract
 
@@ -1067,7 +1088,7 @@ contract is a naming convention plus the declaration.
   errs depends on the stage: on an inverting stage the Miller term needs the gate–drain
   fraction these tables do not carry, so the number is a lower bound; where the source
   follows the gate (a follower's bootstrapped input) it is instead an over-estimate. Each
-  sheet's note states its direction — and `cgg_in` never appears in a hard check.
+  sheet's note states its direction — and `cgg_in` never appears in a critical check.
 - **`Ron`** — a switch's on-resistance, where that is the interface.
 - **`I_q`** — the quiescent supply current as the sheet's own equations model the topology, which
   is the datasheet line one design is compared against another by. Estimate-grade like
@@ -1080,14 +1101,14 @@ contract is a naming convention plus the declaration.
 Loading expectations follow one rule: **state the claim on a quantity the sheet actually
 owns.** A sheet that models its load (a drain resistor, a `gds_load_est`) already folds
 loading into its gain arithmetic — the arithmetic is the contract, and no extra check is
-added. A buffer whose approximation depends on a load regime writes an advisory check on its own
+added. A buffer whose approximation depends on a load regime writes an advisory requirement on its own
 load parameter (the source follower's `R_L >= 10*Rout`; ten-to-one keeps the loaded gain
 within about ten percent of intrinsic — a convention, not physics). A sheet that models no
 resistive load says so in its `Rout` note ("The gain assumes a capacitive load"). It gets no
 load parameter with a very large default, because a check against such a default always passes and
 tells the designer nothing. The cross-stage check belongs to the **composing parent**, which is the
 only place that sees both sides of a port: the interstage pole `1/(2*pi*s1__Rout*s2__cgg_in)` is one
-author-written equation away, and `s2__Rin >= 10*s1__Rout` one advisory check.
+author-written equation away, and `s2__Rin >= 10*s1__Rout` one advisory requirement.
 
 The `sheet-provide-coverage` warning polices both directions of the contract. Upward, every
 `child__key` an expression reads must appear in that child's `provides` — a missing
@@ -1712,7 +1733,7 @@ its limit is small.
 
 ### Consequences for checks and sweeps
 
-A `*-consistent` advisory check comparing an estimate against its target becomes an **assertion** —
+A `*-consistent` advisory requirement comparing an estimate against its target becomes an **assertion** —
 it should now always pass, and a trip means the solve did not land. Keeping it is cheap
 confirmation; it is no longer something to retune by hand.
 
@@ -1839,9 +1860,9 @@ complete design with it. These rules hold:
   preferred end. It stops at the first one that passes. Then it closes in between that length and the
   last one that failed, until the two are one step of the drawing grid apart. The tables give the
   grid (`drawing_grid`). Where none does, the step is 5 nm, and the result says so.
-- **What passes.** Each hard requirement with one limit must pass at each checked point. The points
+- **What passes.** Each critical requirement with one limit must pass at each checked point. The points
   are the design point and the ends of the operating range, at each selected condition. The design is
-  sized at the base condition and held at the others. An advisory check and an equality (`==`) do
+  sized at the base condition and held at the others. An advisory requirement and an equality (`==`) do
   not limit the length. A length at which the design has no answer does not pass, and the search
   goes on.
 - **A requirement that the length cannot move.** A requirement that fails with the same margin at
@@ -2041,7 +2062,7 @@ What a failure means for the point depends on where the range came from:
 
 | outcome | where the design is sized | in a corner check (a range end, another process condition) |
 |-|-|-|
-| settled and verified | the run stands; feasible where every hard check holds | complies where every hard check holds, else does not comply |
+| settled and verified | the run stands; feasible where every critical check holds | complies where every critical check holds, else does not comply |
 | no crossing anywhere in the range the wiring read, both ends read | infeasible, and the point has no answer, with the solver's message as its error | no answer, with the solver's message as its error |
 | no crossing in a range that is the author's alone, or with an end not read; a step; an undetermined relation | infeasible, and the point has no answer | no answer |
 | did not settle — including a member of a set that found nothing where the others stood | infeasible, and the point has no answer | no answer |
@@ -2407,7 +2428,7 @@ table as the circuit's would follow.
 ## The operating range (`operatingRange`)
 
 A sheet that claims a RANGE — "this amplifier accepts any input common mode in
-`[CM_lo, CM_hi]`" — used to check the claim with linearized advisory checks, which could only
+`[CM_lo, CM_hi]`" — used to check the claim with linearized advisory requirements, which could only
 estimate the ends from the evaluated point. `operatingRange` checks them directly:
 
 ```json
@@ -2473,8 +2494,8 @@ and checked, each cell carries its own corner results (`rangeEnds`).
 
 **Four outcomes, two of them verdicts.** Each range end reports a `state`:
 
-- `complies` — the sized design was measured there and every hard check holds.
-- `does-not-comply` — it was measured there and a hard check fails; the failing checks are in
+- `complies` — the sized design was measured there and every critical check holds.
+- `does-not-comply` — it was measured there and a critical check fails; the failing checks are in
   the end's own `checks`.
 - `no-answer` — the question was asked and could not be answered, and `error` says why:
   - a solve found no solution in the range it searched — the author's or the wiring's (see
@@ -2552,7 +2573,7 @@ the full landscape. Costs and semantics to know:
   `assumedSource` (see the fidelity notes below). A `not-run` end carries no outcomes: nothing
   ran.
 - In the 1-D sweep each range end rides as one aggregate curve (legended `complies at cm-lo`):
-  the sized design's worst hard-check margin there, per sample, SKIPPING margins that sit exactly
+  the sized design's worst critical-check margin there, per sample, SKIPPING margins that sit exactly
   on zero — the end's own range check is parked there by construction (the snap) and carries no
   headroom information. It is a compliance curve and never changes which samples are feasible.
   An end the design measurably fails without leaving a margin draws at the bottom clip; a
@@ -2748,8 +2769,8 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
 
 - **One-parameter sweep** — walk one sweepable param across its `[min, max]` and, at each
   sample, plot every check's relative margin plus the overall feasibility. This is the classic
-  feasibility-region view: wherever every hard check's curve sits at or above zero, the design
-  is feasible. In a composed sweep, each descendant block's hard checks ride along with
+  feasibility-region view: wherever every critical check's curve sits at or above zero, the design
+  is feasible. In a composed sweep, each descendant block's critical checks ride along with
   path-prefixed ids (`cs.headroom`), so the constraint that actually binds is on the chart wherever
   it lives.
 - **One-parameter sweep at one condition** — `sweepAtCondition(doc, param, device, key,
@@ -2763,16 +2784,16 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   "sized" | "checked"`).
 - **Two-parameter sweep** — the design-plane map over two params' ranges (the `gm_id × L` plane
   is the classic), answering questions a 1-D cut cannot: "what is the minimum `L` that stays
-  feasible across the whole `gm_id` range?" Each infeasible cell names the worst failing hard
+  feasible across the whole `gm_id` range?" Each infeasible cell names the worst failing critical
   check (by tree path), so a child's constraint is attributed to the block it lives in.
 
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
 parameter the design passes, to better than the sample spacing: pass `{ windows: true }` to `sweepSheet` or
-`sweepAtCondition` and the result carries `windows`, one per stretch of the range where every hard
+`sweepAtCondition` and the result carries `windows`, one per stretch of the range where every critical
 check holds (on a corner-check sweep, where the sized design complies). An edge that lies between two
 samples is located by halving the gap between them eight times — a ten-thousandth of the range at
 the default 41 samples — and is the last passing value found, so a window never claims a value
-that fails. Each edge inside the range names the hard checks that fail just past it (`below`,
+that fails. Each edge inside the range names the critical checks that fail just past it (`below`,
 `above`). An empty list there means that the engine has no design just past the edge, and
 `belowStop` or `aboveStop` holds the cause, for example a device outside its table or a search
 that found no solution. A spec written as an inequality is the
@@ -2787,7 +2808,7 @@ stretch narrower than the sample spacing between two failing samples is not seen
 failed items that leave it with no design. It is null where the sample has one. `stopClause`,
 `stopLines` and `stopFix` write an entry as text, for example "the engine found no solution for
 V_tail". In a corner check, `unsized` marks a sample whose design has no size at `base`, so the
-engine checked nothing at `key`. `failing` lists the hard checks that fail at each sample of a
+engine checked nothing at `key`. `failing` lists the critical checks that fail at each sample of a
 one-parameter sweep. The curve of a named result holds the item that each of its gaps waits on in
 `on`, and so does the value of a map. `gapGroups` counts the samples of each reason.
 
@@ -2883,19 +2904,17 @@ silently repairs one.
    *The operating range*). Backstop: an end the design does not comply at is reported as
    exactly that — beside feasibility, under a check id qualified with the end's name — and an
    end that could not be answered is never counted as complying.
-7. **Pick each check's kind for its verdict semantics.** Spec and physical checks gate
-   feasibility; advisory checks advise and never block; `==` fixed points carry a tolerance (see
-   *Check kinds*). A hard check whose side cannot compute reads `na` and fails closed — so
-   hard checks may only use quantities every supported table carries; model missing data as
-   explicit `*_est` parameters with notes.
-8. **Say "estimate" where the sheet estimates — and never gate feasibility on one.** Stability,
-   dynamics, and anything a simulator owns is labeled estimate-grade in its note. The sheet's
-   authority ends where the lookup table's does. The standing case is noise: a noise row reads
-   the table's own thermal noise where the table stores it and the γ = 1.0 estimate where it
-   does not, and a sheet cannot know which table it will meet, so a check on that row ships as
-   an `advisory` check with a note saying why; each run's result says which reading it used.
-   The exception proves the rule: a kT/C noise bound is thermodynamics, not a γ-model estimate,
-   and stays a hard spec check.
+7. **Start each target as critical.** Write a target of the application as a `spec` check, so a
+   design that misses it never reads feasible. The designer can clear its `critical` box (see
+   *Check kinds*). An `==` check carries a tolerance. A critical check whose side cannot compute
+   reads `na` and leaves the design undetermined. So a critical check may only use quantities that
+   every supported table carries. Model missing data as explicit `*_est` parameters with notes.
+8. **Say "estimate" where the sheet estimates.** Label stability, dynamics and each other result
+   that needs a simulator to confirm as an estimate in its note. Only noise starts as `advisory`. A
+   noise row reads the thermal noise of the table where the table stores it, and the γ = 1.0
+   estimate where it does not. A sheet cannot know which table it will meet, so the note of that
+   check says why it is advisory, and the result of each run says which reading it used. A kT/C noise
+   bound is thermodynamics and not a γ-model estimate, so it starts as `spec`.
 9. **Respect polarity by declaration, not sign-fixing.** Signed PMOS tables pair with
    `*_sign` parameters; value columns are magnitudes, axes keep their signs (see
    *Signed-table sign parameters*). Backstop: the panel warns when a sign parameter
@@ -2942,9 +2961,9 @@ silently repairs one.
 ## A complete worked example
 
 A single-NMOS sizing sheet: fix `gm` from a bandwidth spec, use `gm/ID` as the efficiency choice,
-and let `ID` and `W` fall out of the lookup. The headroom floor is a physical check, the noise
-target a spec check, and the bandwidth comparison an advisory check computed from the *derived*
-GBW (so it is not a tautology on a given value):
+and let `ID` and `W` fall out of the lookup. The headroom floor is a physical check. The bandwidth
+target is a spec check, and it reads the GBW that the sized device gives, not the value that set
+`gm`. The noise target is an advisory check, because the number holds thermal noise only:
 
 ```json
 {
@@ -2955,6 +2974,8 @@ GBW (so it is not a tautology on a given value):
   "params": [
     { "name": "GBW_target", "value": 10000000, "unit": "Hz", "role": "spec" },
     { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec", "note": "load capacitance" },
+    { "name": "gbw_margin", "value": 0.25, "min": 0, "max": 1, "unit": "1", "role": "choice",
+      "note": "over-design factor on gm for parasitics and PVT" },
     { "name": "L", "value": 5e-7, "min": 1.8e-7, "max": 2e-6, "unit": "m", "role": "choice" },
     { "name": "gm_id", "value": 12, "min": 6, "max": 18, "unit": "1/V", "role": "choice",
       "note": "inversion-level choice: high = efficient/slow, low = fast/thirsty" },
@@ -2964,7 +2985,7 @@ GBW (so it is not a tautology on a given value):
     { "name": "V_ds", "value": 0.6, "unit": "V", "role": "spec", "class": "independent",
       "note": "drain bias the sizing slices at; body-grounded, so vsb = 0" }
   ],
-  "givens": { "L": "L", "gm": "2*pi*GBW_target*CL", "gm_id": "gm_id", "vds": "V_ds", "vsb": "0" },
+  "givens": { "L": "L", "gm": "2*pi*GBW_target*CL*(1 + gbw_margin)", "gm_id": "gm_id", "vds": "V_ds", "vsb": "0" },
   "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" },
   "levels": { "out": "V_ds" },
   "ports": ["in"],
@@ -2977,8 +2998,8 @@ GBW (so it is not a tautology on a given value):
     { "id": "feasible-inversion", "kind": "physical", "lhs": "gm_id", "op": "<=", "rhs": "ceiling",
       "note": "gm/ID cannot exceed the weak-inversion ceiling of the data" },
     { "id": "headroom", "kind": "physical", "lhs": "vstar", "op": ">=", "rhs": "vstar_floor" },
-    { "id": "gbw-margin", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "noise-spec", "kind": "spec", "lhs": "vn_in", "op": "<=", "rhs": "vn_target" }
+    { "id": "gbw-margin", "kind": "spec", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    { "id": "noise-spec", "kind": "advisory", "lhs": "vn_in", "op": "<=", "rhs": "vn_target" }
   ]
 }
 ```
@@ -2993,10 +3014,11 @@ drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
 enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The engine adds a third, `region`,
-which checks that the device is in saturation at `V_ds`. The spec check holds the
-input noise under target. The advisory check compares the *actual* GBW — which includes the sized
-`cgg` loading — against the target, so it reports how much the gate capacitance eats the
-bandwidth without ever blocking feasibility. Sweeping `gm_id` traces every check's margin and
+which checks that the device is in saturation at `V_ds`. The spec check compares the GBW with the
+target. The gate capacitance `cgg` of the sized device loads the output too, so a `gm` of exactly
+`2*pi*GBW_target*CL` misses the target. The factor `1 + gbw_margin` makes up for that. The
+advisory check compares the thermal noise with its target. It shows a miss and leaves the verdict
+alone. Sweeping `gm_id` traces every check's margin and
 shows the feasible window between the headroom floor (at high `gm/ID`) and the point where the
 device runs out of inversion ceiling. A block that only sizes one transistor needs no
 `feasible-inversion` check (see [A block of one transistor](#a-block-of-one-transistor)).

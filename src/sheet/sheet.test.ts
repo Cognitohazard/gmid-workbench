@@ -1966,19 +1966,32 @@ describe('fail-closed hardening', () => {
     expect(res.feasible).toBe(true);
   });
 
-  it('an equation that computes non-finite from resolved inputs is an error, even if only an advisory check reads it', () => {
-    const doc: SheetDoc = {
+  it('an equation that computes non-finite from resolved inputs is an error, unless only an advisory requirement reads it', () => {
+    const doc = (checks: SheetDoc['checks']): SheetDoc => ({
       title: 't',
       polarity: 'n',
       params: [{ name: 'x', value: -1 }],
       equations: [{ name: 'bad', expr: 'sqrt(x)' }],
-      checks: [{ id: 'g', kind: 'advisory', lhs: 'bad', op: '>=', rhs: '0' }],
+      checks,
+    });
+    const read = (d: SheetDoc) => {
+      const res = evaluateSheet(d);
+      const w = res.warnings.find((q) => q.rule === 'sheet-nonfinite');
+      return [w?.severity, res.feasible, res.verdict?.verdict];
     };
-    const res = evaluateSheet(doc);
-    expect(res.warnings.some((w) => w.rule === 'sheet-nonfinite' && w.severity === 'error')).toBe(
-      true,
-    );
-    expect(res.feasible).toBe(false);
+    const g = { id: 'g', lhs: 'bad', op: '>=', rhs: '0' } as const;
+    expect(read(doc([]))).toEqual(['error', false, 'undetermined']);
+    expect(read(doc([{ ...g, kind: 'spec' }]))).toEqual(['error', false, 'undetermined']);
+    expect(read(doc([{ ...g, kind: 'advisory' }]))).toEqual(['warning', true, 'feasible']);
+    // One critical requirement that reads it is enough to make it decide.
+    expect(
+      read(
+        doc([
+          { ...g, kind: 'advisory' },
+          { ...g, id: 'h', kind: 'physical' },
+        ]),
+      ),
+    ).toEqual(['error', false, 'undetermined']);
   });
 
   it('an unphysical given (negative gm) fails closed instead of sizing a negative width', () => {

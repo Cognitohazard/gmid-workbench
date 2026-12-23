@@ -260,7 +260,7 @@
     {
       "id": "gm-flatness",
       "label": "gm flatness",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "gm_ratio",
       "op": "<=",
       "rhs": "gm_ratio_target",

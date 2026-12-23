@@ -148,7 +148,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(pk.locator('tr.v-closed [data-sheet-verdict]').first()).toHaveText('✓ feasible');
   await expect(pk.locator('tr.v-closed .vchip').first()).toContainText('search closed');
   await expect(pk.locator('tr.v-did-not-close .vchip').first()).toContainText(
-    'search did not close',
+    /^search (did not close|ran out of (time|evaluations)); verdict at the point it reached/,
   );
   for (const v of await pk
     .locator('tr.v-did-not-close')
@@ -279,6 +279,16 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   const cov = await pk.locator('tr.row td.cov').allInnerTexts();
   expect([...new Set(cov)]).toEqual(['defaults']);
 
+  // A search that the time limit stopped says so under its verdict, and only such a search does.
+  const stopped = pk.locator('tr.v-did-not-close');
+  const byTime = stopped.filter({ hasText: 'The search stopped at its time limit of 30\u00a0ms' });
+  const saysTime = stopped.filter({ hasText: 'search ran out of time' });
+  expect(await byTime.count()).toBeGreaterThan(0);
+  expect(await saysTime.count()).toBe(await byTime.count());
+  await expect(byTime.filter({ hasText: 'search ran out of time' })).toHaveCount(
+    await byTime.count(),
+  );
+
   // Typing a field after the run says so, instead of leaving the table looking like its answer.
   const vdd = pk.locator('input[data-spec="VDD"]');
   await vdd.fill('1.8');
@@ -322,10 +332,10 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await expect(marked.first()).toContainText(/≈ \d+ caveats?/);
   await expect(marked.first()).toHaveAttribute('title', /at 27\u00a0°C \(assumed\)/);
 
-  // The coarse grid leaves a node of some sheets unsolved. No requirement fails there, so
+  // The coarse grid leaves a node of some sheets unsolved. No critical requirement fails there, so
   // the margin cell shows a dash, and its tooltip gives the smallest margin and its requirement.
   await expect(
-    pk.locator('tr.row td.mar[title^="No requirement fails at this point."]').first(),
+    pk.locator('tr.row td.mar[title^="No critical requirement fails at this point."]').first(),
   ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, at .+\.$/);
 
   expect(errors).toEqual([]);

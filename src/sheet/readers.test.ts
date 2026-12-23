@@ -20,7 +20,8 @@ import {
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { namedEnds, sheet, table, REFS } from './library.fixtures';
+import { loadLibrary, namedEnds, sheet, table, REFS } from './library.fixtures';
+import { withoutColumns } from '../demo';
 
 // The sheet's common-mode range as two named ends, the form these readers were written against.
 const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
@@ -40,6 +41,110 @@ const ghost: SheetDoc = soft({
 });
 const evaluated = (d: SheetDoc) =>
   evaluateSheet(withoutRange(resolvedSheet(d, REFS).doc), table, undefined);
+
+group('an advisory requirement', () => {
+  const kinds = (kind: 'spec' | 'advisory', d: SheetDoc = ota): SheetDoc => ({
+    ...d,
+    params: d.params.map((p) =>
+      p.name === 'GBW_target'
+        ? { ...p, value: 1e12 }
+        : p.name === 'vos_target'
+          ? { ...p, value: 1 }
+          : p,
+    ),
+    checks: d.checks.map((c) => (c.id === 'gbw-spec' ? { ...c, kind } : c)),
+  });
+
+  it('that is missed leaves the design feasible and is listed; a critical one decides', () => {
+    const advisory = evaluated(kinds('advisory'));
+    expect(advisory.verdict?.verdict).toBe('feasible');
+    expect(advisory.feasible).toBe(true);
+    expect(advisory.verdict?.missed?.map((m) => m.name)).toContain('gbw-spec');
+    const own = advisory.verdict?.missed?.find((m) => m.name === 'gbw-spec')?.cause.data;
+    expect(own?.lhs).toBe(advisory.values.GBW);
+    expect(own?.rhs).toBe(1e12);
+    const critical = evaluated(kinds('spec'));
+    expect(critical.verdict?.verdict).toBe('non-compliant');
+    expect(critical.feasible).toBe(false);
+    expect(critical.verdict?.failed.map((f) => f.name)).toEqual(['gbw-spec']);
+    // The numbers of the design do not depend on which it is.
+    expect(critical.values).toEqual(advisory.values);
+  });
+
+  it('that gives no number decides nothing, and neither does an equation that only it reads', () => {
+    const open = (kind: 'spec' | 'advisory'): SheetDoc => {
+      const d = kinds('advisory');
+      return {
+        ...d,
+        equations: [
+          ...d.equations,
+          { name: 'root', expr: 'sqrt(-square)' },
+          { name: 'square', expr: 'Av^2' },
+        ],
+        checks: [...d.checks, { id: 'open', kind, lhs: 'root', op: '>=', rhs: '1' }],
+      };
+    };
+    const advisory = evaluated(open('advisory'));
+    expect(advisory.verdict?.verdict).toBe('feasible');
+    expect(advisory.feasible).toBe(true);
+    expect(isComplete(advisory)).toBe(true);
+    expect(advisory.verdict?.notCalculated).toEqual([
+      { kind: 'requirement', path: [], name: 'open' },
+    ]);
+    const critical = evaluated(open('spec'));
+    expect(critical.verdict?.verdict).toBe('undetermined');
+    expect(critical.feasible).toBe(false);
+  });
+
+  it('decides nothing through an equation that nothing reads and that waits on its values', () => {
+    const d = kinds('advisory');
+    const waits = (extra: SheetDoc['equations']): SheetDoc => ({
+      ...d,
+      equations: [...d.equations, { name: 'none', expr: '0/0' }, ...extra],
+      checks: [...d.checks, { id: 'open', kind: 'advisory', lhs: 'none', op: '>=', rhs: '1' }],
+    });
+    const res = evaluated(
+      waits([
+        { name: 'twice', expr: 'none * 2' },
+        { name: 'more', expr: 'twice + Av' },
+      ]),
+    );
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.feasible).toBe(true);
+    expect(isComplete(res)).toBe(true);
+    // An equation that nothing reads and that has no number for a reason of its own still counts.
+    const own = evaluated(waits([{ name: 'own', expr: 'sqrt(-Av)' }]));
+    expect(own.verdict?.verdict).toBe('undetermined');
+    expect(own.verdict?.failed.map((f) => f.name)).toEqual(['own']);
+  });
+
+  it('that is not well written leaves the verdict undetermined, as a mistake in the sheet', () => {
+    const d = kinds('advisory');
+    const res = evaluated({
+      ...d,
+      checks: [...d.checks, { id: 'typo', kind: 'advisory', lhs: 'GBW *', op: '>=', rhs: '1' }],
+    });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.failed.map((f) => f.name)).toContain('typo');
+  });
+});
+
+group('an undetermined verdict', () => {
+  const CAPS = ['cgg', 'cgs', 'cgd', 'cgb', 'cdb', 'csb', 'cdd', 'css', 'cbb'];
+  it.each([
+    { columns: 'every column', gone: [], some: false },
+    { columns: 'no capacitances', gone: CAPS, some: true },
+    { columns: 'no capacitances and no noise', gone: [...CAPS, 'sth', 'sfl', 'gamma'], some: true },
+  ])('names a failed item or an imposed value in each library sheet: $columns', (c) => {
+    const t = c.gone.length ? withoutColumns(table, c.gone) : table;
+    const open = loadLibrary()
+      .map(({ file, doc }) => ({ file, v: runSheet(doc, t, undefined, REFS).verdict }))
+      .filter((r) => r.v?.verdict === 'undetermined');
+    if (c.some) expect(open.length).toBeGreaterThan(0);
+    const silent = open.filter((r) => !r.v?.failed.length && !r.v?.imposed?.length);
+    expect(silent.map((r) => r.file)).toEqual([]);
+  });
+});
 
 group('an equation that reads a name no entry declares', () => {
   it('stands today and gives no design to read, and the verdict is undetermined', () => {

@@ -230,7 +230,18 @@ describe('the search', () => {
     // ran, which is the point of this golden — the spec closed the sheet, not the search.
     expect(c.evals).toBe(8);
     expect(c.bindingCheck).toBeUndefined();
-    expect(c.knobs).toEqual({ I_tail: 4.25e-6 });
+    // The bandwidth stops the back-off. GBW is proportional to the tail current here, so the
+    // current is within 1 % of the smallest one that gives 5 MHz.
+    expect(Object.keys(c.knobs)).toEqual(['I_tail']);
+    expect(c.worstMargin?.id).toBe('gbw-spec');
+    const gbw = runSheet(
+      withParams(sheet('otas/five-transistor-ota.json'), { ...RELAXED, ...c.knobs }),
+      table,
+      undefined,
+      REFS,
+    ).values.GBW;
+    expect(gbw).toBeGreaterThanOrEqual(5e6);
+    expect(gbw).toBeLessThan(5.05e6);
   });
 
   // The same sheet at the tight spec — which is its shipped default — is the repair case. The
@@ -283,6 +294,7 @@ describe('the search', () => {
     // The design the search stopped on is the engine's to name: a requirement fails there.
     expect(c.sheetVerdict).toBe('non-compliant');
     expect(c.budgetExhausted).toBe(true);
+    expect(c.limit).toBe('evaluations');
     expect(c.budget.evalBudget).toBe(20);
     expect(c.budget.msBudget).toBeGreaterThan(0);
     expect(c.evals).toBe(16);
@@ -369,6 +381,7 @@ describe('the search', () => {
     );
     expect(withClock.verdict).toBe('did-not-close');
     expect(withClock.budgetExhausted).toBe(true);
+    expect(withClock.limit).toBe('time');
     expect(withClock.cause).toMatch(
       /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: it is /,
     );
@@ -414,6 +427,7 @@ describe('the search', () => {
     const c = pick('stages/cascode-cs-amp.json', {});
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(false);
+    expect(c.limit).toBeUndefined();
     expect(c.cause).toMatch(
       /^The search stopped at its limit of 8 rounds\. There, gain fails: it is .* is required\. Open the sheet to continue from this point\.$/,
     );
@@ -743,8 +757,16 @@ describe('the current back-off', () => {
   // survive. On the Miller OTA that factor moves I1 alone: the second stage's load is a mirror
   // output of the same bias reference at K2 = 3 times its width, so the stage-2 current follows
   // I1 down by construction, and the 1:3 between the stages is the circuit's, not the search's.
+  // The slew limit stops this back-off, so the test asks for a bandwidth and a systematic offset
+  // that the sheet meets with room at any of these currents.
   it('scales all current choices by a single factor', () => {
-    const c = pick('multistage/two-stage-miller-ota.json', {});
+    const doc = withParams(sheet('multistage/two-stage-miller-ota.json'), {
+      GBW_target: 3e6,
+      vos_sys_target: 0.01,
+    });
+    const c = pickTopology({}, { path: 'multistage/two-stage-miller-ota', doc }, table, undefined, {
+      refs: REFS,
+    });
     expect(c.verdict).toBe('closed');
     // What stops the back-off is the stage-1 slew limit: the tail current over Cc against
     // 5 V/us, which the shipped 20 uA would meet at a scale of 0.75 if the tail delivered all
@@ -752,12 +774,7 @@ describe('the current back-off', () => {
     // (VA + V_tail)/(VA + vgs of its diode reference) of what the reference is programmed to,
     // so the limit sits at 0.75 over that fraction, about 0.815. The six probes from the
     // sliders' floor (0.6, 0.8, 0.9, 0.85, 0.825, 0.8125) leave 0.825 as the last feasible one.
-    const at = runSheet(
-      withParams(sheet('multistage/two-stage-miller-ota.json'), c.knobs),
-      table,
-      undefined,
-      REFS,
-    );
+    const at = runSheet(withParams(doc, c.knobs), table, undefined, REFS);
     const delivered = at.values.tail__id / c.knobs.I1;
     const VA = va(0.5e-6);
     expect(delivered).toBeCloseTo((VA + at.values.V_tail) / (VA + VGS_GMID10_L05), 3);
@@ -774,6 +791,22 @@ describe('the current back-off', () => {
     expect(Math.abs(stages / ((3 * (VA + 0.9)) / (VA + at.values.V_tail)) - 1)).toBeLessThan(1e-6);
     expect(c.I_q).toBeCloseTo(at.values.tail__id + at.values.ld2__id, 12); // both delivered
     expect(c.atRangeFloor).toEqual([]);
+  });
+
+  // At its own targets, the same sheet misses only the systematic offset: the mirror load and the
+  // second stage have different gate-source voltages. The search brings the two gm/ID together, and
+  // then lowers the current until the bandwidth stops it.
+  it('repairs a missed systematic offset, and stops the back-off at the bandwidth', () => {
+    const f = 'multistage/two-stage-miller-ota.json';
+    const c = pick(f, {});
+    expect(c.verdict).toBe('closed');
+    expect(Object.keys(c.knobs).sort()).toEqual(['I1', 'gm_id_ld1']);
+    expect(c.knobs.gm_id_ld1).toBeCloseTo(12, 0); // gm_id_s2 is 12
+    expect(c.worstMargin?.id).toBe('gbw-spec');
+    const at = runSheet(withParams(sheet(f), c.knobs), table, undefined, REFS).values;
+    expect(at.vos_sys).toBeLessThan(at.vos_sys_target);
+    expect(at.GBW).toBeGreaterThanOrEqual(5e6);
+    expect(at.GBW).toBeLessThan(5.1e6);
   });
 
   // When the back-off runs all the way to the author's slider floor, the current is a bound on

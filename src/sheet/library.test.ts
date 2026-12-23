@@ -446,6 +446,53 @@ describe('sheet library: vetting lints', () => {
     expect(bare).toEqual([]);
   });
 
+  it('every check against a typed target decides the verdict, unless it reads the noise of a table', () => {
+    // A noise value of the library leaves out flicker noise, or reads it from a typed corner, so
+    // a miss there advises. A check reads the noise of a table when an equation behind it does.
+    const NOISE = new Set([
+      'sth',
+      'sfl',
+      'svth',
+      'vnth',
+      'svth_m',
+      'vnth_m',
+      'svfl',
+      'vnfl',
+      'fco',
+    ]);
+    const readsNoise = (d: SheetDoc, expr: string, seen = new Set<string>()): boolean =>
+      exprNames(expr).some((name) => {
+        if (NOISE.has(name.split('__').pop()!)) return true;
+        if (seen.has(name)) return false;
+        seen.add(name);
+        const eq = d.equations?.find((e) => e.name === name);
+        return eq !== undefined && readsNoise(d, eq.expr, seen);
+      });
+    const offenders: string[] = [];
+    let noise = 0;
+    let decide = 0;
+    for (const { file, doc } of LIBRARY) {
+      walkDocs(doc, file, (d, path) => {
+        const typed = new Set(
+          d.params
+            .filter((p) => p.role === 'spec' && p.name.endsWith('_target'))
+            .map((p) => p.name),
+        );
+        for (const c of d.checks) {
+          const sides = [c.lhs, c.rhs].map(String);
+          if (!sides.some((x) => exprNames(x).some((n) => typed.has(n)))) continue;
+          const reads = sides.some((x) => readsNoise(d, x));
+          if (reads) noise++;
+          else decide++;
+          if ((c.kind === 'advisory') !== reads) offenders.push(`${path}: ${c.id} is ${c.kind}`);
+        }
+      });
+    }
+    expect(noise).toBeGreaterThan(0);
+    expect(decide).toBeGreaterThan(0);
+    expect(offenders).toEqual([]);
+  });
+
   it('a current parameter programs at most one device', () => {
     // A programmed current sets ONE device. Every other device that carries it gets it from the
     // circuit — it sits in the same branch, takes its share at a node, or mirrors it through a

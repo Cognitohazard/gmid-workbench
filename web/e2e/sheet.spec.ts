@@ -459,7 +459,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   expect(errors).toEqual([]);
 });
 
-test('design sheet: a failing advisory check reads as advisory, distinct from a hard failure', async ({
+test('design sheet: a missed advisory requirement is marked as a miss, and only a critical miss tints its row', async ({
   page,
 }) => {
   await page.goto('/');
@@ -467,34 +467,41 @@ test('design sheet: a failing advisory check reads as advisory, distinct from a 
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
-  // At the default gm/ID = 12 two checks fail with DIFFERENT severities: headroom (a physical
-  // check, a hard failure) and gbw-margin (an advisory check). Only the advisory check carries the
-  // advisory marker + wording — the two must be visually distinct (the audit finding this
-  // addresses).
+  // At the default gm/ID = 12 and a noise target of 5 nV/√Hz, two checks fail: headroom, a physical
+  // limit, and the noise, which is advisory. A physical limit always decides, so it has no box.
+  const vn = sp.locator('.svar[data-param="vn_target"]').locator('.num');
+  await vn.fill('5');
+  await vn.blur();
   const headroom = sp.locator('.srules tr[data-check="headroom"]');
-  const gbw = sp.locator('.srules tr[data-check="gbw-margin"]');
+  const noise = sp.locator('.srules tr[data-check="noise-spec"]');
+  const box = noise.getByRole('checkbox', { name: /is critical$/ });
+  await expect(box).not.toBeChecked();
   await expect(headroom).toHaveClass(/st-fail/);
-  await expect(headroom).not.toHaveClass(/advisory/);
-  await expect(gbw).toHaveClass(/st-fail/);
-  await expect(gbw).toHaveClass(/advisory/);
-  // The kind is the group the row sits in, and the row's dashed advisory edge.
-  await expect(gbw).toHaveClass(/\badv\b/);
-  await expect(gbw.locator('xpath=preceding-sibling::tr[contains(@class, "grp")][1]')).toHaveText(
-    'Advisory',
-  );
-  await expect(
-    headroom.locator('xpath=preceding-sibling::tr[contains(@class, "grp")][1]'),
-  ).not.toHaveText('Advisory');
+  await expect(headroom).toHaveClass(/hl/);
+  await expect(headroom.locator('[data-critical]')).toHaveCount(0);
+  await expect(noise).toHaveClass(/st-fail/);
+  await expect(noise).not.toHaveClass(/hl/);
+  await expect(noise.locator('.g')).toHaveText('✗');
+  await expect(noise.locator('.rmar')).toHaveClass(/neg/);
 
-  // Lower the efficiency knob so every HARD check passes → the design is feasible-labeled, yet the
-  // advisory check still fails (cgg loads GBW below target) and still reads advisory — a red
-  // advisory check over a feasible design must not look like the design failed.
+  // At a lower gm/ID the headroom holds. The missed noise target leaves the design feasible, and the
+  // headline names it.
   const gmId = sp.locator('.svar[data-param="gm_id"]').locator('.num');
   await gmId.fill('8');
   await gmId.blur();
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  await expect(gbw).toHaveClass(/st-fail/);
-  await expect(gbw).toHaveClass(/advisory/);
+  const badge = sp.locator('[data-feasibility]');
+  await expect(badge).toHaveAttribute('data-verdict', 'feasible');
+  await expect(noise).toHaveClass(/st-fail/);
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    /^\s*Feasible at tt, but .+ misses its advisory target: .+ against at most .+\.\s*$/,
+  );
+
+  // As a critical requirement, the same miss decides the verdict. The row keeps its place.
+  const place = await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e));
+  await box.check();
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(noise).toHaveClass(/hl/);
+  expect(await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e))).toBe(place);
 });
 
 test('design sheet: a second sweep param renders a 2-D feasibility heatmap, persisted', async ({
@@ -625,7 +632,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // Equations render (not raw source) and the author notes are shown in place, so a
   // designer can read what each equation computes and why without opening the JSON.
   const gainRow = sp.locator('.srow', { hasText: 'Av' }).first();
-  await expect(gainRow.locator('.seq sub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
+  await expect(gainRow.locator('.seq msub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
   // The values open from their disclosure, with each note in place.
   await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();
@@ -1648,11 +1655,12 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // With a range there is more than one point to read, so every check row says where it is
   // tightest — at this one condition, its own operating point or a named range end.
   await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt/);
-  // An advisory check that holds at the design point and fails at a range end reads by its worst
-  // case: the failing mark, still grey as advisory, and its worst margin in red.
+  // An advisory requirement that holds at the design point and fails at a range end reads by its
+  // worst case: the failing mark and its worst margin in red, with no tint on the row.
   await sheetTab(sp, 'design');
   const sat = sp.locator('.srules tr[data-check="input-sat-margin"]');
-  await expect(sat).toHaveClass(/advisory/);
+  await sat.locator('[data-critical]').uncheck();
+  await expect(sat).not.toHaveClass(/hl/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
   const satWorst = sp.locator('[data-check-sub="input-sat-margin"] [data-worst-at]');
   await expect(satWorst).toHaveText(/^worst −\d+\u00a0% at /);
@@ -1988,10 +1996,10 @@ test('design sheet: the sensitivity readout ranks the choices that move the bind
   await expect(sens.locator('.cap')).toContainText('headroom');
 
   // One row per design knob, ranked by how far it moves that margin over a common fractional
-  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads, and
-  // L's cell for headroom reads a faint zero rather than an empty one.
+  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L or on the over-design
+  // of GBW, so gm_id leads, and L's cell for headroom reads a faint zero rather than an empty one.
   const rows = sens.locator('tbody tr');
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
   await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
@@ -2012,7 +2020,7 @@ test('design sheet: the sensitivity readout ranks the choices that move the bind
 
   // The Probe column chooses the knobs: every knob is ticked, an unticked one keeps its row as
   // not probed and the probe is taken again without it, and ticking it brings its numbers back.
-  await expect(sens.locator('[data-probe]')).toHaveCount(2);
+  await expect(sens.locator('[data-probe]')).toHaveCount(3);
   await expect(sens.locator('[data-probe="L"]')).toBeChecked();
   await sens.locator('[data-probe="L"]').uncheck();
   const off = sens.locator('tr[data-knob="L"][data-unprobed]');
@@ -2689,7 +2697,7 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   // requirement, and the others are counted with their reason.
   const caption = sp.locator('[data-map-caption]');
   await expect(caption).toHaveText(
-    /^No hard requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
+    /^No critical requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
   );
   // "why" opens the text of one of those cells, which it names, with the fix.
   await caption.locator('[data-stop-why] summary').click();
@@ -3158,14 +3166,14 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     sp.locator('[data-column="design"] [data-slot="simplification"] [data-sheet-simplification]'),
   ).toHaveValue('none');
 
-  // Checks are grouped: requirements, advisory, physical limits, in that order.
-  await expect(sp.locator('.srules tr.grp')).toHaveText([
+  // Checks are grouped: the requirements, critical and advisory, then the physical limits.
+  await expect(sp.locator('.srules tr.grp > td:first-child')).toHaveText([
     'Requirements',
-    'Advisory',
     'Physical limits',
   ]);
   await expect(sp.locator('.srules tr.req[data-check="offset-spec"]')).toHaveClass(/hl/);
-  await expect(sp.locator('.srules tr.adv[data-check="gbw-spec"]')).toBeVisible();
+  await expect(sp.locator('.srules tr.req[data-check="gbw-spec"]')).toBeVisible();
+  await expect(sp.locator('.srules tr.req[data-check="noise-spec"]')).toBeVisible();
 
   // The description, in the Details tab, shows one line and opens on click; a parameter's note
   // and a check's note are hidden and open from their names. Each opens on its own, by mouse or
