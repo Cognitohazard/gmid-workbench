@@ -1158,6 +1158,21 @@ describe('edges the tests above leave open', () => {
         /^the currents at node o do not balance: a\.d −10\u00a0µA, p\.d 10\.5\u00a0µA sum to 500\u00a0nA /,
       ),
     ]);
+    // A current that gives no number is named, because it can't be compared.
+    const { blocks, ...rest } = doc;
+    const unread = runSheet(
+      {
+        ...rest,
+        blocks: blocks!.map((b) =>
+          b.name === 'p' ? { ...b, params: { ...b.params, I: 'ratio*a__id' } } : b,
+        ),
+      },
+      t,
+    );
+    expect(idOf(unread, ['p'])).toBe(idOf(r, ['a']));
+    expect(wiring(unread).map((w) => w.message)).toEqual([
+      'The wiring check does not compare the current of transistor p, because its id gives no number. The sheet does not define ratio.',
+    ]);
   });
 
   it("reads a selector's value as the walk's own sheet was evaluated, through a parent's override", () => {

@@ -23,7 +23,7 @@ export function flatOf(
       devices.push({
         name,
         line: { polarity: kind } as FlatDevice['line'],
-        at: {} as FlatDevice['at'],
+        at: { path: `${name}__` } as FlatDevice['at'],
         wires: entries.map(([, d, g, s, b]) => ({ d, g, s, b })),
         inst: '',
       });
