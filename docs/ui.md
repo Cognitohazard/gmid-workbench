@@ -29,7 +29,7 @@ is a design with fixed sizes, at a different condition. That check gives its own
 example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
 the panel. The Design tab has two columns. The design column holds the targets
 and the choices, and the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
-map. The Sensitivity tab holds three tables that show how the results move when one value changes.
+map. The Sensitivity tab shows how far each choice can move, and how the results move with it.
 The Details tab holds the values, the node voltages, the operating points and the notes.
 
 ## The motivations behind the decisions
@@ -353,7 +353,7 @@ design. Then it gives one or two values, each after a dot. Each name in the line
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A design that complies at several conditions** counts them, as in `Compliant at 5 of 5
-  conditions`. Each value then has its corner, because the corners differ in condition.
+conditions`. Each value then has its corner, because the corners differ in condition.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -515,8 +515,8 @@ Four tabs divide the rest of the panel:
   result column has the condition controls, the checks, the corners, the wiring line, the noise
   source and the current that each node with an imposed voltage delivers.
 - Sweep holds the sweep control, the margin chart and the map in two dimensions.
-- Sensitivity holds the ranking first, then the results by choice and the results by device
-  property.
+- Sensitivity holds the table of the choices with their feasible ranges. Below it, two closed lists
+  hold all the results by choice and the results by device property.
 - Details holds the values, the node voltages, the operating point of each device, the notes and the
   description.
 
@@ -581,10 +581,9 @@ After `stop`, the line reads `out of date · find again`. The verdict is then th
 the screen, and the sentence under the head row says that this length is out of date. The SPICE
 export refuses, and tells you to find the length again or to choose `typed`.
 
-**A chart says at which found length it is.** A sweep, a map and the sensitivities keep the found
-length, because a search at each point takes seconds. An edit finds it again, so the design after the
-edit can differ from the chart. A line above the chart gives the length and says so
-(`[data-kept-lengths]`). The first sentence of the result starts with it, for example `With L of ld at
+**A chart says at which found length it is.** A sweep and a map keep the found length, because a
+search at each point takes seconds. An edit finds it again, so the design after the edit can differ
+from the chart. A line above the chart gives the length and says so (`[data-kept-lengths]`). The first sentence of the result starts with it, for example `With L of ld at
 345 nm, the sheet is feasible for …`. A sweep or a map of the length itself has neither, because it
 keeps no length.
 
@@ -868,34 +867,72 @@ In the Picker, a display unit can change the number that the engine receives. A 
 field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversionText` in
 `pickerSpec.ts`).
 
-### Tables of results
+### The feasible range of each choice
 
-Three tables show how the results of a sheet move when one value grows by 1 %. Each cell gives the
-relative change of its row.
+The Sensitivity tab answers two questions about each [choice](terms.md#choice). How far can it move
+before a requirement fails, and which one? How much does each requirement move with it? One table
+answers both (`ChoiceTable.svelte`), with one row for each choice. A row has the value, the
+[feasible range](terms.md#feasible-range) and one column for each requirement.
 
-- `DecisionsView.svelte` moves each choice of the designer and evaluates the whole design again. It
-  names each result and each choice by its label, or by its symbol if it has no label.
-- `PropertiesView.svelte` moves each small-signal property of each device and holds the design. It
-  reads only the formulas. One group of rows holds the results, and the other holds the requirements
-  and checks. If two rows read alike, each one names its role in words.
-- `SensitivityView.svelte` ranks the choices by how far a step moves the margin of the tightest
-  requirement. Its first column, Probe, selects the rows. A row that you clear stays on the screen,
-  faint, so you can select it again.
+**The range stands between the names of its two limits.** The name on the left sets the lowest value,
+and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) has the marks of the
+[bar of a found length](#a-length-found-from-the-requirements), and both take them from
+`BarTrack.svelte`:
 
-The ranking and the device-property table run only on a design whose verdict is decided. When the
-verdict is undetermined, no design stands to step around, so both buttons stay in place, cannot be
-used, and give that reason (`analysisUndetermined` in `help.ts`).
+- The clear part is the feasible range, and the grey part is not feasible. The hatched part was not
+  calculated.
+- A bracket is a limit. An end with no bracket is an end of the values that were searched. When you
+  point at it, it reads `end of your range`, `end of the table` or `end of the sweep range`.
+- The diamond is the present value. It is open for a value that you typed and filled for a found
+  length.
+- A length, a current and a range of a decade or more have a logarithmic scale. gm/ID has a linear
+  one, because a designer thinks of it in equal steps.
 
-The Sensitivity view also gives, for the tightest requirement, the change of its margin for one step
-up of each choice. Its head gives the unit, as in `margin (V), +1 %`. The whole column uses one SI
-prefix, the prefix of its largest value, so the column reads one way. Each cell has three
-significant figures, as in `+66.0 µ` and `+0.661 µ` under `+194 µ` (`marginTexts` in
-`SensitivityView.svelte`). A value elsewhere in the app has four. A change that rounds to zero in
-that prefix reads `0.00` with no sign.
+**A limit says where it fails when you point at it,** for example
+`swing ≥ 2·swing_target · CM_dc = 950 mV`. A click opens the requirement in the Design tab. On a
+touch screen, the first tap shows these words, and a tap on them opens the requirement.
 
-If a cell has no number, a `why` marker opens its reason in place (`Why.svelte`). It opens on a
-click, a key or a touch. A table wider than its panel scrolls sideways in its own box, so the page
-never scrolls sideways.
+**The numbers of the range follow the bar.** They have one unit where both ends share it, for example
+`180 to 515 nm`. These texts take their place where there is no range:
+
+- `none found` means that no value that was tried passes. Its limits stand on the sides that they
+  allow. The screen never says that no value exists, because the search tries only some of them.
+- `none found · ≤ 21.7, ≥ 22.2` gives both limits where they cross, because the gap shows how close
+  the choice comes. The bar then has two brackets that face away from each other.
+- `no range given` means that nothing says where to look. The sheet format gives
+  [the ranges that count](sheet-format.md#the-feasible-range-of-a-choice).
+- `not calculated` means that the verdict is undetermined, so no design stands to move. One sentence
+  above the table gives the reason.
+
+**The ranges start with a click on `Find ranges`,** because one range takes seconds. The button is
+`Stop` while they run. They arrive one after the other, and the tab label then says `running`. A
+click on one hatched bar finds only that range. An edit of any value clears all the ranges, because
+each one depends on all the other choices.
+
+**The columns on the right give the change of each requirement in percent, for 1 % more of the
+choice.** They fill when the tab opens. The value of a choice is a field, so you can act on a row
+where you read it (`ValueField.svelte`). After an edit the old changes stay in grey until the new ones
+are there. When a cell has no number, a `why` marker opens the reason in place (`Why.svelte`).
+
+**One requirement orders the rows,** the largest change first. At first it is the one that the line
+under the title names. A click on the head of a column orders the rows by that column. When the
+design fails and all the ranges are known, the choices that have a range come first, because each of
+them can repair the design alone. The choices whose limits cross follow.
+
+In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one
+change, the second has the bar, and the third has the range between its two limits. A list in the head
+selects the requirement of that change. A wider table that does not fit scrolls sideways in its
+own box, so the page never scrolls sideways.
+
+Two lists below the table are closed until you open them:
+
+- `All 12 results` gives the change of every result of the sheet for 1 % more of each choice
+  (`DecisionsView.svelte`). It evaluates the whole design again for each choice. It names each result
+  by its label, or by its symbol if it has no label.
+- `Device properties` moves each small-signal property of each device by 1 % and holds the design
+  (`PropertiesView.svelte`). It reads only the formulas. One group of rows holds the results, and the
+  other holds the requirements and checks. If two rows read alike, each one names its role in words.
+  It is calculated when you open it.
 
 ### The Picker
 

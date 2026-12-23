@@ -262,6 +262,13 @@ if a bias line that never moves drives the gate. A real bias branch would move w
 so each corner check warns once for each ideal bias (`sheet-ideal-bias`). See [A node under a
 gate](sheet-format.md#a-node-under-a-gate-hold).
 
+## Feasible range
+
+The feasible range of a choice is every value of it at which all critical requirements hold, while
+the other choices stay as they are. It covers every checked condition and both ends of the operating
+range. Each end names the requirement that fails beyond it. The function is `feasibleRange`. See
+[The feasible range of a choice](sheet-format.md#the-feasible-range-of-a-choice).
+
 ## Imposed value
 
 An imposed value is a value that a script gives to a solved parameter, so the engine takes it as
@@ -507,8 +514,8 @@ proves that each unknown is set exactly once and that each name resolves. See
 ## Sweep
 
 In a table, a sweep is an axis column with two or more values. In a sheet, a sweep evaluates the
-design across the range of one parameter. The edge of a window that lies between two samples is
-located by bisection. The map is the sweep of two parameters. See
+design across the range of one parameter. The end of a feasible range that lies between two samples
+is located by bisection. The map is the sweep of two parameters. See
 [Sweeps](sheet-format.md#sweeps).
 
 ## Table

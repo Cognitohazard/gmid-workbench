@@ -252,9 +252,7 @@ test('two lengths are found one after the other, in the order the designer sets'
   await expect(why.locator('[data-find-start]')).toHaveCount(0);
 });
 
-test('a sweep, a map and the sensitivities say at which found length they are', async ({
-  page,
-}) => {
+test('a sweep and a map say at which found length they are', async ({ page }) => {
   const sp = await ota(page);
   await list(sp, 'L_ld').selectOption('min');
   await expect(line(sp, 'L_ld')).toContainText('offset sets it');
@@ -277,13 +275,6 @@ test('a sweep, a map and the sensitivities say at which found length they are', 
     },
   );
   await expect(kept).toHaveCount(0);
-
-  await sheetTab(sp, 'sensitivity');
-  await sp.locator('.sensb').click();
-  await expect(kept).toHaveText(
-    'When another choice changes, L of ld stays at 380\u00a0nm. After an edit, it is found again.',
-    { timeout: 30_000 },
-  );
 });
 
 test('a click on the map types a length that was found, and undo gives it back to the search', async ({

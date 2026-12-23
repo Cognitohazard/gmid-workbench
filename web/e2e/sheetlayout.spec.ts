@@ -37,13 +37,15 @@ test('sheet layout: the verdict stays above four tabs, each label says what its 
     await expect(sp.locator('[data-pane]:visible')).toHaveCount(1);
   }
 
-  // A sweep names its parameter on the tab, and calculated sensitivities say so on theirs.
+  // A sweep names its parameter on the tab, and a search for the feasible ranges says so on its own.
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('CM_dc');
   await expect(tabs.nth(1)).toHaveText(/^Sweep · \S/);
   await sheetTab(sp, 'sensitivity');
-  await sp.locator('.sensb').click();
-  await expect(tabs.nth(2)).toHaveText('Sensitivity · calculated', { timeout: 60_000 });
+  await sp.locator('[data-find-ranges]').click();
+  await expect(tabs.nth(2)).toHaveText('Sensitivity · running');
+  await sp.locator('[data-find-ranges]').click();
+  await expect(tabs.nth(2)).toHaveText('Sensitivity');
 
   // The arrow keys move between the tabs.
   await tabs.nth(2).focus();

@@ -1,16 +1,24 @@
 <script lang="ts">
-  // How each result of a sheet moves with each decision of the designer: one row per named result,
-  // one column per knob, and in each cell the relative change of
+  // How each result of a sheet moves with each choice of the designer: one row per named result,
+  // one column per choice, and in each cell the relative change of
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
   // full evaluations of the design, sized and solved again. A cell with no number opens its reason
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
   // and columns are named as the sheet panel names them; a click shows the scripting names.
-  import { andList, paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
-  import { CONTROL_HELP } from './help';
+  import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
-  let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
+  let {
+    rows,
+    doc,
+    outdated = false,
+  }: {
+    rows: readonly SheetSensitivity[];
+    doc?: SheetDoc;
+    /** The rows are of the sheet before its last change, so they show in grey. */
+    outdated?: boolean;
+  } = $props();
 
   /** The scripting names, shown in place of the sheet's labels on a click. */
   let showNames = $state(false);
@@ -24,13 +32,10 @@
   const knobLabel = (name: string): string | undefined =>
     doc?.params.find((p) => p.name === name)?.label;
 
-  /** The knobs that were probed, and the row names in the order the sheet writes them. */
-  // The requirements' own rows are the sensitivity table's (SensitivityView); this view keeps the
-  // named results.
-  const knobs = $derived(rows.filter((r) => r.results.length));
-  /** The knobs with no column here: the sensitivity table above gives each one's reason. */
-  const dropped = $derived(rows.filter((r) => !r.results.length).map((r) => knobName(r.param)));
-  const results = $derived(knobs[0]?.results.map((r) => r.name) ?? []);
+  /** The names of the results in the order that the sheet writes them. A choice that could not be
+   *  moved has none, and each of its cells gives the reason. The requirements are in the table of the
+   *  choices (ChoiceTable). */
+  const results = $derived(rows.find((r) => r.results.length)?.results.map((r) => r.name) ?? []);
   /** Each row's readable name, no two alike: a block's value reads as the quantity of that block. */
   const rowNames = $derived(rowLabels(results));
 
@@ -55,10 +60,9 @@
   }
 </script>
 
-{#if knobs.length && results.length}
-  <div class="sview" data-decisions-view>
+{#if results.length}
+  <div class="sview" class:outdated data-decisions-view>
     <div class="shead">
-      <span class="glabel" title={CONTROL_HELP.decisionsView}>results by decision</span>
       <span class="seg"
         ><button
           type="button"
@@ -68,19 +72,12 @@
         ></span
       >
     </div>
-    <p class="scap">
-      Each cell gives how many percent a result moves when the choice above it is 1&nbsp;% larger.
-      The design is sized and solved again for every cell.
-      {#if dropped.length}<span data-dropped
-          >There is no column for {andList(dropped)}. The sensitivity table gives the reason.</span
-        >{/if}
-    </p>
     <div class="stable">
       <table>
         <thead>
           <tr>
             <th></th>
-            {#each knobs as k}
+            {#each rows as k}
               {@const label = knobLabel(k.param)}
               <th data-knob={k.param}
                 >{#if showNames}<code>{k.param}</code>{:else if label}<span class="words"
@@ -101,7 +98,7 @@
                     >{@html rowNames.get(name)?.html ?? qLabel(name)}</span
                   >{/if}</th
               >
-              {#each knobs as k}
+              {#each rows as k}
                 {@const c = resultCell(k, name)}
                 {#if c.text}
                   <td class:zero={c.zero} title={c.why}>{c.text}</td>
@@ -135,19 +132,8 @@
   .shead {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 0.5rem;
-  }
-  .glabel {
-    font-size: calc(0.66rem * var(--text-scale));
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--faint);
-  }
-  .scap {
-    margin: 0;
-    font-size: calc(0.76rem * var(--text-scale));
-    color: var(--muted);
   }
   .stable {
     overflow-x: auto;
@@ -179,6 +165,10 @@
      visibly one that does nothing. */
   td.zero {
     color: var(--faint);
+  }
+  .outdated td {
+    font-style: italic;
+    color: var(--muted);
   }
   /* Names in words read in the text face; a scripting name stays in the code face. */
   .words {

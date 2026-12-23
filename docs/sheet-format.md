@@ -89,7 +89,7 @@ condition. No table of a different condition takes its place (`preflightConditio
 selection](terms.md#corner-selection) names the conditions, the operating axes and the named range
 ends that count (`CornerSelection` in `src/corners/selection.ts`). It also names the [base
 condition](terms.md#base-condition). By default, the base is the nominal condition of the device.
-The corner run, the sweep, the map and the sensitivity view read the same selection, so they agree
+The corner run, the sweep, the map and the feasible ranges read the same selection, so they agree
 on the corners. An axis that you leave out keeps its parameter at its design value at every corner.
 For example, two of four axes give 4 corners in place of 16. A named range end that you leave out is
 not evaluated. A selected condition that no loaded table holds stays in the selection, and the run
@@ -180,7 +180,7 @@ Each entry in `params` is a named scalar input:
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
 | `prefer` | `"min"` \| `"max"`, optional | Gives this choice to the search: the app finds the length nearest that end at which every critical requirement passes. Only a choice that is the length of a device may carry it (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
-| `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search stays inside it. Absent: the lengths that the tables hold. |
+| `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search for a length and the search for the feasible range stay inside it. Absent: see [The feasible range of a choice](#the-feasible-range-of-a-choice). |
 | `found` | object, optional | `{ "value": …, "for": … }`: the length that the search found, and a fingerprint of the inputs it was found for. The app writes it. |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
@@ -361,8 +361,8 @@ wherever the device is read:
   the swept range to carry its current: the table does not show that the hardware fails there,
   only that it does not reach.
 - **In a sweep**, a sample with a read beyond the table carries its records (`outside[i]`); the
-  margins that read the device are `null` there, the sample is never part of a passing window, and a
-  window that ends at such a sample says so (`belowOutside` / `aboveOutside`) instead of naming a
+  margins that read the device are `null` there, the sample is never part of a feasible range, and a
+  range that ends at such a sample says so (`belowOutside` / `aboveOutside`) instead of naming a
   failing check. A 2-D sweep marks each cell the same way. The sample's `stops` entry names the
   device as the cause.
 - **In a sensitivity**, a probe that reads beyond the table is not used; the entry says so in
@@ -1966,7 +1966,7 @@ is undetermined. The item of the parameter has the cause `not-determined`. The r
 names the two requirements that conflict, or the one that fails at every length tried.
 
 The found length is stored as `found`, and every evaluation reads it: a sweep, the Picker, the
-sensitivity readout and a parent sheet. None of them runs the search again, so each keeps the length
+feasible range of another choice and a parent sheet. None of them runs the search again, so each keeps the length
 that was found for the sheet as it is. A sweep of the length itself, an override, or a parent that sets
 it types a value in its place. In `found`,
 `for` stands for all the inputs of the search: the sheet without its words, the content of the tables,
@@ -1984,6 +1984,46 @@ const next = withFindResult(doc, result);
 were tried. `searchLengths` gives the same result and can then calculate what each requirement allows
 on the other side (`reasons`), which takes about as long again. `foundIsCurrent(doc, foundFor(…))`
 says whether the stored lengths belong to their inputs. `foundLines` writes the result in sentences.
+
+### The feasible range of a choice
+
+A [feasible range](terms.md#feasible-range) says how far one choice can move before a critical
+requirement fails. For example, the tail current of an amplifier can go from 23.2 µA to 200 µA. The
+bandwidth fails below 23.2 µA, and 200 µA is the end of the values that are searched. The search for a
+length also finds this range, and these rules hold:
+
+- **The values.** The range of the choice gives them, from the first of these that applies. An end that
+  one of them does not give comes from the next.
+  1. The range that the designer accepts (`range`).
+  2. What the tables hold, for the length or the gm/ID of a transistor.
+  3. The range that a sweep of the choice walks (`min` and `max`), for any other choice.
+
+  A choice that none of them gives a range has no feasible range.
+- **An end.** The search starts at the present value and goes to both sides. Where a requirement fails,
+  it closes in on the value where that requirement just holds. The complete design is then checked at
+  that value, at every checked point. When a different requirement fails there, the search goes on from
+  that one. A length ends on the drawing grid, and any other choice to four digits.
+- **What passes.** This is the same as for a found length. A requirement that fails with the same margin
+  at every value tried ends no range. So a design whose verdict is non-compliant can still have one.
+- **Where the present value fails.** The result is the feasible range nearest to it.
+- **Where no value passes.** The result names the two requirements whose limits cross, or the one that
+  fails at every value tried. Neither is a proof that no value exists, because the search tries only
+  some of the values.
+- **Other choices.** They stay as they are, and so does every found length.
+
+Between the two ends the search tries some values and not all. So a requirement can fail in a short
+stretch inside the range, and the search can miss it.
+
+```js
+const range = feasibleRange('I_tail', doc, device, keys, deviceOf, refs, base);
+console.log(feasibleText(range, doc.params.find((p) => p.name === 'I_tail'))); // 23.2 to 200 µA
+```
+
+`range.ends` holds the lower and the upper end. Each has the last value that passes (`at`) and the
+requirement that fails beyond it, with the checked point where it fails first (`by`). An end with no
+`by` is the end of the values that were searched. `range.none` says why there are no ends, and
+`range.searched` gives the values that were searched and what set each end of them.
+`searchedRanges` gives only that, for every choice of the sheet.
 
 ### Three ranges
 
@@ -2956,15 +2996,18 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
 
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
 parameter the design passes, to better than the sample spacing: pass `{ windows: true }` to `sweepSheet` or
-`sweepAtCondition` and the result carries `windows`, one per stretch of the range where every critical
-check holds (on a corner-check sweep, where the sized design complies). An edge that lies between two
+`sweepAtCondition` and the result carries `windows`. It has one feasible range for each stretch of the
+sweep where every critical check holds. On a corner-check sweep, that is where the sized design complies.
+These ranges judge the design point only. The [feasible range of a choice](#the-feasible-range-of-a-choice) also
+covers the ends of the operating range and every checked condition, so it can be shorter. An edge that
+lies between two
 samples is located by halving the gap between them eight times — a ten-thousandth of the range at
-the default 41 samples — and is the last passing value found, so a window never claims a value
+the default 41 samples — and is the last passing value found, so a feasible range never claims a value
 that fails. Each edge inside the range names the critical checks that fail just past it (`below`,
 `above`). An empty list there means that the engine has no design just past the edge, and
 `belowStop` or `aboveStop` holds the cause, for example a device outside its table or a search
 that found no solution. A spec written as an inequality is the
-author's to place inside its window: `p_2X >= floor` leaves `I_REF` a window whose lower edge is the
+author's to place inside its feasible range: `p_2X >= floor` leaves `I_REF` a range whose lower edge is the
 current that puts the pole on its floor, and the parameter is set inside it, rounded the way the design
 needs. Pinning costs a few evaluations per edge, at the design point only, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
@@ -3186,7 +3229,7 @@ target. The gate capacitance `cgg` of the sized device loads the output too, so 
 `2*pi*GBW_target*CL` misses the target. The factor `1 + gbw_margin` makes up for that. The
 advisory check compares the thermal noise with its target. It shows a miss and leaves the verdict
 alone. Sweeping `gm_id` traces every check's margin and
-shows the feasible window between the headroom floor (at high `gm/ID`) and the point where the
+shows the feasible range between the headroom floor (at high `gm/ID`) and the point where the
 device runs out of inversion ceiling. A block that only sizes one transistor needs no
 `feasible-inversion` check (see [A block of one transistor](#a-block-of-one-transistor)).
 

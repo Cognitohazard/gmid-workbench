@@ -20,9 +20,11 @@
     torn,
     constrained as isConstrained,
     engineSolved,
-    limitingCheck,
     hasDesign,
     choiceKnobs,
+    limitName,
+    limitPlace,
+    type Limit,
     findableLengths,
     finds,
     lengthText,
@@ -35,7 +37,6 @@
     PREFERRED,
     type FindWords,
     treeCheckResults,
-    rangeEndCheck,
     rangeEndNames,
     rangePoints,
     axisOrder,
@@ -75,7 +76,6 @@
     BIAS_AXES,
     SWEEP_POINTS,
     SWEEP2_POINTS,
-    type DeviceTable,
     type SheetDoc,
     type SheetGivens,
     type SheetVar,
@@ -84,9 +84,7 @@
     type SheetCheck,
     type SheetBlock,
     type SheetSweep2,
-    type PropertySensitivities,
     type SweepWindow,
-    type SheetSensitivity,
     type SheetBlockReport,
     type SolveRange,
     type RangeEndReport,
@@ -184,9 +182,10 @@
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { lookOf, type AnyVerdict } from './verdict';
+  import ChoiceTable from './ChoiceTable.svelte';
+  import { choiceHost } from './choiceHost.svelte';
   import DecisionsView from './DecisionsView.svelte';
   import SweepMap from './SweepMap.svelte';
-  import SensitivityView from './SensitivityView.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
@@ -197,7 +196,6 @@
     gapSentences,
     hatchedSentences,
     keptSentence,
-    keptWhileMoved,
     whyLines,
     windowSentences,
     type KeptLength,
@@ -339,7 +337,9 @@
     run: 'The evaluation of this sheet',
     sweep: 'The sweep',
     sweep2: 'The map',
-    sens: 'The sensitivity readout',
+    sens: 'The calculation of the changes for 1\u00a0%',
+    searched: 'The preparation of the range of each choice',
+    feasible: 'The search for the values that a choice can have',
     props: 'The readout of the device properties',
     find: 'The search for a length',
     findwhy: 'The calculation of the reasons for a length',
@@ -2035,204 +2035,69 @@
   /** Whether every point of every condition complies. */
   const allComply = $derived(corners.total > 0 && corners.comply === corners.total);
 
-  // ── Sensitivity readout: the missing half of a margin. A margin says how much room is left;
-  // this says which knob moves it and how far, so an infeasible design comes with somewhere to
-  // turn. Each knob costs TWO full evaluations, so it is never part of the reactive path — it is
-  // a snapshot taken on click, against the doc and device it was taken at. When the design moves
-  // under it the snapshot stops describing what is on screen, so it simply stops rendering rather
-  // than ageing silently; one more click re-takes it. $state.raw: the snapshot holds the device
-  // table, which must never be deep-proxied (megabytes of Float64Array), and identity comparison
-  // against the props is the freshness test.
-  type Snapshot = {
-    doc: SheetDoc;
-    dev: DeviceTable;
-    focus: { id: string; marginPct: number } | undefined;
-    rows: SheetSensitivity[];
-  };
-  let snap = $state.raw<Snapshot | null>(null);
-  // Also retired when several conditions are selected, or in a corner check: a sensitivity
-  // readout is a statement about one operating point the design was sized at, the same rule that
-  // disables taking a new one there.
+  /** One condition where the design is sized: a map of two choices is about one such point. */
   const oneSized = $derived(!multi && !holding);
-  const shot = $derived(
-    oneSized && snap && snap.doc === cut && snap.dev === refTable ? snap : null,
-  );
-  const sens = $derived(shot?.rows ?? null);
-  // A retired snapshot stops RENDERING through `shot` immediately; this drops the reference so it
-  // stops holding a device table nobody is looking at any more — a switched-away table is
-  // megabytes of Float64Array.
-  $effect(() => {
-    if (snap && snap !== shot) snap = null;
-  });
 
-  // The check the readout points at: the one that broke the design when something did; else, on
-  // a feasible design that fails a range end, the check failing there; else the one closest to
-  // breaking. All are core definitions over the whole composition, so the knobs are ranked
-  // against the same check the badge or the chip names. Taken WITH the snapshot, not derived
-  // reactively: the tree walk behind the limiting check would otherwise run on every slider
-  // frame to answer a question only this readout asks, and any design change that could move the
-  // answer retires the snapshot anyway.
-  const focusCheck = $derived(shot?.focus);
-  // One condition at a time: a ranking is a statement about the point it was taken at, and
-  // there is no such point while several conditions are on screen.
-  /** An undetermined verdict gives no design to step around: a ranking taken there would describe
+  // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
+  /** An undetermined verdict gives no design to step around: a change taken there would describe
    *  values the engine did not determine. */
-  const noDecision = $derived(shownVerdict?.verdict === 'undetermined');
-  /** Why the sensitivity and device-property tools cannot run here, in the order a reader fixes
-   *  it: several conditions on screen, no table answering for the sheet's device, no result, or a
-   *  result whose verdict is undetermined. */
-  const analysisWhy = $derived(
-    !oneSized
-      ? CONTROL_HELP.cornerOneAtATime
-      : refTable === undefined
-        ? 'no table answers for this sheet’s device at this condition'
-        : noDecision
-          ? CONTROL_HELP.analysisUndetermined
-          : NOT_YET,
+  const undecided = $derived(
+    !waiting && (multi ? agg.verdict : shownVerdict)?.verdict === 'undetermined',
   );
-  const sensReady = $derived(
-    oneSized &&
-      evaluated &&
-      !waiting &&
-      result !== undefined &&
-      refTable !== undefined &&
-      !noDecision,
-  );
-  /** The design being probed. It is set only while the request is pending, so it is also the
-   *  busy state. */
-  let sensFor = $state.raw<{ doc: SheetDoc; dev: DeviceTable } | null>(null);
-  const sensBusy = $derived(sensFor !== null);
-  function stopSens(): void {
-    evaluator.cancel('sens');
-    sensFor = null;
-  }
-  // A snapshot of a design that has since changed would not be shown, so stop computing it: the
-  // worker runs one job at a time, and the verdict for the new design is waiting behind it.
-  $effect(() => {
-    if (sensFor && (sensFor.doc !== cut || sensFor.dev !== refTable)) stopSens();
+  /** The check that the line under the title names first, and where it is read: what the design misses,
+   *  or its tightest requirement. */
+  const firstCheck = $derived.by((): { id: string; at: ErrorPoint } | undefined => {
+    const [miss] = missed;
+    if (miss?.fails) return { id: keyOf(miss.ref), at: miss.at };
+    return tightest && { id: tightest.id, at: tightest };
   });
-  function toggleSens(): void {
-    if (shot) {
-      // A re-take may be pending (a knob just ticked or unticked): it stops with the readout.
-      if (sensBusy) stopSens();
-      snap = null;
-      return;
-    }
-    if (sensBusy) {
-      stopSens();
-      return;
-    }
-    takeSens();
-  }
-  /** The knobs the designer has unticked in the Probe column: left out of the probe, and listed
-   *  as not probed. Every choice knob is probed until it is unticked. */
-  const unprobed = new SvelteSet<string>();
-  // The choice belongs to one sheet: another sheet starts with every knob ticked, even where its
-  // knobs share names.
-  $effect(() => {
-    void cfg.title;
-    untrack(() => unprobed.clear());
+  /** The columns of the changes for 1 %: that check, read at the end of the operating range where it is
+   *  worst, then every other requirement of the sheet at the design point. In a sheet that validation
+   *  refuses, two checks can have one id, and they share a column. */
+  const changeColumns = $derived.by(() => {
+    const own = cfg.checks
+      .filter((c) => c.kind === 'spec' || c.kind === 'advisory')
+      .map((c) => c.id)
+      .filter((id) => id !== firstCheck?.id);
+    const { id, at } = firstCheck ?? {};
+    const key = at?.rangeEnd === undefined ? id : `${at.rangeEnd}${RANGE_END_SEP}${id}`;
+    return [...new Set([...(key === undefined ? [] : [key]), ...own])].map((k, i) => ({
+      id: k,
+      name: checkLabelOf(rr.doc, i === 0 && id !== undefined ? id : k),
+      title: checkIdText(k),
+    }));
   });
-  /** Tick or untick a knob; a readout on screen is taken again with the knobs now ticked. */
-  function setProbe(name: string, on: boolean): void {
-    if (on) unprobed.delete(name);
-    else unprobed.add(name);
-    if (shot) takeSens();
-  }
-  function takeSens(): void {
-    if (!sensReady || !result || !refTable || !refKey || !primary) return;
-    const focus = binding ?? rangeEndCheck(result) ?? limitingCheck(result);
-    // The cut sheet: a range-end check is ranked only at a corner the selection counts.
-    const doc = cut;
-    const dev = refTable;
-    // The ticked knobs, or every choice knob while none is unticked.
-    const params = unprobed.size
-      ? choiceKnobs(doc)
-          .map((p) => p.name)
-          .filter((n) => !unprobed.has(n))
-      : undefined;
-    if (params && !params.length) {
-      // Nothing to probe: the table lists every knob as not probed.
-      stopSens();
-      snap = { doc, dev, focus, rows: [] };
-      return;
-    }
-    sensFor = { doc, dev };
-    evaluator.request(
-      // Naming the check keeps the probes off the range-end runs unless the check in question
-      // lives on one — the difference between 2 and 2*(1 + range ends) evaluations per knob.
-      {
-        kind: 'sens',
-        doc,
-        at: refKey,
-        ...(focus ? { check: focus.id } : {}),
-        ...(params ? { params } : {}),
-        settings: solver,
-      },
-      // The design the readout is about: the snapshot is shown while it is the one on screen.
-      { bench, primary, refs, about: { doc, dev, focus } },
-      (rows, from) => {
-        sensFor = null;
-        answered('sens');
-        snap = { ...from.about, rows: rows ?? [] };
-      },
-      (e) => {
-        sensFor = null;
-        failed('sens', e);
-      },
-    );
-  }
-
-  // ── Device-property readout: which small-signal property of which device each formula leans on,
-  // with the design held. A snapshot like the sensitivities: taken on click, against the doc and
-  // device it was taken at, shown only while those are the ones on screen.
-  let propsSnap = $state.raw<{
-    doc: SheetDoc;
-    dev: DeviceTable;
-    view: PropertySensitivities;
-  } | null>(null);
-  const propsShot = $derived(
-    oneSized && propsSnap && propsSnap.doc === cut && propsSnap.dev === refTable ? propsSnap : null,
-  );
-  $effect(() => {
-    if (propsSnap && propsSnap !== propsShot) propsSnap = null;
+  const choices = choiceHost({
+    evaluator,
+    background,
+    question: () => (result && !waiting && !undecided ? answeredRun : undefined),
+    check: () => (firstCheck ? changeColumns[0].id : undefined),
+    sheet: () => sheetSlot,
+    open: () => tab === 'sensitivity',
+    failed: (kind, e) => failed(kind, e),
+    answered: (kind) => answered(kind),
   });
-  let propsFor = $state.raw<{ doc: SheetDoc; dev: DeviceTable } | null>(null);
-  const propsBusy = $derived(propsFor !== null);
-  function stopProps(): void {
-    evaluator.cancel('props');
-    propsFor = null;
-  }
-  $effect(() => {
-    if (propsFor && (propsFor.doc !== cut || propsFor.dev !== refTable)) stopProps();
-  });
-  function toggleProps(): void {
-    if (propsShot) {
-      propsSnap = null;
-      return;
-    }
-    if (propsBusy) {
-      stopProps();
-      return;
-    }
-    if (!sensReady || !refTable || !refKey || !primary) return;
-    const doc = cut;
-    const dev = refTable;
-    propsFor = { doc, dev };
-    evaluator.request(
-      { kind: 'props', doc, at: refKey, settings: solver },
-      { bench, primary, refs, about: { doc, dev } },
-      (view, from) => {
-        propsFor = null;
-        answered('props');
-        if (view) propsSnap = { ...from.about, view };
-      },
-      (e) => {
-        propsFor = null;
-        failed('props', e);
-      },
-    );
-  }
+  /** The rows of the choices. In a sheet that validation refuses, two can have one name, and they share
+   *  a row. */
+  const shownChoices = $derived([
+    ...new Map(choiceKnobs(cfg).map((p) => [p.name, p] as const)).values(),
+  ]);
+  /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
+   *  fails first. */
+  const limitWords = (l: Limit) => {
+    const ref = l.id === undefined ? undefined : checkRef(l.id);
+    const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
+    const relation = check?.region
+      ? `V_DS ${OP_SYM[check.op]} V_DSAT`
+      : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
+    return {
+      name: lineText(limitName(l, findWords)),
+      title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
+      ...(ref && linkable.has(itemKey(ref))
+        ? { open: (e: MouseEvent) => void goToItem(e, ref) }
+        : {}),
+    };
+  };
 
   // ── Feasibility sweep: vary one slider parameter across its range and chart every check's
   // relative margin. Only finitely-bounded params can be swept (the sweep walks [min,max]).
@@ -2676,7 +2541,6 @@
   };
   const sweepKept = $derived(keptBy(sweptAnswer?.answered.job));
   const mapKept = $derived(keptBy(swept2Answer?.answered.job));
-  const probeKept = $derived(shot ? keptBy({ doc: shot.doc, param: '' }).lengths : []);
   /** How the sentences under the chart name what the sweep holds. */
   const sweepNames = $derived({
     param: activeLabel,
@@ -3612,14 +3476,14 @@
       errorNotes.length +
       (unitsNote ? 1 : 0),
   );
-  /** What each tab holds now, after its label: the swept values, whether the sensitivities
-   *  were calculated, and the count of notes. */
+  /** What each tab holds now, after its label: the swept values, whether feasible ranges are being
+   *  calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
     const notes = noteCount;
     return {
       design: '',
       sweep: active ? (twoD ? `${activeLabel} × ${paramLabelOf(cfg, active2)}` : activeLabel) : '',
-      sensitivity: sensBusy || propsBusy ? 'running' : sens || propsShot ? 'calculated' : '',
+      sensitivity: choices.finding ? 'running' : '',
       details: notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : '',
     };
   });
@@ -6024,7 +5888,8 @@
       {/if}
     </div>
 
-    <!-- Sensitivity: the ranking of the choices, the results by choice and by device property. -->
+    <!-- Sensitivity: the choices with their feasible ranges, then the results by choice and by device
+     property. -->
     <div
       class="spane"
       role="tabpanel"
@@ -6033,66 +5898,43 @@
       hidden={tab !== 'sensitivity'}
       data-pane="sensitivity"
     >
-      <div class="sctl">
-        <span class="stools">
-          <!-- On demand only: each knob costs two full evaluations, so this never runs with the badge. -->
-          <button
-            class="sensb"
-            class:on={sens !== null || sensBusy}
-            use:disabledWhy={{
-              reason: !sensReady && !shot && !sensBusy ? analysisWhy : null,
-              inline: true,
-            }}
-            title={!sensReady && !shot && !sensBusy ? analysisWhy : CONTROL_HELP.sensitivity}
-            onclick={toggleSens}>{sensBusy ? 'sensitivities…' : 'sensitivities'}</button
-          >
-          <button
-            class="propb"
-            class:on={propsShot !== null || propsBusy}
-            use:disabledWhy={{
-              reason: !sensReady && !propsShot && !propsBusy ? analysisWhy : null,
-              inline: true,
-            }}
-            title={!sensReady && !propsShot && !propsBusy
-              ? analysisWhy
-              : CONTROL_HELP.devicePropertiesButton}
-            data-properties-button
-            onclick={toggleProps}>{propsBusy ? 'device properties…' : 'device properties'}</button
-          >
-        </span>
-      </div>
-      {#if probeKept.length}
-        <p class="feas" data-kept-lengths>{keptWhileMoved(probeKept)}</p>
+      {#if undecided}
+        <p class="feas" data-no-changes>{CONTROL_HELP.analysisUndetermined}</p>
       {/if}
-      {#if sens && focusCheck}
-        <SensitivityView
-          rows={sens}
-          knobs={shot ? choiceKnobs(shot.doc).map((p) => p.name) : []}
-          {unprobed}
-          busy={sensBusy || !sensReady}
-          onProbe={setProbe}
-          focus={focusCheck}
-          params={cfg.params}
-          checkText={checkIdText}
-          knobText={(name) => paramLabelOf(cfg, name)}
-          checkUnit={(id) => spellUnit(checkUnitOf(rr.doc, id) ?? '1')}
-          whyText={(why) => namingRangeEnds(why, endNames)}
-          at={refKey ? condText(refKey) : ''}
-        />
-      {:else if sens}
-        <p class="feas">
-          No critical requirement and no physical limit has a margin to rank the choices against.
-        </p>
-      {/if}
-      {#if sens}
-        <DecisionsView rows={sens} doc={cfg} />
-      {/if}
-      {#if propsShot}
-        <PropertiesView
-          view={propsShot.view}
-          checkText={checkIdText}
-          isCheck={(n) => !!result && treeCheckResults(result).has(n)}
-        />
+      <ChoiceTable
+        doc={cfg}
+        choices={shownChoices}
+        host={choices}
+        checks={changeColumns}
+        valueOf={(p) => (finds(p) ? (shownParam(p.name)?.value ?? NaN) : p.value)}
+        limitOf={limitWords}
+        whyText={(why) => namingRangeEnds(why, endNames)}
+        notReady={undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET}
+        {undecided}
+        onSet={setParam}
+      />
+      {#if choices.rows}
+        {@const count = choices.rows.find((r) => r.results.length)?.results.length}
+        {#if count}
+          <details class="sfold" data-all-results>
+            <summary title={CONTROL_HELP.decisionsView}>All {count} results</summary>
+            <DecisionsView rows={choices.rows} doc={cfg} outdated={choices.outdated} />
+          </details>
+        {/if}
+        <details
+          class="sfold"
+          data-device-properties
+          ontoggle={(e) => choices.showProperties(e.currentTarget.open)}
+        >
+          <summary title={CONTROL_HELP.propertiesView}>Device properties</summary>
+          {#if choices.properties}
+            <PropertiesView
+              view={choices.properties}
+              checkText={checkIdText}
+              isCheck={(n) => !!result && treeCheckResults(result).has(n)}
+            />
+          {/if}
+        </details>
       {/if}
     </div>
 
@@ -6565,8 +6407,6 @@
 
   /* ---------- Buttons of the panel: the shared button, at row size */
   .detach,
-  .sensb,
-  .propb,
   .sexp button {
     font: var(--t-row);
     font-size: var(--row);
@@ -6585,22 +6425,10 @@
     padding: 0 var(--s-2);
   }
   .detach:hover,
-  .sensb:hover,
-  .propb:hover,
   .sexp button:hover {
     border-color: var(--field-edge);
   }
-  /* The toggle stays lit while its snapshot is on screen, so it reads as a mode. */
-  .sensb.on,
-  .propb.on {
-    border-color: var(--ink);
-    font-weight: 600;
-  }
-  .sensb:disabled,
-  .propb:disabled,
   .sexp button:disabled,
-  .sensb:global([aria-disabled='true']),
-  .propb:global([aria-disabled='true']),
   .sexp button:global([aria-disabled='true']),
   .saxis button:global([aria-disabled='true']) {
     color: var(--faint);
@@ -7657,6 +7485,14 @@
   .svalues > summary {
     cursor: pointer;
     list-style-position: inside;
+  }
+  .sfold {
+    margin-top: var(--s-3);
+  }
+  .sfold > summary {
+    cursor: pointer;
+    font-size: var(--row);
+    color: var(--muted);
   }
   .scorntab th {
     font: var(--t-head);

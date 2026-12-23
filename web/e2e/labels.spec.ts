@@ -1,7 +1,7 @@
 // What the sheet panel reads in the designer's words: a check by its label in the verdict
 // sentence, a check over a formula in its short form, a field without the unit its label carries,
 // warnings that say the same of several blocks folded into one line, the corners checkbox naming
-// every corner it counts, the sensitivity table's units, and the corners list naming every corner
+// every corner it counts, the rows of the sensitivity tables, and the corners list naming every corner
 // the count counts over several conditions.
 
 import { test, expect, type Page } from '@playwright/test';
@@ -70,37 +70,16 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   );
 });
 
-test('sensitivity: the margin column names its unit and reads one way; values carry no unit', async ({
+test('sensitivity: the results by choice and by device property name no two rows alike', async ({
   page,
 }) => {
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
   await sheetTab(sp, 'sensitivity');
-  await sp.getByRole('button', { name: 'sensitivities' }).click();
-  const sens = sp.locator('[data-sensitivity-view]');
-  await expect(sens).toBeVisible({ timeout: 60_000 });
-  // The limiting check is the offset, in volts: the head says so, and every cell is three
-  // significant figures and a prefix.
-  await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1\u00a0%');
-  const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
-  expect(steps.length).toBeGreaterThan(0);
-  for (const s of steps.filter(Boolean))
-    expect(s).toMatch(/^(?:[+−][\d.]+(\u00a0[fpnµmkMG])?|0\.00)$/);
-  // Three figures in every cell, trailing zeros kept (+66.0 µ, not +66 µ); a zero reads 0.00.
-  const moved = steps.filter((s) => s && s !== '0.00');
-  for (const s of moved) expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBe(3);
-  // One prefix for the whole column: the prefix of its largest value.
-  const prefixes = new Set(moved.map((s) => s.split(' ')[1] ?? ''));
-  expect(prefixes.size).toBe(1);
-  // The knob's value and step read as its field does: the prefix only, the unit by the knob.
-  const tail = sens.locator('tr[data-knob="I_tail"]');
-  await expect(tail.locator('td[data-value]')).toHaveText('20 µ');
-  // The knob's name is the cell after its Probe tick.
-  await expect(tail.locator('td').nth(1)).toContainText('tail current');
-  await expect(tail.locator('td').nth(1)).toContainText('A');
+  await sp.locator('[data-all-results] > summary').click({ timeout: 60_000 });
 
-  // The decisions table names its rows in words, and no two alike: the sheet's own C_gg,in and the
+  // The results by choice name their rows in words, and no two alike: the sheet's own C_gg,in and the
   // input block's C_gg read apart.
   const decisions = sp.locator('[data-decisions-view]');
   const names = await decisions.locator('tbody th').allInnerTexts();
@@ -112,10 +91,10 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The device-property table names its rows and columns the same way, no two rows alike: a
   // block's value as the quantity of that block, a requirement by the panel's label for it, each
   // column by its symbol. The toggle shows the scripting names.
-  await sp.locator('[data-properties-button]').click();
+  await sp.locator('[data-device-properties] > summary').click();
   const props = sp.locator('[data-properties-view]');
   await expect(props).toBeVisible({ timeout: 60_000 });
-  // Two groups, as the sensitivity table separates them, and no two rows alike within a group.
+  // Two groups, and no two rows alike within a group.
   await expect(props.locator('tr[data-group="results"]')).toHaveText('results');
   await expect(props.locator('tr[data-group="checks"]')).toHaveText('requirements and checks');
   for (const g of ['results', 'checks']) {
@@ -305,9 +284,7 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
   await loadDemoPair(page);
   const sp = await fiveT(page);
   await sheetTab(sp, 'sensitivity');
-  await sp.getByRole('button', { name: 'sensitivities' }).click();
-  await expect(sp.locator('[data-sensitivity-view]')).toBeVisible({ timeout: 60_000 });
-  await sp.locator('[data-properties-button]').click();
+  await sp.locator('[data-device-properties] > summary').click({ timeout: 60_000 });
   const props = sp.locator('[data-properties-view]');
   await expect(props).toBeVisible({ timeout: 60_000 });
   const box = props.locator('.stable');

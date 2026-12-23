@@ -23,7 +23,6 @@ import {
   type Sentence,
   type SweepNames,
   keptSentence,
-  keptWhileMoved,
 } from './sweepwords';
 
 /** The demo table, whose drain voltages end at 1.2 V. */
@@ -150,9 +149,6 @@ describe('the sentences under a sweep', () => {
     const two = [...kept, { name: 'L of in', value: 500e-9 }];
     expect(text(keptSentence(two, true))).toBe(
       'L of ld stays at 345 nm and L of in at 500 nm here, the lengths found for the design as set. After an edit, they are found again.',
-    );
-    expect(text(keptWhileMoved(two))).toBe(
-      'When another choice changes, L of ld stays at 345 nm and L of in at 500 nm. After an edit, they are found again.',
     );
   });
 
