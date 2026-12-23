@@ -1933,6 +1933,9 @@ export interface SizingReport {
   W0?: number;
   vgs: number;
   id: number;
+  /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
+   *  device is read at. Present on a sizing that succeeded. */
+  gmIds?: readonly [number, number];
   /** The operating-point coordinates the table was sliced at before sizing (per bias
    *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */

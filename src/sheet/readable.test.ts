@@ -4,15 +4,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { table } from './library.fixtures';
-import {
-  bindingCheck,
-  limitingCheck,
-  rangeEndCheck,
-  runSheet,
-  sweepSheet2,
-  tightestRequirement,
-} from './index';
-import type { RangeEndReport, SheetDoc } from './types';
+import { bindingCheck, limitingCheck, runSheet, sweepSheet2, tightestRequirement } from './index';
+import type { SheetDoc } from './types';
 
 /** A device whose gain check passes, beside a check with an operator the engine does not know: its
  *  sides give numbers and a negative margin, but the engine does not read it. */
@@ -48,23 +41,6 @@ describe('a check whose margin may not be read', () => {
     expect(bindingCheck(res)).toBeUndefined();
     expect(limitingCheck(res)?.id).toBe('gain');
     expect(tightestRequirement(res)?.id).toBe('gain');
-  });
-
-  it('is never what fails at a range end', () => {
-    const end = {
-      name: 'hi',
-      state: 'complete',
-      set: {},
-      solved: {},
-      warnings: [],
-      checks: res.checks,
-      items: res.items,
-      verdict: { verdict: 'non-compliant', failed: [] },
-    } as unknown as RangeEndReport;
-    expect(rangeEndCheck({ rangeEnds: [end] })).toBeUndefined();
-    // An end whose verdict is undetermined names no check, whatever its outcomes.
-    const plain = { ...end, items: undefined, verdict: { verdict: 'undetermined', failed: [] } };
-    expect(rangeEndCheck({ rangeEnds: [plain as unknown as RangeEndReport] })).toBeUndefined();
   });
 
   it('names no failing requirement in a cell of the map that is undetermined', () => {

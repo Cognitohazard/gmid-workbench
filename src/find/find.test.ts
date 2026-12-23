@@ -8,8 +8,10 @@
 import { describe, expect, it } from 'vitest';
 import { conditionLabelIn, groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import {
   lineText as rawText,
+  evaluateSheet,
   resolvedSheet,
   sanitizeSheet,
   standardProblems,
@@ -19,14 +21,23 @@ import {
 } from '../sheet';
 import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
 import type { DeviceTable, TableMeta } from '../types';
-import { allowedRows, foundLines, noLengthClause, ordinal, setByText } from './describe';
 import {
+  allowedRows,
+  feasibleText,
+  foundLines,
+  noLengthClause,
+  ordinal,
+  setByText,
+} from './describe';
+import {
+  feasibleRange,
   findableLengths,
   findLengths,
   findOrderOf,
   foundFor,
   foundIsCurrent,
   searchLengths,
+  searchedRanges,
   withFindPlace,
   withFindResult,
   withPreferred,
@@ -166,6 +177,20 @@ describe('the length it finds', () => {
       '615 nm passes every requirement.',
       'One 5 nm step shorter, the gain fails at the design point.',
     ]);
+  });
+
+  it('gives the margin of saturation in millivolts, and any other in percent', () => {
+    // V_DS grows with the length, so saturation sets the shortest one.
+    const givens = { gm_id: String(GM_ID), id: '20u', L: 'L_x', vds: '0.2*L_x/1u' };
+    const doc: SheetDoc = { ...amp(gainAt(150 * nm)), givens };
+    const l = one(doc);
+    expect(l.by?.id).toBe('region');
+    const rows = allowedRows(l, words(doc));
+    const margins = rows.map((r) => [lineText(r.name), ...r.margins.map((m) => m.slice(-2))]);
+    expect(margins).toContainEqual(['saturation', 'mV', 'mV']);
+    // 0.2 V per µm, over the lengths of the table.
+    const [low, high] = l.reasons!.allowed.find((a) => a.id === 'region')!.ends;
+    expect(high!.margin! - low!.margin!).toBeCloseTo(0.2 * (2 - 0.15), 2);
   });
 
   it('is in the first stretch that passes where a requirement passes, fails and passes again', () => {
@@ -342,6 +367,276 @@ describe('no length', () => {
     // A range inside the table that is shorter than a step of the grid.
     const narrow = amp(gainAt(612 * nm), [], { range: { min: 301 * nm, max: 304 * nm } });
     expect(said(narrow, one(narrow))[1]).toBe('Type a wider range.');
+  });
+});
+
+describe('the feasible range of a choice', () => {
+  const range = (doc: SheetDoc, name: string, dev = device) => {
+    const { ends, ...r } = feasibleRange(name, doc, dev, [TT], () => undefined);
+    return { ...r, ends: ends?.map(({ fails: _, ...e }) => ({ ...e, by: e.by?.id })) };
+  };
+  /** The amplifier with every length typed, and each of `more` as a choice. */
+  const typed = (target: number, checks: SheetCheck[] = [], more: SheetVar[] = []): SheetDoc => {
+    const doc = amp(target, checks, { prefer: undefined });
+    return { ...doc, params: [...doc.params, ...more] };
+  };
+
+  it('goes from the found length to the other limit of the search', () => {
+    const doc = amp(gainAt(612 * nm), [check('area', 'L_x', '<=', '1.234u')]);
+    const result = find(doc);
+    const [l] = result.lengths;
+    const { ends } = feasibleRange(
+      'L_x',
+      withFindResult(doc, result),
+      device,
+      [TT],
+      () => undefined,
+    );
+    expect(ends?.[0]).toEqual({ at: l.value, by: l.by, fails: 0.5e-6 });
+    expect(ends?.[1]).toEqual(l.reasons?.far);
+    expect(ends?.map((e) => um(e.at))).toEqual([0.615, 1.23]);
+  });
+
+  it('goes over the lengths of the table where no requirement ends it, or over the range the designer accepts', () => {
+    expect(range(typed(1), 'L_x')).toEqual({
+      name: 'L_x',
+      searched: { lo: 0.15e-6, hi: 2e-6, ends: ['table', 'table'], scale: 'log' },
+      ends: [{ at: 0.15e-6 }, { at: 2e-6 }],
+    });
+    const doc = typed(1);
+    doc.params[0] = { ...doc.params[0], min: 300 * nm, max: 900 * nm, range: { max: 0.8e-6 } };
+    expect(range(doc, 'L_x').searched).toEqual({
+      lo: 0.15e-6,
+      hi: 0.8e-6,
+      ends: ['table', 'range'],
+      scale: 'log',
+    });
+  });
+
+  /** The gm/ID as a choice, at a fixed length of 0.35 µm: the gain needs just under 15. */
+  const biased = (value: number, checks: SheetCheck[] = []): SheetDoc => {
+    const doc = typed(gainAt(350 * nm) * 0.9998, checks, [
+      { name: 'gmid', value, unit: '1/V', role: 'choice', min: 5, max: 20 },
+    ]);
+    return { ...doc, givens: { ...doc.givens!, L: '0.35u', gm_id: 'gmid' } };
+  };
+
+  it('of a gm/ID goes over what the table gives at the length of the design', () => {
+    const { searched, ends } = range(biased(16), 'gmid');
+    expect(searched?.ends).toEqual(['table', 'table']);
+    expect(searched!.lo).toBeLessThan(5);
+    expect(searched!.hi).toBeGreaterThan(20);
+    expect(ends).toEqual([{ at: 15, by: 'gain' }, { at: searched!.hi }]);
+    // The same range is known before the search.
+    const known = searchedRanges(biased(16), device, [TT], () => undefined);
+    expect([...known.keys()]).toEqual(['gmid']);
+    expect(known.get('gmid')).toEqual(searched);
+  });
+
+  it('of the gm/ID of a diode-connected transistor goes over what its own sizing can reach', () => {
+    // Its drain is at its gate. This device has a triode region, so the lowest gm/ID at the highest
+    // gate voltage depends on the drain voltage there.
+    const [triode] = groupDevices([
+      generateEkvDevice({ lengths: [0.18e-6, 0.5e-6], vsb: { min: 0, max: 0.05, step: 0.05 } }),
+    ]);
+    const diode = (value: number): SheetDoc => {
+      const doc = biased(value);
+      doc.params.find((p) => p.name === 'Av_target')!.value = 0.01;
+      const { vds: _, ...givens } = doc.givens!;
+      return { ...doc, givens: { ...givens, diode: true } };
+    };
+    const sized = (value: number) => evaluateSheet(diode(value), triode.conditions[0]).sizing?.ok;
+    const { searched, ends } = range(diode(12), 'gmid', triode);
+    const { lo, hi } = searched!;
+    expect([0.99, 1, 1.01].map((k) => sized(lo * k))).toEqual([false, true, true]);
+    expect([0.99, 1, 1.01].map((k) => sized(hi * k))).toEqual([true, true, false]);
+    expect(ends).toEqual([{ at: lo }, { at: hi }]);
+    // The present value moves neither end.
+    for (const value of [3, 25])
+      expect(range(diode(value), 'gmid', triode).searched).toEqual(searched);
+  });
+
+  it('is written with every digit of a length, and the unit once where the ends share it', () => {
+    const text = (unit: string, lo: number, hi: number, displayUnit?: string): string =>
+      feasibleText({ name: 'x', ends: [{ at: lo }, { at: hi }] }, {
+        name: 'x',
+        value: lo,
+        unit,
+        displayUnit,
+        class: 'independent',
+      } as SheetVar).replaceAll('\u00a0', ' ');
+    expect(text('m', 180e-9, 515e-9)).toBe('180 to 515 nm');
+    expect(text('m', 265e-9, 1.035e-6)).toBe('265 nm to 1.035 µm');
+    expect(text('A', 14.683e-6, 200e-6)).toBe('14.68 to 200 µA');
+    expect(text('1/V', 17.36, 23.91)).toBe('17.36 to 23.91');
+    expect(text('V/V', 10, 100, 'dB')).toBe('20 to 40 dB');
+  });
+
+  it('gives both requirements where their ends cross, and no proof where nothing passes', () => {
+    const cross = [check('top', 'gmid', '<=', '14.2')];
+    const text = (doc: SheetDoc): string =>
+      feasibleText(
+        feasibleRange('gmid', doc, device, [TT], () => undefined),
+        doc.params.find((p) => p.name === 'gmid'),
+      ).replaceAll('\u00a0', ' ');
+    expect(text(biased(16, cross))).toBe('none found · ≤ 14.2, ≥ 15');
+    expect(text(biased(16, [check('never', 'gmid', '>=', '1000')]))).toBe('none found');
+  });
+
+  it('is the one nearest to the present value where that fails', () => {
+    const limits = [
+      check('dip', '(gmid - 17.303)*(gmid - 19)', '>=', '0'),
+      check('top', 'gmid', '<=', '21.7'),
+    ];
+    // Every requirement passes from 15 to 17.303 and from 19 to 21.7.
+    expect(range(biased(16, limits), 'gmid').ends).toEqual([
+      { at: 15, by: 'gain' },
+      { at: 17.3, by: 'dip', again: expect.closeTo(19.5, 0) },
+    ]);
+    expect(range(biased(10, limits), 'gmid').ends).toEqual([
+      { at: 15, by: 'gain' },
+      { at: 17.3, by: 'dip', again: expect.closeTo(19.5, 0) },
+    ]);
+    expect(range(biased(17.5, limits), 'gmid').ends).toEqual([
+      { at: 15, by: 'gain' },
+      { at: 17.3, by: 'dip', again: 19 },
+    ]);
+    expect(range(biased(25, limits), 'gmid').ends).toEqual([
+      { at: 19, by: 'dip', again: expect.closeTo(17, 0) },
+      { at: 21.7, by: 'top' },
+    ]);
+  });
+
+  it('says at each end why the design has no answer beyond it', () => {
+    // The drain voltage leaves the table above 1 V, and the drain current is negative below 0.2 V.
+    const doc = typed(
+      1,
+      [],
+      [
+        {
+          name: 'V_x',
+          value: 0.5,
+          unit: 'V',
+          role: 'choice',
+          class: 'independent',
+          min: 0.01,
+          max: 1.6,
+        },
+      ],
+    );
+    doc.givens = { ...doc.givens!, vds: 'V_x', id: '20u*(V_x - 0.2)' };
+    const { ends } = feasibleRange('V_x', doc, device, [TT], () => undefined);
+    expect(ends?.map((e) => e.at)).toEqual([0.2001, 1]);
+    const why = ends!.map((e) => e.by?.reason?.map(lineText).join(' '));
+    expect(why[0]).toBe('The device of this sheet cannot be sized.');
+    expect(why[1]).toMatch(/drain-source voltage of 1\.0/);
+  });
+
+  it('is found where it is one value wide and no tried value is in it', () => {
+    const doc = biased(8, [check('top', 'gmid', '<=', '15.004')]);
+    expect(range(doc, 'gmid').ends).toEqual([
+      { at: 15, by: 'gain' },
+      { at: 15, by: 'top' },
+    ]);
+  });
+
+  it('names two requirements that ask for ends that cross, with both ends', () => {
+    const { ends, none } = range(biased(16, [check('top', 'gmid', '<=', '14.2')]), 'gmid');
+    expect(ends).toBeUndefined();
+    expect(none).toMatchObject({
+      why: 'conflict',
+      near: { id: 'gain', from: 15 },
+      far: { id: 'top', to: 14.2 },
+    });
+  });
+
+  it('names the requirement that fails at every value, also one that the choice does not move', () => {
+    const own = biased(16, [check('own', 'gmid', '>=', '90')]);
+    expect(range(own, 'gmid').none).toMatchObject({ why: 'never', by: { id: 'own' } });
+    const other = biased(16, [check('length', 'L_x', '>=', '1u')]);
+    expect(range(other, 'gmid').none).toMatchObject({ why: 'never', by: { id: 'length' } });
+  });
+
+  it('counts only the critical requirements', () => {
+    const doc = biased(16, [check('wish', 'gmid', '<=', '17', { kind: 'advisory' })]);
+    expect(range(doc, 'gmid').ends?.[1].by).toBeUndefined();
+  });
+
+  it('of any other choice goes over the range of its sweep, and is unknown where nothing gives one', () => {
+    const load = (more: Partial<SheetVar>): SheetDoc =>
+      typed(
+        1,
+        [check('slow', 'C_L', '<=', '3p')],
+        [{ name: 'C_L', value: 1e-12, unit: 'F', role: 'choice', ...more }],
+      );
+    expect(range(load({ min: 1e-13, max: 1e-11 }), 'C_L')).toEqual({
+      name: 'C_L',
+      searched: { lo: 1e-13, hi: 1e-11, ends: ['sweep', 'sweep'], scale: 'log' },
+      ends: [{ at: 1e-13 }, { at: 3e-12, by: 'slow' }],
+    });
+    // Zero has no place on a scale of ratios.
+    expect(range(load({ min: 0, max: 1e-11 }), 'C_L').ends?.map((e) => e.at)).toEqual([0, 3e-12]);
+    expect(range(load({}), 'C_L')).toEqual({ name: 'C_L' });
+  });
+
+  it('of a current tries values between its ends only where a node voltage moves with it', () => {
+    // From 22 µA to 45 µA the dip fails.
+    const stage = (more: Partial<SheetDoc>, vds: string): SheetDoc => {
+      const doc = typed(
+        1,
+        [check('dip', '(I_d - 22u)*(I_d - 45u)', '>=', '0')],
+        [
+          { name: 'I_d', value: 10e-6, unit: 'A', role: 'choice', min: 2e-6, max: 82e-6 },
+          { name: 'V_top', value: 0.9, unit: 'V', role: 'spec', class: 'independent' },
+        ],
+      );
+      return { ...doc, ...more, givens: { ...doc.givens!, id: 'I_d', vds } };
+    };
+    const nodes = { d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
+    const held = stage({ nodes, levels: { out: 'V_top' }, ports: ['in'] }, 'V_top');
+    expect(range(held, 'I_d').ends).toEqual([{ at: 2e-6 }, { at: 82e-6 }]);
+    const loaded = stage(
+      {
+        nodes,
+        levels: { vdd: 'V_top' },
+        elements: [{ name: 'load', kind: 'R', between: ['vdd', 'out'], value: '5k' }],
+        ports: ['in'],
+      },
+      'V_top - I_d*5k',
+    );
+    expect(range(loaded, 'I_d').ends).toEqual([
+      { at: 2e-6 },
+      { at: 22e-6, by: 'dip', again: 51.55e-6 },
+    ]);
+  });
+
+  it('of a current is found where it is a small part of two decades, from both sides', () => {
+    // The gain target of a common-gate stage, for example, holds only between two currents.
+    const stage = (value: number): SheetDoc => {
+      const doc = typed(
+        1,
+        [check('band', '(I_d - 15.2u)*(25.67u - I_d)', '>=', '0')],
+        [{ name: 'I_d', value, unit: 'A', role: 'choice', min: 2e-6, max: 200e-6 }],
+      );
+      return { ...doc, givens: { ...doc.givens!, id: 'I_d' } };
+    };
+    for (const value of [40e-6, 3e-6])
+      expect(range(stage(value), 'I_d').ends?.map((e) => e.at)).toEqual([15.2e-6, 25.67e-6]);
+  });
+
+  it('checks the ends of the operating range and every condition, and names where the limit is', () => {
+    const doc: SheetDoc = {
+      ...biased(16, [check('swing', 'gmid', '<=', '18 - V_in')]),
+      operatingRange: [{ name: 'high', set: { V_in: '1.5' } }],
+    };
+    doc.params.push({ name: 'V_in', value: 0, unit: 'V', role: 'spec' });
+    const [both] = groupDevices([demo(), demo({}, 'ss')]);
+    const keys = [TT, { corner: 'ss', temp: 27 }];
+    const { ends } = feasibleRange('gmid', doc, both, keys, () => undefined);
+    expect(ends?.[1]).toMatchObject({
+      at: 16.5,
+      by: { id: 'swing', at: { key: TT, rangeEnd: 'high' } },
+    });
   });
 });
 

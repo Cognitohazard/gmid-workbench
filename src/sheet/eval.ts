@@ -1018,6 +1018,7 @@ function runSizing(
     W0: res.quantities.w0,
     vgs: res.vgs,
     id: res.id,
+    gmIds: [res.floor, res.ceiling],
     noise: noiseSource(table.grid),
   };
   if (res.fallbacks.length) report.fallbacks = res.fallbacks;

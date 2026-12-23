@@ -10,6 +10,11 @@ import { displayConversion, formatDisplay, marginText, parseDisplay } from '@gmi
 export const valueText = (v: number, unit?: string, display?: string, trailing = false): string =>
   formatDisplay(v, unit, display, true, false, trailing);
 
+/** How a field shows its value where nothing beside it gives the unit: "500 nm", "17.5" for a gm/ID.
+ *  The space is an ordinary one, as in fieldText. */
+export const unitText = (v: number, unit?: string, display?: string): string =>
+  valueText(v, unit, display).replace(/\u00a0/g, ' ');
+
 /** How a field shows its value when its label carries the unit: the number with its SI prefix
  *  and no unit ("1.8", "30 n", "23.52" in a dB field), so a value never repeats its unit. Where
  *  the prefix alone would not read back as the same value, the unit stays: 1 mm stays "1 mm",
@@ -17,7 +22,7 @@ export const valueText = (v: number, unit?: string, display?: string, trailing =
  *  keeps an ordinary space where prose joins a number to its unit with a no-break one, and what is
  *  copied out of a field or typed over it is plain text. */
 export function fieldText(v: number, unit?: string, display?: string): string {
-  const full = valueText(v, unit, display).replace(/\u00a0/g, ' ');
+  const full = unitText(v, unit, display);
   const u = displayConversion(unit, display)?.unit ?? unit;
   if (!u || !full.endsWith(u)) return full;
   const short = full.slice(0, -u.length).trimEnd();
@@ -87,7 +92,7 @@ export function fieldMark(
 /**
  * Commit a field on change. The text is read with SI prefixes ("8 M" is mega, "8 m" milli,
  * "1meg" mega) and may end in the field's `unit`; the field then shows what was understood, in
- * the same form as the read-only values, and the value is set. Text that cannot be read marks the
+ * the form of the field (`form`), and the value is set. Text that cannot be read marks the
  * field invalid with the reason and sets nothing, so the value in force stays. Empty is allowed
  * only when `clearable`, clearing via null — which is how a field says "no value" rather than
  * "zero".
@@ -99,6 +104,7 @@ export function commitEng(
   clearable = false,
   unit?: string,
   display?: string,
+  form: typeof fieldText = fieldText,
 ): void {
   const raw = el.value.trim();
   if (raw === '' && clearable) {
@@ -109,7 +115,7 @@ export function commitEng(
   try {
     const v = parseDisplay(raw, unit, display);
     markInvalid(el, null);
-    el.value = fieldText(v, unit, display);
+    el.value = form(v, unit, display);
     set(v);
   } catch (e) {
     markInvalid(

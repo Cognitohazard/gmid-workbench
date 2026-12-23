@@ -13,7 +13,7 @@ import {
 } from '../types';
 import {
   foldNote,
-  gmIdCeiling,
+  gmIdRange,
   lookup,
   lookupByGmId,
   lookupByQuantity,
@@ -85,6 +85,8 @@ export interface SizeResult {
   W: number;
   vgs: number;
   feasible: boolean;
+  /** The lowest and the highest gm/ID that the table gives at this length (gmIdRange). */
+  floor: number;
   ceiling: number;
   /**
    * Every base + derived quantity at the operating point, describing the SIZED device:
@@ -431,7 +433,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     }
   }
 
-  const ceiling = gmIdCeiling(q.table, L);
+  const [floor, ceiling] = gmIdRange(q.table, L);
   const feasible = gm_id <= ceiling;
   const vgs = point.vgs;
   // A device where the table gives one gm/ID at several gate voltages is said to be there, however
@@ -560,6 +562,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     W,
     vgs,
     feasible,
+    floor,
     ceiling,
     quantities,
     passthrough: Object.keys(passthrough),

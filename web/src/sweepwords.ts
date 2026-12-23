@@ -142,10 +142,6 @@ export function keptSentence(kept: readonly KeptLength[], current: boolean): str
     : `${stay} here. ${one ? 'This length is' : 'These lengths are'} out of date.`;
 }
 
-/** The same of a readout that moves one value at a time, where a found length can be that value. */
-export const keptWhileMoved = (kept: readonly KeptLength[]): string =>
-  `When another choice changes, ${listText(kept.map((l, i) => `${l.name} ${i ? '' : 'stays '}at ${lengthText(l.value)}`))}. After an edit, ${kept.length === 1 ? 'it is' : 'they are'} found again.`;
-
 /** The reasons that these samples give, as text. */
 const clauseTexts = (stops: readonly (SampleStop | undefined)[]): ReadonlySet<string> =>
   new Set(gapGroups(stops.map((stop) => ({ stop }))).map((g) => lineText(g.clause)));

@@ -10,7 +10,6 @@
     type PropertyColumn,
     type PropertySensitivities,
   } from '@gmid/mostab-core';
-  import { CONTROL_HELP } from './help';
   import { escapeHtml, isRatioZero, qLabel, qPlain, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
@@ -30,7 +29,7 @@
   let showNames = $state(false);
   /** Every row's readable name, no two alike: a result by its symbol, a block's value as the
    *  quantity of that block, a requirement or check by the panel's words for it. */
-  /** The rows in two groups, as the sensitivity table separates them: results (with the refused
+  /** The rows in two groups, results apart from requirements: results (with the refused
    *  results), then requirements and checks (with the refused ones). */
   type Group = 'results' | 'checks';
   const refusedIn = $derived({
@@ -158,7 +157,6 @@
 
 <div class="sview" data-properties-view>
   <div class="shead">
-    <span class="glabel" title={CONTROL_HELP.propertiesView}>results by device property</span>
     <span class="seg"
       ><button
         type="button"
@@ -285,12 +283,6 @@
     border-radius: 4px;
     min-width: 0;
   }
-  .glabel {
-    font-size: calc(0.66rem * var(--text-scale));
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--faint);
-  }
   .scap,
   .snote {
     margin: 0;
@@ -344,7 +336,7 @@
   .shead {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 0.5rem;
   }
   /* Names in words read in the text face; a scripting name stays in the code face. */

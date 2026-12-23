@@ -89,7 +89,7 @@ condition. No table of a different condition takes its place (`preflightConditio
 selection](terms.md#corner-selection) names the conditions, the operating axes and the named range
 ends that count (`CornerSelection` in `src/corners/selection.ts`). It also names the [base
 condition](terms.md#base-condition). By default, the base is the nominal condition of the device.
-The corner run, the sweep, the map and the sensitivity view read the same selection, so they agree
+The corner run, the sweep, the map and the feasible ranges read the same selection, so they agree
 on the corners. An axis that you leave out keeps its parameter at its design value at every corner.
 For example, two of four axes give 4 corners in place of 16. A named range end that you leave out is
 not evaluated. A selected condition that no loaded table holds stays in the selection, and the run
@@ -180,7 +180,7 @@ Each entry in `params` is a named scalar input:
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
 | `prefer` | `"min"` \| `"max"`, optional | Gives this choice to the search: the app finds the length nearest that end at which every critical requirement passes. Only a choice that is the length of a device may carry it (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
-| `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search stays inside it. Absent: the lengths that the tables hold. |
+| `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search for a length and the search for the feasible range stay inside it. Absent: see [The feasible range of a choice](#the-feasible-range-of-a-choice). |
 | `found` | object, optional | `{ "value": …, "for": … }`: the length that the search found, and a fingerprint of the inputs it was found for. The app writes it. |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
@@ -1980,7 +1980,7 @@ is undetermined. The item of the parameter has the cause `not-determined`. The r
 names the two requirements that conflict, or the one that fails at every length tried.
 
 The found length is stored as `found`, and every evaluation reads it: a sweep, the Picker, the
-sensitivity readout and a parent sheet. None of them runs the search again, so each keeps the length
+feasible range of another choice and a parent sheet. None of them runs the search again, so each keeps the length
 that was found for the sheet as it is. A sweep of the length itself, an override, or a parent that sets
 it types a value in its place. In `found`,
 `for` stands for all the inputs of the search: the sheet without its words, the content of the tables,
@@ -1998,6 +1998,49 @@ const next = withFindResult(doc, result);
 were tried. `searchLengths` gives the same result and can then calculate what each requirement allows
 on the other side (`reasons`), which takes about as long again. `foundIsCurrent(doc, foundFor(…))`
 says whether the stored lengths belong to their inputs. `foundLines` writes the result in sentences.
+
+### The feasible range of a choice
+
+A [feasible range](terms.md#feasible-range) says how far one choice can move before a critical
+requirement fails. For example, the tail current of an amplifier can go from 23.2 µA to 200 µA. The
+bandwidth fails below 23.2 µA, and 200 µA is the end of the values that are searched. The search for a
+length also finds this range, and these rules hold:
+
+- **The values.** The range of the choice gives them, from the first of these that applies. An end that
+  one of them does not give comes from the next.
+  1. The range that the designer accepts (`range`).
+  2. What the tables hold, for the length or the gm/ID of a transistor.
+  3. The range that a sweep of the choice walks (`min` and `max`), for any other choice.
+
+  A choice that none of them gives a range has no feasible range.
+- **An end.** The search starts at the present value and goes to both sides. Where a requirement fails,
+  it closes in on the value where that requirement just holds. The complete design is then checked at
+  that value, at every checked point. When a different requirement fails there, the search goes on from
+  that one. A length ends on the drawing grid, and any other choice to four digits.
+- **What passes.** Every critical requirement counts, also one that this choice does not move. While such
+  a requirement fails, the choice has no feasible range. A found length leaves such a requirement to the
+  verdict instead.
+- **Where the present value fails.** The result is the feasible range nearest to it.
+- **Where no value passes.** The result names the two requirements whose limits cross, or the one that
+  fails at every value tried. Neither is a proof that no value exists, because the search tries only
+  some of the values.
+- **Other choices.** They stay as they are, and so does every found length.
+
+Between the two ends the search tries some values and not all. So a requirement can fail in a short
+stretch inside the range, and the search can miss it. It tries the lengths that the tables hold, and
+gm/ID in equal steps of at most 1.5 S/A. It tries any other range in eight steps. These steps are equal
+ratios for a current, and for a range of a decade or more, where the range starts above zero.
+
+```js
+const range = feasibleRange('I_tail', doc, device, keys, deviceOf, refs, base);
+console.log(feasibleText(range, doc.params.find((p) => p.name === 'I_tail'))); // 23.2 to 200 µA
+```
+
+`range.ends` holds the lower and the upper end. Each has the last value that passes (`at`) and the
+requirement that fails beyond it, with the checked point where it fails first (`by`). An end with no
+`by` is the end of the values that were searched. `range.none` says why there are no ends, and
+`range.searched` gives the values that were searched and what set each end of them.
+`searchedRanges` gives only that, for every choice of the sheet.
 
 ### Three ranges
 
@@ -2983,7 +3026,9 @@ current that puts the pole on its floor, and the parameter is set inside it, rou
 needs. Pinning costs a few evaluations per edge, at the design point only, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
 charts. A
-stretch narrower than the sample spacing between two failing samples is not seen.
+stretch narrower than the sample spacing between two failing samples is not seen. A window judges the
+design point only. The [feasible range of a choice](#the-feasible-range-of-a-choice) also covers the ends
+of the operating range and every checked condition, so it can be shorter.
 
 **Why a sample has no design.** For each sample of a sweep and each cell of a map, `stops` holds the
 failed items that leave it with no design. It is null where the sample has one. `stopClause`,

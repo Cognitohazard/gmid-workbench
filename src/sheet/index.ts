@@ -475,28 +475,6 @@ export function limitingCheck(res: RunChecks): NamedMargin | undefined {
   return worstBy(ownChecks(res), isMeasurable);
 }
 
-/**
- * The worst failing hard check among the range-end runs, named with its range end
- * (`cm-lo@sr-spec`) — what keeps a feasible design from complying, in the id form the
- * sensitivity readout takes. `undefined` when no range end has a failing check, which includes
- * every end the engine did not calculate or calculated only in part (endMeasured): those
- * carry no check outcomes to name.
- */
-export function rangeEndCheck(res: {
-  rangeEnds?: readonly RangeEndReport[];
-}): NamedMargin | undefined {
-  // Each end is read as rangeEndMargin reads it: its verdict says what the sized design is there,
-  // its run is complete, and the requirement's own margin may be read.
-  let worst: NamedMargin | undefined;
-  for (const e of res.rangeEnds ?? []) {
-    if (!endMeasured(e)) continue;
-    const found = worstBy(ownChecks(e), isFailing);
-    if (found && (!worst || found.marginPct < worst.marginPct))
-      worst = { ...found, id: `${e.name}${RANGE_END_SEP}${found.id}` };
-  }
-  return worst;
-}
-
 /** One sample of a sweep, as the caller that evaluated it reads it: the evaluation (absent where
  *  nothing was evaluated), its verdict and whether it is complete. */
 export interface SweepSample {

@@ -25,14 +25,7 @@ import { fixTable } from '../series';
 import type { DeviceTable } from '../types';
 import { outsideMessage } from './describe';
 import { whyUnmeasured } from './eval';
-import {
-  runSheet,
-  evaluateSheet,
-  rangeEndCheck,
-  sweepSheet,
-  sheetSensitivities,
-  validateSheet,
-} from './index';
+import { runSheet, evaluateSheet, sweepSheet, sheetSensitivities, validateSheet } from './index';
 import { heldDocument } from './lines.fixtures';
 // The closed forms, from the module the library goldens share — not the fixtures that re-export
 // them, whose import walks sheets/ off disk and builds a demo table this suite does not use.
@@ -1306,8 +1299,7 @@ describe('a range end the data or the sheet cannot speak for', () => {
     const e = res.rangeEnds![0];
     expect(e.set).toEqual({ VD: 1.5 });
     // The device is not sized at the table's edge. The `vd-cap` check reads no device and fails
-    // there (1.5 > 1.4), so it decides the verdict. The end was not measured, so no check of it is
-    // named as the one that binds.
+    // there (1.5 > 1.4), so it decides the verdict.
     expect(e.verdict?.verdict).toBe('non-compliant');
     expect(e.error).toMatch(
       /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
@@ -1316,7 +1308,6 @@ describe('a range end the data or the sheet cannot speak for', () => {
     expect(outsideIn(e)).toEqual([
       { device: 'givens', quantity: 'vds', asked: 1.5, held: [0, expect.closeTo(1.2, 12)] },
     ]);
-    expect(rangeEndCheck(res)).toBeUndefined();
   });
 
   it('reads undetermined where the design is sized beyond the table, never feasible', () => {
