@@ -137,17 +137,17 @@ Why these bands:
 ### What the last run established
 
 ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every sheet at its
-defaults (no range end, no other corner). All 37 library sheets that are circuits produced a deck
-and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 413 of
-the 415 figures compared are within their band, and 36 sheets have every figure within band. Half of
-the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.5 %.
+defaults (no range end, no other corner). All 45 library sheets produced a deck and converged. 450
+of the 452 figures compared are within their band, and 44 sheets have every figure within band. Half
+of the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.4 %.
 
-The switched-capacitor settling sheet is one of the sheets that are not circuits. Its feedback
-factor `beta` reads the gate capacitance of the input device that it sizes. A deck of that device
-alone holds it at the sheet's defaults: L = 0.5 µm, W = 85.92 µm, gm/ID 12 and 0.9 V of drain
-voltage. Its simulated gm is 5.3067 mS, against 5.3072 mS on the sheet. Its gate capacitance is
-227.65 fF in simulation and on the sheet. So the solved `beta` of 0.18331 holds for the simulated
-device. The sheet's settling figures are not simulated.
+The switched-capacitor settling sheet draws its input device and three capacitors. Its feedback
+factor `beta` reads the gate capacitance of that device. A deck of the device alone holds it at the
+sheet's defaults: L = 0.5 µm, W = 87.51 µm, gm/ID 12 and 0.9 V of drain voltage. Its simulated gm is
+5.404 mS, against 5.405 mS on the sheet. Its gate capacitance is 274.9 fF on the sheet and in
+simulation, where it is the gate current at 100 kHz over 2π times the frequency and the voltage. So
+the solved `beta` of 0.18018 holds for the simulated device. The sheet's settling figures are not
+simulated.
 
 The hand-written reference decks below hold the five-transistor OTA at half-micron sizes, smaller
 than its defaults. The deck generated at those sizes agrees with them to 0.05 % (tail current 18.081
@@ -157,6 +157,12 @@ writes the circuit those decks were written for.
 
 | Sheet | Within band | Partly pinned | Held inside | Out of band |
 | ----- | ----------- | ------------- | ----------- | ----------- |
+| `applications/gm-c-filter-pole` | 6/6 | — | — | — |
+| `applications/ldo-pass-device-error-amp` | 2/2 | vg | — | — |
+| `applications/preamp-latch-comparator` | 7/7 | — | — | — |
+| `applications/sc-settling-to-ota-spec` | 2/2 | x | — | — |
+| `applications/strongarm-comparator` | 5/5 | — | p, q | — |
+| `applications/track-and-hold-budget` | 2/2 | ck | — | — |
 | `mirrors-bias/beta-multiplier-bias` | 8/8 | — | — | — |
 | `mirrors-bias/cascode-current-mirror` | 10/10 | — | — | — |
 | `mirrors-bias/degenerated-current-mirror` | 7/7 | — | — | — |
@@ -174,6 +180,7 @@ writes the circuit those decks were written for.
 | `multistage/fd-telescopic-ota` | 30/30 | vbp | — | — |
 | `multistage/fd-two-stage-ota` | 23/23 | vbp | — | — |
 | `multistage/flipped-voltage-follower` | 6/6 | — | — | — |
+| `multistage/rail-to-rail-input-stage` | 11/11 | — | fn1, fn2, fp1, fp2 | — |
 | `multistage/stage2-current-source-load` | 2/2 | vb | — | — |
 | `multistage/super-source-follower` | 6/6 | — | — | — |
 | `multistage/two-stage-cascode-comp-ota` | 24/24 | vcas | — | — |
@@ -192,6 +199,7 @@ writes the circuit those decks were written for.
 | `stages/cs-amp-current-source-load` | 8/8 | vbp | — | — |
 | `stages/cs-amp-diode-load` | 8/8 | — | — | — |
 | `stages/cs-amp-resistive-load` | 7/7 | — | — | — |
+| `stages/sampling-switch` | 2/2 | ck | — | — |
 | `stages/source-degenerated-cs-amp` | 6/6 | — | — | — |
 | `stages/source-follower` | 6/6 | — | — | — |
 
@@ -205,19 +213,15 @@ agrees within 0.5 % and `Rout` within 0.4 %.
 
 Within band but worth knowing:
 
-- **Gain, bandwidth and noise agree within 0.8 % on every OTA**, with ideal boosters in the
-  gain-boosted one. An OTA sheet takes off the part of the signal current that returns through an
-  output conductance before it reaches the output, at a cascode's source or at a mirror's diode node.
-  Most of the difference left in `GBW` is the drain capacitance of the output devices, which adds to
-  the load in simulation and which those sheets leave out.
+- **Gain, output resistance, bandwidth and noise agree within 0.8 % on every sheet**, with ideal
+  boosters in the gain-boosted OTA. A sheet takes off the part of the signal current that returns
+  through an output conductance before it reaches the output, at a cascode's source or at a mirror's
+  diode node. Most of the difference left in `GBW` is the drain capacitance of the output devices,
+  which adds to the load in simulation and which those sheets leave out.
 - **`GBW` is the low-frequency gain times the −3 dB frequency, on the sheet and in simulation.** The
   frequency where the gain reaches 1 also depends on the second pole and on any zero. On the
   two-stage OTA with cascode compensation the gain reaches 1 at 6.39 MHz, above its `GBW` of
   5.51 MHz, because the compensation makes a left-half-plane zero.
-- **The largest differences within a band are outside the gain of the OTAs.** The simulated
-  common-mode gain of the differential pair with a tail is 3.3 % low. On the cascode common-source
-  stage, `GBW` is 2.6 % low and the gain is 1.6 % low. The output resistance of the two feedback
-  followers is 2.0 % low.
 - **The fully differential two-stage OTA cannot hold its operating point with its common-mode gate
   pinned.** Its first-stage outputs are high-impedance nodes, set by the balance between the pair and
   a load whose gate (`vbp`) is pinned at the sheet's number. A small error in that level moves those
@@ -237,8 +241,9 @@ Within band but worth knowing:
   of the two common-source stages with a current-source load, the common-mode gate `vbp` of both
   fully differential OTAs, the gain-boosted OTA's cascode gates and booster input, the class-AB
   stage's two output gates, the cascode-compensated OTA's cascode gate `vcas`, the common-gate
-  stage's gate `vg`, and `vb` on three building blocks whose parents supply it (the PMOS bias
-  diode, the NMOS mirror output, the second-stage current-source load).
+  stage's gate `vg`, the regulator's pass gate `vg`, the settling sheet's input gate `x`, the clock
+  `ck` of the two sampling-switch sheets, and `vb` on three building blocks whose parents supply it
+  (the PMOS bias diode, the NMOS mirror output, the second-stage current-source load).
 
 ## Reference decks
 

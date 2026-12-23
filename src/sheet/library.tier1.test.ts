@@ -22,6 +22,8 @@ import {
   gmbOf,
   cggOf,
   par,
+  cascodeRout,
+  cascodeShare,
   gdsOf,
   stage2Rout,
   sheet as libSheet,
@@ -268,16 +270,32 @@ describe('tier1 goldens: Cascode CS amp', () => {
     expect(relErr(res.values.av0, 10 * (VA + 0.9 - res.values.V_x))).toBeLessThan(2e-3);
   });
 
-  it('gain is the input gm into the full cascoded output resistance', () => {
+  it('gain is the transconductance that reaches the output into the cascoded output resistance', () => {
     const V_X = res.values.V_x;
     const inGm = 12 * I;
-    const inGds = I / (VA + V_X);
-    const gdsCasc = I / (VA + 0.9 - V_X);
-    const av0Casc = 10 * (VA + 0.9 - V_X);
-    const RoutCasc = (1 / inGds) * (1 + av0Casc) + 1 / gdsCasc;
-    const loadGds = I / (VA + 0.9);
-    const Rout = 1 / (1 / RoutCasc + loadGds);
-    expect(relErr(res.values.Av, inGm * Rout)).toBeLessThan(2e-3);
+    const roIn = (VA + V_X) / I;
+    const roCasc = (VA + 0.9 - V_X) / I;
+    const roLoad = (VA + 0.9) / I;
+    const Rout = par(cascodeRout(roCasc, 10 * I, roIn), roLoad);
+    // The cascode takes 97.3 % of the input device's signal current at its source, and the rest
+    // returns through that device's gds. The gain, the bandwidth and the load's noise read what
+    // reaches the output.
+    const share = cascodeShare(roCasc, 10 * I, roIn);
+    const gmOut = share * inGm;
+    const v = res.values;
+    expect(relErr(v.k_casc, share)).toBeLessThan(1e-3);
+    expect(relErr(v.Rout, Rout)).toBeLessThan(2e-3);
+    expect(relErr(v.Av, gmOut * Rout)).toBeLessThan(2e-3);
+    expect(relErr(v.GBW, gmOut / (2 * Math.PI * 2e-12))).toBeLessThan(1e-3);
+    const vn = Math.hypot(vnthM(inGm), (vnthM(8 * I) * 8 * I) / gmOut);
+    expect(relErr(v.vn_in, vn)).toBeLessThan(1e-3);
+    // Which quantities each row reads, exactly.
+    const seen = v.gm + v.gmb + v.gds;
+    expect(relErr(v.k_casc, seen / (seen + v.in__gds))).toBeLessThan(1e-12);
+    expect(relErr(v.Gm_out, v.k_casc * v.in__gm)).toBeLessThan(1e-12);
+    expect(relErr(v.Av, v.Gm_out * v.Rout)).toBeLessThan(1e-12);
+    const lifted = (1 + (v.gm + v.gmb) / v.in__gds) / v.gds;
+    expect(relErr(v.Rout_casc, lifted + 1 / v.in__gds)).toBeLessThan(1e-12);
   });
 
   it('input capacitance is the input device gate, and nothing the cascode adds', () => {
