@@ -4,12 +4,12 @@
 * noise row is thermal only, read from the thermal noise the tables store for each device
 * (sth, the simulator's own channel noise at each table point):
 *
-*   vn_in 28.42 nV/rtHz = sqrt(17.30^2 + 17.32^2 + 10.17^2 + 10.24^2)
+*   vn_in 28.42 nV/rtHz = sqrt(17.30^2 + 17.32^2 + 9.99^2 + 10.42^2)
 *     17.30  pair, diode side (inr__vnth_m)
 *     17.32  pair, output side (in__vnth_m)
-*     10.17  load diode side, its noise current through the mirror's gain, referred by the pair's gm
-*            (ldr__vnth_m * ld__gm / gm_pair)
-*     10.24  load output side, referred the same way
+*      9.99  load diode side, its noise current through the mirror's gain, referred by the pair's gm
+*            (ldr__vnth_m * ldr__gm * Ai / gm_pair)
+*     10.42  load output side (ld__vnth_m * ld__gm / gm_pair)
 *
 * The simulated total also carries flicker noise, which the sheet does not model. ngspice
 * reports each device's flicker part separately, so this deck splits the total into a flicker

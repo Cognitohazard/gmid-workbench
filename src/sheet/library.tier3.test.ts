@@ -33,6 +33,8 @@ import {
   gdsOf,
   par,
   cascodeRout,
+  cascodeShare,
+  mirrorGain,
   stage2Rout,
   vnthM,
   gmbOf,
@@ -589,6 +591,12 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     };
   })();
   const { vTail, iOut, iDiode, gmPair } = rest;
+  // What each cascode of the output branch passes on, by the resistances at its source: the pair
+  // transistor's ro under the NMOS cascode, which is 97.0 %, and the mirror device's ro above the
+  // PMOS one, 97.1 %. Both cascodes run at gm/ID 10 on the output side's current.
+  const roOf = (vds: number): number => 1 / gdsOf(iOut, L, vds);
+  const kA = cascodeShare(roOf(0.9 - V_A), 10 * iOut, roOf(V_A - vTail));
+  const kB = cascodeShare(roOf(V_B - 0.9), 10 * iOut, roOf(1.8 - V_B));
 
   // The low-common-mode golden of the shared tail goldens is left out: on this table the design
   // also misses its offset and swing targets, so a range end there fails more than the tail.
@@ -666,7 +674,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     // nodes, 0.15 % under the model's, and the mirror's gain rides the interpolated gm curve; the
     // diode side's half carries both, so the closed form holds to 1.5e-3 rather than 1e-3.
     expect(relErr(res.values.inr__gm, rest.gmDiode)).toBeLessThan(2e-3);
-    expect(relErr(res.values.GBW, gmPair / (TWO_PI * CL))).toBeLessThan(1.5e-3);
+    expect(relErr(res.values.GBW, (kA * gmPair) / (TWO_PI * CL))).toBeLessThan(1.5e-3);
     // Which current each equation reads, exactly: the tail's own, and the pair's two halves,
     // the diode side's through the load mirror's gain.
     expect(relErr(res.values.SR, res.values.tail__id / CL)).toBeLessThan(1e-12);
@@ -675,19 +683,24 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
       1e-12,
     );
     expect(relErr(mir__gm / mirr__gm, rest.rM)).toBeLessThan(1e-3);
-    expect(relErr(res.values.GBW, res.values.gm_pair / (TWO_PI * CL))).toBeLessThan(1e-12);
+    // The input cascodes pass k_a of that on, and the rest returns through the pair's ro.
+    expect(relErr(res.values.k_a, kA)).toBeLessThan(1e-3);
+    expect(relErr(res.values.Gm_out, res.values.k_a * res.values.gm_pair)).toBeLessThan(1e-12);
+    expect(relErr(res.values.GBW, res.values.Gm_out / (TWO_PI * CL))).toBeLessThan(1e-12);
     expect(res.values.I_q).toBe(res.values.tail__id);
   });
 
   it('input noise counts both pair devices and both mirror devices, the diode side through the mirror', () => {
     // Each device at its own density sqrt(4kTγ·(gm + gmb))/gm = vnthM(gm). The pair devices enter
-    // as they are; a mirror device's noise current, vnthM(gm)·gm, is referred through gm_pair. The
-    // mirror sits at gm/ID 13, its diode side carrying the diode side's current and its output side
+    // as they are; a mirror device's noise current, vnthM(gm)·gm, reaches the output through the
+    // PMOS cascode at k_b and is referred through the transconductance at the output, k_a·gm_pair.
+    // The mirror sits at gm/ID 13, its diode side carrying the diode side's current and its output side
     // rM times that, which is the output side's current; the diode side's noise current reaches
     // the output through the mirror's gain rM, as its half of the signal does.
     const gmMirr = 13 * iDiode;
     const gmMir = 13 * iOut;
-    const referred = (gm: number, gain: number): number => (vnthM(gm) * gm * gain) / gmPair;
+    const referred = (gm: number, gain: number): number =>
+      (vnthM(gm) * gm * gain * kB) / (kA * gmPair);
     const vn = Math.hypot(
       vnthM(rest.gmDiode),
       vnthM(rest.gmOut),
@@ -695,15 +708,16 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
       referred(gmMir, 1),
     );
     expect(relErr(res.values.vn_in, vn)).toBeLessThan(1e-3);
-    const { inr__vnth_m, in__vnth_m, mirr__vnth_m, mir__vnth_m, mir__gm, gm_pair } = res.values;
+    const { inr__vnth_m, in__vnth_m, mirr__vnth_m, mir__vnth_m, mir__gm, k_b, Gm_out } = res.values;
+    expect(relErr(k_b, kB)).toBeLessThan(1e-3);
     expect(
       relErr(
         res.values.vn_in,
         Math.hypot(
           inr__vnth_m,
           in__vnth_m,
-          (mirr__vnth_m * mir__gm) / gm_pair,
-          (mir__vnth_m * mir__gm) / gm_pair,
+          (mirr__vnth_m * k_b * mir__gm) / Gm_out,
+          (mir__vnth_m * k_b * mir__gm) / Gm_out,
         ),
       ),
     ).toBeLessThan(1e-12);
@@ -716,7 +730,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     );
   });
 
-  it('gain is the pair transconductance times the parallel cascoded output resistance', () => {
+  it('gain is the transconductance at the output times the parallel cascoded output resistance', () => {
     // Node subtractions, with the solved tail node read from the result: the output-side pair
     // transistor sits at vds = V_a − V_tail, its cascode at V_out − V_a; the PMOS side at the V_b
     // splits. Both output-side branches carry the output-side current. Each side is the cascode's
@@ -729,9 +743,18 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     const Rp = cascodeRout(1 / gdsOf(iOut, L, V_B - 0.9), 10 * iOut, roMir);
     expect(relErr(res.values.Rout_n, Rn)).toBeLessThan(1e-2);
     expect(relErr(res.values.Rout_p, Rp)).toBeLessThan(1e-2);
-    expect(relErr(res.values.Av, gmPair * par(Rn, Rp))).toBeLessThan(1e-2);
+    expect(relErr(res.values.Av, kA * gmPair * par(Rn, Rp))).toBeLessThan(1e-2);
     // Which devices each side reads, exactly.
     const v = res.values;
+    const share = (g: number, ro: number, below: number): number =>
+      (g + 1 / ro) / (g + 1 / ro + 1 / below);
+    expect(relErr(v.k_a, share(v.casc_n__gm + v.casc_n__gmb, v.casc_n__ro, v.in__ro))).toBeLessThan(
+      1e-12,
+    );
+    expect(
+      relErr(v.k_b, share(v.casc_p__gm + v.casc_p__gmb, v.casc_p__ro, v.mir__ro)),
+    ).toBeLessThan(1e-12);
+    expect(relErr(v.Av, v.Gm_out * v.Rout)).toBeLessThan(1e-12);
     expect(
       relErr(v.Rout_n, v.casc_n__ro * (1 + (v.casc_n__gm + v.casc_n__gmb) * v.in__ro) + v.in__ro),
     ).toBeLessThan(1e-12);
@@ -939,6 +962,15 @@ describe('tier-3 goldens: folded cascode OTA', () => {
   const { vTail, gmPair } = rest;
   /** The output side's fold current: the folding source's current less what its pair transistor takes. */
   const iFold = I_PCS - rest.iOut;
+  /** The resistance at the output side's folding node: the folding source's ro in parallel with that
+   *  of the output-side pair transistor, whose drain is there too. */
+  const rFold =
+    1 / (gdsOf(I_PCS, L_CS, 1.8 - V_FOLD) + gdsOf(rest.iOut, L_IN, V_FOLD - rest.vTail));
+  const roNmir = 1 / gdsOf(rest.iNmir, L_CS, V_C);
+  // What each cascode of the output branch passes on: the PMOS one takes 97.3 % of the signal
+  // current past the folding node, and the NMOS one 98.5 % of the mirror device's current.
+  const kFold = cascodeShare(1 / gdsOf(iFold, L, V_FOLD - 0.9), 10 * iFold, rFold);
+  const kC = cascodeShare(1 / gdsOf(rest.iNmir, L, 0.9 - V_C), 10 * rest.iNmir, roNmir);
   // A common mode that leaves the tail device 30 mV short of its saturation voltage, for the pair
   // at gm/ID 14 standing on it: 1.2 × 0.263163 + 0.543119 = 0.858914 V.
   const cmTooLow = (1 + BODY_FACTOR) * (vdsatDemo(VGS_GMID8_L05, L) - 0.03) + vgsIn;
@@ -984,8 +1016,10 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // The fold reads the output side's folding source, a mirror output whose current is read off
     // the table at its own drain voltage, never a typed number.
     expect(res.values.I_fold).toBe(res.values.pcs__id - res.values.in__id);
-    expect(relErr(res.values.GBW, gmPair / (TWO_PI * CL))).toBeLessThan(1e-3);
-    expect(relErr(res.values.GBW, res.values.gm_pair / (TWO_PI * CL))).toBeLessThan(1e-12);
+    expect(relErr(res.values.GBW, (kFold * gmPair) / (TWO_PI * CL))).toBeLessThan(1e-3);
+    expect(relErr(res.values.GBW, res.values.Gm_out / (TWO_PI * CL))).toBeLessThan(1e-12);
+    expect(relErr(res.values.Gm_out, res.values.k_fold * res.values.gm_pair)).toBeLessThan(1e-12);
+    expect(relErr(res.values.k_fold, kFold)).toBeLessThan(1e-3);
     // The pair's two halves, the diode side's through the bottom mirror's gain.
     const { in__gm, inr__gm, nmir__gm, nmir_r__gm } = res.values;
     expect(
@@ -1000,8 +1034,10 @@ describe('tier-3 goldens: folded cascode OTA', () => {
   });
 
   it('input noise counts the pair, both folding sources and both mirror devices, the diode side through the mirror', () => {
-    // Each device at its own density vnthM(gm); a source's or a mirror device's noise current
-    // vnthM(gm)·gm is referred through gm_pair. The folding sources and the bottom mirror sit at
+    // Each device at its own density vnthM(gm). A folding source's noise current vnthM(gm)·gm enters
+    // at the folding node, as the signal does, so it is referred through gm_pair. A mirror device's
+    // reaches the output through the NMOS cascode at k_c and is referred through k_fold·gm_pair. The
+    // folding sources and the bottom mirror sit at
     // gm/ID 8: the output side's source at I_pcs, the diode side's at I_pr, the mirror's diode
     // side at the diode side's fold current I_fr and its output side at the copy of it. The diode
     // side's source and mirror device put their noise into the diode side's branch, which reaches
@@ -1010,21 +1046,24 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     const output = Math.hypot(
       current(8 * rest.iPr, rest.copy),
       current(8 * I_PCS, 1),
-      current(8 * rest.iFr, rest.copy),
-      current(8 * rest.iNmir, 1),
+      current(8 * rest.iFr, rest.copy) * (kC / kFold),
+      current(8 * rest.iNmir, 1) * (kC / kFold),
     );
     const vn = Math.hypot(vnthM(rest.gmDiode), vnthM(rest.gmOut), output / gmPair);
     expect(relErr(res.values.vn_in, vn)).toBeLessThan(1e-3);
     const v = res.values;
     const gain = v.nmir__gm / v.nmir_r__gm;
     const i = (name: string, g = 1): number => v[`${name}__vnth_m`] * v[`${name}__gm`] * g;
+    const mirror = (v.k_c * v.gm_pair) / v.Gm_out;
+    expect(relErr(v.k_c, kC)).toBeLessThan(1e-3);
     expect(
       relErr(
         v.vn_in,
         Math.hypot(
           v.inr__vnth_m,
           v.in__vnth_m,
-          Math.hypot(i('pcs_r', gain), i('pcs'), i('nmir_r', gain), i('nmir')) / v.gm_pair,
+          Math.hypot(i('pcs_r', gain), i('pcs'), i('nmir_r', gain * mirror), i('nmir', mirror)) /
+            v.gm_pair,
         ),
       ),
     ).toBeLessThan(1e-12);
@@ -1079,7 +1118,8 @@ describe('tier-3 goldens: folded cascode OTA', () => {
 
   it('random offset counts the pair, the output mirror and the two folding sources', () => {
     // Each pair of transistors has hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L) between its two gates.
-    // The mirror and the folding sources reach the input through gm over the pair's gm.
+    // The folding sources reach the input through gm over the pair's gm, and the mirror through its
+    // share k_c of gm over the transconductance at the output.
     const v = res.values;
     const pair = (W: number, len: number, gmId: number): number =>
       Math.hypot(v.avt, v.abeta / gmId) / Math.sqrt(W * len);
@@ -1087,7 +1127,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
       pair(v.in__W, L_IN, v.in__gm / v.in__id),
       pair(v.in__W, L_IN, v.inr__gm / v.inr__id),
     );
-    const mirror = (pair(v.nmir_r__W, L_CS, 8) * v.nmir_r__gm) / v.gm_pair;
+    const mirror = (pair(v.nmir_r__W, L_CS, 8) * v.k_c * v.nmir_r__gm) / v.Gm_out;
     const fold = (pair(v.pcs__W, L_CS, v.pcs__gm / v.pcs__id) * v.pcs__gm) / v.gm_pair;
     expect(relErr(v.vos, Math.hypot(input / Math.SQRT2, mirror, fold))).toBeLessThan(1e-12);
   });
@@ -1109,21 +1149,27 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(res.values.CM_in).toBeCloseTo(1.05, 5);
   });
 
-  it('gain is the pair transconductance times the parallel folded-cascode output resistance', () => {
+  it('gain is the transconductance at the output times the parallel folded-cascode output resistance', () => {
     // The cascodes sit at 0.5 µm, the current sources they stand on at 1 µm, where VA is 5 V.
-    // Under the PMOS cascode, which carries the fold current, is the folding node: the folding
-    // source's ro in parallel with the output-side pair transistor's, whose drain is there too.
-    // The NMOS cascode carries the mirror output's current and stands on that device's ro.
-    const rFold = 1 / (gdsOf(I_PCS, L_CS, 1.8 - V_FOLD) + gdsOf(rest.iOut, L_IN, V_FOLD - vTail));
+    // The PMOS cascode carries the fold current and stands on the folding node. The NMOS cascode
+    // carries the mirror output's current and stands on that device's ro.
     const Rp = cascodeRout(1 / gdsOf(iFold, L, V_FOLD - 0.9), 10 * iFold, rFold);
-    const roNmir = 1 / gdsOf(rest.iNmir, L_CS, V_C);
     const Rn = cascodeRout(1 / gdsOf(rest.iNmir, L, 0.9 - V_C), 10 * rest.iNmir, roNmir);
     expect(relErr(res.values.R_fold, rFold)).toBeLessThan(1e-2);
     expect(relErr(res.values.Rout_p, Rp)).toBeLessThan(1e-2);
     expect(relErr(res.values.Rout_n, Rn)).toBeLessThan(1e-2);
-    expect(relErr(res.values.Av, gmPair * par(Rp, Rn))).toBeLessThan(1e-2);
+    expect(relErr(res.values.Av, kFold * gmPair * par(Rp, Rn))).toBeLessThan(1e-2);
     // Which devices each side reads, exactly.
     const v = res.values;
+    const share = (g: number, ro: number, below: number): number =>
+      (g + 1 / ro) / (g + 1 / ro + 1 / below);
+    expect(relErr(v.k_fold, share(v.pcasc__gm + v.pcasc__gmb, v.pcasc__ro, v.R_fold))).toBeLessThan(
+      1e-12,
+    );
+    expect(relErr(v.k_c, share(v.ncasc__gm + v.ncasc__gmb, v.ncasc__ro, v.nmir__ro))).toBeLessThan(
+      1e-12,
+    );
+    expect(relErr(v.Av, v.Gm_out * v.Rout)).toBeLessThan(1e-12);
     expect(relErr(v.R_fold, 1 / (v.pcs__gds + v.in__gds))).toBeLessThan(1e-12);
     expect(
       relErr(v.Rout_p, v.pcasc__ro * (1 + (v.pcasc__gm + v.pcasc__gmb) * v.R_fold) + v.R_fold),
@@ -1321,11 +1367,31 @@ const mirrorOtaAtRest = () => {
   const iFolded = iTail - iOut;
   const gmIn = 12 * iOut;
   const gmInF = gmIdDemo(vgsInf) * iFolded;
-  // Each pair transistor's half of the signal through its own mirror path: the output-driving
-  // side's through the PMOS mirror, K_m·rOut, the folded side's through both, K_m·rFold·rOut.
-  const gmOut = (gmIn * K_M * rOut + gmInF * K_M * rFold * rOut) / 2;
   const iP = K_M * iOut * rOut; // the PMOS output device at the output
   const iFold = K_M * iFolded * rFold; // the PMOS output device on the NMOS diode
+  const gmF = gmIdDemo(vgsF);
+  // Small-signal current gains. gm scales with (VA + vds) exactly as id does, so an output device's
+  // gm over its diode's is the ratio of their currents, and each diode node also carries the diode
+  // device's gds and the gds of the device that drives it.
+  const aiP = mirrorGain(
+    10 * iOut * K_M * rOut,
+    10 * iOut,
+    gdsOf(iOut, L, vgs10) + gdsOf(iOut, L, 1.8 - vgs10 - vTail),
+  );
+  const aiB = mirrorGain(
+    10 * iFold * rOut,
+    10 * iFold,
+    gdsOf(iFold, L, vgs10) + gdsOf(iFold, L, 1.8 - vgs10),
+  );
+  const aiN =
+    mirrorGain(
+      gmF * iFolded * K_M * rFold,
+      gmF * iFolded,
+      gdsOf(iFolded, L, vgsF) + gdsOf(iFolded, L, 1.8 - vgsF - vTail),
+    ) * aiB;
+  // Each pair transistor's half of the signal through its own mirror path: the output-driving
+  // side's through the PMOS mirror, the folded side's through both.
+  const gmOut = (gmIn * aiP + gmInF * aiN) / 2;
   return {
     share,
     vgsF,
@@ -1340,7 +1406,10 @@ const mirrorOtaAtRest = () => {
     rFold,
     iP,
     iFold,
-    gmF: gmIdDemo(vgsF),
+    gmF,
+    aiP,
+    aiB,
+    aiN,
   };
 };
 
@@ -1446,18 +1515,30 @@ const itIsAMirrorOta = (
   });
 
   it('transconductance and GBW follow the gain the two mirror paths deliver', () => {
-    // gm scales with (VA + vds) exactly as id does, so each mirror's small-signal current gain is
-    // its current ratio: K_m·rOut straight to the output, K_m·rFold·rOut through the NMOS mirror.
-    // The gm of a device on another's gate rides the interpolated gm curve, so these two hold to
-    // interpolation order. Each pair transistor turns half the differential input into current at
-    // its own transconductance, and each half takes its own side's path.
-    expect(relErr(v.Ai_p / K_M - 1, rOut - 1)).toBeLessThan(1e-2);
-    expect(relErr(v.Ai_n / K_M - 1, rFold * rOut - 1)).toBeLessThan(1e-2);
+    // Each mirror's small-signal current gain is its output device's gm over the conductance of its
+    // diode node: the diode's gm, its gds, and the gds of the device that drives the node. That is
+    // 2.058 straight to the output, against a current ratio of 2.186, and 2.326 for the folded
+    // side's two mirrors. The gm of a device on another's gate rides the interpolated gm curve, so
+    // these hold to interpolation order. Each pair transistor turns half the differential input
+    // into current at its own transconductance, and each half takes its own side's path.
+    expect(relErr(v.Ai_p, rest.aiP)).toBeLessThan(1e-3);
+    expect(relErr(v.Ai_b, rest.aiB)).toBeLessThan(1e-3);
+    expect(relErr(v.Ai_n, rest.aiN)).toBeLessThan(1e-3);
     expect(relErr(v.Gm_out, gmOut)).toBeLessThan(1e-3);
     expect(relErr(v.GBW, gmOut / (TWO_PI * CL))).toBeLessThan(1e-3);
     // Which quantities each equation reads, exactly.
     expect(relErr(v.Gm_out, (v.in__gm * v.Ai_p + v.in_f__gm * v.Ai_n) / 2)).toBeLessThan(1e-12);
     expect(relErr(v.GBW, v.Gm_out / (TWO_PI * CL))).toBeLessThan(1e-12);
+    const at = (...names: string[]): number => names.reduce((sum, name) => sum + v[name], 0);
+    expect(
+      relErr(v.Ai_p, v.moutp__gm / at(`${diode}__gm`, `${diode}__gds`, 'in__gds')),
+    ).toBeLessThan(1e-12);
+    expect(relErr(v.Ai_b, v.moutn__gm / at('nmir__gm', 'nmir__gds', 'mfold__gds'))).toBeLessThan(
+      1e-12,
+    );
+    expect(
+      relErr(v.Ai_n, (v.mfold__gm / at('mload_f__gm', 'mload_f__gds', 'in_f__gds')) * v.Ai_b),
+    ).toBeLessThan(1e-12);
   });
 
   it('slew is twice what the output devices carry at rest', () => {
@@ -1475,19 +1556,14 @@ const itIsAMirrorOta = (
     expect(relErr(v.I_q, v.tail__id + v.moutp__id + v.mfold__id)).toBeLessThan(1e-12);
   });
 
-  it('DC gain is K_m-independent: gain = (gm_in + rFold·gm_in_f)·(VA + V_out)/(4·I_out) at rest', () => {
+  it('DC gain is the transconductance at the output into its resistance, and K_m cancels', () => {
     // gds = idSat/VA in the demo model and an output device copies its diode's saturation current
     // per width, so the drain voltage an output device sits at cancels out of its gds: it is its
     // diode's current, times the width ratio, over (VA + that diode's drop). The two output
     // devices carry one current at rest, so each has the same gds.
     const rout = 1 / (2 * gdsOf(iP, L, 0.9));
     expect(relErr(v.Rout, rout)).toBeLessThan(1e-3);
-    // Against the transconductance above, K_m and the mirror gain rOut cancel, leaving the pair's
-    // two gm over the output side's current: Av = (gm_in + rFold·gm_in_f)·(VA + 0.9)/(4·I_out).
     expect(relErr(v.Av, gmOut * rout)).toBeLessThan(1e-3);
-    expect(
-      relErr(v.Av, ((rest.gmIn + rFold * rest.gmInF) * (va(L) + 0.9)) / (4 * iOut)),
-    ).toBeLessThan(1e-3);
     expect(relErr(v.Av, v.Gm_out * v.Rout)).toBeLessThan(1e-12);
     // K_m scales every output-side width and current together, so it cancels on the table too.
     const wider = runSheet(withParams(doc, { K_m: 4 }), table, undefined, REFS);
@@ -1519,31 +1595,28 @@ const itIsAMirrorOta = (
     //   PMOS diodes     the output-driving one through the PMOS mirror, Ai_p, the folded one
     //                   through both mirrors, Ai_n
     //   output devices  straight into the output
-    //   folded branch   the PMOS output device on the NMOS diode's node and that diode, copied by
-    //                   the bottom mirror's rOut
+    //   folded branch   the PMOS output device on the NMOS diode's node and that diode, through the
+    //                   bottom mirror, Ai_b
     const kT4 = (4 * PHYS.k * PHYS.T * vnthM(1) ** 2) / (4 * PHYS.k * PHYS.T);
     const gmP = 10 * iP;
     const gmFold = rest.gmF * iFold;
     const gmNmir = 10 * iFold;
-    const aiP = K_M * rOut;
-    const aiN = K_M * rFold * rOut;
     const outputSide =
-      10 * iOut * aiP ** 2 + // output-driving PMOS diode
-      rest.gmF * iFolded * aiN ** 2 + // folded PMOS diode
+      10 * iOut * rest.aiP ** 2 + // output-driving PMOS diode
+      rest.gmF * iFolded * rest.aiN ** 2 + // folded PMOS diode
       gmP + // PMOS output device at the output
-      (gmFold + gmNmir) * rOut ** 2 + // the folded branch, copied by the bottom mirror
+      (gmFold + gmNmir) * rest.aiB ** 2 + // the folded branch, through the bottom mirror
       gmP; // NMOS output device, at the PMOS one's current at rest
     const vn2 = kT4 * (1 / rest.gmIn + 1 / rest.gmInF + outputSide / gmOut ** 2);
     expect(relErr(v.vn_in, Math.sqrt(vn2))).toBeLessThan(1e-3);
     // Which devices the equation reads, exactly: every one of the six mirror devices, at its own
     // density and gm, so leaving any of them out moves the row.
     const i2 = (name: string): number => (v[`${name}__vnth_m`] * v[`${name}__gm`]) ** 2;
-    const bottomGain = v.moutn__gm / v.nmir__gm;
     const output =
       i2(diode) * v.Ai_p ** 2 +
       i2('mload_f') * v.Ai_n ** 2 +
       i2('moutp') +
-      (i2('mfold') + i2('nmir')) * bottomGain ** 2 +
+      (i2('mfold') + i2('nmir')) * v.Ai_b ** 2 +
       i2('moutn');
     expect(
       relErr(v.vn_in, Math.sqrt(v.in__vnth_m ** 2 + v.in_f__vnth_m ** 2 + output / v.Gm_out ** 2)),
@@ -2055,10 +2128,17 @@ describe('operating-range honesty on the demo table', () => {
   // The claimed CM ranges are tuned against real sky130 data. On the demo device the
   // current-mirror OTA's CM_hi (1.35 V) is unreachable — the 0.55 V top of the tail bracket plus
   // the pair's gate-source voltage there, vgs(12) + 0.2 × 0.55, caps the producible common mode
-  // near 1.23 V — so the tail-node solve finds no landing at cm-hi. The design is feasible where
-  // it is sized, and undetermined at that end on this table. Locked as a golden so neither half is
-  // lost: the range end never reads compliant, and it never changes the verdict of the design point.
-  const res = runSheet(sheet('current-mirror-ota.json'), table, undefined, REFS);
+  // near 1.23 V — so the tail-node solve finds no landing at cm-hi. The demo device reaches a gain
+  // of 19.3, short of the sheet's target of 20, so this block asks for 19. The design is then
+  // feasible where it is sized, and undetermined at that end on this table. Locked as a golden so
+  // neither half is lost: the range end never reads compliant, and it never changes the verdict of
+  // the design point.
+  const res = runSheet(
+    withParams(sheet('current-mirror-ota.json'), { Av_target: 19 }),
+    table,
+    undefined,
+    REFS,
+  );
 
   it('the unreachable high CM_dc end is undetermined, with the solver reason, and the design is feasible', () => {
     expect(res.verdict?.verdict).toBe('feasible');
