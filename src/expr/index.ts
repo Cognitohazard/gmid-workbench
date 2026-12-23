@@ -77,37 +77,31 @@ const FUNCTION_NAMES: ReadonlySet<string> = new Set([...UNARY_FNS, ...VARIADIC_F
  * author expressions call the trusted implementation instead of re-typing the math.
  * Scalar-only by contract (sheet scopes are scalar; column math can spell the formula).
  */
-const REGISTERED: Record<string, Registered> = {};
+const REGISTERED: Record<
+  string,
+  { arity: number; impl: (...args: number[]) => number; arityHelp?: string }
+> = {};
 
-/** A registered function, with the fewest and the most arguments it takes. */
-interface Registered {
-  readonly arity: readonly [min: number, max: number];
-  readonly impl: (...args: number[]) => number;
-}
-
-const takes = ({ arity: [min, max] }: Registered, count: number): boolean =>
-  count >= min && count <= max;
-
-/** Register a named scalar domain function that takes `arity` arguments, or between the two counts
- *  of a pair where its last ones are optional. Collisions with any existing function,
+/** Register a named scalar domain function. Collisions with any existing function,
  *  or re-registration with a different shape, throw — a silent override could change
  *  the meaning of saved author expressions. Idempotent for identical re-registration
- *  (module double-loading in tests). */
+ *  (module double-loading in tests). `arityHelp` is a sentence that follows the error of a call with
+ *  another number of arguments. */
 export function registerExprFunction(
   name: string,
-  arity: number | readonly [min: number, max: number],
+  arity: number,
   impl: (...args: number[]) => number,
+  arityHelp?: string,
 ): void {
-  const [min, max] = typeof arity === 'number' ? [arity, arity] : arity;
   const existing = REGISTERED[name];
   if (existing) {
-    if (existing.arity[0] === min && existing.arity[1] === max) return; // idempotent re-registration
+    if (existing.arity === arity) return; // idempotent re-registration
     throw new ExprError(`registerExprFunction: "${name}" is already registered`);
   }
   if (FUNCTION_NAMES.has(name)) {
     throw new ExprError(`registerExprFunction: "${name}" is a built-in function name`);
   }
-  REGISTERED[name] = { arity: [min, max], impl };
+  REGISTERED[name] = { arity, impl, arityHelp };
 }
 
 // --- eng-notation literal preprocessing --------------------------------------
@@ -261,7 +255,7 @@ export function scalarFunction(name: string): ((...args: number[]) => number) | 
   const reg = Object.prototype.hasOwnProperty.call(REGISTERED, name) ? REGISTERED[name] : undefined;
   if (!reg) return undefined;
   return (...x) => {
-    if (!takes(reg, x.length)) return NaN;
+    if (x.length !== reg.arity) return NaN;
     try {
       return reg.impl(...x);
     } catch {
@@ -364,10 +358,11 @@ function evalNode(node: Node, scope: Scope, constants: Record<string, number>): 
       }
       const reg = REGISTERED[fn];
       if (reg) {
-        if (!takes(reg, args.length)) {
-          const [min, max] = reg.arity;
-          const count = min === max ? `exactly ${min}` : `${min} to ${max}`;
-          throw new ExprError(`${fn}() takes ${count} arguments, got ${args.length}`);
+        if (args.length !== reg.arity) {
+          const help = reg.arityHelp ? `. ${reg.arityHelp}` : '';
+          throw new ExprError(
+            `${fn}() takes exactly ${reg.arity} arguments, got ${args.length}${help}`,
+          );
         }
         const nums = args.map((a, i) => asScalar(a, `${fn}() argument ${i + 1}`));
         try {

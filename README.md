@@ -408,6 +408,9 @@ needs to know:
 - **Derived figures moved.** Body effect counts in the thermal-noise floor, and cascode output
   resistance, margins, noise and capacitance formulas were corrected against simulation. Sizing and
   operating points are unchanged; figures derived from them may differ.
+- **The noise over a band needs the slope of the flicker noise.** `noise_rms`, and `integratedNoise`
+  of the core, take the slope as their fifth argument. A call with four arguments gives no number and
+  says what to add. Add `ef` of the device whose corner the call reads, for example `M1__ef`.
 - **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
   block reports no sizing and no checks instead of a design sized on its own defaults. A finding
   that follows from a block whose outputs were withheld is not listed. The block's own finding is,

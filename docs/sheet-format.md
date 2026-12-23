@@ -569,7 +569,7 @@ cannot):
 
 | Call | Returns |
 |-|-|
-| `noise_rms(sth, fc, fLo, fHi)`, `noise_rms(sth, fc, fLo, fHi, ef)` | Total input-referred RMS noise [V] over the band `[fLo, fHi]`, from a white thermal PSD `sth` [V²/Hz] plus a flicker tail with corner `fc` [Hz]. The tail falls as `1/f^ef`. Without `ef` it falls as 1/f. |
+| `noise_rms(sth, fc, fLo, fHi, ef)` | Total input-referred RMS noise [V] over the band `[fLo, fHi]`, from a white thermal PSD `sth` [V²/Hz] plus a flicker tail with corner `fc` [Hz]. The tail falls as `1/f^ef`, so `fc` and `ef` come from the same device, for example `M1__fco` and `M1__ef`. For a corner that you type as an estimate, an `ef` of 1 is the usual choice. |
 | `pelgrom_vos(avt, abeta, W, L, gm_id)` | Pelgrom input offset σ(Vos) [V] of a matched pair at the sized geometry. |
 | `pelgrom_irel(avt, abeta, W, L, gm_id)` | Pelgrom current spread σ(ΔI/I) [1] of one device. |
 

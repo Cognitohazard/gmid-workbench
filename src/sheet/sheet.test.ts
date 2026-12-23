@@ -947,7 +947,7 @@ describe('the noise & matching example', () => {
     // Integrated input noise == core integratedNoise on the thermal PSD — which the
     // sizing already reports at the SIZED width — and the intensive flicker corner fco.
     // (svth·fco == svfl, so the flicker term matches too.)
-    const expectedVn = integratedNoise(v.svth, v.fco, v.f_lo, v.f_hi);
+    const expectedVn = integratedNoise(v.svth, v.fco, v.f_lo, v.f_hi, v.ef);
     expect(v.vn_int / expectedVn).toBeCloseTo(1, 12);
     // Input offset == core Pelgrom mismatch().sigmaVos at the sized geometry.
     const m = mismatch(v.W, v.L, v.gm_id, { avth: v.avt, abeta: v.abeta });

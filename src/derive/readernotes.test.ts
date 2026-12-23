@@ -24,8 +24,8 @@ describe('readerNotes', () => {
       {
         about: 'flicker-slope',
         note:
-          'the table gives no slope of the flicker noise, so fco and the noise over a band ' +
-          'assume a slope of 1',
+          'the table gives no slope of the flicker noise, so the noise corner and the noise ' +
+          'over a band assume a slope of 1',
         fix: 'Add a "# EF:" line with the slope to the table.',
       },
     ]);

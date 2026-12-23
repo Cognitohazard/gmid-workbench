@@ -47,8 +47,8 @@ export function readerNotes(table: DeviceTable, name = 'the table'): ReaderNote[
     out.push({
       about: 'flicker-slope',
       note:
-        `${name} gives no slope of the flicker noise, so fco and the noise over a band assume ` +
-        `a slope of ${slope.expr}`,
+        `${name} gives no slope of the flicker noise, so the noise corner and the noise over a ` +
+        `band assume a slope of ${slope.expr}`,
       fix: 'Add a "# EF:" line with the slope to the table.',
     });
   return out;

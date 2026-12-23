@@ -150,11 +150,21 @@ describe('the slope of the flicker noise', () => {
     expect(slopeSaid(res).map((w) => [w.symbol, w.message])).toEqual([
       [
         'none',
-        'table none gives no slope of the flicker noise, so fco and the noise over a band assume ' +
-          'a slope of 1. What reads it here: equation "v_n". ' +
+        'table none gives no slope of the flicker noise, so the noise corner and the noise over ' +
+          'a band assume a slope of 1. What reads it here: equation "v_n". ' +
           'Add a "# EF:" line with the slope to the table.',
       ],
     ]);
+  });
+
+  it('is an argument that the noise over a band cannot leave out', () => {
+    const v_n = { name: 'v_n', expr: 'noise_rms(svth_m, fco, 1, 1e6)', unit: 'V' };
+    const res = runSheet(device({ equations: [v_n] }), own);
+    expect(res.values.v_n).toBeUndefined();
+    expect(res.warnings.map((w) => w.message)).toContain(
+      'equation "v_n": noise_rms() takes exactly 5 arguments, got 4. ' +
+        'The fifth is the slope of the flicker noise, such as ef or M1__ef',
+    );
   });
 
   it('is no caveat of a sheet that reads neither it nor the corner', () => {

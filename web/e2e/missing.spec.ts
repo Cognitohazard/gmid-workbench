@@ -151,8 +151,13 @@ test('a table without the slope of the flicker noise says so where the corner is
   const p0 = page.locator('.grid .panel').first();
   const note = p0.locator('[data-reader-note]');
   await pickQuantity(p0.locator('.qpick').first(), 'fco');
-  await expect(note).toHaveText('no flicker slope in the table · 1/f assumed');
-  await expect(note).toHaveAttribute('title', /Add a "# EF:" line/);
+  await expect(note).toHaveText('≈ flicker slope 1 assumed · none in the table');
+  await expect(note).toHaveAttribute(
+    'title',
+    'The table gives no slope of the flicker noise, so the noise corner and the noise over a band ' +
+      'assume a slope of 1. Add a "# EF:" line with the slope to the table.',
+  );
+  await page.screenshot({ path: 'e2e/__screens__/flicker-slope-chart.png' });
   await pickQuantity(p0.locator('.qpick').first(), 'gm_gds');
   await expect(note).toHaveCount(0);
 
@@ -161,7 +166,10 @@ test('a table without the slope of the flicker noise says so where the corner is
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.warns [data-reader-note]')).toHaveText(
-    'no flicker slope in the table · 1/f assumed',
+  await expect(sizer.locator('[data-reader-note]')).toHaveText(
+    '≈ flicker slope 1 assumed · none in the table',
   );
+  // It is a stand-in and no warning.
+  await expect(sizer.locator('.warns', { hasText: 'slope' })).toHaveCount(0);
+  await page.screenshot({ path: 'e2e/__screens__/flicker-slope-sizer.png', fullPage: true });
 });

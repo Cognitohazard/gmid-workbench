@@ -1094,9 +1094,10 @@
   {#if noiseNote}<p class="pnote" title={CONTROL_HELP.noiseSource} data-noise-note>
       {noiseNote}
     </p>{/if}
-  {#each tableNotes as { said, name } (`${said.about} ${name}`)}<p class="pwarn wrap">
-      ! <ReaderMark {said} {name} />
-    </p>{/each}
+  {#each tableNotes as { said, name } (`${said.about} ${name}`)}
+    {#if said.about === 'flicker-slope'}<p class="pnote wrap"><ReaderMark {said} {name} /></p>
+    {:else}<p class="pwarn wrap">! <ReaderMark {said} {name} /></p>{/if}
+  {/each}
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}
       {#if note}<p class="pwarn" title={note}>
@@ -1404,7 +1405,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pwarn.wrap {
+  .pwarn.wrap,
+  .pnote.wrap {
     white-space: normal;
   }
   /* A chart that cannot be drawn is a value that was not calculated: the faint italic of .v-none,

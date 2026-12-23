@@ -406,6 +406,11 @@
     return fcoAuto.note && `${fcoAuto.note}.`;
   });
 
+  /** What a band RMS carries on a table that gives no slope of the flicker noise. It stands beside
+   *  the noise as a mark, because the figure is an estimate, and not among the warnings. */
+  const slopeNote = $derived(sizing.result?.readerNotes.find((n) => n.about === 'flicker-slope'));
+  const warned = $derived((sizing.result?.warnings ?? []).filter((w) => w !== slopeNote?.note));
+
   const mismatchOf = (r: SizeResult) => {
     // Parse like every sibling field (engineering notation); undefined = not provided → hide.
     const avthUi = parseNum(inAvth, AVTH_UNIT);
@@ -784,10 +789,10 @@
   </p>
   <!-- Off-table-range L clamps and other engineering caveats from the core surface here,
        next to the L control that selects the geometry. -->
-  {#if sizing.result?.warnings?.length}
+  {#if warned.length}
     <ul class="warns">
-      {#each sizing.result.warnings as w}
-        {@const said = sizing.result.readerNotes.find((n) => n.note === w)}
+      {#each warned as w}
+        {@const said = sizing.result?.readerNotes.find((n) => n.note === w)}
         <li>
           {#if said}<ReaderMark {said} />{:else}{@html markNames(
               w,
@@ -1014,6 +1019,9 @@
           {@render figure('rms', noise.rms, 'v<sub>n,rms</sub>', 'V')}
         {/if}
       </dl>
+      {#if noise.rms !== null && slopeNote}
+        <p class="hint"><ReaderMark said={slopeNote} /></p>
+      {/if}
       {#if noise.rms !== null && fcoNote}
         <ul class="warns" data-fco-note><li>{fcoNote}</li></ul>
       {/if}

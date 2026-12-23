@@ -24,7 +24,7 @@ import {
 import { offHull } from '../grid';
 import { formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
-import { CONSTANTS, FLICKER_SLOPE_DEFAULT, thermalScalars } from '../constants';
+import { CONSTANTS, thermalScalars } from '../constants';
 import {
   DERIVED_FORMS,
   availabilityOf,
@@ -633,8 +633,8 @@ export function thermalNoise(gm: number, gamma?: number, tempC?: number, gmb?: n
  * by its corner `fc` — the frequency where flicker equals thermal — and its slope `ef`, so
  * S(f) = Sth·(1 + (fc/f)^ef). Then
  *   ∫ S df = Sth·[(fHi − fLo) + fc^ef·(fHi^(1−ef) − fLo^(1−ef))/(1−ef)],
- * whose last term is fc·ln(fHi/fLo) at the slope 1 that is read where none is given. It is
- * evaluated in the form that stays exact near that slope, where the quotient is 0/0.
+ * whose last term is fc·ln(fHi/fLo) at a slope of 1. It is evaluated in the form that stays
+ * exact near that slope, where the quotient is 0/0.
  * `sth` is the thermal PSD [V²/Hz] (= thermalNoise(gm)²). The corner is a process/bias
  * quantity supplied by the user (or table metadata); it is width-INDEPENDENT because
  * both Sth and the flicker PSD scale as 1/W. Requires sth ≥ 0, fc ≥ 0, ef > 0 and
@@ -646,7 +646,7 @@ export function integratedNoise(
   fc: number,
   fLo: number,
   fHi: number,
-  ef: number = FLICKER_SLOPE_DEFAULT,
+  ef: number,
 ): number {
   if (!(sth >= 0)) throw new Error(`integratedNoise: sth must be >= 0, got ${sth}`);
   if (!(fc >= 0)) throw new Error(`integratedNoise: fc must be >= 0, got ${fc}`);
@@ -713,7 +713,12 @@ export function mismatch(W: number, L: number, gm_id: number, c: MismatchCoeffs)
 // (noise_rms, pelgrom_vos, pelgrom_irel) instead of re-typing Pelgrom or the band
 // integral per sheet — re-typed copies drift, calls cannot. Names are prefixed by
 // domain so they cannot shadow plausible equation/param names.
-registerExprFunction('noise_rms', [4, 5], integratedNoise);
+registerExprFunction(
+  'noise_rms',
+  5,
+  integratedNoise,
+  'The fifth is the slope of the flicker noise, such as ef or M1__ef',
+);
 registerExprFunction(
   'pelgrom_vos',
   5,
