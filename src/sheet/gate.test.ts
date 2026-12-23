@@ -8,8 +8,7 @@ import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
-import { cornerCheckDoc } from './coverage';
-import { structuralDiodes } from './nodes';
+import { heldDocument } from './lines.fixtures';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
 
@@ -509,7 +508,7 @@ describe('the structure gate', () => {
     expect(end.items?.find((i) => i.name === 'gg')?.status).toBe('withheld');
     // The held document read as written (the engine's reading) and the sheet read in verify mode
     // (the analysis's own rewrite of a sized design) find the same.
-    const held = cornerCheckDoc(structuralDiodes(doc), res).doc;
+    const held = heldDocument(doc, res).doc;
     const asHeld = analyzeStructure(held);
     const verify = analyzeStructure(doc, { mode: 'verify' });
     expect({ over: asHeld.over, under: asHeld.under }).toEqual({

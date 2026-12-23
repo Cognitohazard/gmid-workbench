@@ -20,7 +20,7 @@ import { sanitizeSheet } from './load';
 import { readFileSync } from 'node:fs';
 import { EARLIER_FORMAT_NOTE } from './nodes';
 import { buildSheetRefIndex } from './resolve';
-import { cornerCheckDoc } from './coverage';
+import { asRead, heldDocument } from './lines.fixtures';
 import {
   REFS,
   loadLibrary,
@@ -40,7 +40,6 @@ import {
   resolvedSheet,
   runSheet,
   outsideIn,
-  structuralDiodes,
   validateSheet,
   withParams,
 } from './index';
@@ -956,7 +955,7 @@ describe('a point with no answer is not walked', () => {
 
   it('walks a sized design asked about elsewhere only where cornerCheckOutcome has an answer', () => {
     const base = evaluateSheet(doc, t);
-    const far = withParams(cornerCheckDoc({ ...doc, operatingRange: [] }, base).doc, {
+    const far = withParams(heldDocument({ ...doc, operatingRange: [] }, base).doc, {
       V_out: 2.5,
     });
     const asHeld = evaluateSheet(far, t, undefined, { cornerCheck: true });
@@ -1285,7 +1284,7 @@ describe('a key of format version 2 is read only in a document of format version
     const earlier = doc({});
     // Validation refuses the key; nothing else half-reads it.
     expect(validateSheet(earlier).some((w) => w.rule === 'sheet-format')).toBe(true);
-    expect(structuralDiodes(earlier)).toBe(earlier);
+    expect(asRead(earlier)).toEqual(earlier);
     const r = evaluateSheet(earlier, t);
     expect(r.nodes).toMatchObject({ state: 'not-evaluated', notes: [EARLIER_FORMAT_NOTE] });
     expect(wiring(r)).toEqual([]);
@@ -1293,7 +1292,7 @@ describe('a key of format version 2 is read only in a document of format version
 
   it('reads the same nodes in format version 2: a diode, sized and walked', () => {
     const v2 = doc({ formatVersion: 2 });
-    expect(structuralDiodes(v2).givens?.diode).toBe(true);
+    expect(asRead(v2).givens?.diode).toBe(true);
     const r = evaluateSheet(v2, t);
     expect(r.sizing?.ok).toBe(true);
     expect(r.nodes?.state).toMatch(/^checked-/);
@@ -2439,14 +2438,7 @@ describe('every checked point of the library searches a range holding the root i
   // the wire can cross would be the wiring claiming the circuit cannot go where it does go.
   const unwired = (doc: SheetDoc): SheetDoc => {
     const strip = (d: SheetDoc): SheetDoc => {
-      const {
-        nodes: _n,
-        levels: _l,
-        elements: _e,
-        ports: _p,
-        analyses: _a,
-        ...rest
-      } = structuralDiodes(d);
+      const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = asRead(d);
       return {
         ...rest,
         ...(d.blocks

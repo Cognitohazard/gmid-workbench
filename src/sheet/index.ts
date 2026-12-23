@@ -34,7 +34,15 @@ import type {
   SweepWindow,
 } from './types';
 import { dcInputs, validateSheet } from './validate';
-import { formatOf, structuralDiodes } from './nodes';
+import {
+  isLine,
+  belowOf,
+  formatOf,
+  linesOf,
+  placeOf,
+  type LinedSheet,
+  type TransistorLine,
+} from './lines';
 import {
   evaluateSheet,
   inheritedPolarityWarnings,
@@ -108,7 +116,6 @@ export {
   formatOf,
   placementsOf,
   sheetFormat,
-  structuralDiodes,
   unreadFormat,
   unwiredDevices,
   wiredDiode,
@@ -206,7 +213,7 @@ export function runSheet(
   // A document in a format this app does not read is opened with that reason and not evaluated —
   // nor resolved, since its blocks are written in terms this engine does not know.
   if (formatOf(doc) === 'unknown') return evaluateSheet(doc);
-  // A block bound by its declared channel type is bound by evaluateSheet (bindDeclaredPolarity),
+  // A block bound by its declared channel type is bound by evaluateSheet (bindLinesByPolarity),
   // which every evaluation passes through, and noted on its result.
   const r = resolvedSheet(doc, refs);
   const pre = [...r.warnings, ...validateSheet(r.doc)];
@@ -220,8 +227,8 @@ export function runSheet(
   // said once for the run rather than by every evaluation inside it (see inheritedPolarityWarnings).
   // So is a block bound to a device of another process (mixedProcessWarnings).
   const bound = [
-    ...inheritedPolarityWarnings(r.doc, table, resolveDevice),
-    ...mixedProcessWarnings(r.doc, table, resolveDevice),
+    ...inheritedPolarityWarnings(linesOf(r.doc), table, resolveDevice),
+    ...mixedProcessWarnings(linesOf(r.doc), table, resolveDevice),
   ];
   // What validation found is on the items too, each on the entry it names: a finding about one
   // range end on the sheet item of that end's own list, which an end that was not run has too.
@@ -303,19 +310,24 @@ export const SWEEP_POINTS = 41;
  * feasibility curve can flip with NO on-chart cause — the binding check lives
  * below the top sheet.
  */
-function collectTreeChecks(doc: SheetDoc, prefix: string, into: SheetSweepCheck[]): void {
-  for (const r of doc.checks) {
+function collectTreeChecks(
+  at: LinedSheet | TransistorLine,
+  prefix: string,
+  into: SheetSweepCheck[],
+): void {
+  for (const r of isLine(at) ? [] : at.checks) {
     if (prefix === '' || isHardCheck(r.kind))
       into.push({ id: prefix + r.id, kind: r.kind, marginPct: [] });
   }
+  const { line, members } = placeOf(at);
   // The checks the engine adds (a device's region requirement) are checks of this doc like the
   // authored ones, so they ride the sweep beside them.
-  for (const c of engineChecks(doc.givens))
-    into.push({ id: prefix + c.id, kind: c.kind, marginPct: [] });
+  for (const c of engineChecks(line)) into.push({ id: prefix + c.id, kind: c.kind, marginPct: [] });
   // A docless (unresolved-ref) block has no visible checks; the sweep is all-infeasible
   // there anyway via eval's fail-closed guard.
-  for (const u of doc.blocks ?? []) {
-    if (u.doc) collectTreeChecks(u.doc, `${prefix}${u.name}.`, into);
+  for (const u of members) {
+    const below = belowOf(u);
+    if (below) collectTreeChecks(below, `${prefix}${u.name}.`, into);
   }
 }
 
@@ -577,7 +589,7 @@ export function sweepOf(
       : !blocked && s.feasible;
   const checks: SheetSweepCheck[] = [];
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
-  collectTreeChecks(structuralDiodes(r.doc), '', checks);
+  collectTreeChecks(linesOf(r.doc), '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. It
   // is a compliance curve and never moves `feasible`. Held in a parallel array

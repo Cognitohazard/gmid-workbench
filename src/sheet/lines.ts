@@ -1,0 +1,613 @@
+// A sheet as the engine calculates from it. A file writes each transistor of a circuit either as the
+// sheet's own `givens` or as a block that embeds a small sheet of one transistor, whose values only
+// carry what the parent sets. Here each of these is one line of the sheet that holds it: the nodes
+// the transistor sits on, and what the designer states about it, in the names of that sheet.
+//
+// linesOf converts a document, and writtenOf gives the document back. The modules that calculate
+// read the lines. The checks of what the designer wrote (validation, the wiring proposal, the
+// comparison with a schematic) read the document. A line keeps the values of its small sheet
+// under their own names (`entries`), because the results and the messages name them.
+//
+// Pure: no conversion changes its document. Zero DOM.
+
+import { BINDABLE, bindProblem } from '../device';
+import {
+  DEVICE_NAMES,
+  FORMAT_VERSION,
+  GIVENS_KEYS,
+  META_PUBLISHED,
+  engineSolved,
+  givenIsExpression,
+  holds,
+  isConstantName,
+  isObject,
+  joinProvide,
+  namesOf,
+  parses,
+  sameStructure,
+  splitProvide,
+  structureOrigin,
+  type DeviceNodes,
+  type SheetBlock,
+  type SheetCheck,
+  type SheetDoc,
+  type SheetEquation,
+  type SheetGivens,
+  type SheetVar,
+} from './types';
+
+// ---------------------------------------------------------------------------------------------
+// The form
+// ---------------------------------------------------------------------------------------------
+
+/** What the designer states about one quantity of a transistor. */
+export interface Statement {
+  /** The expression, in the names of the sheet that holds the line. */
+  readonly expr: string;
+  /** The same expression as the file writes it, in the names of the line's entries. For a sheet's
+   *  own transistor the two are one text. */
+  readonly written: string;
+}
+
+/** One transistor of a sheet. */
+export interface TransistorLine extends Pick<
+  SheetBlock,
+  'device' | 'channel' | 'params' | 'nodes' | 'simplifications'
+> {
+  /** The name of the block that writes it, or `''` for the sheet's own transistor. The sheet's own
+   *  is placed by the sheet's `nodes`. */
+  readonly name: string;
+  /** Its index in the file's `blocks`: its place in the order of evaluation, and its report's.
+   *  Absent for the sheet's own transistor, which is evaluated after every block. */
+  readonly at?: number;
+  readonly polarity?: 'n' | 'p';
+  readonly region?: SheetGivens['region'];
+  /** Whether the transistor is diode-connected, as stated or by its nodes. */
+  readonly diode?: boolean;
+  /** Each statement, by the quantity it is about: `L`, `id`, `gm_id`, `vds` and the others that
+   *  `givens` may carry. */
+  readonly states: Readonly<Record<string, Statement | undefined>>;
+  /** The values of the small sheet the line comes from. `params` holds the expression the sheet
+   *  sets for each. Empty for the sheet's own transistor. */
+  readonly entries: readonly SheetVar[];
+  /** The block of the file the line comes from. Absent for the sheet's own transistor. */
+  readonly block?: SheetBlock & { doc: SheetDoc };
+}
+
+/** A block that stays a sheet of its own. */
+export interface LinedBlock extends Omit<SheetBlock, 'doc'> {
+  /** Its index in the file's `blocks` (see TransistorLine.at). */
+  readonly at: number;
+  readonly doc?: LinedSheet;
+}
+
+/** A sheet with each of its transistors as a line. */
+export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks'> {
+  readonly transistors: readonly TransistorLine[];
+  readonly blocks: readonly LinedBlock[];
+}
+
+/** A member of a sheet: one of its named transistors, or one of its blocks. */
+export type Member = TransistorLine | LinedBlock;
+
+export const isLine = (x: LinedSheet | Member): x is TransistorLine => 'states' in x;
+
+/** The transistor of a sheet's own `givens`. */
+export const ownLine = (sheet: LinedSheet): TransistorLine | undefined =>
+  sheet.transistors.find((t) => t.name === '');
+
+const MEMBERS = new WeakMap<LinedSheet, readonly Member[]>();
+
+/** The named transistors and the blocks of a sheet in the file's order, which is the order they are
+ *  evaluated in. The report of each is at the same index. */
+export function membersOf(sheet: LinedSheet): readonly Member[] {
+  let members = MEMBERS.get(sheet);
+  if (!members) {
+    const named = sheet.transistors.filter((t) => t.name !== '');
+    members = [...named, ...sheet.blocks].sort((a, b) => (a.at as number) - (b.at as number));
+    MEMBERS.set(sheet, members);
+  }
+  return members;
+}
+
+/** The sheet with each member replaced by what `to` gives for it, asked in the file's order: the same
+ *  sheet where nothing changes. A transistor gives a transistor, and a block gives a block. */
+export function mapMembers(
+  sheet: LinedSheet,
+  to: (member: Member, index: number) => Member,
+): LinedSheet {
+  let changed = false;
+  const next = new Map<Member, Member>();
+  membersOf(sheet).forEach((member, i) => {
+    const out = to(member, i);
+    if (out === member) return;
+    changed = true;
+    next.set(member, out);
+  });
+  if (!changed) return sheet;
+  return {
+    ...sheet,
+    transistors: sheet.transistors.map((t) => (next.get(t) as TransistorLine | undefined) ?? t),
+    blocks: sheet.blocks.map((b) => (next.get(b) as LinedBlock | undefined) ?? b),
+  };
+}
+
+/** A place where names are read: a sheet, or a transistor line, whose entries are read by name. */
+export interface Place {
+  readonly title: string;
+  readonly params: readonly SheetVar[];
+  readonly equations: readonly SheetEquation[];
+  readonly provides: readonly string[];
+  readonly formatVersion?: number;
+  /** The transistor whose quantities are read here by their own names (`gm`, `vgs`). */
+  readonly line?: TransistorLine;
+  readonly members: readonly Member[];
+}
+
+const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
+
+export function placeOf(at: LinedSheet | TransistorLine): Place {
+  let place = PLACES.get(at);
+  if (!place) {
+    place = isLine(at)
+      ? {
+          title: at.block?.doc.title ?? '',
+          params: at.entries,
+          equations: [],
+          provides: at.block?.doc.provides ?? [],
+          line: at,
+          members: [],
+        }
+      : {
+          title: at.title,
+          params: at.params,
+          equations: at.equations,
+          provides: at.provides ?? [],
+          ...(at.formatVersion !== undefined ? { formatVersion: at.formatVersion } : {}),
+          line: ownLine(at),
+          members: membersOf(at),
+        };
+    PLACES.set(at, place);
+  }
+  return place;
+}
+
+/** What is below a member: the line itself, or the block's sheet where it has one. */
+export const belowOf = (member: Member): LinedSheet | TransistorLine | undefined =>
+  isLine(member) ? member : member.doc;
+
+/** The transistor of a member: the line, or the own transistor of the block's sheet. */
+export const transistorOf = (member: Member): TransistorLine | undefined => {
+  const at = belowOf(member);
+  return at && placeOf(at).line;
+};
+
+/** The expression a sheet sets for the value `name` of one of its members (see blockOverride). */
+export function passedTo(member: Member, name: string): string | undefined {
+  const at = belowOf(member);
+  if (!at || !member.params || !Object.hasOwn(member.params, name)) return undefined;
+  const src: unknown = member.params[name];
+  const p = placeOf(at).params.find((q) => q.name === name);
+  return typeof src === 'string' && p && !engineSolved(p) ? src : undefined;
+}
+
+/** The names a member puts in the scope of its sheet (see providedNames). */
+export function namesProvided(member: Member): string[] {
+  const at = belowOf(member);
+  return at ? placeOf(at).provides.map((k) => joinProvide(member.name, k)) : [];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The format and the nodes as a document writes them
+// ---------------------------------------------------------------------------------------------
+
+/** The format a document is written in: the earlier one (no version), 2, or one this engine does
+ *  not read. */
+export function formatOf(doc: { formatVersion?: unknown }): 'earlier' | 2 | 'unknown' {
+  const v = doc.formatVersion;
+  return v === undefined ? 'earlier' : v === FORMAT_VERSION ? 2 : 'unknown';
+}
+
+/** The placements a `nodes` value carries — one, or a list — read without trusting its shape:
+ *  undefined for `"none"`, for absence, and for anything that is not an object or a list of them.
+ *  Members are whatever was written; validation is what names a malformed one. */
+export function placementsOf(n: unknown): DeviceNodes[] | undefined {
+  if (Array.isArray(n))
+    return n.every(isObject) && n.length ? (n as unknown as DeviceNodes[]) : undefined;
+  return isObject(n) ? [n as unknown as DeviceNodes] : undefined;
+}
+
+/** Whether one placement puts its gate on its drain wire. */
+export const isDiodePlacement = (p: Record<string, unknown> | DeviceNodes): boolean =>
+  typeof p.g === 'string' && p.g === p.d;
+
+/** Whether `nodes` put every placement's gate on its drain wire — a diode connection stated by the
+ *  wires themselves. False for a list that mixes the two, which validation refuses. */
+export function wiredDiode(n: unknown): boolean {
+  const ps = placementsOf(n);
+  return !!ps && ps.every(isDiodePlacement);
+}
+
+/** A block's `nodes` as its parent's format reads them: nothing, in a parent of the earlier format. */
+export const blockWires = (
+  parent: Pick<SheetDoc, 'formatVersion'>,
+  block: Pick<SheetBlock, 'nodes'>,
+): unknown => (formatOf(parent) === 2 ? block.nodes : undefined);
+
+/** The wires the device `doc` sizes sits on: its own document's `nodes`, else the composing
+ *  block's (`byBlock`, read through blockWires) — the one statement of where a device's wires
+ *  are written. */
+function deviceWires(doc: SheetDoc, byBlock?: unknown): DeviceNodes[] | undefined {
+  return (formatOf(doc) === 2 ? placementsOf(doc.nodes) : undefined) ?? placementsOf(byBlock);
+}
+
+/** Whether the device `doc` sizes is diode-connected by its wires alone: every placement puts its
+ *  gate on its drain wire, and its givens say nothing about a diode connection. One predicate,
+ *  read by the conversion (linesOf) and by validation. */
+export const structuralDiode = (doc: SheetDoc, byBlock?: unknown): boolean =>
+  !!doc.givens && doc.givens.diode === undefined && wiredDiode(deviceWires(doc, byBlock));
+
+// ---------------------------------------------------------------------------------------------
+// From a document to its lines, and back
+// ---------------------------------------------------------------------------------------------
+
+/** The keys a sheet of one transistor may carry beside its values and its givens. Any other key
+ *  says something that a line cannot hold. */
+const LINE_KEYS: ReadonlySet<string> = new Set([
+  'title',
+  'description',
+  'polarity',
+  'formatVersion',
+  'params',
+  'givens',
+  'equations',
+  'checks',
+  'provides',
+]);
+
+/** The keys that make a param more than a value: the engine finds it, holds it, or reads it from a
+ *  table. */
+const FOUND_BY_ENGINE = [
+  'solveFor',
+  'designConstraint',
+  'hold',
+  'prefer',
+  'range',
+  'found',
+  'convention',
+];
+
+/** The check that a gm/ID is below the most the table reaches. A transistor above it is not sized,
+ *  so the check can only repeat that. */
+const isCeilingCheck = (c: SheetCheck, givens: SheetGivens): boolean =>
+  isObject(c) &&
+  c.op === '<=' &&
+  c.rhs === 'ceiling' &&
+  (c.lhs === 'gm_id' || (typeof c.lhs === 'string' && c.lhs === givens.gm_id));
+
+const isList = (x: unknown): x is unknown[] => Array.isArray(x);
+
+/** Whether a sheet gives the name of a physical constant a meaning of its own. */
+const declares = (doc: SheetDoc, name: string): boolean =>
+  [doc.params, doc.equations].some(
+    (list) => isList(list) && list.some((x) => isObject(x) && x.name === name),
+  );
+
+/**
+ * Whether a block's sheet is one transistor and nothing else, so that it converts to a line of
+ * `parent`. A sheet that calculates, checks, solves or wires anything stays a block. So does one
+ * with a value that is neither set by the parent nor a number of its own, one that states a
+ * quantity from a name of its own table (`T`, `UT`, `w`), because that name means something else in
+ * the parent, and one whose statements do not size a transistor (bindProblem).
+ */
+function isOneTransistor(
+  parent: SheetDoc,
+  block: SheetBlock,
+): block is SheetBlock & { doc: SheetDoc } {
+  const doc: unknown = block?.doc;
+  if (!isObject(doc) || !isObject(doc.givens)) return false;
+  if (typeof block.name !== 'string' || block.name.trim() === '' || block.ports !== undefined)
+    return false;
+  if (Object.keys(doc).some((k) => doc[k] !== undefined && !LINE_KEYS.has(k))) return false;
+  if (formatOf(doc) === 'unknown') return false;
+  const givens = doc.givens as unknown as SheetGivens;
+  const { params, equations, checks, provides = [] } = doc;
+  if (!isList(equations) || equations.length) return false;
+  if (!isList(checks) || !checks.every((c) => isCeilingCheck(c as SheetCheck, givens)))
+    return false;
+  if (!isList(provides) || !provides.every((k) => typeof k === 'string')) return false;
+
+  const passed: unknown = block.params ?? {};
+  if (!isObject(passed) || !isList(params)) return false;
+  const values = new Set<unknown>();
+  for (const p of params) {
+    if (!isObject(p) || typeof p.name !== 'string' || values.has(p.name)) return false;
+    if (FOUND_BY_ENGINE.some((k) => p[k] !== undefined)) return false;
+    if (!Object.hasOwn(passed, p.name) && !Number.isFinite(p.value)) return false;
+    values.add(p.name);
+  }
+  if (!Object.entries(passed).every(([k, v]) => values.has(k) && typeof v === 'string'))
+    return false;
+
+  if (givens.L === undefined || bindProblem(BINDABLE.filter((k) => givens[k] !== undefined)))
+    return false;
+  return Object.entries(givens).every(([k, v]: [string, unknown]) => {
+    if (v === undefined || !givenIsExpression(k)) return true;
+    if (k !== 'L' && !GIVENS_KEYS.has(k)) return false;
+    if (typeof v !== 'string' || !parses(v)) return false;
+    return namesOf(v).every(
+      (n) =>
+        values.has(n) ||
+        (isConstantName(n) &&
+          !META_PUBLISHED.has(n) &&
+          !DEVICE_NAMES.has(n) &&
+          !declares(parent, n)),
+    );
+  });
+}
+
+/** A name in an expression, and not the exponent of a number. */
+const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
+
+/** An expression of the small sheet in the names of the parent: each value of the small sheet
+ *  becomes what the parent sets for it, in brackets, or its own number. */
+function inParent(written: string, block: SheetBlock & { doc: SheetDoc }): string {
+  const passed = block.params ?? {};
+  const value = new Map(
+    block.doc.params.map((p) => [
+      p.name,
+      Object.hasOwn(passed, p.name) ? passed[p.name] : String(p.value),
+    ]),
+  );
+  const whole = value.get(written.trim());
+  if (whole !== undefined) return whole;
+  return written.replace(NAME, (name, at: number) => {
+    const v = value.get(name);
+    const called = /^\s*\(/.test(written.slice(at + name.length));
+    return v === undefined || called ? name : `(${v})`;
+  });
+}
+
+/** What the givens of a sheet say of its transistor. `text` gives each expression in the names of
+ *  the sheet that holds the line. */
+function statementsOf(
+  givens: SheetGivens,
+  text: (written: string) => string,
+): Pick<TransistorLine, 'states' | 'region' | 'diode'> {
+  const states: Record<string, Statement> = {};
+  for (const [k, written] of Object.entries(givens))
+    if (givenIsExpression(k) && written !== undefined) states[k] = { expr: text(written), written };
+  return {
+    states,
+    ...(givens.region !== undefined ? { region: givens.region } : {}),
+    ...(givens.diode !== undefined ? { diode: givens.diode } : {}),
+  };
+}
+
+const polarityOf = (doc: SheetDoc): Pick<TransistorLine, 'polarity'> =>
+  doc.polarity === 'n' || doc.polarity === 'p' ? { polarity: doc.polarity } : {};
+
+/** A document's form, and the text of the givens and the blocks it was read from. No text: the
+ *  engine wrote the document from the form (writtenOf). */
+interface Kept {
+  readonly form: LinedSheet;
+  readonly from?: string;
+}
+
+/** The forms of each document: as it stands alone, and as a block whose nodes connect the gate of
+ *  its transistor to the drain. */
+const FORMS = new WeakMap<SheetDoc, Map<boolean, Kept>>();
+
+const textOf = (doc: SheetDoc): string => JSON.stringify([doc.givens, doc.blocks]);
+
+/** Whether a document still reads as it did when it was converted. A script can edit a document in
+ *  place, and the form shares every other key with it. */
+function unedited(doc: SheetDoc, { form, from }: Kept): boolean {
+  if (from === undefined) return true;
+  const { givens: _givens, blocks: _blocks, ...rest } = doc;
+  const { transistors: _transistors, blocks: _lined, ...kept } = form;
+  const keys = Object.keys(rest) as (keyof typeof rest)[];
+  return (
+    keys.length === Object.keys(kept).length &&
+    keys.every((k) => rest[k] === kept[k]) &&
+    from === textOf(doc)
+  );
+}
+
+/**
+ * A resolved document with each transistor as a line. A transistor whose nodes put its gate on its
+ * drain is diode-connected, whether or not the document says so, and is then sized on the vds = vgs
+ * diagonal of its table. A flag the document does state stays as stated. Validation reports it
+ * where it contradicts the nodes.
+ *
+ * Read once for each document, until the document is edited. A document that differs from another
+ * only in typed values (sameStructure), such as a sample of a sweep, takes the lines of the other.
+ */
+export const linesOf = (doc: SheetDoc): LinedSheet => formOf(doc, undefined);
+
+function formOf(doc: SheetDoc, byBlock: unknown): LinedSheet {
+  const tied = wiredDiode(byBlock);
+  let forms = FORMS.get(doc);
+  if (!forms) FORMS.set(doc, (forms = new Map()));
+  const kept = forms.get(tied);
+  if (kept && unedited(doc, kept)) return kept.form;
+  const origin = structureOrigin(doc);
+  const like = origin === doc ? undefined : formOf(origin, byBlock);
+  const form = like && sameLines(doc, origin) ? withLines(doc, like) : converted(doc, byBlock);
+  if (like) sameStructure(form, like);
+  forms.set(tied, { form, from: textOf(doc) });
+  return form;
+}
+
+/** Whether two documents write the same transistor and the same blocks. */
+const sameLines = (a: SheetDoc, b: SheetDoc): boolean =>
+  a.givens === b.givens &&
+  (a.blocks === b.blocks ||
+    (isList(a.blocks) &&
+      isList(b.blocks) &&
+      a.blocks.length === b.blocks.length &&
+      a.blocks.every((x, i) => x === b.blocks?.[i])));
+
+function withLines(
+  doc: SheetDoc,
+  { transistors, blocks }: Pick<LinedSheet, 'transistors' | 'blocks'>,
+): LinedSheet {
+  const { givens: _givens, blocks: _blocks, ...rest } = doc;
+  return { ...rest, transistors, blocks };
+}
+
+function converted(doc: SheetDoc, byBlock: unknown): LinedSheet {
+  const transistors: TransistorLine[] = [];
+  const blocks: LinedBlock[] = [];
+  (isList(doc.blocks) ? doc.blocks : []).forEach((block, at) => {
+    const nodes = isObject(block) ? blockWires(doc, block) : undefined;
+    if (isOneTransistor(doc, block)) {
+      const { doc: small, params, device, channel, simplifications } = block;
+      const givens = small.givens as SheetGivens;
+      transistors.push({
+        name: block.name,
+        at,
+        ...polarityOf(small),
+        ...(device !== undefined ? { device } : {}),
+        ...(channel !== undefined ? { channel } : {}),
+        ...(params !== undefined ? { params } : {}),
+        ...(block.nodes !== undefined ? { nodes: block.nodes } : {}),
+        ...(simplifications !== undefined ? { simplifications } : {}),
+        ...statementsOf(givens, (written) => inParent(written, block)),
+        ...(structuralDiode(small, nodes) ? { diode: true } : {}),
+        entries: small.params,
+        block,
+      });
+      return;
+    }
+    const { doc: child, ...own } = block ?? {};
+    blocks.push({ ...own, at, ...(child ? { doc: formOf(child, nodes) } : {}) });
+  });
+  if (doc.givens)
+    transistors.push({
+      name: '',
+      ...polarityOf(doc),
+      ...statementsOf(doc.givens, (written) => written),
+      ...(structuralDiode(doc, byBlock) ? { diode: true } : {}),
+      entries: [],
+    });
+  return withLines(doc, { transistors, blocks });
+}
+
+const WRITTEN = new WeakMap<LinedSheet | TransistorLine, SheetDoc>();
+
+/** The givens that say what a line states. */
+const givensOf = (t: TransistorLine): SheetGivens =>
+  ({
+    ...Object.fromEntries(Object.entries(t.states).map(([k, s]) => [k, s?.written])),
+    ...(t.region !== undefined ? { region: t.region } : {}),
+    ...(t.diode !== undefined ? { diode: t.diode } : {}),
+  }) as unknown as SheetGivens;
+
+/**
+ * The document that says what the lines say, as the file writes it: each line as the sheet's givens
+ * or as its block again. It is what the items and the refusals of an evaluation read, because they
+ * name the entries of the file. It states each diode connection, also one the nodes make. It leaves
+ * out the ceiling check of a line (isCeilingCheck).
+ */
+export function writtenOf(at: LinedSheet | TransistorLine): SheetDoc {
+  let doc = WRITTEN.get(at);
+  if (doc) return doc;
+  if (isLine(at)) {
+    const small = at.block?.doc as SheetDoc;
+    doc = { ...small, params: [...at.entries], givens: givensOf(at), checks: [] };
+  } else {
+    const { transistors: _transistors, blocks: _blocks, ...rest } = at;
+    const own = ownLine(at);
+    const blocks = membersOf(at).map(writtenBlock);
+    doc = {
+      ...rest,
+      ...(own ? { givens: givensOf(own) } : {}),
+      ...(blocks.length ? { blocks } : {}),
+    };
+    // The lines of this document are these lines.
+    FORMS.set(doc, new Map([[false, { form: at }]]));
+  }
+  WRITTEN.set(at, doc);
+  return doc;
+}
+
+function writtenBlock(member: Member): SheetBlock {
+  if (isLine(member)) {
+    const { device, channel, block } = member;
+    return {
+      ...(block as SheetBlock),
+      ...(device !== undefined ? { device } : {}),
+      ...(channel !== undefined ? { channel } : {}),
+      doc: writtenOf(member),
+    };
+  }
+  const { at: _at, doc, ...rest } = member;
+  return { ...rest, ...(doc ? { doc: writtenOf(doc) } : {}) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The currents and the gates a sheet's holds keep
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The devices whose quantity `key` (`id`, `vgs`) a param's `hold` reads, in the order it reads
+ * them: the sheet's own as '' (`key` itself, where the sheet sizes one), a block's by name
+ * (`<block>__key`). Empty for a param with no hold, and for a hold that does not parse.
+ */
+function holdReads(sheet: LinedSheet, p: SheetVar, key: string): string[] {
+  if (!holds(p)) return [];
+  const out: string[] = [];
+  for (const n of namesOf(p.hold)) {
+    if (n === key && ownLine(sheet)) out.push('');
+    const split = splitProvide(n);
+    if (split && split[1] === key) out.push(split[0]);
+  }
+  return out;
+}
+
+/**
+ * The devices whose CURRENT a param's `hold` reads: a block of the sheet, by name (`<block>__id`), or
+ * the sheet's own device, as '' (`id`, where the sheet sizes one). A hold that reads one is a
+ * current balance (see SheetVar.hold) — the declaration that a device given a gate voltage and a
+ * current keeps the gate voltage in a corner check (see cornerCheckDoc). Empty for a hold
+ * that reads no current, and for an expression that does not parse.
+ */
+export function balancedBy(sheet: LinedSheet, p: SheetVar): string[] {
+  const members = membersOf(sheet);
+  return holdReads(sheet, p, 'id').filter((d) => d === '' || members.some((b) => b.name === d));
+}
+
+/**
+ * The device whose gate a param's `hold` keeps fixed in a corner check: the sheet's own
+ * (`givens`, for a hold that reads `vgs`) or a block's (`<block>__vgs`) — the first such name the
+ * hold reads. Undefined for a param with no hold, for a hold that balances a current (see
+ * balancedBy), and for one that reads no gate-source voltage. One statement of the rule, read by
+ * validation (which wires a hold may be held on) and by the wiring proposal (which it drafts).
+ */
+export function idealBiasOf(sheet: LinedSheet, p: SheetVar): string | undefined {
+  if (balancedBy(sheet, p).length) return undefined;
+  const [first] = holdReads(sheet, p, 'vgs');
+  return first === undefined ? undefined : first || 'givens';
+}
+
+/** Every device of the sheet whose current one of its own holds balances (see balancedBy). */
+export const balancesOf = (sheet: LinedSheet): ReadonlySet<string> =>
+  new Set((isList(sheet.params) ? sheet.params : []).flatMap((p) => balancedBy(sheet, p)));
+
+/**
+ * Whether the transistor of `at` (a line, or a sheet's own) is kept at its width and its GATE
+ * VOLTAGE in a corner check, rather than at its width and its current: it states a gate voltage and
+ * no width, and a hold balances its current. That hold is one of its own sheet (`id`), or one of
+ * the sheet that holds the line or the block (`parentBalances`). One statement of the rule, read by
+ * cornerCheckDoc and by validation alike.
+ */
+export function idealBiasOnGate(at: LinedSheet | TransistorLine, parentBalances: boolean): boolean {
+  const { line } = placeOf(at);
+  return (
+    !!line &&
+    line.states.W === undefined &&
+    line.states.vgs !== undefined &&
+    (parentBalances || (!isLine(at) && balancesOf(at).has('')))
+  );
+}

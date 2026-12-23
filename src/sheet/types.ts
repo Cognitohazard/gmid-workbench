@@ -313,64 +313,6 @@ export function holdAsConstraint(p: SheetVar & { hold: string }, rhs: string): S
 }
 
 /**
- * The devices whose quantity `key` (`id`, `vgs`) a param's `hold` reads, in the order it reads
- * them: the sheet's own as '' (`key` itself, where the sheet sizes one), a block's by name
- * (`<block>__key`). Empty for a param with no hold, and for a hold that does not parse.
- */
-function holdReads(doc: SheetDoc, p: SheetVar, key: string): string[] {
-  if (!holds(p)) return [];
-  const out: string[] = [];
-  for (const n of namesOf(p.hold)) {
-    if (n === key && doc.givens) out.push('');
-    const split = splitProvide(n);
-    if (split && split[1] === key) out.push(split[0]);
-  }
-  return out;
-}
-
-/**
- * The devices whose CURRENT a param's `hold` reads: a block of `doc`, by name (`<block>__id`), or
- * the sheet's own device, as '' (`id`, where the sheet sizes one). A hold that reads one is a
- * current balance (see SheetVar.hold) — the declaration that a device given a gate voltage and a
- * current keeps the gate voltage in a corner check (see cornerCheckDoc). Empty for a hold
- * that reads no current, and for an expression that does not parse.
- */
-export function balancedBy(doc: SheetDoc, p: SheetVar): string[] {
-  const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
-  return holdReads(doc, p, 'id').filter((d) => d === '' || blocks.some((b) => b.name === d));
-}
-
-/**
- * The device whose gate a param's `hold` keeps fixed in a corner check: the sheet's own
- * (`givens`, for a hold that reads `vgs`) or a block's (`<block>__vgs`) — the first such name the
- * hold reads. Undefined for a param with no hold, for a hold that balances a current (see
- * balancedBy), and for one that reads no gate-source voltage. One statement of the rule, read by
- * validation (which wires a hold may be held on) and by the wiring proposal (which it drafts).
- */
-export function idealBiasOf(doc: SheetDoc, p: SheetVar): string | undefined {
-  if (balancedBy(doc, p).length) return undefined;
-  const [first] = holdReads(doc, p, 'vgs');
-  return first === undefined ? undefined : first || 'givens';
-}
-
-/** Every device of `doc` whose current one of its own holds balances (see balancedBy). */
-export const balancesOf = (doc: SheetDoc): ReadonlySet<string> =>
-  new Set((Array.isArray(doc.params) ? doc.params : []).flatMap((p) => balancedBy(doc, p)));
-
-/**
- * Whether the device `doc` sizes is kept at its width and its GATE VOLTAGE in a corner check,
- * rather than at its width and its current: it is given a gate voltage and no width, and a
- * hold balances its current — its own sheet's (`id`), or, for a block, its parent's
- * (`parentBalances`). One statement of the rule, read by cornerCheckDoc and by validation alike.
- */
-export function idealBiasOnGate(doc: SheetDoc, parentBalances: boolean): boolean {
-  const g = doc.givens;
-  return (
-    !!g && g.W === undefined && g.vgs !== undefined && (parentBalances || balancesOf(doc).has(''))
-  );
-}
-
-/**
  * The structural problems that make a document's design constraints unsolvable, stated ONCE —
  * evaluation fails closed on the same words validation reports, mirroring bindProblem. Returns null
  * when the constraints are well-formed. The half-written check comes first because `constrained()`
@@ -412,7 +354,7 @@ const quotedNames = (ps: readonly SheetVar[]): string => andList(ps.map((p) => `
 /** Whether the params a constraint problem names lack a decision or carry two: a param with
  *  more than one of a design constraint, a solveFor and a hold carries two. */
 export function declarationWhy(
-  doc: SheetDoc,
+  doc: Pick<SheetDoc, 'params'>,
   names: readonly string[],
 ): 'decision-missing' | 'decision-twice' {
   const twice = doc.params.some(
@@ -623,11 +565,11 @@ export const REGION_CHECK_ID = 'region';
  * saturation. Undefined where nothing is required: no device, `region: "none"`, or a
  * diode-connected device that states no region. The one reading of `region` that the evaluation,
  * the sweep, the result's items and validation share. Give it the givens with a diode connection
- * the wires make already stated (structuralDiodes). A word that validation refuses is returned as
+ * the wires make already stated (see TransistorLine). A word that validation refuses is returned as
  * written, so that its check reads `na` and never passes.
  */
 export function regionRequirement(
-  givens: SheetGivens | undefined,
+  givens: Pick<SheetGivens, 'region' | 'diode'> | undefined,
 ): { region: Region; byDefault: boolean } | undefined {
   if (!givens || givens.region === 'none') return undefined;
   if (givens.region !== undefined) return { region: givens.region, byDefault: false };
@@ -641,7 +583,9 @@ export function regionRequirement(
  * may not take it, because results are keyed by id. The one list the evaluation, the sweep's check
  * collection and validation read.
  */
-export function engineChecks(givens: SheetGivens | undefined): { id: string; kind: CheckKind }[] {
+export function engineChecks(
+  givens: Pick<SheetGivens, 'region' | 'diode'> | undefined,
+): { id: string; kind: CheckKind }[] {
   return regionRequirement(givens) ? [{ id: REGION_CHECK_ID, kind: 'physical' }] : [];
 }
 
@@ -686,7 +630,7 @@ export const givenIsExpression = (k: string): boolean =>
  * drain voltage, or with no `vds` column, would otherwise size the device from whatever point it
  * happens to hold, with nothing beside the result to say which.
  */
-export const statesDrain = (givens: SheetGivens): boolean =>
+export const statesDrain = (givens: Pick<SheetGivens, 'vds' | 'diode'>): boolean =>
   // A blank `vds` states nothing, and only a literal `true` is a connection: a document read as
   // plain JSON can carry `"diode": "false"`, which must not pass for one.
   String(givens.vds ?? '').trim() !== '' || givens.diode === true;
@@ -931,7 +875,10 @@ export const finds = (p: SheetVar): p is SheetVar & { prefer: 'min' | 'max' } =>
 /** `doc` with each param that `values` names typed at its value: whoever sets a choice that is given
  *  to the search decides it in the search's place, as a sweep's sample or a parent's override does.
  *  So it leaves the order of the searches too. */
-function typedAt(doc: SheetDoc, values: Readonly<Record<string, number>>): SheetDoc {
+function typedAt<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
+  doc: D,
+  values: Readonly<Record<string, number>>,
+): D {
   const typed = (name: string): boolean => Object.prototype.hasOwnProperty.call(values, name);
   const params = doc.params.map((p) => {
     if (!typed(p.name)) return p;
@@ -943,7 +890,7 @@ function typedAt(doc: SheetDoc, values: Readonly<Record<string, number>>): Sheet
   if (!Array.isArray(doc.findOrder)) return { ...doc, params };
   const { findOrder, ...rest } = doc;
   const order = findOrder.filter((n) => !typed(n));
-  return { ...rest, params, ...(order.length ? { findOrder: order } : {}) };
+  return { ...rest, params, ...(order.length ? { findOrder: order } : {}) } as D;
 }
 
 /**
@@ -1090,7 +1037,10 @@ export const cloneDoc = (doc: SheetDoc): SheetDoc => JSON.parse(JSON.stringify(d
 /** Clone a doc with the named params' VALUES overridden — the one override mechanism the
  *  sweeps and the range ends share, so a change to what an override must touch
  *  (e.g. clearing a solver field) has exactly one home. */
-export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
+export function withParams<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
+  doc: D,
+  o: Record<string, number>,
+): D {
   const out = typedAt(doc, o);
   // Only typed values differ: the structural analysis of `doc` is the new document's too.
   sameStructure(out, doc);
@@ -1098,17 +1048,19 @@ export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
 }
 
 /** Documents that differ from another only in their params' typed values, by that other: the
- *  structural analysis reads no value, so the two share one report (structureOf in structure.ts). */
-const SAME_STRUCTURE = new WeakMap<SheetDoc, SheetDoc>();
+ *  structural analysis reads no value, so the two share one report (structureOf in structure.ts),
+ *  and one conversion to transistor lines (linesOf in lines.ts). */
+const SAME_STRUCTURE = new WeakMap<object, object>();
 
 /** Record that `derived` differs from `origin` only in its params' typed values: a block's document
  *  with the values its parent sets, a sweep's sample, a range end's sized design at that end. */
-export function sameStructure(derived: SheetDoc, origin: SheetDoc): void {
+export function sameStructure<D extends object>(derived: D, origin: D): void {
   SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
 }
 
 /** The document whose structural analysis `doc` shares (sameStructure): itself, where none. */
-export const structureOrigin = (doc: SheetDoc): SheetDoc => SAME_STRUCTURE.get(doc) ?? doc;
+export const structureOrigin = <D extends object>(doc: D): D =>
+  (SAME_STRUCTURE.get(doc) as D | undefined) ?? doc;
 
 /** The cause (QAWarning.cause, SheetResult.withheld) a finding carries when it follows from the
  *  sheet's own device, which was not sized because the givens read it beyond its table: the name
@@ -2420,9 +2372,11 @@ export const rangeEndBroke = (e: RangeEndReport): boolean =>
 
 /** The same doc with its operating range dropped, so an evaluation of it answers feasibility
  *  alone and never enters the range-end runs. Structural. */
-export function withoutRange(doc: SheetDoc): SheetDoc {
+export function withoutRange<D extends Pick<SheetDoc, 'operatingRange' | 'operatingAxes'>>(
+  doc: D,
+): D {
   const { operatingRange: _range, operatingAxes: _axes, ...rest } = doc;
-  return rest;
+  return rest as D;
 }
 
 /** Every read beyond a table anywhere in one evaluation's tree (see SizingReport.outside) — or,
@@ -2458,7 +2412,7 @@ export function devicesIn<T>(
  *  while something else moves, with no search. Only the top sheet's own params are read from
  *  `doc`; each block's come from its report (SheetBlockReport.solved). */
 export function solvedValuesIn(
-  doc: SheetDoc,
+  doc: { readonly params: readonly SheetVar[] },
   res: Pick<SheetResult, 'values' | 'blocks'>,
 ): Record<string, number> {
   const out: Record<string, number> = {};

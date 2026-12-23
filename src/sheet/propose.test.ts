@@ -10,7 +10,8 @@ import {
   proposeWiring,
   type WiringProposal,
 } from './propose';
-import { carriedBlockWiring, carriedConvention, carriedDocWiring, structuralDiodes } from './nodes';
+import { carriedBlockWiring, carriedConvention, carriedDocWiring } from './nodes';
+import { asRead } from './lines.fixtures';
 import { loadLibrary, table, REFS } from './library.fixtures';
 import { levelEligibility, runSheet, validateSheet } from './index';
 import type { SheetBlock, SheetDoc, SheetGivens, SheetVar } from './types';
@@ -471,7 +472,7 @@ function unwired(doc: SheetDoc): SheetDoc {
       });
     return rest;
   };
-  return strip(structuralDiodes(doc));
+  return strip(asRead(doc));
 }
 
 describe('wiring changes no number', () => {

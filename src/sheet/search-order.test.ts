@@ -6,9 +6,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet, validateSheet } from './index';
-import { cornerCheckDoc } from './coverage';
+import { linesOf } from './lines';
+import { asRead, heldDocument } from './lines.fixtures';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
-import { structuralDiodes } from './nodes';
 import { resolvedSheet } from './resolve';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
@@ -42,7 +42,7 @@ const expected = (sets: string[][], names: readonly string[]): Record<string, Fo
   );
 
 /** The document the engine evaluates at the design point: resolved, diodes read from the wires. */
-const evaluated = (doc: SheetDoc): SheetDoc => structuralDiodes(resolvedSheet(doc, REFS).doc);
+const evaluated = (doc: SheetDoc): SheetDoc => asRead(resolvedSheet(doc, REFS).doc);
 
 /** The analysis's sets cut to the sheet's own params: those the engine solves, and in a
  *  corner check the holds too. */
@@ -70,7 +70,7 @@ describe('the full circuit searches in the structural analysis order', () => {
   ])('%s: searches one at a time what reads no other', (path, sets) => {
     const doc = sheet(path);
     expect(ownSets(doc, 'size')).toEqual(sets);
-    expect(searchOrder(evaluated(doc))).toEqual(sets);
+    expect(searchOrder(linesOf(evaluated(doc)))).toEqual(sets);
     // What the engine searched: each param alone or with its set, as the sets say.
     const found = settled(runSheet(doc, table, undefined, REFS).items);
     expect(found).toEqual(expected(sets, sets.flat()));
@@ -80,13 +80,13 @@ describe('the full circuit searches in the structural analysis order', () => {
     for (const { file, doc } of loadLibrary()) {
       const res = runSheet(doc, table, undefined, REFS);
       const design = ownSets(doc, 'size');
-      expect(searchOrder(evaluated(doc)), file).toEqual(design);
+      expect(searchOrder(linesOf(evaluated(doc))), file).toEqual(design);
       const found = settled(res.items);
       expect(found, file).toEqual(expected(design, Object.keys(found)));
       // Each range end evaluates the design held, read as the analysis reads it in verify mode.
-      const held = cornerCheckDoc(evaluated(doc), res).doc;
+      const held = heldDocument(evaluated(doc), res).doc;
       const heldSets = ownSets(doc, 'verify');
-      expect(searchOrder(held), file).toEqual(heldSets);
+      expect(searchOrder(linesOf(held)), file).toEqual(heldSets);
       for (const e of res.rangeEnds ?? []) {
         const atEnd = settled(e.items);
         expect(atEnd, `${file} ${e.name}`).toEqual(expected(heldSets, Object.keys(atEnd)));
@@ -94,7 +94,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       // Every param the engine solves is in one set: none is left to be searched outside the
       // order.
       for (const d of [evaluated(doc), held])
-        expect(searchOrder(d).flat().sort(), file).toEqual(
+        expect(searchOrder(linesOf(d)).flat().sort(), file).toEqual(
           d.params
             .filter(engineSolved)
             .map((p) => p.name)
@@ -122,7 +122,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       checks: [],
     };
     expect(ownSets(doc, 'size')).toEqual([['z'], ['x']]);
-    expect(searchOrder(doc)).toEqual([['z', 'x']]);
+    expect(searchOrder(linesOf(doc))).toEqual([['z', 'x']]);
     // Through an equation it reads, too.
     const through: SheetDoc = {
       ...doc,
@@ -131,7 +131,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       ),
       equations: [...doc.equations, { name: 'c', expr: 'nope * 2' }],
     };
-    expect(searchOrder(through)).toEqual([['z', 'x']]);
+    expect(searchOrder(linesOf(through))).toEqual([['z', 'x']]);
   });
 
   it('orders a param the analysis places in no set by what it reads', () => {
@@ -149,7 +149,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       equations: [],
       checks: [],
     };
-    expect(searchOrder(doc)).toEqual([['X'], ['A'], ['Y']]);
+    expect(searchOrder(linesOf(doc))).toEqual([['X'], ['A'], ['Y']]);
     const res = evaluateSheet(doc);
     expect(res.values.A).toBeCloseTo(3, 5);
     expect(res.values.X).toBeCloseTo(2, 5);
@@ -181,7 +181,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       equations: [{ name: 'T', expr: 'B/10' }],
       checks: [],
     };
-    expect(searchOrder(doc)).toEqual([['A', 'B']]);
+    expect(searchOrder(linesOf(doc))).toEqual([['A', 'B']]);
     const res = evaluateSheet(doc);
     // A + (A - 2)/10 = 5.
     expect(res.values.A).toBeCloseTo(52 / 11, 5);
@@ -243,6 +243,6 @@ describe('the full circuit searches in the structural analysis order', () => {
       ],
     };
     expect(ownSets(doc, 'size')).toEqual([['P'], ['R']]);
-    expect(searchOrder(doc)).toEqual([['P', 'R']]);
+    expect(searchOrder(linesOf(doc))).toEqual([['P', 'R']]);
   });
 });
