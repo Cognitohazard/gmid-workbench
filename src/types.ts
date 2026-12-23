@@ -43,6 +43,7 @@ export interface TableMeta {
   readonly AVT?: number; // Pelgrom threshold-mismatch constant [V·m]
   readonly ABETA?: number; // Pelgrom current-factor constant [m]
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
+  readonly EF?: number; // slope of the flicker noise along frequency: S(f) = S(1 Hz)/f^EF
   readonly drawingGrid?: number; // step a length can be drawn in [m]
   /**
    * The identity fields the importer filled in because the file did not declare them: `device`
@@ -55,6 +56,13 @@ export interface TableMeta {
    * Absent when nothing was filled in.
    */
   readonly filled?: readonly FilledField[];
+  /**
+   * What the importer found the gate capacitance columns (`cgg`, `cgs`, `cgd`) to hold: `channel`
+   * where they leave out the overlap at the gate's edges, so every figure read from them is off
+   * (see gateCapacitance). Absent where they hold the total, and where the table cannot show it,
+   * which QA says.
+   */
+  readonly gateCapacitance?: 'channel';
   /** The condition dimensions of the import that the file did not declare and that have no fill,
    *  so the table's condition leaves them out and QA warns. Absent when none was left out. */
   readonly unset?: readonly string[];

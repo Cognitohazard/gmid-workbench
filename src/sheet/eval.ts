@@ -26,7 +26,7 @@ import {
   passthroughKeys,
   passthroughName,
 } from '../namespace';
-import { additiveCoefficient, createEngine, scalarScope, syntaxAt } from '../expr';
+import { additiveCoefficient, scalarScope, syntaxAt } from '../expr';
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
@@ -123,6 +123,7 @@ import {
   spelled,
   type OpenRanges,
 } from './validate';
+import { channelCapacitanceWarnings, readersOf } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   hasDesign,
@@ -1004,7 +1005,11 @@ function runSizing(
   // they are carried beside it on the report instead, once per device rather than once per
   // warning list.
   // So are the readout figures it could not compute, which a sheet reads only where it names them.
-  const fellBack = new Set([...res.fallbacks.map(fallbackMessage), ...res.unavailable]);
+  const fellBack = new Set([
+    ...res.fallbacks.map(fallbackMessage),
+    ...res.unavailable,
+    ...(res.capacitance ? [res.capacitance] : []),
+  ]);
   for (const m of res.warnings) {
     if (fellBack.has(m)) continue;
     warn({ rule: 'sheet-givens', severity: 'warning', message: m, location: 'givens' });
@@ -1019,6 +1024,7 @@ function runSizing(
     noise: noiseSource(table.grid),
   };
   if (res.fallbacks.length) report.fallbacks = res.fallbacks;
+  if (res.capacitance) report.capacitance = { table: table.id.device, note: res.capacitance };
   if (res.perturbed) report.perturbed = res.perturbed;
   if (read.length) report.passthrough = read;
   if (Object.keys(sliced.bias).length) report.bias = sliced.bias;
@@ -2732,49 +2738,20 @@ interface FoundNode {
 }
 
 /** What in a sheet's own math reads the table's temperature scalars, `T` and `UT` (see
- *  metaScalars) — an equation, a check, a block override, an imposed level, an element value, a solved
- *  relation — each as a message names it. None where the sheet shadows both with a name of its
+ *  metaScalars), each as a message names it. None where the sheet shadows both with a name of its
  *  own. */
 function temperatureReaders(doc: LinedSheet): string[] {
   let out = TEMPERATURE_READERS.get(doc);
-  if (!out) TEMPERATURE_READERS.set(doc, (out = readTemperatureReaders(doc)));
+  if (!out) {
+    const own = new Set([...doc.params.map((p) => p.name), ...doc.equations.map((e) => e.name)]);
+    out = readersOf(doc, (n) => (n === 'T' || n === 'UT') && !own.has(n));
+    TEMPERATURE_READERS.set(doc, out);
+  }
   return out;
 }
 
 /** temperatureReaders, by document: a search evaluates one document at every probe. */
 const TEMPERATURE_READERS = new WeakMap<LinedSheet, string[]>();
-
-function readTemperatureReaders(doc: LinedSheet): string[] {
-  const own = new Set([...doc.params.map((p) => p.name), ...doc.equations.map((e) => e.name)]);
-  const thermal = ['T', 'UT'].filter((n) => !own.has(n));
-  const reads = (expr: unknown): boolean => {
-    if (typeof expr !== 'string') return false;
-    try {
-      return ALL_NAMES.compile(expr).names.some((n) => thermal.includes(n));
-    } catch {
-      return false;
-    }
-  };
-  const out: string[] = [];
-  for (const e of doc.equations) if (reads(e.expr)) out.push(`equation "${e.name}"`);
-  for (const c of doc.checks) if (reads(c.lhs) || reads(c.rhs)) out.push(`check "${c.id}"`);
-  for (const b of membersOf(doc))
-    for (const [k, v] of Object.entries(b.params ?? {}))
-      if (reads(v)) out.push(`block "${b.name}" override ${k}`);
-  for (const [w, v] of Object.entries(isPlainObject(doc.levels) ? doc.levels : {}))
-    if (reads(v)) out.push(`levels "${w}"`);
-  for (const e of Array.isArray(doc.elements) ? doc.elements : [])
-    if (reads(e?.value)) out.push(`component "${e.name}"`);
-  for (const p of doc.params) {
-    const rel = solvedRelation(p);
-    if (rel && (reads(rel.lhs) || reads(rel.rhs))) out.push(`the relation solving "${p.name}"`);
-  }
-  return out;
-}
-
-/** An engine with no constant map, whose free names include the ones the shared engine reads as
- *  constants — `T` among them, which the table's metadata overrides (metaScalars). */
-const ALL_NAMES = createEngine({});
 
 /** A value that is a plain object (not null, not an array). */
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
@@ -3262,6 +3239,7 @@ export function evaluateLines(
   const res = rangePoints(doc).length
     ? evaluateWithRange(doc, table, resolveDevice, asked)
     : evaluateNode(doc, table, resolveDevice, 0, asked);
+  notes.push(...channelCapacitanceWarnings(doc, res));
   return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
 }
 

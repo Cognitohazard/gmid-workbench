@@ -46,7 +46,14 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
   vdsat: 'Saturation voltage (V).',
   l: 'Channel length (m) — the usual family axis. Longer L = more gain, less speed.',
   w: 'Channel width (m).',
-  cgg: 'Total gate capacitance (F).',
+  cgg: 'Total gate capacitance (F): the channel and the overlap at the edges of the gate. A table that holds only the channel part says so.',
+  cgs: 'Gate-source capacitance (F), with the overlap at the source edge of the gate.',
+  cgd: 'Gate-drain capacitance (F), with the overlap at the drain edge of the gate.',
+  cdd: 'Total drain capacitance (F): the channel, the overlap and the drain junction. The junction is that of the drain area the table was made with.',
+  css: 'Total source capacitance (F): the channel, the overlap and the source junction. The junction is that of the source area the table was made with.',
+  cjd: 'Junction capacitance from drain to body (F), a part of C_dd.',
+  cjs: 'Junction capacitance from source to body (F), a part of C_ss.',
+  ef: 'Slope of the flicker noise along frequency: S(f) = S(1\u00a0Hz)/f^EF. Where the table gives none it is 1, and the result says so.',
 };
 
 /** Controls and workflow concepts, keyed by an arbitrary control id. */
@@ -204,7 +211,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Where the thermal-noise figures come from: “measured” reads γ from the drain noise the table stores (sth), “γ from the table” from its own gamma column, and “estimated” uses γ = 1.0 because it stores neither — which can be well under the real noise of a short-channel NMOS (about 60\u00a0% of the power for sky130’s at gm/ID 12). The channel’s noise is 4kTγ·(gm + gmb). “No gmb column” names the figures that had to leave the body-effect term out: still the table’s own noise where γ is measured, since γ then carries the term, but low by the factor 1 + gmb/gm in power where γ is the estimate; a stored gamma column is right there only if it was built against gm alone. “At 27\u00a0°C (assumed)” means the table declares no temperature (# temp:), so kT is taken at the 27\u00a0°C default. Hover a sheet’s noise line for each fallback in full.',
   passthrough:
     'Columns the table carries that the format has no name for, which the sheet reads under their own names — or as table__<name> where the sheet already uses the name (a param, an equation, a block’s value, a constant such as k), so the sheet’s meaning stands and the column stays readable. Each is read as characterized — at the characterization width w0, not rescaled to the sized width W, because nothing says how it scales. Where one is per unit of width, scale it yourself with W/w0.',
-  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (sfl/sth at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
+  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (the frequency where the two are equal at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
   band: 'Integration band [f_lo, f_hi] (Hz) for the total RMS input-referred noise.',
   matching: 'Pelgrom mismatch budget on the sized geometry: σ(V_th), pair offset, and σ(I)/I.',
   // topology picker (design-type search)

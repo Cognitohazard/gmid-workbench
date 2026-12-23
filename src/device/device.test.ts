@@ -367,7 +367,34 @@ describe('integratedNoise (thermal + 1/f over a band)', () => {
     expect(integratedNoise(sth, 1e3, 1, 1e7)).toBeGreaterThan(integratedNoise(sth, 1e3, 1, 1e6));
   });
 
+  it('integrates a tail that falls as 1/f^ef', () => {
+    // S = Sth·(1 + (fc/f)^ef), summed over a fine logarithmic grid.
+    const [fc, lo, hi] = [1e4, 1, 1e6];
+    for (const ef of [0.8, 1.2]) {
+      const n = 20000;
+      const x = Math.log(hi / lo) / n;
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const f = lo * Math.exp((i + 0.5) * x);
+        sum += sth * (1 + (fc / f) ** ef) * f * x;
+      }
+      expect(integratedNoise(sth, fc, lo, hi, ef) / Math.sqrt(sum)).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('is continuous through a slope of 1, where the closed form of the tail is 0/0', () => {
+    const at = (ef: number) => integratedNoise(sth, 1e4, 1, 1e6, ef);
+    expect(at(1)).toBe(integratedNoise(sth, 1e4, 1, 1e6));
+    expect(at(1 + 1e-12) / at(1)).toBeCloseTo(1, 10);
+    // Either side of 1 the noise moves by the same small amount, in opposite directions.
+    const [below, above] = [at(0.999) / at(1) - 1, at(1.001) / at(1) - 1];
+    expect(Math.abs(below)).toBeLessThan(1e-3);
+    expect(below / above).toBeCloseTo(-1, 1);
+  });
+
   it('throws on violated preconditions instead of returning NaN/Infinity', () => {
+    for (const ef of [0, -1, NaN, Infinity])
+      expect(() => integratedNoise(sth, 1e3, 1, 1e6, ef)).toThrow(/ef/);
     expect(() => integratedNoise(sth, 0, 0, 1e6)).toThrow(/fLo/); // fLo=0 diverges
     expect(() => integratedNoise(sth, 0, 1e6, 1e3)).toThrow(/fLo/); // fHi < fLo
     expect(() => integratedNoise(sth, -1, 1, 1e6)).toThrow(/fc/);
@@ -652,6 +679,10 @@ describe('author-callable oracles (registered expression functions)', () => {
       integratedNoise(1e-16, 1e4, 1, 1e6),
       18,
     );
+    expect(compileExpr('noise_rms(sth, fc, flo, fhi, 0.9)').eval(scope)).toBe(
+      integratedNoise(1e-16, 1e4, 1, 1e6, 0.9),
+    );
+    expect(() => compileExpr('noise_rms(sth, fc, flo)').eval(scope)).toThrow(/4 to 5 arguments/);
     expect(compileExpr('pelgrom_vos(avt, ab, W, L, g)').eval(scope)).toBeCloseTo(
       mismatch(1e-5, 1e-6, 12, { avth: 5e-9, abeta: 1e-8 }).sigmaVos,
       18,

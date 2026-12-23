@@ -1,6 +1,7 @@
 // How the export calls each open process, held against the deck builder the tables are generated
 // with (tools/gmid_decks.py): the same transistor card, in the same units, and the same lines that
-// load the models at a corner. The builder's self-test asserts its cards and its source states its
+// load the models at a corner. The builder's card goes on with the drain and source areas its tables
+// are made with, which the export leaves out. The builder's self-test asserts its cards and its source states its
 // model lines; both are read from the file here, so the two cannot drift apart unnoticed.
 
 import { readFileSync } from 'node:fs';
@@ -41,14 +42,14 @@ describe('the process forms match the deck builder', () => {
       1,
     );
     expect(card.join(' ')).toBe('XM1 d g 0 b sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1 m=1');
-    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')}"`);
+    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')} ad=`);
   });
 
   it('writes the transistor card the builder’s self-test asserts, gf180mcu in u-suffixed microns', () => {
     const gf = spiceProcessOf('gf180mcu')!;
     const card = spiceProcessCard(gf, 'M1', ['d', 'g', '0', 'b'], 'nfet_03v3', 10e-6, 0.28e-6, 1);
     expect(card.join(' ')).toBe('XM1 d g 0 b nfet_03v3 L=0.28u W=10u nf=1 m=1');
-    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')}"`);
+    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')} ad=`);
   });
 
   it('loads the models with the lines the builder writes, under the same directory', () => {

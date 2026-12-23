@@ -1256,6 +1256,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
+  'sheet-channel-capacitance': 'never-an-error',
   'sheet-undeclared': 'never-an-error',
 };
 

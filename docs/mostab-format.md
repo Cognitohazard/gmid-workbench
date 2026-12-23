@@ -57,6 +57,7 @@ Keys the importer interprets:
 | `AVT` | Pelgrom threshold-mismatch constant | number, V·m | — |
 | `ABETA` | Pelgrom current-factor mismatch constant | number, m | — |
 | `FCO` | 1/f (flicker) noise corner frequency | number, Hz | — |
+| `EF` | Slope of the flicker noise along frequency: `S(f) = sfl/f^EF` | number above 0 | 1, and the result says so |
 
 Polarity is honored **only** from this explicit declaration — it is never inferred
 from the device name or sniffed from data signs. An unrecognized polarity value
@@ -117,7 +118,7 @@ Alias map (source header → canonical key):
 | `vdssat`, `vdsat` | `vdsat` | |
 | `vgs`, `vds`, `vsb` | themselves | |
 | `vbs` | `vsb` | values negated: `vsb = -vbs` |
-| `sth`, `sfl`, `gamma`, `igd`, `igs` | themselves | |
+| `sth`, `sfl`, `gamma`, `ef`, `igd`, `igs` | themselves | |
 
 `cdd` and `css` are the drain's and source's total self-capacitances, not the cross terms
 `cdb` and `csb`; earlier versions of the importer read them as `cdb` and `csb`, so a table
@@ -165,17 +166,18 @@ the drain current bends into saturation, and by their coarser step above that.
 | `gm` | S | **required** |
 | `l`, `vds`, `vsb` | m, V, V | optional axes — each one decides what the file can be used for; see [What each use needs](#what-each-use-needs) |
 | `gds` | S | recommended (intrinsic gain, ro) |
-| `cgg` | F | recommended (fT) |
-| `cgs`, `cgd`, `cgb` | F | optional: gate transcapacitances |
-| `cdd`, `css`, `cbb` | F | optional: drain, source and body self-capacitances |
+| `cgg` | F | recommended (fT): total gate capacitance, see [Capacitances](#capacitances) |
+| `cgs`, `cgd`, `cgb` | F | optional: gate transcapacitances, each a total |
+| `cdd`, `css`, `cbb` | F | optional: total drain, source and body self-capacitances |
 | `cdg`, `cds`, `cdb`, `csg`, `csd`, `csb`, `cbg`, `cbd`, `cbs` | F | optional: the remaining transcapacitances |
-| `cjd`, `cjs` | F | optional: drain and source junction capacitances |
+| `cjd`, `cjs` | F | optional: drain and source junction capacitances, the part of `cdd` and `css` that depends on the layout |
 | `qg`, `qd`, `qs`, `qb` | C | optional: terminal charges |
 | `vth`, `vdsat` | V | optional |
 | `gmb` | S | optional: body transconductance; the body effect, and the second half of the channel's noise conductance `gm + gmb` |
 | `sth` | A²/Hz | optional: drain thermal-noise current PSD; where present, the thermal-noise figures are read from it |
 | `sfl` | A²/Hz | optional: drain flicker-noise current PSD at 1 Hz |
 | `gamma` | 1 | optional: thermal-noise factor γ against `gm + gmb`; read as stored, ahead of the γ that `sth` gives |
+| `ef` | 1 | optional: slope of the flicker noise along frequency, for a model where it changes with bias; read ahead of the `# EF:` line |
 | `igd`, `igs` | A | optional gate leakage |
 | `w` | m | optional (usually `# W:` metadata instead) |
 
@@ -183,6 +185,53 @@ The bundled open-PDK tables carry `sth` and `sfl` at every grid point (the sky13
 nfet's carry `sfl` alone; see `data/pdk/PROVENANCE.md`): `tools/gen_gmid.py` runs a
 noise analysis at 1 Hz at each point, so `sfl` is taken at exactly 1 Hz, and it is 0
 where no drain current flows (`vds = 0`).
+
+#### Capacitances
+
+Each capacitance column holds the total that a small-signal analysis of the device uses. For the
+gate, this is the channel part plus the overlap at the edges of the gate. For the drain and the
+source, the junction to the body is also included.
+
+| Column | Meaning | Sum of the outputs of BSIM4 in ngspice |
+| --- | --- | --- |
+| `cgg` | total gate capacitance | `cgg + cgso + cgdo + cgbo` |
+| `cgs`, `cgd` | total capacitance between the gate and the source, or the gate and the drain | `cgs - cgso`, `cgd - cgdo` |
+| `cdd`, `css` | total capacitance at the drain, or at the source | `cdd + cgdo + capbd`, `css + cgso + capbs` |
+| `cjd`, `cjs` | junction part of `cdd`, or of `css` | `capbd`, `capbs` |
+
+The names on the right are easy to mistake for the columns on the left. BSIM4 prints only the
+channel part under the names `cgg`, `cgs`, `cgd`, `cdd` and `css`, and other simulators do the same
+in their operating-point output. An exporter must therefore add the overlap itself. In ngspice, the
+overlap outputs `cgso`, `cgdo` and `cgbo` exist from version 44. BSIM4 writes `cgs` and `cgd` as
+negative numbers, so the overlap is subtracted from them.
+
+The error is large when the overlap is missing, because fT is `gm/(2π·cgg)`. In a short device, the
+overlap can be a third of the total or more, so fT reads high.
+
+QA finds a table that holds only the channel part. It reads `cgd` at the smallest `vgs` and the
+largest `vds`, where the channel does not reach the drain. The channel part is almost 0 there, and
+the overlap is not. Below 0.002 fF for each micron of width, QA warns (rule
+`channel-capacitance`). Each result that reads `cgg`, `cgs`, `cgd` or a quantity derived from them
+then says that the capacitance reads low. A table with no `cgd` column, no `# W:` line or no `vds`
+sweep cannot show this, so QA reports as information that it did not check.
+
+QA does not check `cdd` and `css`. A table from another exporter can hold only a part of the total
+there, and the app cannot tell.
+
+The junction part follows from the layout: the area and the edges of the drain and the source. The
+bundled tables draw one finger with a drain and a source of its own, each as short as one row of
+contacts permits. Two lines of the header state this drawing. `# drain_length:` is the length from
+the gate to the end of the drain, and `# finger_width:` is the width of the finger, both in metres.
+The two short edges of the drain add a fixed amount to the junction, so `cdd` is proportional to
+the width only for devices built from fingers of that width. For another layout, take `cjd` out of
+`cdd` and add the junction capacitance of your drain.
+
+#### Noise
+
+The flicker noise at a frequency `f` is `sfl/f^EF`, and it equals the thermal noise at the corner
+`fco = (sfl/sth)^(1/EF)`. EF is one number for each device in the BSIM4 models of the bundled
+tables, from 0.84 to 1.2, so it is a header line. A result on a table that stores `sfl` and no
+slope takes EF as 1 and says so.
 
 The channel's thermal noise is `Sid = 4kTγ·(gm + gmb)`: in saturation its noise conductance is
 `gm + gmb`, not `gm` alone. The thermal-noise figures a design sheet reads are defined from it:
@@ -310,6 +359,9 @@ importer's QA pass warns (it never edits data) when:
 - |vgs| exceeds 100 V — the axis is probably in mV, not V;
 - the stored `gm` disagrees grossly with a finite difference of `id` along `vgs`;
 - `id` is non-monotonic in `vgs`, or `gamma` is outside a plausible range;
+- the slope of the flicker noise, from `ef` or `# EF:`, is outside 0.5 to 2 (rule `ef-range`);
+- `cgg`, `cgs` and `cgd` hold only the channel part of the gate capacitance (rule
+  `channel-capacitance`, see [Capacitances](#capacitances));
 - `gds` does not fall at any step of `vds` at a length (rule `gds-never-falls`, as information).
   In a real transistor it falls, so the column is probably wrong, or it comes from a simple model
   with a constant `gds`;
@@ -346,7 +398,7 @@ A complete, valid file (grid: 2 lengths × 1 vds × 3 vgs = 6 rows):
 # temp: 27
 # W: 1e-06
 # polarity: n
-# simulator: ngspice-42
+# simulator: ngspice-47
 L,VDS,VGS,ID,GM,GDS,CGG
 1e-07,0.9,0.400,1.53e-06,2.81e-05,1.92e-06,9.13e-16
 1e-07,0.9,0.405,1.67e-06,3.02e-05,2.01e-06,9.17e-16
@@ -375,7 +427,8 @@ body needs a file that sweeps `vds` or `vsb` — see
 2. Emit UTF-8 CSV: `# key: value` metadata block, one header row, one data row per
    grid point. Comma delimiter, no quoting, no blank cells.
 3. Include at least `vgs`, `id`, `gm`; add `gds` and `cgg` if at all possible, and
-   any further quantities you have — unknown columns are carried through.
+   any further quantities you have — unknown columns are carried through. Write each
+   capacitance as a total, with the overlap (see [Capacitances](#capacitances)).
 4. Use SI units everywhere; `vsb = -vbs`.
 5. Stamp `# device:`, `# corner:`, `# temp:`, `# W:`, `# simulator:`, and — for PMOS
    especially — `# polarity:`.

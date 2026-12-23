@@ -1008,9 +1008,9 @@ export const childPath = (path: string, name: string): string =>
 /** The table scalars a sizing re-reads into its scope beside the device quantities (metaScalars).
  *  Read off metaScalars itself rather than listed again. The probe must supply EVERY metadata
  *  field, because the key set follows the fields present: thermalScalars yields nothing for a
- *  missing temp and `w` needs `W`, so a slimmer probe would silently shrink the set. */
+ *  missing temp, `w` needs `W` and `ef` needs `EF`, so a slimmer probe would silently shrink the set. */
 export const META_PUBLISHED: ReadonlySet<string> = new Set(
-  Object.keys(metaScalars({ W: 1, temp: 27 })),
+  Object.keys(metaScalars({ W: 1, temp: 27, EF: 1 })),
 );
 
 /** Every name a sized device puts in its sheet's scope: the namespace quantities, the selectors,
@@ -1889,6 +1889,11 @@ export interface SizingReport {
    *  Like `noise`, a fact about the table, carried on the sizing so a result says which of its
    *  rows rest on a lesser form. Present on a sizing that succeeded and fell back somewhere. */
   fallbacks?: FallbackNote[];
+  /** Present where the table this device was sized on holds only the channel part of the gate
+   *  capacitance: the table, and what each figure read from it leaves out (see
+   *  SizeResult.capacitance). A run says it once for each table that something reads a capacitance
+   *  from (channelCapacitanceWarnings). */
+  capacitance?: { table: string; note: string };
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };

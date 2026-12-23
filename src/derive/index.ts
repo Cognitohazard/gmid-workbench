@@ -18,7 +18,13 @@ import {
   isPassthroughKey,
   passthroughName,
 } from '../namespace';
-import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
+import {
+  DEFAULT_CORNER,
+  DEFAULT_TEMP_C,
+  FLICKER_SLOPE_DEFAULT,
+  GAMMA_DEFAULT_LABEL,
+  thermalScalars,
+} from '../constants';
 import { unreadHeader } from '../parse';
 import { storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
@@ -218,6 +224,25 @@ export function identityNotes(meta: TableMeta): FallbackNote[] {
   return out;
 }
 
+/** The note a table that stores flicker noise owes where it states no slope for it, neither as an
+ *  `ef` column nor in its `# EF:` header: the noise is then read as pure 1/f noise. */
+function slopeNotes({ grid, meta }: DeviceTable): FallbackNote[] {
+  if (!grid.quantities.has('sfl') || grid.quantities.has('ef') || meta.EF !== undefined) return [];
+  const unread = unreadHeader(meta, 'EF');
+  return [
+    {
+      quantity: 'ef',
+      missing: ['ef'],
+      header: unread ? `# ${unread[0]}:` : '# EF:',
+      ...(unread ? { unread: unread[1] } : {}),
+      form: String(FLICKER_SLOPE_DEFAULT),
+      says:
+        'flicker noise is taken to fall as 1/f, so the corner fco and the noise over a band are ' +
+        'off where the slope of the device is different',
+    },
+  ];
+}
+
 /** What the ratio each quantity is drawn through between table points is called (READ_PER). */
 const RATIO_NAME: Readonly<Record<string, string>> = { gm: 'gm/ID', gds: 'gm/gds' };
 
@@ -241,6 +266,7 @@ const drawnNotes = (grid: Grid): FallbackNote[] =>
 export function tableFallbacks(table: DeviceTable): FallbackNote[] {
   return [
     ...derivedFallbacks(table.grid, metaScalars(table.meta)),
+    ...slopeNotes(table),
     ...drawnNotes(table.grid),
     ...identityNotes(table.meta),
   ];
@@ -306,7 +332,11 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
       // A value taken in place of a header: stated as the value assumed — the temperature as the
       // one the figures are read at, any other field by its name.
       assumed.add(
-        f.quantity === 'T' ? `at ${f.form} (assumed)` : `${f.quantity} ${f.form} (assumed)`,
+        f.quantity === 'T'
+          ? `at ${f.form} (assumed)`
+          : f.quantity === 'ef'
+            ? `flicker slope ${f.form} (assumed)`
+            : `${f.quantity} ${f.form} (assumed)`,
       );
       continue;
     }
@@ -332,35 +362,43 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
  *  expression reads — `gamma` among them, which the shared engine counts as the constant. */
 const EVERY_NAME = createEngine({});
 
-/** Whether a name is `gamma` or a derived quantity some form of which reads it — a fact about
- *  the static namespace, so decided once per name. */
-const THROUGH_GAMMA = new Map<string, boolean>();
-function throughGamma(name: string): boolean {
-  if (name === 'gamma') return true;
-  let hit = THROUGH_GAMMA.get(name);
-  if (hit === undefined) {
-    hit =
-      DERIVED_FORMS.get(name)?.some((f) =>
-        EVERY_NAME.compile(f.compiled.src).names.some(throughGamma),
-      ) ?? false;
-    THROUGH_GAMMA.set(name, hit);
-  }
-  return hit;
+/** A test of whether a name is one of `roots` or a derived quantity some form of which reads one —
+ *  a fact about the static namespace, so decided once per name. */
+export function derivedFrom(roots: readonly string[]): (name: string) => boolean {
+  const known = new Map<string, boolean>(roots.map((r) => [r, true]));
+  const reads = (name: string): boolean => {
+    let hit = known.get(name);
+    if (hit === undefined) {
+      hit =
+        DERIVED_FORMS.get(name)?.some((f) =>
+          EVERY_NAME.compile(f.compiled.src).names.some(reads),
+        ) ?? false;
+      known.set(name, hit);
+    }
+    return hit;
+  };
+  return reads;
 }
+
+/** Whether an expression reads a name that `reads` accepts. One that does not compile reads
+ *  nothing. */
+export function expressionReads(src: string, reads: (name: string) => boolean): boolean {
+  try {
+    return EVERY_NAME.compile(src).names.some(reads);
+  } catch {
+    return false;
+  }
+}
+
+const throughGamma = derivedFrom(['gamma']);
 
 /**
  * Whether an expression reads the thermal-noise factor γ: `gamma` itself, or a derived quantity
  * defined through it (the γ-model keys svth_m and vnth_m). What such an expression gives is the
  * table's own noise or the estimate depending on the table (noiseSource), so wherever it is shown
- * it has to say which. An expression that does not compile reads nothing.
+ * it has to say which.
  */
-export function readsGamma(src: string): boolean {
-  try {
-    return EVERY_NAME.compile(src).names.some(throughGamma);
-  } catch {
-    return false;
-  }
-}
+export const readsGamma = (src: string): boolean => expressionReads(src, throughGamma);
 
 const FORM_ORDER: readonly string[] = [...DERIVED_FORMS.keys()];
 
@@ -412,14 +450,16 @@ export function evalColumn(
  * Scalar device-metadata exposed to the expression scope as named identifiers:
  * the characterization width `meta.W` → `w` (so width-relative quantities like
  * `id/w` resolve on tables that store width as metadata rather than a column),
- * and the table temperature `meta.temp` → `T`/`UT` overrides (so the γ-model
+ * the table temperature `meta.temp` → `T`/`UT` overrides (so the γ-model
  * noise quantities and any temperature-aware author math evaluate at the table's
- * characterization temperature, not the 27 °C engine default). A stored column
- * of the same name still wins — it is resolved before scalars in tableScope.
+ * characterization temperature, not the 27 °C engine default), and the slope of the
+ * flicker noise `meta.EF` → `ef`. A stored column of the same name still wins — it
+ * is resolved before scalars in tableScope.
  */
 export function metaScalars(meta: TableMeta): Record<string, number> {
   const s: Record<string, number> = { ...thermalScalars(meta.temp) };
   if (meta.W !== undefined && Number.isFinite(meta.W)) s.w = meta.W;
+  if (meta.EF !== undefined) s.ef = meta.EF;
   return s;
 }
 
@@ -459,3 +499,4 @@ export function deriveColumn(
 }
 
 export * from './availability';
+export * from './capacitance';

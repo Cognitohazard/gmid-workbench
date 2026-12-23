@@ -320,7 +320,7 @@
   });
 
   // The 1/f corner the band integral reads, and where it came from. The table's own comes first:
-  // where it stores both flicker and thermal drain noise (sfl, sth), the corner is sfl/sth at the
+  // where it stores both flicker and thermal drain noise (sfl, sth), the corner is where the two are equal at the
   // sized point, the `fco` every sizing reports — it moves with the operating point, so it is read
   // there rather than seeded once. Next the device's `# FCO:` header, one number for the table;
   // last a generic 1 MHz, said to be one. A typed value replaces all three. Whichever source is
@@ -349,7 +349,9 @@
             note: `the device’s # FCO: header (${formatQuantity(header, 'Hz')}) is not used: the table’s own corner at the sized point is`,
           }
         : { value: v, from: 'point' };
-    return next('the table’s own corner, sfl/sth, is not defined at the sized point');
+    return next(
+      'the table’s own corner, where sfl/f^ef equals sth, is not defined at the sized point',
+    );
   };
   const fcoAuto = $derived(fcoAutoAt(sizing.result));
   const inFco = $derived(
@@ -454,7 +456,7 @@
       return { density, rms: null };
     }
     try {
-      return { density, rms: integratedNoise(density ** 2, fc, fLo, fHi) };
+      return { density, rms: integratedNoise(density ** 2, fc, fLo, fHi, r.quantities.ef) };
     } catch {
       return { density, rms: null };
     }

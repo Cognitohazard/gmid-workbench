@@ -730,6 +730,10 @@ A missing column is not a data-quality problem, so a table with fewer columns ca
 The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
 missing column costs.
 
+A table can hold only the channel part of the gate capacitance. The data-quality line then warns. The
+Sizer repeats the warning, and so does each chart that reads a gate capacitance or fT. A sheet gives
+one warning for each such table and names what reads it. It gives none where nothing reads it.
+
 ### Header chips
 
 A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does

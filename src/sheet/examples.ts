@@ -251,12 +251,12 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     // The sizing reports every quantity at the SIZED width (svth/svfl included — the
     // parallel-composition rescale is the sizer's job, not author math), so the stored
     // input-referred PSDs are used directly. fco is intensive either way.
-    // Integrated input-referred noise: thermal floor over the band + the 1/f tail (∫ 1/f = ln).
+    // Integrated input-referred noise: thermal floor over the band + the flicker tail.
     {
       name: 'vn_int',
-      expr: 'sqrt(svth*(f_hi - f_lo) + svfl*log(f_hi/f_lo))',
+      expr: 'noise_rms(svth, fco, f_lo, f_hi, ef)',
       unit: 'V',
-      note: 'thermal floor over the band + 1/f tail; equals noise_rms(svth, fco, f_lo, f_hi)',
+      note: 'thermal floor over the band + flicker tail from the corner fco, at the slope ef',
     },
     { name: 'corner', expr: 'fco', unit: 'Hz' }, // flicker corner, for display
     // Pelgrom random mismatch, referred to the input. σ ∝ 1/√(W·L); the β-term refers through gm/ID.

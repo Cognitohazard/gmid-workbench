@@ -13,6 +13,8 @@
     parseSI,
     asciiMinus,
     noiseSource,
+    capacitanceNote,
+    readsCapacitance,
     readsGamma,
     linearScaleText,
     tableFallbacks,
@@ -192,6 +194,16 @@
       ? `noise: ${per[0].label}`
       : `noise: ${per.map((p) => `${p.device}: ${p.label}`).join('; ')}`;
   });
+  // A chart that reads a gate capacitance, itself or through fT, says for each table drawn when that
+  // table holds only the channel part of it.
+  const capacitanceNotes = $derived(
+    cfg.render !== 'sheet' && (readsCapacitance(cfg.yExpr) || readsCapacitance(cfg.xExpr))
+      ? tablesAll.flatMap((t) => {
+          const note = capacitanceNote(t.meta);
+          return note ? [`${deviceKey(t)}: ${note}`] : [];
+        })
+      : [],
+  );
   const overlaid = $derived(overlays.length > 0);
   // Dash by device: the primary (table 0) is always solid; overlays cycle dash-only patterns so
   // no overlay can ever render solid and be mistaken for the active device (even at table 4, 8…).
@@ -1080,6 +1092,9 @@
   {#if noiseNote}<p class="pnote" title={CONTROL_HELP.noiseSource} data-noise-note>
       {noiseNote}
     </p>{/if}
+  {#each capacitanceNotes as note (note)}<p class="pwarn wrap" data-capacitance-note>
+      ! {note}
+    </p>{/each}
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}
       {#if note}<p class="pwarn" title={note}>

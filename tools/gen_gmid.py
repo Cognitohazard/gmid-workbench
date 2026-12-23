@@ -5,16 +5,23 @@ This is the reproducible recipe behind the shipped tables. For every
 ``(device, corner, temp, L, vsb)`` in the matrix below it:
   1. builds a self-running ngspice deck (``gmid_decks.build_deck(..., wrdata_to=)``)
      that sweeps the DC grid twice — the full drain-voltage range at the PDK's step,
-     then 0..0.3 V at 25 mV — and runs a 1 Hz noise analysis at every grid point,
+     then 0..0.3 V at 25 mV — and runs a noise analysis at every grid point, which also
+     gives the capacitances there,
   2. runs it under ``ngspice -b`` (a project ``.spiceinit`` sets ``ngbehavior=hsa``
      so the PDKs' sectioned ``.lib`` parse correctly),
   3. parses the headerless ``wrdata`` egress positionally, merges the two sweeps into
-     one drain-voltage axis, and joins each point's noise to it by its (vgs, vds),
-  4. assembles one ``mostab`` table per device with Apache-2.0 attribution, and
+     one drain-voltage axis, adds up the total capacitance at each terminal
+     (``gmid_decks.CAPACITANCES``), and joins each point's noise and capacitances to it by
+     its (vgs, vds),
+  4. assembles one ``mostab`` table per device with Apache-2.0 attribution, the slope of
+     its flicker noise and the drawn drain, and
   5. runs a generation-side sanity gate (grid, finiteness, polarity, gm/Id range,
      noise sign and noise factor).
 
-Requires only python + ngspice + a fetched PDK. Point ``PDK_ROOT`` at it.
+Requires only python + ngspice 47 + a fetched PDK. Point ``PDK_ROOT`` at it, and
+``--ngspice`` or ``NGSPICE`` at the simulator if it is not on the path. Linux
+distributions often package an older release, which does not print the overlap
+capacitances, so the generator stops on any other version.
 
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
@@ -29,23 +36,28 @@ import csv
 import itertools
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
 
 from gmid_decks import (
+    CAP_PARAMS,
+    CAPACITANCES,
     GF180,
+    NGSPICE_VERSION,
     NOISE_PARAMS,
     SAVE_PARAMS,
     SKY130,
+    SLOPE_HZ,
     _g,
     build_deck,
+    parse_point_row,
     parse_wrdata_row,
+    point_columns,
     wrdata_columns,
 )
 from mostab_io import write_mostab
-
-SIM = "ngspice-42"
 
 # Per-PDK attribution stamped into each table's meta (both PDKs are Apache-2.0;
 # see data/pdk/PROVENANCE.md for the full notice). The data is DERIVED (DC sweeps
@@ -82,6 +94,13 @@ DEFAULT_TEMP_C = 27.0
 # values there. A mostab cell must be a finite number, so its tables carry sfl, which is
 # finite everywhere, but no sth.
 NOISE_OMIT = {"sky130_fd_pr__nfet_g5v0d10v5": {"sth"}}
+
+# The values of one grid point, in order: the columns of the DC sweep, the capacitance and
+# the noise columns, and the flicker PSD at SLOPE_HZ, which only the slope of the table reads.
+POINT = [*SAVE_PARAMS, *CAPACITANCES, *NOISE_PARAMS, "sfl_slope"]
+# How far the slope of the flicker noise may vary between the points of one table. BSIM4 has
+# one slope for each device (the model parameter ef), so it varies by rounding alone.
+EF_TOLERANCE = 1e-3
 
 # The matrix IS the spec: per device a valid-L grid (respecting each device's
 # model-bin min L); per PDK the corner LIST, temperature LIST, char width, vsb
@@ -141,11 +160,11 @@ MATRIX = {
 
 
 def _run_one(pdk, subckt, t, vdd, corner, temp, L_um, W_um, vsb, vds_step, workdir, ngspice):
-    """Run one deck, return [(vgs, vds, [params..., sth, sfl])] for every grid point."""
+    """Run one deck, return [(vgs, vds, values in ``POINT`` order)] for every grid point."""
     cir, out, nout = (os.path.join(workdir, n) for n in ("d.cir", "d.csv", "n.txt"))
     deck = build_deck(pdk, subckt=subckt, dev_type=t, vdd=vdd, corner=corner, temp=temp,
                       L_um=L_um, W_um=W_um, vsb=vsb, vgs_step=VGS_STEP, vds_step=vds_step,
-                      vds_fine=VDS_FINE, wrdata_to="d.csv", noise_to="n.txt")
+                      vds_fine=VDS_FINE, wrdata_to="d.csv", points_to="n.txt")
     with open(cir, "w") as f:
         f.write(deck)
     for path in (out, nout):  # the deck appends to both, so start each run without them
@@ -157,14 +176,53 @@ def _run_one(pdk, subckt, t, vdd, corner, temp, L_um, W_um, vsb, vds_step, workd
     if not os.path.exists(out) or not os.path.exists(nout):
         raise RuntimeError(f"{where}: ngspice wrote no output\n{r.stderr[-600:]}")
     rows, skipped = _read_rows(out, wrdata_columns(), parse_wrdata_row)
-    noise, nskipped = _read_rows(nout, 2 + len(NOISE_PARAMS),
-                                 lambda v: ((_g(v[0]), _g(v[1])), v[2:]))
+    lines, nskipped = _read_rows(nout, point_columns(), lambda v: v)
     if not rows:
         raise RuntimeError(f"{where}: empty wrdata")
     if skipped or nskipped:  # surface silent data loss rather than shipping a short table as valid
         print(f"   note: {where}: skipped {skipped} unparseable wrdata line(s) and "
               f"{nskipped} unparseable noise line(s)", file=sys.stderr)
-    return _join(rows, dict(noise), where)
+    # ngspice writes 0 for an output that the model does not provide or did not compute, and a
+    # sum would hide it: the column would still look like a capacitance. The gate-body overlap
+    # is the one part that is truly 0 in some model cards (every sky130 pfet).
+    for i, p in enumerate(CAP_PARAMS, start=point_columns() - len(CAP_PARAMS)):
+        if p != "cgbo" and all(v[i] == 0 for v in lines):
+            raise RuntimeError(f"{where}: {p} is 0 at every point, so the simulator did not "
+                               f"compute it and the capacitances would miss that part")
+    return _join(rows, dict(map(parse_point_row, lines)), where)
+
+
+def simulator(ngspice):
+    """The simulator's name and version for the table's header. Stops on any version but
+    ``NGSPICE_VERSION``, so that every table comes from one known simulator."""
+    try:
+        said = subprocess.run([ngspice, "--version"], capture_output=True, text=True,
+                              timeout=60).stdout
+    except OSError as e:
+        sys.exit(f"cannot run {ngspice}: {e}")
+    found = re.search(r"ngspice-(\d+)", said)
+    if not found or int(found[1]) != NGSPICE_VERSION:
+        sys.exit(f"{ngspice} is {found[0] if found else 'not ngspice'}; the tables need "
+                 f"ngspice-{NGSPICE_VERSION}. Give its path with --ngspice.")
+    return found[0]
+
+
+def flicker_slope(points):
+    """The slope EF of the flicker noise along frequency, ``sfl(f) = sfl / f^EF``, from the
+    PSDs at 1 Hz and at ``SLOPE_HZ``. ``points`` are value lists in ``POINT`` order.
+    Returns ``(EF, None)``, or ``(None, fault)`` where one number does not describe the
+    table or no point has flicker noise."""
+    i_sfl, i_slope = POINT.index("sfl"), POINT.index("sfl_slope")
+    lo, hi = math.inf, -math.inf
+    for v in points:
+        if v[i_sfl] > 0 and v[i_slope] > 0:
+            ef = math.log(v[i_sfl] / v[i_slope], SLOPE_HZ)
+            lo, hi = min(lo, ef), max(hi, ef)
+    if lo > hi:
+        return None, "no point has flicker noise, so its slope is not known"
+    if hi - lo > EF_TOLERANCE:
+        return None, f"the flicker slope runs from {lo:.4g} to {hi:.4g}, so no single EF holds"
+    return round((lo + hi) / 2, 4), None
 
 
 def _read_rows(path, ncol, decode):
@@ -189,16 +247,17 @@ def _read_rows(path, ncol, decode):
 
 
 def _join(rows, noise, where=""):
-    """Merge one run's DC rows into one grid and attach each point's noise.
+    """Merge one run's DC rows into one grid and attach each point's noise and capacitances.
 
     ``rows`` are ``(vgs, vds, params)`` in file order: the coarse sweep, then the fine
     sweep appended. A grid point is its formatted (vgs, vds) coordinate; where both
     sweeps visit one (vds = 0, and coarse values inside the fine range) the coarse row,
     which comes first, is kept, so every point of the coarse grid carries exactly the
-    values a coarse-only sweep gives. ``noise`` maps each coordinate to its noise
-    values. The two must cover the same points: a point with DC data and no noise, or
-    the reverse, is an error, never a gap filled in. Returns the merged rows ordered by
-    |vds| then |vgs| (the coarse sweep's own order), each with the noise appended.
+    values a coarse-only sweep gives. ``noise`` maps each coordinate to the values that
+    the noise analysis gives there (``POINT`` after ``SAVE_PARAMS``). The two must cover
+    the same points: a point with DC data and no noise, or the reverse, is an error, never
+    a gap filled in. Returns the merged rows ordered by |vds| then |vgs| (the coarse
+    sweep's own order), each with those values appended.
     """
     pts = {}
     for vgs, vds, params in rows:
@@ -214,16 +273,15 @@ def _join(rows, noise, where=""):
     # simulator can return a non-finite flicker value instead (0/0 inside the model); that is
     # the one non-finite value with a physical reading, and it is written as 0 and counted
     # aloud. Every other non-finite value stays as it is, for the sanity gate to refuse.
-    i_id, i_sfl = SAVE_PARAMS.index("id"), NOISE_PARAMS.index("sfl")
+    i_id, i_sfl = POINT.index("id"), POINT.index("sfl")
     zeroed = 0
     merged = []
     for key, (vgs, vds, params) in ordered:
-        nz = list(noise[key])
-        if (len(params) > i_id and len(nz) > i_sfl and params[i_id] == 0
-                and not math.isfinite(nz[i_sfl])):
-            nz[i_sfl] = 0.0
+        values = [*params, *noise[key]]
+        if values[i_id] == 0 and not math.isfinite(values[i_sfl]):
+            values[i_sfl] = 0.0
             zeroed += 1
-        merged.append((vgs, vds, [*params, *nz]))
+        merged.append((vgs, vds, values))
     if zeroed:
         print(f"   note: {where}: {zeroed} flicker value(s) at zero drain current were "
               f"non-finite and are written as 0")
@@ -374,6 +432,7 @@ def main(argv=None) -> None:
                          "contains SUBSTRING (one table re-run after a fix)")
     args = ap.parse_args(argv)
 
+    sim = simulator(args.ngspice)
     spec = MATRIX[args.pdk]
     pdk, W = spec["pdk"], spec["W_um"]
     corners, temps = spec["corners"], spec["temps"]
@@ -389,7 +448,7 @@ def main(argv=None) -> None:
         ntab = len(corners) * len(temps) * len(spec["devices"])
         print(f"== {pdk.name}: {ntab} tables ({len(spec['devices'])} devices x "
               f"{len(corners)} corners x {len(temps)} temps) into {outdir} "
-              f"(ngspice={args.ngspice}) ==")
+              f"({sim}: {args.ngspice}) ==")
         failures = 0    # decks that failed to run
         qa_faults = 0   # assembled tables that failed the sanity gate
         # product() iterates leftmost-slowest, so corner/temp stay outer and the
@@ -398,12 +457,12 @@ def main(argv=None) -> None:
             if args.only and args.only not in f"{subckt}__{corner}__{int(temp)}C":
                 continue
             vds_step = spec["vds_step"](vdd)
-            # Every run yields SAVE_PARAMS then NOISE_PARAMS; keep all but the omitted.
+            # Every run yields the values of POINT; keep the table columns but the omitted.
             noise = [n for n in NOISE_PARAMS if n not in NOISE_OMIT.get(subckt, ())]
-            cols = [*SAVE_PARAMS, *NOISE_PARAMS]
-            names = [*SAVE_PARAMS, *noise]
-            keep = [cols.index(c) for c in names]
+            names = [*SAVE_PARAMS, *CAPACITANCES, *noise]
+            keep = [POINT.index(c) for c in names]
             rows = []
+            points = []
             failed = []  # the runs of this table that did not run, said in its header
             for L in LS:
                 for vsb in spec["vsb"]:
@@ -416,17 +475,24 @@ def main(argv=None) -> None:
                         failures += 1
                         failed.append(f"L={_g(L)}u vsb={_g(vsb)}")
                         continue
-                    for vgs, vds, params in pts:
+                    for vgs, vds, values in pts:
                         rows.append([_g(L * 1e-6), _g(vds), _g(vsb), _g(vgs)]
-                                    + [_g(params[i]) for i in keep])
+                                    + [_g(values[i]) for i in keep])
+                        points.append(values)
             # Polarity is stamped explicitly for BOTH device types, and pdk names the
             # technology: together with the device name they are the identity the app
             # groups corner variants by, so an undeclared field would fall back to
             # name-only grouping.
+            # The junction part of cdd and css holds for the drawn drain and finger alone, so
+            # the header states both. Each run has one finger.
             meta = {"mostab": "0.1", "device": subckt, "corner": corner, "temp": temp,
-                    "W": W * 1e-6, "simulator": SIM, "license": "Apache-2.0",
+                    "W": _g(W * 1e-6), "simulator": sim, "license": "Apache-2.0",
                     "source": SOURCES.get(pdk.name, pdk.name),
-                    "pdk": pdk.name, "polarity": t}
+                    "pdk": pdk.name, "polarity": t,
+                    "drain_length": _g(pdk.drain_um * 1e-6), "finger_width": _g(W * 1e-6)}
+            ef, slope_fault = flicker_slope(points)
+            if ef is not None:
+                meta["EF"] = _g(ef)
             # A table some of whose runs failed is still written, so the runs that did finish
             # can be looked at, but its header says which are missing, and the exit code is 1.
             if failed:
@@ -435,6 +501,8 @@ def main(argv=None) -> None:
             out = os.path.join(outdir, f"{subckt}__{corner}__{int(temp)}C.mostab.csv")
             write_mostab(out, ["l", "vds", "vsb", "vgs", *names], rows, meta)
             faults, warns = _qa(out, t, noise, lengths=LS, vsbs=spec["vsb"])
+            if slope_fault:
+                faults.append(slope_fault)
             if faults:
                 qa_faults += 1
             tag = "FAIL" if faults else ("WARN" if warns else "ok ")

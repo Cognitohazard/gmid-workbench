@@ -137,7 +137,7 @@ PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
 PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
 ```
 
-It needs only Python, ngspice, and a fetched PDK. See
+It needs only Python, ngspice 47, and a fetched PDK. See
 [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) for the exact PDK builds, device
 list, and reproduction details.
 

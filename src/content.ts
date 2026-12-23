@@ -63,7 +63,9 @@ export function tableContentHash(t: DeviceTable): string {
   // declares the corner `tt` (or the device name) it is read as and one that leaves it to the
   // default, hold the same table. A declared temperature is different: it is metadata of its own
   // (`meta.temp`), so a copy that declares `# temp: 27` has another hash.
-  const { filled: _filled, ...meta } = t.meta;
+  // The reading of the gate capacitance columns follows from the columns, so a table stored before
+  // that reading existed keeps its hash.
+  const { filled: _filled, gateCapacitance: _gate, ...meta } = t.meta;
   const h = new ContentHash().text(`${identityOf(t)}${JSON.stringify(meta)}`);
   for (const a of t.grid.axes) h.text(`${a.name}:${a.values.length}`).column(a.values);
   for (const [k, col] of t.grid.quantities) h.text(`${k}:${col.length}`).column(col);

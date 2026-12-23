@@ -11,7 +11,9 @@ each fault; a gm/Id peak or a noise factor outside its sane window only warns, a
 does a check that ran on a default or did not run. Guards that a hard fault is reported
 as one, so gen_gmid's exit code reflects it. Also checks the drain-voltage axis (dense
 near zero, coarse above, a full grid when non-uniform), the merge of the two DC sweeps
-with the noise, and that a table with a failed run says so in its header.
+with the noise, that a table with a failed run says so in its header, and that the
+generator refuses another simulator version, a run where a part of a capacitance was not
+computed, and a flicker slope that is not one number.
 """
 from __future__ import annotations
 
@@ -165,20 +167,22 @@ def check_defaults_and_matrix(p) -> None:
 def check_failed_run(tmp) -> None:
     # A run that fails is reported, the table is still written with what did run, its header
     # says which runs are missing, and the exit code is 1.
-    pdk = SimpleNamespace(name="fake")
+    pdk = SimpleNamespace(name="fake", drain_um=0.3)
     gen_gmid.MATRIX["fake"] = {
         "pdk": pdk, "W_um": 1.0, "corners": ["tt"], "temps": [27.0], "vsb": [0.0, 0.3],
         "vds_step": lambda vdd: 0.5, "devices": [("dev", "n", 1.0, [0.1, 0.2])],
     }
-    n = len(gen_gmid.SAVE_PARAMS) + len(gen_gmid.NOISE_PARAMS)
+    n = len(gen_gmid.POINT)
 
     def fake_run(pdk, subckt, t, vdd, corner, temp, L, W, vsb, *rest):
         if (L, vsb) == (0.2, 0.3):
             raise RuntimeError("simulated failure")
-        return [(vg, vd, [1e-5 * vg * (1 + vd)] * n) for vd in (0.5, 1.0) for vg in (0.4, 0.8)]
+        # The last value is the flicker PSD at 10 Hz: a slope of 0.9.
+        return [(vg, vd, [i := 1e-5 * vg * (1 + vd)] * (n - 1) + [i / 10**0.9])
+                for vd in (0.5, 1.0) for vg in (0.4, 0.8)]
 
-    real = gen_gmid._run_one
-    gen_gmid._run_one = fake_run
+    real = gen_gmid._run_one, gen_gmid.simulator
+    gen_gmid._run_one, gen_gmid.simulator = fake_run, lambda ngspice: "ngspice-0"
     try:
         try:
             gen_gmid.main(["fake", "--out", tmp])
@@ -187,12 +191,80 @@ def check_failed_run(tmp) -> None:
         else:
             raise AssertionError("a failed run left the exit code at 0")
     finally:
-        gen_gmid._run_one = real
+        gen_gmid._run_one, gen_gmid.simulator = real
         del gen_gmid.MATRIX["fake"]
     with open(os.path.join(tmp, "fake", "dev__tt__27C.mostab.csv")) as f:
         header = [ln for ln in f.read().splitlines() if ln.startswith("#")]
     assert ("# note: incomplete: 1 run(s) failed and are missing from this table "
             "(L=0.2u vsb=0.3)") in header, header
+    # The header also states the simulator that ran, the drawn drain, the finger and the slope.
+    for line in ("# simulator: ngspice-0", "# drain_length: 3e-07", "# finger_width: 1e-06",
+                 "# EF: 0.9"):
+        assert line in header, (line, header)
+
+
+def check_slope() -> None:
+    def point(sfl, at_slope):
+        v = [1.0] * len(gen_gmid.POINT)
+        v[gen_gmid.POINT.index("sfl")], v[gen_gmid.POINT.index("sfl_slope")] = sfl, at_slope
+        return v
+
+    # One slope at every point that has flicker noise; a point without it says nothing.
+    flat = [point(1e-18, 1e-18 / 10**0.84), point(3e-20, 3e-20 / 10**0.84), point(0.0, 0.0)]
+    assert gen_gmid.flicker_slope(flat) == (0.84, None)
+    # A slope that moves with bias, or no flicker noise at all, is a fault and gives no number.
+    ef, fault = gen_gmid.flicker_slope([*flat, point(1e-18, 1e-19)])
+    assert ef is None and "from 0.84 to 1" in fault, fault
+    ef, fault = gen_gmid.flicker_slope([point(0.0, 0.0)])
+    assert ef is None and "not known" in fault, fault
+
+
+def check_simulator(tmp) -> None:
+    # The version that ran is recorded, and any other version stops the generator.
+    for said, want in (("ngspice-47", "ngspice-47"), ("ngspice-42", None), ("spice3f5", None)):
+        fake = os.path.join(tmp, "ngspice")
+        with open(fake, "w") as f:
+            f.write(f"#!/bin/sh\necho '** {said} : Circuit level simulation program'\n")
+        os.chmod(fake, 0o755)
+        try:
+            got = gen_gmid.simulator(fake)
+        except SystemExit as e:
+            got = None
+            assert "ngspice-47" in str(e.code), e.code
+        assert got == want, (said, got)
+
+
+def check_capacitance(tmp) -> None:
+    # One run's two files become table values, with each capacitance added up. An output that is
+    # 0 at every point was not computed: the run is an error, because the sum would hide it.
+    n_dc, caps = len(gen_gmid.SAVE_PARAMS), gen_gmid.CAP_PARAMS
+
+    def run_with(junction):
+        def fake_ngspice(cmd, cwd, **_):
+            # wrdata writes the gate voltage before each value.
+            points = [1.0, 1.0, 0.1] + [junction if p == "capbd" else 1.0 for p in caps]
+            for name, row in (("d.csv", lambda vg: [vg, 0.0] + [vg, 1.0] * n_dc),
+                              ("n.txt", lambda vg: [vg, 0.0] + points)):
+                with open(os.path.join(cwd, name), "w") as f:
+                    f.writelines(" ".join(map(str, row(vg))) + "\n" for vg in (0.0, 0.5))
+            return SimpleNamespace(stderr="")
+
+        real = gen_gmid.subprocess.run, gen_gmid.build_deck
+        gen_gmid.subprocess.run, gen_gmid.build_deck = fake_ngspice, lambda *a, **k: ""
+        try:
+            return gen_gmid._run_one(None, "dev", "n", 1.0, "tt", 27.0, 0.1, 1.0, 0.0, 0.5, tmp, "x")
+        finally:
+            gen_gmid.subprocess.run, gen_gmid.build_deck = real
+
+    for _, _, values in run_with(3.0):
+        got = dict(zip(gen_gmid.POINT, values, strict=True))
+        assert (got["cgg"], got["cgd"], got["cdd"], got["cjd"]) == (4.0, 0.0, 5.0, 3.0), got
+    try:
+        run_with(0.0)
+    except RuntimeError as e:
+        assert "capbd is 0 at every point" in str(e), e
+    else:
+        raise AssertionError("a run without the junction capacitance was accepted")
 
 
 def check_axis(p) -> None:
@@ -246,14 +318,15 @@ def check_join() -> None:
     # Flicker noise at a point with exactly zero drain current may come back non-finite from
     # the simulator; it is written as 0 there and nowhere else (a non-finite value at a point
     # that carries current stays as it is, for the sanity gate to refuse).
-    n_save = len(gen_gmid.SAVE_PARAMS)
-    i_id = gen_gmid.SAVE_PARAMS.index("id")
-    params_at = lambda idv: [idv if i == i_id else 1.0 for i in range(n_save)]  # noqa: E731
+    n_dc, n_point = len(gen_gmid.SAVE_PARAMS), len(gen_gmid.POINT)
+    i_id, i_sfl = gen_gmid.POINT.index("id"), gen_gmid.POINT.index("sfl")
+    params_at = lambda idv: [idv if i == i_id else 1.0 for i in range(n_dc)]  # noqa: E731
+    no_flicker = [float("nan") if i == i_sfl else 1.0 for i in range(n_dc, n_point)]
     pts = [(0.0, 0.0, params_at(0.0)), (0.5, 0.0, params_at(3e-6))]
-    nz = {("0", "0"): [1e-25, float("nan")], ("0.5", "0"): [1e-25, float("nan")]}
+    nz = {("0", "0"): no_flicker, ("0.5", "0"): no_flicker}
     out = gen_gmid._join(pts, nz)
-    assert out[0][2][-1] == 0.0, out[0]
-    assert math.isnan(out[1][2][-1]), out[1]
+    assert out[0][2][i_sfl] == 0.0, out[0]
+    assert math.isnan(out[1][2][i_sfl]), out[1]
 
     # A DC point without noise, or noise without a DC point, is an error, never a gap.
     for bad in ({k: v for k, v in noise.items() if k != ("0.5", "0.1")},
@@ -274,10 +347,14 @@ def main() -> None:
         check_defaults_and_matrix(p)
         check_axis(p)
         check_failed_run(tmp)
+        check_simulator(tmp)
+        check_capacitance(tmp)
     check_join()
+    check_slope()
     print("OK — _qa faults on column/finite/zero column/grid/matrix/dead/polarity/noise sign; "
           "gm/Id and noise factor bands, a default temperature and skipped checks are soft "
-          "warns; a failed run is stamped in the header; drain axis and sweep/noise join hold")
+          "warns; a failed run is stamped in the header; drain axis and sweep/noise join hold; "
+          "one flicker slope, one simulator version and every part of a capacitance are required")
 
 
 if __name__ == "__main__":

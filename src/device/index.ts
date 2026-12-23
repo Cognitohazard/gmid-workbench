@@ -24,10 +24,11 @@ import {
 import { offHull } from '../grid';
 import { formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
-import { CONSTANTS, thermalScalars } from '../constants';
+import { CONSTANTS, FLICKER_SLOPE_DEFAULT, thermalScalars } from '../constants';
 import {
   DERIVED_FORMS,
   availabilityOf,
+  capacitanceNote,
   fallbackMessage,
   widthHeaderText,
   metaScalars,
@@ -113,6 +114,11 @@ export interface SizeResult {
    * and temperature were declared.
    */
   fallbacks: FallbackNote[];
+  /** What every figure read from the gate capacitance owes its reader, fT among them: present where
+   *  the table holds only the channel part of it (see capacitanceNote). It is also in `warnings`,
+   *  because the readout shows fT; a design sheet leaves it out there and says it where a part of the
+   *  sheet reads such a figure. */
+  capacitance?: string;
   /** The readout figures (SIZER_READOUT) this table cannot compute, each as the sentence that says
    *  which column it needs. They are also in `warnings`; a caller that does not show the readout
    *  (a design sheet) leaves them out, as it does the fallback notes. */
@@ -481,6 +487,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // — and so is a temperature the table did not declare, which kT was taken at.
   const fallbacks = tableFallbacks(q.table);
   warnings.push(...fallbacks.map(fallbackMessage));
+  const capacitance = capacitanceNote(q.table.meta);
+  if (capacitance) warnings.push(capacitance);
   // A figure the readout shows that the table cannot compute is said, in the words the app shows
   // beside it, never left as an empty value.
   const unavailable: string[] = [];
@@ -549,6 +557,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     warnings,
     unavailable,
     fallbacks,
+    ...(capacitance ? { capacitance } : {}),
     outside,
     ...(perturbed ? { perturbed } : {}),
   };
@@ -611,22 +620,37 @@ export function thermalNoise(gm: number, gamma?: number, tempC?: number, gmb?: n
 
 /**
  * Total input-referred noise (RMS, [V]) integrated over the band [fLo, fHi], from a
- * white thermal floor plus a 1/f flicker tail. Flicker is parameterized by its corner
- * `fc` — the frequency where flicker equals thermal — so S(f) = Sth·(1 + fc/f). Then
- *   ∫ S df = Sth·[(fHi − fLo) + fc·ln(fHi/fLo)].
+ * white thermal floor plus a flicker tail that falls as 1/f^ef. Flicker is parameterized
+ * by its corner `fc` — the frequency where flicker equals thermal — and its slope `ef`, so
+ * S(f) = Sth·(1 + (fc/f)^ef). Then
+ *   ∫ S df = Sth·[(fHi − fLo) + fc^ef·(fHi^(1−ef) − fLo^(1−ef))/(1−ef)],
+ * whose last term is fc·ln(fHi/fLo) at the slope 1 that is read where none is given. It is
+ * evaluated in the form that stays exact near that slope, where the quotient is 0/0.
  * `sth` is the thermal PSD [V²/Hz] (= thermalNoise(gm)²). The corner is a process/bias
  * quantity supplied by the user (or table metadata); it is width-INDEPENDENT because
- * both Sth and the flicker PSD scale as 1/W. Requires sth ≥ 0, fc ≥ 0, and
+ * both Sth and the flicker PSD scale as 1/W. Requires sth ≥ 0, fc ≥ 0, ef > 0 and
  * 0 < fLo < fHi — violated preconditions throw rather than silently returning
  * NaN/Infinity (fLo = 0 would make the flicker integral diverge).
  */
-export function integratedNoise(sth: number, fc: number, fLo: number, fHi: number): number {
+export function integratedNoise(
+  sth: number,
+  fc: number,
+  fLo: number,
+  fHi: number,
+  ef: number = FLICKER_SLOPE_DEFAULT,
+): number {
   if (!(sth >= 0)) throw new Error(`integratedNoise: sth must be >= 0, got ${sth}`);
   if (!(fc >= 0)) throw new Error(`integratedNoise: fc must be >= 0, got ${fc}`);
+  if (!(ef > 0) || !Number.isFinite(ef))
+    throw new Error(`integratedNoise: ef must be finite and > 0, got ${ef}`);
   if (!(fLo > 0) || !(fHi > fLo) || !Number.isFinite(fLo) || !Number.isFinite(fHi)) {
     throw new Error(`integratedNoise: require 0 < fLo < fHi (finite), got fLo=${fLo}, fHi=${fHi}`);
   }
-  return Math.sqrt(sth * (fHi - fLo + fc * Math.log(fHi / fLo)));
+  const span = Math.log(fHi / fLo);
+  const z = (1 - ef) * span;
+  const tail =
+    fc === 0 ? 0 : fc * (fc / fLo) ** (ef - 1) * span * (z === 0 ? 1 : Math.expm1(z) / z);
+  return Math.sqrt(sth * (fHi - fLo + tail));
 }
 
 /** Pelgrom matching coefficients (SI): A_Vth in V·m, A_β dimensionless·m. */
@@ -680,7 +704,7 @@ export function mismatch(W: number, L: number, gm_id: number, c: MismatchCoeffs)
 // (noise_rms, pelgrom_vos, pelgrom_irel) instead of re-typing Pelgrom or the band
 // integral per sheet — re-typed copies drift, calls cannot. Names are prefixed by
 // domain so they cannot shadow plausible equation/param names.
-registerExprFunction('noise_rms', 4, integratedNoise);
+registerExprFunction('noise_rms', [4, 5], integratedNoise);
 registerExprFunction(
   'pelgrom_vos',
   5,
