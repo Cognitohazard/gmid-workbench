@@ -1,6 +1,6 @@
 {
   "title": "Track & hold budget",
-  "description": "A track-and-hold front end sized from its two hard limits: the $kT/C$ sampled-noise floor sets the sampling capacitor, and the sampling switch sets the tracking bandwidth. The cap comes first ($C_s \\geq kT/v_n^2$), then one NMOS switch is sized width-first at a small test $V_{DS}$ so its on-resistance follows from the reported current; the switch is driven at the supply, so retune the $g_m/I_D$ choice until the reported $V_{GS}$ equals VDD (the switch-on advisory check compares the two). Tracking settles as $\\tau = R_{on}*C_s$ and must resolve to the sampling accuracy within the track phase. Charge injection is an estimate from the channel charge dumped onto $C_s$. Assumes a simple NMOS switch to ground; a bootstrapped or complementary switch and the real clock edge are sim-owned. The sheet declares that it is not a circuit: the switch's terminals are stated in its givens rather than connected, so the sheet has no ports and nothing is solved.",
+  "description": "A track-and-hold front end sized from its two hard limits: the $kT/C$ sampled-noise floor sets the sampling capacitor, and the sampling switch sets the tracking bandwidth. The capacitor comes first ($C_s \\geq kT/v_n^2$). Then one NMOS switch is sized by its width, and its on-resistance follows from its current at a small $V_{DS}$. The netlist holds the track phase near its end. The gate is at VDD, the source is at the input voltage $V_{in}$, and $C_s$ on the drain is still vds_test above the input. So the current of the switch at that instant is the current that discharges $C_s$. Tracking settles as $\\tau = R_{on}*C_s$ and must resolve to the sampling accuracy within the track phase. Charge injection is an estimate from the channel charge that goes to $C_s$. The sheet assumes a simple NMOS switch. A simulation covers a bootstrapped or complementary switch and the real clock edge.",
   "polarity": "n",
   "params": [
     {
@@ -27,7 +27,19 @@
       "value": 1.2,
       "unit": "V",
       "role": "spec",
-      "note": "gate-drive rail for the switch"
+      "note": "supply, and the gate voltage of the switch in the track phase",
+      "class": "independent"
+    },
+    {
+      "name": "V_in",
+      "label": "input voltage",
+      "value": 0.1,
+      "min": 0,
+      "max": 1.2,
+      "unit": "V",
+      "role": "spec",
+      "note": "the input voltage at the end of the track phase. An input at ground is the easiest case for the switch. A higher input leaves less gate drive, so the on-resistance rises and the switch settles more slowly. On sky130 at the typical corner and 27 °C, the shipped switch settles in time up to about 0.19 V, and it turns off at an input of about 0.5 V",
+      "class": "independent"
     },
     {
       "name": "vds_test",
@@ -35,18 +47,8 @@
       "value": 0.05,
       "unit": "V",
       "role": "spec",
-      "note": "small drain bias for the on-resistance estimate (triode); signed to the table axis",
+      "note": "the voltage that is still across the switch, small enough for the triode on-resistance. It is signed to the table axis",
       "class": "independent"
-    },
-    {
-      "name": "gm_id_on",
-      "label": "gm/ID of the switch",
-      "value": 5,
-      "min": 3,
-      "max": 12,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "switch inversion choice; retune until reported vgs equals VDD (switch on hard)"
     },
     {
       "name": "W_sw",
@@ -71,7 +73,7 @@
     {
       "name": "eps_settle",
       "label": "settling accuracy",
-      "value": 1e-3,
+      "value": 0.001,
       "unit": "1",
       "role": "spec",
       "note": "tracking settling accuracy; sets the number of time constants"
@@ -87,13 +89,20 @@
     {
       "name": "qinj_target",
       "label": "charge injection",
-      "value": 5e-3,
+      "value": 0.005,
       "unit": "V",
       "role": "spec",
       "note": "charge-injection error budget on C_s"
     }
   ],
-  "givens": { "L": "L", "W": "W_sw", "gm_id": "gm_id_on", "vds": "vds_test", "region": "triode" },
+  "givens": {
+    "L": "L",
+    "W": "W_sw",
+    "vgs": "VDD - V_in",
+    "vds": "vds_test",
+    "vsb": "V_in",
+    "region": "triode"
+  },
   "equations": [
     {
       "name": "C_s_min",
@@ -105,9 +114,14 @@
       "name": "Ron",
       "expr": "vds_test/id",
       "unit": "ohm",
-      "note": "on-resistance from the small-vds current; triode estimate, sim confirms the real bias"
+      "note": "on-resistance from the current at a small drain-source voltage; estimate, because the on-resistance changes while the input moves"
     },
-    { "name": "tau_track", "expr": "Ron*C_s", "unit": "s", "note": "tracking time constant" },
+    {
+      "name": "tau_track",
+      "expr": "Ron*C_s",
+      "unit": "s",
+      "note": "tracking time constant"
+    },
     {
       "name": "N_tau_req",
       "expr": "log(1/eps_settle)",
@@ -122,16 +136,6 @@
     }
   ],
   "checks": [
-    {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_on",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
     {
       "id": "ktc-noise",
       "label": "kT/C noise",
@@ -151,16 +155,6 @@
       "note": "the RC of switch and cap must settle to eps_settle within the track phase"
     },
     {
-      "id": "switch-on",
-      "label": "switch driven at VDD",
-      "unit": "V",
-      "kind": "advisory",
-      "lhs": "abs(vgs - VDD)",
-      "op": "<=",
-      "rhs": "0.05",
-      "note": "the switch is gate-driven at VDD; retune gm_id_on until the reported vgs matches"
-    },
-    {
       "id": "charge-injection",
       "label": "charge injection",
       "kind": "spec",
@@ -171,5 +165,23 @@
     }
   ],
   "formatVersion": 2,
-  "nodes": "none"
+  "nodes": {
+    "d": "out",
+    "g": "ck",
+    "s": "in",
+    "b": "gnd"
+  },
+  "levels": {
+    "ck": "VDD",
+    "in": "V_in",
+    "out": "V_in + vds_test"
+  },
+  "elements": [
+    {
+      "name": "Cs",
+      "kind": "C",
+      "between": ["out", "gnd"],
+      "value": "C_s"
+    }
+  ]
 }

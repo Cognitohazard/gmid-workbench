@@ -1,9 +1,25 @@
 {
   "title": "Rail-to-rail input stage",
-  "description": "A complementary (concurrent) input stage: an NMOS differential pair and a PMOS differential pair in parallel, so their transconductances sum and the input common-mode range spans rail to rail. The NMOS pair conducts near the top rail, the PMOS pair near the bottom rail, and both conduct in the middle. That middle overlap is the well-known weakness: the total $g_m$ nearly doubles where both pairs are on, so the loop gain and bandwidth swing across the common-mode range. The equations expose $g_m$ in the three CM regions and the $g_m$-variation ratio; constant-$g_m$ control (current switching that holds $g_{m,n} + g_{m,p}$ constant) is the standard fix and is a simulation-level technique out of this sheet's scope. The common-mode-range equations show the overlap window. The sheet declares that it is not a circuit: each pair is one half-circuit device at half its tail current with its drain-source voltage stated rather than connected, so the sheet has no ports and nothing is solved. On the demo NMOS table both pairs size against the same data, so the PMOS sign param stays at +1.",
+  "description": "A complementary input stage: an NMOS differential pair and a PMOS differential pair on the same two inputs, so their transconductances add and the input common-mode range can span rail to rail. The NMOS pair conducts near the top rail, the PMOS pair near the bottom rail, and both conduct in the middle. In that overlap the total $g_m$ nearly doubles, so the loop gain and the bandwidth change across the common-mode range. The netlist holds the inputs at a common mode where both pairs conduct. An ideal source stands for each tail, and the drains are held at the voltages of the folding nodes, because the summing circuit is not drawn. The equations give $g_m$ in the three common-mode regions, the $g_m$-variation ratio, and the edges of the range of each pair. Where the PMOS range ends below the point where the NMOS range starts, the stage has a dead zone, and the sheet reports its width. On sky130, a 1.8 V supply is too low for the thresholds of this pair of devices. The ranges just meet at the typical corner and 27 °C, and a dead zone opens at −40 °C. Constant-$g_m$ control switches current between the pairs to hold $g_{m,n} + g_{m,p}$ constant. This sheet does not cover it.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "label": "supply", "value": 1.8, "unit": "V", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    {
+      "name": "CM_dc",
+      "label": "input CM",
+      "value": 0.88,
+      "unit": "V",
+      "role": "spec",
+      "note": "the common mode of the two inputs, here where the two ranges meet on sky130 at the typical corner and 27 °C. Both pairs must conduct at it. The engine finds no tail node for a pair that is off there",
+      "class": "independent"
+    },
     {
       "name": "gm_ratio_target",
       "label": "gm flatness",
@@ -15,48 +31,50 @@
     {
       "name": "I_n",
       "label": "NMOS tail current",
-      "value": 20e-6,
+      "value": 2e-5,
       "min": 4e-6,
-      "max": 200e-6,
+      "max": 0.0002,
       "unit": "A",
       "role": "choice",
-      "note": "NMOS-pair tail current"
+      "note": "NMOS-pair tail current",
+      "class": "independent"
     },
     {
       "name": "I_p",
       "label": "PMOS tail current",
-      "value": 20e-6,
+      "value": 2e-5,
       "min": 4e-6,
-      "max": 200e-6,
+      "max": 0.0002,
       "unit": "A",
       "role": "choice",
-      "note": "PMOS-pair tail current"
+      "note": "PMOS-pair tail current",
+      "class": "independent"
     },
     {
       "name": "gm_id_n",
       "label": "gm/ID of n",
-      "value": 12,
+      "value": 20,
       "min": 6,
-      "max": 18,
+      "max": 22,
       "unit": "1/V",
       "role": "choice",
-      "note": "NMOS-pair inversion"
+      "note": "NMOS-pair inversion. A high gm/ID lowers the gate-source voltage, so the NMOS range starts lower. On sky130 at the typical corner and 27 °C, 20 for both pairs makes their ranges meet with 7 mV to spare"
     },
     {
       "name": "gm_id_p",
       "label": "gm/ID of p",
-      "value": 12,
+      "value": 20,
       "min": 6,
-      "max": 18,
+      "max": 22,
       "unit": "1/V",
       "role": "choice",
-      "note": "PMOS-pair inversion"
+      "note": "PMOS-pair inversion. A high gm/ID lowers the gate-source voltage, so the PMOS range ends higher"
     },
     {
       "name": "L_n",
       "label": "L of n",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
+      "value": 5e-7,
+      "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",
       "role": "choice"
@@ -64,33 +82,57 @@
     {
       "name": "L_p",
       "label": "L of p",
-      "value": 0.5e-6,
-      "min": 0.18e-6,
+      "value": 5e-7,
+      "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",
       "role": "choice"
     },
     {
-      "name": "vds_n",
-      "label": "V_DS of n",
-      "value": 0.6,
-      "min": 0.15,
-      "max": 1.2,
+      "name": "V_fold_n",
+      "label": "NMOS drain voltage",
+      "value": 1.5,
       "unit": "V",
       "role": "spec",
-      "note": "NMOS input-device drain-source at the folding/summing node. Stated by the designer: the summing circuit the drain feeds and the input common mode that places the source are not on this sheet, and the source moves with the common mode by design",
+      "note": "the DC voltage of the drains of the NMOS pair. The current sources of a folded summing circuit leave these nodes a few hundred millivolts below the supply",
       "class": "independent"
     },
     {
-      "name": "vds_p",
-      "label": "V_DS of p",
-      "value": 0.6,
-      "min": 0.15,
-      "max": 1.2,
+      "name": "V_fold_p",
+      "label": "PMOS drain voltage",
+      "value": 0.3,
       "unit": "V",
       "role": "spec",
-      "note": "PMOS input-device drain-source magnitude at the folding/summing node. Stated by the designer: the summing circuit the drain feeds and the input common mode that places the source are not on this sheet, and the source moves with the common mode by design",
+      "note": "the DC voltage of the drains of the PMOS pair. The current sinks of a folded summing circuit leave these nodes a few hundred millivolts above ground",
       "class": "independent"
+    },
+    {
+      "name": "V_tail_n",
+      "label": "NMOS tail node",
+      "value": 0.2,
+      "min": 0.02,
+      "max": 0.9,
+      "unit": "V",
+      "role": "choice",
+      "designConstraint": {
+        "lhs": "CM_n",
+        "rhs": "CM_dc"
+      },
+      "note": "the source node of the NMOS pair, which the engine finds: it searches between min and max until the pair needs exactly the input common mode CM_dc"
+    },
+    {
+      "name": "V_tail_p",
+      "label": "PMOS tail node",
+      "value": 1.6,
+      "min": 0.9,
+      "max": 1.8,
+      "unit": "V",
+      "role": "choice",
+      "designConstraint": {
+        "lhs": "CM_p",
+        "rhs": "CM_dc"
+      },
+      "note": "the source node of the PMOS pair, which the engine finds: it searches between min and max until the pair needs exactly the input common mode CM_dc"
     },
     {
       "name": "Vtail_n",
@@ -126,12 +168,51 @@
         "description": "Half-circuit NMOS input device at half its tail current; conducts toward the top rail. Its vgs and the NMOS tail headroom set the low end of its common-mode range.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" }
+          {
+            "name": "Ix",
+            "label": "current",
+            "value": 1e-5,
+            "unit": "A",
+            "role": "spec"
+          },
+          {
+            "name": "Lx",
+            "label": "length",
+            "value": 5e-7,
+            "unit": "m",
+            "role": "choice"
+          },
+          {
+            "name": "gx",
+            "label": "gm/ID",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          {
+            "name": "vx",
+            "label": "V_DS",
+            "value": 0.6,
+            "unit": "V",
+            "role": "spec"
+          },
+          {
+            "name": "bx",
+            "label": "V_SB",
+            "value": 0.2,
+            "unit": "V",
+            "role": "spec",
+            "note": "how far the body is on the far side of the source"
+          }
         ],
-        "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
+        "givens": {
+          "L": "Lx",
+          "id": "Ix",
+          "gm_id": "gx",
+          "vds": "vx",
+          "vsb": "bx",
+          "region": "saturation"
+        },
         "equations": [],
         "checks": [
           {
@@ -146,7 +227,27 @@
         ],
         "provides": ["gm", "vgs"]
       },
-      "params": { "Ix": "I_n/2", "Lx": "L_n", "gx": "gm_id_n", "vx": "vds_n" }
+      "params": {
+        "Ix": "I_n/2",
+        "Lx": "L_n",
+        "gx": "gm_id_n",
+        "vx": "V_fold_n - V_tail_n",
+        "bx": "V_tail_n"
+      },
+      "nodes": [
+        {
+          "d": "fn1",
+          "g": "vinp",
+          "s": "tail_n",
+          "b": "gnd"
+        },
+        {
+          "d": "fn2",
+          "g": "vinn",
+          "s": "tail_n",
+          "b": "gnd"
+        }
+      ]
     },
     {
       "name": "p",
@@ -155,9 +256,27 @@
         "description": "Half-circuit PMOS input device at half its tail current; conducts toward the bottom rail. Its vgs and the PMOS tail headroom set the high end of its common-mode range.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
+          {
+            "name": "Ix",
+            "label": "current",
+            "value": 1e-5,
+            "unit": "A",
+            "role": "spec"
+          },
+          {
+            "name": "Lx",
+            "label": "length",
+            "value": 5e-7,
+            "unit": "m",
+            "role": "choice"
+          },
+          {
+            "name": "gx",
+            "label": "gm/ID",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
           {
             "name": "vx",
             "label": "V_DS",
@@ -165,9 +284,24 @@
             "unit": "V",
             "role": "spec",
             "note": "signed to this table's axis convention"
+          },
+          {
+            "name": "bx",
+            "label": "V_SB",
+            "value": 0.2,
+            "unit": "V",
+            "role": "spec",
+            "note": "how far the body is on the far side of the source"
           }
         ],
-        "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
+        "givens": {
+          "L": "Lx",
+          "id": "Ix",
+          "gm_id": "gx",
+          "vds": "vx",
+          "vsb": "bx",
+          "region": "saturation"
+        },
         "equations": [],
         "checks": [
           {
@@ -182,10 +316,42 @@
         ],
         "provides": ["gm", "vgs"]
       },
-      "params": { "Ix": "I_p/2", "Lx": "L_p", "gx": "gm_id_p", "vx": "p_sign*vds_p" }
+      "params": {
+        "Ix": "I_p/2",
+        "Lx": "L_p",
+        "gx": "gm_id_p",
+        "vx": "p_sign*(V_tail_p - V_fold_p)",
+        "bx": "VDD - V_tail_p"
+      },
+      "nodes": [
+        {
+          "d": "fp1",
+          "g": "vinp",
+          "s": "tail_p",
+          "b": "vdd"
+        },
+        {
+          "d": "fp2",
+          "g": "vinn",
+          "s": "tail_p",
+          "b": "vdd"
+        }
+      ]
     }
   ],
   "equations": [
+    {
+      "name": "CM_n",
+      "expr": "V_tail_n + n__vgs",
+      "unit": "V",
+      "note": "the input common mode that the NMOS pair needs at its tail node"
+    },
+    {
+      "name": "CM_p",
+      "expr": "V_tail_p - abs(p__vgs)",
+      "unit": "V",
+      "note": "the input common mode that the PMOS pair needs at its tail node"
+    },
     {
       "name": "gm_n",
       "expr": "n__gm",
@@ -269,5 +435,27 @@
   ],
   "provides": ["gm_min", "gm_mid", "gm_max", "I_q"],
   "formatVersion": 2,
-  "nodes": "none"
+  "levels": {
+    "vdd": "VDD",
+    "vinp": "CM_dc",
+    "vinn": "CM_dc",
+    "fn1": "V_fold_n",
+    "fn2": "V_fold_n",
+    "fp1": "V_fold_p",
+    "fp2": "V_fold_p"
+  },
+  "elements": [
+    {
+      "name": "itail_n",
+      "kind": "I",
+      "between": ["tail_n", "gnd"],
+      "value": "I_n"
+    },
+    {
+      "name": "itail_p",
+      "kind": "I",
+      "between": ["vdd", "tail_p"],
+      "value": "I_p"
+    }
+  ]
 }

@@ -26,7 +26,7 @@ import {
   type SheetResult,
   type SheetSimplification,
 } from './index';
-import { atHalfMicron, loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { atHalfMicron, loadLibrary, REFS, sheet, shortTable, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { designVerdict } from './items';
 import { OPEN_RULINGS, withSimplifiedProof, type Cause } from './states';
@@ -799,7 +799,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
   const set = (file: string, o: Record<string, number>, declared: boolean): SheetResult =>
     runSheet(
       withValues(declared ? { ...sheet(file), simplifications: BARE } : sheet(file), o),
-      table,
+      shortTable,
       undefined,
       REFS,
     );

@@ -104,7 +104,7 @@ describe('the sentence of a difference', () => {
 
   it('names a node, what shares it and what stands between', () => {
     expect(only(['CCc o1 out 3p', 'CCc z out 3p\nRz o1 z 1k'])).toMatchObject({
-      head: 'Cc and the rest of o1 share a node in the sheet, and not in the netlist.',
+      head: 'Cc and the rest of o1 share a node in the sheet, not in the netlist.',
       sheet: ['node o1 has the gate of s2, the drains of ld1o and ino, and Cc'],
       netlist: [
         'node z has Cc',
@@ -118,7 +118,7 @@ describe('the sentence of a difference', () => {
       compare(five, spiceText(five.net).replace(/^(M\S+ +)out/m, '$1other')),
       five.doc,
     );
-    expect(plain(d.head)).toMatch(/share a node in the sheet, and not in the netlist\.$/);
+    expect(plain(d.head)).toMatch(/share a node in the sheet, not in the netlist\.$/);
   });
 
   it('writes a ratio as the sheet does, and the sizes of the netlist', () => {
@@ -128,7 +128,7 @@ describe('the sentence of a difference', () => {
       netlist: ['Mld2 has 2.063 µm and Mbias has 1.031 µm'],
     });
     expect(only(['W=1.03142u L=0.5u m=3', 'W=1.03142u L=1u m=3'])).toMatchObject({
-      head: 'ld2 and bias have the same L in the sheet, and not in the netlist.',
+      head: 'ld2 and bias have the same L in the sheet, not in the netlist.',
       netlist: ['Mld2 has 1 µm and Mbias has 500 nm'],
     });
   });

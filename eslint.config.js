@@ -26,7 +26,6 @@ const READS_NAMES = {
   'src/sheet/search.ts': 'lists the names that a relation shows on the screen',
   'src/sheet/validate.ts':
     'finds a form that an expression is written in, and gives reasons in the order of the names',
-  'src/sheet/propose.ts': 'finds a form that a hold is written in',
   'src/sheet/properties.ts': 'reads the definition of a derived quantity',
   'src/derive/index.ts': 'reads the definition of a derived quantity',
   'src/derive/availability.ts': 'reads the definition of a derived quantity',

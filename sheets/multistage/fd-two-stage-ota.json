@@ -1,6 +1,6 @@
 {
   "title": "Fully differential two-stage OTA",
-  "description": "The fully differential version of the two-stage Miller OTA: a differential input stage with current-source loads driving a differential common-source second stage, Miller-compensated with $C_c$ on each side. The small-signal frequency plan is the same as the single-ended Miller OTA — GBW = $g_{m1}/(2*\\pi*C_c)$, an RHP zero $z = g_{m2}/C_c$ removed by the $R_z = 1/g_{m2}$ nulling resistor, a second-pole/phase-margin estimate, and a slew rate that is the smaller of what the tail delivers into $C_c$ and what one stage-2 load delivers into $C_L$. Three things genuinely differ in the fully differential form: the stage-1 load is a current source rather than a current mirror, so there is no mirror pole or pole-zero doublet in the signal path (a cleaner frequency response); the differential output swing is twice the single-ended range; and a common-mode feedback loop is needed to set the output common mode, costing supply current. As in the telescopic sheet, the CMFB loop is out of scope (no loop solving) and appears only as the current line item $I_{cmfb}$. The stage-1 output common mode $V_1$ is the node the CMFB loop holds, but it is not a free number: that node is the stage-2 gate, so the loop must hold it exactly one stage-2 $V_{GS}$ from the supply, and the sheet derives it there rather than asking for it. The first-stage current is stated the way the circuit sets it: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, and each side of the first stage carries half of what the tail delivers, the stage-1 loads included — their gate is the common-mode feedback loop's to set, and the loop sets it so they carry what the pair hands them, so that gate is a port of this sheet, where the loop would connect. The second stage carries what its load delivers: each stage-2 load is a mirror output of the same reference, on its gate at $K_2$ times its width and at its length, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device on each side is handed what its load delivers. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out2}$, the voltage the output common-mode loop keeps them at, and the tail node is solved by a design constraint so that the input common mode the pair produces equals $CM_{dc}$. The pole and phase-margin equations are ESTIMATE-grade; the simulator owns stability sign-off. On the demo NMOS table the polarity-inverted devices keep their sign params at +1.",
+  "description": "The fully differential version of the two-stage Miller OTA: a differential input stage with current-source loads driving a differential common-source second stage, Miller-compensated with $C_c$ on each side. The small-signal frequency plan is the same as the single-ended Miller OTA — a GBW of about $g_{m1}/(2*\\pi*C_c)$, an RHP zero $z = g_{m2}/C_c$ removed by the $R_z = 1/g_{m2}$ nulling resistor, a second-pole/phase-margin estimate, and a slew rate that is the smaller of what the tail delivers into $C_c$ and what one stage-2 load delivers into $C_L$. Three things genuinely differ in the fully differential form: the stage-1 load is a current source rather than a current mirror, so there is no mirror pole or pole-zero doublet in the signal path (a cleaner frequency response); the differential output swing is twice the single-ended range; and a common-mode feedback loop is needed to set the output common mode, costing supply current. As in the telescopic sheet, the CMFB loop is out of scope (no loop solving) and appears only as the current line item $I_{cmfb}$. The stage-1 output common mode $V_1$ is the node the CMFB loop holds, but it is not a free number: that node is the stage-2 gate, so the loop must hold it exactly one stage-2 $V_{GS}$ from the supply, and the sheet derives it there rather than asking for it. The first-stage current is stated the way the circuit sets it: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, and each side of the first stage carries half of what the tail delivers, the stage-1 loads included — their gate is the common-mode feedback loop's to set, and the loop sets it so they carry what the pair hands them, so that gate is a port of this sheet, where the loop would connect. The second stage carries what its load delivers: each stage-2 load is a mirror output of the same reference, on its gate at $K_2$ times its width and at its length, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device on each side is handed what its load delivers. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out2}$, the voltage the output common-mode loop keeps them at, and the tail node is solved by a design constraint so that the input common mode the pair produces equals $CM_{dc}$. The pole and phase-margin equations are ESTIMATE-grade; the simulator owns stability sign-off. On the demo NMOS table the polarity-inverted devices keep their sign params at +1.",
   "polarity": "n",
   "params": [
     {
@@ -107,7 +107,7 @@
       "max": 20e-12,
       "unit": "F",
       "role": "choice",
-      "note": "Miller compensation cap (per side): sets the dominant pole and GBW = gm1/(2*pi*Cc)"
+      "note": "Miller compensation cap (per side): sets the dominant pole, and with it a GBW of a little less than gm1/(2*pi*Cc)"
     },
     {
       "name": "I1",
@@ -500,16 +500,58 @@
       "note": "stage-2 transconductance: sets the RHP zero, second pole, and nulling resistor"
     },
     {
-      "name": "GBW",
-      "expr": "gm1/(2*pi*Cc)",
+      "name": "SR",
+      "expr": "min(tail__id/Cc, ld2__id/CL)",
+      "unit": "V/s",
+      "note": "the smaller slew limit: the current the tail device delivers charging Cc, or the current one second-stage load delivers charging CL"
+    },
+    {
+      "name": "Rout1",
+      "expr": "1/(in__gds + ld1__gds)",
+      "unit": "ohm",
+      "note": "the resistance of a stage-1 output node: the input device and the current-source load in parallel"
+    },
+    {
+      "name": "Av1",
+      "expr": "gm1*Rout1",
+      "unit": "V/V",
+      "note": "stage-1 gain into the resistance of the stage-1 output node"
+    },
+    {
+      "name": "Rout",
+      "expr": "1/(s2__gds + ld2__gds)",
+      "unit": "ohm",
+      "note": "SINGLE-SIDE output resistance: stage two's own output conductance in parallel with its load device's, on one of the two output branches. The differential output resistance a parent loads is twice this, the same half-circuit convention the gain and the input-capacitance equations use. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
+    },
+    {
+      "name": "Av2",
+      "expr": "gm2*Rout",
+      "unit": "V/V",
+      "note": "stage-2 common-source gain into its own and the load conductances"
+    },
+    {
+      "name": "Av",
+      "expr": "Av1*Av2",
+      "unit": "V/V",
+      "note": "two-stage DC gain (product of the stage gains)"
+    },
+    {
+      "name": "p1",
+      "expr": "1/(2*pi*(Rout1*(C1_est + Cc*(1 + Av2)) + Rout*(CL + Cc)))",
       "unit": "Hz",
-      "note": "Miller-compensated unity-gain bandwidth"
+      "note": "the dominant pole. Seen from the stage-1 output, $C_c$ counts 1 + Av2 times, because the second stage moves its other end by Av2 times as much the other way. The output node adds its own resistance times the load and $C_c$"
+    },
+    {
+      "name": "GBW",
+      "expr": "Av*p1",
+      "unit": "Hz",
+      "note": "gain times the dominant pole, which is the DC gain times the 3 dB bandwidth. It approaches gm1/(2*pi*Cc) where the second stage's gain is large. The second pole makes the gain reach 1 at a frequency a little lower than this"
     },
     {
       "name": "wc",
-      "expr": "gm1/Cc",
+      "expr": "2*pi*GBW",
       "unit": "rad/s",
-      "note": "angular unity-gain crossover (2*pi*GBW)"
+      "note": "2*pi*GBW, the angular frequency where the gain would reach 1 with the dominant pole alone. The phase-margin estimate is read here"
     },
     {
       "name": "z_rhp",
@@ -534,36 +576,6 @@
       "expr": "90 - atan(wc/p2)*180/pi",
       "unit": "deg",
       "note": "ESTIMATE: crossover phase lag from the second pole alone, because the Rz = 1/gm2 nulling resistor removes the RHP zero. The simulator owns stability sign-off"
-    },
-    {
-      "name": "SR",
-      "expr": "min(tail__id/Cc, ld2__id/CL)",
-      "unit": "V/s",
-      "note": "the smaller slew limit: the current the tail device delivers charging Cc, or the current one second-stage load delivers charging CL"
-    },
-    {
-      "name": "Av1",
-      "expr": "gm1/(in__gds + ld1__gds)",
-      "unit": "V/V",
-      "note": "stage-1 gain into the input-device and current-source-load output conductances"
-    },
-    {
-      "name": "Rout",
-      "expr": "1/(s2__gds + ld2__gds)",
-      "unit": "ohm",
-      "note": "SINGLE-SIDE output resistance: stage two's own output conductance in parallel with its load device's, on one of the two output branches. The differential output resistance a parent loads is twice this, the same half-circuit convention the gain and the input-capacitance equations use. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
-    },
-    {
-      "name": "Av2",
-      "expr": "gm2*Rout",
-      "unit": "V/V",
-      "note": "stage-2 common-source gain into its own and the load conductances"
-    },
-    {
-      "name": "Av",
-      "expr": "Av1*Av2",
-      "unit": "V/V",
-      "note": "two-stage DC gain (product of the stage gains)"
     },
     {
       "name": "swing_diff",
@@ -631,7 +643,7 @@
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
-      "note": "the compensated bandwidth (gm1/(2*pi*Cc)) meets the target"
+      "note": "the compensated gain-bandwidth meets the target"
     },
     {
       "id": "pm-spec",

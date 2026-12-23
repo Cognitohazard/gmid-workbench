@@ -52,6 +52,7 @@ import {
   gmIdDemo,
   cggOf,
   gdsOf,
+  mirrorGain,
   roMirrored,
   stage2Rout,
   pelgromIrelRatio,
@@ -1197,6 +1198,16 @@ describe('exemplar goldens: 5T OTA', () => {
     const iDiode = iTail - iOut;
     const gmOut = 12 * iOut;
     const gmDiode = gmIdDemo(VGS_GMID12_L05 + delta) * iDiode;
+    const vdsOut = vOut - vTail;
+    const vdsDiode = 1.8 - VGS_GMID8_L05 - vTail;
+    // The load mirror's small-signal current gain. On one gate at one width, gm scales with
+    // (VA + vds) exactly as id does, so its output device's gm is rLoad times its diode device's,
+    // and the diode device's gds and the diode-side pair transistor's gds load the node.
+    const ai = mirrorGain(
+      8 * iDiode * rLoad,
+      8 * iDiode,
+      gdsOf(iDiode, L, VGS_GMID8_L05) + gdsOf(iDiode, L, vdsDiode),
+    );
     return {
       rLoad,
       vTail,
@@ -1206,12 +1217,11 @@ describe('exemplar goldens: 5T OTA', () => {
       iDiode,
       gmOut,
       gmDiode,
-      // The diode side's half through the load mirror, whose current gain is its output
-      // device's gm over its diode device's: on one gate at one width, gm scales with
-      // (VA + vds) exactly as id does, so that gain is rLoad. The output side's half direct.
-      gmPair: (gmDiode * rLoad + gmOut) / 2,
-      vdsOut: vOut - vTail,
-      vdsDiode: 1.8 - VGS_GMID8_L05 - vTail,
+      ai,
+      // The diode side's half through the load mirror, the output side's half direct.
+      gmPair: (gmDiode * ai + gmOut) / 2,
+      vdsOut,
+      vdsDiode,
     };
   };
   const rest = atRest(0.9);
@@ -1336,29 +1346,39 @@ describe('exemplar goldens: 5T OTA', () => {
 
   it('the pair transconductance takes the diode side’s half through the mirror, as the Miller OTA does', () => {
     // Each pair transistor turns half the differential input into current: the diode side's half
-    // reaches the output through the load mirror at its current gain gm_ld/gm_ldr, the output
-    // side's half directly. The output-side transistor carries 9.817 µA at gm/ID 12; its partner
-    // 9.148 µA at the slightly weaker inversion its lower gate drive gives, gm/ID 12.64 in the
-    // model; and the mirror's output side, 0.232 V further from the supply, has rL = 1.073 times
-    // its diode side's gm. So gm_pair = (12.64 × 9.148 µA × 1.073 + 12 × 9.817 µA)/2 = 120.9 µS.
-    const { gm_pair, in__gm, inr__gm, ld__gm, ldr__gm } = res.values;
-    expect(relErr(gm_pair, (inr__gm * (ld__gm / ldr__gm) + in__gm) / 2)).toBeLessThan(1e-12);
+    // reaches the output through the load mirror at its current gain Ai, the output side's half
+    // directly. The output-side transistor carries 9.817 µA at gm/ID 12; its partner 9.148 µA at
+    // the slightly weaker inversion its lower gate drive gives, gm/ID 12.64 in the model. The
+    // mirror's output side, 0.232 V further from the supply, has rL = 1.073 times its diode side's
+    // gm, 73.18 µS, and the diode node also carries the diode device's gds of 2.888 µS and the
+    // diode-side pair transistor's of 2.874 µS. So Ai = 1.073 × 73.18/78.94 = 0.995 and
+    // gm_pair = (12.64 × 9.148 µA × 0.995 + 12 × 9.817 µA)/2 = 116.4 µS.
+    const { Ai, gm_pair, in__gm, inr__gm, ld__gm, ldr__gm, ldr__gds, inr__gds } = res.values;
+    expect(relErr(gm_pair, (inr__gm * Ai + in__gm) / 2)).toBeLessThan(1e-12);
+    expect(relErr(Ai, ld__gm / (ldr__gm + ldr__gds + inr__gds))).toBeLessThan(1e-12);
     expect(relErr(gm_pair, gmPair)).toBeLessThan(1e-3);
+    expect(relErr(Ai, rest.ai)).toBeLessThan(1e-3);
     expect(relErr(ld__gm / ldr__gm, rL)).toBeLessThan(1e-3);
     // It is the two-stage Miller OTA's first-stage form, read with this sheet's names: the input
     // device on the diode side, the mirror's output and diode devices, the output-side input.
-    const miller = sheet('multistage/two-stage-miller-ota.json').equations.find(
-      (e) => e.name === 'gm1',
-    )!.expr;
-    const renamed = miller
-      .replace(/\bld1o__/g, 'LD__')
-      .replace(/\bld1__/g, 'LDR__')
-      .replace(/\bino__/g, 'IN__')
-      .replace(/\bin__/g, 'inr__')
-      .replace(/\bLD__/g, 'ld__')
-      .replace(/\bLDR__/g, 'ldr__')
-      .replace(/\bIN__/g, 'in__');
-    expect(doc.equations.find((e) => e.name === 'gm_pair')!.expr).toBe(renamed);
+    // The mirror's gain and the resistance of the output node take the same form there too.
+    const miller = sheet('multistage/two-stage-miller-ota.json');
+    for (const [here, there] of [
+      ['gm_pair', 'gm1'],
+      ['Ai', 'Ai'],
+      ['Rout', 'Rout1'],
+    ]) {
+      const renamed = miller.equations
+        .find((e) => e.name === there)!
+        .expr.replace(/\bld1o__/g, 'LD__')
+        .replace(/\bld1__/g, 'LDR__')
+        .replace(/\bino__/g, 'IN__')
+        .replace(/\bin__/g, 'inr__')
+        .replace(/\bLD__/g, 'ld__')
+        .replace(/\bLDR__/g, 'ldr__')
+        .replace(/\bIN__/g, 'in__');
+      expect([here, doc.equations.find((e) => e.name === here)!.expr]).toEqual([here, renamed]);
+    }
     expect(relErr(in__gm, 12 * iOut)).toBeLessThan(1e-3);
     // The diode-side transistor's gm is read back off the table between two drain-voltage
     // nodes, 0.13 % under the model's.
@@ -1377,18 +1397,22 @@ describe('exemplar goldens: 5T OTA', () => {
     expect(res.values.I_q).toBe(res.values.tail__id);
   });
 
-  it('gain is the pair transconductance into the two output conductances', () => {
+  it('gain is the pair transconductance into the resistance of the output node', () => {
     // Both conductances are read at the OUTPUT node. The output-side pair transistor carries
     // 9.817 µA at vds = V_out_dc − V_tail, so its gds is I/(VA + vds) there. The load's output
     // side copies the diode side's saturation current I/(1 + vgs(8)/VA) and gds = idSat/VA in the
     // demo model, so its gds is the diode side's 9.148 µA over (VA + vgs(8)) — the drain voltage
-    // it sits at cancels. Rout = 160.9 kΩ, and the gain is the pair's 120.9 µS into it, 19.45.
-    const rout = 1 / (gdsOf(iOut, L, rest.vdsOut) + gdsOf(iDiode, L, VGS_GMID8_L05));
+    // it sits at cancels. The current that the pair transistor's gds draws comes out of the tail
+    // node: half goes back through each pair transistor, and the diode side's half returns to the
+    // output through the mirror, so that gds counts (1 + Ai)/2 times. Rout = 161.2 kΩ, and the gain
+    // is the pair's 116.4 µS into it, 18.76.
+    const rout =
+      1 / (gdsOf(iOut, L, rest.vdsOut) * ((1 + rest.ai) / 2) + gdsOf(iDiode, L, VGS_GMID8_L05));
     expect(relErr(res.values.Rout, rout)).toBeLessThan(1e-3);
     expect(relErr(res.values.Av, gmPair * rout)).toBeLessThan(1e-3);
     expect(relErr(res.values.Av, res.values.gm_pair * res.values.Rout)).toBeLessThan(1e-12);
-    const { in__gds, ld__gds } = res.values;
-    expect(relErr(res.values.Rout, 1 / (in__gds + ld__gds))).toBeLessThan(1e-12);
+    const { in__gds, ld__gds, Ai } = res.values;
+    expect(relErr(res.values.Rout, 1 / ((in__gds * (1 + Ai)) / 2 + ld__gds))).toBeLessThan(1e-12);
     expect(relErr(in__gds, gdsOf(iOut, L, rest.vdsOut))).toBeLessThan(1e-3);
   });
 
@@ -1409,25 +1433,26 @@ describe('exemplar goldens: 5T OTA', () => {
     // carries 9.148 µA at gm/ID 8; its output side is on the same gate at a higher drain voltage,
     // and gm scales with (VA + vds) exactly as id does, so it has rL times that — 8 × 9.817 µA.
     // The diode side's noise current reaches the output through the mirror, as the diode side's
-    // half of the signal does in gm_pair, so it arrives rL times larger.
+    // half of the signal does in gm_pair, so it arrives multiplied by the mirror's gain.
     const referred = (gm: number): number => (vnthM(gm) * gm) / gmPair;
     const vn = Math.hypot(
       vnthM(rest.gmDiode),
       vnthM(rest.gmOut),
-      referred(8 * iDiode) * rL,
+      referred(8 * iDiode) * rest.ai,
       referred(8 * iDiode * rL),
     );
     expect(relErr(res.values.vn_in, vn)).toBeLessThan(1e-3);
-    // Which quantities the row reads, exactly: the diode side at its own density and the output
-    // device's gm, which is its own gm times the mirror's gain.
-    const { inr__vnth_m, in__vnth_m, ldr__vnth_m, ld__vnth_m, ld__gm, gm_pair } = res.values;
+    // Which quantities the row reads, exactly: each mirror device at its own density and its own
+    // gm, the diode side's times the mirror's gain.
+    const { inr__vnth_m, in__vnth_m, ldr__vnth_m, ld__vnth_m, ldr__gm, ld__gm, Ai, gm_pair } =
+      res.values;
     expect(
       relErr(
         res.values.vn_in,
         Math.hypot(
           inr__vnth_m,
           in__vnth_m,
-          (ldr__vnth_m * ld__gm) / gm_pair,
+          (ldr__vnth_m * ldr__gm * Ai) / gm_pair,
           (ld__vnth_m * ld__gm) / gm_pair,
         ),
       ),
@@ -1476,8 +1501,9 @@ describe('exemplar goldens: 5T OTA', () => {
       ]).toEqual([row, true, false]);
     // GBW reaches it through the gain, times the output pole.
     expect([...names('GBW')].sort()).toEqual(['Av', 'p_out']);
-    // About the output node: the output-side transistor and the mirror's output device only.
-    expect([...names('Rout')].sort()).toEqual(['in__gds', 'ld__gds']);
+    // About the output node: the output-side transistor and the mirror's output device, with the
+    // mirror's gain for the part of the pair's gds current that comes back through the mirror.
+    expect([...names('Rout')].sort()).toEqual(['Ai', 'in__gds', 'ld__gds']);
     // The offset is the two gate-source voltages and nothing else.
     expect([...names('vos_sys')].sort()).toEqual(['in__vgs', 'inr__vgs']);
   });
@@ -1635,49 +1661,33 @@ describe('exemplar goldens: 5T OTA', () => {
   });
 });
 
-// Every library sheet names its wiring in the netlist format, or says it is not a circuit. The
-// netlist describes what the sheet already states — which wire each terminal of each sized device
-// sits on, which wires the sheet holds — and the DC wiring check reads it after sizing: the loops
-// the statements close, the currents at each wire, and whether a device placed twice sits at one
-// operating point. Nothing it derives feeds back into the design, so a sheet that names its wiring
-// evaluates to the numbers it would without it.
+// Every library sheet names its wiring in the netlist format. The netlist says which node each
+// terminal of each sized device sits on and which nodes the sheet holds. The engine calculates each
+// device at the voltages of its nodes, and the wiring check then reads the sized design: the loops
+// that the statements close, the currents at each node, and whether a device placed twice sits at
+// one operating point.
 describe('sheet library: the netlist', () => {
-  // The sheets that size one device inside an abstraction rather than in a circuit: a budget or
-  // application sheet that stands a single device in for a block (an integrator, a pass device, a
-  // comparator, a switch measured at a test bias), and the rail-to-rail input stage, which sizes its
-  // two pairs at stated drain-source voltages with the tails, the common mode and the summing
-  // circuit off the sheet. Written down by reading each sheet, not read off the files.
-  const NOT_A_CIRCUIT = [
-    'applications/gm-c-filter-pole.json',
-    'applications/ldo-pass-device-error-amp.json',
-    'applications/preamp-latch-comparator.json',
-    'applications/sc-settling-to-ota-spec.json',
-    'applications/strongarm-comparator.json',
-    'applications/track-and-hold-budget.json',
-    'multistage/rail-to-rail-input-stage.json',
-    'stages/sampling-switch.json',
-  ];
   const RESOLVED = LIBRARY.map(({ file, doc }) => ({ file, doc: resolveSheetRefs(doc, REFS).doc }));
 
-  it('every sheet is in the netlist format, and either names its wiring or says it is not a circuit', () => {
+  it('every sheet is in the netlist format and names its wiring', () => {
     const off: string[] = [];
     for (const { file, doc } of LIBRARY) {
       if (doc.formatVersion !== 2) off.push(`${file}: formatVersion ${String(doc.formatVersion)}`);
       const wired = placementsOf(doc.nodes) || (doc.blocks ?? []).some((u) => u.nodes || u.ports);
-      if (doc.nodes !== 'none' && !wired) off.push(`${file}: names no wiring`);
-      if (doc.nodes === 'none' && (doc.levels || doc.elements || doc.ports))
-        off.push(`${file}: is not a circuit and carries wiring`);
+      if (!wired) off.push(`${file}: names no wiring`);
     }
     expect(off).toEqual([]);
-    // The sheets that declare no circuit are exactly the abstractions listed above.
-    const none = LIBRARY.filter(({ doc }) => doc.nodes === 'none').map(({ file }) => file);
-    expect(none.sort()).toEqual([...NOT_A_CIRCUIT].sort());
   });
 
-  it('a load or compensation capacitor a circuit types is an element, written once in its netlist', () => {
-    // The capacitors each sheet draws, by the param that gives the value: one for each output, and
-    // one for each path across a second stage. Written down from the circuits.
+  it('a capacitor that a circuit types is an element, written once in its netlist', () => {
+    // The capacitors each sheet draws, by the param that gives the value: one for each output, one
+    // for each path across a second stage, and those of a switched-capacitor circuit. Written down
+    // from the circuits.
+    const TYPED = ['CL', 'Cc', 'C_s', 'Cs', 'Cf', 'C_int', 'C_p_est'];
     const PER_SIDE = [
+      'applications/gm-c-filter-pole.json',
+      'applications/preamp-latch-comparator.json',
+      'applications/strongarm-comparator.json',
       'multistage/fd-two-stage-ota.json',
       'otas/degenerated-differential-pair.json',
       'otas/differential-pair-tail.json',
@@ -1685,8 +1695,8 @@ describe('sheet library: the netlist', () => {
     const off: string[] = [];
     let sheets = 0;
     for (const { file, doc, res } of EVALUATED) {
-      const typed = doc.params.map((p) => p.name).filter((n) => n === 'CL' || n === 'Cc');
-      if (doc.nodes === 'none' || !typed.length) continue;
+      const typed = doc.params.map((p) => p.name).filter((n) => TYPED.includes(n));
+      if (!typed.length) continue;
       sheets++;
       const sides = PER_SIDE.includes(file) ? 2 : 1;
       const net = sizedNetlist(resolveSheetRefs(doc, REFS).doc, res!);
@@ -1702,7 +1712,7 @@ describe('sheet library: the netlist', () => {
         off.push(`${file}: the netlist writes ${cards.join(', ')}`);
     }
     expect(off).toEqual([]);
-    expect(sheets).toBe(17);
+    expect(sheets).toBe(23);
   });
 
   it('no sheet carries the earlier gate wiring: a gate tie is a node two gates share', () => {
@@ -1723,14 +1733,12 @@ describe('sheet library: the netlist', () => {
 
   it('every circuit closes on the demo device, at its defaults and at every end of its range', () => {
     // Clean means every loop closes within NODE_TOL, every wire's currents balance, no wire
-    // floats, and a device placed twice sits at one operating point. A sheet that is not a circuit
-    // reports that the check does not apply, and raises nothing.
+    // floats, and a device placed twice sits at one operating point.
     const states: string[] = [];
     const raised: string[] = [];
-    for (const { file, doc, res } of EVALUATED) {
+    for (const { file, res } of EVALUATED) {
       if (!res) continue; // an evaluation that threw already fails its own contract test
-      const want = doc.nodes === 'none' ? 'not-applicable' : 'checked-clean';
-      if (res.nodes?.state !== want)
+      if (res.nodes?.state !== 'checked-clean')
         states.push(`${file}: ${res.nodes?.state ?? 'no wiring report'}`);
       // A range end re-runs the check on the design held there; what it finds rides its warnings.
       // An end that is undetermined (a common mode this table cannot produce) landed nowhere, so

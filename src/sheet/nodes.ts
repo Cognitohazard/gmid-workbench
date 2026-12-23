@@ -101,17 +101,11 @@ export function sheetFormat(raw: unknown): {
   };
 }
 
-/** How a script drafts the netlist a sheet written without one needs: named in the messages that
- *  ask for it, since the app itself has no control that does it. */
-const MIGRATION_HINT =
-  'a script can draft the nodes from the givens with proposeWiring and write them into a ' +
-  'format-version-2 copy with applyWiringProposal (see "Scripting the core" in the README)';
-
 /** Why a block key no format reads is refused, and what replaces it: the gate `wiring` of
  *  documents written before the netlist. The same words reach validation and the loader. */
 export const earlierKeyFix = (k: string): string =>
   `"${k}" is not read in any format — a block's device names the nodes it sits on under "nodes" in ` +
-  `format version ${FORMAT_VERSION}; ${MIGRATION_HINT}`;
+  `format version ${FORMAT_VERSION}`;
 
 /** The keys of `keys` an object carries. */
 const present = (obj: unknown, keys: readonly string[]): string[] =>
@@ -905,7 +899,7 @@ export function wiringRefusal(doc: SheetDoc): QAWarning[] {
       message:
         `this sheet names no wiring for ${unwired.map(deviceName).join(', ')} — every sized device ` +
         `names the nodes it sits on, or the sheet declares nodes: "none" when it is not a ` +
-        `circuit; ${MIGRATION_HINT}` +
+        `circuit` +
         (formatOf(doc) === 'earlier' ? `; wiring needs "formatVersion": ${FORMAT_VERSION}` : ''),
       location: 'nodes',
       about: { kind: 'netlist', problem: 'unwired', devices: unwired },

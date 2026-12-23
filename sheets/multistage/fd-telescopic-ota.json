@@ -1,6 +1,6 @@
 {
   "title": "Fully differential telescopic OTA",
-  "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = g_{m,in} * R_{out}$, where each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope (no loop solving): it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. Entered from the COMMON MODE like its siblings: the tail node is solved by a design constraint so the input common mode it produces, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each a stacked replica bias with its own programmed current: a diode on the rail whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it, whose gate is the cascode gate. The nodes under the two cascodes, $V_a$ and $V_b$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do; the choices that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the voltage the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated. On the demo NMOS table every device sizes against the same data.",
+  "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = G_{m,out} * R_{out}$, where $G_{m,out}$ is the part of $g_{m,in}$ that the NMOS cascode passes and each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope (no loop solving): it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. Entered from the COMMON MODE like its siblings: the tail node is solved by a design constraint so the input common mode it produces, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each a stacked replica bias with its own programmed current: a diode on the rail whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it, whose gate is the cascode gate. The nodes under the two cascodes, $V_a$ and $V_b$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do; the choices that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the voltage the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated. On the demo NMOS table every device sizes against the same data.",
   "polarity": "n",
   "params": [
     {
@@ -562,6 +562,24 @@
     },
     { "name": "gm_in", "expr": "in__gm", "unit": "S", "note": "input-pair transconductance" },
     {
+      "name": "k_a",
+      "expr": "(cascn__gm + cascn__gmb + 1/cascn__ro)/(cascn__gm + cascn__gmb + 1/cascn__ro + 1/in__ro)",
+      "unit": "1",
+      "note": "the share of the pair's signal current that the NMOS cascode takes at its source. The current divides between the conductance into that source, gm + gmb + 1/ro, and the gds of the input device under it"
+    },
+    {
+      "name": "k_b",
+      "expr": "(cascp__gm + cascp__gmb + 1/cascp__ro)/(cascp__gm + cascp__gmb + 1/cascp__ro + 1/load__ro)",
+      "unit": "1",
+      "note": "the share of a load's noise current that the PMOS cascode takes at its source. The rest returns through the load's own gds"
+    },
+    {
+      "name": "Gm_out",
+      "expr": "k_a*gm_in",
+      "unit": "S",
+      "note": "output transconductance: the part of the pair's signal current that reaches the output"
+    },
+    {
       "name": "Rdown",
       "expr": "cascn__ro*(1 + (cascn__gm + cascn__gmb)*in__ro) + in__ro",
       "unit": "ohm",
@@ -581,9 +599,9 @@
     },
     {
       "name": "Av",
-      "expr": "gm_in*Rout",
+      "expr": "Gm_out*Rout",
       "unit": "V/V",
-      "note": "telescopic single-stage gain gm_in * Rout"
+      "note": "telescopic single-stage gain: the transconductance that reaches the output into the output resistance"
     },
     {
       "name": "swing_diff",
@@ -599,9 +617,9 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(2*(in__vnth_m^2 + (load__vnth_m*load__gm/in__gm)^2))",
+      "expr": "sqrt(2*(in__vnth_m^2 + (load__vnth_m*k_b*load__gm/Gm_out)^2))",
       "unit": "V/sqrt(Hz)",
-      "note": "thermal noise density referred to the differential input: both input devices and both PMOS load current sources. A load puts its full noise current into the output, so it is referred to the input by the ratio of its transconductance to the pair's, and it is small only where the load's $g_m$ is kept well below the pair's. The cascodes add little: each is degenerated by the output resistance of the device under it. The tail's noise is common to both sides and cancels at the differential output"
+      "note": "thermal noise density referred to the differential input: both input devices and both PMOS load current sources. A load's noise current enters at the source of the PMOS cascode, which passes the share k_b of it to the output, so it is referred to the input by k_b times its transconductance over Gm_out, and it is small only where the load's $g_m$ is kept well below the pair's. The cascodes add little: each is degenerated by the output resistance of the device under it. The tail's noise is common to both sides and cancels at the differential output"
     },
     {
       "name": "cgg_in",
