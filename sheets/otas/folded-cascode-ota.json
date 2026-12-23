@@ -274,7 +274,7 @@
       "max": 12,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode. Its drop below the supply is the PMOS cascodes' gate, so a lower gm/ID lowers the gate and raises V_fold above it, which gives the pair more drain voltage and the folding sources less"
+      "note": "inversion level of the PMOS cascode bias diode. Its drop below the supply is the PMOS cascodes' gate, so a lower gm/ID lowers the gate and V_fold with it, which gives the folding sources more drain voltage and the pair less"
     },
     {
       "name": "L_cbp",

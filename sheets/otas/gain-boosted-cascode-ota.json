@@ -319,7 +319,7 @@
       "max": 10,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the diode-side PMOS cascode's gate one large |V_GS| below the supply, and its source V_br that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and raises V_br"
+      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the diode-side PMOS cascode's gate one large |V_GS| below the supply, and its source V_br that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_br with it"
     },
     {
       "name": "L_cbp",
