@@ -273,6 +273,31 @@ describe('the value of a capacitor', () => {
       'it reads a quantity of "in"',
     );
   });
+
+  it('holds for a resistor in series with a capacitor: the nulling resistor is written at 1/gm2', () => {
+    for (const [path, pairs] of [
+      ['multistage/two-stage-miller-ota.json', [['Rz', 'Cc', 'o1', 'out']]],
+      [
+        'multistage/fd-two-stage-ota.json',
+        [
+          ['Rz_p', 'Cc_p', 'o1n', 'outp'],
+          ['Rz_n', 'Cc_n', 'o1p', 'outn'],
+        ],
+      ],
+    ] as const) {
+      const { doc, res } = run(path);
+      const net = sizedNetlist(doc, res);
+      const at = (name: string) => net.elements.find((e) => e.name === name)!;
+      for (const [r, c, from, to] of pairs) {
+        expect(at(r).value).toBe(1 / res.values.gm2);
+        expect(at(r).between[0]).toBe(from);
+        // The only other component on the middle node is the capacitor.
+        expect(at(c).between).toEqual([at(r).between[1], to]);
+      }
+      const text = spiceText(net);
+      expect(text.split('\n').filter((l) => /^RRz/.test(l))).toHaveLength(pairs.length);
+    }
+  });
 });
 
 describe('spiceText', () => {

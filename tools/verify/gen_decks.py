@@ -40,10 +40,9 @@ Conventions (README "Re-verifying the library from its wiring" says why):
   (``out``, ``outp``, ``outn``). A held wire other than an output that a current hold keeps is
   reported as held inside: the sheet's levels say the application holds it, by a circuit the sheet
   does not draw.
-* The loads a figure reads and the wiring does not draw (a nulling resistor ``Rz``, an assumed load
-  resistance) are added as ``UNDRAWN`` lists them, noiseless (``noisy=0``) so they add nothing the
-  sheet's noise figure leaves out. An assumed load resistance is put in series with 1 F so it is
-  ac-only; ``Rz`` is put in series with the compensation capacitor the sheet draws.
+* The load resistances a figure assumes and the wiring does not draw are added as ``UNDRAWN`` lists
+  them, noiseless (``noisy=0``) so they add nothing the sheet's noise figure leaves out, and in
+  series with 1 F so they are ac-only.
 """
 
 from __future__ import annotations
@@ -65,23 +64,20 @@ INPUT = re.compile(r"^(in|vin|vinp|vinn|inp|inn)$")
 OUTPUTS = {"out", "outp", "outn"}
 NOISE_AT = 1e3  # Hz: where the thermal part of the input-referred density is read
 
-# The loads each sheet's figures read and its wiring does not draw: (kind, value, a, b), where value
-# is a param name or a figure name of the sheet. "Rac" is an ac-only, noiseless resistor from node a
-# to node b. "Rser" is a noiseless resistor in series with the drawn component a, at its end on node
-# b. Node "0" is ground.
-UNDRAWN: dict[str, list[tuple[str, str, str, str]]] = {
+# The load resistances each sheet's figures assume and its wiring does not draw: (value, a, b), where
+# value is a param name or a figure name of the sheet. Each is an ac-only, noiseless resistor from
+# node a to node b. Node "0" is ground.
+UNDRAWN: dict[str, list[tuple[str, str, str]]] = {
     "otas/differential-pair-tail": [
-        ("Rac", "1/gds_load_est", "outp", "0"),
-        ("Rac", "1/gds_load_est", "outn", "0"),
+        ("1/gds_load_est", "outp", "0"),
+        ("1/gds_load_est", "outn", "0"),
     ],
     "otas/degenerated-differential-pair": [
-        ("Rac", "1/gds_load_est", "outp", "0"),
-        ("Rac", "1/gds_load_est", "outn", "0"),
+        ("1/gds_load_est", "outp", "0"),
+        ("1/gds_load_est", "outn", "0"),
     ],
-    "multistage/two-stage-miller-ota": [("Rser", "Rz", "Cc", "o1")],
-    "multistage/fd-two-stage-ota": [("Rser", "Rz", "Cc_p", "o1n"), ("Rser", "Rz", "Cc_n", "o1p")],
-    "stages/source-degenerated-cs-amp": [("Rac", "R_load", "out", "0")],
-    "stages/source-follower": [("Rac", "R_L", "out", "0")],
+    "stages/source-degenerated-cs-amp": [("R_load", "out", "0")],
+    "stages/source-follower": [("R_L", "out", "0")],
 }
 
 
@@ -326,15 +322,10 @@ def deck(net: dict, pl: dict) -> str:
                 f"L={num(dev['L'] * 1e6)} W=1 nf=1 m={num(dev['W'] / W_CHAR)}"
             )
     loads = UNDRAWN.get(net["sheet"], [])
-    # The node that stands between a drawn component and the resistor put in series with it.
-    split = {(name, end): f"rz{k}" for k, (kind, _, name, end) in enumerate(loads) if kind == "Rser"}
-    drawn = {(el["name"], w) for el in net["elements"] for w in el["between"]}
-    for name, end in split.keys() - drawn:
-        raise KeyError(f"{net['sheet']}: draws no component {name!r} on node {end!r}")
     if net["elements"]:
         lines += ["", "* elements as drawn"]
     for el in net["elements"]:
-        a, b = (split.get((el["name"], w), node(w)) for w in el["between"])
+        a, b = (node(w) for w in el["between"])
         letter = el["kind"].lower()
         val = num(el["value"])
         lines.append(f"{letter}{el['name']} {a} {b} {'dc ' + val if el['kind'] in 'IV' else val}")
@@ -406,15 +397,12 @@ def deck(net: dict, pl: dict) -> str:
         if "pair" in out:
             lines.append(f"izn {out['pair'][1]} 0 dc 0 ac 0")
     if loads:
-        lines += ["", "* loads the figures read and the wiring does not draw"]
-    for k, (kind, val, a, b) in enumerate(loads):
-        if kind == "Rac":
-            lines += [
-                f"rload{k} {node(a)} rl{k} {num(value_of(net, val))} noisy=0",
-                f"cblk{k} rl{k} {node(b)} 1",
-            ]
-        elif kind == "Rser":
-            lines.append(f"rz{k} {node(b)} rz{k} {num(value_of(net, val))} noisy=0")
+        lines += ["", "* load resistances the figures assume and the wiring does not draw"]
+    for k, (val, a, b) in enumerate(loads):
+        lines += [
+            f"rload{k} {node(a)} rl{k} {num(value_of(net, val))} noisy=0",
+            f"cblk{k} rl{k} {node(b)} 1",
+        ]
 
     lines += ["", ".control", "op"]
     res: list[str] = []

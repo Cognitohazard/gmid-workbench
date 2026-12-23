@@ -77,13 +77,11 @@ package beyond the standard library):
   sheet is reported as partly pinned on that wire. So is a port kept by a current hold, other than
   an output. A held wire other than an output that a current hold keeps is reported as held
   inside: the sheet's levels say the application holds it, by a circuit the sheet does not draw.
-- **Loads the figures read and the wiring does not draw.** The load and compensation capacitors are
-  elements of the sheets. Two kinds of resistor are not. One is the nulling resistor `Rz` that the
-  two-stage Miller sheets calculate from the transconductance of the second stage. The other is the
-  assumed load resistance that some figures read (`gds_load_est`, `R_load`, `R_L`). `gen_decks.py`
-  adds them from its `UNDRAWN` table. It puts `Rz` in series with the drawn `Cc`, and an assumed
-  load resistance in series with 1 F, so that it is ac-only. Each is noiseless (`noisy=0`), so it
-  adds nothing the sheet's noise figure leaves out.
+- **Load resistances the figures assume and the wiring does not draw.** The load and compensation
+  capacitors and the nulling resistors are elements of the sheets. The assumed load resistance that
+  some figures read (`gds_load_est`, `R_load`, `R_L`) is not. `gen_decks.py` adds it from its
+  `UNDRAWN` table, in series with 1 F, so that it is ac-only. It is noiseless (`noisy=0`), so it adds
+  nothing the sheet's noise figure leaves out.
 - **Analyses.** `.op`; `.ac` from the input (differential for a pair) to the output (differential
   for a pair) with the servo and holds open; `.noise` to the same output, referred to the same
   source; a second `.ac` that injects 1 A at the output (differentially for a pair) with the input
@@ -136,8 +134,8 @@ Why these bands:
 
 ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every sheet at its
 defaults (no range end, no other corner). All 37 library sheets that are circuits produced a deck
-and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 409 of
-the 411 figures compared are within their band, and 36 sheets have every figure within band. Half of
+and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 412 of
+the 414 figures compared are within their band, and 36 sheets have every figure within band. Half of
 the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.8 %.
 
 The switched-capacitor settling sheet is one of the sheets that are not circuits. Its feedback

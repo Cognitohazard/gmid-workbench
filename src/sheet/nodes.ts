@@ -2384,6 +2384,37 @@ interface Anchors {
   ownPorts: Set<string>;
 }
 
+/**
+ * The names of the resistors of `doc` that carry no DC current because of how they are wired, such as
+ * a nulling resistor in series with a compensation capacitor. One end of each is on a node where
+ * every other component is a capacitor. That node is no port, has no imposed voltage, and touches no
+ * transistor and no block. Both ends are then at one DC voltage, whatever the value.
+ */
+export function resistorsWithoutDcCurrent(doc: SheetDoc): Set<string> {
+  const out = new Set<string>();
+  const elements = (Array.isArray(doc.elements) ? doc.elements : []).filter(
+    (e): e is SheetElement => isObject(e) && Array.isArray(e.between) && e.between.length === 2,
+  );
+  if (!elements.some((e) => e.kind === 'R')) return out;
+  const outside = new Set<unknown>([GROUND, ...(Array.isArray(doc.ports) ? doc.ports : [])]);
+  for (const w of Object.keys(isObject(doc.levels) ? doc.levels : {})) outside.add(w);
+  // A block is connected by its nodes, or by the map of its ports where it wires itself.
+  const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
+  for (const joins of [doc.nodes, ...blocks.flatMap((b) => [b?.nodes, b?.ports])])
+    for (const at of Array.isArray(joins) ? joins : [joins])
+      if (isObject(at)) for (const w of Object.values(at)) outside.add(w);
+  for (const e of elements) {
+    if (e.kind !== 'R' || e.between[0] === e.between[1]) continue;
+    const deadEnd = e.between.some((w) => {
+      if (outside.has(w)) return false;
+      const others = elements.filter((x) => x !== e && x.between.includes(w));
+      return others.length > 0 && others.every((x) => x.kind === 'C');
+    });
+    if (deadEnd) out.add(e.name);
+  }
+  return out;
+}
+
 /** Imposed levels, voltage sources, and what the current balance needs to know of the elements, each
  *  level and element value read from the evaluation report of the sheet that has it. */
 function levelAnchors(
@@ -2439,6 +2470,7 @@ function levelAnchors(
         }),
       );
     }
+    const idle = resistorsWithoutDcCurrent(lv.doc);
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : []) {
       if (!isObject(e) || !Array.isArray(e.between) || e.between.length !== 2) continue;
       const [a, b] = e.between as unknown[];
@@ -2477,6 +2509,20 @@ function levelAnchors(
           break;
         }
         case 'R':
+          if (idle.has(e.name as string)) {
+            // No DC current, so no drop: the wiring puts both of its ends at one voltage.
+            out.elementRels.push(
+              relation(from, to, 0, new Map(), {
+                kind: RELATION_KINDS.element,
+                inst: lv.inst,
+                tie: String(e.name),
+                label: where(String(e.name)),
+              }),
+            );
+            break;
+          }
+          out.carriers.push({ kind, from, to, value: known, name: where(String(e.name)) });
+          break;
         case 'I':
           out.carriers.push({ kind, from, to, value: known, name: where(String(e.name)) });
           break;
