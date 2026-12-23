@@ -22,6 +22,7 @@ import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
 import type { StructureFinding } from './gate';
+import { unitProblems } from './units';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
@@ -62,6 +63,7 @@ import {
   holds,
   constrained,
   torn,
+  solvedRelation,
   constraintIssue,
   declarationWhy,
   statesDrain,
@@ -1376,13 +1378,6 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
- *  a design constraint, the param less the value it names for a solveFor. */
-export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
-  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
-  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
-}
-
 /** Validation's words for a solved param whose relation does not read it (notReadByItsRelation):
  *  the evaluation refuses the param in the same words, so a reader of both meets them once. */
 export function notReadMessage(p: SheetVar): string {
@@ -1829,6 +1824,7 @@ export function validateSheet(
   out.push(...noiseFormProblems(doc));
   out.push(...polarityProblems(doc));
   out.push(...displayUnitProblems(doc));
+  out.push(...unitProblems(doc));
 
   // A diode connection already fixes vds; declaring both means one of them is a fiction, and
   // guessing which the author meant would be worse than saying so.

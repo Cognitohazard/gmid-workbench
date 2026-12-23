@@ -680,14 +680,19 @@ export function mismatch(W: number, L: number, gm_id: number, c: MismatchCoeffs)
 // (noise_rms, pelgrom_vos, pelgrom_irel) instead of re-typing Pelgrom or the band
 // integral per sheet — re-typed copies drift, calls cannot. Names are prefixed by
 // domain so they cannot shadow plausible equation/param names.
-registerExprFunction('noise_rms', 4, integratedNoise);
+registerExprFunction('noise_rms', 4, integratedNoise, {
+  args: [undefined, 'Hz', 'Hz', 'Hz'],
+  result: 'sqrt(arg1*Hz)',
+});
 registerExprFunction(
   'pelgrom_vos',
   5,
   (avt, abeta, W, L, gm_id) => mismatch(W, L, gm_id, { avth: avt, abeta }).sigmaVos,
+  { args: ['V*m', 'm', 'm', 'm', '1/V'], result: 'V' },
 );
 registerExprFunction(
   'pelgrom_irel',
   5,
   (avt, abeta, W, L, gm_id) => mismatch(W, L, gm_id, { avth: avt, abeta }).sigmaIrel,
+  { args: ['V*m', 'm', 'm', 'm', '1/V'], result: '1' },
 );

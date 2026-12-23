@@ -1,10 +1,10 @@
 // The table errors of the result on a sheet panel: calculated in the background after the result is
 // on the screen, and dropped as soon as anything the result depends on changes.
 //
-// They run in a worker of their own. An estimate takes seconds on a large sheet, and in the panel's
+// They run in the panel's second worker. An estimate takes seconds on a large sheet, and in the first
 // worker (sheetEvaluator.svelte.ts) it would hold up the next result, or stop that worker and its
-// tables on every edit. This one keeps only the tables of the job it runs, and none once every error
-// is known.
+// tables on every edit. The second one keeps only the tables of the job it runs, and none once it has
+// nothing to run.
 //
 // Call once during component init (it registers $effect).
 
@@ -37,7 +37,7 @@ import {
   type Written,
 } from './errortext';
 import type { Bench } from './families';
-import { SheetEvaluator, type JobOf } from './sheetEvaluator.svelte';
+import type { JobOf, SheetEvaluator } from './sheetEvaluator.svelte';
 
 /** An answered run whose errors are wanted, with what it was asked on. A new object is a new
  *  question, and the errors of the one before are dropped. */
@@ -50,6 +50,8 @@ export interface ErrorQuestion {
 }
 
 export interface ErrorHostOpts {
+  /** The panel's second worker, which the panel closes. */
+  evaluator: SheetEvaluator;
   /** Undefined while there is no result, or none for the inputs as they are now. */
   question: () => ErrorQuestion | undefined;
   /** The condition whose numbers are on the screen: its errors come first. */
@@ -151,8 +153,7 @@ export interface ErrorHost {
 }
 
 export function errorHost(o: ErrorHostOpts): ErrorHost {
-  const estimator = new SheetEvaluator('job');
-  $effect(() => () => estimator.dispose());
+  const { evaluator: estimator } = o;
 
   let answer = $state.raw<Answer | null>(null);
   const question = $derived(o.question());

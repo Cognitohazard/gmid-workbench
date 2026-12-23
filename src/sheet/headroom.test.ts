@@ -84,7 +84,7 @@ describe('the headroom of each transistor', () => {
 
   it('leaves out a range end that was not run', () => {
     const res = run(ota);
-    const rangeEnds = res.rangeEnds!.map((e) => ({ ...e, state: 'not-run' as const }));
+    const rangeEnds = res.rangeEnds!.map((e) => ({ ...e, verdict: undefined }));
     for (const d of headroomOf({ ...res, rangeEnds } as never)) {
       expect(d.worst!.headroom).toBe(d.here!.headroom);
       expect(d.worst!.at).toEqual({});

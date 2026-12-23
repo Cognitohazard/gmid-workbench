@@ -91,7 +91,6 @@ import type {
   RunOptions,
   SheetBlockReport,
   SheetDoc,
-  PointState,
   SheetRefIndex,
   SheetResult,
   SheetSweep,
@@ -113,6 +112,7 @@ import {
   tightestRequirement,
   namedBindings,
   outsideIn,
+  rangeEndFinished,
   resolvedSheet,
   sweepOf,
   sweepable,
@@ -139,7 +139,12 @@ import {
 import { notCalculated, withFindings } from '../sheet/items';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
 import { unwalkedReport } from '../sheet/nodes';
-import { evaluateLines, inheritedPolarityWarnings, mixedProcessWarnings } from '../sheet/eval';
+import {
+  evaluateLines,
+  inheritedPolarityWarnings,
+  mixedProcessWarnings,
+  whyUnmeasured,
+} from '../sheet/eval';
 import { bindLinesByPolarity } from '../sheet/polarity';
 import {
   belowOf,
@@ -706,11 +711,9 @@ function valueRef(qualified: string): ItemRef {
 
 /**
  * One compliance point: one condition, at the design's own operating point (the centre) or at
- * one end of the sheet's claimed operating range. The states are the range-end vocabulary (see
- * RangeEndReport.state), because it is the same question — does this one design, held fixed,
- * still work here — and the two that are not verdicts are kept apart for the same reason:
- * `not-run` was never asked (no design to hold, no table loaded at the condition), `no-answer`
- * was asked and could not be answered (the run did not complete, the data does not reach).
+ * one end of the sheet's claimed operating range. Its verdict is the one a range end's report
+ * carries (RangeEndReport.verdict), because it is the same question — what is this one design, held
+ * fixed, here. A point with no verdict was not calculated.
  */
 export interface CompliancePoint {
   /** The range end's name. Absent at the centre. */
@@ -718,15 +721,13 @@ export interface CompliancePoint {
   /** At a corner of the operating axes, the end of each axis and its value there, in axis order
    *  (RangeEndReport.corner). */
   readonly corner?: CornerKey;
-  readonly state: PointState;
   /** The devices this point read beyond their tables (see OutsideTable): the same records the
-   *  run's result carries. Absent where every device was read on its table. Such a point is
-   *  `no-answer`. */
+   *  run's result carries. Absent where every device was read on its table. */
   readonly outside?: readonly OutsideTable[];
   /** What the design is at this point, from the run's items: at the centre of the condition the
    *  design is sized at, its design verdict; at the centre of a checked condition and at every range
-   *  end, the sized-design verdict. Absent where the engine calculated nothing here (a point not run, an
-   *  end the engine did not calculate). `state` is still written beside it. */
+   *  end, the sized-design verdict. Absent where the engine calculated nothing here (a condition with
+   *  no table or no design to check, an end the engine did not calculate). */
   readonly verdict?: Verdict<DesignVerdict> | Verdict<SizedVerdict>;
 }
 
@@ -741,11 +742,6 @@ export type ConditionRun =
       /** On a `held` run: the blocks whose current the base run did not author, so it is held
        *  here as an ideal source (see SizedHardware.assumedSource). */
       readonly assumedSource?: readonly string[];
-      /** This run's own verdict on its hard checks. On the `sized` run that is FEASIBILITY — the
-       *  one answer to "can this design type meet the spec". On a `held` run it is the same
-       *  reading of a design that was not free to change, which the centre point restates as
-       *  compliance. */
-      readonly feasible: boolean;
       /** The centre first, then one point per range end the sheet declares, in document order. */
       readonly points: readonly CompliancePoint[];
       /** The sized design over this run's range ends (sizedVerdictOver). Absent where the run has no
@@ -759,7 +755,7 @@ export type ConditionRun =
       /** `sized` on the base condition's own attempt, `held` everywhere else. */
       readonly design: 'sized' | 'checked';
       readonly issues: readonly ConditionIssue[];
-      /** The same points an evaluated run carries, none of them `complies`. */
+      /** The same points an evaluated run carries, none of them feasible or compliant. */
       readonly points: readonly CompliancePoint[];
       /** The sized design over this run's range ends, as on an evaluated run. */
       readonly endsVerdict?: SizedVerdictOver;
@@ -771,9 +767,9 @@ export type ConditionRun =
        *  design point ran (it has no design, or it rests on an assumed level), the design point's
        *  list. */
       readonly items?: readonly Item[];
-      /** On a condition asked about and declined with no answer, before anything ran: the DC
-       *  wiring report saying the check did not run (see unwalkedReport), as a range end declined
-       *  the same way carries it. */
+      /** On a condition declined because the design cannot be held there (`assumed-level`,
+       *  `unrecorded-hold`): the DC wiring report saying the check did not run (see
+       *  unwalkedReport), as a range end declined for the same reason carries it. */
       readonly nodes?: NodesReport;
     };
 
@@ -1000,7 +996,7 @@ export function runCondition(
  * biases it needed (cornerCheckDoc), evaluated on that condition's tables with the operating point
  * free to re-settle. So the run at the base reads `design: 'sized'` and every other `'checked'`.
  *
- * The base condition is part of every answer — feasibility is its verdict — so its run is
+ * The base condition is part of every answer — the design's own verdict is there — so its run is
  * returned first when `keys` does not ask for it.
  *
  * Refusals, each answered per condition and never folded into a verdict:
@@ -1050,7 +1046,6 @@ function runSet(
    *  bench that stays true whatever happens to the design, and the fix is a different one. */
   const declined = (
     key: ConditionKey,
-    state: 'not-run' | 'no-answer',
     issue: ConditionIssue,
     pointed?: readonly Item[],
   ): ConditionRun => {
@@ -1058,12 +1053,12 @@ function runSet(
       ? prepared.blockers
       : preflightBindings(prepared.bindings, primaryDevice, key, deviceOf).issues;
     return here.length
-      ? refused(prepared, key, 'checked', 'not-run', here)
-      : refused(prepared, key, 'checked', state, [issue], pointed);
+      ? refused(prepared, key, 'checked', here)
+      : refused(prepared, key, 'checked', [issue], pointed);
   };
   const at = base ?? (keys.length === 1 ? keys[0] : undefined);
   if (at === undefined)
-    return keys.map((key) => declined(key, 'not-run', { kind: 'no-design', reason: 'no-base' }));
+    return keys.map((key) => declined(key, { kind: 'no-design', reason: 'no-base' }));
 
   // The design's own run alone keeps each device's full operating point (see
   // RunOptions.operatingPoint): a checked condition reads the same devices elsewhere.
@@ -1084,24 +1079,20 @@ function runSet(
     if (sameCondition(key, at)) return sized;
     if (!('issue' in held))
       return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings);
-    return declined(key, held.state, held.issue, held.items);
+    return declined(key, held.issue, held.items);
   });
 }
 
 /** The design that the run at `at` sized, held for the other conditions; or what stops it being held
- *  anywhere else. A design that was not sized was never asked about (`not-run`); one resting on an
- *  assumed level was asked and is declined (`no-answer`). */
+ *  anywhere else: it was not sized, or it rests on an assumed level. */
 function heldFrom(
   prepared: PreparedRun,
   sized: ConditionRun,
   at: ConditionKey,
-):
-  | SizedHardware
-  | { state: 'not-run' | 'no-answer'; issue: ConditionIssue; items?: readonly Item[] } {
+): SizedHardware | { issue: ConditionIssue; items?: readonly Item[] } {
   const items = sized.result?.items;
   if (!sized.result || !items || !hasDesign(items))
     return {
-      state: 'not-run',
       issue: {
         kind: 'no-design',
         reason: 'no-design-at-base',
@@ -1112,7 +1103,6 @@ function heldFrom(
     };
   if (prepared.assumptions.length)
     return {
-      state: 'no-answer',
       issue: { kind: 'assumed-level', names: prepared.assumptions.map(valueRef) },
       items,
     };
@@ -1121,7 +1111,9 @@ function heldFrom(
 
 /** What one checked point of a design gives a search (PointProbe). */
 export interface ProbedPoint {
-  /** Whether the point has an answer: every value of it was calculated. */
+  /** Whether the point answers for its design: the engine calculated it, its run raised no error,
+   *  and the design rests on no assumed voltage. A value that only advisory requirements read raises
+   *  none, so the point still answers without it, and its verdict may then be undetermined. */
   readonly answered: boolean;
   /** Every check of the tree there, by its tree key (treeCheckResults). */
   readonly checks: ReadonlyMap<string, CheckResult>;
@@ -1179,7 +1171,7 @@ export function pointProbe(
         held ??= heldFrom(here, sized, sizedAt);
         out =
           'issue' in held
-            ? refused(here, key, 'checked', held.state, [held.issue], held.items)
+            ? refused(here, key, 'checked', [held.issue], held.items)
             : run(here, key, { ...held, doc: withoutRange(held.doc) });
         centres.set(id, out);
       }
@@ -1214,13 +1206,14 @@ export function pointProbe(
       if (last?.id !== id) last = { id, at: designAt(set) };
       const made = last.at(point);
       const { rangeEnd } = point;
-      const report =
+      const end = made.result?.rangeEnds?.find((e) => e.name === rangeEnd);
+      const report = rangeEnd === undefined ? made.result : end;
+      const measured =
         rangeEnd === undefined
-          ? made.result
-          : made.result?.rangeEnds?.find((e) => e.name === rangeEnd);
-      const state = made.points.find((p) => p.rangeEnd === rangeEnd)?.state;
+          ? made.result !== undefined && whyUnmeasured(made.result) === undefined
+          : end !== undefined && rangeEndFinished(end);
       return {
-        answered: state === 'complies' || state === 'does-not-comply',
+        answered: measured && !prepared.assumptions.length,
         checks: report
           ? treeCheckResults({ checks: report.checks, blocks: report.blocks })
           : new Map(),
@@ -1240,12 +1233,10 @@ export interface ConditionSweep extends SheetSweep {
   readonly key: ConditionKey;
   /** Where each sample's design was sized: `key` itself, or `base`. */
   readonly base: ConditionKey;
-  /** `sized`: each sample sized the design at `key` with the knob at its value, and `feasible`
-   *  is that design's feasibility. `held`: each sample sized the design at `base` with the knob
-   *  at its value and held it at `key` — widths, lengths, currents and gate biases fixed, the
-   *  operating point re-settled — so its margins are that sized design's there, and `feasible`
-   *  reads whether it complies at its own operating point, which is compliance, not
-   *  feasibility. */
+  /** `sized`: each sample sized the design at `key` with the knob at its value, and its verdict is
+   *  that design's. `checked`: each sample sized the design at `base` with the knob at its value
+   *  and held it at `key` — widths, lengths, currents and gate biases fixed, the operating point
+   *  re-settled — so its margins and its verdict are that sized design's there. */
   readonly design: 'sized' | 'checked';
 }
 
@@ -1259,10 +1250,10 @@ export interface ConditionSweep extends SheetSweep {
  * sweep, not one sweep per condition.
  *
  * A sample refused before anything ran — the base did not stand, a table is missing, the design
- * rests on an assumed level — carries no margins; one that ran and did not complete carries what
- * it measured with `stands` false, as a plain sweep's does. Neither is feasible, and the reason is
- * the run's, as the condition breakdown reports it. Validation and binding collection run once
- * for the sweep, as sweepOf validates once. Pure; never throws.
+ * rests on an assumed level — carries no margins and no verdict; one that ran and did not complete
+ * carries what it measured with `complete` false, as a plain sweep's does. Neither passes, and the
+ * reason is the run's, as the condition breakdown reports it. Validation and binding collection run
+ * once for the sweep, as sweepOf validates once. Pure; never throws.
  */
 export function sweepAtCondition(
   doc: SheetDoc,
@@ -1289,19 +1280,16 @@ export function sweepAtCondition(
       opts.settings,
     );
     const run = runs.find((r) => sameCondition(r.key, key));
-    if (!run) return { feasible: false, stands: false };
-    // Passing is read from the centre's verdict: feasible where the design is sized here,
-    // compliant where the design sized at `base` is held here. Completeness is the run's state.
+    if (!run) return { verdict: null, complete: false };
+    // The centre's verdict: the design's where it is sized here, the sized design's where the one
+    // sized at `base` is held here.
     const own = run.points[0]?.verdict;
-    const verdict = own?.verdict;
     const sizedAt = runs.find((r) => sameCondition(r.key, base));
     return {
       stop: own ? stopOf(own) : declinedStop(run, sizedAt),
       ...(run.result ? { res: run.result } : {}),
-      feasible: verdict === (design === 'sized' ? 'feasible' : 'compliant'),
-      stands: run.state === 'evaluated',
+      verdict: own?.verdict ?? null,
       complete: run.state === 'evaluated',
-      ...(verdict !== undefined ? { verdict } : {}),
     };
   };
   // An edge is located with the sweep's own sample, less the range ends: passing — feasible where
@@ -1339,12 +1327,11 @@ function declinedStop(run: ConditionRun, sized: ConditionRun | undefined): Sampl
   return failed.length ? { failed, unsized: true } : null;
 }
 
-/** A condition nothing was evaluated at: every one of its points in the one `state`. */
+/** A condition nothing was evaluated at: no point of it has a verdict. */
 function refused(
   prepared: PreparedRun,
   key: ConditionKey,
   design: 'sized' | 'checked',
-  state: 'not-run' | 'no-answer',
   issues: readonly ConditionIssue[],
   pointed?: readonly Item[],
 ): ConditionRun {
@@ -1355,10 +1342,10 @@ function refused(
   const point = (end?: RangePoint): CompliancePoint => ({
     ...(end === undefined ? {} : { rangeEnd: end.name }),
     ...(end?.corner ? { corner: end.corner } : {}),
-    state,
   });
   const ends = rangePoints(prepared.doc);
-  const nodes = state === 'no-answer' ? unwalkedReport(linesOf(prepared.doc)) : undefined;
+  const unheld = issues.some((i) => i.kind === 'assumed-level' || i.kind === 'unrecorded-hold');
+  const nodes = unheld ? unwalkedReport(linesOf(prepared.doc)) : undefined;
   return {
     state: 'not-evaluated',
     key,
@@ -1371,8 +1358,8 @@ function refused(
 }
 
 /** One condition of a prepared sheet: sized here, or — given `held` — the sized design re-biased
- *  here. The two differ in which document the engine sees and in how the centre point is read:
- *  a sized design answers for itself, a held one is classified like a range end (cornerCheckOutcome). */
+ *  here. The two differ in which document the engine sees and in the verdict of the centre point: a
+ *  design's own, or a sized design's, as a range end's is. */
 function runPrepared(
   given: PreparedRun,
   primaryDevice: CharacterizedDevice,
@@ -1385,7 +1372,7 @@ function runPrepared(
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';
   const prepared = given;
-  if (prepared.blockers.length) return refused(prepared, key, design, 'not-run', prepared.blockers);
+  if (prepared.blockers.length) return refused(prepared, key, design, prepared.blockers);
   // The devices preflighted are the ones the engine will size on: with the blocks it binds by
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? linesOf(prepared.doc);
@@ -1399,10 +1386,10 @@ function runPrepared(
   // and is refused as before.
   const unbound = issues.filter(unresolvable);
   const sizedWithout = !held && unbound.length > 0 && unbound.length === issues.length;
-  if (issues.length && !sizedWithout) return refused(prepared, key, design, 'not-run', issues);
+  if (issues.length && !sizedWithout) return refused(prepared, key, design, issues);
   // A hold the base run recorded no value for has nothing to be held at (see cornerCheckDoc).
   if (held?.unrecorded.length)
-    return refused(prepared, key, design, 'no-answer', [
+    return refused(prepared, key, design, [
       { kind: 'unrecorded-hold', names: held.unrecorded.map(valueRef) },
     ]);
 
@@ -1454,11 +1441,6 @@ function runPrepared(
   // means, apart from what the design is.
   const completed = isComplete(result);
 
-  // The centre, classified once by the engine (pointOutcome): a design resting on an assumed level
-  // has no compliance answer anywhere (the engine has already declined its range ends for the same
-  // reason); a sized design is read like a range end; the sized design answers for itself — it
-  // complies where it is feasible.
-  const outcome = evaluated.point;
   const outside = outsideIn(evaluated);
   // The centre's verdict, as the engine wrote it: the design verdict where the design is sized, the
   // sized-design verdict where the design sized elsewhere is held here.
@@ -1468,7 +1450,6 @@ function runPrepared(
       ? result.sizedVerdict
       : result.verdict;
   const centre: CompliancePoint = {
-    state: outcome?.state ?? 'no-answer',
     ...(outside.length ? { outside } : {}),
     ...(verdict ? { verdict } : {}),
   };
@@ -1477,7 +1458,6 @@ function runPrepared(
     ...(result.rangeEnds ?? []).map((e): CompliancePoint => ({
       rangeEnd: e.name,
       ...(e.corner ? { corner: e.corner } : {}),
-      state: e.state,
       ...(e.outside ? { outside: e.outside } : {}),
       ...(e.verdict ? { verdict: e.verdict } : {}),
     })),
@@ -1502,7 +1482,6 @@ function runPrepared(
     key,
     design,
     ...(held?.assumedSource.length ? { assumedSource: [...held.assumedSource] } : {}),
-    feasible: result.feasible,
     points,
     ...ends,
     result,
@@ -1637,19 +1616,11 @@ const checkedPointsOf = (
 // --- aggregation -------------------------------------------------------------
 
 export interface ConditionAggregate {
-  /**
-   * FEASIBILITY — one answer, about the design where it was sized: can this design type meet
-   * its spec at the base condition. Never a count and never moved by another condition or a
-   * range end. `no-answer`: the base run started and did not complete — except a run whose centre
-   * the engine reads as not complying (a solved wire with no crossing in the range the wiring
-   * gives it), which is `infeasible`. `not-run`: nothing was sized — no base condition, or its
-   * tables are not there.
-   */
-  readonly feasibility: 'feasible' | 'infeasible' | 'no-answer' | 'not-run';
-  /** The condition feasibility was asked at. Absent when the design was sized nowhere. */
+  /** The condition the design is sized at. Absent when it was sized nowhere. */
   readonly base?: ConditionKey;
   /** What the design is where it was sized: the design verdict of the base run's centre, with the
-   *  failed items it rests on. Absent where nothing was sized or the engine calculated nothing. */
+   *  failed items it rests on — one answer, never a count and never moved by another condition or a
+   *  range end. Absent where nothing was sized or the engine calculated nothing. */
   readonly verdict?: Verdict<DesignVerdict>;
   /** Every checked point — each range end of every condition and the centre of each condition the
    *  design is checked at — counted by its sized-design verdict; a point the engine calculated nothing at is
@@ -1673,19 +1644,6 @@ export interface ConditionAggregate {
     readonly read: number;
     readonly unreadable: number;
     readonly notCalculated: number;
-    readonly total: number;
-  };
-  /**
-   * COMPLIANCE — a count over points, never a single word: `total` is conditions × (the centre
-   * + every declared range end), and each point lands in exactly one bucket. Not-run and
-   * no-answer are counted apart and folded into neither verdict, so "complies at 5 of 9" can
-   * never hide whether the other four failed or were simply not answered.
-   */
-  readonly compliance: {
-    readonly complies: number;
-    readonly doesNotComply: number;
-    readonly noAnswer: number;
-    readonly notRun: number;
     readonly total: number;
   };
   /** The smallest hard-check relative margin over every point whose checks were measured, with
@@ -1724,53 +1682,16 @@ export interface ConditionAggregate {
   }[];
 }
 
-/** How a point is counted, in agreement with its verdict. A requirement that fails there decides it,
- *  so such a point does not comply although its run gave no complete answer. An undetermined point
- *  gives no answer although each of its checks passes, for example where an equation reads a name
- *  that nothing defines. */
-export function pointState(point: CompliancePoint): PointState {
-  const v = point.verdict?.verdict;
-  if (v === 'non-compliant' || v === 'infeasible' || v === 'no-operating-point')
-    return 'does-not-comply';
-  return v === 'undetermined' ? 'no-answer' : point.state;
-}
-
 /**
- * Fold per-condition runs into what a header can honestly say: feasibility and compliance,
- * answered apart, neither inferred from the other. A design that is feasible and loses a range
- * end at one corner is feasible and does not comply there — two facts, two places.
+ * Fold per-condition runs into what a header can honestly say: the verdict of the design where it
+ * is sized, and the count of the checked points by theirs, neither inferred from the other. A design
+ * that is feasible and loses a range end at one corner is feasible, and non-compliant there — two
+ * facts, two places.
  */
 export function aggregateConditionRuns(runs: readonly ConditionRun[]): ConditionAggregate {
   const unique = uniqueRuns(runs);
 
   const sized = unique.find((r) => r.design === 'sized');
-  // A base run that did not complete is no answer, unless the engine read its centre as a design
-  // that does not comply. A search that found no crossing is not that: its centre is no answer
-  // (see pointOutcome).
-  const feasibility: ConditionAggregate['feasibility'] = !sized
-    ? 'not-run'
-    : sized.state === 'evaluated'
-      ? sized.feasible
-        ? 'feasible'
-        : 'infeasible'
-      : sized.result
-        ? sized.points[0]?.state === 'does-not-comply'
-          ? 'infeasible'
-          : 'no-answer'
-        : 'not-run';
-
-  const compliance = { complies: 0, doesNotComply: 0, noAnswer: 0, notRun: 0, total: 0 };
-  const BUCKET = {
-    complies: 'complies',
-    'does-not-comply': 'doesNotComply',
-    'no-answer': 'noAnswer',
-    'not-run': 'notRun',
-  } as const;
-  for (const r of unique)
-    for (const pt of r.points) {
-      compliance[BUCKET[pointState(pt)]]++;
-      compliance.total++;
-    }
   const checkedPoints = {
     compliant: 0,
     nonCompliant: 0,
@@ -1824,13 +1745,11 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
     }
   }
   return {
-    feasibility,
     ...(sized ? { base: sized.key } : {}),
     ...(verdict ? { verdict } : {}),
     checkedPoints,
     ...(sizedVerdict ? { sizedVerdict } : {}),
     marginPoints: unreadPoints(unique, measured),
-    compliance,
     worst,
     ...(tightest ? { tightest } : {}),
     onLimit: [...onLimit].map(([id, points]) => ({ id, points })),
@@ -1923,8 +1842,9 @@ function readChecks(
  * The check that decides one point of a run: the worst failing hard check there, else the one
  * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
  * comparison. Read only where the point's checks were measured — the same points the aggregate's
- * tightest margin is read over — so `undefined` at a point not run, without an answer, or with no
- * finite margin. `index` is the point's place in run.points: 0 is the centre.
+ * tightest margin is read over — so `undefined` at a point not calculated, one that is
+ * undetermined or has no operating point, or one with no finite margin. `index` is the point's
+ * place in run.points: 0 is the centre.
  */
 export function pointCheck(run: ConditionRun, index: number): NamedMargin | undefined {
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);

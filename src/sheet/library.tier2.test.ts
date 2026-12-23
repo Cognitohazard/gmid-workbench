@@ -453,7 +453,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     const low = runSheet(withParams(doc, { V_out: 0.45 }), table, undefined, REFS);
     expect(low.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
     expect(low.checks.find((c) => c.id === 'region')!.status).toBe('fail');
-    expect(low.feasible).toBe(false);
+    expect(low.verdict?.verdict).toBe('non-compliant');
   });
 });
 
@@ -609,7 +609,7 @@ describe('tier-2 goldens: Widlar current source', () => {
     // The identity the search makes hold, to the search's own tolerance, and the check reading it.
     expect(Math.abs(res.values.delta_vgs - res.values.vgs_drop)).toBeLessThan(1e-6);
     expect(res.checks.find((c) => c.id === 'widlar-fixed-point')!.status).toBe('pass');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('sizes the output device at M_ratio times the reference width', () => {
@@ -696,7 +696,7 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
     expect(Math.abs(res.values.delta_vgs - res.values.vgs_drop)).toBeLessThan(1e-6);
     expect(relErr(res.values.m1__gm, 8 * res.values.m1__id)).toBeLessThan(1e-9);
     expect(res.checks.find((c) => c.id === 'gm-identity')!.status).toBe('pass');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 });
 
