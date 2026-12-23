@@ -433,8 +433,17 @@ needs to know:
 - **The noise over a band needs the slope of the flicker noise.** `noise_rms`, and `integratedNoise`
   of the core, take the slope as their fifth argument. A call with four arguments gives no number and
   says what to add. Add `ef` of the device whose corner the call reads, for example `M1__ef`.
+- **A device of a circuit is calculated at the voltages of its nodes.** Its `vds`, `vsb` and `vgs` are
+  differences of node voltages, and `bias` in its sizing report holds them. A voltage that the givens
+  state is compared with the nodes where another statement gives the node. The sizes then follow the
+  nodes, and the wiring check raises a difference, or a voltage that gives no number. Where the givens
+  state no `vsb`, the device is read at the one of its nodes, so `assumed` does not list `vsb`.
+  - `terminals` of a result and of a block report, and the type `DevicePoint`, are gone. Read `bias`,
+    `vgs` and `id` of `sizing`.
+  - `runCaveats` takes the result alone.
 - **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
-  block reports no sizing and no checks instead of a design sized on its own defaults. A finding
+  block reports no sizing and no checks instead of a design sized on its own defaults. The exception
+  is a voltage of a device that its nodes give. A finding
   that follows from a block whose outputs were withheld is not listed. The block's own finding is,
   and one `sheet-follow-on` info line for each failed item says how many values, requirements and
   transistors wait on it. The item of each says what it waits on. A finding that validation and
