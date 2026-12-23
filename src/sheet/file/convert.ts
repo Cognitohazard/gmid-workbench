@@ -31,6 +31,7 @@ import { sanitizeSheet, sheetRefusal } from '../load';
 import { resolveSheetRefs, type SheetRefHit, type SheetRefIndex } from '../resolve';
 import { treeOf, type SheetTree } from '../structure';
 import {
+  DESCRIPTIVE_KEYS,
   DEVICE_NAMES,
   GROUND,
   IDENTIFIER,
@@ -240,16 +241,8 @@ const TERMINAL_VOLTAGES: Readonly<Record<string, readonly ['g' | 'd' | 's', 's' 
  *  but these: a length, a voltage and gm/ID. */
 const LIMITED_BY_TABLE: ReadonlySet<string | undefined> = new Set(['m', 'V', '1/V', 'S/A']);
 
-/** The keys of an old sheet whose text is for its reader. */
-const PROSE: ReadonlySet<string> = new Set([
-  'title',
-  'description',
-  'label',
-  'note',
-  'justification',
-  'unit',
-  'displayUnit',
-]);
+/** The keys of an old sheet whose value is an object with names that the designer chose. */
+const NAMED: ReadonlySet<string> = new Set(['params', 'levels', 'ports', 'set']);
 
 /** An entry without the keys that it has no value for. */
 const only = <T extends object>(entry: T): T =>
@@ -351,12 +344,15 @@ class Conversion {
   private withNewBlocks(at: readonly number[]): SheetDoc {
     const { blocks } = this.old;
     const bare = blocks?.map((b, i) => (at.includes(i) ? only({ ...b, doc: undefined }) : b));
-    const renamed = (x: unknown): unknown => {
+    // A param of a block or a node can have the name of a key that holds text (`chosen`).
+    const renamed = (x: unknown, chosen = false): unknown => {
       if (typeof x === 'string') return this.newNames(x);
-      if (Array.isArray(x)) return x.map(renamed);
+      if (Array.isArray(x)) return x.map((item) => renamed(item));
       if (!isObject(x)) return x;
       return Object.fromEntries(
-        Object.entries(x).map(([k, v]) => [k, PROSE.has(k) ? v : renamed(v)]),
+        Object.entries(x).map(([k, v]) =>
+          !chosen && DESCRIPTIVE_KEYS.has(k) ? [k, v] : [k, renamed(v, !chosen && NAMED.has(k))],
+        ),
       );
     };
     return renamed(only({ ...this.old, blocks: bare })) as SheetDoc;

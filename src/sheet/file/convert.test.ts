@@ -351,6 +351,18 @@ describe('the sheets of the blocks', () => {
     expect(file!.sheets![0].sheet.transistors!.map((t) => t.name)).toEqual(['ref']);
   });
 
+  it('get each value under its new name, also one with the name of a key that holds text', () => {
+    const params = { I_ref: 'I1', note: 'a__W', width: 'a__W' };
+    const sheet = { ...changed, params: [...changed.params, { name: 'note', value: 1 }] };
+    const blocks = [bias('a'), bias('b', { doc: sheet, params }), bias('c', { ref: 'x', params })];
+    const { file } = convert(old({ blocks }), [], { library: REFS });
+    expect(file!.blocks!.map((b) => [b.params?.note, b.params?.width])).toEqual([
+      [undefined, undefined],
+      ['a.ref.W', undefined],
+      ['a.ref.W', 'a.ref.W'],
+    ]);
+  });
+
   it('are still to find where neither the block nor the library has one', () => {
     const { file, report } = convert(old({ blocks: [bias('a')] }));
     expect(file!.sheets).toBeUndefined();

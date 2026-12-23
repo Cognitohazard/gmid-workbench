@@ -43,6 +43,20 @@ export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const isObject = (x: unknown): x is Record<string, unknown> =>
   !!x && typeof x === 'object' && !Array.isArray(x);
 
+/**
+ * The keys of a sheet, and of each entry of its lists, that hold text for its reader and change no
+ * result. A param of a block or a node can have the name of such a key, so an object whose keys are
+ * names that the designer chose must not be read with this list.
+ */
+export const DESCRIPTIVE_KEYS: ReadonlySet<string> = new Set([
+  'title',
+  'description',
+  'label',
+  'note',
+  'justification',
+  'displayUnit',
+]);
+
 /** Whether an expression parses at all — distinct from namesOf, whose empty result also describes
  *  a legal literal like "0.9". */
 export function parses(expr: string): boolean {
