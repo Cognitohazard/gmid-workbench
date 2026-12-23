@@ -4,7 +4,7 @@
 // every corner it counts, the rows of the sensitivity tables, and the corners list naming every corner
 // the count counts over several conditions.
 
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   addSheet,
   confirmImport,
@@ -24,6 +24,12 @@ async function fiveT(page: Page) {
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   return sp;
+}
+
+async function setParam(sp: Locator, name: string, value: string) {
+  const field = sp.locator(`.svar[data-param="${name}"] .num`);
+  await field.fill(value);
+  await field.press('Enter');
 }
 
 test('sheet panel: checks, fields and warnings read in the designer’s words', async ({ page }) => {
@@ -197,7 +203,9 @@ test('corners: a condition with no table for a device gives its reason once', as
   await expect(ss.locator('.sedge', { hasText: 'has no table' })).toHaveCount(0);
 });
 
-test('a feasible headline names each corner that gave no answer, and why', async ({ page }) => {
+test('a corner that gives no answer decides the verdict, and the line names it and why', async ({
+  page,
+}) => {
   await page.goto('/');
   await loadDemo(page);
   // The 5T OTA's p-channel loads are bound to the one p-channel device loaded.
@@ -205,34 +213,25 @@ test('a feasible headline names each corner that gave no answer, and why', async
   await confirmImport(page);
   await selectTable(page, 'nmos_demo');
   const sp = await fiveT(page);
-  // Relax the offset target so the design holds where it was sized, and claim a common-mode
-  // range whose upper end no tail-node position reaches.
-  const vos = sp.locator('.svar[data-param="vos_target"] .num');
-  await vos.fill('30m');
-  await vos.press('Enter');
-  const hi = sp.locator('.svar[data-param="CM_hi"] .num');
-  await hi.fill('1.7');
-  await hi.press('Enter');
-  await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
+  // With a relaxed offset target every corner complies.
+  await setParam(sp, 'vos_target', '30m');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 3 of 3 corners');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  const lead = sp.locator('[data-verdict-sentence] .slead');
-  // The line names the tightest of the Requirements group, the offset, though a physical limit
-  // (the common mode, +10 %) is nearer its own.
-  await expect(lead).toContainText(
-    /^\s*Feasible at tt\s+tightest offset \+18\u00a0%\s+least headroom \w+\s+\d+\u00a0mV/,
+  // No position of the tail node reaches the upper end of this common-mode range.
+  await setParam(sp, 'CM_hi', '1.7');
+  await expect(sp.locator('[data-compliance]')).toHaveText(
+    'Complies at 2 of 3 corners · 1 undetermined',
   );
-  const tight = lead.locator('[data-tightest]');
-  await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
-  // The badge stays the verdict where the design was sized; the headline says the open corner.
-  await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
-  await expect(lead.locator('[data-open-corner]')).toHaveText(
-    'At CM_dc\u00a0=\u00a01.7\u00a0V, the result is undetermined.',
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  const lead = sp.locator('[data-verdict-sentence] .slead');
+  await expect(lead).toContainText(
+    /^\s*Undetermined at CM_dc\u00a0=\u00a01\.7\u00a0V\s+No value of/,
   );
   // The reason follows as a sentence of its own, in the engine's words.
   await expect(lead.locator('[data-open-reason]')).toHaveText(/^No value of V_tail .+\.$/);
   // On a narrow window the undetermined chip wraps its reason; nothing is cut.
   await page.setViewportSize({ width: 400, height: 900 });
-  // The headline wraps around a name and its value, never inside them: "CM_dc = 1.7 V" and each
+  // The line wraps around a name and its value, never inside them: "CM_dc = 1.7 V" and each
   // number with its unit stay on one line.
   expect(
     await splitAcrossLines(lead, /\w+\s=\s[\d.]+\s[pnµm]?V|[\d.]+\s[pnµm]?V|[\d.]+\s%/g),
@@ -243,7 +242,7 @@ test('a feasible headline names each corner that gave no answer, and why', async
   expect(cut).toBe(false);
 });
 
-test('over several conditions the feasible headline says each open corner once per condition', async ({
+test('over several conditions the line names the first corner with no answer, and the rest under why', async ({
   page,
 }) => {
   await page.goto('/');
@@ -258,22 +257,24 @@ test('over several conditions the feasible headline says each open corner once p
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
-  for (const [name, v] of [
-    ['vos_target', '30m'],
-    ['CM_hi', '1.7'],
-  ]) {
-    const f = sp.locator(`.svar[data-param="${name}"] .num`);
-    await f.fill(v);
-    await f.press('Enter');
-  }
+  await setParam(sp, 'vos_target', '30m');
+  await setParam(sp, 'CM_hi', '1.7');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('[data-compliance]')).toContainText('undetermined');
-  const open = sp.locator('[data-verdict-sentence] [data-open-corner]');
-  await expect(open.first()).toBeVisible();
+  await expect(sp.locator('[data-compliance]')).toHaveText(
+    'Complies at 4 of 6 corners · 2 undetermined',
+  );
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
+    /^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V\s/,
+  );
+  const why = sp.locator('[data-verdict-sentence] [data-why]');
+  await why.locator('summary').click();
   // Each sentence names where; no two sentences say the same thing.
-  const texts = await open.allInnerTexts();
+  const texts = await why.locator('p').allInnerTexts();
   expect(new Set(texts).size).toBe(texts.length);
-  for (const t of texts) expect(t).toMatch(/^At .+, the result is undetermined/);
+  expect(
+    texts.filter((t) => t.includes('ss, −40\u00a0°C, CM_dc\u00a0=\u00a01.7\u00a0V')),
+  ).toHaveLength(1);
 });
 
 test('device properties: at 400 px the table scrolls inside its own box and the page does not', async ({
@@ -430,7 +431,7 @@ test('sheet panel at 400 px: the critical box stands at the right end of the nam
   expect(wide[0]).toBeLessThanOrEqual(wide[1]);
 });
 
-test('a sized design that complies with a corner open gives its values and names the open corner', async ({
+test('a design checked at another condition is feasible only where both conditions comply', async ({
   page,
 }) => {
   await page.goto('/');
@@ -445,33 +446,30 @@ test('a sized design that complies with a corner open gives its values and names
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
-  // A gain target the design meets at ss too, an offset target it meets, and a common-mode range
-  // whose upper end no tail-node position reaches.
-  for (const [name, v] of [
-    ['Av_target', '15'],
-    ['vos_target', '30m'],
-    ['CM_hi', '1.7'],
-  ]) {
-    const f = sp.locator(`.svar[data-param="${name}"] .num`);
-    await f.fill(v);
-    await f.press('Enter');
-  }
-  // Hold the design sized at tt, at ss.
+  await setParam(sp, 'Av_target', '15');
+  await setParam(sp, 'vos_target', '30m');
+  await setParam(sp, 'CM_hi', '1.2');
+  // Check the design sized at tt at ss.
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
-    'ss · −40\u00a0°C, with the hardware sized at tt',
+    'sized at tt, checked at ss · −40\u00a0°C',
   );
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
-  // The line names the condition and where the hardware was sized, and says the open corner apart.
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 6 of 6 corners');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  // The line names the tightest of the Requirements group, the offset, though a physical limit
+  // (the common mode, +9 %) is nearer its own. The value names the point that it is read at.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^\s*Compliant at ss, −40\u00a0°C, with the hardware sized at tt\s+tightest \w+ \+\d+\u00a0%/,
+    /^\s*Feasible at 2 of 2 conditions\s+tightest offset \+\d+\u00a0% at ss, −40\u00a0°C, CM_dc\s=\s1\.2\u00a0V\s+least headroom \w+\s+\d+\u00a0mV at tt/,
   );
-  await expect(lead).not.toContainText('design point');
-  await expect(lead.locator('[data-open-corner]')).toHaveText(
-    'At CM_dc\u00a0=\u00a01.7\u00a0V, the result is undetermined.',
+  await expect(lead.locator('[data-tightest] [data-ref="requirement::offset-spec"]')).toHaveText(
+    'offset',
   );
+  // One corner without an answer at either condition leaves the sheet undetermined.
+  await setParam(sp, 'CM_hi', '1.7');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(lead).toContainText(/^\s*Undetermined at tt, CM_dc\u00a0=\u00a01\.7\u00a0V/);
 });

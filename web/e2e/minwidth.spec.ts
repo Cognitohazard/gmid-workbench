@@ -89,6 +89,9 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
   await expect(sp.locator('[data-corner-row^="ss"] .ccd')).toHaveText(
     /^\s*smallest width, the same at every corner\s*$/,
   );
+  await expect(sp.locator('[data-verdict-sentence] .slead')).toHaveText(
+    /^\s*Non-compliant at 2 of 2 conditions\s+✗\s*smallest width\s*126\.4\u00a0nm \/ 420\u00a0nm −70\u00a0%\s*$/,
+  );
   await sheetTab(sp, 'details');
   await expect(sp.locator('[data-widths-note]')).toHaveCount(0);
 

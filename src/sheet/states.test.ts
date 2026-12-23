@@ -12,9 +12,11 @@ import {
   OPEN_RULINGS,
   causeFits,
   failsCause,
+  sheetVerdictOf,
   sizedVerdictOf,
   noSolutionCause,
   verdictOf,
+  worstOf,
   type CannotEvaluateData,
   type NotReadData,
   type NoCrossingData,
@@ -24,6 +26,7 @@ import {
   type ItemRef,
   type SearchData,
   type NoSolutionRead,
+  type SizedVerdict,
   type Verdict,
   type WithheldOn,
 } from './states';
@@ -231,6 +234,81 @@ group('the verdict, by four rules in order', () => {
     expect(sizedVerdictOf([sheet, failed('value', 'z', notEvaluated)]).verdict).toBe(
       'undetermined',
     );
+  });
+});
+
+group('the verdict over several points of one design', () => {
+  /** The point where the design is sized, and then the points where it is checked. */
+  const over = (
+    sized: SizedVerdict | undefined,
+    ...checked: readonly (SizedVerdict | undefined)[]
+  ) =>
+    [sized, ...checked].map((v, at) => ({
+      at,
+      sized: at === 0,
+      ...(v ? { verdict: { verdict: v } } : {}),
+    }));
+
+  it('is infeasible where the engine proved at the design point that no design exists', () => {
+    expect(sheetVerdictOf(over('no-operating-point', undefined))).toEqual({
+      verdict: 'infeasible',
+      decidedBy: [0],
+    });
+  });
+
+  it('is non-compliant where a critical requirement fails at any point', () => {
+    expect(sheetVerdictOf(over('compliant', 'compliant', 'non-compliant'))).toEqual({
+      verdict: 'non-compliant',
+      decidedBy: [2],
+    });
+    expect(sheetVerdictOf(over('non-compliant', 'compliant'))?.decidedBy).toEqual([0]);
+  });
+
+  it('is non-compliant where the sized design has no operating point at a checked point', () => {
+    expect(sheetVerdictOf(over('compliant', 'no-operating-point'))).toEqual({
+      verdict: 'non-compliant',
+      decidedBy: [1],
+    });
+    // A requirement that fails elsewhere decides first.
+    expect(sheetVerdictOf(over('compliant', 'no-operating-point', 'non-compliant'))).toEqual({
+      verdict: 'non-compliant',
+      decidedBy: [2],
+    });
+  });
+
+  it('is undetermined where a point is undetermined or was not calculated, and nothing fails', () => {
+    expect(sheetVerdictOf(over('compliant', 'undetermined', undefined))).toEqual({
+      verdict: 'undetermined',
+      decidedBy: [1, 2],
+    });
+  });
+
+  it('is feasible where every point complies', () => {
+    expect(sheetVerdictOf(over('compliant', 'compliant'))).toEqual({
+      verdict: 'feasible',
+      decidedBy: [],
+    });
+  });
+
+  it('lets a point that fails decide while another one is undetermined', () => {
+    expect(sheetVerdictOf(over('compliant', 'undetermined', 'non-compliant', undefined))).toEqual({
+      verdict: 'non-compliant',
+      decidedBy: [2],
+    });
+  });
+
+  it('gives no verdict where the engine calculated no point', () => {
+    expect(sheetVerdictOf([])).toBeUndefined();
+    expect(sheetVerdictOf(over(undefined, undefined))).toBeUndefined();
+    expect(worstOf(over(undefined))).toBeUndefined();
+  });
+
+  it('gives the worst of the points in the words of one point', () => {
+    expect(worstOf(over('no-operating-point', 'compliant'))?.verdict).toBe('no-operating-point');
+    expect(worstOf(over('compliant', 'compliant'))).toEqual({
+      verdict: 'compliant',
+      decidedBy: [],
+    });
   });
 });
 
@@ -2099,7 +2177,22 @@ group('the line of an undetermined verdict', () => {
           path: [],
           name: '',
           end: 'cm-lo',
-          cause: { kind: 'cannot-evaluate', data: { why: 'syntax', name: '((', reason: '' } },
+          cause: {
+            kind: 'cannot-evaluate',
+            data: {
+              why: 'syntax',
+              name: '((',
+              reason: '',
+              rangeEnd: { name: 'cm-lo', param: 'V_tail', expression: '((' },
+            },
+          },
+        },
+        {
+          kind: 'value',
+          path: [],
+          name: 'gain',
+          end: 'cm-hi',
+          cause: { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'gain', reason: '' } },
         },
         {
           kind: 'search',
@@ -2115,6 +2208,7 @@ group('the line of an undetermined verdict', () => {
     const lines = verdictText(v);
     expect(lines.map(lineText)).toEqual([
       'The verdict is undetermined, because the entry of range end cm-lo is not well formed.',
+      'The verdict is undetermined, because gain gives no number at range end cm-hi.',
       'The verdict is undetermined, because the engine could not calculate V_tail.',
     ]);
     expect(lines[0].find((sg) => sg.kind === 'name')).toEqual({ kind: 'name', text: 'cm-lo' });

@@ -26,12 +26,13 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 **A result has one verdict.** Read `verdict.verdict` of a result, where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. A script that tests `feasible` for true now tests `verdict.verdict === 'feasible'`. A sheet with a mistyped name in an equation, or with a voltage classed `assumed`, reads `undetermined`. The screen shows the same word, except for a sheet that validation refuses. The screen shows `not calculated` for that sheet, and `runSheet` still gives a verdict. The other results change as follows:
 
+- The verdict follows the worst point that is checked, and `verdict.decidedBy` lists the points that decide it. Read `designPoint` for the design point alone.
 - A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant` for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A fourth word, `no-operating-point`, means that the tool proved that there is none. A point that was not calculated has no `verdict`. This field also replaces the function `pointState`.
 - A block has `verdict` where it is sized and `sizedVerdict` in a corner check, in place of `feasible`.
 - A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. One sample of it has `verdict` and `complete`.
 - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement passes, in place of a verdict for each cell of a grid.
 - `stopLines` gives the text of a sample without a design, with its fix, in place of `stopFix`.
-- `aggregateConditionRuns` gives `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`. `checkedPoints` leaves out the design point.
+- `aggregateConditionRuns` gives `verdict` in place of `feasibility`, over every point of every condition. It gives `checkedPoints` in place of `compliance`, and that count includes the design point.
 - A sized netlist (`sizedNetlist`) has `verdict` in place of `feasible`.
 - `verdict.missed` lists the advisory requirements that fail. `verdict.notCalculated` lists the advisory requirements that give no number.
 

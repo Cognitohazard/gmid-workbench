@@ -94,10 +94,10 @@ node voltage. A block closes when each residual is within the loop-closure toler
 ## Compliance
 
 Compliance is the answer to the second question about a design. It tells if the one design that the
-run sized still works at each point where it is checked. The verdicts of a sized design are defined
-in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The
-result writes them as `compliant`, `non-compliant`, `no-operating-point` and `undetermined`
-(`SizedVerdict`). A point that the engine did not calculate has no verdict. See [Two questions:
+run sized works at one point where it is checked. The words of a point are defined in [Architecture
+rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The result writes them as
+`compliant`, `non-compliant`, `no-operating-point` and `undetermined` (`SizedVerdict`). A point that
+the engine did not calculate has no verdict. See [Two questions:
 feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 ## Condition
@@ -117,8 +117,8 @@ compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 A corner check evaluates the sized design at a corner. The widths, the lengths and the currents
 that the base run sized stay fixed, and only the operating point settles again. Its verdict is
-compliant, non-compliant, no operating point or undetermined. See [What "the same design" means at
-a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
+compliant, non-compliant, no operating point or undetermined, and the verdict of the sheet follows
+the worst one. See [What "the same design" means at a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 
 ## Corner selection
 
@@ -205,12 +205,13 @@ result names the quantity, the missing column and the form used. Each sized devi
 ## Feasibility
 
 Feasibility is the answer to the first question about a design. It tells if the design type can
-meet the specification at the condition where it is sized. The verdict of the design point gives the
+meet the specification at every point where it is checked. The verdict of the sheet gives the
 answer, and the result writes it in `verdict`. See [Feasibility](sheet-format.md#feasibility).
 
 ## Feasible
 
-Feasible is one of the four verdicts of a design. It is defined in
+Feasible is one of the four verdicts of a sheet. It is about every point that is checked, and the
+word for one point is [compliant](#compliance). It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Floating node
@@ -288,9 +289,11 @@ imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](she
 
 ## Infeasible
 
-Infeasible is one of the four verdicts of a design. It is defined in
+Infeasible is one of the four verdicts of a sheet. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only the
-cause `no-solution` makes a design infeasible. See
+cause `no-solution` where the design is sized makes a sheet infeasible. At a corner, that cause means
+that these sizes have no operating point there, and the sheet is
+[non-compliant](#non-compliant). See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
 ## Input range
@@ -337,9 +340,10 @@ two are equally near. The screen marks the nominal condition with a star. See
 
 ## Non-compliant
 
-Non-compliant is a verdict of a design and of a sized design. It is defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only a
-critical check that fails makes a design non-compliant.
+Non-compliant is a verdict of a sheet and of one point. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. A point is
+non-compliant where a critical check fails. A sheet is non-compliant where one of its points is, or
+where the sized design has no operating point at a corner.
 
 ## Operating axes
 
@@ -566,7 +570,8 @@ reads it, for example a length of 0.5 m. The line under the title counts these v
 
 ## Undetermined
 
-Undetermined is a verdict of a design and of a sized design. It is defined in
+Undetermined is a verdict of a sheet and of one point. A point that the engine did not calculate
+also leaves the sheet undetermined. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Value column
@@ -576,8 +581,9 @@ example `id` or `gm`. See [Value columns](mostab-format.md#value-columns).
 
 ## Verdict
 
-A verdict is the label of the result of a design or a sized design. The four verdicts of a design and
-the four of a sized design are defined in
+A verdict is the label of the result of a sheet, or of one point where it is checked. The verdict of
+the sheet follows the worst point: the design point, each end of the operating range and each
+condition that you check at. The four verdicts of a sheet and the four of a point are defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The keys
 are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
 [The checks and the verdict](ui.md#the-checks-and-the-verdict).

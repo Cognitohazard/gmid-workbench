@@ -16,10 +16,11 @@
 import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
+import { endMeasured, type RunChecks } from '../sheet/readable';
 import { isComplete } from '../sheet/states';
 import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
-import { checkMarginText } from '../sheet/quantity';
+import { checkMarginText, sameMargin } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
 import {
   bindingCheck,
@@ -37,6 +38,8 @@ import {
   noiseSourcesIn,
   outsideIn,
   PATH_SEP,
+  rangeEndNames,
+  rangePoints,
   refusedIn,
   resolvedSheet,
   runSheet,
@@ -53,6 +56,7 @@ import type {
   DesignVerdict,
   DeviceResolver,
   NamedMargin,
+  RangeEndReport,
   SheetCheck,
   SheetDoc,
   SheetRefEntry,
@@ -194,8 +198,15 @@ export interface SpecMismatch {
 // The result shape
 // ---------------------------------------------------------------------------------------
 
+/** Where a value of a candidate was read, where that is not its design point. */
+interface Placed {
+  /** The range end, as a text names it (rangeEndNames): "CM_dc = 950 mV". Absent at the design
+   *  point. */
+  place?: string;
+}
+
 /** An advisory target that a design misses. */
-export interface MissedTarget {
+export interface MissedTarget extends Placed {
   /** The field of the spec that gives the target. Absent where the spec gives none, so the target
    *  is the sheet's own. */
   name?: TargetName;
@@ -210,10 +221,11 @@ export interface MissedTarget {
 /**
  * What happened to one candidate, in three states that must never be conflated:
  *
- * - `closed` — a feasible point was found (at the sheet's defaults, or by the search).
- * - `did-not-close` — there was a failing check to search against, and no feasible point was
- *   reached inside the budget or the round cap. This is a statement about the SEARCH, never
- *   about the design. It INCLUDES the case where the budget admitted no search round at all —
+ * - `closed` — a feasible design was found (at the sheet's defaults, or by the search): it meets
+ *   every critical requirement at its design point and at every end of its operating range.
+ * - `did-not-close` — no feasible point was reached inside the budget or the round cap, although
+ *   there was a failing check to search against or a design that passes at its design point and not
+ *   at every range end. This is a statement about the SEARCH, never about the design. It INCLUDES the case where the budget admitted no search round at all —
  *   which is not an edge case: on a real PDK table one evaluation of a solved OTA costs
  *   ~180 ms, so a wall-clock budget can expire before a knob is scanned, and that is expected
  *   to be a common outcome there. `cause` always leads with what stopped the search, and any
@@ -253,13 +265,14 @@ export interface PickerCandidate {
    *  only knobs the search MOVED: a current the author already shipped at its minimum bounds the
    *  reported number just as hard, and the back-off has nothing left to do there. */
   currentAtRangeFloor: boolean;
-  /** The worst hard-check margin among the checks that COULD BE EVALUATED at the reported point,
-   *  with the check that owns it — defined whether or not anything fails, so a closed candidate
-   *  still says how much room it has. */
-  worstMargin?: NamedMargin;
-  /** The worst FAILING hard check at the reported point. Undefined on a closed candidate, and
-   *  also on an infeasible one whose failure is not a check — which is why `cause` exists. */
-  bindingCheck?: NamedMargin;
+  /** The worst hard-check margin among the checks that COULD BE EVALUATED for the reported design,
+   *  at its design point and at each range end that was checked, with the check that owns it —
+   *  defined whether or not anything fails, so a closed candidate still says how much room it has. */
+  worstMargin?: NamedMargin & Placed;
+  /** The worst FAILING hard check of the reported design over those same points. Undefined on a
+   *  closed candidate, and also on an infeasible one whose failure is not a check — which is why
+   *  `cause` exists. */
+  bindingCheck?: NamedMargin & Placed;
   /** Why this candidate is not closed, in sentences, always present when it is not. It carries
    *  every fact that applies: what stopped the search, where the search ran, then the binding
    *  check, any error-severity warning, and what to change. Never left blank next to a red
@@ -275,7 +288,7 @@ export interface PickerCandidate {
   missed?: MissedTarget[];
   /** The advisory targets that give no number at the reported point, in the same order. Absent when
    *  each gives one. */
-  notCalculated?: Pick<MissedTarget, 'name' | 'id'>[];
+  notCalculated?: Pick<MissedTarget, 'name' | 'id' | 'place'>[];
   /** Spec fields this sheet consumed, by name. */
   specApplied: string[];
   /** Spec fields this sheet had no use for, with the reason each was dropped. */
@@ -284,9 +297,10 @@ export interface PickerCandidate {
    *  consumed 1 of 9 supplied fields is not comparable with one that consumed 9, and a
    *  consumer must not rank them against each other on that basis. */
   specCoverage: { consumed: number; supplied: number };
-  /** Full sheet evaluations charged to this candidate. It can exceed `budget.evalBudget` by one: the screening
-   *  evaluation is not optional — a candidate the picker never evaluated has nothing to say —
-   *  so it is charged rather than gated. */
+  /** Full sheet evaluations charged to this candidate, where each range end is one. Two of them are
+   *  charged and never gated, so the count can exceed `budget.evalBudget`: the screening evaluation,
+   *  because a candidate the picker never evaluated has nothing to say, and the check of the range
+   *  ends, because a design that was not checked there is not known to be feasible. */
   evals: number;
   /** Wall-clock spent, from the injected clock. Reads 0 when no clock was supplied. */
   elapsedMs: number;
@@ -294,7 +308,8 @@ export interface PickerCandidate {
    *  numbers that bounded it. */
   budget: { evalBudget: number; msBudget: number };
   /** Whether a budget ran out during the search (as opposed to closing, stalling, or reaching
-   *  the round cap). `cause` states it in words; this is the flag to branch on. */
+   *  the round cap). `cause` states it in words where the search did not close. On a closed
+   *  candidate, a lower current may still pass. */
   budgetExhausted: boolean;
   /** Which of the two budgets ran out. Absent when neither did. */
   limit?: 'evaluations' | 'time';
@@ -340,10 +355,14 @@ const PICKER_ROUND_CAP = 8;
  *  margin is flat nearby and only moves after a 5x change, which a short step never reaches. */
 const PICKER_SCAN_POINTS = 7;
 
-/** Bisection steps in the current back-off, after the one probe at the floor. Six halvings
- *  resolve the scale factor to under 2% of the range they start from — finer than the
- *  authored slider granularity the answer is reported against. */
+/** Bisection steps in the last step (leastCurrent), between a factor that fails and one that
+ *  passes. Six halvings resolve the factor to under 2% of the range they start from — finer than
+ *  the authored slider granularity the answer is reported against. */
 const PICKER_BISECT_STEPS = 6;
+
+/** The factors that the last step raises the currents by, one after the other, until a design that
+ *  fails at a range end passes. */
+const PICKER_RAISES = [1.05, 1.15, 1.35, 1.7, 2.5];
 
 /** The unit that marks a knob as current-class, for the back-off stage and for the report of
  *  whether the current landed on the author's floor. */
@@ -420,10 +439,9 @@ function afford(m: Meter, n: number): boolean {
  * Descending on the currently-binding check alone is what makes a multi-check search chase its own
  * tail, so the objective is the minimum over every hard check the evaluation could measure.
  *
- * It is a FEASIBILITY objective and nothing else. Whether a design, once found, still works at
- * the ends of its claimed operating range is a question about that one design held fixed; it is
- * asked of the design a designer picks, not searched for here — the sheet's operating range is
- * dropped before anything is evaluated (see pickTopology), so no range end can move this number.
+ * It is read at the design point alone, which keeps each evaluation of the search as short as it
+ * can be: the operating range is left out of every document that the search evaluates. The last step
+ * (leastCurrent) asks the design that the search found at the range ends.
  *
  * A point where the evaluation did not complete — a solve that never landed — has NO DESIGN, and
  * its check margins were read wherever the solve stopped. It is still ordered by its own worst
@@ -442,7 +460,7 @@ function scoreResult(res: SheetResult): number {
   return isComplete(res) ? s : noDesign(s);
 }
 
-/** Whether an evaluation closes the sheet: its verdict is feasible. */
+/** Whether an evaluation closes the sheet: it is feasible over every point that the document asks. */
 const closes = (res: SheetResult): boolean => res.verdict?.verdict === 'feasible';
 
 /** Whether one sample of a sweep closes the sheet: its verdict is feasible. */
@@ -498,7 +516,8 @@ const FULL_REASON = 'Open the sheet for the full reason.';
  * Why a sheet has no feasible design, for a table cell: what ended the search, one cause, one fix.
  * The end of the search comes first, because a margin at the point where a search was cut off
  * moves with the cut: one sheet at one spec read from -42 % to -166 % as the limit changed. The
- * cause is the failing requirement with the worst margin, at a point that the text names. Where no
+ * cause is the failing requirement with the worst margin, at a point that the text names: a range end
+ * by its value, where the design passes at its design point. Where no
  * requirement fails, it is the sheet's own account of its verdict, for example a block whose
  * device is not loaded. Where the sheet says more, the text ends by saying where to read it. Never
  * blank, because an empty reason beside a red verdict reads as a defect in the tool.
@@ -509,21 +528,30 @@ function causeOf(
   refs: SheetRefIndex | undefined,
   { stop, moved }: { stop?: Stopped; moved: boolean },
 ): string {
-  const b = bindingCheck(res);
+  const b = worstOver(res, bindingCheck);
+  const v = res.verdict;
+  const end = b ? b.end?.name : v?.failed[0]?.end;
+  const at = end === undefined ? undefined : `At ${placeOf(doc, res, end)}`;
+  const own = moved ? 'There' : "With the sheet's own choices";
+  // A run that is not complete has its own reason beside the requirement.
   const said = b
     ? {
-        text: `${moved ? 'There' : "With the sheet's own choices"}, ${failText(res, doc, b.id, refs)}`,
+        text: `${at ?? own}, ${failText(b.run, doc, b.id, refs)}`,
         fix: false,
-        // A run that is not complete has its own reason beside the requirement.
-        cut: !isComplete(res),
+        cut: !isComplete(b.run),
       }
-    : res.verdict
-      ? verdictBrief(res.verdict, res.items, REASON_CHARS)
+    : v
+      ? verdictBrief(v, res.items, REASON_CHARS)
       : { text: '', fix: false, cut: false };
+  if (at && !b && said.text) {
+    const word = res.rangeEnds?.find((e) => e.name === end)?.verdict?.verdict;
+    const has = word === 'no-operating-point' ? 'the design has' : 'the design is';
+    said.text = `${at}, ${has} ${VERDICT_WORDS[word ?? 'not-calculated']}. ${said.text}`;
+  }
   const cause =
     said.text ||
     (res.warnings.find((x) => x.severity === 'error')?.message ??
-      `The verdict is ${VERDICT_WORDS[res.verdict?.verdict ?? 'not-calculated']}.`);
+      `The verdict is ${VERDICT_WORDS[v?.verdict ?? 'not-calculated']}.`);
   const fix = said.fix ? undefined : stop?.fix;
   return [
     stop?.why,
@@ -535,10 +563,44 @@ function causeOf(
     .join(' ');
 }
 
+/** A range end of a run, as a text names it: "CM_dc = 950 mV". */
+const placeOf = (doc: SheetDoc, res: SheetResult, end: string): string =>
+  rangeEndNames(doc, res.rangeEnds).get(end) ?? end;
+
+/** The check that `of` names over a run: at its design point, or at the range end where its margin is
+ *  smaller, with the run it was read in. A range end counts where its margins may be read
+ *  (endMeasured). */
+function worstOver(
+  res: SheetResult,
+  of: typeof limitingCheck,
+):
+  | (NamedMargin & { run: RunChecks & Pick<SheetResult, 'items'>; end?: RangeEndReport })
+  | undefined {
+  let worst: ReturnType<typeof worstOver>;
+  for (const end of [undefined, ...(res.rangeEnds ?? []).filter(endMeasured)]) {
+    const run = end ?? res;
+    const found = of(run);
+    if (found && (!worst || found.marginPct < worst.marginPct))
+      worst = { ...found, run, ...(end ? { end } : {}) };
+  }
+  return worst;
+}
+
+/** A margin of worstOver as a candidate reports it, with the range end that it was read at. */
+function placed(
+  m: ReturnType<typeof worstOver>,
+  doc: SheetDoc,
+  res: SheetResult,
+): (NamedMargin & Placed) | undefined {
+  if (!m) return undefined;
+  const { run: _run, end, ...margin } = m;
+  return { ...margin, ...(end ? { place: placeOf(doc, res, end.name) } : {}) };
+}
+
 /** A requirement that fails, in the sheet's words: its label with the block it is in, and both
  *  sides in the unit that the sheet shows them in. */
 function failText(
-  res: SheetResult,
+  res: RunChecks,
   doc: SheetDoc,
   id: string,
   refs: SheetRefIndex | undefined,
@@ -703,18 +765,22 @@ function missedTargetsOf(
   fields: readonly string[],
 ): Pick<PickerCandidate, 'missed' | 'notCalculated'> {
   const missed: MissedTarget[] = [];
-  const notCalculated: Pick<MissedTarget, 'name' | 'id'>[] = [];
+  const notCalculated: NonNullable<PickerCandidate['notCalculated']> = [];
   for (const { check: c, field } of targetsOf(doc, fields)) {
     const own = (i: { path: readonly string[]; name: string }): boolean =>
       i.path.length === 0 && i.name === c.id;
     const named = { ...(field ? { name: field.name } : {}), id: c.id };
-    const miss = res.verdict?.missed?.find(own)?.cause.data;
-    if (miss) {
+    const at = ({ end }: { end?: string }): Placed =>
+      end === undefined ? {} : { place: placeOf(doc, res, end) };
+    const missedAt = res.verdict?.missed?.find(own);
+    const none = res.verdict?.notCalculated?.find(own);
+    if (missedAt) {
+      const miss = missedAt.cause.data;
       const [value, target] =
         c.lhs.trim() === field?.name ? [miss.rhs, miss.lhs] : [miss.lhs, miss.rhs];
-      missed.push({ ...named, value, target, marginPct: miss.marginPct });
-    } else if (res.verdict?.notCalculated?.some(own)) {
-      notCalculated.push(named);
+      missed.push({ ...named, value, target, marginPct: miss.marginPct, ...at(missedAt) });
+    } else if (none) {
+      notCalculated.push({ ...named, ...at(none) });
     }
   }
   missed.sort((a, b) => Number(!a.name) - Number(!b.name) || a.marginPct - b.marginPct);
@@ -832,6 +898,16 @@ interface Stopped {
   fix: string;
 }
 
+/** The stop at a limit of the search, with the limit that ended it. */
+const limitStop = (meter: Meter): Stopped => ({
+  why: `The search stopped at its ${
+    meter.limit === 'time'
+      ? `time limit of ${meter.msBudget}${UNIT_SPACE}ms`
+      : `limit of ${meter.evalBudget} evaluations`
+  }.`,
+  fix: 'Raise its limit in the solver settings.',
+});
+
 /**
  * Bounded coordinate descent on the worst hard margin: rank the knobs against the binding
  * check, scan the best one across its whole authored range with the existing sweep, move to the
@@ -868,21 +944,7 @@ function repair(
    *  budget for depth instead of spending it on numbers already in hand. Dropped the moment a
    *  move lands, because the ranking is a statement about the point it was taken at. */
   let ranked: Knob[] | undefined;
-  /** The stop at a limit of the search, with the limit that ended it. */
-  const starved = (): RepairOutcome => {
-    const limit =
-      meter.limit === 'time'
-        ? `time limit of ${meter.msBudget}${UNIT_SPACE}ms`
-        : `limit of ${meter.evalBudget} evaluations`;
-    return {
-      doc,
-      res,
-      stopped: {
-        why: `The search stopped at its ${limit}.`,
-        fix: 'Raise its limit in the solver settings.',
-      },
-    };
-  };
+  const starved = (): RepairOutcome => ({ doc, res, stopped: limitStop(meter) });
 
   for (let round = 0; round < PICKER_ROUND_CAP; round++) {
     const knobs = knobsOf(doc).filter((k) => !tried.has(k.name));
@@ -972,72 +1034,108 @@ function repair(
 }
 
 // ---------------------------------------------------------------------------------------
-// Stage 2 — back the current off
+// Stage 2 — the least current that passes at every range end
 // ---------------------------------------------------------------------------------------
 
 /**
- * Scale every current-class knob down together by one factor, bisected to the smallest factor
- * that still closes — the designer's own move, and the only thing that gives a current column
+ * Ask the design that the search found at every end of its operating range, and scale every
+ * current-class knob together by one factor, to the smallest factor with which it still passes at
+ * each of these points — the designer's own move, and the only thing that gives a current column
  * any content beyond "what the author happened to ship".
  *
- * ONE factor rather than one knob at a time, for two reasons. Backing knobs off individually
+ * The range ends decide the factor as the design point does. A current that just meets the gain or
+ * the bandwidth at the design point is a little short at one end of the input range, so a design
+ * lowered at the design point alone would fail there. Where the design fails at an end with the
+ * currents that the search found, they are raised until it passes (PICKER_RAISES), and the factor is
+ * then bisected as it is on the way down. The step raises them to 2.5 times at most, inside the
+ * sliders. It stops sooner where the worst margin no longer improves, because no current repairs
+ * such a miss: at a fixed gm/ID, the saturation voltage of a transistor stays the same at every
+ * current. Where no factor passes, the design is returned as it was found, with the run that says
+ * what fails.
+ *
+ * `lower` is whether the current may go below the one that the search found: see pickTopology.
+ *
+ * ONE factor rather than one knob at a time, for two reasons. Moving knobs individually
  * is order-dependent (I1-then-I2 and I2-then-I1 are both deterministic and different), and it
  * breaks the topology's own branch ratios — a folded cascode requires its fold branch to carry
  * more than half the tail, so driving one to its floor while the other holds is not a smaller
  * version of the same design.
  *
- * The floor is the largest ratio any knob needs to stay inside its authored range, so no knob
- * is ever clamped and the authored ratios survive the whole bisection exactly.
+ * The factor stays between the largest ratio that any knob needs to stay above its authored minimum
+ * and the smallest that keeps one below its maximum, so no knob is ever clamped and the authored
+ * ratios survive the whole bisection exactly.
  *
- * A point where the design becomes infeasible with no failing check to name — the signature of
- * a design constraint whose bracket no longer straddles its target — STOPS the back-off with the
- * last feasible point kept. It is not an error: the sheet was feasible where we left it, and a
- * search that cannot see past a bracket miss should say less, not throw.
+ * A point that fails with no failing check to name — the signature of a design constraint whose
+ * bracket no longer straddles its target — STOPS the bisection with the last feasible point kept. It
+ * is not an error: the sheet was feasible where we left it, and a search that cannot see past a
+ * bracket miss should say less, not throw.
  */
-function backOff(
+function leastCurrent(
   doc0: SheetDoc,
-  table: DeviceTable | undefined,
-  resolveDevice: DeviceResolver | undefined,
-  refs: SheetRefIndex | undefined,
-  settings: Settings | undefined,
+  res0: SheetResult,
+  lower: boolean,
+  run: (doc: SheetDoc) => SheetResult,
   meter: Meter,
-): { doc: SheetDoc; res?: SheetResult } {
+): { doc: SheetDoc; res: SheetResult } {
+  // One evaluation at the design point and one at each range end.
+  const cost = 1 + rangePoints(doc0).length;
+  const asked = (doc: SheetDoc): { doc: SheetDoc; res: SheetResult } => {
+    meter.evals += cost;
+    return { doc, res: run(doc) };
+  };
+  let best = cost > 1 ? asked(doc0) : { doc: doc0, res: res0 };
   const knobs = knobsOf(doc0).filter((k) => k.unit === CURRENT_UNIT && k.value > 0);
-  if (knobs.length === 0) return { doc: doc0 };
-  const floor = Math.max(...knobs.map((k) => k.min / k.value));
-  if (!(floor < 1)) return { doc: doc0 };
-
+  if (knobs.length === 0) return best;
   const scaled = (s: number): SheetDoc =>
     withParams(doc0, Object.fromEntries(knobs.map((k) => [k.name, k.value * s])));
 
-  let lo = floor; // probed below, and infeasible by the time the bisection starts
-  let hi = 1; // known feasible: the caller only calls this on a closed point
-  let best: { doc: SheetDoc; res: SheetResult } | undefined;
+  let lo: number; // fails
+  let hi = 1; // passes
+  if (closes(best.res)) {
+    lo = Math.max(...knobs.map((k) => k.min / k.value));
+    if (!lower || !(lo < 1) || !afford(meter, cost)) return best;
+    // Try the floor first. Several sheets ride all the way down to it, and finding that in one
+    // evaluation is worth more than the bisection it saves.
+    const floor = asked(scaled(lo));
+    if (closes(floor.res)) return floor;
+    if (!worstOver(floor.res, bindingCheck)) return best;
+  } else {
+    // A range end that is undetermined or has no operating point says nothing of the current.
+    let miss = worstOver(best.res, bindingCheck);
+    if (!miss) return best;
+    const top = Math.min(...knobs.map((k) => k.max / k.value));
+    let raised: typeof best | undefined;
+    lo = 1;
+    for (const s of PICKER_RAISES.map((r) => Math.min(r, top))) {
+      if (!(s > lo) || !afford(meter, cost)) return best;
+      raised = asked(scaled(s));
+      if (closes(raised.res)) {
+        hi = s;
+        break;
+      }
+      const left = worstOver(raised.res, bindingCheck);
+      if (!left || left.marginPct < miss.marginPct || sameMargin(left.marginPct, miss.marginPct))
+        return best;
+      miss = left;
+      lo = s;
+    }
+    if (!raised || !closes(raised.res)) return best;
+    best = raised;
+  }
 
-  // Try the floor first. Several sheets ride all the way down to it, and finding that in one
-  // evaluation is worth more than the bisection it saves.
-  if (!afford(meter, 1)) return { doc: doc0 };
-  const atFloor = runSheet(scaled(floor), table, resolveDevice, refs, { settings });
-  meter.evals += 1;
-  if (closes(atFloor)) return { doc: scaled(floor), res: atFloor };
-  if (bindingCheck(atFloor) === undefined) return { doc: doc0 };
-
-  for (let i = 0; i < PICKER_BISECT_STEPS; i++) {
-    if (!afford(meter, 1)) break;
-    const mid = (lo + hi) / 2;
-    const res = runSheet(scaled(mid), table, resolveDevice, refs, { settings });
-    meter.evals += 1;
-    if (closes(res)) {
-      hi = mid;
-      best = { doc: scaled(mid), res };
+  for (let i = 0; i < PICKER_BISECT_STEPS && afford(meter, cost); i++) {
+    const mid = asked(scaled((lo + hi) / 2));
+    if (closes(mid.res)) {
+      hi = (lo + hi) / 2;
+      best = mid;
     } else {
       // A failure with no check to name is a solve that stopped standing, not a design that
       // ran out of current; bisecting further would be bisecting noise.
-      if (bindingCheck(res) === undefined) break;
-      lo = mid;
+      if (!worstOver(mid.res, bindingCheck)) break;
+      lo = (lo + hi) / 2;
     }
   }
-  return best ?? { doc: doc0 };
+  return best;
 }
 
 /** What one run rests on that its document did not state: the sentences a consumer shows, and
@@ -1164,13 +1262,11 @@ export function pickTopology(
   const { refs, settings } = opts;
 
   // Clone before overriding: a library doc is shared by every candidate in the run, and the
-  // search must not leave a mark on it. The operating range is dropped: the picker answers
-  // which design types are FEASIBLE on this spec, and whether a chosen design then holds across
-  // its range is a question for that design, on its own sheet. The sheet is validated as it will
-  // be searched, with the spec applied, and one that does not validate is refused before any
-  // search, whole range included: a defect IN the range still stops the candidate the way it
-  // stops the sheet everywhere else, instead of vanishing with the part that carried it, and an
-  // entry the spec replaces is not one the search would meet.
+  // search must not leave a mark on it. The search evaluates the design point alone, so the
+  // operating range is left out until the last step (leastCurrent). The sheet is validated as it
+  // will be searched, with the spec applied, and one that does not validate is refused before any
+  // search, whole range included: a defect IN the range stops the candidate the way it stops the
+  // sheet everywhere else, and an entry the spec replaces is not one the search would meet.
   const whole = withFound(cloneDoc(sheet.doc));
   const { ignored, over } = applySpec(whole, spec);
   const applied = Object.keys(over);
@@ -1185,7 +1281,8 @@ export function pickTopology(
   const start = invalid.length ? specified : withoutRange(specified);
   const defaults = new Map(start.params.map((p) => [p.name, p.value]));
 
-  const res0 = runSheet(start, table, resolveDevice, refs, { settings });
+  const run = (d: SheetDoc): SheetResult => runSheet(d, table, resolveDevice, refs, { settings });
+  const res0 = run(start);
   meter.evals += 1;
 
   let doc = start;
@@ -1231,11 +1328,14 @@ export function pickTopology(
 
   // A sheet refused for a validation error gets its one screening evaluation and nothing more,
   // whatever that evaluation reads.
-  if (asked && !invalid.length && closes(res) && !meter.exhausted) {
-    const relaxed = backOff(doc, table, resolveDevice, refs, settings, meter);
-    if (relaxed.res) {
-      doc = relaxed.doc;
-      res = relaxed.res;
+  if (!invalid.length && closes(res)) {
+    const found = Object.fromEntries(
+      doc.params.filter((p) => p.value !== defaults.get(p.name)).map((p) => [p.name, p.value]),
+    );
+    ({ doc, res } = leastCurrent(withParams(specified, found), res, asked, run, meter));
+    if (!closes(res)) {
+      verdict = 'did-not-close';
+      if (meter.exhausted) stopped = limitStop(meter);
     }
   }
 
@@ -1264,14 +1364,15 @@ export function pickTopology(
     cause = rest.length ? `${first} ${FULL_REASON}` : first;
   } else if (!closes(res)) {
     cause = causeOf(res, doc, refs, {
-      moved: doc !== start,
+      moved: Object.keys(knobs).length > 0,
       ...(stopped ? { stop: stopped } : {}),
     });
   }
 
   const sheetVerdict = refused.length ? undefined : res.verdict?.verdict;
-  const worst = refused.length ? undefined : limitingCheck(res);
-  const binding = refused.length ? undefined : bindingCheck(res);
+  const [worst, binding] = refused.length
+    ? []
+    : [limitingCheck, bindingCheck].map((of) => placed(worstOver(res, of), doc, res));
   const targets = refused.length ? {} : missedTargetsOf(res, doc, applied);
   const iq = res.values['I_q'];
   // A refused candidate reports no point, so nothing rests on one.

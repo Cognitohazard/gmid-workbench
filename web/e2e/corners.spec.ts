@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   loadDemo,
   pickSheet,
@@ -442,11 +442,11 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // condition keeps its own answer beside its own label.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
-  // One design across both: sized at the nominal condition, held at the other. The sized row
-  // answers feasibility; the held row answers whether that same design complies there.
+  // One design across both: sized at the nominal condition and checked at the other. Each row says
+  // whether that design complies at its own condition.
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
-  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
+  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant');
   // Held at ss, the node under the cascode's gate is re-found inside its range and every device
   // reads where it was asked for; the design then misses its gain target there. A verdict,
   // named by the check that fails — not an open question.
@@ -455,19 +455,17 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The failing check is named by its label, never its scripting id.
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).not.toContainText('gain-spec');
-  // Two badges: feasibility stamped with where it was asked, compliance as a count of points.
-  await expect(sp.locator('.feasb')).toHaveText('feasible at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 1 of 2 corners · 1 non-compliant',
-  );
+  // The badge gives the verdict at the worst condition, and the count says how many comply.
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed in a corner check, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
     /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
   );
-  // The line under the title gives that miss with its condition, since the design holds at tt.
+  // The line under the title counts the conditions that fail, and names the worst miss with its own.
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /^\s*Feasible at tt\s+✗ gain [\d.]+\u00a0dB \/ [\d.]+\u00a0dB −\d+\u00a0% at ss, −40\u00a0°C/,
+    /^\s*Non-compliant at 1 of 2 conditions\s+✗ gain [\d.]+\u00a0dB \/ [\d.]+\u00a0dB −\d+\u00a0% at ss, −40\u00a0°C/,
   );
   await sp.locator('.srules').screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
 
@@ -478,20 +476,17 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('nch_lvt');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toContainText('non-compliant');
-  // Feasibility is still asked at tt, where the design is sized, and nowhere else. With the
-  // child on that device the tt run starts and does not complete — the child states a drain
-  // voltage and that table sweeps only length and gate voltage, so the block is refused, and
-  // its row says so — so the badge says no answer, with no check beside it, since nothing was
-  // measured, and the count keeps the point that could not be answered apart from the one that
-  // was never asked.
+  // With the child on that device the tt run starts and does not complete, because the child
+  // states a drain voltage and that table sweeps only length and gate voltage. No condition gives
+  // an answer, so the badge says undetermined, and the count keeps the condition that ran apart
+  // from the one that has no table.
   await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
     'Transistor cs cannot be sized.',
   );
   await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
     'The table has no column for the drain-source voltage',
   );
-  // The badge carries the sized design's own verdict, from its items: the run did not complete.
-  await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
     '0 of 2 corners decided · 1 undetermined · 1 not calculated',
   );
@@ -522,15 +517,11 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // design, held, with its answer there.
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText(
-    'ss · −40 °C, with the hardware sized at tt',
-  );
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 1 of 2 corners · 1 non-compliant',
-  );
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
   await expect(sp.locator('.sstamp')).toContainText('ss · −40 °C, with the hardware sized at tt');
   // A feasible range covers every checked condition, so a design held at another one has its ranges.
   await expect(sp.locator('[data-find-ranges]')).not.toHaveAttribute('aria-disabled', 'true');
@@ -542,39 +533,141 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   expect(errors).toEqual([]);
 });
 
-// The badge over several conditions holds the word of the sized design's verdict
-// (ConditionAggregate.verdict). "infeasible" is kept for a proof: a design that fails a requirement
-// where it is sized is non-compliant there, in the badge as in its row.
-test('sheet panel: the badge over several conditions holds the verdict word of the sized design', async ({
+/** The verdict of the sheet at each place that gives one: the badge, the first word of the line
+ *  under the title, the header of the SPICE export and the first line of the copied results. */
+async function verdictPlaces(page: Page, sp: Locator) {
+  const badge = (await sp.locator('[data-feasibility]').getAttribute('data-verdict'))!;
+  const word = await sp.locator('[data-verdict-sentence] .slead .vw').first().innerText();
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('[data-spice-open]').click();
+  const text = await page.locator('[data-spice-text]').innerText();
+  await page.keyboard.press('Escape');
+  const spice = text.split('\n').find((l) => l.startsWith('* verdict: '));
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('[data-copy-results]').click();
+  const copied = (await page.evaluate(() => navigator.clipboard.readText())).split('\n');
+  return { badge, word: word.toLowerCase(), spice, copied };
+}
+
+test('sheet panel: the badge, the line, the SPICE export and the copied results give the verdict of the worst condition', async ({
   page,
+  context,
 }) => {
   test.slow();
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
-  await load(
-    page,
-    'demo.mostab.csv',
-    'demo-ss.mostab.csv',
-    'pmos-twin.mostab.csv',
-    'pmos-twin-ss.mostab.csv',
-  );
-  await selectTable(page, 'nmos_demo', 'tt');
+  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await selectCondition(page, 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
+  // This cascode complies where it is sized, and misses its gain target at ss.
+  await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✓ feasible');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✗ non-compliant', {
+  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant', {
     timeout: 60_000,
   });
-  const badge = sp.locator('.feasb');
-  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(badge).toContainText('non-compliant at tt');
-  await expect(badge).not.toContainText('infeasible');
-  // The check that decides the badge is named by its label, never its scripting id.
-  await expect(badge.locator('i')).toContainText(/^offset /);
-  await expect(badge).not.toContainText('offset-spec');
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
+  const places = await verdictPlaces(page, sp);
+  expect(places).toMatchObject({
+    badge: 'non-compliant',
+    word: 'non-compliant',
+    spice: '* verdict: non-compliant at 1 of 2 conditions',
+  });
+  expect(places.copied.some((l) => l.includes('non-compliant at 1 of 2 conditions'))).toBe(true);
 });
 
-test('sheet panel: a block card in a corner check agrees with the held row', async ({ page }) => {
+/** A transistor whose gate voltage sets the voltage of its source, on a second transistor. The
+ *  gate has a lower end of its range at which no source voltage satisfies the equation. */
+function followerSheet() {
+  const volt = (name: string, value: number) => ({ name, value, unit: 'V', class: 'independent' });
+  const leaf = (givens: Record<string, string>, params: [string, number][]) => ({
+    title: 'n-channel transistor',
+    polarity: 'n',
+    params: params.map(([name, value]) => ({ name, value })),
+    givens: { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', ...givens },
+    equations: [],
+    checks: [],
+    provides: ['vgs', 'id'],
+  });
+  return {
+    title: 'Source follower with a gate range',
+    polarity: 'n',
+    formatVersion: 2,
+    params: [
+      volt('VDD', 0.9),
+      volt('VG', 0.85),
+      { name: 'I', value: 1e-5, unit: 'A', class: 'independent' },
+      {
+        name: 'V_x',
+        value: 0.2,
+        unit: 'V',
+        min: 0.05,
+        max: 0.8,
+        designConstraint: { lhs: 'V_x + m__vgs', rhs: 'VG' },
+      },
+    ],
+    equations: [],
+    checks: [],
+    levels: { vdd: 'VDD', g: 'VG' },
+    ports: ['b'],
+    blocks: [
+      {
+        name: 'm',
+        doc: leaf({ vsb: 'vs' }, [
+          ['Id', 1e-5],
+          ['vd', 0.7],
+          ['vs', 0.2],
+        ]),
+        params: { Id: 'I', vd: 'VDD - V_x', vs: 'V_x' },
+        nodes: { d: 'vdd', g: 'g', s: 'x', b: 'gnd' },
+      },
+      {
+        name: 'sink',
+        doc: leaf({ region: 'none' }, [
+          ['Id', 1e-5],
+          ['vd', 0.2],
+        ]),
+        params: { Id: 'I', vd: 'V_x' },
+        nodes: { d: 'x', g: 'b', s: 'gnd', b: 'gnd' },
+      },
+    ],
+    operatingRange: [{ name: 'low', set: { VG: '0.4' } }],
+  };
+}
+
+// Only these sizes were checked, so a corner where they have no operating point makes the sheet
+// non-compliant. Infeasible is the word for a proof that no sizes work.
+test('sheet panel: a corner with no operating point makes the sheet non-compliant, and the line names it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, 'demo.mostab.csv');
+  const sheet = followerSheet();
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'follower.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sheet)),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, sheet.title);
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners');
+  await expect(sp.locator('[data-verdict-sentence] .slead')).toContainText(
+    /^\s*Non-compliant at tt\s+✗\s+no operating point at VG\s=\s400\smV, range end low\s*$/,
+  );
+  const chip = sp.locator('.sedge[data-range-end]');
+  await expect(chip).toHaveAttribute('data-verdict', 'no-operating-point');
+  const why = sp.locator('[data-verdict-sentence] [data-why]');
+  await why.locator('summary').click();
+  await expect(why).toContainText('so no solution exists');
+  await sp.screenshot({ path: `${SCREENS}/sheet-no-operating-point.png` });
+});
+
+test('sheet panel: a block card gives the worst verdict of its own block, not that of the sheet', async ({
+  page,
+}) => {
   test.slow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -590,26 +683,22 @@ test('sheet panel: a block card in a corner check agrees with the held row', asy
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
-  // The design sized at tt, held at ss alone.
+  // The design sized at tt, checked at ss alone.
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText(
-    'ss · −40 °C, with the hardware sized at tt',
-    { timeout: 60_000 },
-  );
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C', {
+    timeout: 60_000,
+  });
   const row = sp.locator('[data-corner-row="ss@-40"] .ccl');
   await expect(row).toHaveText('✗ non-compliant', { timeout: 60_000 });
-  // The input pair's own requirements hold at ss, and its card still reads the row's verdict.
+  // The offset of the amplifier fails, and every requirement of the input pair's own holds.
   const card = sp.locator('.suse[data-block="in"]');
-  await expect(card).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('.suse[data-verdict="compliant"]')).toHaveCount(0);
+  await expect(card).toHaveAttribute('data-verdict', 'feasible');
   await card.locator('[data-block-toggle]').click();
-  await expect(card.locator('[data-block-reason]')).toContainText(
-    'The requirements of this block hold at this condition.',
-  );
+  await expect(card.locator('[data-block-reason]')).toHaveCount(0);
   await card.scrollIntoViewIfNeeded();
-  await sp.screenshot({ path: `${SCREENS}/sheet-held-block-card.png` });
+  await sp.screenshot({ path: `${SCREENS}/sheet-checked-block-card.png` });
   expect(errors).toEqual([]);
 });
 
@@ -672,7 +761,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
   // outline — and the verdicts at both conditions are the ones the corner-mode test reads.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
-  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
+  await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ compliant');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ non-compliant');
   const all = (await runs()).find((j) => j.keys === 2);
   expect(all?.tables).toEqual(first.outlines);
@@ -949,9 +1038,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(caption).toContainText('with the design re-sized at ss · −40 °C for each value');
   await sheetTab(sp, 'design');
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText(
-    'ss · −40 °C, with the hardware sized at tt',
-  );
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
   await sheetTab(sp, 'sweep');
   await expect(caption).toHaveAttribute('data-sweep-design', 'checked', { timeout: 30_000 });
   await expect(caption).toContainText('margin at ss · −40 °C for the hardware sized at tt');
@@ -963,9 +1050,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-corner-base]')).toHaveValue('');
-  await expect(sp2.locator('[data-badge-stamp]')).toHaveText(
-    'ss · −40 °C, with the hardware sized at tt',
-  );
+  await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at tt, checked at ss · −40 °C');
 
   await sheetTab(sp2, 'sweep');
   await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute(

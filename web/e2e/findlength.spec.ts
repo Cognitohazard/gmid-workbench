@@ -266,12 +266,12 @@ test('a sweep says at which found length it is', async ({ page }) => {
   await sp.locator('.swsel select').selectOption('I_tail');
   await expect(kept).toHaveText(stays, { timeout: 30_000 });
   await expect(sp.locator('[data-sweep-window]')).toContainText(
-    /^With L of ld at 465\u00a0nm, the sheet is feasible for /,
+    /^With L of ld at 465\u00a0nm, the sheet meets every critical requirement at its design values for /,
   );
   // A sweep of the length itself keeps no length.
   await sp.locator('.swsel select').selectOption('L_ld');
   await expect(sp.locator('[data-sweep-window]')).toContainText(
-    /^The sheet is feasible for L of ld /,
+    /^At its design values, the sheet meets every critical requirement for L of ld /,
     {
       timeout: 30_000,
     },

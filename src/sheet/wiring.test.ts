@@ -2051,7 +2051,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     const tt = { corner: 'tt', temp: 27 };
     const [device] = groupDevices([{ ...tw, id: { device: tw.id.device, condition: tt } }]);
     const runs = runConditions(follower([-0.5, 0.8], { VG: 0.4 }), device, [tt], () => undefined);
-    expect(runs[0].points[0]).toEqual({ verdict: runs[0].result?.verdict });
+    expect(runs[0].points[0]).toEqual({ verdict: runs[0].result?.designPoint });
     expect(runs[0].result?.verdict?.verdict).toBe('undetermined');
     expect(aggregateConditionRuns(runs).verdict?.verdict).toBe('undetermined');
     // And at a checked point: the range end lowers the gate as far.
@@ -2059,8 +2059,14 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       follower([0.1, 0.8], { ends: [{ name: 'low', set: { VG: '0.4' } }] }),
       tw,
     );
-    expect(held.verdict?.verdict).toBe('feasible');
+    expect(held.designPoint?.verdict).toBe('compliant');
     expect(held.rangeEnds?.[0].verdict?.verdict).toBe('no-operating-point');
+    // Only these sizes were checked, so the sheet is non-compliant and never infeasible.
+    expect(held.verdict).toMatchObject({
+      verdict: 'non-compliant',
+      decidedBy: [{ rangeEnd: 'low' }],
+      failed: [{ kind: 'search', name: 'V_x', end: 'low', cause: { kind: 'no-solution' } }],
+    });
     // Held, the follower is sized from its width and its current, and its table shows the gate
     // voltage rising with the node through both its drain and its body: proved, no operating point.
     expect(sizedVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');

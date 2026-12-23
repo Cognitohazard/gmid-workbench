@@ -28,7 +28,7 @@ import {
 } from './index';
 import { atHalfMicron, loadLibrary, REFS, sheet, shortTable, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
-import { designVerdict } from './items';
+import { runVerdict } from './items';
 import { OPEN_RULINGS, withSimplifiedProof, type Cause } from './states';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
@@ -707,14 +707,15 @@ describe.each(DEVICES)(
       const { notProof: _n, endsRead: _e, ...data } = full.cause.data;
       const cause: Cause = { kind: 'no-solution', data: { ...data, shown: 'monotonic' } };
       const proved: Item = { ...full, cause };
-      const before = designVerdict(doc, r.items!);
+      const before = runVerdict(doc, r.items!);
       expect(OPEN_RULINGS.simplifiedProof).toBe('undetermined');
-      expect(designVerdict(doc, r.items!, [], [proved])).toEqual(before);
+      expect(runVerdict(doc, r.items!, { simplified: [proved] })).toEqual(before);
       const ruling = OPEN_RULINGS as { simplifiedProof: 'undetermined' | 'infeasible' };
       try {
         ruling.simplifiedProof = 'infeasible';
-        expect(designVerdict(doc, r.items!, [], [proved])).toEqual({
+        expect(runVerdict(doc, r.items!, { simplified: [proved] }).verdict).toEqual({
           verdict: 'infeasible',
+          decidedBy: [{}],
           failed: [{ kind: 'search', path: [], name: 'V_tail', cause }],
         });
         // Where the full circuit proved there is no design, its proof stands.
@@ -722,8 +723,8 @@ describe.each(DEVICES)(
         expect(withSimplifiedProof(own, r.items!, [proved])).toBe(own);
         // Where the full circuit has a design, it decides.
         const designed = runSheet(fiveT(), tableOf(), undefined, REFS);
-        expect(designVerdict(fiveT(), designed.items!, [], [proved])).toEqual(
-          designVerdict(fiveT(), designed.items!),
+        expect(runVerdict(fiveT(), designed.items!, { simplified: [proved] })).toEqual(
+          runVerdict(fiveT(), designed.items!),
         );
       } finally {
         ruling.simplifiedProof = 'undetermined';

@@ -108,14 +108,17 @@ test('a feasible range stands between the requirements that set it, and the desi
   const [low, high] = (await range(sp, 'gm_id_in').innerText()).split(' to ').map(Number);
   const field = gmId.locator('.num');
   const corners = sp.locator('[data-compliance]');
+  const verdict = sp.locator('[data-feasibility]');
   for (const [end, beyond] of [
     [low, low - 0.02],
     [high, high + 0.02],
   ]) {
     await type(field, beyond.toFixed(4));
-    await expect(corners).toContainText('non-compliant');
+    await expect(corners).toHaveText('Complies at 2 of 3 corners');
+    await expect(verdict).toHaveAttribute('data-verdict', 'non-compliant');
     await type(field, String(end));
     await expect(corners).toHaveText('Complies at 3 of 3 corners');
+    await expect(verdict).toHaveAttribute('data-verdict', 'feasible');
   }
   expect(errors).toEqual([]);
 });

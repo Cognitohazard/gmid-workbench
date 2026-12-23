@@ -24,6 +24,7 @@ const REL = 5e-6;
 type Pinned = number | string;
 interface Run {
   verdict: string | undefined;
+  point: string | undefined;
   ends: Record<string, string | undefined>;
   numbers: Record<string, Pinned>;
 }
@@ -66,6 +67,7 @@ function runs(): Record<string, Run> {
       const res = runSheet(doc, device, undefined, REFS);
       out[`${file} | ${name}`] = {
         verdict: res.verdict?.verdict,
+        point: res.designPoint?.verdict,
         ends: Object.fromEntries((res.rangeEnds ?? []).map((e) => [e.name, e.verdict?.verdict])),
         numbers: numbersOf(res),
       };
@@ -93,8 +95,9 @@ describe('library pin', () => {
     const moved: string[] = [];
     for (const [k, run] of Object.entries(now)) {
       const was = pinned[k];
-      expect({ verdict: run.verdict, ends: run.ends }, k).toEqual({
+      expect({ verdict: run.verdict, point: run.point, ends: run.ends }, k).toEqual({
         verdict: was.verdict,
+        point: was.point,
         ends: was.ends,
       });
       expect(Object.keys(run.numbers).sort(), k).toEqual(Object.keys(was.numbers).sort());

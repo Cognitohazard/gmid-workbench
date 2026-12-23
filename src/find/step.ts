@@ -17,7 +17,8 @@
 //
 // Pure; zero DOM.
 
-import { MARGIN_SNAP_REL, type CheckMargin } from '../sheet';
+import type { CheckMargin } from '../sheet';
+import { sameMargin } from '../sheet/quantity';
 import type { LengthFound, LengthReasons } from './lengths';
 import type { Steps } from './places';
 import type { Reading, Readings, Values } from './readings';
@@ -583,7 +584,3 @@ function spanOf(seen: readonly CheckMargin[]): MarginSpan {
   const sorted = [...seen].sort((a, b) => a.marginPct - b.marginPct);
   return [sorted[0], sorted[sorted.length - 1]];
 }
-
-/** Two margins that differ by no more than the noise of the calculation. */
-const sameMargin = (a: number, b: number): boolean =>
-  Math.abs(a - b) <= MARGIN_SNAP_REL * Math.max(1, Math.abs(a), Math.abs(b));

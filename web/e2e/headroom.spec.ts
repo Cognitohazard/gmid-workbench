@@ -85,9 +85,17 @@ test('headroom: a transistor out of saturation at an end of the range takes the 
   const sp = await ota(page);
   await set(sp, { ...MEETS, CM_lo: '0.7' });
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /^\s*Feasible at tt\s+✗ saturation of tail [\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV at CM_dc\s=\s700\u00a0mV\s*$/,
+    /^\s*Non-compliant at tt\s+✗ saturation of tail [\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV at CM_dc\s=\s700\u00a0mV\s*$/,
   );
+  await expect(sp.locator('[data-feasibility]')).toHaveText('✗ non-compliant');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 2 of 3 corners');
   await expect(sp.locator('[data-check-sub="tail.region"] [data-worst-at]')).toHaveClass(/neg/);
+  // The card of the tail shows the failure of its own block, and the card of the pair has none.
+  await expect(sp.locator('.suse[data-block="tail"]')).toHaveAttribute(
+    'data-verdict',
+    'non-compliant',
+  );
+  await expect(sp.locator('.suse[data-block="in"]')).toHaveAttribute('data-verdict', 'feasible');
   // The chip of that corner gives the same values.
   await expect(sp.locator('.sedge[data-range-end="CM_dc=lo"]')).toContainText(
     /non-compliant\s+·\s+CM_dc\s=\s700\u00a0mV\s+·\s+saturation of tail\s+[\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV/,
@@ -124,7 +132,7 @@ test('the line under the title counts the conditions where all complies, and pla
   await set(sp, { ...MEETS, Av_target: '10', GBW_target: '5M', SR_target: '3' });
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /^\s*Compliant at 2 of 2 conditions\s+tightest [\w ]+ \+\d+\u00a0% at \S.*\s+least headroom \w+\s+\d+\u00a0mV at (tt|ss, −40\u00a0°C)/,
+    /^\s*Feasible at 2 of 2 conditions\s+tightest [\w ]+ \+\d+\u00a0% at \S.*\s+least headroom \w+\s+\d+\u00a0mV at (tt|ss, −40\u00a0°C)/,
   );
 });
 

@@ -390,13 +390,14 @@ describe('every run gives a sound item list, and a range end a verdict where it 
       );
     });
 
-  it('is feasible, and undetermined at a range end that reads a device beyond its table', () => {
+  it('is undetermined, at a range end that reads a device beyond its table', () => {
     const res = evaluateSheet(
       own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
       wideDev,
     );
     expectSound(res);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
   });
 });
@@ -1559,18 +1560,22 @@ describe('a range end whose own entry is not well formed, or gives no number', (
     ...soft,
     operatingRange: soft.operatingRange?.map((e, k) => (k ? e : { ...e, set })),
   });
-  // The verdict of the sheet, then of the end. An end that gives no number at this design is the one
-  // undetermined result, and a sheet whose entry is not well formed is undetermined itself.
-  const cases: [string, Record<string, string>, string, string | undefined][] = [
-    ['a set does not parse', { CM_dc: '((' }, 'undetermined', undefined],
-    ['a set names a value that is not an input', { NOPE: '1' }, 'undetermined', undefined],
-    ['a set gives no number at this design', { CM_dc: 'sqrt(0-1)' }, 'feasible', 'undetermined'],
-    ['a set reads a name no entry declares', { CM_dc: 'nothing_here' }, 'undetermined', undefined],
+  // The verdict of the end. The engine runs an end that gives no number at this design, and it does
+  // not run an end whose entry is not well formed. Both leave the sheet undetermined.
+  const cases: [string, Record<string, string>, string | undefined][] = [
+    ['a set does not parse', { CM_dc: '((' }, undefined],
+    ['a set names a value that is not an input', { NOPE: '1' }, undefined],
+    ['a set gives no number at this design', { CM_dc: 'sqrt(0-1)' }, 'undetermined'],
+    ['a set reads a name no entry declares', { CM_dc: 'nothing_here' }, undefined],
   ];
-  for (const [what, set, design, end] of cases)
-    it(`reads ${design}, and ${end ?? 'no verdict'} at the end, where ${what}`, () => {
+  for (const [what, set, end] of cases)
+    it(`reads undetermined, and ${end ?? 'no verdict'} at the end, where ${what}`, () => {
       const res = runSheet(withSet(set), table, undefined, REFS);
-      expect(res.verdict?.verdict).toBe(design);
+      expect(res.verdict).toMatchObject({
+        verdict: 'undetermined',
+        decidedBy: [{ rangeEnd: res.rangeEnds?.[0].name }],
+      });
+      expect(res.designPoint?.verdict).toBe('compliant');
       expect(res.rangeEnds?.[0].verdict?.verdict).toBe(end);
       expectSound(res);
     });
