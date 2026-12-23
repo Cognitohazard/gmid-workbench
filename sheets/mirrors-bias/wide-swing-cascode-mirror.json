@@ -96,17 +96,27 @@
     {
       "name": "gm_id_cb",
       "label": "gm/ID of cb",
-      "value": 3.8,
+      "value": 3.7,
       "min": 2.5,
       "max": 12,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the cascode bias diode. Its gate-source voltage is V_bias, so a lower gm/ID raises the cascode gates and the reference node under them: the default parks the node about node_margin above the reference device's knee"
+      "note": "inversion level of the cascode bias diode. Its gate-source voltage is V_bias, so a lower gm/ID raises the cascode gates and the reference node under them: the default leaves at least node_margin between the node and the reference device's knee"
+    },
+    {
+      "name": "L_cb",
+      "label": "L of cb",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cb",
       "label": "current of cb",
-      "value": 5e-6,
+      "value": 8e-6,
       "unit": "A",
       "role": "choice",
       "note": "the current the cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width",
@@ -169,7 +179,7 @@
     {
       "name": "cb",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_cb", "L_ref": "L_c", "gm_id_ref": "gm_id_cb" },
+      "params": { "I_ref": "I_cb", "L_ref": "L_cb", "gm_id_ref": "gm_id_cb" },
       "ports": { "vdd": "vdd", "vb": "vbias" }
     },
     {

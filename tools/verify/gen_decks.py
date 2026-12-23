@@ -386,6 +386,8 @@ def deck(net: dict, pl: dict) -> str:
                 f"vref ref 0 dc {num(pl['drive'][pl['servo']]['level'])}",
                 f"gsv 0 os ref {pl['servo']} 1u",
                 "csv os 0 1",
+                # As for the common-mode loop: the search starts from the sheet's own input level.
+                ".nodeset v(os)=0",
             ]
         else:
             lines.append(f"vos os 0 dc {num(diff)}")

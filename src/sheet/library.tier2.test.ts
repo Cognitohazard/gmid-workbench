@@ -243,7 +243,7 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
   const res = runSheet(doc, table, undefined, REFS);
   // I_in 20 µA, K = 4, gm/ID 10 on the reference device and the reference cascode,
   // L = L_c = 1 µm, output at 0.6 V, node_margin 50 mV. The cascode gate bias is drawn: a diode
-  // at gm/ID 3.8 on the cascodes' length, carrying 5 µA of its own, and the reference node is
+  // at gm/ID 3.7 and 2 µm, carrying 8 µA of its own, and the reference node is
   // solved under it, one reference-cascode gate-source voltage below. The sheet's own device is
   // the output cascode; the block `out` is the output mirror device under it, and the node between
   // the two is solved, as a fraction of the cascode gate bias.
@@ -267,24 +267,24 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
   const { mirror, refCasc, casc, node, lo, vRef, bias } = branch(res);
 
   it('solves the reference node under the gate the drawn bias diode sets', () => {
-    // The bias diode at gm/ID 3.8 and 1 µm sits at vgs(3.8) on that length, read along the
+    // The bias diode at gm/ID 3.7 and 2 µm sits at vgs(3.7) on that length, read along the
     // table's diagonal to about 1e-3; that is the cascode gate bias. The reference cascode at
     // gm/ID 10, its source on the reference node, needs vgs(10) at 1 µm plus BODY_FACTOR times
-    // the node, so the node is (V_bias - vgs(10))/1.2, 0.2855 V. The solve closes the relation to
+    // the node, so the node is (V_bias - vgs(10))/1.2, 0.3076 V. The solve closes the relation to
     // its own tolerance, SOLVE_TOL_REL of the 0.6 V range the node is searched in; the authored 0.3
     // is never read.
-    const gate = vgsAtGmId(3.8, 1e-6);
+    const gate = vgsAtGmId(3.7, 2e-6);
     expect(relErr(bias, gate)).toBeLessThan(1e-3);
     expect(bias).toBe(res.values.cb__vgs);
     expect(Math.abs(lo + refCasc.vgs - bias)).toBeLessThanOrEqual(SOLVE_TOL_REL * 0.6 * 2);
     const vgs10 = vgsAtGmId(10, 1e-6);
     expect(Math.abs(lo - (bias - vgs10) / (1 + BODY_FACTOR))).toBeLessThan(2e-4);
-    // The node lands about 50 mV above the reference device's knee, 2·UT plus the 0.183481 V
-    // overdrive of gm/ID 10: the margin the bias diode's inversion level was chosen to leave, which
-    // the node-margin check compares against node_margin. The region check asks only for the knee.
+    // The node lands about 72 mV above the reference device's knee, 2·UT plus the 0.183481 V
+    // overdrive of gm/ID 10. The node-margin check compares that distance against node_margin. The
+    // region check asks only for the knee.
     const knee = 2 * UT + 0.183481;
     expect(Math.abs(res.values.node_headroom - (lo - res.values.ref__vdsat))).toBeLessThan(1e-12);
-    expect(Math.abs(lo - knee - 0.05)).toBeLessThan(2e-3);
+    expect(Math.abs(lo - knee - 0.072)).toBeLessThan(2e-3);
     const margin = res.checks.find((c) => c.id === 'node-margin')!;
     expect([margin.kind, margin.lhsValue, margin.rhsValue]).toEqual([
       'spec',

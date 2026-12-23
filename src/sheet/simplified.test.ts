@@ -891,7 +891,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
   });
 
   it('claims no relation holds where the held evaluation cannot size a device', () => {
-    const r = set('otas/folded-cascode-ota.json', { gm_id_cbp: 7, gm_id_in: 14 }, true);
+    const r = set('otas/folded-cascode-ota.json', { gm_id_cbp: 7.6, gm_id_in: 14 }, true);
     const s = r.simplified!;
     expect(s.unread?.map((u) => [u.device, u.outside?.quantity])).toEqual([
       ['in', 'vds'],
