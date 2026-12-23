@@ -17,7 +17,8 @@
 //
 // Where the transistors fit in more than one way, only what holds in each of them is reported.
 
-import type { NetlistElement, SizedNetlist } from '../sheet/spice';
+import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice';
+import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { unwiredDevices } from '../sheet/nodes';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
@@ -45,6 +46,7 @@ export interface ComparedTransistor {
   /** The width of all of it, and its length. */
   readonly W?: Size;
   readonly L?: Size;
+  /** Its device: the model that the netlist names, or the table that the sheet sizes it on. */
   readonly model?: string;
   /** How the netlist draws it: the number of fingers in all, and the width of one. */
   readonly fingers?: readonly { readonly count: Size; readonly width: Size }[];
@@ -146,6 +148,20 @@ export interface ExtraComponent {
   readonly difference: boolean;
 }
 
+/** A device of the sheet and the device that the netlist has in its place. A device is known by the
+ *  name of its table on the one side, and by the name of its model on the other. */
+export interface DeviceTypePair {
+  /** Absent where nothing gives the table of the sheet's transistors. */
+  readonly sheet?: string;
+  readonly netlist: string;
+  /** The transistors of this pair, by id. */
+  readonly parts: { readonly sheet: readonly string[]; readonly netlist: readonly string[] };
+  /** Whether the two names are one device. Absent where nothing says it. */
+  readonly same?: boolean;
+  /** What says it: equal names, a process that has both as two devices, or the designer. */
+  readonly by: 'names' | 'process' | 'choice' | 'none';
+}
+
 export interface Comparison {
   /** `another-circuit`: too much differs, so a list of differences would be a guess. */
   readonly state: 'compared' | 'another-circuit';
@@ -181,6 +197,8 @@ export interface Comparison {
   readonly extra: readonly ExtraComponent[];
   readonly nodeDifferences: readonly NodeDifference[];
   readonly sizeDifferences: readonly SizeDifference[];
+  /** The devices of the transistors that were found, one entry for each pair of names. */
+  readonly deviceTypes: readonly DeviceTypePair[];
   /** Relations of the sheet that are not compared, because a size of one of the two is not known. */
   readonly notCompared: readonly NotCompared[];
   readonly ports: readonly PortPair[];
@@ -193,11 +211,19 @@ export interface CompareOptions {
   readonly parts?: readonly (readonly [string, string])[];
   /** Ports that the designer paired: `[port of the sheet, key of a node of the netlist]`. */
   readonly ports?: readonly (readonly [string, string])[];
+  /** The table that a device of the sheet is sized on, by name. By default the one that its block is
+   *  bound to, or none. */
+  readonly table?: (d: NetlistDevice) => string | undefined;
+  /** What the designer says of two device names: `[of the sheet, of the netlist, one device]`. */
+  readonly devices?: readonly (readonly [string, string, boolean])[];
 }
 
 /** From how far apart two ratios are different. A layout grid of 5 nm moves a width of 0.5 µm by
  *  1 %. */
 const RATIO_TOL = 0.01;
+/** Where a transistor of the sheet has no partner, the share of its transistors that those without a
+ *  partner on both sides may come to. Above it, the netlist is another circuit. */
+const MAX_LEFT = 1 / 2;
 /** How far apart two sizes of one sheet may be and still be equal, for the rounding of a search. */
 const EQUAL_TOL = 1e-6;
 /** Of the assignments that fit equally well, how many are read for what they have in common. */
@@ -333,12 +359,13 @@ export const blocksOfComponent = (name: string): { blocks: string[]; name: strin
   return { name: blocks.pop()!, blocks };
 };
 
-function sheetSide(net: SizedNetlist): Side {
+function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']>): Side {
   const devices = net.devices.flatMap((d): Device[] =>
     d.placements.map((p, i) => ({
       names: [d.placements.length > 1 ? `${d.path} (${i + 1})` : d.path],
       polarity: d.polarity,
       nodes: { d: p.d, g: p.g, s: p.s, b: p.b },
+      model: table(d),
       W: known(d.W),
       L: known(d.L),
       fingers: [],
@@ -949,6 +976,54 @@ function undecidedIn(
   return groups.map((g) => ({ sheet: names(sheet, g.sheet), netlist: names(netlist, g.netlist) }));
 }
 
+/** The pairs of device names of the transistors that were found. A transistor counts where every
+ *  assignment gives it a partner of one name. `more` says that another one can differ. */
+function deviceTypesIn(
+  matches: readonly Assignment[],
+  sheet: Side,
+  netlist: Side,
+  said: NonNullable<CompareOptions['devices']>,
+): { in: DeviceTypePair[]; more: boolean } {
+  const equal = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+  const verdict = (a: string | undefined, b: string): Pick<DeviceTypePair, 'same' | 'by'> => {
+    if (a === undefined) return { by: 'none' };
+    const same = sameSpiceTransistor(a, b);
+    if (same !== undefined) return { same, by: same ? 'names' : 'process' };
+    const choice = said.find(([x, y]) => equal(x, a) && equal(y, b));
+    return choice ? { same: choice[2], by: 'choice' } : { by: 'none' };
+  };
+  const found = sheet.devices.map((d, i) => {
+    const partners = [...new Set(matches.flatMap((m) => m[i]?.to ?? []))].sort((a, b) => a - b);
+    const models = grouped(partners, (j) => (netlist.devices[j].model ?? '').toLowerCase());
+    return { d, models };
+  });
+  const one = found.filter((x) => x.models.length === 1);
+  const pairs = grouped(one, ({ d, models: [[j]] }) =>
+    JSON.stringify([d.model, netlist.devices[j].model].map((m) => m?.toLowerCase())),
+  );
+  return {
+    in: pairs.map((xs): DeviceTypePair => {
+      const { model } = xs[0].d;
+      const to = [...new Set(xs.flatMap((x) => x.models[0]))].sort((a, b) => a - b);
+      const other = netlist.devices[to[0]].model ?? '';
+      return {
+        ...(model !== undefined ? { sheet: model } : {}),
+        netlist: other,
+        parts: {
+          sheet: xs.map((x) => x.d.names[0]),
+          netlist: to.map((j) => netlist.devices[j].names[0]),
+        },
+        ...verdict(model, other),
+      };
+    }),
+    more: found.some(
+      ({ d, models }) =>
+        models.length > 1 &&
+        models.some(([j]) => verdict(d.model, netlist.devices[j].model ?? '').same === false),
+    ),
+  };
+}
+
 /** What is in every one of several lists, by content, and whether any list has more. */
 function common<T>(lists: readonly (readonly T[])[]): { in: T[]; more: boolean } {
   const keys = lists.map((l) => new Set(l.map((x) => JSON.stringify(x))));
@@ -1000,7 +1075,7 @@ export function compareNetlist(
   circuit: SpiceCircuit,
   options: CompareOptions = {},
 ): Comparison {
-  const sheet = sheetSide(net);
+  const sheet = sheetSide(net, options.table ?? ((d) => d.device));
   const whole = netlistSide(circuit);
   const ports = portsOf(net, sheet.devices);
   const unwired = unwiredDevices(doc).map((name) => (name === 'givens' ? '' : name));
@@ -1080,7 +1155,12 @@ export function compareNetlist(
     netlist: netlist.devices[j].names[0],
     by: chosenSheet.has(i) ? 'choice' : 'circuit',
   });
-  if (!matches || !sheet.devices.length) {
+  // Extra transistors alone are no other circuit, because a sheet can describe a part of a schematic.
+  // A pair that the designer makes says that the netlist is the circuit.
+  const without = matches?.[0].filter((p) => !p).length ?? 0;
+  const left = 2 * without + netlist.devices.length - sheet.devices.length;
+  const another = !fixed.length && without > 0 && left > MAX_LEFT * sheet.devices.length;
+  if (!matches || !sheet.devices.length || another) {
     const taken = new Set(fixed.map(([, b]) => b));
     return {
       ...base,
@@ -1095,6 +1175,7 @@ export function compareNetlist(
       extra: [],
       nodeDifferences: [],
       sizeDifferences: [],
+      deviceTypes: [],
       notCompared: [],
       ports: ports.map(({ wire, signal }) => {
         const named = names.find(([p]) => p === wire);
@@ -1118,6 +1199,7 @@ export function compareNetlist(
   const sizeDifferences = all((r) => r.sizeDifferences);
   const extra = all((r) => r.extra);
   const onlyNetlist = all((r) => r.onlyNetlist);
+  const deviceTypes = deviceTypesIn(matches, sheet, netlist, options.devices ?? []);
   const paired = ports.map(({ wire, signal }): PortPair => {
     const at = new Set(readings.map((r) => r.homes.get(wire)));
     const [node] = at;
@@ -1142,12 +1224,17 @@ export function compareNetlist(
     nodePairs: all((r) => [...r.homes].map(([a, b]) => ({ sheet: a, netlist: b }))).in,
     undecided: undecidedIn(matches, sheet, netlist),
     undecidedDifference:
-      nodeDifferences.more || sizeDifferences.more || extra.more || onlyNetlist.more,
+      nodeDifferences.more ||
+      sizeDifferences.more ||
+      extra.more ||
+      onlyNetlist.more ||
+      deviceTypes.more,
     onlySheet: sheet.devices.filter((_, i) => decided[i] && !first[i]).map((d) => d.names[0]),
     onlyNetlist: onlyNetlist.in,
     extra: extra.in,
     nodeDifferences: nodeDifferences.in,
     sizeDifferences: sizeDifferences.in,
+    deviceTypes: deviceTypes.in,
     notCompared: all((r) => r.notCompared).in,
     ports: exchanged(paired, misnamed),
     misnamed,
@@ -1172,14 +1259,20 @@ export const differencesIn = (c: Comparison): number =>
   c.extra.filter((x) => x.difference).length +
   c.nodeDifferences.length +
   c.sizeDifferences.length +
+  c.deviceTypes.filter((d) => d.same === false).length +
   c.misnamed.length;
 
 /** The signal ports that only the circuit pairs, so an exchange of two of them would not show. */
 export const uncheckedPorts = (c: Comparison): readonly PortPair[] =>
   c.ports.filter((p) => p.signal && (p.by === 'circuit' || p.by === 'undecided'));
 
+/** The pairs of device names that can be one device or two, because nothing says it. */
+export const uncheckedDevices = (c: Comparison): readonly DeviceTypePair[] =>
+  c.deviceTypes.filter((d) => d.same === undefined);
+
 /** Whether the comparison shows that both sides are one circuit: nothing differs, nothing is
- *  undecided, both sides were read as a whole and have their sizes, and every signal port is checked. */
+ *  undecided, both sides were read as a whole and have their sizes, every device is known to be the
+ *  same one, and every signal port is checked. */
 export const isSameCircuit = (c: Comparison): boolean =>
   c.state === 'compared' &&
   c.read &&
@@ -1188,4 +1281,5 @@ export const isSameCircuit = (c: Comparison): boolean =>
   !c.undecided.length &&
   !c.notCompared.length &&
   c.sheet.every((d) => d.W && d.L) &&
+  !uncheckedDevices(c).length &&
   !uncheckedPorts(c).length;

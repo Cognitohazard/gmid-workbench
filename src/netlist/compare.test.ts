@@ -6,9 +6,9 @@ import { loadLibrary } from '../sheet/library.fixtures';
 import type { NetlistElement, SheetDoc } from '../sheet';
 import { spiceText } from '../sheet/spice';
 import {
-  compareNetlist,
   differencesIn,
   isSameCircuit,
+  uncheckedDevices,
   uncheckedPorts,
   type Comparison,
 } from './compare';
@@ -16,6 +16,7 @@ import {
   caseOf,
   circuitOf,
   compare,
+  compareWith,
   edited,
   heads,
   load,
@@ -64,7 +65,7 @@ describe('the library circuits against their own netlists', () => {
   });
 
   it.each(library)('$file is the circuit that it exports', ({ c }) => {
-    const r = compareNetlist(c.doc, c.net, circuitOf(spiceText(c.net)));
+    const r = compareWith(c, circuitOf(spiceText(c.net)));
     expect(r.state).toBe('compared');
     expect(r.pairs).toHaveLength(c.net.devices.reduce((n, d) => n + d.placements.length, 0));
     // The export writes a narrow transistor as one finger, so a mirror can have two finger widths.
@@ -79,7 +80,7 @@ describe('the library circuits against their own netlists', () => {
   });
 
   it.each(library)('$file is found with other names and in another order', ({ c }) => {
-    const r = compareNetlist(c.doc, c.net, circuitOf(shuffled(spiceText(c.net))));
+    const r = compareWith(c, circuitOf(shuffled(spiceText(c.net))));
     expect(r.state).toBe('compared');
     expect(differencesIn(r) - r.sizeDifferences.length).toBe(0);
     expect(r.undecidedDifference).toBe(false);
@@ -88,7 +89,7 @@ describe('the library circuits against their own netlists', () => {
     if (r.ports.some((p) => p.signal)) expect(isSameCircuit(r)).toBe(false);
     // What can be exchanged without a change is not decided: the two sides of a differential pair.
     const known = new Map(
-      compareNetlist(c.doc, c.net, circuitOf(spiceText(c.net))).pairs.map((p) => [p.sheet, p]),
+      compareWith(c, circuitOf(spiceText(c.net))).pairs.map((p) => [p.sheet, p]),
     );
     expect(r.pairs.length + r.undecided.reduce((n, g) => n + g.sheet.length, 0)).toBe(known.size);
   });
@@ -378,11 +379,138 @@ M4 out a vss vss nmos W=1u L=0.5u
     expect(r.onlyNetlist).toHaveLength(6);
   });
 
+  // Two stages with PMOS inputs. Five of its transistors have the types and the mirrors of the 5T OTA.
+  const twoStages = `.subckt amp inp inn out ib vdd vss
+M1 a inp t t pmos W=4u L=0.5u
+M2 o1 inn t t pmos W=4u L=0.5u
+M3 a a vss vss nmos W=1u L=0.5u
+M4 o1 a vss vss nmos W=1u L=0.5u
+M5 ib ib vdd vdd pmos W=4u L=0.5u
+M6 t ib vdd vdd pmos W=8u L=0.5u
+M7 out o1 vss vss nmos W=8u L=0.5u
+M8 out ib vdd vdd pmos W=16u L=0.5u
+.ends`;
+
+  it('is one where parts of both sides are left over', () => {
+    const r = compare(five, twoStages);
+    expect(r.state).toBe('another-circuit');
+    // A pair that the designer makes says that it is the circuit after all.
+    expect(compare(five, twoStages, { parts: [['bias', 'M3']] }).state).toBe('compared');
+  });
+
+  it('is none where the netlist only has more parts', () => {
+    const more = ['Ma out en 0 0', 'Mb mir en 0 0', 'Mc vbn en 0 0', 'Md tail en 0 0']
+      .map((l) => `${l} nmos W=1u L=0.5u\n`)
+      .join('');
+    const own = subcircuit(five, 'vinp vinn out vdd');
+    const r = compare(five, own.replace('.ends', `${more}.ends`));
+    expect(r.state).toBe('compared');
+    expect(r.onlyNetlist).toEqual(['Ma', 'Mb', 'Mc', 'Md']);
+    // One of its own is missing too: a mistake in the schematic, and still the circuit.
+    const less = own.replace(/^Mld .*\n/m, '').replace('.ends', `${more.split('\n')[0]}\n.ends`);
+    expect(compare(five, less)).toMatchObject({ state: 'compared', onlySheet: ['ld'] });
+  });
+
   it('keeps the pairs that the designer makes', () => {
     const r = compare(five, pmos, { parts: [['tail', 'M3']] });
     expect(r.state).toBe('another-circuit');
     expect(r.pairs).toEqual([{ sheet: 'tail', netlist: 'M3', by: 'choice' }]);
     expect(r.onlySheet).not.toContain('tail');
+  });
+});
+
+describe('the devices of the two sides', () => {
+  const c = load('otas/five-transistor-ota.json');
+  const N = 'sky130_fd_pr__nfet_01v8';
+  const P = 'sky130_fd_pr__pfet_01v8';
+  const table = (d: { polarity: 'n' | 'p' }): string => (d.polarity === 'p' ? P : N);
+  /** The export of the sheet with these models in place of nmos and pmos, and other ones by name. */
+  const drawn = (n: string, p: string, others: Record<string, string> = {}): string =>
+    subcircuit(c, 'vinp vinn out vdd')
+      .split('\n')
+      .map((l) => {
+        const model = others[l.split(' ')[0]] ?? (l.includes(' pmos ') ? p : n);
+        return l.replace(/ [np]mos /, ` ${model} `);
+      })
+      .join('\n');
+  const facts = (m: string) =>
+    ({
+      kind: 'mos',
+      polarity: /pfet|pch/i.test(m) ? 'p' : 'n',
+      unit: 1,
+      width: 'all-fingers',
+    }) as const;
+  const against = (text: string, options = {}): Comparison =>
+    compareWith(c, circuitOf(text, facts), { table, ...options });
+
+  it('are the same by an equal name, whatever its letter case', () => {
+    const r = against(drawn(N, P.toUpperCase()));
+    expect(r.deviceTypes.map((d) => [d.sheet, d.same, d.by])).toEqual([
+      [N, true, 'names'],
+      [P, true, 'names'],
+    ]);
+    expect(isSameCircuit(r)).toBe(true);
+  });
+
+  it('are a difference where the process has both, once for each pair of devices', () => {
+    const lvt = `${N}_lvt`;
+    const r = against(drawn(N, `${P}_lvt`, { Min: lvt, Minr: lvt }));
+    expect(r.deviceTypes.filter((d) => !d.same)).toEqual([
+      {
+        sheet: N,
+        netlist: lvt,
+        parts: { sheet: ['in', 'inr'], netlist: ['Min', 'Minr'] },
+        same: false,
+        by: 'process',
+      },
+      {
+        sheet: P,
+        netlist: `${P}_lvt`,
+        parts: { sheet: ['ldr', 'ld'], netlist: ['Mldr', 'Mld'] },
+        same: false,
+        by: 'process',
+      },
+    ]);
+    expect(differencesIn(r)).toBe(2);
+    expect(isSameCircuit(r)).toBe(false);
+    // The match rests on types and connections only.
+    expect(r.pairs).toHaveLength(6);
+  });
+
+  it('are open where nothing says it, until the designer does', () => {
+    const foundry = { table: (d: { polarity: string }) => `${d.polarity}ch_lvt` };
+    const text = drawn('nch_lvt_mac', 'pch_lvt');
+    const r = against(text, foundry);
+    expect(uncheckedDevices(r)).toMatchObject([{ sheet: 'nch_lvt', netlist: 'nch_lvt_mac' }]);
+    expect(differencesIn(r)).toBe(0);
+    expect(isSameCircuit(r)).toBe(false);
+    const said = (same: boolean): Comparison =>
+      against(text, { ...foundry, devices: [['nch_lvt', 'NCH_LVT_MAC', same]] });
+    expect(isSameCircuit(said(true))).toBe(true);
+    expect(differencesIn(said(false))).toBe(1);
+    // An answer does not change what the process says.
+    const other = against(drawn(`${N}_lvt`, P), { devices: [[N, `${N}_lvt`, true]] });
+    expect(differencesIn(other)).toBe(1);
+  });
+
+  it('are open where no table is named', () => {
+    const r = against(drawn(N, P), { table: () => undefined });
+    expect(uncheckedDevices(r).map((d) => [d.sheet, d.netlist])).toEqual([
+      [undefined, N],
+      [undefined, P],
+    ]);
+    expect(isSameCircuit(r)).toBe(false);
+  });
+
+  it('are known for two transistors that can be exchanged', () => {
+    const pair = load('otas/differential-pair-tail.json');
+    const text = subcircuit(pair, 'vinp vinn outp outn vdd')
+      .replace(/\bvin([pn])\b/g, 'i$1')
+      .replace(/\bout([pn])\b/g, 'o$1');
+    const r = compare(pair, text);
+    expect(r.undecided).toHaveLength(1);
+    expect(r.deviceTypes).toMatchObject([{ sheet: 'nmos', same: true }]);
+    expect(r.deviceTypes[0].parts.sheet).toEqual(expect.arrayContaining(r.undecided[0].sheet));
   });
 });
 
@@ -416,6 +544,6 @@ it('a comparison changes neither side', () => {
   const c = twoStage();
   const circuit = circuitOf(twoStageText(c));
   const before = JSON.stringify([c, circuit]);
-  compareNetlist(c.doc, c.net, circuit);
+  compareWith(c, circuit);
   expect(JSON.stringify([c, circuit])).toBe(before);
 });

@@ -2719,7 +2719,7 @@
     () => {
       if (!result || !wiring) return undefined;
       const { doc } = boundBy(rrCut);
-      return { title: cfg.title, doc, net: sizedNetlist(doc, result) };
+      return { title: cfg.title, doc, net: sizedNetlist(doc, result), table: spiceTable };
     },
     // A loaded device of that name says what type it is.
     (model) => {
@@ -5870,11 +5870,6 @@
     overflow-wrap: anywhere;
     cursor: pointer;
   }
-  .nlact {
-    font: var(--t-head);
-    font-size: var(--head);
-    font-weight: 500;
-  }
   .feasb i {
     font-style: normal;
     font-weight: 400;
@@ -6054,6 +6049,11 @@
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
+  }
+  .spickb.nlact {
+    font: var(--t-head);
+    font-size: var(--head);
+    font-weight: 500;
   }
   .spickb:hover {
     text-decoration-thickness: 2px;

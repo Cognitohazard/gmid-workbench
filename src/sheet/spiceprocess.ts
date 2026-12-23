@@ -52,8 +52,9 @@ const PROCESSES: readonly {
   readonly make: (variant: string) => SpiceProcess;
   /** Its transistors, with the letter of the channel type as the first group, its capacitors and its
    *  resistors, by model name. A model that takes its nodes in another order, or its sizes in another
-   *  unit, is left out: some RF transistors and the 20 V ones of sky130. */
-  readonly transistor: RegExp;
+   *  unit, is left out: some RF transistors and the 20 V ones of sky130. The names of the transistors
+   *  follow one or more schemes, and within one scheme two names are two devices. */
+  readonly transistors: readonly RegExp[];
   readonly capacitor: RegExp;
   readonly resistor: RegExp;
   /** The metres in one unit of L and W. */
@@ -64,7 +65,7 @@ const PROCESSES: readonly {
     name: 'sky130',
     variants: /^sky130[a-z]$/i,
     nominal: 'sky130A',
-    transistor: /^sky130_fd_pr__(?:esd_|special_)?([np])fet_(?!20v0)/i,
+    transistors: [/^sky130_fd_pr__(?:esd_|special_)?([np])fet_(?!20v0)/i],
     capacitor: /^sky130_fd_pr__cap_/i,
     resistor: /^sky130_fd_pr__res_/i,
     unit: 1e-6,
@@ -89,7 +90,7 @@ const PROCESSES: readonly {
     name: 'gf180mcu',
     variants: /^gf180mcu[a-z]$/i,
     nominal: 'gf180mcuD',
-    transistor: /^([np])(?:fet_0[356]v[03]|mos_[36]p[03])(?:_|$)/i,
+    transistors: [/^([np])fet_0[356]v[03](?:_|$)/i, /^([np])mos_[36]p[03](?:_|$)/i],
     capacitor: /^(?:cap_[np]mos|cap_mim|[np]moscap|mim)_/i,
     resistor: /^(?:[np](?:plus|polyf)_[su]|nwell|rm\d|tm\d+k)(?:_|$)/i,
     unit: 1,
@@ -128,7 +129,7 @@ export function spiceProcessOf(pdk: string | undefined): SpiceProcess | undefine
  */
 export function spiceModelFacts(model: string): SpiceModelFacts | undefined {
   for (const p of PROCESSES) {
-    const channel = p.transistor.exec(model)?.[1].toLowerCase();
+    const channel = p.transistors.flatMap((t) => t.exec(model)?.[1].toLowerCase() ?? [])[0];
     if (channel)
       return {
         kind: 'mos',
@@ -140,6 +141,21 @@ export function spiceModelFacts(model: string): SpiceModelFacts | undefined {
     if (p.resistor.test(model)) return { kind: 'R' };
   }
   return undefined;
+}
+
+/**
+ * Whether two model names stand for one transistor: true for equal names, false for two transistors
+ * that the known processes tell apart, and undefined where nothing says it. A foundry can give one
+ * device several names, such as one for each kind of model.
+ */
+export function sameSpiceTransistor(a: string, b: string): boolean | undefined {
+  if (a.toLowerCase() === b.toLowerCase()) return true;
+  const scheme = (model: string): RegExp | undefined =>
+    PROCESSES.flatMap((p) => p.transistors).find((t) => t.test(model));
+  const process = (model: string) =>
+    PROCESSES.find((p) => p.transistors.some((t) => t.test(model)));
+  const [x, y] = [process(a), process(b)];
+  return x && y && (x !== y || scheme(a) === scheme(b)) ? false : undefined;
 }
 
 /** A transistor card's fields as its process takes them: the subcircuit instance on its four

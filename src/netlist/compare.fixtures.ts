@@ -70,8 +70,15 @@ export const edited = (text: string, ...edits: readonly (readonly [string, strin
     return s.replace(from, to);
   }, text);
 
+/** The comparison with a circuit. Each device of the sheet is sized on a table with the name that the
+ *  plain form of the export writes, so its device is the one of the netlist. */
+export const compareWith = (c: Case, circuit: SpiceCircuit, options?: CompareOptions): Comparison =>
+  compareNetlist(c.doc, c.net, circuit, {
+    table: (d) => (d.polarity === 'p' ? 'pmos' : 'nmos'),
+    ...options,
+  });
 export const compare = (c: Case, text: string, options?: CompareOptions): Comparison =>
-  compareNetlist(c.doc, c.net, circuitOf(text), options);
+  compareWith(c, circuitOf(text), options);
 
 /** A line as plain text, with plain spaces between a number and its unit. */
 export const plain = (l: Line): string => lineText(l).replace(/[\u00a0\u202f]/g, ' ');

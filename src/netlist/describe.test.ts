@@ -5,11 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { standardProblems } from '../sheet/describe';
 import { loadLibrary } from '../sheet/library.fixtures';
 import { spiceText } from '../sheet/spice';
-import { compareNetlist } from './compare';
 import {
   caseOf,
   circuitOf,
   compare,
+  compareWith,
   edited,
   load,
   plain,
@@ -17,7 +17,13 @@ import {
   twoStage,
   twoStageText,
 } from './compare.fixtures';
-import { comparisonOutcome, differenceTexts, foundTexts, undecidedText } from './describe';
+import {
+  comparisonOutcome,
+  deviceTypeText,
+  differenceTexts,
+  foundTexts,
+  undecidedText,
+} from './describe';
 
 const c = twoStage();
 const text = twoStageText(c);
@@ -52,6 +58,18 @@ describe('the sentence of a difference', () => {
         expect.stringMatching(/^\d+ more results? reads? them\.$/),
       ],
     });
+  });
+
+  it('names a value as the sheet does on the screen', () => {
+    const five = load('otas/five-transistor-ota.json');
+    const [d] = differenceTexts(
+      compare(
+        five,
+        edited(subcircuit(five, 'vinp vinn out vdd'), plus('M9 out en 0 0 nmos W=1u L=1u')),
+      ),
+      five.doc,
+    );
+    expect(plain(d.look[1])).toMatch(/^Look at mirror current error, Rout, .* again, because/);
   });
 
   it('says so where nothing reads the node', () => {
@@ -115,6 +133,44 @@ describe('the sentence of a difference', () => {
       netlist: ['Mld2 is 1 × 3.094 µm', 'Mbias is 1 × 1.031 µm'],
       look: ['Draw both with the same finger width.'],
     });
+  });
+
+  it('names two devices, short where they are of one library', () => {
+    const table = (d: { polarity: string }) => `sky130_fd_pr__${d.polarity}fet_01v8`;
+    const five = load('otas/five-transistor-ota.json');
+    const lvt = subcircuit(five, 'vinp vinn out vdd')
+      .replace(/^(Minr? .*) nmos /gm, '$1 sky130_fd_pr__nfet_01v8_lvt ')
+      .replace(/ nmos /g, ' sky130_fd_pr__nfet_01v8 ')
+      .replace(/ pmos /g, ' sky130_fd_pr__pfet_01v8 ');
+    const circuit = circuitOf(lvt, (m) => ({
+      kind: 'mos',
+      polarity: m.includes('pfet') ? 'p' : 'n',
+      unit: 1,
+      width: 'all-fingers',
+    }));
+    const r = compareWith(five, circuit, { table });
+    const [d, ...more] = differenceTexts(r, five.doc);
+    expect(more).toEqual([]);
+    expect(plain(d.head)).toBe(
+      'in and inr are nfet_01v8 in the sheet and nfet_01v8_lvt in the netlist.',
+    );
+    expect(d.sheet.map(plain)).toEqual(['sized on the table of sky130_fd_pr__nfet_01v8']);
+    expect(d.netlist.map(plain)).toEqual(['Min and Minr are sky130_fd_pr__nfet_01v8_lvt']);
+    expect(d.look.map(plain)).toEqual([
+      'Size them on a table of nfet_01v8_lvt, or change the device in the schematic.',
+    ]);
+    for (const l of [d.head, ...d.look]) expect(standardProblems(plain(l))).toEqual([]);
+  });
+
+  it('asks about two devices that nothing tells apart', () => {
+    const r = compare(c, text, { table: (d) => (d.polarity === 'p' ? 'pmos' : 'nch_lvt') });
+    const [open] = r.deviceTypes.filter((d) => d.same === undefined);
+    expect(plain(deviceTypeText(open))).toBe(
+      'Is nch_lvt in the sheet the same device as nmos in the netlist?',
+    );
+    expect(comparisonOutcome(r, 'ota.spice').text).toBe(
+      'same circuit as ota.spice, 1 device type not checked',
+    );
   });
 
   it('names a component by its block', () => {
@@ -190,7 +246,7 @@ it('every sentence keeps the standard, for each library circuit and each part ch
         ...lines.slice(i),
       ];
       for (const t of [without, moved, wide, more]) {
-        const r = compareNetlist(x.doc, x.net, circuitOf(t.join('\n')));
+        const r = compareWith(x, circuitOf(t.join('\n')));
         if (r.state !== 'compared') continue;
         const texts = differenceTexts(r, x.doc);
         for (const s of [...texts.flatMap((d) => [d.head, ...d.look]), ...foundTexts(r)])

@@ -24,6 +24,7 @@ export {
   differencesIn,
   isSameCircuit,
   sizesDiffer,
+  uncheckedDevices,
   uncheckedPorts,
 } from './compare';
 export type {
@@ -32,6 +33,7 @@ export type {
   ComparedNode,
   ComparedTransistor,
   Comparison,
+  DeviceTypePair,
   NodeDifference,
   NotCompared,
   PortPair,
@@ -42,6 +44,7 @@ export {
   comparisonOutcome,
   componentName,
   componentText,
+  deviceTypeText,
   differenceTexts,
   foundTexts,
   sizeText,

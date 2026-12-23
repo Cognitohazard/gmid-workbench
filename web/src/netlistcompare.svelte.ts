@@ -8,8 +8,11 @@ import {
   readSpice,
   spiceCircuit,
   spiceModelFacts,
+  type CircuitQuestion,
   type Comparison,
+  type NetlistDevice,
   type SheetDoc,
+  type SpiceCircuit,
   type SizedNetlist,
   type SpiceFile,
   type SpiceModelFacts,
@@ -20,6 +23,8 @@ export interface SheetSide {
   readonly title: string;
   readonly doc: SheetDoc;
   readonly net: SizedNetlist;
+  /** The table that a device is sized on, by the name of its device. */
+  readonly table: (d: NetlistDevice) => string | undefined;
 }
 
 /** What a netlist that was pasted is called. */
@@ -57,6 +62,8 @@ export class NetlistCompare {
   #answers = $state.raw<Readonly<Record<string, SpiceModelFacts>>>({});
   #parts = $state.raw<readonly Pair[]>([]);
   #ports = $state.raw<readonly Pair[]>([]);
+  /** What the designer says of two device names. It holds for every file, and the dialog shows it. */
+  #devices = $state.raw<readonly (readonly [string, string, boolean])[]>([]);
   /** The connections of the sheet when the file was opened. */
   #connections = '';
   readonly #sheet: () => SheetSide | undefined;
@@ -73,19 +80,18 @@ export class NetlistCompare {
 
   readonly sheet = $derived.by(() => this.#sheet());
   /** The circuit as it was read, with what is known of its models. */
-  readonly read = $derived.by(
-    () =>
-      this.file &&
-      spiceCircuit(this.file.spice, this.circuit, (m) => ({
-        ...(spiceModelFacts(m) ?? this.#loaded(m)),
-        ...this.#answers[m.toLowerCase()],
-      })),
+  readonly read = $derived.by(() => this.#read((m) => this.answerFor(m)));
+  /** What the file does not say of its models, answered or not. */
+  readonly questions: readonly CircuitQuestion[] = $derived.by(
+    () => this.#read(() => undefined)?.questions ?? [],
   );
   readonly result: Comparison | undefined = $derived.by(() =>
     this.sheet && this.read?.transistors.length && !this.read.questions.length
       ? compareNetlist(this.sheet.doc, this.sheet.net, this.read, {
           parts: this.#parts,
           ports: this.#ports,
+          devices: this.#devices,
+          table: this.sheet.table,
         })
       : undefined,
   );
@@ -97,6 +103,20 @@ export class NetlistCompare {
   readonly stale = $derived.by(
     () => !!this.file && !!this.sheet && connectionsOf(this.sheet) !== this.#connections,
   );
+
+  #read(said: (model: string) => SpiceModelFacts | undefined): SpiceCircuit | undefined {
+    return (
+      this.file &&
+      spiceCircuit(this.file.spice, this.circuit, (m) => ({
+        ...(spiceModelFacts(m) ?? this.#loaded(m)),
+        ...said(m),
+      }))
+    );
+  }
+  /** What the designer said of a model. */
+  answerFor(model: string): SpiceModelFacts | undefined {
+    return this.#answers[model.toLowerCase()];
+  }
 
   open(name: string, text: string): void {
     const spice = readSpice(text);
@@ -130,5 +150,12 @@ export class NetlistCompare {
   /** Say which node of the netlist a port of the sheet is; an empty `to` takes it back. */
   pairPort(port: string, to: string): void {
     this.#ports = paired(this.#ports, port, to, false);
+  }
+  /** Say whether a device of the sheet and one of the netlist are one device. */
+  sameDevice(sheet: string, netlist: string, same: boolean): void {
+    this.#devices = [
+      ...this.#devices.filter(([a, b]) => a !== sheet || b !== netlist),
+      [sheet, netlist, same],
+    ];
   }
 }

@@ -13,6 +13,8 @@ export interface Reader {
   readonly kind: 'value' | 'check' | 'input';
   /** The name in its sheet; for a check its label, and its id where it has none. */
   readonly name: string;
+  /** What the sheet calls it on the screen, where it gives a label. */
+  readonly label?: string;
   /** The path of the block that holds it, `''` for the sheet itself. For an `input`, the block that
    *  is given the value. */
   readonly block: string;
@@ -58,19 +60,27 @@ function entriesOf(doc: SheetDoc): Entry[] {
       exprs: readonly (string | undefined)[],
       gives?: string,
       at = block,
+      label?: string,
     ): void => {
       const reads = exprs.flatMap((e) => namesOf(e)).map((n) => prefix + n);
       if (reads.length)
-        out.push({ reader: { kind, name, block: at }, reads, ...(gives ? { gives } : {}) });
+        out.push({
+          reader: { kind, name, ...(label ? { label } : {}), block: at },
+          reads,
+          ...(gives ? { gives } : {}),
+        });
     };
     for (const p of d.params) {
       const c = p.designConstraint;
-      add('value', p.name, [p.solveFor, c?.lhs, c?.rhs], prefix + p.name);
+      add('value', p.name, [p.solveFor, c?.lhs, c?.rhs], prefix + p.name, block, p.label);
     }
     for (const b of d.blocks ?? []) {
       const inner = prefix + joinProvide(b.name, '');
       const path = childPath(block, b.name);
-      for (const [k, e] of Object.entries(b.params ?? {})) add('input', k, [e], inner + k, path);
+      for (const [k, e] of Object.entries(b.params ?? {})) {
+        const { label } = b.doc?.params.find((p) => p.name === k) ?? {};
+        add('input', k, [e], inner + k, path, label);
+      }
       if (b.doc) visit(b.doc, path, inner);
     }
     for (const e of d.equations) add('value', e.name, [e.expr], prefix + e.name);

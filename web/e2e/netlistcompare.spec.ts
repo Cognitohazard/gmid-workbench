@@ -68,6 +68,12 @@ async function openAnother(page: Page, text: string, name = 'ota.spice') {
   await expect(dialog(page)).not.toHaveAttribute('data-netlist-dialog', 'open');
 }
 const port = (page: Page, name: string): Locator => dialog(page).locator(`[data-port="${name}"]`);
+/** Say that each demo device is the device of the netlist. */
+async function sameDevices(page: Page) {
+  const asked = dialog(page).locator('[data-device-type]');
+  await expect(asked).toHaveCount(2);
+  for (const k of [0, 1]) await asked.nth(k).locator('[data-same-device="true"]').click();
+}
 
 test('a sheet is the circuit of the netlist that the app writes from it', async ({ page }) => {
   const errors = watchErrors(page);
@@ -82,6 +88,7 @@ test('a sheet is the circuit of the netlist that the app writes from it', async 
   const dlg = dialog(page);
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'compared');
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
+  await expect(dlg.locator('[data-device-types]')).toHaveCount(0);
   await expect(dlg.locator('[data-different]')).toContainText(
     'The sheet and the netlist are the same circuit.',
   );
@@ -145,6 +152,7 @@ test('each difference has its sentence, and names what to look at again', async 
   await dlg.locator('[data-show-pairs]').click();
   await expect(dlg.locator('[data-pairs] tbody')).toHaveCount(6);
   await expect(dlg.locator('[data-pairs]')).toContainText('sky130_fd_pr__pfet_01v8');
+  await expect(dlg.locator('[data-pairs]')).toContainText('nmos_demo');
   await dlg.screenshot({ path: `${SCREENS}/netlist-compare.png` });
 
   await dlg.locator('[data-dialog-close]').click();
@@ -165,7 +173,9 @@ test('exchanged inputs show after a port is chosen', async ({ page }) => {
   const dlg = dialog(page);
   // The names of the netlist are its own, so the circuit alone pairs the ports.
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
-  await expect(dlg.locator('[data-unchecked]')).toContainText('vinp and vinn');
+  await expect(dlg.locator('[data-unchecked]')).toContainText(
+    "vinp and vinn are paired from the connections alone, so exchanged names don't show. Confirm them under Ports.",
+  );
   for (const p of ['vinp', 'vinn']) {
     await expect(port(page, p)).toHaveAttribute('data-port-by', 'circuit');
     await expect(port(page, p)).toContainText('from the circuit, not checked');
@@ -182,11 +192,14 @@ test('exchanged inputs show after a port is chosen', async ({ page }) => {
   // One choice settles both: vinn gets the node that vinp leaves.
   await expect(port(page, 'vinn')).toContainText('exchanged with vinp');
   await expect(port(page, 'vinn').locator('select')).toHaveValue(found);
-  await expect(dlg.locator('[data-unchecked]')).toContainText('out is a port that only');
+  await expect(dlg.locator('[data-unchecked]')).toContainText(
+    "out is paired from the connections alone, so a wrong name doesn't show. Confirm it under Ports.",
+  );
   // Taken back, the circuit pairs it again.
   await port(page, 'vinp').locator('select').selectOption('');
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
 
+  await sameDevices(page);
   // Confirmed as the circuit pairs them, the ports are checked.
   while (await dlg.locator('[data-confirm]').count())
     await dlg.locator('[data-confirm]').first().click();
@@ -196,6 +209,44 @@ test('exchanged inputs show after a port is chosen', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
   await expect(line(sp)).toHaveText('✓ same circuit as ota.spice');
+  expect(errors).toEqual([]);
+});
+
+test('a device that the names do not tell apart is asked about', async ({ page }) => {
+  const errors = watchErrors(page);
+  const sp = await fiveT(page);
+  await openFile(page, sp, ota(NAMED));
+  const dlg = dialog(page);
+  // One question for each pair of names, with no answer in advance.
+  const asked = dlg.locator('[data-device-types]');
+  await expect(asked.locator('[data-device-type]')).toHaveCount(2);
+  await expect(asked).toContainText(
+    'Is nmos_demo in the sheet the same device as sky130_fd_pr__nfet_01v8 in the netlist?',
+  );
+  await expect(asked.locator('[aria-pressed="true"]')).toHaveCount(0);
+  await expect(dlg.locator('[data-difference]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(line(sp)).toHaveText('same circuit as ota.spice, 2 device types not checked');
+
+  await line(sp).click();
+  await sameDevices(page);
+  await expect(dlg.locator('[data-different]')).toContainText(
+    'The sheet and the netlist are the same circuit.',
+  );
+  // The question stays, so an answer can be changed.
+  const nmos = asked.locator('[data-device-type="sky130_fd_pr__nfet_01v8"]');
+  await expect(nmos.locator('[data-same-device="true"]')).toHaveAttribute('aria-pressed', 'true');
+  await nmos.locator('[data-same-device="false"]').click();
+  await expect(dlg.locator('[data-difference]')).toHaveCount(1);
+  await expect(dlg.locator('[data-difference]')).toContainText(
+    /are nmos_demo in the sheet and sky130_fd_pr__nfet_01v8 in the netlist\./,
+  );
+  await dlg.screenshot({ path: `${SCREENS}/netlist-device-types.png` });
+  // The answer holds for the next file of the same schematic.
+  await openAnother(page, ota(NAMED), 'again.spice');
+  await expect(dlg.locator('[data-difference]')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(line(sp)).toHaveText('differs from again.spice in 1 place');
   expect(errors).toEqual([]);
 });
 
@@ -234,6 +285,21 @@ test('a model that nothing tells about is asked about, and pasted text is read',
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
   await dlg.locator('[data-show-pairs]').click();
   await expect(dlg.locator('[data-pairs]')).toContainText(/12\sµm/);
+
+  // The answers stand beside the result, and one of them is changed.
+  const answers = dlg.locator('[data-your-answers]');
+  await expect(answers).toContainText(
+    'nch_lvt is n-channel. x33 is p-channel. L and W are in µm. W is the width of all fingers.',
+  );
+  await dlg.locator('[data-change-answers]').click();
+  await expect(dlg).toHaveAttribute('data-netlist-dialog', 'questions');
+  await expect(dlg.locator('[aria-pressed="true"]')).toHaveCount(4);
+  await expect(x33.locator('[data-answer="p"]')).toHaveAttribute('aria-pressed', 'true');
+  await dlg.locator('[data-netlist-question="width"] [data-answer="one"]').click();
+  await dlg.locator('[data-netlist-answer]').click();
+  await expect(answers).toContainText('W is the width of one finger.');
+  await expect(dlg.locator('[data-pairs]')).toContainText(/48\sµm/);
+  await sameDevices(page);
   await page.keyboard.press('Escape');
   await expect(line(sp)).toHaveText('✓ same circuit as the pasted netlist');
   expect(errors).toEqual([]);
@@ -306,6 +372,7 @@ test('a size that is missing on either side is not compared, and the line says s
     "The netlist also reads sizes.spice, which the app doesn't open.",
   );
   await expect(dlg.locator('[data-notes]')).toHaveCount(0);
+  await sameDevices(page);
   await page.keyboard.press('Escape');
   await expect(line(sp)).toHaveText('same circuit as ota.spice, not all sizes compared');
 

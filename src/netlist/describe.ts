@@ -10,10 +10,12 @@ import {
   differencesIn,
   isSameCircuit,
   sizesDiffer,
+  uncheckedDevices,
   uncheckedPorts,
   type ComparedComponent,
   type ComparedTransistor,
   type Comparison,
+  type DeviceTypePair,
   type NodeDifference,
   type Size,
   type SizeDifference,
@@ -85,6 +87,14 @@ function listed(items: readonly Line[]): Line {
   return whole(n);
 }
 
+/** Two device names without the library name that both start with, such as `sky130_fd_pr__`. */
+function shortNames(a: string, b: string): [string, string] {
+  const library = a.slice(0, a.lastIndexOf('__') + 2);
+  return library.length > 2 && b.startsWith(library)
+    ? [a.slice(library.length), b.slice(library.length)]
+    : [a, b];
+}
+
 const commas = (ls: readonly Line[]): Line =>
   ls.reduce<Line>((acc, l, k) => (k ? t`${acc}, ${l}` : l), []);
 const orLines = (ls: readonly Line[]): Line =>
@@ -115,7 +125,10 @@ const quoted = (lines: readonly { text: string }[]): Line[] =>
 /** The names of expressions, those of the sheet itself first. One name in several blocks is one item:
  *  `I_side of in, ld and ldr`. */
 function readerNames(readers: readonly Reader[]): Line[] {
-  const own = (r: Reader): Line => (r.kind === 'check' ? t`the check ${nm(r.name)}` : [nm(r.name)]);
+  const own = (r: Reader): Line => {
+    const name = nm(r.label ?? r.name);
+    return r.kind === 'check' ? t`the check ${name}` : [name];
+  };
   const blocks = new Map<string, Reader[]>();
   for (const r of readers.filter((x) => x.block)) {
     const key = `${r.kind === 'check' ? 'check' : ''} ${r.name}`;
@@ -312,6 +325,23 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
     };
   };
 
+  const otherDevice = (d: DeviceTypePair): DifferenceText => {
+    const table = d.sheet ?? '';
+    const [a, b] = shortNames(table, d.netlist);
+    const one = d.parts.sheet.length === 1;
+    const isOne = d.parts.netlist.length === 1;
+    return {
+      head: upperFirst(
+        t`${listed(d.parts.sheet.map(transistorName))} ${one ? 'is' : 'are'} ${nm(a)} in the sheet and ${nm(b)} in the netlist.`,
+      ),
+      sheet: [t`sized on the table of ${nm(table)}`],
+      netlist: [t`${listed(d.parts.netlist.map(inFile))} ${isOne ? 'is' : 'are'} ${nm(d.netlist)}`],
+      look: [
+        t`Size ${one ? 'it' : 'them'} on a table of ${nm(b)}, or change the device in the schematic.`,
+      ],
+    };
+  };
+
   const sizeDifference = (d: SizeDifference): DifferenceText => {
     const [a, b] = [transistorName(d.part), transistorName(d.reference)];
     const drawn = [d.part, d.reference].flatMap((id) => netlist.get(partner.get(id) ?? '') ?? []);
@@ -358,6 +388,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
     ...c.extra.filter((x) => x.difference && x.side === 'netlist').map((x) => added(x.part)),
     ...c.onlySheet.map(missing),
     ...c.extra.filter((x) => x.difference && x.side === 'sheet').map((x) => missing(x.part)),
+    ...c.deviceTypes.filter((d) => d.same === false).map(otherDevice),
     ...c.sizeDifferences.map(sizeDifference),
   ];
 }
@@ -367,6 +398,15 @@ export const undecidedText = (g: Comparison['undecided'][number]): Line =>
   upperFirst(
     t`${andLines(g.sheet.map(transistorName))} can ${g.sheet.length > 1 ? 'each ' : ''}be ${orLines(g.netlist.map(inFile))}.`,
   );
+
+/** What to ask about two device names that can be one device: `Is nch_lvt in the sheet the same device
+ *  as nch_lvt_mac in the netlist?` Without a table there is nothing to ask, and the text says so. */
+export const deviceTypeText = (d: DeviceTypePair): Line =>
+  d.sheet === undefined
+    ? upperFirst(
+        t`${listed(d.parts.sheet.map(transistorName))} ${d.parts.sheet.length === 1 ? 'has' : 'have'} no table, so the device is not compared.`,
+      )
+    : t`Is ${nm(d.sheet)} in the sheet the same device as ${nm(d.netlist)} in the netlist?`;
 
 /** What was found, and what could not be compared, in sentences. */
 export function foundTexts(c: Comparison): Line[] {
@@ -438,6 +478,9 @@ export function comparisonOutcome(c: Comparison, file: string): { same: boolean;
   const open = [
     ...(c.undecided.length ? ['not all transistors decided'] : []),
     ...(ports ? [`${count(ports, 'port')} not checked`] : []),
+    ...(uncheckedDevices(c).length
+      ? [`${count(uncheckedDevices(c).length, 'device type')} not checked`]
+      : []),
     ...(c.notCompared.length || !c.sheet.every((d) => d.W && d.L)
       ? ['not all sizes compared']
       : []),

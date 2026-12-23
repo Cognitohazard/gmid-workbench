@@ -7,6 +7,7 @@
   import {
     componentName,
     componentText,
+    deviceTypeText,
     differenceTexts,
     foundTexts,
     isSameCircuit,
@@ -52,6 +53,7 @@
     showPairs = false;
     pasted = '';
     said = {};
+    changing = false;
   }
   async function takeFile(files: FileList | null): Promise<void> {
     const f = files?.[0];
@@ -70,17 +72,37 @@
   // ── What the file does not say. The channel type is asked for each model. The unit and the width
   // of a finger are asked once, and the answer goes to every model that asks.
   let said: Record<string, string> = $state({});
+  /** Whether the designer goes back to questions that have an answer. */
+  let changing = $state(false);
   interface Asked {
     readonly key: string;
     readonly text: Line;
     readonly models: readonly string[];
-    readonly options: readonly { value: string; label: string; facts: SpiceModelFacts }[];
+    readonly options: readonly {
+      value: string;
+      label: string;
+      facts: SpiceModelFacts;
+      /** The answer as a sentence. */
+      told: (model: string) => Line;
+    }[];
     /** The answer that the name of the model states, selected until the designer picks another. */
     readonly named?: string;
   }
+  /** An answer. A sentence that starts with a space follows the name of the model. */
+  const option = (
+    value: string,
+    label: string,
+    facts: SpiceModelFacts,
+    text: string,
+  ): Asked['options'][number] => ({
+    value,
+    label,
+    facts,
+    told: (model) => [...(text.startsWith(' ') ? [nm(model)] : []), { kind: 'text', text }],
+  });
   const asked = $derived.by((): Asked[] => {
     const of = (ask: CircuitQuestion['ask']): CircuitQuestion[] =>
-      read?.questions.filter((q) => q.ask === ask) ?? [];
+      compare.questions.filter((q) => q.ask === ask);
     const [unit] = of('unit');
     const once = (key: 'unit' | 'width', text: string, options: Asked['options']): Asked[] => {
       const models = of(key).map((q) => q.model);
@@ -96,9 +118,9 @@
         ],
         models: [q.model],
         options: [
-          { value: 'n', label: 'n-channel', facts: { kind: 'mos', polarity: 'n' } },
-          { value: 'p', label: 'p-channel', facts: { kind: 'mos', polarity: 'p' } },
-          { value: 'other', label: 'not a transistor', facts: { kind: 'other' } },
+          option('n', 'n-channel', { kind: 'mos', polarity: 'n' }, ' is n-channel.'),
+          option('p', 'p-channel', { kind: 'mos', polarity: 'p' }, ' is p-channel.'),
+          option('other', 'not a transistor', { kind: 'other' }, ' is not a transistor.'),
         ],
         named: channelInName(q.model),
       })),
@@ -106,17 +128,32 @@
         'unit',
         `In what unit are L and W?${unit?.example ? ` The file writes ${unit.example}.` : ''}`,
         [
-          { value: 'um', label: 'µm', facts: { unit: 1e-6 } },
-          { value: 'm', label: 'm', facts: { unit: 1 } },
+          option('um', 'µm', { unit: 1e-6 }, 'L and W are in µm.'),
+          option('m', 'm', { unit: 1 }, 'L and W are in m.'),
         ],
       ),
       ...once('width', 'Is W the width of one finger or of all fingers?', [
-        { value: 'one', label: 'one finger', facts: { width: 'one-finger' } },
-        { value: 'all', label: 'all fingers', facts: { width: 'all-fingers' } },
+        option('one', 'one finger', { width: 'one-finger' }, 'W is the width of one finger.'),
+        option('all', 'all fingers', { width: 'all-fingers' }, 'W is the width of all fingers.'),
       ]),
     ];
   });
-  const answerOf = (q: Asked): string | undefined => said[q.key] ?? q.named;
+  /** The answer that the comparison uses now. A model that is no transistor has no other answer. */
+  const given = (q: Asked): Asked['options'][number] | undefined =>
+    q.options.find(({ facts }) =>
+      q.models.some((m) => {
+        const had = compare.answerFor(m);
+        return !!had && Object.entries(facts).every(([k, v]) => had[k as keyof typeof had] === v);
+      }),
+    );
+  const answerOf = (q: Asked): string | undefined => said[q.key] ?? given(q)?.value ?? q.named;
+  const asking = $derived(changing || !!read?.questions.length);
+  const answers = $derived(
+    asked.flatMap((q) => {
+      const a = given(q);
+      return a ? [a.told(q.models[0])] : [];
+    }),
+  );
   const unanswered = $derived(asked.filter((q) => !answerOf(q)).length);
   function answer(): void {
     const facts: Record<string, SpiceModelFacts> = {};
@@ -125,6 +162,8 @@
       for (const m of q.models) facts[m] = { ...facts[m], ...f };
     }
     compare.answer(facts);
+    changing = false;
+    said = {};
   }
 
   // ── The result
@@ -141,6 +180,10 @@
   const onlyNetlist = $derived(componentsOf('netlist'));
   const unchecked = $derived(
     result ? uncheckedPorts(result).filter((p) => p.by === 'circuit') : [],
+  );
+  /** The pairs of device names that only the designer can tell. */
+  const deviceTypes = $derived(
+    result?.deviceTypes.filter((d) => d.by === 'choice' || d.by === 'none') ?? [],
   );
   const pairs = $derived(
     result?.pairs.map((p) => ({
@@ -227,10 +270,10 @@
   {onclose}
   data-netlist-dialog={opening
     ? 'open'
-    : result
-      ? result.state
-      : asked.length
-        ? 'questions'
+    : asking
+      ? 'questions'
+      : result
+        ? result.state
         : 'no-transistor'}
 >
   {#snippet head()}
@@ -289,7 +332,7 @@
           >{/if}
       </p>
     </div>
-  {:else if asked.length}
+  {:else if asking}
     <div class="asked">
       {#each asked as q (q.key)}
         <div class="q" data-netlist-question={q.key}>
@@ -392,12 +435,34 @@
             {#if unchecked.length}
               <p class="look" data-unchecked>
                 {@render names(unchecked.map((p) => p.port))}
-                {unchecked.length === 1 ? 'is a port' : 'are ports'} that only the circuit pairs, so an
-                exchange doesn't show. Confirm {unchecked.length === 1 ? 'it' : 'them'} in the list of
-                ports.
+                {unchecked.length === 1 ? 'is' : 'are'} paired from the connections alone, so
+                {unchecked.length === 1
+                  ? "a wrong name doesn't show"
+                  : "exchanged names don't show"}. Confirm {unchecked.length === 1 ? 'it' : 'them'} under
+                Ports.
               </p>
             {/if}
           </section>
+          {#if deviceTypes.length}
+            <section data-device-types>
+              {@render group('Device types')}
+              {#each deviceTypes as d (`${d.sheet} ${d.netlist}`)}
+                <div class="q" data-device-type={d.netlist}>
+                  <span>{@render line(deviceTypeText(d))}</span>
+                  {#if d.sheet !== undefined}
+                    <span class="seg" role="group" aria-label="{d.sheet} and {d.netlist}">
+                      {#each [[true, 'same device'], [false, 'another device']] as const as [same, text] (text)}<button
+                          type="button"
+                          aria-pressed={d.same === same}
+                          onclick={() => compare.sameDevice(d.sheet!, d.netlist, same)}
+                          data-same-device={same}>{text}</button
+                        >{/each}
+                    </span>
+                  {/if}
+                </div>
+              {/each}
+            </section>
+          {/if}
           {#if result.undecided.length}
             <section data-undecided>
               {@render group('Not decided')}
@@ -499,7 +564,10 @@
                 {#each pairs as p (p.sheet)}
                   <tbody>
                     <tr>
-                      <td>{@render line(transistorName(p.sheet))}</td>
+                      <td
+                        >{@render line(transistorName(p.sheet))}
+                        <span class="muted">{p.a.model}</span></td
+                      >
                       <td>{@render line(size(p.a.W))}</td>
                       <td>{@render line(size(p.a.L))}</td>
                     </tr>
@@ -548,6 +616,19 @@
           <section data-notes>
             {@render group('Notes')}
             {#each notes as r (`${r.line} ${r.reason}`)}{@render remark(r)}{/each}
+          </section>
+        {/if}
+        {#if answers.length}
+          <section data-your-answers>
+            {@render group('Your answers')}
+            <p>
+              {#each answers as l, k (k)}{k ? ' ' : ''}{@render line(l)}{/each}
+            </p>
+            <p>
+              <button class="link" onclick={() => (changing = true)} data-change-answers
+                >change</button
+              >
+            </p>
           </section>
         {/if}
       </div>
@@ -731,6 +812,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--s-2);
+  }
+  section .q + .q {
+    margin-top: var(--s-3);
   }
   @media (width < 760px) {
     .cols {

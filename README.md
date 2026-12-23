@@ -324,7 +324,9 @@ import {
   sizedNetlist,
 } from './dist/index.js';
 
-const compared = compareNetlist(sheet, sizedNetlist(sheet, runSheet(sheet, table)), amp);
+const net = sizedNetlist(sheet, runSheet(sheet, table));
+// The table of each device, by name, so that another device in the netlist shows as a difference.
+const compared = compareNetlist(sheet, net, amp, { table: () => table.id.device });
 console.log(comparisonOutcome(compared, 'amp.spice').text);
 for (const d of differenceTexts(compared, sheet)) console.log(lineText(d.head)); // one sentence each
 ```
@@ -333,6 +335,12 @@ For a sheet that includes others by reference, pass `resolvedSheet(sheet, refs).
 `sheet`. The fourth argument of `compareNetlist` takes the parts and the ports that you pair
 yourself: `{ parts: [['tail', 'XM1']], ports: [['vinp', 'plus']] }`. A node of the netlist is given
 by its key, which is its name in lower case.
+
+The comparison also compares each device by name. `table` gives the name of the table that a
+transistor of the sheet is sized on, and the netlist gives the name of the model. Two
+transistors of sky130 or gf180mcu are told apart by their names. When the names of another process
+differ, the pair is in `deviceTypes` without `same`, because a foundry can give one device several
+names. You answer it with `{ devices: [['nch_lvt', 'nch_lvt_mac', true]] }`.
 
 ### Updating a sheet written for an earlier format
 
