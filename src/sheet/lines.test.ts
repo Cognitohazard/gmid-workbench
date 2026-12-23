@@ -6,7 +6,15 @@
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
 import { evaluateSheet, runSheet } from './index';
-import { linesOf, membersOf, isLine, ownLine, writtenOf, type LinedSheet } from './lines';
+import {
+  linesOf,
+  membersOf,
+  isLine,
+  ownLine,
+  replaceTyped,
+  writtenOf,
+  type LinedSheet,
+} from './lines';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { sameStructure } from './types';
@@ -311,5 +319,36 @@ describe('when a document is converted', () => {
     sameStructure(sample, doc);
     expect(linesOf(sample).transistors).toBe(linesOf(doc).transistors);
     expect(linesOf(sample).params[0].value).toBe(1e-6);
+  });
+});
+
+describe('a statement in the place of a typed value', () => {
+  const pair = linesOf(holding(small(), {}));
+  const said = { lhs: 'm__vsat', rhs: '0' };
+  const withParams = (params: SheetVar[]): LinedSheet => ({ ...pair, params, equations: [] });
+
+  it('opens the value itself where no other statement gives it', () => {
+    const { doc, open } = replaceTyped(withParams([{ name: 'CM', value: 1 }]), 'CM', said);
+    expect(open).toBe('CM');
+    expect(doc.params).toEqual([{ name: 'CM', value: 1, designConstraint: said }]);
+    expect(doc.equations).toEqual([]);
+  });
+
+  it('opens the value that another statement finds, and gives the typed one from that statement', () => {
+    const tail = {
+      name: 'V_tail',
+      value: 0.4,
+      min: 0.1,
+      max: 0.8,
+      designConstraint: { lhs: 'V_tail + m__vgs', rhs: 'CM' },
+    };
+    const { doc, open } = replaceTyped(
+      withParams([{ name: 'CM', value: 1, unit: 'V' }, tail]),
+      'CM',
+      said,
+    );
+    expect(open).toBe('V_tail');
+    expect(doc.params).toEqual([{ ...tail, designConstraint: said }]);
+    expect(doc.equations).toEqual([{ name: 'CM', expr: 'V_tail + m__vgs', unit: 'V' }]);
   });
 });

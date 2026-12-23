@@ -476,12 +476,25 @@ function unwired(doc: SheetDoc): SheetDoc {
 }
 
 describe('wiring changes no number', () => {
+  /** Expects the same result, each number within 1e-9 of its value. */
+  const same = (got: unknown, want: unknown, at: string): void => {
+    if (typeof got === 'number' && typeof want === 'number' && Number.isFinite(want))
+      expect(Math.abs(got - want), at).toBeLessThanOrEqual(1e-9 * Math.max(Math.abs(want), 1e-6));
+    else if (got && want && typeof got === 'object' && typeof want === 'object') {
+      expect(Object.keys(got), at).toEqual(Object.keys(want));
+      for (const [k, v] of Object.entries(got))
+        same(v, (want as Record<string, unknown>)[k], `${at} ${k}`);
+    } else expect(got, at).toEqual(want);
+  };
+
+  // A transistor of a wired sheet reads the voltages between its nodes, and one of a sheet with no
+  // netlist reads what its line states. The two agree, up to the rounding of a sum.
   it('gives every library sheet the same values and checks with its netlist as without it', () => {
     for (const { file, doc } of loadLibrary()) {
       const wired = runSheet(doc, table, () => table, REFS);
       const bare = runSheet(unwired(doc), table, () => table, REFS);
-      expect(wired.values, file).toEqual(bare.values);
-      expect(wired.checks, file).toEqual(bare.checks);
+      same(wired.values, bare.values, file);
+      same(wired.checks, bare.checks, file);
     }
   });
 });

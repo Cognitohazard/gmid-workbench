@@ -4,8 +4,8 @@
 // the figures the sheet reports, by their sheet names, to compare with what the simulator prints.
 //
 // It reads a document and its finished result and nothing else: no table, no evaluation, no
-// solve. Wires are named the way the DC wiring walk names them (see docs/sheet-format.md,
-// "Naming the wires"): a child that wires itself joins the top sheet's namespace through its port
+// solve. Wires are named the way the flat circuit names them (flat.ts, docs/sheet-format.md,
+// "Naming the nodes"): a child that wires itself joins the top sheet's namespace through its port
 // map, every other wire of it is spelt `block__wire`, and `gnd` is the same wire everywhere. Pure;
 // zero DOM.
 //
@@ -16,39 +16,26 @@
 // feedback loop the sheet says holds a wire, and an operating point and an AC sweep. It adds no
 // arithmetic: every number in the text is one the record holds.
 
-import { compileExpr } from '../derive';
 import { widthCopies } from '../device';
 import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
-import { flattened } from './nodes';
-import {
-  belowOf,
-  blockWires,
-  formatOf,
-  isLine,
-  linesOf,
-  ownLine,
-  placementsOf,
-  membersOf,
-  transistorOf,
-  type LinedSheet,
-  type Member,
-  type TransistorLine,
-} from './lines';
+import { flatCircuit, prefixAt, type FlatSheet } from './flat';
+import { valueIn } from './forms';
+import { formatOf, linesOf } from './lines';
+import { treeOf, type Level } from './structure';
 import type { DesignVerdict } from './states';
 import { spiceProcessCard, spiceProcessOf, type SpiceProcess } from './spiceprocess';
 import {
   GROUND,
-  MAX_BLOCK_DEPTH,
+  OWN_DEVICE,
   childPath,
   isObject,
-  providePrefix,
   type DeviceNodes,
   type SheetBlockReport,
   type SheetDoc,
   type SheetElement,
   type SheetResult,
-  type SizingReport,
+  type WiringValues,
 } from './types';
 
 /** One sized device of the tree, with every placement of it on the top sheet's wires. */
@@ -114,7 +101,7 @@ export interface NetlistFigure {
   solved?: true;
 }
 
-/** What the DC wiring walk reported, in brief, beside the netlist it walked. */
+/** What the check of the wiring reported, in brief, beside the netlist it checked. */
 export interface NetlistWiring {
   state: string;
   closureError: number;
@@ -139,12 +126,12 @@ export interface SizedNetlist {
   elements: NetlistElement[];
   levels: NetlistLevel[];
   /** The top sheet's ports: wires something outside the sheet drives, with the level the sheet's
-   *  wiring derives for each (absent where the walk gives it none). */
+   *  wiring derives for each (absent where the check gives it none). */
   ports: { wire: string; level?: number }[];
   /** The ports of blocks that the sheet leaves open (`null` in the block's port map), by the wire
    *  name each has here. */
   open: string[];
-  /** Every wire a device, element, level or port names, with the level the walk reports. */
+  /** Every wire a device, element, level or port names, with the level the check reports. */
   wires: Record<string, { level?: number; imposed: boolean }>;
   /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
    *  loop drives (SheetDoc.feedback); only entries naming an imposed wire and a port. */
@@ -161,32 +148,9 @@ export interface SizedNetlist {
 /** The device quantities read for the top sheet's own device, where its scope has them. */
 const OWN_QUANTITIES = ['id', 'gm', 'gds', 'gmb', 'vgs', 'vdsat', 'cgg', 'vnth_m', 'W', 'L'];
 
-/** An expression in a finished scope; undefined where it does not evaluate to a finite number. */
-function evalIn(src: number | string, values: Record<string, number>): number | undefined {
-  if (typeof src === 'number') return Number.isFinite(src) ? src : undefined;
-  try {
-    const v = compileExpr(src).eval(scalarScope(values));
-    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The finite members of a record. */
 const finite = (r: Record<string, number> | undefined): Record<string, number> =>
   Object.fromEntries(Object.entries(r ?? {}).filter(([, v]) => Number.isFinite(v)));
-
-/** One sheet of the tree whose wires the netlist names: the top, or a child that wires itself. */
-interface Level {
-  doc: LinedSheet;
-  chain: Member[];
-  inst: string;
-  report: Pick<SheetBlockReport, 'blocks' | 'sizing' | 'wiringValues' | 'provides'> & {
-    values?: Record<string, number>;
-  };
-  rename: (w: string) => string;
-  device?: string;
-}
 
 /** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
  *  no wiring, or its wiring gave the run nothing to write. */
@@ -237,135 +201,84 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       feedback: [],
     };
 
-  const devices: NetlistDevice[] = [];
-  const elements: NetlistElement[] = [];
-  const levels: NetlistLevel[] = [];
-  const open: string[] = [];
+  // What the run reported of each level of the tree, by its path.
+  type Report = Pick<SheetBlockReport, 'blocks' | 'sizing' | 'wiringValues' | 'provides'>;
+  const reports = new Map<string, Report>();
+  const enroll = (report: Report, path: string): void => {
+    reports.set(path, report);
+    for (const b of report.blocks ?? []) {
+      const at = childPath(path, b.name);
+      if (!reports.has(at)) enroll(b, at);
+    }
+  };
+  enroll({ ...res, provides: {} }, '');
+  const flat = flatCircuit(treeOf(linesOf(doc)).levels.values());
+  const boundTo = (at: Level | undefined): string | undefined =>
+    at && (at.member?.device ?? boundTo(at.parent));
 
-  const deviceOf = (
-    { polarity }: TransistorLine,
-    path: string,
-    device: string | undefined,
-    placements: DeviceNodes[],
-    sizing: SizingReport | undefined,
-    quantities: Record<string, number>,
-  ): void => {
+  const devices = flat.devices.flatMap(({ name, at, line, wires }): NetlistDevice[] => {
+    const path = name === OWN_DEVICE ? '' : name;
+    const report = reports.get(path);
+    if (!report) return [];
+    const { sizing } = report;
+    const device = boundTo(at);
+    const { polarity } = line;
     const ok = sizing?.ok === true;
-    devices.push({
-      path,
-      polarity: polarity ?? 'n',
-      ...(polarity === undefined ? { polarityAssumed: true as const } : {}),
-      ...(device !== undefined ? { device } : {}),
-      sized: ok,
-      ...(ok ? { W: sizing.W, L: sizing.L } : {}),
-      ...(ok && sizing.W0 !== undefined ? { W0: sizing.W0 } : {}),
-      placements,
-      point: ok
-        ? {
-            id: sizing.id,
-            vgs: sizing.vgs,
-            ...(sizing.bias?.vds !== undefined ? { vds: sizing.bias.vds } : {}),
-            ...(sizing.bias?.vsb !== undefined ? { vsb: sizing.bias.vsb } : {}),
-          }
-        : {},
-      quantities,
-      ...(sizing?.error ? { error: sizing.error } : {}),
-    });
+    return [
+      {
+        path,
+        polarity: polarity ?? 'n',
+        ...(polarity === undefined ? { polarityAssumed: true as const } : {}),
+        ...(device !== undefined ? { device } : {}),
+        sized: ok,
+        ...(ok ? { W: sizing.W, L: sizing.L } : {}),
+        ...(ok && sizing.W0 !== undefined ? { W0: sizing.W0 } : {}),
+        placements: [...wires],
+        point: ok
+          ? {
+              id: sizing.id,
+              vgs: sizing.vgs,
+              ...(sizing.bias?.vds !== undefined ? { vds: sizing.bias.vds } : {}),
+              ...(sizing.bias?.vsb !== undefined ? { vsb: sizing.bias.vsb } : {}),
+            }
+          : {},
+        quantities: finite(
+          at.parent
+            ? report.provides
+            : Object.fromEntries(OWN_QUANTITIES.map((k) => [k, res.values[k]])),
+        ),
+        ...(sizing?.error ? { error: sizing.error } : {}),
+      },
+    ];
+  });
+  const scope = scalarScope(res.values);
+  /** What an expression of a sheet of the circuit came to: the sheet at the top gives its values, and a
+   *  block reports what its own expressions gave. */
+  const valueOf = (
+    { inst }: FlatSheet,
+    src: number | string,
+    reported: (w: WiringValues) => number | undefined,
+  ): { value?: number } => {
+    const wiring = reports.get(inst)?.wiringValues;
+    const value = inst ? wiring && reported(wiring) : valueIn(src, scope);
+    return value !== undefined ? { value } : {};
   };
-  const renamed = (ps: DeviceNodes[], rename: (w: string) => string): DeviceNodes[] =>
-    ps.map((n) => ({
-      d: rename(n.d),
-      g: rename(n.g),
-      s: rename(n.s),
-      b: rename(n.b),
-      ...(n.intent ? { intent: n.intent } : {}),
-    }));
-
-  // The walk's levels, top down: each sheet that names wires, with how it names them.
-  const visit = (lv: Level, depth: number): void => {
-    const { doc: d, report } = lv;
-    const values = lv.report.values;
-    // The sheet's own device, where it wires it itself (only format version 2 reads `nodes`).
-    const own = ownLine(d);
-    const wires = formatOf(d) === 2 ? placementsOf(d.nodes) : undefined;
-    if (own && wires)
-      deviceOf(
-        own,
-        lv.inst,
-        lv.device,
-        renamed(wires, lv.rename),
-        report.sizing,
-        lv.inst === ''
-          ? finite(Object.fromEntries(OWN_QUANTITIES.map((k) => [k, values?.[k] as number])))
-          : finite(report.provides),
-      );
-    const wiring = lv.inst === '' ? undefined : report.wiringValues;
-    const levelsIn: unknown = d.levels;
-    for (const [w, e] of Object.entries(isObject(levelsIn) ? levelsIn : {})) {
-      if (typeof e !== 'string') continue;
-      const v = values ? evalIn(e, values) : wiring?.levels[w];
-      levels.push({
-        wire: lv.rename(w),
-        ...(v !== undefined ? { value: v } : {}),
-        expr: e,
-        sheet: lv.inst,
-      });
-    }
-    for (const el of Array.isArray(d.elements) ? d.elements : []) {
-      const v = values ? evalIn(el.value, values) : wiring?.elements[el.name];
-      elements.push({
-        name: `${providePrefix(lv.chain)}${el.name}`,
-        kind: el.kind,
-        between: [lv.rename(el.between[0]), lv.rename(el.between[1])],
-        ...(v !== undefined ? { value: v } : {}),
-        expr: el.value,
-        sheet: lv.inst,
-      });
-    }
-    if (depth >= MAX_BLOCK_DEPTH) return;
-    membersOf(d).forEach((b, i) => {
-      const kid = belowOf(b);
-      const kidReport = report.blocks?.[i];
-      if (!kid || !kidReport) return;
-      const device = b.device ?? lv.device;
-      const chain = [...lv.chain, b];
-      const inst = childPath(lv.inst, b.name);
-      // A child the block wires: its device on the parent's wires.
-      const byBlock = placementsOf(blockWires(d, b));
-      const line = transistorOf(b);
-      if (byBlock && line)
-        deviceOf(
-          line,
-          inst,
-          device,
-          renamed(byBlock, lv.rename),
-          kidReport.sizing,
-          finite(kidReport.provides),
-        );
-      if (isLine(b) || isLine(kid) || !flattened(kid)) return;
-      // A child that wires itself joins the walk through its port map.
-      const prefix = providePrefix(chain);
-      const declared = new Set(Array.isArray(kid.ports) ? kid.ports : []);
-      const map = isObject(b.ports) ? b.ports : {};
-      const rename = (w: string): string => {
-        if (w === GROUND) return GROUND;
-        const to = declared.has(w) ? map[w] : undefined;
-        return typeof to === 'string' ? lv.rename(to) : `${prefix}${w}`;
-      };
-      open.push(...[...declared].filter((w) => typeof map[w] !== 'string').map(rename));
-      visit({ doc: kid, chain, inst, report: kidReport, rename, device }, depth + 1);
-    });
-  };
-  visit(
-    {
-      doc: linesOf(doc),
-      chain: [],
-      inst: '',
-      report: { ...res, provides: {} },
-      rename: (w) => w,
-    },
-    0,
+  const levels = flat.levels.flatMap(({ sheet, written, wire, expr }): NetlistLevel[] =>
+    typeof expr === 'string'
+      ? [{ wire, ...valueOf(sheet, expr, (w) => w.levels[written]), expr, sheet: sheet.inst }]
+      : [],
   );
+  const elements = flat.elements.map(({ sheet, element, from, to }): NetlistElement => {
+    const { name, kind, value: expr } = element;
+    return {
+      name: `${prefixAt(sheet.at)}${name}`,
+      kind,
+      between: [from, to],
+      ...valueOf(sheet, expr, (w) => w.elements[name]),
+      expr,
+      sheet: sheet.inst,
+    };
+  });
 
   const walked = res.nodes.levels;
   const held = new Set(levels.map((l) => l.wire));
@@ -400,7 +313,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     elements,
     levels,
     ports,
-    open,
+    open: flat.sheets.flatMap((s) => s.open),
     feedback,
     wires: Object.fromEntries(Object.entries(wires).sort(([x], [y]) => (x < y ? -1 : 1))),
     wiring: {

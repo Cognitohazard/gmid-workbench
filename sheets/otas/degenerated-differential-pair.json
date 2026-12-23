@@ -379,7 +379,7 @@
     },
     {
       "name": "linrange",
-      "expr": "2/gm_id_in + in__id*R_s",
+      "expr": "2*in__id/in__gm + in__id*R_s",
       "unit": "V",
       "note": "single-ended linear range ~ V* + I*R_s (V* = 2/(gm/ID)), with I the current the input device carries — half of what the tail delivers"
     },

@@ -314,17 +314,27 @@
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3.8,
+      "value": 3.85,
       "min": 2.5,
       "max": 10,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the diode-side PMOS cascode's gate one large |V_GS| below the supply, and its source V_br that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and raises V_br"
+      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the diode-side PMOS cascode's gate one large |V_GS| below the supply, and its source V_br that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_br with it"
+    },
+    {
+      "name": "L_cbp",
+      "label": "L of cbp",
+      "value": 1e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
       "label": "current of cbp",
-      "value": 5e-6,
+      "value": 8e-6,
       "unit": "A",
       "role": "choice",
       "note": "the current the PMOS cascode bias diode is programmed to; like I_cbn it sets only the diode's width",
@@ -365,7 +375,7 @@
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbp" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_cbp", "gm_id_ref": "gm_id_cbp" },
       "ports": { "vdd": "vdd", "vb": "vgpr" }
     },
     {

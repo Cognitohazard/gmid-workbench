@@ -24,7 +24,7 @@ export const STRUCTURE = '';
  *  - `cycle`: values that define each other, which no forward evaluation computes;
  *  - `unresolved`: a name that nothing on the sheet, its device's table or the constants define;
  *  - `wiring`: a loop of the wiring whose statements are all fixed before any search, so that two
- *    of them set one wire (statedTwice in nodes.ts);
+ *    of them set one wire (repeatedStatements in wiring.ts);
  *  - `duplicate`: a name that more than one param or equation of the level has, so no one value is
  *    the value of that name. */
 export type StructureWhy = 'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate';
@@ -183,13 +183,15 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       const name = q.slice(level.length);
       if (!q.startsWith(level) || name.includes(PATH_SEP) || opts.waits?.(level, name)) continue;
       // A given or a block's override that reads one is refused where it is evaluated, in its own
-      // words: the device is not sized, the block's param has no value. The gate takes the rest: an
-      // equation, and a solved relation, whose search would otherwise only find nothing evaluates.
+      // words: the device is not sized, the block's param has no value. Validation refuses the
+      // voltage of a node that reads one. The gate takes the rest: an equation, and a solved
+      // relation, whose search would otherwise only find nothing evaluates.
       const reads = r.relations.filter(
         (x) =>
           x.unplaced?.includes(q) === true &&
           x.kind !== 'given' &&
           x.kind !== 'override' &&
+          x.kind !== 'node' &&
           own(x.at ?? x.level),
       );
       if (!reads.length) continue;

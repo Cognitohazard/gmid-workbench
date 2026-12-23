@@ -1,7 +1,7 @@
-// A small normal form for sheet expressions, for the two places that compare expressions by what
-// they say rather than by how they are spelled: the degree-of-freedom count of the DC wiring walk
-// (nodes.ts), which needs each relation as a linear form over params and device quantities, and
-// the wiring proposal (propose.ts), which matches node levels written in different words.
+// A small normal form for sheet expressions, for the places that compare expressions by what they
+// say rather than by how they are spelled: the voltages of the nodes (voltages.ts, forms.ts), whose
+// statements are linear forms over params and device quantities, and the wiring proposal (propose.ts),
+// which matches node levels written in different words.
 //
 // An expression becomes a polynomial over FACTORS: a factor is an atom the caller names (a param,
 // a device quantity) or an opaque term (a function call, a quotient by something that is not a
@@ -22,7 +22,7 @@ type Node = ExprNode;
 export type Poly = Map<string, number>;
 
 /** The factors a monomial key stands for (see Poly): no factor spelling starts with `[`. */
-const factorsOf = (key: string): string[] =>
+export const factorsOf = (key: string): string[] =>
   key === '' ? [] : key.startsWith('[') ? (JSON.parse(key) as string[]) : [key];
 
 /** The key of a monomial with these factors. */
