@@ -378,7 +378,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "W", "vnth_m", "cgg"]
+        "provides": ["gm", "vgs", "W", "vnth_m", "cgg", "gds"]
       },
       "params": {
         "I_side": "tail__id*(1 - mir_err)/2",
@@ -443,7 +443,7 @@
         },
         "equations": [],
         "checks": [],
-        "provides": ["gm", "vgs", "vdsat", "id", "vnth_m", "cgg"]
+        "provides": ["gm", "vgs", "vdsat", "id", "vnth_m", "cgg", "gds"]
       },
       "params": {
         "W_i": "in__W",
@@ -515,16 +515,22 @@
       "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two pair transistors' gate-source voltages, the voltage the two inputs sit about. It rises monotonically with the tail node — which is why the design constraint that places the tail node from $CM_{dc}$ is a well-posed one-unknown search"
     },
     {
+      "name": "Ai",
+      "expr": "ld__gm/(ldr__gm + ldr__gds + inr__gds)",
+      "unit": "1",
+      "note": "small-signal current gain of the load mirror: its output device's $g_m$ over the conductance of its diode node, which is the diode device's $g_m$ and gds and the gds of the pair transistor on it"
+    },
+    {
       "name": "gm_pair",
-      "expr": "(inr__gm*ld__gm/ldr__gm + in__gm)/2",
+      "expr": "(inr__gm*Ai + in__gm)/2",
       "unit": "S",
-      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the mirror load, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
+      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the mirror load, at the current gain Ai, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
     },
     {
       "name": "Rout",
-      "expr": "1/(in__gds + ld__gds)",
+      "expr": "1/(ld__gds + in__gds*(1 + Ai)/2)",
       "unit": "ohm",
-      "note": "the resistance this OTA presents at its output — the two output-node conductances in parallel, the output-side pair transistor's and the mirror output device's, both read at $V_{out,dc}$. The gain below assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
+      "note": "the resistance this OTA presents at its output: the mirror output device's conductance in parallel with that of the output-side pair transistor, both read at $V_{out,dc}$. The current that the output drives through the pair transistor's gds enters the tail node and returns half through each pair transistor. The diode-side half comes back to the output through the mirror, at the gain Ai, so that gds counts (1 + Ai)/2 times. The gain below assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
     },
     {
       "name": "Av",
@@ -570,9 +576,9 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (ldr__vnth_m*ld__gm/gm_pair)^2 + (ld__vnth_m*ld__gm/gm_pair)^2)",
+      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (ldr__vnth_m*ldr__gm*Ai/gm_pair)^2 + (ld__vnth_m*ld__gm/gm_pair)^2)",
       "unit": "V/sqrt(Hz)",
-      "note": "both pair transistors and both mirror devices contribute, each at its own density: vn_inr^2 + vn_in^2 + (vn_ldr*gm_ld/gm_pair)^2 + (vn_ld*gm_ld/gm_pair)^2. A pair transistor's noise is in series with its own input, so it enters as it is; a mirror device's is a current at the output, referred back through the pair's transconductance. The diode side's noise current reaches the output through the mirror, as the diode side's half of the signal does in gm_pair, so its gm_ldr is multiplied by the mirror's gain gm_ld/gm_ldr, which leaves gm_ld. Each side of the pair and of the mirror is read separately because the two sides sit at different drain voltages; counting all four devices is the simulation-verified two-sided total"
+      "note": "both pair transistors and both mirror devices contribute, each at its own density: vn_inr^2 + vn_in^2 + (vn_ldr*gm_ldr*Ai/gm_pair)^2 + (vn_ld*gm_ld/gm_pair)^2. A pair transistor's noise is in series with its own input, so it enters as it is; a mirror device's is a current at the output, referred back through the pair's transconductance. The diode side's noise current reaches the output through the mirror, as the diode side's half of the signal does in gm_pair, so its gm_ldr is multiplied by the mirror's gain Ai. Each side of the pair and of the mirror is read separately because the two sides sit at different drain voltages; counting all four devices is the simulation-verified two-sided total"
     },
     {
       "name": "vos",

@@ -99,7 +99,7 @@
       "max": 20e-12,
       "unit": "F",
       "role": "choice",
-      "note": "cascode compensation cap: sets the dominant pole and GBW = gm1/(2*pi*Cc)"
+      "note": "cascode compensation cap: sets the dominant pole, and with it a GBW of about gm1/(2*pi*Cc)"
     },
     {
       "name": "I1",
@@ -387,7 +387,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "id", "W"]
+        "provides": ["gm", "vgs", "id", "W", "gds"]
       },
       "params": { "Ix": "tail__id*(1 - out_share)", "Lx": "L_ld1", "gx": "gm_id_ld1" },
       "nodes": { "d": "mir", "g": "mir", "s": "vdd", "b": "vdd" }
@@ -613,7 +613,7 @@
         },
         "equations": [],
         "checks": [],
-        "provides": ["gm", "vgs", "vdsat", "cgg", "id"]
+        "provides": ["gm", "vgs", "vdsat", "cgg", "id", "ro"]
       },
       "params": {
         "Wx": "ino__W",
@@ -689,7 +689,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "W"]
+        "provides": ["gm", "vgs", "W", "gmb", "ro"]
       },
       "params": {
         "Ix": "in__id",
@@ -779,7 +779,7 @@
       "name": "gm1",
       "expr": "(in__gm*ld1o__gm/ld1__gm + ino__gm)/2",
       "unit": "S",
-      "note": "stage-1 transconductance into the stage-1 output node. Each input device turns half the differential input into current: the diode-side half reaches the output through the mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives through its cascode. It is one input device's $g_m$ where the two sides sit at the same voltages"
+      "note": "stage-1 transconductance, before the cascode nodes and the mirror's diode node take their share. Each input device turns half the differential input into current: the diode-side half reaches the output through the mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives through its cascode. It is one input device's $g_m$ where the two sides sit at the same voltages, and with $C_c$ it sets the bandwidth"
     },
     {
       "name": "gm2",
@@ -794,16 +794,70 @@
       "note": "transconductance of the output-side cascode seen from its source, the node Cc returns through: gm + gmb, because that source moves while the body stays at ground. The node's impedance is its inverse"
     },
     {
-      "name": "GBW",
-      "expr": "gm1/(2*pi*Cc)",
+      "name": "Rout1",
+      "expr": "par(casco__ro*(1 + gm_casc*ino__ro) + ino__ro, ld1o__ro)",
+      "unit": "ohm",
+      "note": "stage-1 output resistance: looking down, the output-side input device's ro under its cascode, raised to ro_casc*(1 + (gm + gmb)_casc*ro_in) + ro_in because the cascode's source moves with the current and its body does not; looking up, the mirror output device's ro, which then sets most of it"
+    },
+    {
+      "name": "k_casco",
+      "expr": "(gm_casc + 1/casco__ro)/(gm_casc + 1/casco__ro + 1/ino__ro)",
+      "unit": "1",
+      "note": "the share of the output side's signal current that the cascode takes at its source. The current divides between the conductance into that source, gm + gmb + 1/ro, and the gds of the input device under it"
+    },
+    {
+      "name": "k_casc",
+      "expr": "(casc__gm + casc__gmb + 1/casc__ro)/(casc__gm + casc__gmb + 1/casc__ro + 1/in__ro)",
+      "unit": "1",
+      "note": "the same share on the diode side"
+    },
+    {
+      "name": "gm1_out",
+      "expr": "(in__gm*k_casc*ld1o__gm/(ld1__gm + ld1__gds) + ino__gm*k_casco)/2",
+      "unit": "S",
+      "note": "the part of the stage-1 transconductance that reaches the stage-1 output: each half less what its cascode node takes, and the diode side's half less what the mirror diode device's own gds takes"
+    },
+    {
+      "name": "Av1",
+      "expr": "gm1_out*Rout1",
+      "unit": "V/V",
+      "note": "stage-1 gain: the transconductance that reaches the stage-1 output into its resistance. Read against the input device's own gds instead, as if the cascode were not drawn, the two-stage gain came out 7.8 times below the simulated 8555"
+    },
+    {
+      "name": "Rout",
+      "expr": "1/(s2__gds + ld2__gds)",
+      "unit": "ohm",
+      "note": "the resistance the amplifier presents at its output — stage two's own output conductance in parallel with its load device's. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
+    },
+    {
+      "name": "Av2",
+      "expr": "gm2*Rout",
+      "unit": "V/V",
+      "note": "stage-2 common-source gain into its own and the load conductances"
+    },
+    {
+      "name": "Av",
+      "expr": "Av1*Av2",
+      "unit": "V/V",
+      "note": "two-stage DC gain (product of the stage gains)"
+    },
+    {
+      "name": "p1",
+      "expr": "1/(2*pi*(Rout1*(C1_est + k_casco*Cc*Av2) + Rout*(CL + Cc)))",
       "unit": "Hz",
-      "note": "compensated unity-gain bandwidth (input gm into the compensation cap)"
+      "note": "the dominant pole. The second stage moves the output end of $C_c$ by Av2 times the stage-1 output, and the cascode passes the share k_casco of the current that this drives through $C_c$ to the stage-1 output. The output node adds its own resistance times the load and $C_c$"
+    },
+    {
+      "name": "GBW",
+      "expr": "Av*p1",
+      "unit": "Hz",
+      "note": "gain times the dominant pole, about gm1/(2*pi*Cc). It is the DC gain times the 3 dB bandwidth. The cascode takes the same share of the signal current as of the current that $C_c$ returns, so that share leaves the bandwidth where it is"
     },
     {
       "name": "wc",
-      "expr": "gm1/Cc",
+      "expr": "2*pi*GBW",
       "unit": "rad/s",
-      "note": "angular unity-gain crossover (2*pi*GBW)"
+      "note": "2*pi*GBW, the angular frequency where the gain would reach 1 with the dominant pole alone"
     },
     {
       "name": "wz",
@@ -833,7 +887,7 @@
       "name": "wu",
       "expr": "wc/sqrt(1 - (wc/wz)^2)",
       "unit": "rad/s",
-      "note": "the unity-gain crossing. Between the dominant pole and the pair the loop gain is wc/w times sqrt(1 + (w/wz)^2), which falls to 1 here, and it levels off at wc/wz = gm1/(2*gm_casc) above the zero. Where that level is 1 or more there is no crossing before the pair, and this does not evaluate"
+      "note": "the unity-gain crossing. Between the dominant pole and the pair the loop gain is wc/w times sqrt(1 + (w/wz)^2), which falls to 1 here, and it levels off at wc/wz, about gm1/(2*gm_casc), above the zero. Where that level is 1 or more there is no crossing before the pair, and this does not evaluate"
     },
     {
       "name": "PM",
@@ -857,7 +911,7 @@
       "name": "gain_margin",
       "expr": "-20*log10((wc/w180)*sqrt(1 + (w180/wz)^2)*sqrt(1 + (w180/wzr)^2)/sqrt((1 - x180^2)^2 + (x180/Q2)^2))",
       "unit": "dB",
-      "note": "ESTIMATE: the gain margin, the loop gain at w180 as a loss, from the same poles and zeros. It comes to about the loop gain's level above the zero, wc/wz = gm1/(2*gm_casc), so the input pair's gm against the cascode's gm + gmb sets it, and Cc hardly moves it. Terms this leaves out, the mirror's pole and the second stage's gate-to-drain coupling, less the damping the stage-1 output conductance gives the pair, take about 2 dB more in simulation: 4.3 dB at the defaults"
+      "note": "ESTIMATE: the gain margin, the loop gain at w180 as a loss, from the same poles and zeros. It comes to about the loop gain's level above the zero, wc/wz, about gm1/(2*gm_casc), so the input pair's gm against the cascode's gm + gmb sets it, and Cc hardly moves it. Terms this leaves out, the mirror's pole and the second stage's gate-to-drain coupling, less the damping the stage-1 output conductance gives the pair, take about 1.6 dB more in simulation: 4.5 dB at the defaults"
     },
     {
       "name": "wpk",
@@ -867,45 +921,15 @@
     },
     {
       "name": "loop_peak",
-      "expr": "Q2*gm1/(2*gm_casc)*sqrt(1 + (wz/wpk)^2)*sqrt(1 + (wpk/wzr)^2)/sqrt(1 - 1/(4*Q2^2))",
+      "expr": "Q2*(wc/wz)*sqrt(1 + (wz/wpk)^2)*sqrt(1 + (wpk/wzr)^2)/sqrt(1 - 1/(4*Q2^2))",
       "unit": "1",
-      "note": "ESTIMATE: how high the loop gain rises again at the pair, after its first crossing, from the same poles and zeros. Above the zero the dominant pole and the zero, (wc/w)*sqrt(1 + (w/wz)^2) = gm1/(2*gm_casc)*sqrt(1 + (wz/w)^2), level off at gm1/(2*gm_casc), and the pair multiplies that by about Q2 near wn, so the peak is about Q2*gm1/(2*gm_casc). This row is the transfer function's own magnitude at wpk: there the pair's factor is Q2/sqrt(1 - 1/(4*Q2^2)), and the right-half-plane zero adds sqrt(1 + (w/wzr)^2). The other factors are nearly flat across the pair, so the true maximum is within 0.1 % of this at the defaults. Above 1, the loop gain falls back through 1 above the pair with far less phase to spare than PM, which reads the first crossing only. At the defaults on the sky130 tables this reads 1.69, near 28 MHz; simulated 2.06 near 52 MHz, falling through 1 again at 63.2 MHz with 13° of margin. The estimate runs 1.7 dB under the simulation here, as gain_margin runs 1.4 dB over it: the terms that row's note names are left out of both. Where Q2 is 1/sqrt(2) or less the pair does not peak, and this does not evaluate"
+      "note": "ESTIMATE: how high the loop gain rises again at the pair, after its first crossing, from the same poles and zeros. Above the zero the dominant pole and the zero, (wc/w)*sqrt(1 + (w/wz)^2) = (wc/wz)*sqrt(1 + (wz/w)^2), level off at wc/wz, about gm1/(2*gm_casc), and the pair multiplies that by about Q2 near wn, so the peak is about Q2*wc/wz. This row is the transfer function's own magnitude at wpk: there the pair's factor is Q2/sqrt(1 - 1/(4*Q2^2)), and the right-half-plane zero adds sqrt(1 + (w/wzr)^2). The other factors are nearly flat across the pair, so the true maximum is within 0.1 % of this at the defaults. Above 1, the loop gain falls back through 1 above the pair with far less phase to spare than PM, which reads the first crossing only. At the defaults on the sky130 tables this reads 1.67, near 28 MHz; simulated 2.06 near 52 MHz, falling through 1 again at 63.2 MHz with 13° of margin. The estimate runs 1.8 dB under the simulation here, as gain_margin runs 1.6 dB over it: the terms that row's note names are left out of both. Where Q2 is 1/sqrt(2) or less the pair does not peak, and this does not evaluate"
     },
     {
       "name": "SR",
       "expr": "min(tail__id/Cc, ld2__id/CL)",
       "unit": "V/s",
       "note": "the smaller slew limit: the current the tail device delivers charging Cc, or the current the second-stage load delivers charging CL"
-    },
-    {
-      "name": "Rout1",
-      "expr": "par(casco__ro*(1 + gm_casc*ino__ro) + ino__ro, ld1o__ro)",
-      "unit": "ohm",
-      "note": "stage-1 output resistance: looking down, the output-side input device's ro under its cascode, raised to ro_casc*(1 + (gm + gmb)_casc*ro_in) + ro_in because the cascode's source moves with the current and its body does not; looking up, the mirror output device's ro, which then sets most of it"
-    },
-    {
-      "name": "Av1",
-      "expr": "gm1*Rout1",
-      "unit": "V/V",
-      "note": "stage-1 gain into that resistance. Read against the input device's own gds instead, as if the cascode were not drawn, the two-stage gain came out 7.8 times below the simulated 8555"
-    },
-    {
-      "name": "Rout",
-      "expr": "1/(s2__gds + ld2__gds)",
-      "unit": "ohm",
-      "note": "the resistance the amplifier presents at its output — stage two's own output conductance in parallel with its load device's. The gain assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
-    },
-    {
-      "name": "Av2",
-      "expr": "gm2*Rout",
-      "unit": "V/V",
-      "note": "stage-2 common-source gain into its own and the load conductances"
-    },
-    {
-      "name": "Av",
-      "expr": "Av1*Av2",
-      "unit": "V/V",
-      "note": "two-stage DC gain (product of the stage gains)"
     },
     {
       "name": "vos_sys",
@@ -958,7 +982,7 @@
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
-      "note": "the compensated bandwidth (gm1/(2*pi*Cc)) meets the target"
+      "note": "the compensated gain-bandwidth meets the target"
     },
     {
       "id": "pm-spec",
@@ -976,7 +1000,7 @@
       "lhs": "gain_margin",
       "op": ">=",
       "rhs": "GM_target",
-      "note": "the gain margin meets its target. Like the phase margin, it is an estimate from the same poles and zero, and a simulation confirms the stability. At the defaults on the sky130 tables this estimate reads just under 6 dB, and the simulation found 4.5 dB; since the estimate runs 1.4 dB above the simulation, a pass by less than that may still fall short. Cc hardly moves the margin, here or in simulation: it follows the input pair's gm against the output-side cascode's gm + gmb, and in simulation the input pair's side moves it most (gm_id_in 8 with Cc 2 pF, which holds the bandwidth, gave 8.4 dB)"
+      "note": "the gain margin meets its target. Like the phase margin, it is an estimate from the same poles and zero, and a simulation confirms the stability. At the defaults on the sky130 tables this estimate reads 6.1 dB, and the simulation found 4.5 dB; since the estimate runs 1.6 dB above the simulation, a pass by less than that may still fall short. Cc hardly moves the margin, here or in simulation: it follows the input pair's gm against the output-side cascode's gm + gmb, and in simulation the input pair's side moves it most (gm_id_in 8 with Cc 2 pF, which holds the bandwidth, gave 8.4 dB)"
     },
     {
       "id": "loop-gain-peak",
@@ -985,7 +1009,7 @@
       "lhs": "loop_peak",
       "op": "<=",
       "rhs": "1",
-      "note": "the loop gain does not come back up to 1 after its first crossing, so the phase margin at that crossing is the whole story. Stated as the peak rather than as the margin at the last crossing because the peak follows from the pair the sheet already states, its wn and Q2, and the level above the zero, in closed form, while the last crossing is the largest root of a cubic in (w/wn)^2 and falls on the steep side of the pair, where the phase swings fastest and the margin is least certain (the estimate puts it at 19° near 33 MHz on sky130, the simulation 13° at 63.2 MHz). Like the two margins, it is an estimate. It reads 1.7 dB under the simulation (1.69 against 2.06 at the defaults), so a design that fails here is likely to fail in the simulation too. By the same closed forms Q2 = Cc/(CL + Cc)*sqrt(gm2*CL/(gm_casc*C1_est)): the input pair's gm against the cascode's gm + gmb sets the level the pair lifts, as it sets the gain margin, and unlike the gain margin Cc moves the peak too, through Q2"
+      "note": "the loop gain does not come back up to 1 after its first crossing, so the phase margin at that crossing is the whole story. Stated as the peak rather than as the margin at the last crossing because the peak follows from the pair the sheet already states, its wn and Q2, and the level above the zero, in closed form, while the last crossing is the largest root of a cubic in (w/wn)^2 and falls on the steep side of the pair, where the phase swings fastest and the margin is least certain (the estimate puts it at 19° near 33 MHz on sky130, the simulation 13° at 63.2 MHz). Like the two margins, it is an estimate. It reads 1.8 dB under the simulation (1.67 against 2.06 at the defaults), so a design that fails here is likely to fail in the simulation too. By the same closed forms Q2 = Cc/(CL + Cc)*sqrt(gm2*CL/(gm_casc*C1_est)): the input pair's gm against the cascode's gm + gmb sets the level the pair lifts, as it sets the gain margin, and unlike the gain margin Cc moves the peak too, through Q2"
     },
     {
       "id": "input-sat-margin",

@@ -51,6 +51,8 @@ import {
   cggOf,
   par,
   cascodeRout,
+  cascodeShare,
+  mirrorGain,
   stage2Rout,
   block,
   regionOf,
@@ -104,26 +106,37 @@ const R_LD = (VA05 + VGS_GMID12_L05) / (VA05 + VGS_GMID8_L05);
  *  that saturation current density K2 times over at vds = 0.9 V:
  *  K2·I1·(VA + 0.9)/(VA + vgsRef). The second-stage device is handed exactly this current. */
 const stage2Current = (vgsRef: number): number => (K2 * I1 * (VA05 + 0.9)) / (VA05 + vgsRef);
-/** The phase-margin estimate every two-stage sheet shares: the second pole alone, read at the
- *  crossover the stage-1 transconductance sets. The second stage runs at gm/ID 12 on every sheet,
- *  so its transconductance is 12 times the current its load delivers. */
-const pmOf = (gm1: number, gm2: number): number =>
-  90 - (Math.atan(gm1 / CC / (gm2 / (C_LOAD + 0.5e-12))) * 180) / Math.PI;
+/** The gain-bandwidth every two-stage sheet shares, in rad/s: the DC gain times the dominant pole.
+ *  The pole's time constant is each capacitor times the resistance across it: C1_est on the stage-1
+ *  output resistance `r1`, Cc on that resistance times 1 + Av2 and on the output resistance, and CL
+ *  on the output resistance. The second stage and its load carry `i2` at one |vds| of 0.9 V. With
+ *  cascode compensation, Cc returns through a cascode that passes the share `kc` of its current, so
+ *  Cc sees kc·Av2 in place of 1 + Av2. */
+const wcOf = (gm1: number, r1: number, i2: number, kc?: number): number => {
+  const r2 = stage2Rout(i2, L05, 0.9);
+  const av2 = 12 * i2 * r2;
+  const onStage1 = 0.5e-12 + CC * (kc === undefined ? 1 + av2 : kc * av2);
+  return (gm1 * r1 * av2) / (r1 * onStage1 + r2 * (C_LOAD + CC));
+};
+/** The phase-margin estimate the two Miller-compensated sheets share: the second pole alone, read
+ *  at the crossover `wc`. The second stage runs at gm/ID 12 on every sheet, so its transconductance
+ *  is 12 times the current its load delivers. */
+const pmOf = (wc: number, gm2: number): number =>
+  90 - (Math.atan(wc / (gm2 / (C_LOAD + 0.5e-12))) * 180) / Math.PI;
 
 /** The cascode-compensated OTA's margins from its closed forms, at C1_est 0.5 pF and the shared Cc
  *  and CL: the left-half-plane zero wz = 2·gm_c/Cc, the non-dominant pair wn =
  *  sqrt(gm2·gm_c/(C1·CL)) with Q = Cc·gm2/(wn·C1·(CL + Cc)), the right-half-plane zero wzr =
- *  gm2/C1, the unity crossing wu = wc/sqrt(1 − (wc/wz)²) with wc = gm1/Cc, and the phase margin
- *  there. The -180° crossing is found here by bisecting that transfer function's own phase (the
+ *  gm2/C1, the unity crossing wu = wc/sqrt(1 − (wc/wz)²) from the gain-bandwidth wc, and the phase
+ *  margin there. The -180° crossing is found here by bisecting that transfer function's own phase (the
  *  dominant pole's 90° spent) between wn and 10·wn, not from the sheet's quadratic, and the loop
  *  gain there is returned as a gain margin in dB. The peak the pair lifts the loop gain to is found
  *  the same way, by bisecting the slope of the transfer function's own magnitude between wn/2 and
  *  2·wn, not from the sheet's closed form; where it is above 1, the loop gain falls through 1 once
  *  more above it, found by bisecting the magnitude itself, and the margin there is returned too. */
-const ahujaMargins = (gm1: number, gm2: number, gmc: number) => {
+const ahujaMargins = (wc: number, gm2: number, gmc: number) => {
   const C1 = 0.5e-12;
   const deg = 180 / Math.PI;
-  const wc = gm1 / CC;
   const wz = (2 * gmc) / CC;
   const wzr = gm2 / C1;
   const wn = Math.sqrt((gm2 * gmc) / (C1 * C_LOAD));
@@ -300,12 +313,26 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   /** What the second-stage load delivers, and the second stage carries. */
   const i2 = stage2Current(VGS_GMID10_L05);
   const gm2 = 12 * i2;
-  // Half the differential input reaches the stage-1 output through the mirror and half directly,
-  // and gm scales with (VA + vds) exactly as id does, so the mirror passes the diode-side device's
-  // gm on at R_LD: gm1 = (gm_in·R_LD + gm_ino)/2. The diode-side device sits at the slightly
-  // weaker inversion its larger gate drive gives (gm/ID 11.73 in the model), and its current times
-  // R_LD is the output side's, so gm1 = I_o·(11.73 + 12)/2.
-  const gm1 = (iOut * (gmIdDemo(VGS_GMID12_L05 + delta) + 12)) / 2;
+  // Half the differential input reaches the stage-1 output through the mirror and half directly:
+  // gm1 = (gm_in·Ai + gm_ino)/2. gm scales with (VA + vds) exactly as id does, so the mirror's
+  // output device has R_LD times its diode device's gm, and the diode node also carries that
+  // device's gds and the diode-side input device's: Ai = R_LD·74.72/80.52 = 0.898. The diode-side
+  // input device sits at the slightly weaker inversion its larger gate drive gives (gm/ID 11.73 in
+  // the model).
+  const ai = mirrorGain(
+    8 * iIn * R_LD,
+    8 * iIn,
+    gdsOf(iIn, L05, VGS_GMID8_L05) + gdsOf(iIn, L05, V_MIR - vTail),
+  );
+  const gm1 = (gmIdDemo(VGS_GMID12_L05 + delta) * iIn * ai + 12 * iOut) / 2;
+  // The stage-1 output node. The pair's output-side device carries I_o at vds = V1 − V_tail, so its
+  // gds is I_o over (VA + that). Its current comes out of the tail node, and the diode side's half
+  // returns through the mirror, so it counts (1 + Ai)/2 times. The mirror's output device copies its
+  // diode side's saturation current and gds = idSat/VA in the demo model, so its gds is the diode
+  // side's I_r over (VA + vgs(8)) — the drain voltage it sits at cancels.
+  const rout1 =
+    1 / ((gdsOf(iOut, L05, V_1 - vTail) * (1 + ai)) / 2 + gdsOf(iIn, L05, VGS_GMID8_L05));
+  const wc = wcOf(gm1, rout1, i2);
 
   it('one current is typed, the pair is one width, and each mirror is one gate node', () => {
     // The programmed current goes into the bias reference and nowhere else: both sides of the
@@ -429,30 +456,32 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('bandwidth and slew follow what the first stage delivers; the RHP zero is the second stage’s', () => {
-    // I_o·(gm/ID_in + 12)/2 = 9.043 µA × 11.86 = 107.28 µS.
+    // (11.73 × 9.340 µA × 0.898 + 12 × 9.043 µA)/2 = 103.4 µS. The bandwidth is 5.10 MHz, against
+    // the 5.49 MHz that gm1/(2π·Cc) gives, because the second stage's gain is only 20.
     expect(relErr(v.gm1, gm1)).toBeLessThan(1e-3);
-    expect(relErr(v.GBW, gm1 / (2 * Math.PI * CC))).toBeLessThan(1e-3);
+    expect(relErr(v.Ai, ai)).toBeLessThan(1e-3);
+    expect(relErr(v.wc, wc)).toBeLessThan(1e-3);
     // The stage-1 limit binds: 18.38 µA into 3 pF is slower than 65.59 µA into 5 pF.
     expect(relErr(v.SR, Math.min(iTail / CC, i2 / C_LOAD))).toBeLessThan(1e-3);
     expect(relErr(v.z_rhp, gm2 / CC)).toBeLessThan(1e-3);
     // The second stage is sized at gm/ID 12 on the current its load hands it, so its gm is exact.
     expect(relErr(v.z_rhp, (12 * v.ld2__id) / CC)).toBeLessThan(1e-9);
     // Which quantities each equation reads, exactly.
-    expect(relErr(v.gm1, ((v.in__gm * v.ld1o__gm) / v.ld1__gm + v.ino__gm) / 2)).toBeLessThan(
-      1e-12,
-    );
-    expect(relErr(v.GBW, v.gm1 / (2 * Math.PI * CC))).toBeLessThan(1e-12);
+    expect(relErr(v.gm1, (v.in__gm * v.Ai + v.ino__gm) / 2)).toBeLessThan(1e-12);
+    expect(relErr(v.Ai, v.ld1o__gm / (v.ld1__gm + v.ld1__gds + v.in__gds))).toBeLessThan(1e-12);
+    expect(relErr(v.GBW, v.Av * v.p1)).toBeLessThan(1e-12);
+    expect(relErr(v.wc, 2 * Math.PI * v.GBW)).toBeLessThan(1e-12);
+    const tau = v.Rout1 * (0.5e-12 + CC * (1 + v.Av2)) + v.Rout * (C_LOAD + CC);
+    expect(relErr(v.p1, 1 / (2 * Math.PI * tau))).toBeLessThan(1e-12);
     expect(relErr(v.SR, v.tail__id / CC)).toBeLessThan(1e-12);
   });
 
   it('stage-1 gain reads the two conductances on the stage-1 output node', () => {
-    // The pair's output-side device carries I_o at vds = V1 − V_tail, so its gds is I_o over
-    // (VA + that). The mirror's output device copies its diode side's saturation current and
-    // gds = idSat/VA in the demo model, so its gds is the diode side's I_r over (VA + vgs(8)) —
-    // the drain voltage it sits at cancels. Av1 = 107.28 µS/(3.008 + 2.948 µS) = 19.06.
-    const gdsOut = gdsOf(iOut, L05, V_1 - vTail) + gdsOf(iIn, L05, VGS_GMID8_L05);
-    expect(relErr(v.Av1, gm1 / gdsOut)).toBeLessThan(1e-3);
-    expect(relErr(v.Av1, v.gm1 / (v.ino__gds + v.ld1o__gds))).toBeLessThan(1e-12);
+    // Av1 = 103.4 µS × 182.1 kΩ = 18.8.
+    expect(relErr(v.Rout1, rout1)).toBeLessThan(1e-3);
+    expect(relErr(v.Av1, gm1 * rout1)).toBeLessThan(1e-3);
+    expect(relErr(v.Rout1, 1 / ((v.ino__gds * (1 + v.Ai)) / 2 + v.ld1o__gds))).toBeLessThan(1e-12);
+    expect(relErr(v.Av1, v.gm1 * v.Rout1)).toBeLessThan(1e-12);
     expect(relErr(v.Av, v.Av1 * v.Av2)).toBeLessThan(1e-12);
   });
 
@@ -466,8 +495,8 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   it('phase-margin estimate is the second pole alone, the nulling resistor having removed the zero', () => {
     // The sheet supplies Rz = 1/gm2, which moves the RHP zero to infinity — so the estimate
     // carries no zero term. Keeping one double-charged the design for a zero it had cancelled.
-    expect(relErr(v.PM, pmOf(gm1, gm2))).toBeLessThan(1e-3);
-    expect(relErr(v.PM, pmOf(v.gm1, v.gm2))).toBeLessThan(1e-9);
+    expect(relErr(v.PM, pmOf(wc, gm2))).toBeLessThan(1e-3);
+    expect(relErr(v.PM, pmOf(v.wc, v.gm2))).toBeLessThan(1e-9);
   });
 
   it('every device the design needs saturated says so, and a common mode that starves the tail is refused', () => {
@@ -611,7 +640,24 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   // its inversion is its partner's gm/ID 10 moved by that current ratio.
   const gmCasco =
     gmIdDemo(vgsForCurrentRatio(VGS_GMID10_L05, (R_LD * (VA05 + 0.25)) / (VA05 + V_1 - vX))) * iOut;
-
+  // What each cascode passes on, by the ro of the input device under it: 97.4 % on the diode side,
+  // where the cascode runs at gm/ID 10 with 0.25 V across it, and 97.5 % on the output side.
+  const roIno = 1 / gdsOf(iOut, L05, vX - vTail);
+  const roCasco = 1 / gdsOf(iOut, L05, V_1 - vX);
+  const kCasco = cascodeShare(roCasco, gmCasco, roIno);
+  const kCasc = cascodeShare(1 / gdsOf(iIn, L05, 0.25), 10 * iIn, 1 / gdsOf(iIn, L05, V_A - vTail));
+  // The transconductance that reaches the stage-1 output. The mirror passes the diode side's half on
+  // at R_LD, less the part that its diode device's own gds takes.
+  const aiMirror = mirrorGain(8 * iIn * R_LD, 8 * iIn, gdsOf(iIn, L05, VGS_GMID8_L05));
+  const gm1Out =
+    (gmIdDemo(VGS_GMID12_L05 + delta) * iIn * kCasc * aiMirror + 12 * iOut * kCasco) / 2;
+  // Looking down from the stage-1 output: the output-side input device, I_o at vds = V_X − V_tail,
+  // under its cascode, I_o at vds = V1 − V_X, which raises it to ro_c·(1 + 1.2·gm_c·ro_in) + ro_in.
+  // Looking up: the mirror's output device, which copies its diode side's saturation current, so its
+  // gds is I_r over (VA + vgs(8)).
+  const down = cascodeRout(roCasco, gmCasco, roIno);
+  const up = 1 / gdsOf(iIn, L05, VGS_GMID8_L05);
+  const wc = wcOf(gm1Out, par(down, up), i2, kCasco);
   it('one current is typed, into the bias reference, and every tie is one gate node', () => {
     // The programmed current goes into the bias reference and nowhere else; the mirror's diode
     // device and the cascode and input device under it carry the diode side's share of what the
@@ -721,9 +767,16 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     expect(statusOf(matched, 'systematic-offset')).toBe('pass');
   });
 
-  it('bandwidth pins to the stage-1 transconductance and stage-2 gain is exact', () => {
+  it('bandwidth is the gain times the dominant pole and stage-2 gain is exact', () => {
+    // 5.65 MHz. The cascode takes the same share of the signal current and of the current that Cc
+    // returns, so the bandwidth stays within 4 % of the 5.87 MHz that gm1/(2π·Cc) gives.
     expect(relErr(v.gm1, gm1)).toBeLessThan(1e-3);
-    expect(relErr(v.GBW, gm1 / (2 * Math.PI * CC))).toBeLessThan(1e-3);
+    expect(relErr(v.wc, wc)).toBeLessThan(1e-3);
+    expect(relErr(v.wc, gm1 / CC)).toBeLessThan(0.04);
+    expect(relErr(v.wc, 2 * Math.PI * v.GBW)).toBeLessThan(1e-12);
+    expect(relErr(v.GBW, v.Av * v.p1)).toBeLessThan(1e-12);
+    const tau = v.Rout1 * (0.5e-12 + v.k_casco * CC * v.Av2) + v.Rout * (C_LOAD + CC);
+    expect(relErr(v.p1, 1 / (2 * Math.PI * tau))).toBeLessThan(1e-12);
     expect(relErr(v.gm1, ((v.in__gm * v.ld1o__gm) / v.ld1__gm + v.ino__gm) / 2)).toBeLessThan(
       1e-12,
     );
@@ -736,21 +789,26 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   });
 
   it('stage-1 gain reads the cascoded input device against the mirror output device', () => {
-    // Looking down from the stage-1 output: the output-side input device, I_o at vds = V_X − V_tail,
-    // under its cascode, I_o at vds = V1 − V_X, which raises it to ro_c·(1 + 1.2·gm_c·ro_in) +
-    // ro_in. Looking up: the mirror's output device, which copies its diode side's saturation
-    // current, so its gds is I_r over (VA + vgs(8)). The cascoded side is tens of times the
-    // mirror's, so the mirror sets nearly all of it.
-    const roIn = 1 / gdsOf(iOut, L05, vX - vTail);
-    const down = cascodeRout(1 / gdsOf(iOut, L05, V_1 - vX), gmCasco, roIn);
-    const up = 1 / gdsOf(iIn, L05, VGS_GMID8_L05);
+    // The cascoded side is tens of times the mirror's resistance, so the mirror sets nearly all of
+    // the node. Each half of the signal arrives less what its cascode node takes.
+    expect(relErr(v.k_casc, kCasc)).toBeLessThan(1e-3);
+    expect(relErr(v.k_casco, kCasco)).toBeLessThan(1e-3);
+    expect(relErr(v.gm1_out, gm1Out)).toBeLessThan(1e-3);
     expect(relErr(v.Rout1, par(down, up))).toBeLessThan(1e-3);
-    expect(relErr(v.Av1, gm1 * par(down, up))).toBeLessThan(1e-3);
+    expect(relErr(v.Av1, gm1Out * par(down, up))).toBeLessThan(1e-3);
     expect(down / up).toBeGreaterThan(10);
     expect(
       relErr(v.Rout1, par(v.casco__ro * (1 + v.gm_casc * v.ino__ro) + v.ino__ro, v.ld1o__ro)),
     ).toBeLessThan(1e-12);
-    expect(relErr(v.Av1, v.gm1 * v.Rout1)).toBeLessThan(1e-12);
+    expect(relErr(v.Av1, v.gm1_out * v.Rout1)).toBeLessThan(1e-12);
+    const share = (g: number, ro: number, below: number): number =>
+      (g + 1 / ro) / (g + 1 / ro + 1 / below);
+    expect(relErr(v.k_casco, share(v.gm_casc, v.casco__ro, v.ino__ro))).toBeLessThan(1e-12);
+    expect(relErr(v.k_casc, share(v.casc__gm + v.casc__gmb, v.casc__ro, v.in__ro))).toBeLessThan(
+      1e-12,
+    );
+    const diodeSide = (v.in__gm * v.k_casc * v.ld1o__gm) / (v.ld1__gm + v.ld1__gds);
+    expect(relErr(v.gm1_out, (diodeSide + v.ino__gm * v.k_casco) / 2)).toBeLessThan(1e-12);
   });
 
   it('the compensation returns through the output-side cascode', () => {
@@ -770,39 +828,39 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // at sqrt(gm2·gm_c/(C1·CL)) with Q = Cc·gm2/(wn·C1·(CL + Cc)), the right-half-plane zero at
     // gm2/C1, the crossing where (wc/w)·sqrt(1 + (w/wz)²) is 1, and -180° just under sqrt(2)·wn,
     // where the pair's lag past 90° meets the zero's lead less the right-half-plane zero's lag.
-    const m = ahujaMargins(gm1, gm2, (1 + BODY_FACTOR) * gmCasco);
+    const m = ahujaMargins(wc, gm2, (1 + BODY_FACTOR) * gmCasco);
     expect(relErr(v.wz, m.wz)).toBeLessThan(1e-3);
     expect(relErr(v.wn, m.wn)).toBeLessThan(1e-3);
     expect(relErr(v.Q2, m.Q)).toBeLessThan(1e-3);
     expect(relErr(v.PM, m.pm)).toBeLessThan(1e-3);
     expect(relErr(v.gain_margin, m.gmDb)).toBeLessThan(1e-3);
-    const exact = ahujaMargins(v.gm1, v.gm2, v.gm_casc);
+    const exact = ahujaMargins(v.wc, v.gm2, v.gm_casc);
     expect(relErr(v.PM, exact.pm)).toBeLessThan(1e-9);
     expect(relErr(v.x180, exact.x180)).toBeLessThan(1e-9);
     expect(relErr(v.gain_margin, exact.gmDb)).toBeLessThan(1e-9);
     expect(v.x180).toBeLessThan(Math.SQRT2);
     expect(v.w180).toBe(v.x180 * v.wn);
     // The zero gives back most of what the pair takes, so the margin reads far above the two-pole
-    // figure; at the -180° crossing the loop gain sits near its level above the zero,
-    // gm1/(2·gm_c), which sets the gain margin.
-    expect(v.PM - pmOf(v.gm1, v.gm2)).toBeGreaterThan(30);
-    expect(Math.abs(v.gain_margin + 20 * Math.log10(v.gm1 / (2 * v.gm_casc)))).toBeLessThan(1);
-    // 6.12 dB against the 6 dB target: inside the near-miss band, which reads amber and holds.
-    expect(statusOf(res, 'gain-margin')).toBe('amber');
+    // figure; at the -180° crossing the loop gain sits near its level above the zero, wc/wz, which
+    // sets the gain margin.
+    expect(v.PM - pmOf(v.wc, v.gm2)).toBeGreaterThan(30);
+    expect(Math.abs(v.gain_margin + 20 * Math.log10(v.wc / v.wz))).toBeLessThan(1);
+    // 6.45 dB against the 6 dB target.
+    expect(statusOf(res, 'gain-margin')).toBe('pass');
   });
 
   it('the loop gain peaks again at the pair, which the first-crossing margin cannot see', () => {
-    // Above the zero the loop gain levels off at gm1/(2·gm_c) = 0.48, and the pair lifts that by
-    // about Q2 = 3.15 near wn: the transfer function comes back up to 1.678 there, and falls
-    // through 1 again just above with 19° of phase to spare, where PM, which reads the first
-    // crossing, says 113°. From the closed forms (ahujaMargins), with the peak found by bisecting
+    // Above the zero the loop gain levels off at wc/wz = 0.47, and the pair lifts that by about
+    // Q2 = 3.15 near wn: the transfer function comes back up to 1.615 there, and falls through 1
+    // again just above with 20° of phase to spare, where PM, which reads the first crossing, says
+    // 112°. From the closed forms (ahujaMargins), with the peak found by bisecting
     // the slope of the transfer function's own magnitude, not from the sheet's row.
-    const m = ahujaMargins(gm1, gm2, (1 + BODY_FACTOR) * gmCasco);
+    const m = ahujaMargins(wc, gm2, (1 + BODY_FACTOR) * gmCasco);
     expect(relErr(v.loop_peak, m.peak)).toBeLessThan(1e-3);
     // The row is that magnitude at the frequency where the pair's own factor peaks,
     // wn·sqrt(1 − 1/(2·Q2²)). The dominant pole and the two zeros are nearly flat across the pair,
     // so they move the true maximum 0.4 % down in frequency and 0.02 % up in height.
-    const exact = ahujaMargins(v.gm1, v.gm2, v.gm_casc);
+    const exact = ahujaMargins(v.wc, v.gm2, v.gm_casc);
     expect(relErr(v.wpk, v.wn * Math.sqrt(1 - 1 / (2 * v.Q2 ** 2)))).toBeLessThan(1e-12);
     expect(relErr(v.loop_peak, exact.magnitude(v.wpk))).toBeLessThan(1e-12);
     expect(v.loop_peak).toBeLessThan(exact.peak);
@@ -810,7 +868,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     expect(relErr(exact.wPeak, v.wpk)).toBeLessThan(1e-2);
     // About Q2 times the level above the zero: the zero's own lift, the right-half-plane zero's and
     // the resonance's sharpening add 10 % between them.
-    const lift = v.loop_peak / ((v.Q2 * v.gm1) / (2 * v.gm_casc));
+    const lift = v.loop_peak / ((v.Q2 * v.wc) / v.wz);
     expect(lift).toBeGreaterThan(1);
     expect(lift).toBeLessThan(1.15);
     // Above 1, so there is a last crossing past the pair, and its margin is a fraction of the
@@ -1169,6 +1227,12 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
   const V_B_CF = 1.8 - vgsAtGmId(24);
   const V_A = res.values.V_a;
   const V_B = res.values.V_b;
+  // Every device in a side carries the same current. Each cascode, at gm/ID 8, passes on what the ro
+  // of the device under it leaves: 96.4 % of the input device's current on the NMOS side and 96.6 %
+  // of the load's on the PMOS side.
+  const ro = (vds: number): number => 1 / gdsOf(iSide, 0.5e-6, vds);
+  const kA = cascodeShare(ro(0.95 - V_A), 8 * iSide, ro(V_A - V_S));
+  const kB = cascodeShare(ro(V_B - 0.95), 8 * iSide, ro(1.8 - V_B));
 
   it('the cascode gates are drawn bias branches, and the nodes under them follow the branches', () => {
     expect(relErr(res.values.cbn__V_c, GATE_N)).toBeLessThan(1e-3);
@@ -1218,20 +1282,29 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     expect(relErr(res.values.V_s - lower.values.V_s, 0.05 / 1.2)).toBeLessThan(1e-2);
   });
 
-  it('the cascoded gain matches gm_in·(Rdown ∥ Rup) from the branch closed forms', () => {
-    // Every device in a side carries the same current, so it cancels out of the gain. Each branch
-    // is the cascode's ro times 1 + (gm + gmb)·ro of the device under it, plus that ro, with the
+  it('the cascoded gain matches k_a·gm_in·(Rdown ∥ Rup) from the branch closed forms', () => {
+    // The current cancels out of the gain. Each branch is the cascode's ro times 1 + (gm + gmb)·ro of the device under it, plus that ro, with the
     // cascodes at gm/ID 8 and gmb = 0.2·gm.
-    const ro = (vds: number): number => 1 / gdsOf(iSide, 0.5e-6, vds);
     const rDown = cascodeRout(ro(0.95 - V_A), 8 * iSide, ro(V_A - V_S));
     const rUp = cascodeRout(ro(V_B - 0.95), 8 * iSide, ro(1.8 - V_B));
     expect(relErr(res.values.Rdown, rDown)).toBeLessThan(1e-2);
     expect(relErr(res.values.Rup, rUp)).toBeLessThan(1e-2);
-    expect(relErr(res.values.Av, gmIn * par(rDown, rUp))).toBeLessThan(1e-2);
+    expect(relErr(res.values.k_a, kA)).toBeLessThan(1e-3);
+    expect(relErr(res.values.Av, kA * gmIn * par(rDown, rUp))).toBeLessThan(1e-2);
     // …and Rout is that same parallel combination, which the gain equation already reads through.
     expect(relErr(res.values.Rout, par(rDown, rUp))).toBeLessThan(1e-2);
-    expect(relErr(res.values.Av, gmIn * res.values.Rout)).toBeLessThan(1e-3);
+    expect(relErr(res.values.Av, kA * gmIn * res.values.Rout)).toBeLessThan(1e-3);
     const v = res.values;
+    expect(relErr(v.Av, v.Gm_out * v.Rout)).toBeLessThan(1e-12);
+    expect(relErr(v.Gm_out, v.k_a * v.gm_in)).toBeLessThan(1e-12);
+    const share = (g: number, own: number, below: number): number =>
+      (g + 1 / own) / (g + 1 / own + 1 / below);
+    expect(relErr(v.k_a, share(v.cascn__gm + v.cascn__gmb, v.cascn__ro, v.in__ro))).toBeLessThan(
+      1e-12,
+    );
+    expect(relErr(v.k_b, share(v.cascp__gm + v.cascp__gmb, v.cascp__ro, v.load__ro))).toBeLessThan(
+      1e-12,
+    );
     expect(
       relErr(v.Rdown, v.cascn__ro * (1 + (v.cascn__gm + v.cascn__gmb) * v.in__ro) + v.in__ro),
     ).toBeLessThan(1e-12);
@@ -1255,20 +1328,27 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
 
   it('input noise counts both input devices and both load current sources', () => {
     // Each device's thermal density is sqrt(4kTγ·(gm + gmb))/gm, which with the demo's
-    // gmb = 0.2·gm is sqrt(4kTγ·1.2/gm). A load's noise current reaches the output in full, so it
-    // is referred to the input by gm_load/gm_in: the two sides together give
-    // 2·4kTγ·1.2/gm_in·(1 + gm_load/gm_in). The load runs at gm/ID 8 on the side's current
+    // gmb = 0.2·gm is sqrt(4kTγ·1.2/gm). A load's noise current reaches the output through the PMOS
+    // cascode at k_b, and the signal through the NMOS one at k_a, so it is referred to the input by
+    // r·gm_load/gm_in with r = k_b/k_a = 1.002. The two sides together give
+    // 2·4kTγ·1.2/gm_in·(1 + r²·gm_load/gm_in). The load runs at gm/ID 8 on the side's current
     // against the pair's 12, so the loads raise the pair's own density by sqrt(1 + 2/3) = 1.29.
+    const r = kB / kA;
     const gmLoad = 8 * iSide;
-    const vn = Math.sqrt(2 * (vnthM(gmIn) ** 2 + (vnthM(gmLoad) * (gmLoad / gmIn)) ** 2));
+    const vn = Math.sqrt(2 * (vnthM(gmIn) ** 2 + (vnthM(gmLoad) * r * (gmLoad / gmIn)) ** 2));
     expect(relErr(res.values.vn_in, vn)).toBeLessThan(1e-3);
-    expect(relErr(res.values.vn_in, Math.SQRT2 * vnthM(gmIn) * Math.sqrt(1 + 8 / 12))).toBeLessThan(
-      1e-3,
-    );
+    const { in__vnth_m, load__vnth_m, load__gm, k_b, Gm_out } = res.values;
+    expect(relErr(k_b, kB)).toBeLessThan(1e-3);
+    expect(
+      relErr(
+        res.values.vn_in,
+        Math.SQRT2 * Math.hypot(in__vnth_m, (load__vnth_m * k_b * load__gm) / Gm_out),
+      ),
+    ).toBeLessThan(1e-12);
     // The load term follows the load: at a lower gm/ID its gm, and its share, both fall.
     const quiet = runSheet(withParams(doc, { gm_id_load: 4 }), table, undefined, REFS);
     expect(
-      relErr(quiet.values.vn_in, Math.SQRT2 * vnthM(gmIn) * Math.sqrt(1 + 4 / 12)),
+      relErr(quiet.values.vn_in, Math.SQRT2 * vnthM(gmIn) * Math.sqrt(1 + (r ** 2 * 4) / 12)),
     ).toBeLessThan(1e-3);
   });
 
@@ -1316,6 +1396,9 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
   /** What each stage-2 load delivers, and each second-stage device carries. */
   const i2 = stage2Current(VGS_GMID10_L05);
   const gm2 = 12 * i2;
+  /** The stage-1 output: the input device and its current-source load, both at that current. */
+  const rout1 = 1 / (gdsOf(iHalf, L05, V_1 - V_TAIL) + gdsOf(iHalf, L05, 1.8 - V_1));
+  const wc = wcOf(gm1, rout1, i2);
 
   it('one current is typed, the tail is one gate node, and each stage-2 load is a third device on it', () => {
     // The programmed current goes into the bias reference and nowhere else: the stage-1 load and
@@ -1353,9 +1436,15 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
   });
 
   it('bandwidth and slew follow what the tail delivers; the RHP zero is the second stage’s', () => {
-    // The input device's gm is (gm/ID)·id with both given, and its id is half of 18.40 µA.
-    expect(relErr(v.GBW, gm1 / (2 * Math.PI * CC))).toBeLessThan(1e-3);
-    expect(relErr(v.GBW, (12 * block(res, 'in').id) / (2 * Math.PI * CC))).toBeLessThan(1e-9);
+    // The input device's gm is (gm/ID)·id with both given, and its id is half of 18.40 µA. The
+    // bandwidth is 5.44 MHz, against the 5.86 MHz that gm1/(2π·Cc) gives, because the second
+    // stage's gain is only 20.
+    expect(relErr(v.gm1, 12 * block(res, 'in').id)).toBeLessThan(1e-9);
+    expect(relErr(v.wc, wc)).toBeLessThan(1e-3);
+    expect(relErr(v.wc, 2 * Math.PI * v.GBW)).toBeLessThan(1e-12);
+    expect(relErr(v.GBW, v.Av * v.p1)).toBeLessThan(1e-12);
+    const tau = v.Rout1 * (0.5e-12 + CC * (1 + v.Av2)) + v.Rout * (C_LOAD + CC);
+    expect(relErr(v.p1, 1 / (2 * Math.PI * tau))).toBeLessThan(1e-12);
     expect(relErr(v.z_rhp, gm2 / CC)).toBeLessThan(1e-3);
     // The second stage is sized at gm/ID 12 on the current its load hands it, so its gm is exact.
     expect(relErr(v.z_rhp, (12 * v.ld2__id) / CC)).toBeLessThan(1e-9);
@@ -1367,8 +1456,8 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
   it('the phase margin costs the second pole only — the nulling resistor removes the zero', () => {
     // Rz = 1/gm2 moves the RHP zero to infinity, so the estimate carries no zero term; z_rhp
     // stays as the uncompensated reference point asserted above.
-    expect(relErr(v.PM, pmOf(gm1, gm2))).toBeLessThan(1e-3);
-    expect(relErr(v.PM, pmOf(v.gm1, v.gm2))).toBeLessThan(1e-9);
+    expect(relErr(v.PM, pmOf(wc, gm2))).toBeLessThan(1e-3);
+    expect(relErr(v.PM, pmOf(v.wc, v.gm2))).toBeLessThan(1e-9);
   });
 
   it('the stage-1 output level is what the stage-2 gate needs, not a typed number', () => {

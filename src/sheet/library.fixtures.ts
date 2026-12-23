@@ -125,6 +125,19 @@ export const gmbOf = (gm: number): number => BODY_FACTOR * gm;
 export const cascodeRout = (roCasc: number, gmCasc: number, roBelow: number, boost = 0): number =>
   roCasc * (1 + ((1 + boost) * gmCasc + gmbOf(gmCasc)) * roBelow) + roBelow;
 
+/** The share of a current at a cascode's source that the cascode passes on, in the form the
+ *  cascoded sheets write it: its gm + gmb + 1/ro over the same sum with 1/roBelow added. The rest
+ *  goes back through roBelow, the resistance under the source. */
+export const cascodeShare = (roCasc: number, gmCasc: number, roBelow: number): number => {
+  const g = gmCasc + gmbOf(gmCasc) + 1 / roCasc;
+  return g / (g + 1 / roBelow);
+};
+
+/** Small-signal current gain of a mirror whose diode device also feels its own gds and the gds of
+ *  the device that drives its node: `gmOut` of the output device over the conductance there. */
+export const mirrorGain = (gmOut: number, gmDiode: number, gdsAtNode: number): number =>
+  gmOut / (gmDiode + gdsAtNode);
+
 /** Gate capacitance of the demo model at a sized width: cgg = W·L·Cox, exact at every
  *  operating point (the model gives cgg no bias dependence at all). The sized W is what the
  *  sizing lands on, so an input-capacitance golden pins the model relation and which device the

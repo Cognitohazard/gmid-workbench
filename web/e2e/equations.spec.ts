@@ -45,7 +45,7 @@ test('equations: a long equation breaks, then stacks its terms, then scrolls in 
     });
   await expect.poll(() => place('vos')).toEqual({ below: true, under: true });
   expect(await place('Av')).toEqual({ below: false, under: false });
-  await expect(equation('vn_in').locator('msqrt > mtable > mtr')).toHaveCount(4);
+  await expect(equation('vn_in').locator('msqrt > mtable > mtr')).toHaveCount(3);
   await expect(equation('vn_in')).not.toHaveAttribute('tabindex');
   expect(await pastTheEdge(page)).toBeLessThanOrEqual(0);
   await equation('vn_in').scrollIntoViewIfNeeded();
@@ -66,7 +66,7 @@ test('equations: a long equation breaks, then stacks its terms, then scrolls in 
 test('equations: the tooltip and a copy give the equation as typed', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const equation = await openValues(page, 1280);
-  const typed = 'gm_pair/(2*pi*CL)';
+  const typed = 'Gm_out/(2*pi*CL)';
   await expect(equation('GBW')).toHaveAttribute('title', typed);
 
   // A selection that starts inside the denominator still copies the whole equation.
@@ -88,6 +88,6 @@ test('equations: the tooltip and a copy give the equation as typed', async ({ pa
   });
   await page.keyboard.press('ControlOrMeta+c');
   const text = await page.evaluate(() => navigator.clipboard.readText());
-  expect(text).toMatch(/Av =\s*gm_pair\*Rout\s+[\d.]+/);
+  expect(text).toMatch(/Av =\s*Gm_out\*Rout\s+[\d.]+/);
   expect(text).toContain(typed);
 });

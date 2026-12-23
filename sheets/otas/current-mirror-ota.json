@@ -305,7 +305,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "cgg", "W", "vnth_m", "id"]
+        "provides": ["gm", "vgs", "cgg", "W", "vnth_m", "id", "gds"]
       },
       "params": {
         "I_side": "tail__id*out_share",
@@ -359,7 +359,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "vdsat", "W", "id", "vnth_m", "svth_m", "cgg"]
+        "provides": ["gm", "vgs", "vdsat", "W", "id", "vnth_m", "svth_m", "cgg", "gds"]
       },
       "params": {
         "I_side": "tail__id*out_share",
@@ -397,7 +397,7 @@
         "givens": { "L": "L_m", "W": "W_m", "id": "I_side", "diode": true },
         "equations": [],
         "checks": [],
-        "provides": ["gm", "vgs", "W", "vnth_m"]
+        "provides": ["gm", "vgs", "W", "vnth_m", "gds"]
       },
       "params": {
         "W_m": "mload__W",
@@ -442,7 +442,7 @@
         },
         "equations": [],
         "checks": [],
-        "provides": ["gm", "vgs", "vdsat", "vnth_m", "cgg", "id"]
+        "provides": ["gm", "vgs", "vdsat", "vnth_m", "cgg", "id", "gds"]
       },
       "params": {
         "W_i": "in__W",
@@ -547,7 +547,7 @@
         },
         "equations": [],
         "checks": [],
-        "provides": ["gm", "vdsat", "id", "vnth_m"]
+        "provides": ["gm", "vdsat", "id", "vnth_m", "gds"]
       },
       "params": {
         "W_o": "K_m*mload_f__W",
@@ -581,7 +581,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "cgg", "vgs", "W", "vnth_m"]
+        "provides": ["gm", "cgg", "vgs", "W", "vnth_m", "gds"]
       },
       "params": {
         "I_o": "mfold__id",
@@ -652,21 +652,27 @@
     },
     {
       "name": "Ai_p",
-      "expr": "moutp__gm/mload__gm",
+      "expr": "moutp__gm/(mload__gm + mload__gds + in__gds)",
       "unit": "1",
-      "note": "small-signal current gain of the PMOS mirror that drives the output directly: the output device's gm over its diode device's. It is the width ratio K_m moved by the difference between the two drain voltages"
+      "note": "small-signal current gain of the PMOS mirror that drives the output directly: the output device's gm over the conductance of the diode device's node, which is the diode device's gm and gds and the gds of the pair transistor on it. It is the width ratio K_m less the part that the two gds take, moved by the difference between the two drain voltages"
+    },
+    {
+      "name": "Ai_b",
+      "expr": "moutn__gm/(nmir__gm + nmir__gds + mfold__gds)",
+      "unit": "1",
+      "note": "small-signal current gain of the bottom NMOS mirror: its output device's gm over the conductance of its diode node, which is the diode device's gm and gds and the gds of the PMOS output device that feeds it"
     },
     {
       "name": "Ai_n",
-      "expr": "(mfold__gm/mload_f__gm)*(moutn__gm/nmir__gm)",
+      "expr": "mfold__gm/(mload_f__gm + mload_f__gds + in_f__gds)*Ai_b",
       "unit": "1",
-      "note": "small-signal current gain of the path through the bottom mirror: the other PMOS mirror's gain times the NMOS mirror's. Two copies in series, so it carries two drain-voltage errors"
+      "note": "small-signal current gain of the path through the bottom mirror: the other PMOS mirror's gain times the NMOS mirror's. Two copies in series, so it carries two drain-voltage errors and the conductance of two diode nodes"
     },
     {
       "name": "Gm_out",
       "expr": "(in__gm*Ai_p + in_f__gm*Ai_n)/2",
       "unit": "S",
-      "note": "output transconductance. Each pair transistor turns half the differential input into current at its own $g_m$, and each half reaches the output through its own mirror path: the output-driving side's through its PMOS mirror, gain Ai_p, the folded side's through both mirrors, gain Ai_n. It is K_m times the input $g_m$ where the two sides sit at the same voltages and both paths copy exactly"
+      "note": "output transconductance. Each pair transistor turns half the differential input into current at its own $g_m$, and each half reaches the output through its own mirror path: the output-driving side's through its PMOS mirror, gain Ai_p, the folded side's through both mirrors, gain Ai_n. It is K_m times the input $g_m$ where the two sides sit at the same voltages and both paths copy exactly, less what the gds at the diode nodes takes"
     },
     {
       "name": "Rout",
@@ -684,7 +690,7 @@
       "name": "GBW",
       "expr": "Gm_out/(2*pi*CL)",
       "unit": "Hz",
-      "note": "dominant-pole gain-bandwidth into the load, from the transconductance the two mirror paths deliver"
+      "note": "dominant-pole gain-bandwidth into the load, from the transconductance the two mirror paths deliver. The drain capacitance of the output devices is left out"
     },
     {
       "name": "SR",
@@ -694,9 +700,9 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(in__vnth_m^2 + in_f__vnth_m^2 + ((mload__vnth_m*mload__gm*Ai_p)^2 + (mload_f__vnth_m*mload_f__gm*Ai_n)^2 + (moutp__vnth_m*moutp__gm)^2 + ((mfold__vnth_m*mfold__gm)^2 + (nmir__vnth_m*nmir__gm)^2)*(moutn__gm/nmir__gm)^2 + (moutn__vnth_m*moutn__gm)^2)/Gm_out^2)",
+      "expr": "sqrt(in__vnth_m^2 + in_f__vnth_m^2 + ((mload__vnth_m*mload__gm*Ai_p)^2 + (mload_f__vnth_m*mload_f__gm*Ai_n)^2 + (moutp__vnth_m*moutp__gm)^2 + ((mfold__vnth_m*mfold__gm)^2 + (nmir__vnth_m*nmir__gm)^2)*Ai_b^2 + (moutn__vnth_m*moutn__gm)^2)/Gm_out^2)",
       "unit": "V/sqrt(Hz)",
-      "note": "every device that puts noise current into the output, each at its own density, referred to the input through the path it takes. A device's density times its gm is its drain noise current, and a noise current at the output divided by Gm_out is an input voltage. The two input devices: a pair device's noise current splits evenly between the two sides at the tail node and reaches the output through both mirror paths, exactly as the signal does, so each counts once at its own density. The two PMOS diode devices, each at its own current: one is copied to the output by its mirror, gain Ai_p, the other through both mirrors, gain Ai_n. The PMOS output device at the output and the NMOS output device put their noise current straight into the output. The PMOS output device that feeds the bottom mirror and the NMOS diode device under it put theirs into the NMOS diode's node, and the bottom mirror copies it to the output with its own gain, gm_moutn/gm_nmir. The tail device and its bias reference are left out: their noise reaches both sides equally and cancels at the output to first order"
+      "note": "every device that puts noise current into the output, each at its own density, referred to the input through the path it takes. A device's density times its gm is its drain noise current, and a noise current at the output divided by Gm_out is an input voltage. The two input devices: a pair device's noise current splits evenly between the two sides at the tail node and reaches the output through both mirror paths, exactly as the signal does, so each counts once at its own density. The two PMOS diode devices, each at its own current: one is copied to the output by its mirror, gain Ai_p, the other through both mirrors, gain Ai_n. The PMOS output device at the output and the NMOS output device put their noise current straight into the output. The PMOS output device that feeds the bottom mirror and the NMOS diode device under it put theirs into the NMOS diode's node, and the bottom mirror copies it to the output with its own gain, Ai_b. The tail device and its bias reference are left out: their noise reaches both sides equally and cancels at the output to first order"
     },
     {
       "name": "vn_gbw",
