@@ -106,7 +106,10 @@ describe('the voltages of a transistor are differences of node voltages', () => 
 
   it('finds a node that is stated twice where the value that the tool solves cancels', () => {
     const doc = resolvedSheet(sheet('mirrors-bias/degenerated-current-mirror.json'), REFS).doc;
-    const twice = runSheet({ ...doc, levels: { ...doc.levels, out: '0.4' } }, table);
+    // The mirror misses its current error on this device, so the target is wider here. The verdict
+    // then rests on the node only.
+    const params = doc.params!.map((p) => (p.name === 'err_target' ? { ...p, value: 0.1 } : p));
+    const twice = runSheet({ ...doc, params, levels: { ...doc.levels, out: '0.4' } }, table);
     expect(twice.verdict?.verdict).toBe('undetermined');
     expect(twice.warnings.map((w) => w.message).join(' ')).toContain(
       'close the loop, and no value that the tool solves can make them agree.',
