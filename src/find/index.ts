@@ -38,6 +38,7 @@ import {
   resolvedSheet,
   settingsFrom,
   DEFAULT_SETTINGS,
+  type CheckMargin,
   type CornerKey,
   type Line,
   type NodesReport,
@@ -83,11 +84,14 @@ export interface AllowedBy extends Limit {
   /** The last value it was seen to allow away from the preferred end, where it fails further on and
    *  the search did not look for the limit. */
   readonly seenTo?: number;
-  /** Its relative margin at the lower and at the upper end of the range. */
-  readonly ends: readonly [number | undefined, number | undefined];
+  /** Its margin at the lower and at the upper end of the range. */
+  readonly ends: readonly [CheckMargin | undefined, CheckMargin | undefined];
   /** Its smallest and its largest relative margin over the values it was evaluated at. */
-  readonly span: readonly [number, number];
+  readonly span: MarginSpan;
 }
+
+/** Two margins of one requirement, the smaller relative margin first. */
+export type MarginSpan = readonly [CheckMargin, CheckMargin];
 
 /** Where the search looked. */
 export interface FindRange {
@@ -113,14 +117,14 @@ export type NoValue =
       readonly why: 'conflict';
       readonly near: AllowedBy;
       readonly far: AllowedBy;
-      readonly short?: number;
+      readonly short?: CheckMargin;
     }
   /** One requirement fails at every value tried: its best margin, and the value it has it at. */
   | {
       readonly why: 'never';
       readonly by: Limit;
-      readonly best: { readonly at: number; readonly marginPct: number };
-      readonly span: readonly [number, number];
+      readonly best: CheckMargin & { readonly at: number };
+      readonly span: MarginSpan;
     }
   /** The design has no answer at any value tried. */
   | { readonly why: 'no-answer'; readonly by: Limit }
@@ -346,7 +350,7 @@ export const foundIsCurrent = (doc: SheetDoc, inputs: string): boolean =>
  *  requirement with one limit there, below zero exactly where the requirement fails. */
 interface Reading {
   readonly answered: boolean;
-  readonly margins: ReadonlyMap<string, number>;
+  readonly margins: ReadonlyMap<string, CheckMargin>;
   /** The voltage of every node, where the wiring of the sheet gives all of them. */
   readonly nodes?: readonly number[];
   readonly corner?: CornerKey;
@@ -470,13 +474,16 @@ class ChoiceSearch {
     if (known) return known;
     const place = this.probe.points[point];
     const got = this.probe.at({ ...this.beside, [this.name]: this.steps.value(n) }, place);
-    const margins = new Map<string, number>();
+    const margins = new Map<string, CheckMargin>();
     let answered = got.answered;
     for (const [id, c] of got.checks) {
       if (!isHardCheck(c.kind) || c.op === '==') continue;
       if (c.status === 'na') answered = false;
       // The margin the verdict reads: one on its own limit is zero, and passes.
-      else margins.set(id, c.marginPct);
+      else {
+        const { marginPct, margin, region } = c;
+        margins.set(id, { marginPct, ...(region ? { margin, region } : {}) });
+      }
     }
     const index = place.rangeEnd === undefined ? 0 : 1;
     const corner = got.run.points[index]?.corner;
@@ -498,7 +505,13 @@ class ChoiceSearch {
   #margin(n: number, b: Blocker): number | undefined {
     const r = this.#read(n, b.point);
     if (b.id === undefined) return r.answered ? 1 : -1;
-    return r.answered ? r.margins.get(b.id) : undefined;
+    return this.#marginAt(n, b)?.marginPct;
+  }
+
+  /** The margin of the requirement of `b` for a reader. */
+  #marginAt(n: number, b: Blocker): CheckMargin | undefined {
+    const r = this.#read(n, b.point);
+    return r.answered && b.id !== undefined ? r.margins.get(b.id) : undefined;
   }
 
   #passes = (n: number, b: Blocker): boolean => (this.#margin(n, b) ?? -1) >= 0;
@@ -508,8 +521,8 @@ class ChoiceSearch {
     const r = this.#read(n, point);
     if (!r.answered) return [{ point }];
     return [...r.margins]
-      .filter(([id, m]) => m < 0 && !this.#unmoved.some((u) => same(u, { id, point })))
-      .sort(([, a], [, b]) => a - b)
+      .filter(([id, m]) => m.marginPct < 0 && !this.#unmoved.some((u) => same(u, { id, point })))
+      .sort(([, a], [, b]) => a.marginPct - b.marginPct)
       .map(([id]) => ({ id, point }));
   }
 
@@ -728,7 +741,7 @@ class ChoiceSearch {
       const allows = closer.find((n) => this.#before(n, far) && this.#passes(n, b));
       if (allows !== undefined) [far, by] = [this.#edge(far, allows, b), b];
     }
-    const short = near.id === undefined ? undefined : this.#margin(far, near);
+    const short = this.#marginAt(far, near);
     return {
       why: 'conflict',
       near: this.#allowed(near, { near: needs }),
@@ -776,7 +789,9 @@ class ChoiceSearch {
     );
     const ids = new Set(
       [...this.#seen.values()].flatMap((at) =>
-        at.flatMap((r) => [...(r?.margins ?? [])].flatMap(([id, m]) => (m < 0 ? [id] : []))),
+        at.flatMap((r) =>
+          [...(r?.margins ?? [])].flatMap(([id, m]) => (m.marginPct < 0 ? [id] : [])),
+        ),
       ),
     );
     const rows = [...ids].flatMap((id) => {
@@ -838,10 +853,10 @@ class ChoiceSearch {
 
   // -- what is reported --
 
-  #marginsOf(b: Blocker): { at: number; marginPct: number }[] {
+  #marginsOf(b: Blocker): (CheckMargin & { at: number })[] {
     return [...this.#seen].flatMap(([n, at]) => {
       const m = b.id === undefined ? undefined : at[b.point]?.margins.get(b.id);
-      return m === undefined ? [] : [{ at: this.steps.value(n), marginPct: m }];
+      return m === undefined ? [] : [{ ...m, at: this.steps.value(n) }];
     });
   }
 
@@ -865,9 +880,7 @@ class ChoiceSearch {
       this.prefer === 'min' ? [limits.near, limits.far] : [limits.far, limits.near];
     const { seenTo } = limits;
     const { stops, value } = this.steps;
-    const margin = (n: number): number | undefined =>
-      b.id === undefined ? undefined : this.#margin(n, b);
-    const ends = [margin(stops[0]), margin(stops[stops.length - 1])] as const;
+    const ends = [this.#marginAt(stops[0], b), this.#marginAt(stops[stops.length - 1], b)] as const;
     const seen = this.#marginsOf(b);
     return {
       ...this.limit(b),
@@ -875,7 +888,7 @@ class ChoiceSearch {
       ...(to === undefined ? {} : { to: value(to) }),
       ...(seenTo === undefined ? {} : { seenTo: value(seenTo) }),
       ends,
-      span: seen.length ? spanOf(seen) : [0, 0],
+      span: seen.length ? spanOf(seen) : [{ marginPct: 0 }, { marginPct: 0 }],
     };
   }
 
@@ -893,10 +906,10 @@ class ChoiceSearch {
   }
 }
 
-const spanOf = (seen: readonly { marginPct: number }[]): [number, number] => [
-  Math.min(...seen.map((s) => s.marginPct)),
-  Math.max(...seen.map((s) => s.marginPct)),
-];
+function spanOf(seen: readonly CheckMargin[]): MarginSpan {
+  const sorted = [...seen].sort((a, b) => a.marginPct - b.marginPct);
+  return [sorted[0], sorted[sorted.length - 1]];
+}
 
 /** Two margins that differ by no more than the noise of the calculation. */
 const sameMargin = (a: number, b: number): boolean =>
@@ -913,12 +926,16 @@ export interface SearchedRange {
   readonly lo: number;
   readonly hi: number;
   readonly ends: readonly [EndSource, EndSource];
+  /** How a designer reads the values between the ends: a length, a current and any range of a decade
+   *  or more in equal ratios, and gm/ID in equal steps. */
+  readonly scale: 'log' | 'linear';
 }
 
 /** The same with the values that are tried. */
 interface Place {
   readonly steps: Steps;
   readonly ends: SearchedRange['ends'];
+  readonly scale: SearchedRange['scale'];
   /** What a result says of the range, where the choice is a length. */
   readonly length?: FindRange;
 }
@@ -972,6 +989,7 @@ function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
     return {
       steps: { ...scale, stops: length.stored.map((l) => Math.round(scale.at(l))) },
       ends: inside(length.table, 'table').ends,
+      scale: 'log',
       length,
     };
   }
@@ -990,17 +1008,20 @@ function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
     const held = [value(Math.ceil(at(table[0]))), value(Math.floor(at(table[1])))] as const;
     const { lo, hi, ends } = inside(held, 'table');
     if (!(lo < hi)) return undefined;
-    return { steps: equalSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), p.value), ends };
+    const steps = equalSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), p.value);
+    return { steps, ends, scale: 'linear' };
   }
 
   const lo = min ?? p.min;
   const hi = max ?? p.max;
   if (lo === undefined || hi === undefined || !(lo < hi)) return undefined;
+  const current = p.unit === 'A';
   return {
     steps: {
       ...equalSteps(lo, hi, STEPS, p.value),
-      ...(p.unit === 'A' ? { current: true as const } : {}),
+      ...(current ? { current: true as const } : {}),
     },
+    scale: lo > 0 && (current || hi / lo >= 10) ? 'log' : 'linear',
     ends: [min === undefined ? 'sweep' : 'range', max === undefined ? 'sweep' : 'range'],
   };
 }
@@ -1196,20 +1217,23 @@ export interface FeasibleRange {
   readonly none?: NoValue;
 }
 
-const searchedIn = ({ steps: { stops, value }, ends }: Place): SearchedRange => ({
+const searchedIn = ({ steps: { stops, value }, ends, scale }: Place): SearchedRange => ({
   lo: value(stops[0]),
   hi: value(stops[stops.length - 1]),
   ends,
+  scale,
 });
 
-/** Where feasibleRange searches each choice of `doc`, by name. A choice that nothing gives a range is
- *  left out. It evaluates one design at most. */
-export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange> {
+/** Where feasibleRange searches each choice of `doc`, by name: undefined where its range holds no
+ *  length that can be drawn. A choice that nothing gives a range is left out. It evaluates one design
+ *  at most. */
+export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange | undefined> {
   const probe = pointProbe(...asked);
   return new Map(
     choiceKnobs(probe.doc).flatMap((p) => {
       const place = placeFor(probe, p);
-      return place && !('why' in place) ? [[p.name, searchedIn(place)] as const] : [];
+      if (!place) return [];
+      return [[p.name, 'why' in place ? undefined : searchedIn(place)] as const];
     }),
   );
 }

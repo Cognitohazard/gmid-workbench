@@ -19,7 +19,14 @@ import {
 } from '../sheet';
 import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
 import type { DeviceTable, TableMeta } from '../types';
-import { allowedRows, foundLines, noLengthClause, ordinal, setByText } from './describe';
+import {
+  allowedRows,
+  feasibleText,
+  foundLines,
+  noLengthClause,
+  ordinal,
+  setByText,
+} from './describe';
 import {
   feasibleRange,
   findableLengths,
@@ -168,6 +175,20 @@ describe('the length it finds', () => {
       '615 nm passes every requirement.',
       'One 5 nm step shorter, the gain fails at the design point.',
     ]);
+  });
+
+  it('gives the margin of saturation in millivolts, and any other in percent', () => {
+    // V_DS grows with the length, so saturation sets the shortest one.
+    const givens = { gm_id: String(GM_ID), id: '20u', L: 'L_x', vds: '0.2*L_x/1u' };
+    const doc: SheetDoc = { ...amp(gainAt(150 * nm)), givens };
+    const l = one(doc);
+    expect(l.by?.id).toBe('region');
+    const rows = allowedRows(l, words(doc));
+    const margins = rows.map((r) => [lineText(r.name), ...r.margins.map((m) => m.slice(-2))]);
+    expect(margins).toContainEqual(['saturation', 'mV', 'mV']);
+    // 0.2 V per µm, over the lengths of the table.
+    const [low, high] = l.reasons!.allowed.find((a) => a.id === 'region')!.ends;
+    expect(high!.margin! - low!.margin!).toBeCloseTo(0.2 * (2 - 0.15), 2);
   });
 
   it('is in the first stretch that passes where a requirement passes, fails and passes again', () => {
@@ -377,7 +398,7 @@ describe('the feasible range of a choice', () => {
   it('goes over the lengths of the table where no requirement ends it, or over the range the designer accepts', () => {
     expect(range(typed(1), 'L_x')).toEqual({
       name: 'L_x',
-      searched: { lo: 0.15e-6, hi: 2e-6, ends: ['table', 'table'] },
+      searched: { lo: 0.15e-6, hi: 2e-6, ends: ['table', 'table'], scale: 'log' },
       ends: [{ at: 0.15e-6 }, { at: 2e-6 }],
     });
     const doc = typed(1);
@@ -386,6 +407,7 @@ describe('the feasible range of a choice', () => {
       lo: 0.15e-6,
       hi: 0.8e-6,
       ends: ['table', 'range'],
+      scale: 'log',
     });
   });
 
@@ -407,6 +429,33 @@ describe('the feasible range of a choice', () => {
     const known = searchedRanges(biased(16), device, [TT], () => undefined);
     expect([...known.keys()]).toEqual(['gmid']);
     expect(known.get('gmid')).toEqual(searched);
+  });
+
+  it('is written with every digit of a length, and the unit once where the ends share it', () => {
+    const text = (unit: string, lo: number, hi: number, displayUnit?: string): string =>
+      feasibleText({ name: 'x', ends: [{ at: lo }, { at: hi }] }, {
+        name: 'x',
+        value: lo,
+        unit,
+        displayUnit,
+        class: 'independent',
+      } as SheetVar).replaceAll('\u00a0', ' ');
+    expect(text('m', 180e-9, 515e-9)).toBe('180 to 515 nm');
+    expect(text('m', 265e-9, 1.035e-6)).toBe('265 nm to 1.035 µm');
+    expect(text('A', 14.683e-6, 200e-6)).toBe('14.68 to 200 µA');
+    expect(text('1/V', 17.36, 23.91)).toBe('17.36 to 23.91');
+    expect(text('V/V', 10, 100, 'dB')).toBe('20 to 40 dB');
+  });
+
+  it('gives both requirements where their ends cross, and no proof where nothing passes', () => {
+    const cross = [check('top', 'gmid', '<=', '14.2')];
+    const text = (doc: SheetDoc): string =>
+      feasibleText(
+        feasibleRange('gmid', doc, device, [TT], () => undefined),
+        doc.params.find((p) => p.name === 'gmid'),
+      ).replaceAll('\u00a0', ' ');
+    expect(text(biased(16, cross))).toBe('none found · ≤ 14.2, ≥ 15');
+    expect(text(biased(16, [check('never', 'gmid', '>=', '1000')]))).toBe('none found');
   });
 
   it('is the one nearest to the present value where that fails', () => {
@@ -472,7 +521,7 @@ describe('the feasible range of a choice', () => {
       );
     expect(range(load({ min: 1e-13, max: 1e-11 }), 'C_L')).toEqual({
       name: 'C_L',
-      searched: { lo: 1e-13, hi: 1e-11, ends: ['sweep', 'sweep'] },
+      searched: { lo: 1e-13, hi: 1e-11, ends: ['sweep', 'sweep'], scale: 'log' },
       ends: [{ at: 1e-13 }, { at: 3e-12, by: 'slow' }],
     });
     // Zero has no place on a scale of ratios.
