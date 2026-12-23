@@ -270,30 +270,31 @@ describe('a form that a designer can read in two ways', () => {
   const twice = (number: string, plain: string, product: string): string =>
     `The number \`${number}\` can be read as \`${plain}\` or as \`${product}\`, so write one of the two.`;
   it.each([
-    ['gm*a || b', 5, brackets],
-    ['a || b*c', 2, brackets],
-    ['a + b || c', 6, brackets],
-    ['a || b - c', 2, brackets],
-    ['-a || b', 3, brackets],
-    ['a > 1 || b > 1 ? 1 : 0', 6, or],
-    ['(a || b) or c ? 1 : 0', undefined, or],
-    ['(a > b) || (c > d) ? 1 : 0', 8, or],
-    ['a || (not b) ? 1 : 0', 2, or],
-    ['a > 1 && b > 1 ? 1 : 0', 6, 'Write `and` for a logical and.'],
-    ['!a ? 1 : 0', 0, 'Write `not` for a logical not.'],
-    ['2*log(a)', 2, 'The name `log` stands for two functions, so write `ln` or `log10`.'],
-    ['a + 1.5V', 4, 'A number in an equation has no unit, so write `1.5`.'],
-    ['a*10MHz', 2, 'A number in an equation has no unit, so write `10M`.'],
-    ['a*10 kOhm', 2, 'A number in an equation has no unit, so write `10k`.'],
-    ['10K', 0, 'The number `10K` can be in thousands or in kelvins, so write `10k` or `10`.'],
-    ['4k*T*gm', 0, twice('4k', '4e3', '4*k')],
-    ['sqrt(T*(2/3)*1.5e1k)', 13, twice('1.5e1k', '15000', '1.5e1*k')],
-  ])('is refused in %s, with what to write', (expr, at, problem) => {
-    expect(syntaxAt(expr)).toMatchObject({
-      problem,
-      refused: true,
-      ...(at === undefined ? {} : { at }),
-    });
+    ['gm*a || b', 'mixed', 5, brackets],
+    ['a || b*c', 'mixed', 2, brackets],
+    ['a + b || c', 'mixed', 6, brackets],
+    ['a || b - c', 'mixed', 2, brackets],
+    ['-a || b', 'mixed', 3, brackets],
+    ['a > 1 || b > 1 ? 1 : 0', 'or', 6, or],
+    ['(a || b) or c ? 1 : 0', 'or', 3, or],
+    ['(a > b) || (c > d) ? 1 : 0', 'or', 8, or],
+    ['a || (not b) ? 1 : 0', 'or', 2, or],
+    ['a > 1 && b > 1 ? 1 : 0', 'and', 6, 'Write `and` for a logical and.'],
+    ['!a ? 1 : 0', 'not', 0, 'Write `not` for a logical not.'],
+    ['2*log(a)', 'log', 2, 'The name `log` stands for two functions, so write `ln` or `log10`.'],
+    ['a + 1.5V', 'unit', 4, 'A number in an equation has no unit, so write `1.5`.'],
+    ['a*10MHz', 'unit', 2, 'A number in an equation has no unit, so write `10M`.'],
+    ['a*10 kOhm', 'unit', 2, 'A number in an equation has no unit, so write `10k`.'],
+    [
+      '10K',
+      'kelvin',
+      0,
+      'The number `10K` can be in thousands or in kelvins, so write `10k` or `10`.',
+    ],
+    ['4k*T*gm', 'prefix', 0, twice('4k', '4e3', '4*k')],
+    ['sqrt(T*(2/3)*1.5e1k)', 'prefix', 13, twice('1.5e1k', '15000', '1.5e1*k')],
+  ])('is refused in %s, with what to write', (expr, refused, at, problem) => {
+    expect(syntaxAt(expr)).toMatchObject({ problem, refused, at });
     expect(() => eng.compile(expr)).toThrow(problem.replaceAll('`', '"'));
   });
 

@@ -68,6 +68,17 @@ export const CONSTANT_UNITS: Readonly<Record<string, string>> = {
   gamma: '1',
 };
 
+/** What each named constant is, in words. */
+export const CONSTANT_LABELS: Readonly<Record<string, string>> = {
+  pi: 'π',
+  k: 'Boltzmann constant',
+  q: 'elementary charge',
+  T: 'temperature',
+  eps: 'vacuum permittivity',
+  UT: 'thermal voltage kT/q',
+  gamma: 'thermal noise factor',
+};
+
 /** Absolute temperature [K] for a table temperature in °C. */
 export const kelvin = (tempC: number): number => tempC + 273.15;
 

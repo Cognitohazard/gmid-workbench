@@ -13,6 +13,7 @@ export * from './parse';
 export * from './import';
 export * from './qa';
 export * from './expr';
+export * from './expr/typing';
 export * from './derive';
 export * from './lookup';
 export * from './series';

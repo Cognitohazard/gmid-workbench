@@ -146,6 +146,16 @@ export async function pickQuantity(picker: Locator, value: string) {
   else await picker.locator(`.qopt[data-value="${value}"]`).click();
 }
 
+/** The field of a chart axis in which an expression is typed ("ƒx custom…"). */
+export const expressionField = (panel: Locator, axis: 'X' | 'Y') =>
+  panel.getByRole('combobox', { name: `${axis} expression` });
+
+/** Types a whole line into such a field and leaves it. */
+export async function typeExpression(field: Locator, line: string) {
+  await field.fill(line);
+  await field.blur();
+}
+
 /**
  * Wait until the browser's table store holds `n` stored tables. A loaded table's chip appears at
  * once, while its data is written to IndexedDB in the background; a reload before that write

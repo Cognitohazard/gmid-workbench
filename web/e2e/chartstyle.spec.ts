@@ -3,7 +3,9 @@ import { segmentHitsBox } from '../src/labelgeom';
 import {
   confirmImport,
   curves,
+  expressionField,
   loadDemo,
+  typeExpression,
   overlayTable,
   pickQuantity,
   pickSheet,
@@ -720,9 +722,7 @@ test('chart: a custom expression, its unit undeclared, reads plain ticks as its 
   await loadDemo(page);
   const p0 = page.locator('.grid .panel').first();
   await pickQuantity(p0.locator('.qpick').first(), '__custom__');
-  const y = p0.locator('.ex').first();
-  await y.fill('gmb/gm');
-  await y.blur();
+  await typeExpression(expressionField(p0, 'Y'), 'gmb/gm');
   const chart = p0.locator('.pchart').first();
   await expect(chart).toHaveAttribute('data-y-ticks', /\d/, { timeout: 30_000 });
   const ticks = JSON.parse((await chart.getAttribute('data-y-ticks')) ?? '[]') as string[];

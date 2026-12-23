@@ -2288,11 +2288,6 @@
       </span>
     </span>
   {/if}
-  <datalist id="exprs">
-    {#each exprOptions.filter((o) => !('unavailable' in o && o.unavailable)) as o}
-      <option value={o.value} label={o.label}></option>
-    {/each}
-  </datalist>
   <span class="grow"></span>
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of

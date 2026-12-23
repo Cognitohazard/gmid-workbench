@@ -19,6 +19,9 @@
     linearScaleText,
     tableFallbacks,
     conditionPartText,
+    deriveColumn,
+    metaScalars,
+    namespaceUnit,
     type DeviceTable,
     type OverlayCurvesXY,
     type OverlayLine,
@@ -45,6 +48,8 @@
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
+  import ExpressionField from './ExpressionField.svelte';
+  import { viewerNames } from './viewernames';
   import {
     clampLegendCount,
     defaultScale,
@@ -119,31 +124,35 @@
     if (which === 'y') yCustom = v;
     else xCustom = v;
   };
+  /** The names that a typed expression can read on this device. */
+  const typedNames = $derived(viewerNames(device, sweep));
+  /** Why the engine can't calculate an expression on this device, or undefined. */
+  const cannotDraw = (expr: string): string | undefined => {
+    try {
+      deriveColumn(device.grid, expr, metaScalars(device.meta));
+      return undefined;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  };
   const setExpr = (which: 'x' | 'y', v: string) =>
     onChange(which === 'y' ? { yExpr: v } : { xExpr: v });
+  // The axis whose list just gave way to a field, because the user picked "ƒx custom…". That field
+  // takes the focus. The field of a restored layout must not take it at load.
+  let focusCustom: 'x' | 'y' | null = $state(null);
   function onPickAxis(which: 'x' | 'y', v: string): void {
+    focusCustom = v === '__custom__' ? which : null;
     if (v === '__custom__') {
-      focusCustom = which; // the picker unmounts under the keyboard user; move focus on
       setCustom(which, true); // reveal the text field, keep the current expression to edit
       return;
     }
     setCustom(which, false);
     setExpr(which, v);
   }
-  // Focus (and select) the custom-expression input only when the user JUST picked
-  // "ƒx custom…" — the same branch also mounts on a restored layout, which must not
-  // steal focus at load.
-  let focusCustom: 'x' | 'y' | null = $state(null);
-  const focusIfPending = (node: HTMLInputElement, which: 'x' | 'y') => {
-    if (focusCustom === which) {
-      focusCustom = null;
-      node.focus();
-      node.select();
-    }
-  };
   // Return to the dropdown: leave custom mode, snapping a non-option expression back to a
   // known quantity so the select has something to show (the typed expression is abandoned).
   function backToList(which: 'x' | 'y'): void {
+    focusCustom = null;
     setCustom(which, false);
     const cur = which === 'y' ? cfg.yExpr : cfg.xExpr;
     if (!optionValues.has(cur)) setExpr(which, options[0]?.value ?? 'id');
@@ -884,20 +893,21 @@
 {/snippet}
 
 <!-- One axis control: a dropdown of computable quantities + a "ƒx custom…" entry that
-     swaps to a datalist-backed text field for a typed expression. -->
+     swaps to a field for a typed expression. -->
 {#snippet axis(which: 'x' | 'y', label: string)}
   {@const expr = which === 'y' ? cfg.yExpr : cfg.xExpr}
   {@const custom = (which === 'y' ? yCustom : xCustom) || !optionValues.has(expr)}
   <span class="axl">{label}</span>
   {#if custom}
-    <input
-      class="ex"
-      list="exprs"
+    <ExpressionField
       value={expr}
-      use:focusIfPending={which}
-      onchange={(e) => setExpr(which, (e.currentTarget as HTMLInputElement).value)}
-      spellcheck="false"
+      names={typedNames}
+      unitOf={namespaceUnit}
+      refuse={cannotDraw}
+      label="{label} expression"
       title={`${label}: ${CONTROL_HELP.custom}`}
+      onAccept={(v) => setExpr(which, v)}
+      grabFocus={focusCustom === which}
     />
     <button class="rm tiny" onclick={() => backToList(which)} title="back to the list">↩</button>
   {:else}
@@ -1313,12 +1323,6 @@
   .axl {
     color: var(--faint);
     font-weight: 600;
-  }
-  .ex {
-    width: 8rem;
-    font: inherit;
-    font-family: var(--mono);
-    padding: 0.05rem 0.25rem;
   }
   .tiny {
     padding: 0 0.3rem;

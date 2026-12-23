@@ -407,7 +407,7 @@ export function evalColumn(
     (src.includes('||')
       ? readUnit(parse(src), (name) => quantityUnit(name, name)).refused
       : undefined);
-  if (refused) throw refusal(refused);
+  if (refused) throw refusal(refused.problem);
   return asColumn(compiled.eval(scope), gridSize(grid));
 }
 

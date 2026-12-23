@@ -36,22 +36,32 @@ jsep.addBinaryOp(POWER, 11, true);
 for (const op of [PARALLEL, '|', '&&', '&']) jsep.removeBinaryOp(op);
 jsep.removeUnaryOp('!');
 
-/** What the engine says of each form that it refuses (SyntaxProblem.problem). */
+/** What the engine says of the signs and the name that it refuses (SyntaxProblem). */
 const REFUSED = {
-  log: 'The name `log` stands for two functions, so write `ln` or `log10`.',
-  '&&': 'Write `and` for a logical and.',
-  '!': 'Write `not` for a logical not.',
-  or: 'The sign `||` means in parallel, so write `or` for a logical or.',
-  mixed: 'Beside another operator, `||` needs brackets, as in `gm*(ro1 || ro2)`.',
+  log: {
+    problem: 'The name `log` stands for two functions, so write `ln` or `log10`.',
+    use: ['log10', 'ln'],
+  },
+  and: { problem: 'Write `and` for a logical and.', use: ['and'] },
+  not: { problem: 'Write `not` for a logical not.', use: ['not'] },
+  or: {
+    problem: 'The sign `||` means in parallel, so write `or` for a logical or.',
+    use: ['or'],
+  },
+  mixed: { problem: 'Beside another operator, `||` needs brackets, as in `gm*(ro1 || ro2)`.' },
 };
 
 /** The error of an expression that the engine refuses, from the sentence that says why. */
 export const refusal = (why: string): ExprError => new ExprError(why.replaceAll('`', '"'));
 
-/** Stops at the character `at`, for a form that the engine refuses. */
-function refuse({ index }: jsep.HookScope, why: string, at = index): never {
-  throw Object.assign(refusal(why), { index: at, description: why, refused: true });
+/** Stops at a form that the engine refuses. */
+function refuse({ at: index, problem: description, ...form }: Refusal): never {
+  throw Object.assign(refusal(description), { index, description, ...form });
 }
+
+/** Stops at the sign or the name `refused`, which has `length` characters from `at`. */
+const refuseWord = (refused: keyof typeof REFUSED, at: number, length: number): never =>
+  refuse({ at, to: at + length, refused, ...REFUSED[refused] });
 
 jsep.plugins.register({
   name: 'hand-equations',
@@ -59,7 +69,7 @@ jsep.plugins.register({
     jsep.hooks.add('gobble-expression', function (env) {
       const node = either(this);
       if (!node) return;
-      if (this.char === '?') condition(this, node);
+      if (this.char === '?') condition(node);
       env.node = node;
     });
     jsep.hooks.add('gobble-token', function (env) {
@@ -69,8 +79,8 @@ jsep.plugins.register({
         const argument = gobblePower(this);
         if (!argument) this.throwError('missing unaryOp argument');
         env.node = { type: 'UnaryExpression', operator, argument, prefix: true };
-      } else if (operator === '!') refuse(this, REFUSED['!']);
-      else if (matchAt(this, /log\s*\(/y)) refuse(this, REFUSED.log);
+      } else if (operator === '!') refuseWord('not', this.index, 1);
+      else if (matchAt(this, /log\s*\(/y)) refuseWord('log', this.index, 3);
       else env.node = gobbleNumber(this);
     });
   },
@@ -108,10 +118,10 @@ function joined(
 ): jsep.PossibleExpression {
   let left = part(parser);
   while (left && take(parser, sign)) {
-    condition(parser, left);
+    condition(left);
     const right = part(parser);
     if (!right) return parser.throwError(`Expected expression after ${sign}`);
-    condition(parser, right);
+    condition(right);
     left = { type: 'BinaryExpression', operator: sign, left, right };
   }
   return left;
@@ -124,18 +134,21 @@ function negated(parser: jsep.HookScope): jsep.PossibleExpression {
   if (!take(parser, 'not')) return parallel(parser);
   const argument = negated(parser);
   if (!argument) return parser.throwError('Expected expression after not');
-  condition(parser, argument);
+  condition(argument);
   return { type: 'UnaryExpression', operator: 'not', argument, prefix: true };
 }
 
 /** Refuses a parallel value as a condition: whoever writes it means a logical or. */
-function condition(parser: jsep.HookScope, node: jsep.Expression): void {
-  if (isParallel(node as unknown as Node)) refuse(parser, REFUSED.or);
+function condition(node: jsep.Expression): void {
+  const { infix } = node as unknown as CallExpression;
+  if (infix) refuseWord('or', infix.sign, PARALLEL.length);
 }
 
 /** Reads `a || b || c`, which is the call `par(a, b, c)` in another form. */
 function parallel(parser: jsep.HookScope): jsep.PossibleExpression {
   const parts: jsep.Expression[] = [];
+  parser.gobbleSpaces();
+  const start = parser.index;
   let sign = 0;
   do {
     parser.gobbleSpaces();
@@ -146,15 +159,16 @@ function parallel(parser: jsep.HookScope): jsep.PossibleExpression {
     if (parts.length || parser.expr.startsWith(PARALLEL, parser.index)) {
       sign ||= parser.index;
       if (/^(?:[<>=]=?|!=|or|and|not)$/.test(String(part.operator)))
-        refuse(parser, REFUSED.or, sign);
-      if (!isSingle(parser, from)) refuse(parser, REFUSED.mixed, sign);
+        refuseWord('or', sign, PARALLEL.length);
+      if (!isSingle(parser, from)) refuseWord('mixed', sign, PARALLEL.length);
     }
     parts.push(part);
   } while (take(parser, PARALLEL));
-  if (parser.expr.startsWith('&&', parser.index)) refuse(parser, REFUSED['&&']);
+  if (parser.expr.startsWith('&&', parser.index)) refuseWord('and', parser.index, 2);
   if (parts.length === 1) return parts[0];
   const callee = { type: 'Identifier', name: 'par' };
-  return { type: 'CallExpression', callee, arguments: parts, infix: true };
+  const to = start + parser.expr.slice(start, parser.index).trimEnd().length;
+  return { type: 'CallExpression', callee, arguments: parts, infix: { from: start, to, sign } };
 }
 
 /** Whether the text from `from` to where the parser stands is one value: a name, a number, a call,
@@ -200,26 +214,33 @@ const NAMELIKE = new RegExp(
 const prefixed = (digits: string, letters: string): number =>
   parseSI(digits + (letters === 'g' ? 'G' : letters));
 
-/** What the engine says of a number whose prefix is also a name, such as `2n` beside a value `n`. */
-function twoReadings([raw, digits, letters]: readonly string[]): string {
+/** Why the engine refuses the number at `at`, whose prefix is also a name, such as `2n` beside a value
+ *  `n`. */
+function twoReadings([raw, digits, letters]: readonly string[], at: number): Refusal {
   const power = Math.round(Math.log10(prefixed('1', letters)));
   const plain = /e/i.test(digits) ? String(prefixed(digits, letters)) : `${digits}e${power}`;
-  return `The number \`${raw}\` can be read as \`${plain}\` or as \`${digits}*${letters}\`, so write one of the two.`;
+  const use = [plain, `${digits}*${letters}`];
+  const problem = `The number \`${raw}\` can be read as \`${use[0]}\` or as \`${use[1]}\`, so write one of the two.`;
+  return { at, to: at + raw.length, problem, refused: 'prefix', use };
 }
 
 const NAMELIKE_IN = new Map<string, readonly RegExpExecArray[]>();
 
-/** Why the engine refuses an expression with a prefix or an operator that is also a name there, as
- *  SyntaxProblem.problem: `2n` beside a value `n`, or `not + 1` beside a value `not`. Undefined where
- *  there is none. */
-export function nameRefusal(src: string, isName: (word: string) => boolean): string | undefined {
+/** Why the engine refuses an expression with a prefix or an operator that is also a name there: `2n`
+ *  beside a value `n`, or `not + 1` beside a value `not`. Undefined where there is none. */
+export function nameRefusal(src: string, isName: (word: string) => boolean): Refusal | undefined {
   let words = NAMELIKE_IN.get(src);
   if (!words) NAMELIKE_IN.set(src, (words = [...asciiMinus(src).matchAll(NAMELIKE)]));
   const found = words.find(([word, , letters]) => isName(letters ?? word));
   if (!found) return undefined;
-  return found[2]
-    ? twoReadings(found)
-    : `The word \`${found[0]}\` is a logical operator, so give the value \`${found[0]}\` a different name.`;
+  if (found[2]) return twoReadings(found, found.index);
+  const [word] = found;
+  return {
+    at: found.index,
+    to: found.index + word.length,
+    problem: `The word \`${word}\` is a logical operator, so give the value \`${word}\` a different name.`,
+    refused: 'operator-name',
+  };
 }
 
 /** Whether `k` after a number can be the Boltzmann constant: in `4k*T`, which is 4kT by hand, and not
@@ -232,20 +253,28 @@ function gobbleNumber(parser: jsep.HookScope): jsep.Expression | undefined {
   const found = matchAt(parser, NUMBER);
   if (!found) return undefined;
   const [raw, digits, space, letters] = found;
+  const at = parser.index;
   if (!space && PREFIX.test(letters)) {
     if (letters === 'k' && besideTemperature(parser.expr))
-      refuse(parser, twoReadings([raw, digits, letters]));
+      refuse(twoReadings([raw, digits, letters], at));
     parser.index += raw.length;
     return { type: 'Literal', value: prefixed(digits, letters), raw };
   }
+  const to = at + raw.length;
   if (letters === 'K')
-    refuse(
-      parser,
-      `The number \`${raw}\` can be in thousands or in kelvins, so write \`${digits}k\` or \`${digits}\`.`,
-    );
+    refuse({
+      at,
+      to,
+      problem: `The number \`${raw}\` can be in thousands or in kelvins, so write \`${digits}k\` or \`${digits}\`.`,
+      refused: 'kelvin',
+      use: [`${digits}k`, digits],
+    });
   const prefix = withoutUnit(letters);
-  if (prefix !== undefined)
-    refuse(parser, `A number in an equation has no unit, so write \`${digits}${prefix}\`.`);
+  if (prefix !== undefined) {
+    const use = digits + prefix;
+    const problem = `A number in an equation has no unit, so write \`${use}\`.`;
+    refuse({ at, to, problem, refused: 'unit', use: [use] });
+  }
   return undefined;
 }
 
@@ -276,8 +305,9 @@ interface CallExpression {
   type: 'CallExpression';
   arguments: Node[];
   callee: Node;
-  /** Set on a call of `par` that the expression writes as `a || b`. */
-  infix?: true;
+  /** Set on a call of `par` that the expression writes as `a || b`: its characters, from the first
+   *  value to the end of the last one, and the first `||` between them. */
+  infix?: { readonly from: number; readonly to: number; readonly sign: number };
 }
 interface ConditionalExpression {
   type: 'ConditionalExpression';
@@ -298,7 +328,7 @@ type Node = ExprNode;
 
 /** Whether an expression is written `a || b`. */
 export const isParallel = (n: ExprNode): n is CallExpression =>
-  n.type === 'CallExpression' && n.infix === true;
+  n.type === 'CallExpression' && n.infix !== undefined;
 
 // --- known function names ----------------------------------------------------
 
@@ -335,6 +365,12 @@ const REGISTERED: Record<
     arityHelp?: string;
   }
 > = {};
+
+/** The name of every function that an expression can call. */
+export const functionNames = (): readonly string[] => [
+  ...FUNCTION_NAMES,
+  ...Object.keys(REGISTERED),
+];
 
 /** The units a registered function works in: the unit of each argument, absent for one that takes
  *  any unit, and the unit of its result, in which `arg1`, `arg2`, … are the units of the
@@ -397,16 +433,48 @@ export function parse(src: string): ExprNode {
   }
 }
 
+/** A form that the engine refuses:
+ *
+ *  - `log`: a call of `log`, which can be `ln` or `log10`;
+ *  - `and`, `or`, `not`: a logical operator written as `&&`, `||` or `!`;
+ *  - `mixed`: `||` beside another operator without brackets;
+ *  - `kelvin`: a number such as `10K`, in thousands or in kelvins;
+ *  - `unit`: a number with its unit, such as `1.5V`;
+ *  - `prefix`: a number whose prefix is also a name, such as `4k` in `4k*T`;
+ *  - `operator-name`: `and`, `or` or `not` where a value has that name;
+ *  - `capacitances`, `conductances`: `||` between two of these, which add in parallel;
+ *  - `not-resistance`: `||` on any other value that is not a resistance. */
+export type RefusedForm =
+  | 'log'
+  | 'and'
+  | 'or'
+  | 'not'
+  | 'mixed'
+  | 'kelvin'
+  | 'unit'
+  | 'prefix'
+  | 'operator-name'
+  | 'capacitances'
+  | 'conductances'
+  | 'not-resistance';
+
 /** Why the engine does not read an expression. */
 export interface SyntaxProblem {
   /** The character where the parser stops, from 0, in the expression as the sheet writes it. */
   readonly at?: number;
+  /** The character after the part that is wrong, where the problem is about one part. */
+  readonly to?: number;
   /** The parser's description. */
   readonly problem: string;
-  /** Set where the expression is well formed and the engine refuses it. `problem` is then a sentence
-   *  that says what to write, with each name and expression in backticks. */
-  readonly refused?: true;
+  /** Set where the expression is well formed and the engine refuses it: which form it has. `problem`
+   *  is then a sentence that says what to write, with each name and expression in backticks. */
+  readonly refused?: RefusedForm;
+  /** What to write in place of the characters from `at` to `to`, each a choice of the designer. */
+  readonly use?: readonly string[];
 }
+
+/** Why the engine refuses a well-formed expression, and where. */
+export type Refusal = SyntaxProblem & Required<Pick<SyntaxProblem, 'at' | 'to' | 'refused'>>;
 
 /** Why the parser refuses `src`. Undefined for an expression that parses. */
 export function syntaxAt(src: string): SyntaxProblem | undefined {
@@ -414,11 +482,13 @@ export function syntaxAt(src: string): SyntaxProblem | undefined {
     jsep(asciiMinus(src));
     return undefined;
   } catch (e) {
-    const { index, description, message, refused } = e as Partial<Record<string, unknown>>;
+    const { index, description, message, to, refused, use } = e as Partial<
+      Error & { index: number; description: string } & SyntaxProblem
+    >;
     return {
       ...(typeof index === 'number' ? { at: index } : {}),
       problem: typeof description === 'string' ? description : String(message ?? e),
-      ...(refused ? { refused: true } : {}),
+      ...(refused ? { to, refused, ...(use ? { use } : {}) } : {}),
     };
   }
 }

@@ -122,15 +122,15 @@ function unitReader(tree: UnitTree): UnitReader {
   return read;
 }
 
-/** Why the engine gives no number for an expression that parses, as SyntaxProblem.problem: a prefix or
- *  an operator in it is also a name of the sheet (nameRefusal), or it puts values that are not
- *  resistances in parallel with `||`. */
+/** Why the engine gives no number for an expression that parses: a prefix or an operator in it is also
+ *  a name of the sheet (nameRefusal), or it puts values that are not resistances in parallel with
+ *  `||`. */
 export const refusalAt = (
   tree: UnitTree,
   expr: string,
   path: string,
   post?: boolean,
-): string | undefined =>
+): SyntaxProblem | undefined =>
   nameRefusal(expr, (n) => !NO_NAME.has(tree.meaning(n, path, post).kind)) ??
   (expr.includes('||') ? unitReader(tree)(expr, path, post).refused : undefined);
 /** A constant is no name that a sheet gives, so `10k` stays 10 thousand. */
@@ -138,15 +138,12 @@ const NO_NAME: ReadonlySet<NameMeaning['kind']> = new Set(['value', 'nothing']);
 
 /** Why an expression that the level at `path` writes is not read: where its parser stops, or why the
  *  engine refuses it. */
-export function problemAt(
+export const problemAt = (
   tree: UnitTree,
   expr: string,
   path: string,
   post?: boolean,
-): SyntaxProblem | undefined {
-  const problem = refusalAt(tree, expr, path, post);
-  return problem ? { problem, refused: true } : syntaxAt(expr);
-}
+): SyntaxProblem | undefined => refusalAt(tree, expr, path, post) ?? syntaxAt(expr);
 
 /** problemAt for an expression that a sheet writes itself. */
 export const expressionProblem = (
