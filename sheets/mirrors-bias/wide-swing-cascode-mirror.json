@@ -45,7 +45,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1e-6,
+      "value": 1.1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -150,19 +150,19 @@
     },
     {
       "name": "err_target",
-      "label": "gain-error budget",
+      "label": "current error",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
-      "note": "systematic (lambda) error budget"
+      "note": "the largest error of the output current: the random error at the typed number of sigmas, plus the systematic error. The cascodes keep the systematic part small, so the gate area of the mirror devices decides"
     },
     {
-      "name": "match_target",
-      "label": "mismatch budget",
-      "value": 0.05,
+      "name": "n_sigma",
+      "label": "mismatch sigmas",
+      "value": 3,
       "unit": "1",
       "role": "spec",
-      "note": "1-sigma random ratio-error budget"
+      "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
   "blocks": [
@@ -415,6 +415,12 @@
       "note": "random 1-sigma error of the K:1 ratio from the bottom mirror pair; the K-times-larger output device contributes 1/sqrt(K) of the reference spread"
     },
     {
+      "name": "err_max",
+      "expr": "n_sigma*sigma_ratio + abs(sys_err)",
+      "unit": "1",
+      "note": "the current error that the target limits: n_sigma standard deviations of the random error, plus the systematic error"
+    },
+    {
       "name": "Rout",
       "expr": "(1/gds)*(1 + (gm + gmb)*out__ro) + out__ro",
       "unit": "ohm",
@@ -442,20 +448,12 @@
       "note": "the margin the bias is designed to leave above the reference device's knee. The reference device's own saturation check asks only for the knee itself. A node that is a few millivolts short of node_margin is a retune of the bias diode, not a broken mirror"
     },
     {
-      "id": "systematic-error",
-      "label": "systematic error",
+      "id": "current-error",
+      "label": "current error",
       "kind": "spec",
-      "lhs": "abs(sys_err)",
+      "lhs": "err_max",
       "op": "<=",
       "rhs": "err_target"
-    },
-    {
-      "id": "random-matching",
-      "label": "random mismatch",
-      "kind": "spec",
-      "lhs": "sigma_ratio",
-      "op": "<=",
-      "rhs": "match_target"
     }
   ],
   "provides": ["Rout"],

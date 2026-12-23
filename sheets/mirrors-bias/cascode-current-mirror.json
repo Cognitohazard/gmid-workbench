@@ -56,7 +56,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1e-6,
+      "value": 1.2e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -119,19 +119,19 @@
     },
     {
       "name": "err_target",
-      "label": "gain-error budget",
+      "label": "current error",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
-      "note": "systematic (lambda) error budget"
+      "note": "the largest error of the output current: the random error at the typed number of sigmas, plus the systematic error. The cascodes keep the systematic part small, so the gate area of the mirror devices decides"
     },
     {
-      "name": "match_target",
-      "label": "mismatch budget",
-      "value": 0.05,
+      "name": "n_sigma",
+      "label": "mismatch sigmas",
+      "value": 3,
       "unit": "1",
       "role": "spec",
-      "note": "1-sigma random ratio-error budget"
+      "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
   "blocks": [
@@ -341,6 +341,12 @@
       "note": "random 1-sigma error of the K:1 ratio from the bottom mirror pair; the K-times-larger output device contributes 1/sqrt(K) of the reference spread"
     },
     {
+      "name": "err_max",
+      "expr": "n_sigma*sigma_ratio + abs(sys_err)",
+      "unit": "1",
+      "note": "the current error that the target limits: n_sigma standard deviations of the random error, plus the systematic error"
+    },
+    {
       "name": "Rout",
       "expr": "(1/gds)*(1 + (gm + gmb)*out__ro) + out__ro",
       "unit": "ohm",
@@ -368,21 +374,13 @@
       "note": "output floor: the output cascode's source stands on the solved node — close to a full diode drop, ref__vgs, because this is the CLASSIC cascode whose gates ride the diode stack — plus the cascode's own saturation voltage at the current it carries, and a design margin. Two stacked vdsat is the WIDE-SWING variant's floor, not this one's; that difference is the wide-swing sheet's reason to exist"
     },
     {
-      "id": "systematic-error",
-      "label": "systematic error",
+      "id": "current-error",
+      "label": "current error",
       "kind": "spec",
-      "lhs": "abs(sys_err)",
+      "lhs": "err_max",
       "op": "<=",
       "rhs": "err_target",
       "note": "the cascode keeps the two mirror devices' drain voltages within tens of millivolts of each other, which holds the lambda error near zero"
-    },
-    {
-      "id": "random-matching",
-      "label": "random mismatch",
-      "kind": "spec",
-      "lhs": "sigma_ratio",
-      "op": "<=",
-      "rhs": "match_target"
     },
     {
       "id": "ref-stack-headroom",

@@ -1966,7 +1966,7 @@ describe('a block read in its own list names its transistor as its parent does',
     expect(describeItem(device as Item, ['ref_casc']).lines).toEqual([
       'Transistor ref_casc cannot be sized.',
       'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-      'The sheet asks for a source-body voltage of 0.679\u00a0V.',
+      'The sheet asks for a source-body voltage of 0.682\u00a0V.',
     ]);
     expect(lineTexts(verdictText(block!.verdict!, ['ref_casc']))).toEqual([
       'The verdict is undetermined, because transistor ref_casc cannot be sized.',

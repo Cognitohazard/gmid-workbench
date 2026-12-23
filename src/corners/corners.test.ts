@@ -2897,14 +2897,14 @@ describe('the verdict of a point beside its completeness', () => {
   it('reads a design that fails a requirement and is not complete as both', () => {
     // The matched mirror bank with its output rail at the top of its range: the output device is
     // asked for 1.6 V across it, above the 1.2 V the table holds, so it is not sized and what reads
-    // it is withheld, while the matching budget, which does not read it, fails outright. The verdict
-    // is non-compliant, since a requirement that fails decides it whatever else is unknown, and
-    // completeness says the run is not complete.
+    // it is withheld, while the matching budget, which does not read it, fails outright at a limit
+    // of 2 % of one element's current. The verdict is non-compliant, since a requirement that fails
+    // decides it whatever else is unknown, and completeness says the run is not complete.
     const doc0 = librarySheet('mirrors-bias/matched-mirror-bank.json');
     const max = doc0.params.find((p) => p.name === 'V_out')?.max;
     expect(max).toBe(1.6);
     const [run] = runConditions(
-      withParams(doc0, { V_out: 1.6 }),
+      withParams(doc0, { V_out: 1.6, match_target: 0.02 }),
       at(libTable),
       [tt],
       noDevices,

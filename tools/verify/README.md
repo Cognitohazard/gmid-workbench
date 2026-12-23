@@ -217,9 +217,9 @@ Within band but worth knowing:
   nodes by 1.5 mV, and the second stage's current by 1.8 %. With an ideal common-mode loop on `vbp`
   (`[cmfb]`) those currents and voltages agree to the digits shown, and `vbp` settles within 0.1 mV
   of the sheet's value.
-- **Two levels the sheets solve sit outside the rails, and the simulation agrees with both.** The
-  cascode current mirror's reference stack needs 1.809 V under a 1.8 V supply, so its reference
-  current source would need −9 mV of headroom (the sheet's own `ref-stack-headroom` check says so);
+- **Two levels the sheets solve leave a current source no headroom, and the simulation agrees with
+  both.** The cascode current mirror's reference stack needs 1.800 V under a 1.8 V supply, so
+  nothing is left for its reference current source (the sheet's own `ref-stack-headroom` check fails);
   the fully differential telescopic OTA's PMOS cascode bias puts its gate wire `vcp` at −52 mV, so
   its current sink would sit below ground (its own `cbp.stack-fits` check fails). An ideal current
   element goes there; a transistor would not.

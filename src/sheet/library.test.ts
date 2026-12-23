@@ -1087,8 +1087,9 @@ describe('exemplar goldens: CS amp, current-source load', () => {
 });
 
 describe('exemplar goldens: simple current mirror', () => {
-  const res = runSheet(sheet('mirrors-bias/simple-mirror.json'), table, undefined, REFS);
-  // Defaults: I_in 20 µA, K = 4, gm/ID 8, L = 1 µm, output at V_out 0.9 V. The reference
+  const doc = withParams(sheet('mirrors-bias/simple-mirror.json'), { L: 1e-6 });
+  const res = runSheet(doc, table, undefined, REFS);
+  // I_in 20 µA, K = 4, gm/ID 8, L = 1 µm, output at V_out 0.9 V. The reference
   // needs no bias default — it is diode-connected, so the table's vds = vgs diagonal fixes it.
 
   it('sizes the output device at exactly K times the reference width', () => {
