@@ -2753,6 +2753,14 @@ describe('headroomOfRuns', () => {
     );
   });
 
+  it('gives no headroom at the design point where that condition was not run', () => {
+    const other = { corner: 'ss', temp: 125 };
+    for (const [i, d] of headroomOfRuns(runs, other).entries()) {
+      expect(d.here).toBeUndefined();
+      expect(d.worst).toEqual(headroomOfRuns(runs, at)[i].worst);
+    }
+  });
+
   it('finds each transistor closest to its limit where worstPointByCheck does', () => {
     const worst = worstPointByCheck(runs);
     for (const d of headroomOfRuns(runs, at)) {

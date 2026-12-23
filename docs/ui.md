@@ -343,9 +343,11 @@ design. Then it gives one or two values, each after a dot. Each name in the line
   limit and its margin. For example, it reads
   `Non-compliant at tt · ✗ GBW 8.484 MHz / 100 MHz −92 %`. For an advisory requirement, the word
   `advisory` stands in place of the margin. One that gives no number reads
-  `noise not calculated, advisory`.
+  `noise not calculated, advisory`. The reasons under `why` leave out each missed check that has a
+  row, because the line already leads to it.
 - **A check that holds at the design point and fails at a corner** has the corner after its margin,
-  for example `✗ gain 22.10 dB / 23.52 dB −15 % at CM_dc = 1.35 V`.
+  for example `✗ gain 22.10 dB / 23.52 dB −15 % at CM_dc = 1.35 V`. The word `advisory` comes after
+  the corner.
 - **Several missed checks** show the first one and a count, for example `2 more`. The count opens the
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
@@ -558,10 +560,10 @@ end of the operating range. Each chip shows the verdict glyph, the verdict word,
 of the point. The count of compliant points includes the design point. That count is a chip with a
 neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
 
-A chip that does not comply gives its reason after the name and a dot, in one line. For an end of
-the operating range at the condition on screen, where a requirement fails, the reason gives the
-value, the limit and the margin. For every other corner, it is the first line of `pointReason` in
-`src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
+A chip that does not comply gives its reason after the name and a dot, in one line. Where a critical
+check fails, the reason has the form of the line under the title, for example
+`slew rate 9.04 V/µs / 50 V/µs −82 %`. For every other corner, it is the first line of `pointReason`
+in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
 `SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
 there are unknown. The chips, the count and the corner table all read it so (`pointState` in

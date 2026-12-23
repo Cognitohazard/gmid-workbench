@@ -43,17 +43,22 @@ const read = (c: CheckResult): Headroom | undefined =>
     ? { vds: c.lhsValue, vdsat: c.rhsValue, headroom: c.margin }
     : undefined;
 
+/** One point to read. The caller says which one is the design point, because that point can be
+ *  missing: a design can be checked at a condition where nothing was run. */
+export interface HeadroomPoint<P> {
+  readonly run: RunChecks;
+  readonly at: P;
+  readonly isDesignPoint?: boolean;
+}
+
 /**
- * The headroom of each transistor over several points of one sized design, the least first. The
- * first point is the design point. A transistor whose headroom is not known at any point comes
+ * The headroom of each transistor over several points of one sized design, the least first. A transistor whose headroom is not known at any point comes
  * last, so a reader can say that it is not known. A transistor that must be in triode, a
  * diode-connected one and one with no region requirement have no headroom, and are not listed.
  */
-export function headroomOver<P>(
-  points: readonly { readonly run: RunChecks; readonly at: P }[],
-): DeviceHeadroom<P>[] {
+export function headroomOver<P>(points: readonly HeadroomPoint<P>[]): DeviceHeadroom<P>[] {
   const devices = new Map<string, { here?: Headroom; worst?: Headroom & { at: P } }>();
-  points.forEach(({ run, at }, i) => {
+  for (const { run, at, isDesignPoint } of points) {
     const readable = ownChecks(run);
     for (const [id, c] of treeCheckResults({ checks: run.checks, blocks: run.blocks })) {
       if (c.region !== 'saturation') continue;
@@ -61,10 +66,10 @@ export function headroomOver<P>(
       devices.set(id, d);
       const now = readable.has(id) ? read(c) : undefined;
       if (!now) continue;
-      if (i === 0) d.here = now;
+      if (isDesignPoint) d.here = now;
       if (!d.worst || now.headroom < d.worst.headroom) d.worst = { ...now, at };
     }
-  });
+  }
   const least = (d: { worst?: Headroom }): number => d.worst?.headroom ?? Infinity;
   return [...devices]
     .map(([id, d]) => ({ id, device: id.split(PATH_SEP).slice(0, -1).join(PATH_SEP), ...d }))
@@ -83,6 +88,6 @@ export const headroomOf = (res: {
   readonly rangeEnds?: readonly RangeEndReport[];
 }): DeviceHeadroom<ResultPoint>[] =>
   headroomOver<ResultPoint>([
-    { run: res, at: {} },
+    { run: res, at: {}, isDesignPoint: true },
     ...(res.rangeEnds ?? []).filter(endMeasured).map((e) => ({ run: e, at: { rangeEnd: e.name } })),
   ]);

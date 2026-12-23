@@ -2067,7 +2067,7 @@ export function headroomOfRuns(
   const here = unique.find((r) => sameCondition(r.key, key));
   const first = here?.result && here.points[0];
   return headroomOver<PointAt>([
-    ...(first ? [{ run: here.result!, at: { key: here.key } }] : []),
+    ...(first ? [{ run: here.result!, at: { key: here.key }, isDesignPoint: true }] : []),
     ...measuredPoints(unique)
       .filter((m) => m.point !== first)
       .map(({ run, point, at }) => ({

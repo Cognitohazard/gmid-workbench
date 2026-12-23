@@ -53,11 +53,11 @@ test('headroom: one row gives the transistor closest to its limit in mV, and ope
   // The line under the title gives the same number, and its name opens the row.
   const line = sp.locator('[data-verdict-sentence]');
   await expect(line).toContainText(
-    /^\s*Feasible at tt\s+tightest gain \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
+    /^\s*Feasible at tt\s+tightest GBW \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
   );
   const least = line.locator('[data-least-headroom]');
   await expect(least).toHaveAttribute('title', /CM_dc\s=\s900\u00a0mV/);
-  await least.getByRole('button', { name: 'headroom' }).click();
+  await least.getByRole('button', { name: 'tail' }).click();
   await expect(row).toBeInViewport();
 
   await row.getByRole('button', { name: 'saturation of tail' }).click();
@@ -88,8 +88,24 @@ test('headroom: a transistor out of saturation at an end of the range takes the 
     /^\s*Feasible at tt\s+✗ saturation of tail [\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV at CM_dc\s=\s700\u00a0mV\s*$/,
   );
   await expect(sp.locator('[data-check-sub="tail.region"] [data-worst-at]')).toHaveClass(/neg/);
+  // The chip of that corner gives the same values.
+  await expect(sp.locator('.sedge[data-range-end="CM_dc=lo"]')).toContainText(
+    /non-compliant\s+·\s+CM_dc\s=\s700\u00a0mV\s+·\s+saturation of tail\s+[\d.]+\u00a0mV \/ [\d.]+\u00a0mV −\d+\u00a0mV/,
+  );
   // A headroom beside a miss would hide which of the two decides.
   await expect(sp.locator('[data-least-headroom]')).toHaveCount(0);
+});
+
+test('the line under the title counts the other misses, and "why" does not repeat them', async ({
+  page,
+}) => {
+  const sp = await ota(page);
+  await set(sp, { ...MEETS, Av_target: '1000', SR_target: '50' });
+  const line = sp.locator('[data-verdict-sentence]');
+  await expect(line).toContainText(/^\s*Non-compliant at tt\s+✗ gain .+ −\d+\u00a0%\s+1 more/);
+  // Each of the two misses has its row, so neither is told again as a sentence.
+  await expect(line).not.toContainText('against');
+  await expect(sp.locator('.sedge[data-design-point]')).toContainText(/ \/ .+ −\d+\u00a0%/);
 });
 
 test('headroom: a sheet with no transistor in saturation has no row and no headroom in its line', async ({
@@ -118,6 +134,12 @@ test('at 400 px the line under the title breaks at a dot, and the list of transi
   await page.setViewportSize({ width: 400, height: 900 });
   const sp = await ota(page);
   await sheetSide(sp, 'design');
+  // The heading of a group stands above its fields.
+  for (const g of await sp.locator('[data-param-group]').all()) {
+    const head = (await g.locator('.gh').boundingBox())!;
+    const field = (await g.locator('.svar').first().boundingBox())!;
+    expect(head.y + head.height).toBeLessThanOrEqual(field.y + 1);
+  }
   await set(sp, MEETS);
   const parts = sp.locator('[data-verdict-sentence] .lv');
   await expect(parts).toHaveCount(3);

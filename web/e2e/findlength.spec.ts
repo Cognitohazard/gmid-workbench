@@ -49,7 +49,7 @@ test('a length is found from the requirements, with its reasons, and typed again
     /^worst \+1\u00a0% at tt, CM_dc\u00a0=\u00a01\.35\u00a0V$/,
   );
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /✗ input headroom [\d.]+\u00a0mV \/ 100\u00a0mV, advisory at CM_dc\s=\s1\.35\u00a0V/,
+    /✗ input headroom [\d.]+\u00a0mV \/ 100\u00a0mV at CM_dc\s=\s1\.35\u00a0V, advisory/,
   );
   await expect(sp.locator('[data-sets-length]')).toHaveText('· sets L of ld');
   await expect(sp.locator('[data-check-sub="offset-spec"] [data-sets-length]')).toHaveCount(1);

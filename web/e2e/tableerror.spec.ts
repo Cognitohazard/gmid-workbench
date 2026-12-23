@@ -124,12 +124,12 @@ test('table error: a mark follows its value, and opens its reason under the row'
   const sp = await open(page, 'Common gate');
   await errorsReady(sp);
 
-  // After the value and before the limit, in the check row and in the reasons under the title.
+  // After the value and before the limit, in the check row. The line under the title has no mark,
+  // because the error is smaller than the margin.
   const row = sp.locator('[data-check="gain-spec"]');
   await expect(row).toContainText(/dB ±\u00a00\.\d+\u00a0dB \/ 20\u00a0dB/);
-  await expect(sp.locator('[data-verdict-reason]')).toContainText(
-    /dB ±\u00a0[\d.]+\u00a0dB against at least 20\u00a0dB/,
-  );
+  await expect(sp.locator('[data-missed]')).toContainText(/kΩ \/ 2\u00a0kΩ −\d+\u00a0%/);
+  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('±');
   // The sheet's own device holds its width, so its gate-source voltage carries the error.
   await expect(sp.locator('[data-sized]')).toHaveText(
     /^W [\d.]+\u00a0µm · VGS [\d.]+\u00a0mV ±\u00a0[\d.]+\u00a0% · ID 20\u00a0µA$/,

@@ -1974,26 +1974,46 @@
     v === 'feasible' ||
     v === 'compliant' ||
     (v === 'non-compliant' && missed[0]?.critical === true);
-  /** A reason that only repeats the miss that the line names. */
+  /** A reason that only repeats a missed check with a row on this sheet. The line names the first
+   *  one, and its count leads to the others. */
   const saidByLine = (l: Line): boolean => {
     const ref = l.find((seg) => seg.ref)?.ref;
+    if (ref?.kind !== 'requirement') return false;
+    const id = keyOf(ref);
     return (
-      ref?.kind === 'requirement' &&
-      !ref.path.length &&
-      ref.name === (missed[0] && keyOf(missed[0].ref))
+      missed.some((m) => keyOf(m.ref) === id) &&
+      (!ref.path.length || headrooms.some((d) => d.id === id))
     );
   };
   /** The table error of a miss at its point. */
-  const missMarks = (m: MissedCheck): CheckMarks => {
+  const missMarks = (m: MissedCheck, place: string): CheckMarks => {
     const id = keyOf(m.ref);
     const check = checkAt(m.at, id);
-    return check ? errors.check('verdict', m.at, { ...check, id }, checkAs(id)) : {};
+    return check ? errors.check(place, m.at, { ...check, id }, checkAs(id)) : {};
   };
-  /** The marks that stand in the line, whose reasons open under it. */
-  const lineMarks = (): (Mark | undefined)[] => {
-    const marks = missed[0] && missMarks(missed[0]);
-    return marks?.within ? [marks.lhs, marks.rhs] : [];
+  /** The marks of the miss in the line, whose reasons open under it: only where the table error is
+   *  larger than the margin. */
+  const lineMarks = (m: MissedCheck | undefined): CheckMarks => {
+    const marks = m ? missMarks(m, 'verdict') : {};
+    return marks.within ? marks : {};
   };
+  /** The critical check that a corner misses, the largest miss first. */
+  const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
+    if (!r || !pt || pointState(pt) !== 'does-not-comply') return undefined;
+    const [m] = missedChecks([{ ...r, points: [pt] }]);
+    return m?.critical ? m : undefined;
+  };
+  const endMiss = (e: RangeEndReport): MissedCheck | undefined =>
+    missAt(
+      refRun,
+      refRun?.points.find((pt) => pt.rangeEnd === e.name),
+    );
+  const lineReasons = $derived.by(() => {
+    const { lhs, rhs } = lineMarks(missed[0]);
+    return [lhs, rhs];
+  });
+  /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
+  const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
   /** Whether every point of every condition complies. */
   const allComply = $derived(
     agg.compliance.total > 0 && agg.compliance.complies === agg.compliance.total,
@@ -4025,29 +4045,28 @@
       onclick={(e) => goToItem(e, ref)}><code>{text}</code></button
     >{:else}{text}{/if}
 {/snippet}
+<!-- A missed check as values: its name, its value and its limit, then its margin. An advisory one
+     has the word in place of the margin. -->
+{#snippet missValues(m: MissedCheck, marks: CheckMarks, at?: string)}
+  {@const id = keyOf(m.ref)}
+  {@const label = checkLabelOf(rr.doc, id)}
+  {@render lineName(id, label)}
+  {#if m.fails}{checkSideText(rr.doc, id, m.fails.lhs)}<ErrorMark
+      mark={marks.lhs}
+      about={label}
+    />{` / ${checkSideText(rr.doc, id, m.fails.rhs)}`}<ErrorMark
+      mark={marks.rhs}
+      about="the limit of {label}"
+    />{#if m.critical}{` ${marks.within?.margin ?? checkMarginText(m.fails)}`}{/if}{:else}{VERDICT_WORDS[
+      'not-calculated'
+    ]}{/if}{#if at}{` at ${at}`}{/if}{#if !m.critical}, advisory{/if}
+{/snippet}
 {#snippet lineValues()}
   {#if missed.length}
     {@const [first, second] = missed}
-    {@const id = keyOf(first.ref)}
-    {@const label = checkLabelOf(rr.doc, id)}
-    {@const at = lineAt(first.at)}
-    <span class="lv" data-missed={id}
-      >{#if first.fails}{@const f = first.fails}{@const marks = missMarks(first)}<span
-          class="g fail"
-          aria-hidden="true">{CHIP.fail}</span
-        >
-        {@render lineName(id, label)}
-        {checkSideText(rr.doc, id, f.lhs)}{#if marks.within}<ErrorMark
-            mark={marks.lhs}
-            about={label}
-          />{/if} / {checkSideText(rr.doc, id, f.rhs)}{#if marks.within}<ErrorMark
-            mark={marks.rhs}
-            about="the limit of {label}"
-          />{/if}{#if first.critical}{` ${marks.within?.margin ?? checkMarginText(f)}`}{/if}{:else}{@render lineName(
-          id,
-          label,
-        )}
-        {VERDICT_WORDS['not-calculated']}{/if}{#if !first.critical}, advisory{/if}{#if at}{` at ${at}`}{/if}</span
+    <span class="lv" data-missed={keyOf(first.ref)}
+      >{#if first.fails}<span class="g fail" aria-hidden="true">{CHIP.fail}</span>{/if}
+      {@render missValues(first, lineMarks(first), lineAt(first.at))}</span
     >
     {#if second}<span class="lv"
         ><button
@@ -4075,8 +4094,7 @@
       {@const at = lineAt(point)}
       {@const within = withinAt(point, leastHeadroom.id)}
       <span class="lv" data-least-headroom title={worstAt(point.key, point.rangeEnd)}
-        >least {@render lineName(leastHeadroom.id, 'headroom')}
-        {transistor(leastHeadroom.device)}
+        >least headroom {@render lineName(leastHeadroom.id, transistor(leastHeadroom.device))}
         {within?.margin.replace('+', '') ?? millivoltText(headroom)}{@render lineError(
           within,
           leastHeadroom.id,
@@ -4718,7 +4736,7 @@
             {#if v === 'feasible'}{@render openCornerLines()}{/if}
             {@render outdated()}
           </p>
-          {#each lineMarks() as mark, k (k)}<ErrorReason {mark} />{/each}
+          {#each lineReasons as mark, k (k)}<ErrorReason {mark} />{/each}
         {:else}
           {@const v = shownVerdict?.verdict}
           {@const byValues = valued(v)}
@@ -4742,7 +4760,7 @@
               {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
               {@render outdated()}
             </p>
-            {#each [...(byValues ? lineMarks() : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
+            {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
                 {mark}
               />{/each}
             <!-- Everything past the lead — the search steps, a run that did not complete — is one
@@ -5370,6 +5388,7 @@
                 !dpt || waiting || unfound || pointState(dpt) === 'complies'
                   ? undefined
                   : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
+              {@const dmiss = missAt(refRun, dpt)}
               <!-- An advisory target never decides a corner's verdict, but one that is missed there is
                  said beside it, with the mark of a miss, so "compliant" never hides it. -->
               <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
@@ -5404,12 +5423,15 @@
                       >· blocks {[...missingDevices, ...missingTypes]
                         .flatMap((m) => m.blocks)
                         .join(', ')}</i
+                    >{:else if dmiss && dline}<i
+                      >· {@render missValues(dmiss, cornerMarks(dmiss))}</i
                     >{:else if dline}<i>· {@render line(dline)}</i>{/if}
                 </span>
                 {#each res.rangeEnds as e (e.name)}
                   {@const lines = waiting ? [] : rangeEndLines(e)}
                   {@const solved = rangeEndSolved(e)}
                   {@const v = waiting ? undefined : e.verdict?.verdict}
+                  {@const miss = waiting ? undefined : endMiss(e)}
                   {@const look = lookOf(v)}
                   <span
                     class="sedge"
@@ -5431,7 +5453,9 @@
                     {endName(e.name)}{#if !waiting && rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
                     {#if v === 'compliant'}{#each solved as s (s.name)}<i
                           >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
-                        >{/each}{:else if lines.length}<i
+                        >{/each}{:else if miss}<i
+                        >· {@render missValues(miss, missMarks(miss, `end:${e.name}`))}</i
+                      >{:else if lines.length}<i
                         >· {@render line(
                           v ? endLine(e, lines[0]) : unnamedEnd(lowerLead(lines[0]), e.name),
                         )}</i
@@ -5443,6 +5467,9 @@
                 {@const v = waiting ? undefined : e.verdict?.verdict}
                 {#if v === 'compliant'}
                   {#each rangeEndSolved(e) as s (s.name)}<ErrorReason mark={s.mark} />{/each}
+                {:else if v && endMiss(e)}
+                  {@const marks = missMarks(endMiss(e)!, `end:${e.name}`)}
+                  <ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} />
                 {:else if v}
                   {#each rangeEndLines(e).slice(0, 1) as l, i (i)}
                     {#each marksIn(endLine(e, l)) as mark, k (k)}<ErrorReason {mark} />{/each}
@@ -5462,6 +5489,7 @@
                     {#each r.points as pt (pt.rangeEnd ?? '')}
                       {@const w = cornerVerdict(pt)}
                       {@const [why] = waiting ? [] : pointLines(r, pt)}
+                      {@const miss = missAt(r, pt)}
                       {@const lk = lookOf(w === 'not-calculated' ? undefined : w)}
                       <span
                         class="sedge"
@@ -5480,7 +5508,8 @@
                         {pt.rangeEnd !== undefined
                           ? endName(pt.rangeEnd)
                           : designPointName(r.result?.values ?? {})}
-                        {#if why && !shared}<i>· {@render line(why)}</i>{/if}
+                        {#if why && miss}<i>· {@render missValues(miss, cornerMarks(miss))}</i
+                          >{:else if why && !shared}<i>· {@render line(why)}</i>{/if}
                       </span>
                     {/each}
                   </div>
@@ -6592,7 +6621,7 @@
     color: var(--muted);
   }
   .lv .g.fail {
-    color: var(--fail);
+    width: auto;
   }
   .spick {
     display: inline-flex;
@@ -7180,6 +7209,10 @@
     border-left: 3px solid var(--und);
     background: var(--und-tint);
     font-size: var(--row);
+  }
+  /* The heading stands above the fields, also where a short one leaves room beside it. */
+  .sgroup > .gh {
+    flex: 1 0 100%;
   }
   .sdeclared {
     margin-top: var(--s-1);
