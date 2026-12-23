@@ -37,7 +37,14 @@
     options: Omit<SpiceTextOptions, 'operatingPoint'>;
     /** Why no netlist is written, with the engine's reason in the panel's words; undefined when one
      *  is. */
-    refusal: { why: string; reasons: readonly Line[] } | undefined;
+    refusal:
+      | {
+          why: string;
+          /** The messages at the fields of the values to correct, each as safe HTML. */
+          atFields: readonly { field: string; html: string }[];
+          reasons: readonly Line[];
+        }
+      | undefined;
     /** The device whose tables the sheet runs on, for the intro line. */
     table?: string;
     /** Whether a device is written with a generic nmos or pmos model name. */
@@ -76,6 +83,8 @@
     !refusal && net ? spiceText(net, { ...options, operatingPoint: withPoint }) : undefined,
   );
   const look = $derived(lookOf(verdict));
+  /** Whether the panel gives a reason to quote. */
+  const quoted = $derived(!!refusal && refusal.atFields.length + refusal.reasons.length > 0);
   const file = $derived(
     `${
       title
@@ -121,14 +130,14 @@
       <span class="g fail" aria-hidden="true">✗</span>
       <p>
         <b>No netlist for this result.</b>
-        {refusal.why} A netlist is written only for a design the engine found.{refusal.reasons
-          .length
+        {refusal.why} A netlist is written only for a design the engine found.{quoted
           ? " The engine's reason, as the sheet panel shows it:"
           : ''}
       </p>
     </div>
-    {#if refusal.reasons.length}
+    {#if quoted}
       <blockquote class="quote" data-spice-reason>
+        {#each refusal.atFields as { field, html }, k (k)}<p>{field}: {@html html}</p>{/each}
         <!-- A name from the sheet is set apart from the words around it, as on the sheet panel,
                so a block called "in" never reads as the English word. -->
         {#each refusal.reasons as r, k (k)}<p>

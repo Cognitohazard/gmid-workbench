@@ -3,7 +3,7 @@
 // synthetic device, whose lengths run from 180 nm to 2 µm.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { loadDemoPair, pickSheet } from './helpers';
+import { loadDemoPair, loadSheetFile, pickSheet } from './helpers';
 
 /** The five-transistor OTA in the first sheet panel, calculated. */
 async function ota(page: Page): Promise<Locator> {
@@ -102,11 +102,7 @@ test('the name of a value that a block holds leads to the card of the block', as
   };
   await page.goto('/');
   await loadDemoPair(page);
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'held.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(sheet)),
-  });
+  await loadSheetFile(page, sheet);
   await page.getByRole('tab', { name: 'Sheets' }).click();
   await page.getByRole('button', { name: '+ sheet' }).click();
   const panel = page.locator('.sheet').first();

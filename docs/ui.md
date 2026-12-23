@@ -1307,7 +1307,8 @@ Copy results and the SPICE export share one Export menu in the head row of the s
 the menu is labelled More.
 
 The SPICE export refuses a design that is infeasible, undetermined or withheld. It then quotes the
-reason that the engine gave (`SpiceExport.svelte`). The Copy and Download buttons stay focusable,
+reason as the sheet panel shows it (`SpiceExport.svelte`). For a value to correct, that is the name of
+the field and its message. The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
 
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in

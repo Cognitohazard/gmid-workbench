@@ -1132,6 +1132,9 @@
       (o) => o.quantity === cause.data.quantity && o.reads.some((x) => x.device === device),
     );
   };
+  /** A verdict without the failed items whose reason a field gives. */
+  const untoldAtField = <V extends AnyVerdict>(v: Verdict<V> | undefined): Verdict<V> | undefined =>
+    v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) };
   /** Whether the fields say all of why a check gives no number: every transistor that it waits on
    *  reads a value typed there. `id` is the key of the check in the tree, `in.region` for a block. */
   const checkSaidAtField = (id: string): boolean => {
@@ -1363,12 +1366,7 @@
         [{ kind: 'text', text: `${unfoundText}.` }],
         ...(unfound.none.why === 'no-answer' ? (unfound.none.by.reason ?? []) : []),
       ];
-    const v = promptedVerdict(shownVerdict);
-    return reasonOf(
-      v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) },
-      result?.items,
-      result?.rangeEnds,
-    );
+    return reasonOf(untoldAtField(promptedVerdict(shownVerdict)), result?.items, result?.rangeEnds);
   });
   /** The run on screen when it started and did not complete: its values are partial. */
   const partialRun = $derived(
@@ -2884,15 +2882,20 @@
     if (!spiceOpen) return undefined;
     const shown = holding ? result?.sizedVerdict : result?.verdict;
     const verdict = shown?.verdict;
-    // As segments for the dialog's quote, which marks the names in them.
-    const reasonLines = reasonOf(shown, result?.items, result?.rangeEnds);
+    // As segments for the dialog's quote, which marks the names in them. A reason that the panel
+    // gives at a field is quoted from there.
+    const reasonLines = reasonOf(untoldAtField(shown), result?.items, result?.rangeEnds);
+    const atFields = cfg.params.flatMap((p) => {
+      const out = outsideFields.get(p.name);
+      return out ? [{ field: paramLabel(p), html: outsideText(out, p) }] : [];
+    });
     const refused = (why: string) => ({
       verdict,
       net: undefined,
       options: {},
       table: undefined,
       generic: false,
-      refusal: { why, reasons: reasonLines },
+      refusal: { why, atFields, reasons: reasonLines },
     });
     if (spiceBlocked) return refused(spiceBlocked);
     if (waiting)
