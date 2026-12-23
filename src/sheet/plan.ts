@@ -121,8 +121,8 @@ export function chooseGivers(
   const held = new Set(all.flatMap((s) => (s.kind === STATEMENT_KINDS.anchor ? [s.a] : [])));
   const at = (w: string): Pick<NodeGiver, 'form' | 'root'> | undefined =>
     w === REF ? { form: new Map(), root: REF } : givers.get(w);
-  const has = (how: Written): boolean =>
-    !how.unplaced?.length && Object.values(how.binds).every((id) => known.has(id));
+  const isRead = (how: Written): boolean => Object.values(how.binds).every((id) => known.has(id));
+  const has = (how: Written): boolean => !how.unplaced?.length && isRead(how);
 
   // The currents ----------------------------------------------------------------------------------
 
@@ -161,8 +161,12 @@ export function chooseGivers(
       // carries one of them is outside its table.
       const form = [...sum].reduce<Poly>((f, [by, c]) => add(f, amountOf(by), c), new Map());
       const plain = new Map([...sum].map(([by, c]) => [terms.get(by)!, c]));
-      const how = (plainVoltage(form, ids) ?? plainVoltage(plain, ids)) as Written;
-      return [{ how, order: [RANK.law, sum.size], use: () => carry(id, how, form) }];
+      const full = plainVoltage(form, ids);
+      // What gives one of its currents can read the current itself, which makes a loop of the two.
+      const isLoop = !!full && Object.values(full.binds).includes(id);
+      const how = full && !isLoop ? full : (plainVoltage(plain, ids) as Written);
+      const use = (): void => carry(id, how, isLoop ? plain : form);
+      return [{ how, order: [RANK.law, sum.size], use }];
     }),
     ...typed.flatMap(({ s, how, order }): Choice[] => {
       if (branches.has(s.id)) return [];
@@ -280,9 +284,10 @@ export function chooseGivers(
       next.use();
       continue;
     }
-    // What is left either waits on itself, which the check of the graph reports as a loop, or
-    // belongs to a part of the circuit that no source holds.
-    const forced = first([...nodes, ...flowing]);
+    // What is left reads a name that nothing defines, or it waits on itself, which the check of the
+    // graph reports as a loop, or it belongs to a part of the circuit that no source holds.
+    const open = [...nodes, ...flowing];
+    const forced = first(open.filter(({ how }) => isRead(how))) ?? first(open);
     if (forced) {
       forced.use();
       continue;

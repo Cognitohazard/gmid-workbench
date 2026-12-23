@@ -847,7 +847,13 @@ function nodes(b: Builder, netlist: Netlist): NodePlan {
   for (const e of netlist.sources)
     component(componentId(e), b.bound(e.sheet.at, String(e.element.value), true));
   const known = new Follows(b.relations);
-  for (const u of b.unknowns.values()) if (u.solved) known.add(u.id);
+  // A quantity that nothing gives, such as the current of a transistor with no V_DS, is reported where
+  // it is read. The choice doesn't wait on it.
+  const given = new Set(b.relations.map((x) => x.determines));
+  const chosen = new Set(netlist.currents.map((s) => s.id));
+  for (const { id, kind, solved } of b.unknowns.values())
+    if (solved || !(given.has(id) || chosen.has(id) || kind === 'node' || kind === 'component'))
+      known.add(id);
   const plan = chooseGivers(netlist, (src, at, post) => b.bound(at, src, post), known);
   for (const giver of plan.givers.values())
     b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));

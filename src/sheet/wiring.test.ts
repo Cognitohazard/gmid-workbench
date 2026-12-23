@@ -13,6 +13,8 @@ import { describe as describeItem } from './describe';
 import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
 import { asRead, heldDocument, unwired } from './lines.fixtures';
+import { linesOf } from './lines';
+import { treeOf } from './structure';
 import {
   REFS,
   loadLibrary,
@@ -664,6 +666,22 @@ describe('the current balance at imposed nodes and lone terminals', () => {
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'netlist', names: ['t'] } },
     });
+  });
+
+  it('names a transistor that is not sized, whose current the nodes pass on to the others', () => {
+    // The tail has no V_DS. The input pair reads its current, and each transistor above states the
+    // current of another one.
+    const doc = structuredClone(librarySheet('multistage/fd-telescopic-ota.json'));
+    const tail = doc.blocks!.find((b) => b.name === 'tail')!.doc as SheetDoc;
+    delete (tail.givens as SheetGivens & { vds?: string }).vds;
+    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const failed = r.items!.filter((i) => i.status === 'failed' && i.kind === 'device');
+    expect(failed.map((i) => i.path)).toEqual([['tail']]);
+    // Each current is read from the tail, and none from itself.
+    const { currents } = treeOf(linesOf(resolvedSheet(doc, REFS).doc)).nodes!;
+    expect(Object.values(currents.get('d:in.id')!.binds)).toEqual(['d:tail.id']);
+    for (const [id, how] of currents) expect(Object.values(how.binds)).not.toContain(id);
   });
 
   it('leaves the verdict undetermined where an input drain of an OTA is on the wrong node', () => {
