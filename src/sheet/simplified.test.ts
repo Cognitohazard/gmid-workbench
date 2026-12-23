@@ -457,7 +457,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       simple ? [0.567, 1.647] : [0.563, 1.731],
     );
     expect(lo.stepped ?? hi.stepped).toBeUndefined();
-    // The full circuit: the same numbers on the simple device; both ends stepped in on the
+    // The full circuit: the same numbers on the simple device; the high end stepped in on the
     // realistic one. Undetermined either way, and the simplified report is no part of why.
     expect(r.verdict?.verdict).toBe('undetermined');
     const full = search(r.items);
@@ -466,7 +466,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(full.cause.data.circuit).toBeUndefined();
     const ends = full.cause.data.ends;
     if (simple) expect(ends.map((e) => Number(e.lhs.toFixed(3)))).toEqual([0.567, 1.647]);
-    else expect(ends.every((e) => e.stepped !== undefined)).toBe(true);
+    else expect(ends.map((e) => e.stepped !== undefined)).toEqual([false, true]);
     const lines = simplifiedText(s).lines;
     expect(lines[0]).toBe(
       'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
@@ -540,16 +540,8 @@ describe.each(DEVICES)(
       'multistage/two-stage-miller-ota.json': ['out_share', 'V_tail'],
       'multistage/two-stage-cascode-comp-ota.json': ['out_share', 'V_tail', 'V_casco'],
       'otas/five-transistor-ota.json': ['mir_err', 'V_tail'],
-      'otas/current-mirror-ota.json': ['out_share', 'V_tail', 'V_nmir'],
-      'otas/folded-cascode-ota.json': [
-        'out_share',
-        'V_tail',
-        'V_fold',
-        'V_c',
-        'V_fold_r',
-        'V_c_r',
-        'V_bp',
-      ],
+      'otas/current-mirror-ota.json': ['out_share', 'V_tail'],
+      'otas/folded-cascode-ota.json': ['out_share', 'V_tail', 'V_fold', 'V_c', 'V_fold_r', 'V_c_r'],
       'otas/telescopic-cascode-ota.json': ['out_share', 'V_tail', 'V_a', 'V_b', 'V_ar', 'V_br'],
     };
 
@@ -604,11 +596,8 @@ describe.each(DEVICES)(
       const s = r.simplified!;
       expect(s.outcome).toBe('not-found');
       const at = (n: string): Item => s.items.find((i) => i.kind === 'search' && i.name === n)!;
-      // Found first, mir_err is still withheld: its relation reads the input pair, whose body bias
-      // is V_tail, which nothing found.
-      const share = at('mir_err');
-      expect(share.status).toBe('withheld');
-      expect(share.status === 'withheld' && share.on.map((o) => o.name)).toContain('V_tail');
+      // Found first, and it stands: its relation reads the mirror, and nothing of the input pair.
+      expect(at('mir_err').status).toBe('ok');
       const tail = at('V_tail');
       expect(tail.status === 'failed' && tail.cause.kind).toBe('no-crossing');
       if (tail.status !== 'failed' || tail.cause.kind !== 'no-crossing') return;
@@ -631,7 +620,8 @@ describe.each(DEVICES)(
       const doc = withValues(atHalfMicron('otas/telescopic-cascode-ota.json'), { CM_dc: 1.75 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
       expect(r.simplified).toBeUndefined();
-      expect(r.verdict?.verdict).toBe('undetermined');
+      // On the simple device, a critical requirement that does not read the values left fails.
+      expect(r.verdict?.verdict).toBe(simple ? 'non-compliant' : 'undetermined');
       const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
       expect(tail.status === 'failed' && tail.cause.kind).toBe('no-crossing');
       if (tail.status !== 'failed' || tail.cause.kind !== 'no-crossing') return;
@@ -651,6 +641,23 @@ describe.each(DEVICES)(
       );
       for (const l of describeItem(tail).segments)
         expect(standardProblems(l), lineText(l)).toEqual([]);
+    });
+
+    it('names it too where one of the group would be calculated and not searched', () => {
+      // At the high input, the width of the mirror is fixed, so its gate voltage is found together
+      // with the other two. With drain effects ignored, its relation gives it directly.
+      const r = runSheet(sheet('otas/current-mirror-ota.json'), tableOf(), undefined, REFS);
+      const end = r.rangeEnds!.find((e) => e.name === 'CM_dc=hi')!;
+      const tail = end.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
+      expect(tail).toMatchObject({
+        status: 'failed',
+        cause: {
+          data: {
+            set: [{ unknown: 'V_tail' }, { unknown: 'V_nmir' }, { unknown: 'out_share' }],
+            separatedBy: ['no-channel-length-modulation'],
+          },
+        },
+      });
     });
 
     it('searches nothing where the declarations leave a group together, and names the one that would not', () => {
@@ -844,7 +851,10 @@ describe('the full circuit held at the simplified values, where its wiring allow
     const r = set(file, { CM_dc: 0.6 }, true);
     const st = r.simplified!.start!;
     expect(st.from).toEqual([]);
-    expect(st.unsized?.map((u) => [u.device, u.outside?.quantity])).toEqual([['in', 'vds']]);
+    expect(st.unsized?.map((u) => [u.device, u.outside?.quantity])).toEqual([
+      ['in', 'vds'],
+      ['inr', 'vds'],
+    ]);
     // The full circuit fails where it fails with nothing declared.
     expect(failing(r)).toEqual(failing(plain));
     const lines = simplifiedText(r.simplified!).lines;
@@ -883,7 +893,10 @@ describe('the full circuit held at the simplified values, where its wiring allow
   it('claims no relation holds where the held evaluation cannot size a device', () => {
     const r = set('otas/folded-cascode-ota.json', { gm_id_cbp: 7, gm_id_in: 14 }, true);
     const s = r.simplified!;
-    expect(s.unread?.map((u) => [u.device, u.outside?.quantity])).toEqual([['in', 'vds']]);
+    expect(s.unread?.map((u) => [u.device, u.outside?.quantity])).toEqual([
+      ['in', 'vds'],
+      ['inr', 'vds'],
+    ]);
     const lines = simplifiedText(s).lines;
     expect(lines).not.toContain(
       'At these values the full circuit holds each relation of this sheet to its tolerance.',

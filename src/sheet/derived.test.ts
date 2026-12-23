@@ -308,7 +308,15 @@ describe('every run gives a sound item list, and a range end a verdict where it 
         {
           name: 'c',
           doc: doc(
-            [{ name: 'x', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'x', rhs: '5' } }],
+            [
+              {
+                name: 'x',
+                value: 0.5,
+                min: 0,
+                max: 1,
+                designConstraint: { lhs: '2*x', rhs: '10' },
+              },
+            ],
             {
               provides: ['x'],
             },

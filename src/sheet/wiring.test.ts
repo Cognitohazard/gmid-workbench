@@ -1614,10 +1614,14 @@ describe('a child result read back from its tree is walked as the settled tree h
     const still = counted(t);
     const r = evaluateSheet(parent, top.table, (id) => (id === 'still' ? still.table : undefined));
     expect(r.solve).toEqual({ kind: 'settled' });
-    // The parent probed many times; `b`, whose inputs no probe moves, was evaluated once (one read
-    // more is the cut of its table to its length, taken once).
+    // The parent probed many times. No probe moves the inputs of `b`, so its table is read as often
+    // as where the same values are typed and nothing is searched.
+    const once = counted(t);
+    const ref = evaluateSheet(fixedAt(parent, r), t, (id) =>
+      id === 'still' ? once.table : undefined,
+    );
     expect(top.reads()).toBeGreaterThan(5);
-    expect(still.reads()).toBeLessThanOrEqual(2);
+    expect(still.reads()).toBe(once.reads());
     // `b` is biased off its own gate level, so the walk its wiring joins — the parent's — has a
     // finding against it: said once, on the settled tree, however many probes read the result back.
     expect(r.nodes?.state).toBe('checked-with-findings');
@@ -1625,7 +1629,6 @@ describe('a child result read back from its tree is walked as the settled tree h
     expect(wiring(r)[0].message).toMatch(
       /^The wiring does not close, .* The gate-source voltage of transistor b puts node /,
     );
-    const ref = evaluateSheet(fixedAt(parent, r), t, (id) => (id === 'still' ? t : undefined));
     for (const name of ['a', 'b']) {
       expect(reportOf(r, name)).toBe(reportOf(ref, name));
       expect(saidOf(r, name)).toEqual(saidOf(ref, name));
@@ -1654,11 +1657,12 @@ describe('a child result read back from its tree is walked as the settled tree h
       const r = evaluateSheet(bound, top.table, (id) => (id === 'bias' ? bias.table : undefined));
       expect(r.solve).toEqual({ kind: 'settled' });
       expect(top.reads()).toBeGreaterThan(20);
-      expect(bias.reads()).toBeLessThanOrEqual(2);
-      expect(r.blocks!.find((b) => b.name === 'ld2')!.wiringValues).toBeDefined();
+      const once = counted(libraryTable);
       const ref = evaluateSheet(fixedAt(bound, r), libraryTable, (id) =>
-        id === 'bias' ? libraryTable : undefined,
+        id === 'bias' ? once.table : undefined,
       );
+      expect(bias.reads()).toBe(once.reads());
+      expect(r.blocks!.find((b) => b.name === 'ld2')!.wiringValues).toBeDefined();
       for (const b of bound.blocks!) {
         expect([path, b.name, reportOf(r, b.name)]).toEqual([path, b.name, reportOf(ref, b.name)]);
         expect(saidOf(r, b.name)).toEqual(saidOf(ref, b.name));

@@ -227,7 +227,6 @@ export function walkRelation(inp: WalkInput): WalkResult {
           ? notShown({ kind: 'unknown-name', name })
           : CONSTANT;
       case 'default':
-      case 'fixed':
         return CONSTANT;
       case 'diode':
         return walk(`d:${rel.level}vgs`);

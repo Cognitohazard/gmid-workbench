@@ -19,6 +19,7 @@ export {
 import {
   AXES_LOCATION,
   FORMAT_VERSION,
+  PATH_SEP,
   SIMPLIFICATION_NAMES,
   splitProvide,
   type CheckOp,
@@ -93,9 +94,12 @@ export const stepsOf = (ends: readonly [SearchEnd, SearchEnd]): SearchStep[] => 
 /** A cause as one paragraph: the lines a reader is shown for it, then its fix. A result's message
  *  strings are these, so a script reads the words the panel shows. A statement of the sheet that
  *  cannot be read or leaves the design open keeps the words of the finding that raised it, so
- *  validation and evaluation state it once (withoutRestated). */
-export const causeMessage = (c: Cause): string =>
-  c.kind === 'not-read' || c.kind === 'not-determined' ? c.data.message : findingMessage(textOf(c));
+ *  validation and evaluation state it once (withoutRestated). `ref` is the item that has it, where it
+ *  is not of the sheet's own. */
+export const causeMessage = (c: Cause, ref?: ItemRef): string =>
+  c.kind === 'not-read' || c.kind === 'not-determined'
+    ? c.data.message
+    : findingMessage(textOf(c, ref));
 
 /** Why a device was not sized on its table as a paragraph: an axis the table does not sweep
  *  (`unswept`), or one the sheet states no value on. The device is named by `ref`, else as the
@@ -1654,13 +1658,18 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
                 t`The search range of ${n} lies outside the range that the nodes around it permit.`,
             )),
       ];
+    case 'beyond-wires': {
+      const { value, unit, wires } = d.beyond as NonNullable<typeof d.beyond>;
+      return [
+        ...each((n) => t`The statements of the sheet set ${n} to ${quantityText(value, unit)}.`),
+        t`The nodes around it permit ${spanText(wires[0], wires[1], unit)}.`,
+      ];
+    }
     case 'loop':
       return [
         head,
-        ...d.names.flatMap((n) => [
-          t`${partName(n)} depends on its own operating point.`,
-          t`No statement solves this loop.`,
-        ]),
+        t`${upperFirst(ref ? itemName(ref) : t`the transistor`)} depends on its own operating point.`,
+        t`No statement solves this loop.`,
       ];
     case 'operating-range':
       if (d.unrecorded?.length && d.names.length)
@@ -1670,7 +1679,6 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           t`The design run recorded no value for ${d.unrecorded.length > 1 ? 'them' : 'it'}.`,
         ];
       return d.reversed ? reversedLines(d.reversed) : [head];
-    case 'over':
     case 'under':
     case 'cycle':
     case 'unresolved':
@@ -1744,10 +1752,6 @@ function structureFix(f: StructureFinding): Line {
       return f.column && !f.names.some(splitProvide)
         ? t`${defineLine(f.names)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
         : t`${defineLine(f.names)}, or change ${names(f.relations, 'or')}.`;
-    case 'over':
-      return f.relations.length > 1
-        ? t`Remove one of the relations of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`
-        : t`Remove the relation of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`;
     case 'under':
       return f.names.length > 1
         ? t`Give each of ${names(f.names, 'and')} a relation that moves with it, or type their values.`
@@ -1777,10 +1781,6 @@ function structureLines(p: StructureFinding): Line[] {
         return p.relations.length
           ? t`Nothing defines ${names}, which ${read} ${p.relations.length > 1 ? 'read' : 'reads'}.`
           : t`Nothing defines ${names}.`;
-      case 'over':
-        return p.relations.length > 1
-          ? t`The relations of ${read} pin ${p.names.length ? names : 'the same values'}, and only one may.`
-          : t`The relation of ${read} pins ${p.names.length ? names : 'a value'} that another relation already sets.`;
       case 'under':
         return p.names.length > 1
           ? t`Nothing determines ${names}, since no relation moves with them.`
@@ -2769,6 +2769,8 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
         ? t`Move the search range of ${nm(r.name)} inside ${spanText(r.wires[0], r.wires[1], r.unit)}.`
         : undefined;
     }
+    case 'beyond-wires':
+      return t`Change the statement of ${names}, or a value that it reads.`;
     case 'netlist':
       return d.netlist?.length === 1 ? netlistFix(d.netlist[0], at) : undefined;
     case 'loop':
@@ -2776,7 +2778,6 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'operating-range':
       return d.reversed && t`Set ${axisEnds(d.reversed, 'above')}.`;
     // The structure gate: one problem names its own change; several name no single one.
-    case 'over':
     case 'under':
     case 'cycle':
     case 'unresolved':
@@ -3055,16 +3056,26 @@ const COUNTED: Readonly<Record<Item['kind'], readonly [one: string, many: string
 
 /** For each reason that items wait: how many wait for it, by what they are ("9 values and 2
  *  requirements are not calculated, because …"). An item that waits on several failed items counts
- *  under the first. */
+ *  under the first. A block that waits counts as one, with all in it that waits for the same
+ *  reason. */
 export function waitingLines(items: readonly Item[]): Line[] {
+  // A block waits on its parent in the parent's words; counted here, it waits on the same item
+  // as everything else that does, where the pointer says which.
+  const reasonOf = ([on]: readonly WithheldOn[]): Line =>
+    withheldClause(on.cause ? { ...on, frame: undefined } : on);
+  const pathOf = (i: Item): string => i.path.map((n) => n + PATH_SEP).join('');
+  const blocks = items.flatMap((i): [Item, string, string][] =>
+    i.kind === 'sheet' && i.path.length && i.status === 'withheld' && i.on[0]
+      ? [[i, pathOf(i), lineText(reasonOf(i.on))]]
+      : [],
+  );
   const byReason = new Map<string, { reason: Line; counts: Map<string, number> }>();
   for (const i of items) {
     if (i.status !== 'withheld' || !i.on[0]) continue;
-    // A block waits on its parent in the parent's words; counted here, it waits on the same item
-    // as everything else that does, where the pointer says which.
-    const [on] = i.on;
-    const reason = withheldClause(on.cause ? { ...on, frame: undefined } : on);
+    const reason = reasonOf(i.on);
     const key = lineText(reason);
+    if (blocks.some(([b, path, why]) => b !== i && why === key && pathOf(i).startsWith(path)))
+      continue;
     const g = byReason.get(key) ?? { reason, counts: new Map<string, number>() };
     const word = COUNTED[i.kind][1];
     g.counts.set(word, (g.counts.get(word) ?? 0) + 1);

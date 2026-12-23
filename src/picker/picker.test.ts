@@ -747,7 +747,8 @@ describe('the search', () => {
     const set = at('otas/five-transistor-ota.json');
     expect(set.cause).toBe(
       'The constraint of V_tail gives no number at any value that the engine tried. ' +
-        'Open the sheet for the full reason.',
+        'Change vds_l in block ld, or load a table of transistor ld that holds a drain-source ' +
+        'voltage of \u22120.4\u00a0V. Open the sheet for the full reason.',
     );
     // A requirement of a block has the block's own label, and both of its sides.
     const stack = at('multistage/fd-telescopic-ota.json');

@@ -174,14 +174,22 @@ function preprocess(src: string): string {
   });
 }
 
+/** The tree of each expression parsed so far. The readers of a sheet's structure each parse the same
+ *  few strings, which its author fixed, so the map stays small. */
+const PARSED = new Map<string, ExprNode>();
+
 /**
  * Parse an expression the way the engine does — engineering-notation literals rewritten first, so
  * `VDD - 100m` is a number subtracted from a name — and return its tree. Throws ExprError where the
  * parser refuses it. The one parse step every reader of an expression's structure shares.
  */
 export function parse(src: string): ExprNode {
+  const known = PARSED.get(src);
+  if (known) return known;
   try {
-    return jsep(preprocess(src)) as unknown as ExprNode;
+    const tree = jsep(preprocess(src)) as unknown as ExprNode;
+    PARSED.set(src, tree);
+    return tree;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     throw new ExprError(`parse error in "${src}": ${msg}`);

@@ -158,10 +158,10 @@ export interface QAWarning {
 
 /**
  * What one error finding is about, by its kind:
- *  - `decision`: the sheet's statements leave values without one decision (`missing`), a solved
- *    or held param without a range to search in (`range`), with two
- *    (`twice`), or in a loop no statement solves (`loop`); the names it is about. `sizes` where the
- *    value is a typed voltage that carries no class: the devices whose sizing reads it.
+ *  - `decision`: the sheet's statements leave values without one decision (`missing`), or a solved
+ *    param with a relation that does not move with it (`unmoved`), a solved or held param without a
+ *    range to search in (`range`), or a param with two (`twice`); the names it is about. `sizes`
+ *    where the value is a typed voltage that carries no class: the devices whose sizing reads it.
  *  - `netlist`: a problem of the netlist check, and the wires and devices it names.
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
  *    writes it (absent where the field is missing), and for a field that maps names (a block's
@@ -170,7 +170,7 @@ export interface QAWarning {
 export type FindingAbout =
   | {
       readonly kind: 'decision';
-      readonly decision: 'missing' | 'range' | 'twice' | 'loop';
+      readonly decision: 'missing' | 'unmoved' | 'range' | 'twice';
       readonly names: readonly string[];
       readonly sizes?: readonly string[];
     }
