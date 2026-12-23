@@ -440,5 +440,4 @@ body needs a file that sweeps `vds` or `vsb` — see
 
 Reference implementations: the reader is `src/parse/index.ts` + `src/import/index.ts`
 (canonicalization and QA in `src/qa/`); the writer is `tools/mostab_io.py`, used by
-both `tools/gen_gmid.py` (ngspice generation recipe) and `tools/medwatt2mostab.py`
-(medwatt/mosplot `.npz` converter).
+`tools/gen_gmid.py` (ngspice generation recipe).

@@ -408,7 +408,7 @@ describe('the search', () => {
     // to be labelled as read at the point where the search stands.
     expect(c.cause).toBe(
       "The search stopped at its limit of 20 evaluations. With the sheet's own choices, gain fails: " +
-        'it is 31.9\u00a0dB, and at least 46.02\u00a0dB is required. Raise its limit in the solver settings.',
+        'it is 31.71\u00a0dB, and at least 46.02\u00a0dB is required. Raise its limit in the solver settings.',
     );
   });
 

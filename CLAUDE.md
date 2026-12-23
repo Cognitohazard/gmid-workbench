@@ -34,11 +34,6 @@ Web (run from `web/`):
 - `npm run test:e2e` — Playwright. It starts the dev server and writes screenshots in `e2e/__screens__/`.
 - `npm run build` — Vite offline build in one file (`dist/index.html`, with everything inline)
 
-Tools (`tools/`, no system numpy):
-
-- `uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle <file.npz> -o out/` — converts a medwatt or mosplot `.npz` file to mostab CSV
-- `uv run --with numpy python3 tools/test_medwatt2mostab.py` — the self-test of the converter
-
 A UI change follows `docs/ui.md`, the list of the decisions about the user interface. A new UI decision updates that file in the same pull request.
 
 `CONTRIBUTING.md` gives the steps that bring a change to `main`. These steps include the local checks and the browser tests that the author runs, the review, the CI tiers and the integration batches. Follow them.
@@ -131,8 +126,6 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
   The app can store data locally in the browser (IndexedDB or localStorage), so that a reload restores the bench. The user interface must show all stored data, and the user must be able to delete it. No data ever leaves the machine, and the app itself sends nothing. The interface for scripts does not limit what a script or an agent reads. The person who runs a script is responsible for where its data goes.
 
-- **Convert medwatt `.npz` files only outside the browser.** A medwatt `.npz` file is a pickled Python dict. A pickled file can run arbitrary code when Python loads it, so the Python converter loads a file only when you give `--trust-pickle`. Keep that guard.
-
 ## Library and test doctrine
 
 - **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads infeasible on silicon, that is a valid result. It is not a defect to tune away.
@@ -175,7 +168,7 @@ Do not use these in committed text:
 
 Where the field has a standard term, use it, for example Kirchhoff's current law or KCL, degrees of freedom, or saturation. Do not write an invented paraphrase. Plain words mean no internal jargon. It does not mean that you avoid terms that an analog designer already knows.
 
-The names of competitors or libraries are correct when they identify real artifacts, for example "mostab format" or "medwatt `.npz`".
+The names of competitors or libraries are correct when they identify real artifacts, for example "mostab format" or "ngspice".
 
 Public text names no person and links to no private page, because commits and pull requests stay public after the work ends. Leave out personal names, links to claude.ai sessions, projects and private pages, and the attribution lines and trailers that a tool adds by default. The repository's `.claude/settings.json` turns off the commit trailer, the pull request line and the session link that Claude Code adds.
 

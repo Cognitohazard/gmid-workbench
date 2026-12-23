@@ -1857,7 +1857,7 @@ solved parameters. Two parameters that read each other are found by a search ins
 each trial value of one, a bracketed search finds the other (see
 [A pair found by a search inside a search](#a-pair-found-by-a-search-inside-a-search)). Three or
 more that read each other are settled only by repeating their searches a fixed number of times
-(six sweeps by default, below), and a set still moving after them is reported, not iterated
+(20 sweeps by default, below), and a set still moving after them is reported, not iterated
 further. All the searches of a sheet and its blocks share one budget, 10 000 evaluations by default,
 because a search inside a search multiplies the cost. One evaluation calculates the sheet and all its
 blocks at one trial value, and calculates again only what depends on that value. A solve that uses up the budget says so, and says that it was not shown to be
@@ -1878,7 +1878,7 @@ sheet panel marks its header whenever any differs from its default.
 | setting | default | limits | what it decides |
 |-|-|-|-|
 | `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of the root's value. It is never more than this fraction of the span of the range. Where the range reaches zero, it is this fraction of the span wherever the root lies. |
-| `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
+| `solveSweeps` | `20` | `1`–`40` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
 | `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner where the relation changes sign, usually after one or two halvings. Otherwise it stops once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
 | `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
@@ -2219,7 +2219,7 @@ error that names the parameter:
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
 | no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
-| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 6 times, and they still moved. …` |
+| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after 20 sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 20 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
 on each block's report, for that sheet's own solved parameters — `{ kind: "settled" }`,
@@ -2423,11 +2423,13 @@ searches every member in turn, in document order, the others at their current va
 settled when every member's relation, read from the sweep's last evaluation — where every member
 sits at the value it landed on — is within its tolerance: each member within its tolerance of
 its root, by its slope, given where the others ended up. On the demo device, the
-library's sets of three or more settle in two or three sweeps from the middle of each range. The
-number of sweeps is a cap stated before the solve starts — six by default (`solveSweeps`, see
-[Solver settings](#solver-settings)) — never "until it converges": a set still moving after six
+library's sets of three or more settle in two or three sweeps from the middle of each range. A
+cascode that is short of saturation makes its set need more: some telescopic OTAs on sky130 need more
+than ten. The
+number of sweeps is a cap stated before the solve starts — 20 by default (`solveSweeps`, see
+[Solver settings](#solver-settings)) — never "until it converges": a set still moving after 20
 depends on itself too strongly for repeated one-unknown searches, and the solve says so — `did not
-settle in 6 sweeps`,
+settle in 20 sweeps`,
 naming the members and the largest move in the last sweep, in its own unit — rather than iterating
 further. Every member starts at the middle of its range, never at its stored value, so the answer
 does not depend on what the sheet was saved with.
