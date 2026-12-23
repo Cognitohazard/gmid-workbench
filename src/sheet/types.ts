@@ -1277,7 +1277,7 @@ export interface SheetDoc {
   /**
    * The document format. Absent: the earlier format, which knows none of the keys below — a
    * document in it is still read, but a sized device in it is refused until it is migrated, since
-   * every device names its wiring (see wiringRefusal; a script drafts the migration with proposeWiring and applyWiringProposal).
+   * every device names its wiring (see wiringRefusal).
    * `2`: the format with a netlist — `nodes`, `levels`, `elements`, `ports`, `analyses`,
    * `feedback` and a param's `convention`. Any other number is a format this app does not read: such a document is
    * refused at import, and a stored copy is kept as it was stored and not evaluated. Stated per
