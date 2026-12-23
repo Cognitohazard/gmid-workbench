@@ -563,10 +563,10 @@ describe('hold — the solve order is checked on the document a range end really
     ).toEqual([['V_a'], ['V_tail']]);
   });
 
-  it('refuses nothing across levels: a child solves its own inside every probe of its parent', () => {
+  it('refuses nothing across levels: a param of the sheet and one of its block can read each other', () => {
     // The parent constrains P against the child's Q; the child constrains Q against X/2; the parent
-    // wires X = P. Each level's plan holds only its own solved params, so neither the sheet as
-    // authored nor its fixed-hardware form has anything to refuse.
+    // wires X = P. The two are one set of the one list of searches. The fixed-hardware form finds X
+    // from its hold instead, so there Q no longer reads P. Neither has anything to refuse.
     const doc: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -595,8 +595,8 @@ describe('hold — the solve order is checked on the document a range end really
       ],
     };
     expect(errors(doc)).toEqual([]);
-    expect(searchOrder(doc)).toEqual([['P']]);
-    expect(searchOrderOfLines(cornerCheckShape(linesOf(doc)))).toEqual([['P']]);
+    expect(searchOrder(doc)).toEqual([['P', 'c.Q']]);
+    expect(searchOrderOfLines(cornerCheckShape(linesOf(doc)))).toEqual([['c.X'], ['c.Q'], ['P']]);
   });
 
   it('counts a held expression among the expressions a sheet reads', () => {

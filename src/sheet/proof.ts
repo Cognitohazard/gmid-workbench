@@ -8,8 +8,8 @@
 // recorded, since a proof then rests on that param having only one root; an equation, an override
 // or a given moves the way its expression does (direction.ts); a diode's drain voltage moves with
 // its gate voltage; a quantity read from a device's table moves by the device rules and the table
-// checks (tablecheck.ts). Anything that reads itself, or a value a block solves inside itself, is
-// not shown. "Not shown" is never evidence that the relation is not monotonic.
+// checks (tablecheck.ts). Anything that reads itself, or a solved value of a block, is not
+// shown. "Not shown" is never evidence that the relation is not monotonic.
 
 import {
   expressionDirection,
@@ -65,13 +65,13 @@ export type ProofReason =
       readonly why: 'tolerance' | 'end' | 'chain' | 'corner' | 'budget' | 'walk' | 'many' | 'pair';
       readonly walk?: ProofReason;
     }
-  /** The relation reads `name`, which a block finds by a search of its own. */
+  /** The relation reads `name`, a solved param of a block. */
   | { readonly kind: 'block-search'; readonly name: string }
   /** `name` reads itself. */
   | { readonly kind: 'cycle'; readonly name: string }
   /** The relation does not move with the unknown at all. */
   | { readonly kind: 'level' }
-  /** The search runs inside a block, whose inputs its parent may still be finding. */
+  /** The search is of a block's param, and what its parent sets for the block may still be moving. */
   | { readonly kind: 'block' }
   /** The engine kept no record of the two ends this search read. */
   | { readonly kind: 'no-record' }
@@ -200,8 +200,8 @@ export function walkRelation(inp: WalkInput): WalkResult {
   ): Direction<ProofReason> => {
     const rel = byDetermines.get(id);
     if (!rel) {
-      // A param no relation determines is one the engine solves: the node's own is held where it
-      // was found; a block's is found by the block's own search at every evaluation.
+      // A param no relation determines is one the engine solves: the top sheet's own is held where
+      // it was found; a block's can be found again at each value of the unknown.
       if (u?.solved && u.level === '') {
         const moves = inp.moving?.get(id);
         if (moves) return moves;
