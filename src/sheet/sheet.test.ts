@@ -672,7 +672,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     );
     expect(
       res.warnings.some((w) =>
-        /override "x" sets a param the child SOLVES — the engine searches it in its own range, so the override is ignored/.test(
+        /override "x" sets a param the child SOLVES — the tool finds it from the child, so the override is ignored/.test(
           w.message,
         ),
       ),

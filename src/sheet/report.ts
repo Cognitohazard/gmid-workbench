@@ -650,7 +650,7 @@ export class Report {
           'warning',
           constrained(child) && child.designConstraint.held
             ? `override "${k}" sets a param the child holds — a node under a gate, or a current its balance fixes — and this is a corner check, so the child re-solves it and the override is ignored`
-            : `override "${k}" sets a param the child SOLVES — the engine searches it in its own range, so the override is ignored entirely`,
+            : `override "${k}" sets a param the child SOLVES — the tool finds it from the child, so the override is ignored entirely`,
         );
       const failed = none.find((x) => x.key === k);
       if (!failed) continue;
