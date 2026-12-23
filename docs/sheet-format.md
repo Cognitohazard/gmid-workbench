@@ -689,6 +689,11 @@ every name an expression reads must resolve. The analysis is the one that orders
 point, at each range end and other condition (on the sized design in its corner check), and in each block,
 where the block is evaluated.
 
+The analysis follows the direction of evaluation. A table is read forward, from the point where the
+device is sized, and it is never inverted for a drain voltage. So a relation that is not solved
+determines one unknown. An analysis that could solve any relation for any of its names would report
+loops as broken that no search here can break.
+
 It reports six problems, each with its fix:
 
 - **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
@@ -1038,9 +1043,10 @@ loading into its gain arithmetic — the arithmetic is the contract, and no extr
 added. A buffer whose approximation depends on a load regime writes an advisory check on its own
 load parameter (the source follower's `R_L >= 10*Rout`; ten-to-one keeps the loaded gain
 within about ten percent of intrinsic — a convention, not physics). A sheet that models no
-resistive load says so in its `Rout` note ("The gain assumes a capacitive load"). The
-cross-stage check belongs to the **composing parent**, which is the only place that sees
-both sides of a port: the interstage pole `1/(2*pi*s1__Rout*s2__cgg_in)` is one
+resistive load says so in its `Rout` note ("The gain assumes a capacitive load"). It gets no
+load parameter with a very large default, because a check on such a default can never change a
+verdict. The cross-stage check belongs to the **composing parent**, which is the only place that
+sees both sides of a port: the interstage pole `1/(2*pi*s1__Rout*s2__cgg_in)` is one
 author-written equation away, and `s2__Rin >= 10*s1__Rout` one advisory check.
 
 The `sheet-provide-coverage` warning polices both directions of the contract. Upward, every
@@ -2200,7 +2206,9 @@ declare.
 
 Under `no-channel-length-modulation`, each transistor the declaration covers that is not
 diode-connected is read at a drain voltage equal to its own gate voltage, the diode diagonal its
-table already gives a diode-connected device. The object form types the drain voltage instead: an
+table already gives a diode-connected device. This drain voltage needs no input, and it keeps the
+transistor in saturation. A diode-connected transistor already sits there, so a mirror loses its
+drain-voltage error and nothing else moves. The object form types the drain voltage instead: an
 expression of numbers, constants and typed parameters of the declaring sheet, in the sign
 convention of the givens' own `vds`. One typed number reads every covered device at that signed
 value, so on a tree that mixes n- and p-channel devices on signed tables, declare the typed form on

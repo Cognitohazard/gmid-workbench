@@ -177,6 +177,9 @@ A change may reach `main` outside a batch only in these cases:
 - A test asserts the requirement, not an incidental value of one environment: a row that must fit
   on one line is checked against the height one line can take, not against the height one browser
   happens to render.
+- Two implementations that agree can share a wrong assumption. For example, two ways to size one
+  input pair agreed on its gate-source voltage, and both left out the body bias. Check a number
+  against the table or a simulator too.
 
 ## 8. Repository settings
 

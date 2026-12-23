@@ -762,6 +762,14 @@ You can also sort by current. Feasible sheets then come first, and each group is
 quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
 answers a different question. So it goes in a separate table, and it is not ranked.
 
+A field of the form matches a parameter of a sheet only when the name and the unit both agree. One
+name can carry two quantities, for example a noise density and an integrated noise voltage. A current
+that the search lowered to the lowest value the sheet allows reads as a bound, with `≤`, because
+that value is a limit of the search and not a need of the circuit.
+
+The list of library sheets shows no verdict. A verdict at the default values of a sheet is about a
+specification that the designer did not give, so it reads as a recommendation that nobody made.
+
 The column "What limits it" gives its reason in this order: what ended the search, one requirement
 that fails at the point it reached, then one fix. The end of the search comes first, because the
 numbers after it belong to that point and move when the limit moves. Where no requirement fails,
