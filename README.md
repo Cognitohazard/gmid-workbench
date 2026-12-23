@@ -10,63 +10,49 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Accuracy close to simulation.** The tables hold the gm, gds, capacitance and noise that the simulator calculates for each transistor. An equation therefore uses the same numbers as a simulation. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 0.5 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
 
-**Sizes calculated from the targets.** The calculation follows a hand analysis. For example, the gain-bandwidth product sets gm, gm and gm/ID set the current, and the table gives the width. The tool does not try random sizes and keep the best one, as many optimizers do. A check first confirms that the targets and choices fully determine the design, so each size traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
+**Sizes calculated from the targets.** The calculation follows a hand analysis. For example, the gain-bandwidth product sets gm, gm and gm/ID set the current, and the table gives the width. The tool does not try random sizes and keep the best one, as many optimizers do. A check first confirms that the targets and choices fully determine the design, so each size traces back to a decision of the designer. A design can contain smaller designs, so each designer can build a library from their own circuits and equations.
 
 The same equations and tables make four more features possible:
 
 - **Proved performance limits.** The tool proves from the equations a limit that no design in the accepted ranges can exceed. For a target beyond the limit, it gives the smallest change of a spec that makes a design possible. It also shows what each target costs, such as the gate area that more gain needs.
-- **Feasible range of each open choice.** A target can come before the choices. The tool shows the range that is left for each open choice, and each new choice narrows the others.
+- **Feasible range of each open choice.** A target can come before the choices. The tool shows the range that is left for each open choice, and each new choice narrows the others. It can also pick the value nearest to the end that the designer prefers, such as the shortest length.
 - **Design across corners.** The same W and L meet every spec across process, temperature and supply.
-- **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process and then sized like a single device.
+- **Blocks chosen like transistors.** A block, such as a cascode pair, gets a table of its own from the tables of its transistors, with no new simulation. The designer then sizes it like a single device.
 
-## Calculation method
+## Design example
 
-**General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. A read between two stored points of the table adds a small error, which the tool estimates. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
+The folded-cascode OTA of the library has 16 transistors, with its bias circuit. Its sheet holds the equations of a hand analysis, for example the gain and the bandwidth:
 
-**Degrees of freedom.** Kirchhoff's laws and the device tables leave the designer at least two free choices for each transistor, such as its gm/ID and its length. A value, an equation or a named search can set each one. Before the calculation, the tool proves from the structure of the sheet that each is set exactly once. If a part of the sheet has a problem, everything that depends on it is withheld. The result names the problem and its fix.
+```
+GBW    = Gm_out/(2*pi*CL)
+Av     = Gm_out*Rout
+Rout   = par(Rout_p, Rout_n)
+Rout_p = pcasc__ro*(1 + (pcasc__gm + pcasc__gmb)*R_fold) + R_fold
+R_fold = 1/(pcs__gds + in__gds)
+```
 
-**From targets to sizes.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current density at that gm/ID and length, and the width follows. A larger design is a longer chain of the same steps.
+`Gm_out` is the transconductance from the input to the output current. `in__gds` is the gds of the input transistor at the VDS and VSB that it has in this circuit. The usual gm/ID chart assumes one value for both. The circuit itself sets the voltages of the tail, the folding nodes and the cascode nodes. The tool calculates them, so the designer never has to guess them.
 
-**Operating point.** The circuit sets some of its voltages by itself. For example, the tail node of a differential pair settles at the voltage where the pair carries the whole tail current. While the other nodes stay at their voltages, the current into a node rises or falls steadily with the voltage of that node. So no more than one voltage balances the currents, and it lies between the voltages of the neighbouring nodes. The tool runs a bracketed search between those two bounds, so it needs no starting guess. A guess causes these problems:
+One click sizes the circuit on the sky130 tables at the typical corner. The same sizes are then checked at three process corners, at −40, 27 and 125 °C, and at both ends of the input common-mode range:
 
-- **Convergence.** A solver that starts from a guess, such as the Newton-Raphson method in SPICE, follows the local slope. A kink in the table data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a continuous relation and a sign change between the bounds.
-- **Proof.** A failed solve cannot tell a bad guess from a circuit with no solution. A bracketed search finds the root, proves from a monotonic relation that none exists, or gives the reason why the result is undetermined.
-- **Corners and processes.** A guess that works at the typical corner can fail at a slow corner, at a supply limit or in another process. The bracket of a node voltage comes from the circuit, and the bracket of a length comes from the table. Neither needs a change. For a current, a ratio or a resistance, the designer gives the range.
-- **Traceability.** A guess is not a design decision, but it can change the result. Here, the sheet and the tables alone decide the result.
-- **Repeatability.** A solver that starts from its previous answer can give different results in a sweep up and a sweep down. Here, each sample is solved from the sheet alone.
-- **Wrong operating points.** A solver can report the zero-current state of a self-biased reference with no warning. Here, each device must stay in saturation, unless the sheet states a different region. A node voltage is accepted only between its neighbouring nodes, and the range typed in the sheet is searched first.
+| Spec | Target | Typical, 27 °C | Worst corner |
+| --- | --- | --- | --- |
+| Gain | at least 300 | 977 | 651, slow at 125 °C |
+| Gain-bandwidth product into 2 pF | at least 8 MHz | 11.4 MHz | 9.1 MHz, slow at 125 °C |
+| Slew rate | at least 5 V/µs | 9.1 V/µs | 8.7 V/µs, slow at −40 °C |
+| Input offset at three sigmas | at most 12 mV | 11.3 mV | 11.7 mV, fast at 27 °C |
+| Thermal noise, advisory | at most 40 nV/√Hz | 34.8 nV/√Hz | 46.3 nV/√Hz, slow at 125 °C |
 
-The last two effects are minor. They remain here only where a circuit has two valid states, such as a latch.
+Every critical target holds at every corner. The noise target is advisory, so its miss at 125 °C does not change the verdict, but the result names it.
 
-The points on convergence and proof hold for one unknown, or for two that depend on each other. Three or more unknowns that depend on one another are found by repeated searches, one at a time. The searches start from a declared simplified circuit, or from the middle of each range. If they do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
+The offset has the smallest margin, so it limits the choices. The mirror and the folding current sources can go from 1 µm down to 0.92 µm in length before the offset misses its target. The gm/ID of the input pair can go from 16 S/A down to 15.3 S/A. A new choice, load or process gives new sizes and results in one click, and no equation changes.
 
-[docs/how-it-works.md](docs/how-it-works.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
-
-## Design workflow
-
-**Targets and open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
-
-**Performance limits.** Each circuit has limits that no choice of sizes can exceed. The tool proves a limit from the equations of the sheet and the tables, and the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
-
-**Verdicts.** The designer marks each target as critical or advisory, and a physical limit such as saturation is always critical. A missed advisory target is named beside the verdict and does not change it. Each evaluation ends in one of five verdicts:
-
-- Feasible means that a design was found and that it meets each critical requirement.
-- Non-compliant means that a critical requirement fails.
-- Infeasible means that a proof excludes every design.
-- Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass.
-- Undetermined means that no design was found and that no proof excludes one. The result gives the reason.
-
-**Iteration.** The tool evaluates the whole design again after each change, and the same sheet and tables always give the same design. A sweep of one choice or a map of two shows where the design is feasible. A sensitivity table shows which choice moves the tightest spec most.
-
-**Design across corners.** One set of sizes has to meet the specs at each loaded process corner and temperature, and at each end of the operating range. The result gives the worst-case margin of each spec and the corner where it occurs. It shows how far each choice can move before a spec fails at a corner. It also gives the one-sigma spread of each result from random mismatch.
-
-**Reusable blocks.** A differential pair and a current mirror are blocks of an op amp, and the op amp is a block of a larger design. The table of a characterized block is calculated from the tables of its transistors, with no new simulation. The sizes inside the block stay visible.
-
-**Final simulation.** The SPICE export writes the sized design as a netlist, so a simulator can confirm it.
+[docs/how-it-works.md](docs/how-it-works.md) explains how the tool evaluates a sheet. [docs/sheet-format.md](docs/sheet-format.md) explains how to write one.
 
 ## Features
 
-- The library has 45 sheets, from current mirrors and bias circuits to OTAs and multistage amplifiers.
+- The library holds 45 example sheets, from current mirrors and bias circuits to OTAs and multistage amplifiers. A designer can change each one or write a new one.
+- A sweep, a map of two choices and a sensitivity table show which spec limits the design and which choice moves it most.
 - A sheet holds each transistor as one line, as in SPICE. The tool takes the voltages and the current of the transistor from the wiring.
 - The process switch moves the open design to the tables of another process in one click.
 - The picker searches the library for an amplifier topology that meets a given specification.

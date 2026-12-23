@@ -68,6 +68,21 @@ After the last search, the tool reads every relation again, at the values where 
 
 Last, the tool checks the finished design against the netlist. It sums the currents at each node and compares the voltages around each loop. This check reads the design and never changes it.
 
+## Problems of a starting guess
+
+A circuit simulator and many solvers start from a guess and improve it. A bracketed search avoids these problems of a guess:
+
+- **Convergence.** A solver that starts from a guess, such as the Newton-Raphson method in SPICE, follows the local slope. A kink in the table data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a continuous relation and a sign change between the bounds.
+- **Proof.** A failed solve cannot tell a bad guess from a circuit with no solution. A bracketed search finds the root, proves from a monotonic relation that none exists, or gives the reason why the result is undetermined.
+- **Corners and processes.** A guess that works at the typical corner can fail at a slow corner, at a supply limit or in another process. The bracket of a node voltage comes from the circuit, and the bracket of a length comes from the table. Neither needs a change. For a current, a ratio or a resistance, the designer gives the range.
+- **Traceability.** A guess is not a design decision, but it can change the result. Here, the sheet and the tables alone decide the result.
+- **Repeatability.** A solver that starts from its previous answer can give different results in a sweep up and a sweep down. Here, each sample is solved from the sheet alone.
+- **Wrong operating points.** A solver can report the zero-current state of a self-biased reference with no warning. Here, each device must stay in saturation, unless the sheet states a different region. A node voltage is accepted only between its neighbouring nodes, and the range typed in the sheet is searched first.
+
+The last two effects are minor. They remain here only where a circuit has two valid states, such as a latch.
+
+The points on convergence and proof hold for one unknown, or for two that depend on each other. Three or more unknowns that depend on one another are settled with sweeps, so the start can decide which solution is found.
+
 ## Checks and verdicts
 
 Each check gives one of three answers. It is satisfied, it fails, or it cannot be evaluated because a value that it reads is missing. The checks combine by three-valued logic into one of four [verdicts](terms.md#verdict). These rules apply in order, and the first rule that applies gives the verdict:
