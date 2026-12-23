@@ -1,8 +1,8 @@
-# How a design is calculated
+# Evaluation of a design sheet
 
 This page follows one evaluation of a design sheet from start to end. It is for an analog designer who knows gm/ID design. The running example is the five-transistor OTA in `sheets/otas/five-transistor-ota.json`, and the names in code font are its real names. [docs/sheet-format.md](sheet-format.md) gives the full rules, and each section below links to the part that it summarizes.
 
-## What goes in
+## Inputs
 
 An evaluation reads two kinds of input. The first kind is the device tables. A simulator writes them once for each process, corner and temperature. Each table holds the DC behaviour of one transistor across a grid of L, `vgs`, `vds` and `vsb`. It always holds `id` and `gm`, and it usually holds `gds`, the capacitances and the noise too. Between two stored points, a table is read along a smooth curve. Device behaviour comes from these tables and from no other source.
 

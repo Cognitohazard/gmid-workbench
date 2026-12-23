@@ -24,7 +24,7 @@ const copy = applyWiringProposal(tree, proposal); // format version 2; the input
 
 The copy holds each child inline. To keep a child in its own file, write the `doc` of each block back to the file that its `ref` names.
 
-## What a sheet must state
+## Required statements in a sheet
 
 **Give each solved param a range.** The tool searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A node voltage or a device length can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The tool names each param that has none in one message, and `solve.unknowns` lists them.
 
@@ -36,7 +36,7 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 **Check the outputs that you read from a library sheet.** The library draws bias references and cascode bias branches as child sheets. It also has no `provides` entries that nothing reads. If your sheet reads an output of a library sheet by reference, check that the name exists.
 
-## What a script reads
+## Results in a script
 
 **A solved node voltage is searched where the wiring allows.** The tool searches the author's range first. Then it searches the range that the wiring gives the node. If it finds no sign change in either range, a range end is `no-answer`. This result does not prove that no solution exists.
 

@@ -62,7 +62,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
 
-## Where each kind of fact is written
+## Location of each kind of fact
 
 Each kind of fact is written in one file. Other files link to that file and do not repeat the fact, because a copy can drift from the original. When you add a fact, put it in the file for its kind:
 
@@ -158,6 +158,7 @@ Make the text sound like a person who explains the work to a colleague:
 - Join a claim to its reason with "because" or "so". The reader then knows why a rule exists and can apply it to a new case.
 - Use plain verbs, such as runs, checks and reports. Do not change a verb into a noun, as in "performs the evaluation of".
 - Do not write about the app, the engine or the project as if it were a person. It has no wishes, knowledge, habits or feelings, so do not write "the engine wants", "the app knows" or "why it works this way". A heading names its topic in plain technical words, for example "Design principles".
+- Do not write a heading or a bold lead-in as a hidden question, such as "What the app does" or "How it works". It promises an answer and gives the reader no information. Write the topic itself, for example "Features".
 - Give an example or a number when a general statement leaves the reader to guess.
 - Write "you" when you tell the reader what to do.
 - Say plainly, in one sentence, what is not known or not tested.

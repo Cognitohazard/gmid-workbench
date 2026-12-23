@@ -12,10 +12,10 @@ Much of analog design can already be done with hand equations. They fall short o
 
 The same equations and tables make four more features possible:
 
-- **Proof of what a circuit can reach.** Each choice gets a range of accepted values. The tool then proves from the equations a limit that no design in those ranges can exceed. If a spec is beyond the limit, the tool gives the smallest change of a spec that makes a design possible.
-- **The range left for each open choice.** A target can come first, before every choice is made. The tool shows the range that is left for each open choice, and each new choice narrows the others. The tool can also pick the value itself, at the preferred end of the range.
-- **One design for every corner.** Each process corner and temperature is another set of tables, so the same equations evaluate the same W and L at each one. The tool picks the open choices so that one design meets every spec across process, temperature and supply.
-- **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process. A larger circuit then uses it in the same way as a transistor.
+- **Proved performance limits.** The tool proves from the equations a limit that no design in the accepted ranges can exceed. For a target beyond the limit, it gives the smallest change of a spec that makes a design possible.
+- **Feasible range of each open choice.** A target can come before the choices. The tool shows the range that is left for each open choice, and each new choice narrows the others.
+- **Design across corners.** The same W and L meet every spec across process, temperature and supply.
+- **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process and then sized like a single device.
 
 ## The design workflow
 
@@ -27,7 +27,7 @@ The same equations and tables make four more features possible:
 
 **A design must be fully determined before it is evaluated.** The tool proves this from the structure of the sheet. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, everything that depends on it is withheld. The result then names the problem and its fix.
 
-**A target can come before the choices.** A sheet can state a target, such as a gain, while some choices are still open. The tool then shows the range that is left for each open choice, such as a length or a gm/ID. Each new choice narrows the other ranges. A choice can also have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every requirement, and it names the requirement that sets the value.
+**Feasible range of each open choice.** A sheet can state a target, such as a gain, while some choices are still open. The tool then shows the range that is left for each open choice, such as a length or a gm/ID. Each new choice narrows the other ranges. A choice can also have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every requirement, and it names the requirement that sets the value.
 
 **A value that depends on itself is found by a search across a range.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy. A bracketed search between two bounds then finds the value, with no iteration from a guess.
 
@@ -48,11 +48,11 @@ Two further effects of a guess are minor:
 
 These minor effects remain only where a circuit has two valid states, such as a latch.
 
-**The tool proves what a circuit can and cannot reach.** The proof uses only the equations of the sheet and the tables. It gives a limit for a spec that no design in the accepted ranges can exceed. If the spec is beyond the limit, no design in those ranges meets it. The result then names the range that sets the limit, and it gives the smallest change of a spec that makes a design possible. A designer can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
+**Proved performance limits.** The proof uses only the equations of the sheet and the tables. It gives a limit for a spec that no design in the accepted ranges can exceed. If the spec is beyond the limit, no design in those ranges meets it. The result then names the range that sets the limit, and it gives the smallest change of a spec that makes a design possible. A designer can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
 
-**Each verdict says exactly what was shown.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
+**Verdicts.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
 
-**The design is sized for every corner.** Each process corner and temperature has its own tables. With W and L fixed, the same equations find the operating point again on each set of tables and give the results there. The tool picks the open choices so that every spec is met at each loaded corner. This includes each end of the operating range, such as the supply limits or the input common-mode range. The result gives the worst-case margin of each spec and the corner where it occurs. It also shows how far each choice can move before a spec fails at some corner. For random mismatch, it gives the one-sigma spread of each result.
+**Design across corners.** The tool picks the open choices so that the same W and L meet every spec at each loaded process corner and temperature. This includes each end of the operating range, such as the supply limits or the input common-mode range. The result gives the worst-case margin of each spec and the corner where it occurs. It also shows how far each choice can move before a spec fails at some corner. For random mismatch, it gives the one-sigma spread of each result.
 
 **Designs are hierarchical.** A sheet can include other sheets as building blocks, so a library of analog blocks can be built and reused. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. New values move a design to a new spec, and the tables of another process move it to that process.
 
@@ -64,7 +64,7 @@ A block can also be chosen like a transistor. The table of a cascode pair, for e
 
 [docs/how-it-works.md](docs/how-it-works.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
 
-## What the app does
+## Features
 
 - The sheet panel evaluates a design sheet. A sweep of one choice or a map of two shows where the design is feasible.
 - A sheet holds each transistor as one line, as in SPICE. The tool takes the voltages and the current of the transistor from the wiring.
