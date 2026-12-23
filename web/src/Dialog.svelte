@@ -39,10 +39,13 @@
       ];
       if (!all.length) return;
       const [first, last] = [all[0], all[all.length - 1]];
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
+      const at = document.activeElement;
+      // A control that goes away when it is used leaves the focus outside.
+      const outside = !box.contains(at);
+      if (e.shiftKey && (outside || at === first || at === box)) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && (outside || at === last)) {
         e.preventDefault();
         first.focus();
       }
@@ -54,6 +57,7 @@
   }
 </script>
 
+<svelte:window onkeydown={onkey} />
 <div class="behind" role="presentation" onclick={onclose}></div>
 <div
   class="dialog"
@@ -63,7 +67,6 @@
   aria-labelledby={id}
   tabindex="-1"
   bind:this={box}
-  onkeydown={onkey}
   use:grab
   {...rest}
 >

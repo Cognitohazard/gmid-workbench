@@ -465,7 +465,11 @@
                   <span class="muted"
                     >{how(p)}{#if p.by === 'circuit' && p.signal}<button
                         class="link"
-                        onclick={() => compare.pairPort(p.port, p.node!)}
+                        onclick={(e) => {
+                          // The button goes away, so its list takes the focus.
+                          e.currentTarget.closest('li')?.querySelector('select')?.focus();
+                          compare.pairPort(p.port, p.node!);
+                        }}
                         aria-label="confirm {p.port}"
                         data-confirm>confirm</button
                       >{/if}</span

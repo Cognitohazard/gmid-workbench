@@ -191,8 +191,11 @@ test('exchanged inputs show after a port is chosen', async ({ page }) => {
   while (await dlg.locator('[data-confirm]').count())
     await dlg.locator('[data-confirm]').first().click();
   await expect(dlg.locator('[data-unchecked]')).toHaveCount(0);
+  // The button that was used is gone, and the focus stays in the dialog, so Escape closes it.
+  await expect(port(page, 'vinn').locator('select')).toBeFocused();
   await page.keyboard.press('Escape');
-  await expect(line(sp)).not.toContainText('not checked');
+  await expect(dlg).toHaveCount(0);
+  await expect(line(sp)).toHaveText('✓ same circuit as ota.spice');
   expect(errors).toEqual([]);
 });
 
