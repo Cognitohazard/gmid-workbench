@@ -89,8 +89,6 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   cornerEnds: 'A named range end of this sheet. Untick it to leave it out of the corners asked.',
   sweepRange:
     'Also check each design along the sweep at every corner of the operating range the selection counts. Off by default: it multiplies the evaluations by one plus the number of corners. With it off, the chart says those quantities stay at their design values.',
-  mapRange:
-    'Also check each design on the map at every corner of the operating range the selection counts. The count beside it is the number of evaluations the map then makes. With it off, the map says those quantities stay at their design values.',
   rangeEditor:
     'The operating range: each axis is a parameter the design must work across, with its low and high end kept as you type them (a number or an expression over the sheet). Every combination of the axis ends is a corner, in the order the axes read each other; a named end sets several parameters at once.',
   cornerDesign:
@@ -105,10 +103,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   searchRange:
     'Where the engine looked for this solved value, and why there: the range its node can take, between the nodes on either side of it; the lengths the device’s table holds; or the range you gave. Your range is searched first where you gave one; a value found outside it is marked.',
   sweepPlot:
-    'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it, or, on the two-parameter map, colours each cell. The curve has a gap, and a cell is grey, where the result has no value. The sentences under the chart or the map give the reason. A result that the reason does not touch keeps its value there.',
+    'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it. The curve has a gap where the result has no value. The sentences under the chart give the reason. A result that the reason does not touch keeps its value there.',
   wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring partly checked” means that it found nothing, but it could not compare the placements of a device. The notes on the Details tab name the device and the reason. “wiring not checked” means the run had no sized design to check.`,
-  cornerOneAtATime:
-    'Only where a single condition is asked about and the design is sized there. A design plane is a statement about one operating point the design was sized at: there is no single such point while several conditions are on screen, and hardware sized at another condition was not free to choose its widths there.',
   sheet:
     'Load a design sheet — a small example or a curated library topology — with variables, author equations, and pass/fail checks with margins, sized on the active device.',
   assumptions:
@@ -128,7 +124,16 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   evaluating:
     'This sheet is evaluated in the background, so the page stays responsive while it runs. The numbers on screen are the last finished answer and update when the next one arrives; an edit made in the meantime cancels the run it makes out of date.',
   sheetSweep: `This sweeps one value across its range and plots each requirement's margin at one condition. The sentence under the chart says where the sheet is ${VERDICT_WORDS.feasible}, or where the hardware sized at another condition is ${VERDICT_WORDS.compliant}.`,
-  sheetSweep2: `This adds a second value and maps the design plane, one design to each cell. Each cell shows its verdict by fill and pattern, and the legend names each one.`,
+  sheetSweep2:
+    'This adds a second value and maps where every critical requirement passes when the two values move together. The other choices stay as they are.',
+  drawMap:
+    'This calculates the map from complete designs. It can take several minutes with many conditions, and you can stop it.',
+  mapAt:
+    'The map checks each design at the same conditions and the same ends of the operating range as the verdict. A click opens “Check at”, where you change them.',
+  mapColour:
+    'This colours the feasible part by one result of the sheet, or by the total gate area. The colour is read between the calculated designs.',
+  mapRoom: 'How far both choices can move at the same time before a requirement fails.',
+  mapSmallest: 'The design with the smallest gate area that was found on the map.',
   simplification:
     'Declare a simplification on the whole sheet: drain effects ignored. Each transistor it covers that is not diode-connected is read with its drain held at its own gate voltage, or at the drain voltage typed, which removes channel-length modulation and DIBL. One typed voltage holds both channel types, so on a sheet with both a block’s own declaration often suits better. The sheet is then also solved on that simplified circuit, and the full circuit’s searches start from the values found there; the design is still solved on the full circuit, and the simplified circuit is reported apart, below the checks. A declaration on a block covers that block and the blocks below it, and the nearest declaration wins.',
   blockSimplification:

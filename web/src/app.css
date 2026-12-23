@@ -44,6 +44,8 @@
   --s2: #e0662a;
   --s3: #0a9a7c;
   --s4: #a3307a;
+  /* The feasible part of a map of two choices: --s1 at 20 % over the ground */
+  --map-clear: color-mix(in srgb, var(--s1) 20%, var(--bg));
   /* The soft shadow under a popover */
   --shadow: rgb(0 0 0 / 0.12);
 

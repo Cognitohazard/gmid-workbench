@@ -73,7 +73,7 @@ export const ordinal = (n: number): string =>
 
 /** A name that opens a sentence: a label that starts with a plain word takes a capital, and a symbol
  *  or an id stays as the sheet writes it. */
-const opening = (l: Line): Line => {
+export const opening = (l: Line): Line => {
   const [first, ...rest] = l;
   return first?.kind === 'name' && /^[a-z]{3,}(\s|$)/.test(first.text)
     ? [{ ...first, text: first.text[0].toUpperCase() + first.text.slice(1) }, ...rest]
@@ -376,7 +376,7 @@ export function allowedRows(l: LengthFound, w: FindWords): AllowedRow[] {
 
 /** A value of a choice as its range gives it: a length with every digit it has, and any other value
  *  with four digits, in its display unit where it has one. */
-const choiceText = (v: number, p: SheetVar | undefined): string =>
+export const choiceText = (v: number, p: SheetVar | undefined): string =>
   p?.unit === 'm' ? lengthText(v) : formatDisplay(v, p?.unit, p?.displayUnit, true, true);
 
 /** The feasible range of the choice `p` in numbers, with the unit once where both ends have the same:

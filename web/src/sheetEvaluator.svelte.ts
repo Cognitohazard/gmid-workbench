@@ -1,5 +1,5 @@
 // Runs a sheet panel's evaluations off the page's thread. A composed sheet with an operating
-// range takes seconds per run, a sweep is dozens of runs and a design-plane map hundreds; on the
+// range takes seconds per run, a sweep is dozens of runs and a map of two choices hundreds; on the
 // page's thread each one froze the whole app on open and after every edit.
 //
 // One evaluator per panel, one worker per evaluator. The panel asks for the latest version of
@@ -24,7 +24,6 @@ import {
   type CharacterizedDevice,
   type ConditionRun,
   type DeviceTable,
-  type FindProgress,
   type SheetRefHit,
   type SheetRefIndex,
 } from '@gmid/mostab-core';
@@ -41,6 +40,8 @@ import {
   type JobReply,
   type JobRequest,
   type JobResults,
+  type JobStep,
+  type JobSteps,
   type SheetJob,
   type WorkerReady,
 } from './sheetjobs';
@@ -49,7 +50,7 @@ import {
  *  length is searched, that is the verdict's numbers at the earlier length. The reasons of a found
  *  length wait until everything else on the panel is there. The
  *  device of an error is asked for by a click, so it comes before the errors still to calculate. The
- *  feasible range of a choice is asked for by a click too. The input range is one row and the errors
+ *  feasible range of a choice and the map are asked for by a click too. The input range is one row and the errors
  *  are many jobs, so the row comes first. */
 const PRIORITY: readonly JobKind[] = [
   'run',
@@ -58,10 +59,11 @@ const PRIORITY: readonly JobKind[] = [
   'sens',
   'props',
   'sweep',
-  'sweep2',
   'findwhy',
   'errordevice',
   'feasible',
+  'place',
+  'map',
   'inputrange',
   'errors',
 ];
@@ -95,7 +97,7 @@ interface Pending {
   runs?: readonly ConditionRun[];
   deliver: (result: unknown, answered: Answered<JobKind>) => void;
   fail: (error: string) => void;
-  onProgress?: (p: FindProgress) => void;
+  onProgress?: (step: JobStep) => void;
 }
 
 interface Running extends Pending {
@@ -196,8 +198,8 @@ export class SheetEvaluator {
       refs: SheetRefIndex;
       runs?: readonly ConditionRun[];
       about?: A;
-      /** Hears of each length that a search evaluates, while it runs. */
-      onProgress?: (p: FindProgress) => void;
+      /** Hears what the job says while it runs. */
+      onProgress?: (step: K extends keyof JobSteps ? JobSteps[K] : never) => void;
     },
     deliver: (result: JobResults[K], answered: Answered<K, A>) => void,
     fail: (error: string) => void = () => {},
@@ -205,7 +207,7 @@ export class SheetEvaluator {
     if (this.#disposed) return;
     const snap = $state.snapshot(job) as SheetJob;
     const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${idOf(ctx.refs)}|${ctx.runs ? idOf(ctx.runs) : ''}`;
-    const { about, ...bench } = ctx;
+    const { about, onProgress, ...bench } = ctx;
     const done = this.#done.get(job.kind);
     if (done?.key === key) {
       // This request was already answered. Withdraw any newer request of this kind, so that its
@@ -220,6 +222,7 @@ export class SheetEvaluator {
       key,
       about,
       ...bench,
+      onProgress: onProgress as Pending['onProgress'],
       deliver: deliver as unknown as Pending['deliver'],
       fail,
     };

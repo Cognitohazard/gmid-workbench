@@ -1828,7 +1828,7 @@ unsolvable.
 
 The tolerances and caps the engine evaluates under are one `Settings` value, and every public
 evaluation takes it as an option — `evaluateSheet(doc, table, resolver, { settings })`,
-`runSheet(…, refs, { settings })`, `sweepSheet`, `sweepSheet2`, `runCondition`, `runConditions`,
+`runSheet(…, refs, { settings })`, `sweepSheet`, `choiceMap`, `runCondition`, `runConditions`,
 `sweepAtCondition`, `sheetSensitivities` (`opts.settings`) and `pickTopology` (`opts.settings`).
 Nothing reads a global: an evaluation given no settings uses `DEFAULT_SETTINGS`, the values every
 golden is pinned at, and one given values outside their limits (`SETTINGS_LIMITS`) uses the nearest
@@ -2063,6 +2063,43 @@ requirement that fails beyond it, with the checked point where it fails first (`
 `by` is the end of the values that were searched. `range.none` says why there are no ends, and
 `range.searched` gives the values that were searched and what set each end of them.
 `searchedRanges` gives only that, for every choice of the sheet.
+
+### The map of two choices
+
+The map of two choices says where every critical requirement passes when both choices move and the others
+stay as they are. For example, L of the input pair can go from 370 nm to 2 µm, but at 500 nm the L of the
+load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rules hold:
+
+- **What is checked.** Each design is checked at every condition and at every end of the operating range
+  that the call names, as `runConditions` checks them.
+- **The values.** Each choice is searched over the same values as its feasible range. What the tables hold
+  for one choice is read with the other one in the middle of its range, so the typed value of one never
+  moves the range of the other.
+- **A row.** A row is one value of the first choice, with every stretch of the second one that passes.
+  Each end of a stretch is the last value at which the complete design was checked and passes. It names the
+  requirement that fails one step beyond it.
+- **More rows.** Where a stretch does not go on in the next row, rows are added between the two. They stop
+  when they are one step of the drawing grid apart for a length, or 1 % for any other choice. More
+  rows follow on both sides of the smallest gate area.
+- **The row through your design.** The last row goes through the design on the sheet, unless it is on a row
+  already or outside the values of the map. An edge is not calculated between two rows, so this row says on
+  which side of an edge the design is. The other rows do not depend on the typed values of the two
+  choices. More rows follow beside this one only where it has another stretch or the smallest gate area.
+- **Designs.** The map names the design on the sheet, the one with the smallest gate area that was found,
+  and the one with the most [room](terms.md#room). The gate area is the sum of W times L over every placed
+  transistor.
+
+```js
+const map = choiceMap(['L_in', 'L_ld'], doc, device, keys, deviceOf, refs, base);
+for (const { x, pieces } of map.rows)
+  for (const { ends: [lo, hi] } of pieces) console.log(x, lo.at, lo.by?.id, hi.at, hi.by?.id);
+console.log(map.smallest?.x, map.smallest?.y, map.smallest?.area);
+```
+
+Between two rows, the feasible part is read from the rows and is not calculated. Along a row, the search
+can miss a short stretch, as for the feasible range. An edge therefore never proves that no design exists
+beyond it. `pairs` holds every design that was calculated, with the gate area and the named results of the
+sheet. `onRow` receives the map so far, first with no rows and then after each row.
 
 ### Three ranges
 
@@ -2662,8 +2699,8 @@ value it took there, in axis order. A named end's name may therefore not contain
   and the sheet reads as it does for a validation error about one range end (see below).
 
 A sweep reports whether its samples were asked at these points (`range`: `checked` or
-`not-checked`); unchecked, each sample is the design point alone. A two-parameter map does the same,
-and checked, each cell carries its own corner results (`rangeEnds`).
+`not-checked`); unchecked, each sample is the design point alone. The map of two choices always asks at
+them.
 
 **Each range end has its own verdict.** `verdict.verdict` of the end is one of four words:
 
@@ -2730,9 +2767,9 @@ that end a CM range, not a theorem about arbitrary checks — so the sweep remai
 the full landscape. Costs and semantics to know:
 
 - Cost is `(1 + range-end count)` full evaluations wherever the sheet is evaluated with its
-  range — the sheet's own run and each sample of a checked sweep or map — except where the base
+  range — the sheet's own run, each sample of a checked sweep and each design of a map — except where the base
   run did not stand, which costs one. A 21-point sweep of a sheet with a design constraint goes
-  from ~0.6 s to ~1.8 s with two ends. A sweep or a map evaluates the range ends only when you
+  from ~0.6 s to ~1.8 s with two ends. A sweep evaluates the range ends only when you
   give `range: 'checked'`, because the default is `not-checked`. The topology picker reads the
   design point only, so it never evaluates a range end.
 - A composed child's `operatingRange` is **not evaluated** (validation warns): in composition the
@@ -3036,10 +3073,6 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   run holds it — so the curves are the sized design's margins there and its `verdicts` read
   `compliant` where that design complies at its own operating point. The result says which (`design:
   "sized" | "checked"`).
-- **Two-parameter sweep** — the design-plane map over two params' ranges (the `gm_id × L` plane
-  is the classic), answering questions a 1-D cut cannot: "what is the minimum `L` that stays
-  feasible across the whole `gm_id` range?" Each non-compliant cell names the worst failing critical
-  check (by tree path), so a child's constraint is attributed to the block it lives in.
 
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
 parameter the design passes, to better than the sample spacing: pass `{ windows: true }` to `sweepSheet` or
@@ -3060,13 +3093,13 @@ stretch narrower than the sample spacing between two failing samples is not seen
 design point only. The [feasible range of a choice](#the-feasible-range-of-a-choice) also covers the ends
 of the operating range and every checked condition, so it can be shorter.
 
-**Why a sample has no design.** For each sample of a sweep and each cell of a map, `stops` holds the
-failed items that leave it with no design. It is null where the sample has one. `stopClause`,
-`stopLines` and `stopFix` write an entry as text, for example "the engine found no solution for
+**Why a sample has no design.** For each sample of a sweep, `stops` holds the
+failed items that leave it with no design. It is null where the sample has one. `stopClause`
+and `stopLines` write an entry as text, for example "the engine found no solution for
 V_tail". In a corner check, `unsized` marks a sample whose design has no size at `base`, so the
 engine checked nothing at `key`. `failing` lists the critical checks that fail at each sample of a
 one-parameter sweep. The curve of a named result holds the item that each of its gaps waits on in
-`on`, and so does the value of a map. `gapGroups` counts the samples of each reason.
+`on`. `gapGroups` counts the samples of each reason.
 
 A margin says how much room a check has but not which choice moves it, so the core also exports
 `sheetSensitivities(doc, table?, resolveDevice?, opts?)`: it re-evaluates the whole sheet a

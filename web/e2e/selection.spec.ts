@@ -133,7 +133,7 @@ test('range editor: two axes that read each other are refused, and say so', asyn
   expect(errors).toEqual([]);
 });
 
-test('sweep and map: the range is asked only when switched on, and the map says its cost first', async ({
+test('a sweep asks at the ends of the operating range only when switched on, and a map always does', async ({
   page,
 }) => {
   const errors = watchErrors(page);
@@ -169,21 +169,12 @@ test('sweep and map: the range is asked only when switched on, and the map says 
     clip: { x: key.x, y: top, width: key.width, height: key.y + key.height - top },
   });
 
-  // The map: its count is on screen before its switch is turned on.
-  const second = sp.locator('.swsel2 select');
-  const pick = await second.locator('option').nth(1).getAttribute('value');
-  await second.selectOption(pick);
-  const mapSw = sp.locator('[data-map-range]');
-  await expect(mapSw).not.toBeChecked();
-  const count = sp.locator('[data-map-count]');
-  await expect(count).toContainText('evaluations instead of');
-  const n = Number(await count.getAttribute('data-map-count'));
-  const base = Number((await count.textContent())!.match(/instead of (\d+)/)![1]);
-  expect(n).toBe(base * (1 + 4));
-  await expect(sp.locator('[data-range-not-checked]')).toBeVisible({ timeout: 30_000 });
-  await sp.screenshot({ path: `${SCREENS}/map-count.png` });
-  await mapSw.check();
-  await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0, { timeout: 60_000 });
+  // The map checks what the verdict checks, so it has no switch of its own.
+  await sheetTab(sp, 'sweep');
+  await sp.locator('.swsel2 select').selectOption({ index: 1 });
+  await expect(sp.locator('[data-draw-map]')).toBeVisible();
+  await expect(sw).toHaveCount(0);
+  await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

@@ -353,8 +353,11 @@ needs to know:
     was not calculated has no `verdict`. This replaces the function `pointState`.
   - A block has `verdict` where it is sized and `sizedVerdict` in a corner check, in place of
     `feasible`.
-  - A sweep and a map have `verdicts` in place of `feasible`. A sweep has `complete` in place of
-    `stands`, and one sample of it has `verdict` and `complete`.
+  - A sweep has `verdicts` in place of `feasible`, and `complete` in place of `stands`. One sample of
+    it has `verdict` and `complete`.
+  - `choiceMap` replaces `sweepSheet2`. It gives the edges of the part where every critical requirement
+    passes, in place of a verdict for each cell of a grid.
+  - `stopLines` gives the text of a sample without a design, with its fix, in place of `stopFix`.
   - `aggregateConditionRuns` gives `verdict` in place of `feasibility`, and `checkedPoints` in place
     of `compliance`. `checkedPoints` leaves out the design point.
   - A sized netlist (`sizedNetlist`) has `verdict` in place of `feasible`.

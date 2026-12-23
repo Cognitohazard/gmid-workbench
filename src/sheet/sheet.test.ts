@@ -27,7 +27,6 @@ import {
   runSheet,
   validateSheet,
   sweepSheet,
-  sweepSheet2,
   sweepable,
   bindingCheck,
   limitingCheck,
@@ -3290,50 +3289,6 @@ describe('bindingCheck — naming the cause of one verdict', () => {
   });
 });
 
-describe('sweepSheet2 — the design-plane feasibility map', () => {
-  const ex = EXAMPLES.find((e) => e.title === 'NMOS noise & matching')!;
-
-  it('agrees pointwise with runSheet and names the binding hard check of each cell that fails', () => {
-    const sw = sweepSheet2(ex, 'gm_id', 'L', devBias, 5);
-    expect(sw.x).toHaveLength(5);
-    expect(sw.y).toHaveLength(5);
-    for (const [yi, xi] of [
-      [0, 0],
-      [2, 2],
-      [4, 4],
-      [0, 4],
-    ] as const) {
-      const at: SheetDoc = {
-        ...ex,
-        params: ex.params.map((p) =>
-          p.name === 'gm_id'
-            ? { ...p, value: sw.x[xi] }
-            : p.name === 'L'
-              ? { ...p, value: sw.y[yi] }
-              : p,
-        ),
-      };
-      const ref = runSheet(at, devBias);
-      expect(sw.verdicts[yi][xi]).toBe(ref.verdict?.verdict);
-      if (ref.verdict?.verdict !== 'feasible' && sw.binding[yi][xi] !== null) {
-        // the named binding check really is a failing hard check at that point
-        const named = ref.checks.find((r) => r.id === sw.binding[yi][xi]);
-        expect(named?.status).toBe('fail');
-        expect(named?.kind).not.toBe('advisory');
-      }
-    }
-    // the map is not degenerate: both regions exist on this example
-    const flat = sw.verdicts.flat();
-    expect(flat).toContain('feasible');
-    expect(flat).toContain('non-compliant');
-  });
-
-  it('returns an empty map for identical or unbounded params', () => {
-    expect(sweepSheet2(ex, 'gm_id', 'gm_id', dev, 5).x).toHaveLength(0);
-    expect(sweepSheet2(ex, 'gm_id', 'I_bias', dev, 5).x).toHaveLength(0); // I_bias has no min/max
-  });
-});
-
 describe('override and bias reporting fail closed (adversarial review regressions)', () => {
   it('a misspelled child override key fails the composition closed, never the child default', () => {
     const child: SheetDoc = {
@@ -5240,21 +5195,6 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(loCurve).toBeDefined();
     expect(loCurve!.marginPct[2]).toBeLessThan(0); // where the sized design stops complying there
     expect(loCurve!.marginPct[0]).toBeGreaterThan(0);
-  });
-
-  it('a range end cannot turn a cell of the 2-D map, and a broken range leaves every cell undetermined', () => {
-    const doc = mk();
-    doc.params.push({ name: 'slack', value: 0, min: 0, max: 1 });
-    // x_floor up to 1.6 fails the lo end (x = 1) and never the centre (x = 2).
-    const map = sweepSheet2(doc, 'x_floor', 'slack', dev, 3);
-    expect(map.verdicts.flat()).toEqual(Array(9).fill('feasible'));
-    expect(map.binding.flat()).toEqual(Array(9).fill(null));
-    // A range the validator refuses makes the sheet a broken sheet here as everywhere else.
-    const broken = mk({ operatingRange: [{ name: 'bad@name', set: { T: 'T_lo' } }] });
-    broken.params.push({ name: 'slack', value: 0, min: 0, max: 1 });
-    expect(sweepSheet2(broken, 'x_floor', 'slack', dev, 3).verdicts.flat()).toEqual(
-      Array(9).fill('undetermined'),
-    );
   });
 
   it('a structurally broken sheet is undetermined at every swept sample', () => {

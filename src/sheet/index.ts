@@ -27,7 +27,6 @@ import type {
   RangeEndReport,
   SheetResult,
   SheetSweep,
-  SheetSweep2,
   SheetSweepCheck,
   SweepCurve,
   SweepWindow,
@@ -68,8 +67,6 @@ import {
   type SizedVerdict,
   type Item,
   type SampleStop,
-  type Verdict,
-  type WithheldOn,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
@@ -167,32 +164,17 @@ export interface SweepOptions extends RunOptions {
   readonly range?: SheetSweep['range'];
 }
 
-/** What a two-parameter sweep takes besides a run's options. */
-export interface Sweep2Options extends RunOptions {
-  /** One named result of the sheet (namedResults) to keep at every cell (SheetSweep2.value). One
-   *  only: the map holds n² cells, and a result kept for each would hold n² values per result. */
-  readonly value?: string;
-  /** Whether each cell is also asked at every point of the operating range (SheetSweep2.range,
-   *  SheetSweep2.rangeEnds). Not checked by default: the map is the design point's. */
-  readonly range?: SheetSweep2['range'];
-}
-
 /** A result with no values: what the names a sheet always has (its equations and solved values)
  *  are read against before any sample is evaluated. */
 const NO_VALUES: SheetResult = { values: {}, checks: [], warnings: [] };
 
 /** A named result at one evaluated sample, or null where the sample does not determine it (see
  *  SweepCurve): a value the evaluation withheld, or one that is not finite. */
-function sampleValue(res: SheetResult | undefined, name: string): number | null {
+export function sampleValue(res: SheetResult | undefined, name: string): number | null {
   if (!res || !givesValue(res, name)) return null;
   const v = res.values[name];
   return Number.isFinite(v) ? v : null;
 }
-
-/** The verdict of one evaluated sample, with validation's findings on its items as runSheet puts
- *  them: the verdict a script that runs the same values reads. */
-const sampleVerdict = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Verdict =>
-  designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds, res.simplified?.items);
 
 /** One sample's items with validation's findings on them, as runSheet puts them. */
 const sampleItems = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Item[] =>
@@ -401,23 +383,6 @@ function rangeEndMargin(e: RangeEndReport): number | null {
   return worst ?? 0;
 }
 
-/**
- * The check that limits one map cell: limitingCheck at the design point, and, where the run asked
- * each range end, the worst readable margin there too (the same reading rangeEndMargin takes), the
- * tighter of the two. A range end's check is named `end@check`.
- */
-function cellLimit(res: SheetResult): NamedMargin | undefined {
-  let worst = limitingCheck(res);
-  for (const e of res.rangeEnds ?? []) {
-    if (!endMeasured(e)) continue;
-    const readable = readableIn(e.items);
-    const found = worstBy(treeCheckResults(e), (rr, id) => isMeasurable(rr) && readable(id));
-    if (found && (!worst || found.marginPct < worst.marginPct))
-      worst = { ...found, id: `${e.name}${RANGE_END_SEP}${found.id}` };
-  }
-  return worst;
-}
-
 /** A failing hard check — what "binds". */
 const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.status === 'fail';
 
@@ -428,9 +393,8 @@ const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.statu
  * for a reason that is not a failing check (a sizing error, a child's structural error), which is
  * why callers must treat "no binding check" as "no check to name", never as "feasible".
  *
- * One definition, so the 2-D map's per-cell cause and a caller naming the cause of a single
- * verdict can never disagree about which check binds. A range end's report is a run too: pass
- * the report to ask what binds there.
+ * One definition, so two callers naming the cause of a verdict can never disagree about which check
+ * binds. A range end's report is a run too: pass the report to ask what binds there.
  */
 export function bindingCheck(res: RunChecks): NamedMargin | undefined {
   return worstBy(ownChecks(res), isFailing);
@@ -469,7 +433,7 @@ export function limitingCheck(res: RunChecks): NamedMargin | undefined {
  *  nothing was evaluated), its verdict and whether it is complete. */
 export interface SweepSample {
   readonly res?: SheetResult;
-  /** The sample's verdict: a design's (sampleVerdict) where the design is sized at the sample, a
+  /** The sample's verdict: a design's where the design is sized at the sample, a
    *  sized design's in a corner check there; null where the engine calculated nothing. A pass window
    *  is where it is feasible or compliant and the sample is complete. */
   readonly verdict: DesignVerdict | SizedVerdict | null;
@@ -737,163 +701,6 @@ export function sweepSheet(
     opts.windows ? (d, findings) => sample(withoutRange(d), findings) : undefined,
     range,
   );
-}
-
-/** Default per-axis sample count for a 2-D sweep (samples² evaluations per call). */
-export const SWEEP2_POINTS = 21;
-
-/**
- * Trace a sheet across the 2-D grid of two parameters' slider ranges: the design-plane
- * feasibility map a 1-D cut cannot answer ("does any L hold the phase margin across the
- * whole gm_id range?"). Each non-compliant cell also names the WORST failing hard check —
- * walking the composition tree, so a child's check is attributed by path.
- * Cost is n² full-tree evaluations (sub-millisecond each on real tables). A sheet the engine
- * SOLVES costs far more per cell: every sample searches each of its solved params (several
- * probes each, every probe a full tree evaluation) AND lands on biases the slice cache has not
- * seen. Measured on a three-child 5T OTA over sky130: 0.47 ms/cell unsolved against ~50-60
- * ms/cell once a design constraint and both declared bias axes are in play, i.e. ~21-27 s for the
- * default 21x21. By default the map is the design point's and the sheet's operating range is not
- * evaluated; asked to check it (Sweep2Options.range), each cell is also asked at every point of the
- * range, which multiplies the cost by their count. This runs synchronously; a
- * caller driving it from a UI should expect to block for that long. Each declared axis costs
- * another slice per pass, so the cheap figure is cheap
- * only because a frozen estimate re-slices at the same handful of biases; the honest
- * computation is the slower one.
- *
- * Each sample is solved INDEPENDENTLY, from its stated ranges alone. Starting a sample from its
- * neighbour's answer is the obvious optimisation and is deliberately not done: a relation with
- * more than one root in its range would land wherever the neighbour led it, so the map would be
- * hysteretic — a swept cell could then report a different verdict than the same parameters
- * evaluated standalone, which is a worse defect than the time it saves.
- *
- * Structural validation runs once, with both swept params overridden. Pure; never throws.
- */
-export function sweepSheet2(
-  doc: SheetDoc,
-  paramX: string,
-  paramY: string,
-  table?: DeviceTable,
-  n = SWEEP2_POINTS,
-  resolveDevice?: DeviceResolver,
-  refs?: SheetRefIndex,
-  opts: Sweep2Options = {},
-): SheetSweep2 {
-  const px = doc.params.find((p) => p.name === paramX);
-  const py = doc.params.find((p) => p.name === paramY);
-  const empty: SheetSweep2 = {
-    paramX,
-    paramY,
-    unitX: px?.unit ?? '',
-    unitY: py?.unit ?? '',
-    range: opts.range ?? 'not-checked',
-    x: [],
-    y: [],
-    verdicts: [],
-    binding: [],
-    limiting: [],
-    stops: [],
-    outside: [],
-  };
-  if (paramX === paramY || !sweepable(px) || !sweepable(py)) return empty;
-
-  const pts = Math.max(2, Math.min(101, Math.floor(n)));
-  const r = resolvedSheet(doc, refs); // once — constant tree, only the two params move
-  const checked = empty.range === 'checked';
-  const swept = checked ? r.doc : withoutRange(r.doc);
-  const overrideTwo = (vx: number, vy: number): SheetDoc =>
-    withParams(swept, { [paramX]: vx, [paramY]: vy });
-  // Validated WITH its range: the map does not evaluate the range ends, but a sheet whose range
-  // is structurally broken is a broken sheet, and every other entry point refuses it.
-  const findings = [
-    ...r.warnings,
-    ...validateSheet(withParams(r.doc, { [paramX]: px.min, [paramY]: py.min })),
-  ];
-
-  const x = Array.from({ length: pts }, (_, i) => px.min + ((px.max - px.min) * i) / (pts - 1));
-  const y = Array.from({ length: pts }, (_, i) => py.min + ((py.max - py.min) * i) / (pts - 1));
-  const verdicts: DesignVerdict[][] = [];
-  const binding: (string | null)[][] = [];
-  const limiting: (NamedMargin | null)[][] = [];
-  const stops: (SampleStop | null)[][] = [];
-  const beyond: OutsideTable[][][] = [];
-  const asked = opts.value;
-  const z: (number | null)[][] = [];
-  const zOn: (WithheldOn | null)[][] = [];
-  const ends: RangeEndReport[][][] = [];
-  /** The asked name's entry among a cell's named results, from the first cell that names it. */
-  let named: { name: string; unit?: string } | undefined;
-
-  for (let yi = 0; yi < pts; yi++) {
-    const vrow: DesignVerdict[] = [];
-    const brow: (string | null)[] = [];
-    const lrow: (NamedMargin | null)[] = [];
-    const srow: (SampleStop | null)[] = [];
-    const orow: OutsideTable[][] = [];
-    const zrow: (number | null)[] = [];
-    const onrow: (WithheldOn | null)[] = [];
-    const erow: RangeEndReport[][] = [];
-    for (let xi = 0; xi < pts; xi++) {
-      const res = evaluateSheet(overrideTwo(x[xi], y[yi]), table, resolveDevice, {
-        settings: opts.settings,
-      });
-      const cell = overrideTwo(x[xi], y[yi]);
-      const full = sampleVerdict(res, findings, cell);
-      const verdict = full.verdict;
-      srow.push(stopOf(full));
-      vrow.push(verdict);
-      // Name the binding check — null when the cell is feasible, and also when what decides the
-      // verdict is not a failing check, which bindingCheck reports as "no check to name".
-      // An undetermined cell has no requirement known to fail: one that failed on numbers it has
-      // would make the cell non-compliant.
-      brow.push(
-        verdict === 'feasible' || verdict === 'undetermined'
-          ? null
-          : (bindingCheck({ ...res, items: sampleItems(res, findings, cell) })?.id ?? null),
-      );
-      lrow.push(cellLimit(res) ?? null);
-      orow.push(outsideIn(res));
-      if (checked) erow.push(res.rangeEnds ?? []);
-      if (asked !== undefined) {
-        named ??= namedResults(r.doc, res).find((n) => n.name === asked);
-        const value = sampleValue(res, asked);
-        zrow.push(value);
-        onrow.push(value === null ? (noValueOn(res.items ?? [], asked) ?? null) : null);
-      }
-    }
-    verdicts.push(vrow);
-    binding.push(brow);
-    limiting.push(lrow);
-    stops.push(srow);
-    beyond.push(orow);
-    if (asked !== undefined) {
-      z.push(zrow);
-      zOn.push(onrow);
-    }
-    if (checked) ends.push(erow);
-  }
-  return {
-    ...empty,
-    x,
-    y,
-    verdicts,
-    binding,
-    limiting,
-    stops,
-    outside: beyond,
-    ...(checked ? { rangeEnds: ends } : {}),
-    ...(asked === undefined
-      ? {}
-      : named
-        ? { value: { name: asked, unit: named.unit ?? '', z, on: zOn } }
-        : {
-            valueNotNamed: {
-              name: asked,
-              message:
-                `${asked} is not a named result of this sheet. A named result is one of its ` +
-                `equations, a value it solves for, or a value one of its blocks provides.`,
-            },
-          }),
-  };
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.

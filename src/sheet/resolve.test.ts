@@ -11,7 +11,7 @@ import {
   resolveSheetRefs,
   MAX_REF_EXPANSION,
 } from './resolve';
-import { runSheet, sweepSheet, sweepSheet2 } from './index';
+import { runSheet, sweepSheet } from './index';
 import { validateSheet } from './validate';
 import { MAX_BLOCK_DEPTH, type SheetDoc, type SheetBlock } from './types';
 
@@ -220,36 +220,6 @@ describe('ref’d children under evaluation', () => {
     const sw = sweepSheet(parent({ ref: 'blocks/leaf' }), 'x_top', undefined, 5, undefined, INDEX);
     expect(sw.checks.map((r) => r.id)).toContain('c.r1');
     expect(sw.verdicts).toEqual(Array(5).fill('feasible'));
-  });
-
-  it('refs resolve once for a 2-D sweep, and an unresolvable ref blocks every cell', () => {
-    const twoParams = (block: Partial<SheetBlock>): SheetDoc => ({
-      ...parent(block),
-      params: [
-        { name: 'x_top', value: 3, min: 1, max: 5 },
-        { name: 'k', value: 1, min: 0.5, max: 2 },
-      ],
-    });
-    const ok = sweepSheet2(
-      twoParams({ ref: 'blocks/leaf' }),
-      'x_top',
-      'k',
-      undefined,
-      3,
-      undefined,
-      INDEX,
-    );
-    expect(ok.verdicts.flat()).toEqual(Array(9).fill('feasible'));
-    const bad = sweepSheet2(
-      twoParams({ ref: 'blocks/nope' }),
-      'x_top',
-      'k',
-      undefined,
-      3,
-      undefined,
-      INDEX,
-    );
-    expect(bad.verdicts.flat()).toEqual(Array(9).fill('undetermined'));
   });
 });
 

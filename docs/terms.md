@@ -445,6 +445,13 @@ requirement is any check (see [Item](#item)). See [Check kinds](sheet-format.md#
 The residual of a loop of the netlist is how far its voltage statements miss, in volts. See
 [What the check reports](sheet-format.md#what-the-check-reports).
 
+## Room
+
+Room is how far two choices of a design can move at the same time, in any combination, before a
+critical requirement fails. The scripting value is a ratio. A ratio of 1.15 means that each value can go
+up by 15 % and down by 13 %, and the screen writes the smaller one, `±13 %`. See
+[The map of two choices](sheet-format.md#the-map-of-two-choices).
+
 ## Scale
 
 The scale of a design is defined, with the operating point, in
@@ -515,7 +522,7 @@ proves that each unknown is set exactly once and that each name resolves. See
 
 In a table, a sweep is an axis column with two or more values. In a sheet, a sweep evaluates the
 design across the range of one parameter. The edge of a window that lies between two samples is
-located by bisection. The map is the sweep of two parameters. See
+located by bisection. See
 [Sweeps](sheet-format.md#sweeps).
 
 ## Table

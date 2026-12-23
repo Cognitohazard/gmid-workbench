@@ -306,7 +306,7 @@ export const blockWires = (
 /** The wires the device `doc` sizes sits on: its own document's `nodes`, else the composing
  *  block's (`byBlock`, read through blockWires) — the one statement of where a device's wires
  *  are written. */
-function deviceWires(doc: SheetDoc, byBlock?: unknown): DeviceNodes[] | undefined {
+export function deviceWires(doc: SheetDoc, byBlock?: unknown): DeviceNodes[] | undefined {
   return (formatOf(doc) === 2 ? placementsOf(doc.nodes) : undefined) ?? placementsOf(byBlock);
 }
 

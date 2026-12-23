@@ -3,7 +3,6 @@ import {
   groupDevices,
   lineText,
   sweepAtCondition,
-  sweepSheet2,
   type ConditionKey,
   type ConditionSweep,
   type DeviceTable,
@@ -14,12 +13,10 @@ import { generateDemoDevice } from '../../src/demo';
 import {
   gapSentences,
   hatchedSentences,
-  mapSentences,
   sentenceText,
   whyLines,
   windowSentences,
   type Hatch,
-  type MapNames,
   type Sentence,
   type SweepNames,
   keptSentence,
@@ -57,12 +54,6 @@ const names: SweepNames = {
   check: (id) => id,
   hardware: 'the design sized at tt',
   sizedAt: 'tt',
-};
-const axes: MapNames = {
-  x: 'VD',
-  y: 'g',
-  valueX: names.value,
-  valueY: (v) => `${v} /V`,
 };
 /** What "why" opens, with the no-break spaces of a name and its value as ordinary ones. */
 const whyText = (s: Sentence): string[] =>
@@ -192,66 +183,6 @@ describe('the sentences under a sweep', () => {
     // Without the hatch, the device beyond its table is the reason of the other gap.
     expect(gapSentences(s, curve('gain'), [], [], names).map(sentenceText)).toEqual([
       'The curve has a gap from 1.3 V to 1.6 V, because the device of this sheet is outside its table.',
-    ]);
-  });
-});
-
-describe('the sentences under a map', () => {
-  it('count the cells of each reason', () => {
-    const map = sweepSheet2(sheet(), 'VD', 'g', demo, 5);
-    const none = map.verdicts.flat().filter((v) => v === 'undetermined').length;
-    expect(none).toBeGreaterThan(0);
-    const [reason, ...more] = mapSentences(map, axes);
-    expect(more).toEqual([]);
-    expect(sentenceText(reason)).toBe(
-      `In ${none} of the 25 cells, the device of this sheet is outside its table.`,
-    );
-    // The text behind "why" describes the first of those cells, and ends with the fix.
-    const why = whyText(reason);
-    expect(why[0]).toBe('This is the reason at VD = 1.3 V and g = 8 /V.');
-    expect(why.at(-1)).toMatch(/^Change VD, or load a table/);
-    const value = sweepSheet2(sheet(), 'VD', 'g', demo, 5, undefined, undefined, { value: 'gain' });
-    expect(mapSentences(value, axes).map(sentenceText)).toEqual([sentenceText(reason)]);
-    expect(whyText(mapSentences(value, axes)[0])).toEqual(why);
-    const inside = sweepSheet2(
-      sheet({ params: sheet().params.map((p) => (p.name === 'VD' ? { ...p, max: 1.1 } : p)) }),
-      'VD',
-      'g',
-      demo,
-      3,
-    );
-    expect(mapSentences(inside, axes)).toEqual([]);
-  });
-
-  it('name three reasons, and list the others behind "why"', () => {
-    const map = sweepSheet2(sheet(), 'VD', 'g', demo, 3);
-    const stop = (name: string) => ({
-      failed: [
-        {
-          kind: 'search' as const,
-          path: [],
-          name,
-          cause: map.stops.flat().find((s) => s)!.failed[0].cause,
-        },
-      ],
-    });
-    const said = mapSentences(
-      {
-        ...map,
-        stops: [
-          [stop('a'), stop('a'), stop('b')],
-          [stop('c'), stop('d'), stop('e')],
-          [null, null, null],
-        ],
-      },
-      axes,
-    );
-    expect(said).toHaveLength(4);
-    expect(sentenceText(said[0])).toMatch(/^In 2 of the 9 cells, .*a/);
-    expect(sentenceText(said[3])).toBe('In 2 other cells, the reason is different.');
-    expect(whyText(said[3])).toEqual([
-      'In 1 of the 9 cells, d is outside its table.',
-      'In 1 of the 9 cells, e is outside its table.',
     ]);
   });
 });
