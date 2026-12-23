@@ -20,7 +20,7 @@ import {
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { atHalfMicron, loadLibrary, namedEnds, sheet, table, REFS } from './library.fixtures';
+import { atHalfMicron, loadLibrary, namedEnds, table, REFS } from './library.fixtures';
 import { withoutColumns } from '../demo';
 
 // The sheet's common-mode range as two named ends, the form these readers were written against.

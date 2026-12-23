@@ -267,7 +267,7 @@
       "name": "vos",
       "expr": "sqrt((pelgrom_vos(avt, abeta, n__W, L_n, n__gm_id)*n__gm)^2 + (pelgrom_vos(avt, abeta, p__W, L_p, p__gm_id)*p__gm)^2)/gm_tot",
       "unit": "V",
-      "note": "random offset, 1 sigma, an estimate: the N and P mismatch offsets, input-referred, each weighted by its device's share of the composite transconductance, as the noise equation weights each device's noise. An offset at one device's gate moves the output current by that device's gm, and the input sees gm_tot, so a device with little of the transconductance contributes little of the offset. Adding the two unweighted would overstate it"
+      "note": "random offset, 1 sigma, an estimate: the offset between two matched inverters, as on the two sides of a pseudo-differential pair, while this sheet draws one. It combines the N and P mismatch offsets, input-referred, each weighted by its device's share of the composite transconductance, as the noise equation weights each device's noise. An offset at one device's gate moves the output current by that device's gm, and the input sees gm_tot, so a device with little of the transconductance contributes little of the offset. Adding the two unweighted would overstate it"
     },
     {
       "name": "vos_max",

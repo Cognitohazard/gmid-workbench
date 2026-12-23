@@ -369,11 +369,16 @@ describe('tier-3 goldens: differential pair + tail', () => {
 });
 
 describe('tier-3 goldens: degenerated differential pair', () => {
-  const doc = sheet('degenerated-differential-pair.json');
+  // The numbers are worked out with the pair at gm/ID 14. The demo table gives it an offset of about
+  // 4.2 mV at three sigmas there, so the target is loosened to suit.
+  const doc = withParams(sheet('degenerated-differential-pair.json'), {
+    gm_id_in: 14,
+    vos_target: 5e-3,
+  });
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: the bias reference programmed to I_tail = 22 µA at gm/ID 14 and 0.5 µm, the tail
-  // device on its gate, the pair at gm/ID 14 and L 2 µm with R_s 12 kΩ in each source, V_out 0.9,
-  // CM_dc 1.15. The two resistors meet at the tail node, which is the variable the common mode is
+  // The other values are the defaults: the bias reference programmed to I_tail = 22 µA at gm/ID 14
+  // and 0.5 µm, the tail device on its gate, the pair at L 2 µm with R_s 12 kΩ in each source,
+  // V_out 0.9, CM_dc 1.15. The two resistors meet at the tail node, which is the variable the common mode is
   // solved through; the pair's source sits one resistor drop above it.
   const I_TAIL = 22e-6;
   const R_S = 12000;
@@ -431,8 +436,10 @@ describe('tier-3 goldens: degenerated differential pair', () => {
     expect(res.values.I_q).toBe(res.values.tail__id);
   });
 
-  it('offset improves by exactly the degeneration factor', () => {
-    expect(relErr(res.values.vos / res.values.vos_undeg, 1 / nDeg)).toBeLessThan(1e-3);
+  it('the offset of the pair reaches the input in full', () => {
+    // At equal currents the two resistor drops cancel, so neither R_s nor n_deg is in the offset.
+    const { avt, abeta, in__W, vos } = res.values;
+    expect(relErr(vos, Math.hypot(avt, abeta / 14) / Math.sqrt(in__W * L_IN))).toBeLessThan(1e-12);
   });
 
   it('input noise takes the device at its gate and the resistor through the source', () => {
@@ -827,12 +834,13 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
 });
 
 describe('tier-3 goldens: folded cascode OTA', () => {
-  // The demo table needs a smaller pair for the same gm/ID than silicon does, so its offset is
-  // about 20 mV at three sigmas, and the target is loosened to suit.
-  const doc = withParams(sheet('folded-cascode-ota.json'), { vos_target: 21e-3 });
+  // The numbers are worked out with the pair at gm/ID 14. The demo table needs a smaller pair for
+  // the same gm/ID than silicon does, so its offset is about 28 mV at three sigmas, and the target
+  // is loosened to suit.
+  const doc = withParams(sheet('folded-cascode-ota.json'), { gm_id_in: 14, vos_target: 30e-3 });
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 8 and 0.5 µm, the tail
-  // device on its gate, gm/ID in 14 / casc 10 / cs 8; the cascodes at 0.5 µm, the input pair, the
+  // The other values are the defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 8
+  // and 0.5 µm, the tail device on its gate, gm/ID casc 10 / cs 8; the cascodes at 0.5 µm, the input pair, the
   // folding sources and the output mirror at 1 µm; V_out 0.9, the tail node constrained so CM_in
   // lands on CM_dc 1.05. The folding sources sit on a PMOS bias line derived from the reference:
   // an NMOS mirror output at K_p = 0.5 times the reference's width sinks its current from a PMOS
@@ -1065,6 +1073,21 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // few tens of microvolts, so the closed form is met to 5e-2 of that half millivolt.
     expect(res.values.vos_sys).toBe(Math.abs(res.values.inr__vgs - res.values.in__vgs));
     expect(relErr(res.values.vos_sys, Math.abs(rest.delta))).toBeLessThan(5e-2);
+  });
+
+  it('random offset counts the pair, the output mirror and the two folding sources', () => {
+    // Each pair of transistors has hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L) between its two gates.
+    // The mirror and the folding sources reach the input through gm over the pair's gm.
+    const v = res.values;
+    const pair = (W: number, len: number, gmId: number): number =>
+      Math.hypot(v.avt, v.abeta / gmId) / Math.sqrt(W * len);
+    const input = Math.hypot(
+      pair(v.in__W, L_IN, v.in__gm / v.in__id),
+      pair(v.in__W, L_IN, v.inr__gm / v.inr__id),
+    );
+    const mirror = (pair(v.nmir_r__W, L_CS, 8) * v.nmir_r__gm) / v.gm_pair;
+    const fold = (pair(v.pcs__W, L_CS, v.pcs__gm / v.pcs__id) * v.pcs__gm) / v.gm_pair;
+    expect(relErr(v.vos, Math.hypot(input / Math.SQRT2, mirror, fold))).toBeLessThan(1e-12);
   });
 
   it('the supply carries the two folding branches, and the tail current runs through them', () => {
