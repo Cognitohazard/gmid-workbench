@@ -50,6 +50,15 @@ test('the choices are ranked by how far they move a requirement, and a click on 
   await expect(sp.locator('[data-range]')).toHaveText(['', '', '', '', '', '', '']);
   await expect(sp.locator('[data-feasible-bar="open"]')).toHaveCount(7);
 
+  // The first column is read at the end of the operating range where its requirement is worst, and the
+  // others at the design point.
+  const [first, ...others] = await sp
+    .locator('th[data-column] button')
+    .evaluateAll((heads) => heads.map((h) => h.getAttribute('title')));
+  expect(first).toMatch(/^input headroom · CM_dc\s=\s1\.35\sV$/);
+  expect(others).toContain('gain · the design point');
+  for (const title of others) expect(title).toMatch(/ · the design point$/);
+
   // The offset moves most with the gm/ID of the input pair. The tail current alone sets no gain, so
   // it is last by the gain, and its change reads 0.00.
   const size = (text: string) => Math.abs(Number(text.replace('\u2212', '-')));

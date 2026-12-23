@@ -50,8 +50,6 @@ import {
 } from '../sheet';
 import { linesOf } from '../sheet/lines';
 import { setBy } from '../sheet/nodes';
-import { gmIdRange } from '../lookup';
-import { fixTable } from '../series';
 
 /** The step a length can be drawn in where no table gives one [m]. */
 export const DEFAULT_DRAWING_GRID = 5e-9;
@@ -59,7 +57,7 @@ export const DEFAULT_DRAWING_GRID = 5e-9;
 /** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
  *  change to either that can move a found length raises it, so that every stored length is found
  *  again. A change that rewrites the pinned library numbers (library.pin.test.ts) is such a change. */
-const METHOD = 1;
+const METHOD = 3;
 
 // --- the result ----------------------------------------------------------------------------------
 
@@ -429,6 +427,8 @@ function nodesOf(report: {
 
 /** The side of a value that a search goes to: the higher values, or the lower ones. */
 type Way = 1 | -1;
+/** The side that the preferred end is on. */
+const sideOf = (prefer: 'min' | 'max'): Way => (prefer === 'min' ? -1 : 1);
 
 /** A value at which every requirement passes, and what fails one step before it on the way there. */
 interface Passes {
@@ -751,10 +751,9 @@ class ChoiceSearch {
   }
 
   #never(b: Blocker): NoValue {
-    if (b.id === undefined) return { why: 'no-answer', by: this.limit(b, this.#stops[0]) };
+    if (b.id === undefined) return { why: 'no-answer', by: this.limit(b) };
     const seen = this.#marginsOf(b);
-    if (!seen.length)
-      return { why: 'no-answer', by: this.limit({ point: b.point }, this.#stops[0]) };
+    if (!seen.length) return { why: 'no-answer', by: this.limit({ point: b.point }) };
     const best = seen.reduce((a, c) => (c.marginPct > a.marginPct ? c : a));
     return { why: 'never', by: this.limit(b), best, span: spanOf(seen) };
   }
@@ -767,7 +766,7 @@ class ChoiceSearch {
     const { value } = this.steps;
     const far = by && {
       at: value(at),
-      by: this.limit(by),
+      by: this.limit(by, at),
       ...(fails === undefined ? {} : { fails: value(fails) }),
       ...(again === undefined ? {} : { again: value(again) }),
     };
@@ -860,17 +859,21 @@ class ChoiceSearch {
     });
   }
 
-  /** `b` for a reader. That a point has no answer comes with the reason, at the value `n` or at one
-   *  that was evaluated. */
-  limit(b: Blocker, n?: number): Limit {
-    const known = [...this.#seen.values()].flatMap((at) => at[b.point] ?? []);
-    const r =
-      n === undefined ? known.find((k) => b.id !== undefined || k.reason) : this.#read(n, b.point);
+  /** `b` for a reader. That a point has no answer comes with the reason at the first value that has
+   *  none, from the value at `from` on to one side. A design can have no answer for one reason below
+   *  a range and for another above it. */
+  limit(b: Blocker, from = this.#stops[0], way: Way = this.#away): Limit {
+    const known = [...this.#seen]
+      .flatMap(([n, at]) => (at[b.point] ? [{ n, ...at[b.point]! }] : []))
+      .sort((x, y) => way * (x.n - y.n));
+    const corner = known.find((r) => r.corner)?.corner;
+    const reason =
+      b.id === undefined && known.find((r) => way * (r.n - from) >= 0 && r.reason)?.reason;
     return {
       ...(b.id === undefined ? {} : { id: b.id }),
       at: this.probe.points[b.point],
-      ...(r?.corner ? { corner: r.corner } : {}),
-      ...(b.id === undefined && r?.reason ? { reason: r.reason } : {}),
+      ...(corner ? { corner } : {}),
+      ...(reason ? { reason } : {}),
     };
   }
 
@@ -882,8 +885,9 @@ class ChoiceSearch {
     const { stops, value } = this.steps;
     const ends = [this.#marginAt(stops[0], b), this.#marginAt(stops[stops.length - 1], b)] as const;
     const seen = this.#marginsOf(b);
+    const { near, far } = limits;
     return {
-      ...this.limit(b),
+      ...(near === undefined ? this.limit(b, far) : this.limit(b, near, sideOf(this.prefer))),
       ...(from === undefined ? {} : { from: value(from) }),
       ...(to === undefined ? {} : { to: value(to) }),
       ...(seenTo === undefined ? {} : { seenTo: value(seenTo) }),
@@ -942,18 +946,26 @@ interface Place {
 
 /** The most that gm/ID moves between two values that are tried [1/V]. */
 const GM_ID_STEP = 1.5;
-/** How many equal steps any other range is tried in. */
+/** How many steps any other range is tried in. */
 const STEPS = 8;
 
-/** `count` equal steps of the range from `lo` to `hi`, on a scale that also holds the value `here`. */
-function equalSteps(lo: number, hi: number, count: number, here: number): Steps {
+/** `count` steps of the range from `lo` to `hi`, on a scale that also holds the value `here`: equal
+ *  ratios where a designer reads the range on a logarithmic scale, and equal differences otherwise. */
+function evenSteps(
+  lo: number,
+  hi: number,
+  count: number,
+  here: number,
+  read: SearchedRange['scale'],
+): Steps {
   const scale =
     Math.min(lo, here) > 0
       ? digitScale
       : evenScale(10 ** (Math.floor(Math.log10(hi - lo)) - DIGITS + 1), false);
-  const inner = Array.from({ length: count - 1 }, (_, i) =>
-    Math.round(scale.at(lo + ((hi - lo) * (i + 1)) / count)),
-  );
+  const inner = Array.from({ length: count - 1 }, (_, i) => {
+    const part = (i + 1) / count;
+    return Math.round(scale.at(read === 'log' ? lo * (hi / lo) ** part : lo + (hi - lo) * part));
+  });
   const [first, last] = [scale.at(lo), scale.at(hi)];
   const stops = [first, ...new Set(inner.filter((n) => n > first && n < last)), last];
   return { ...scale, stops };
@@ -1008,7 +1020,7 @@ function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
     const held = [value(Math.ceil(at(table[0]))), value(Math.floor(at(table[1])))] as const;
     const { lo, hi, ends } = inside(held, 'table');
     if (!(lo < hi)) return undefined;
-    const steps = equalSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), p.value);
+    const steps = evenSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), p.value, 'linear');
     return { steps, ends, scale: 'linear' };
   }
 
@@ -1016,18 +1028,19 @@ function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
   const hi = max ?? p.max;
   if (lo === undefined || hi === undefined || !(lo < hi)) return undefined;
   const current = p.unit === 'A';
+  const scale = lo > 0 && (current || hi / lo >= 10) ? 'log' : 'linear';
   return {
     steps: {
-      ...equalSteps(lo, hi, STEPS, p.value),
+      ...evenSteps(lo, hi, STEPS, p.value, scale),
       ...(current ? { current: true as const } : {}),
     },
-    scale: lo > 0 && (current || hi / lo >= 10) ? 'log' : 'linear',
+    scale,
     ends: [min === undefined ? 'sweep' : 'range', max === undefined ? 'sweep' : 'range'],
   };
 }
 
-/** The lowest and the highest gm/ID that the table gives the transistor below `chain`, at its length
- *  and its voltages in the design as it is. Undefined where it is not sized. */
+/** The lowest and the highest gm/ID that the table gives the transistor at `chain`, at its length and
+ *  its voltages in the design as it is. Undefined where it is not sized. */
 function gmIdsOf(
   probe: PointProbe,
   chain: readonly { readonly name: string }[],
@@ -1035,11 +1048,7 @@ function gmIdsOf(
   let at: Pick<SheetBlockReport, 'sizing' | 'blocks'> | undefined = probe.at({}, probe.points[0])
     .run.result;
   for (const { name } of chain) at = at?.blocks?.find((b) => b.name === name);
-  const [table] = probe.tables(chain);
-  const sized = at?.sizing;
-  if (!table || !sized?.ok) return undefined;
-  // A diode-connected transistor has its drain at its gate.
-  return gmIdRange(fixTable(table, { vds: sized.vgs, ...sized.bias }), sized.L);
+  return at?.sizing?.gmIds;
 }
 
 /** The lengths that the search steps through: those every table stores between the ends of what the
@@ -1156,7 +1165,7 @@ export function searchLengths(
         prefer,
         range: place.length,
         ...(found ? { value: place.steps.value(found.at) } : { none: got as NoValue }),
-        ...(found?.by ? { by: search.limit(found.by) } : {}),
+        ...(found?.by ? { by: search.limit(found.by, found.at, sideOf(prefer)) } : {}),
         ...search.asked(),
         beside,
         ...more,
@@ -1257,11 +1266,11 @@ export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange
   const search = new ChoiceSearch(name, 'min', probe, steps, {});
   const got = search.around(steps.at(p.value));
   if ('why' in got) return { name, searched, none: got };
-  const end = ({ at, by, fails, again }: End): RangeEnd => ({
+  const end = ({ at, by, fails, again }: End, way: Way): RangeEnd => ({
     at: value(at),
-    ...(by ? { by: search.limit(by) } : {}),
+    ...(by ? { by: search.limit(by, at, way) } : {}),
     ...(fails === undefined ? {} : { fails: value(fails) }),
     ...(again === undefined ? {} : { again: value(again) }),
   });
-  return { name, searched, ends: [end(got[0]), end(got[1])] };
+  return { name, searched, ends: [end(got[0], -1), end(got[1], 1)] };
 }

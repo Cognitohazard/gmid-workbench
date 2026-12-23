@@ -353,7 +353,7 @@ design. Then it gives one or two values, each after a dot. Each name in the line
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A design that complies at several conditions** counts them, as in `Compliant at 5 of 5
-conditions`. Each value then has its corner, because the corners differ in condition.
+  conditions`. Each value then has its corner, because the corners differ in condition.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -915,9 +915,11 @@ where you read it (`ValueField.svelte`). After an edit the old changes stay in g
 are there. When a cell has no number, a `why` marker opens the reason in place (`Why.svelte`).
 
 **One requirement orders the rows,** the largest change first. At first it is the one that the line
-under the title names. A click on the head of a column orders the rows by that column. When the
-design fails and all the ranges are known, the choices that have a range come first, because each of
-them can repair the design alone. The choices whose limits cross follow.
+under the title names. That column is read at the end of the operating range where the requirement is
+worst, and every other column at the design point. When you point at the head of a column, it says
+where, for example `gain · the design point`. A click on a head orders the rows by that column. When
+the design fails and all the ranges are known, the choices that have a range come first, because each
+of them can repair the design alone. The choices whose limits cross follow.
 
 In a panel narrower than 44rem, each choice has three lines. The first has the name, the value and one
 change, the second has the bar, and the third has the range between its two limits. A list in the head

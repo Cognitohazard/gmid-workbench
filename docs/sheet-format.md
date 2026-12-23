@@ -361,8 +361,8 @@ wherever the device is read:
   the swept range to carry its current: the table does not show that the hardware fails there,
   only that it does not reach.
 - **In a sweep**, a sample with a read beyond the table carries its records (`outside[i]`); the
-  margins that read the device are `null` there, the sample is never part of a feasible range, and a
-  range that ends at such a sample says so (`belowOutside` / `aboveOutside`) instead of naming a
+  margins that read the device are `null` there, the sample is never part of a passing window, and a
+  window that ends at such a sample says so (`belowOutside` / `aboveOutside`) instead of naming a
   failing check. A 2-D sweep marks each cell the same way. The sample's `stops` entry names the
   device as the cause.
 - **In a sensitivity**, a probe that reads beyond the table is not used; the entry says so in
@@ -2003,8 +2003,9 @@ length also finds this range, and these rules hold:
   it closes in on the value where that requirement just holds. The complete design is then checked at
   that value, at every checked point. When a different requirement fails there, the search goes on from
   that one. A length ends on the drawing grid, and any other choice to four digits.
-- **What passes.** This is the same as for a found length. A requirement that fails with the same margin
-  at every value tried ends no range. So a design whose verdict is non-compliant can still have one.
+- **What passes.** Every critical requirement counts, also one that this choice does not move. While such
+  a requirement fails, the choice has no feasible range. A found length leaves such a requirement to the
+  verdict instead.
 - **Where the present value fails.** The result is the feasible range nearest to it.
 - **Where no value passes.** The result names the two requirements whose limits cross, or the one that
   fails at every value tried. Neither is a proof that no value exists, because the search tries only
@@ -2012,7 +2013,9 @@ length also finds this range, and these rules hold:
 - **Other choices.** They stay as they are, and so does every found length.
 
 Between the two ends the search tries some values and not all. So a requirement can fail in a short
-stretch inside the range, and the search can miss it.
+stretch inside the range, and the search can miss it. It tries the lengths that the tables hold, and
+gm/ID in equal steps of at most 1.5 S/A. It tries any other range in eight steps. These steps are equal
+ratios for a current, and for a range of a decade or more, where the range starts above zero.
 
 ```js
 const range = feasibleRange('I_tail', doc, device, keys, deviceOf, refs, base);
@@ -2996,23 +2999,22 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
 
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
 parameter the design passes, to better than the sample spacing: pass `{ windows: true }` to `sweepSheet` or
-`sweepAtCondition` and the result carries `windows`. It has one feasible range for each stretch of the
-sweep where every critical check holds. On a corner-check sweep, that is where the sized design complies.
-These ranges judge the design point only. The [feasible range of a choice](#the-feasible-range-of-a-choice) also
-covers the ends of the operating range and every checked condition, so it can be shorter. An edge that
-lies between two
+`sweepAtCondition` and the result carries `windows`, one per stretch of the range where every critical
+check holds (on a corner-check sweep, where the sized design complies). An edge that lies between two
 samples is located by halving the gap between them eight times — a ten-thousandth of the range at
-the default 41 samples — and is the last passing value found, so a feasible range never claims a value
+the default 41 samples — and is the last passing value found, so a window never claims a value
 that fails. Each edge inside the range names the critical checks that fail just past it (`below`,
 `above`). An empty list there means that the engine has no design just past the edge, and
 `belowStop` or `aboveStop` holds the cause, for example a device outside its table or a search
 that found no solution. A spec written as an inequality is the
-author's to place inside its feasible range: `p_2X >= floor` leaves `I_REF` a range whose lower edge is the
+author's to place inside its window: `p_2X >= floor` leaves `I_REF` a window whose lower edge is the
 current that puts the pole on its floor, and the parameter is set inside it, rounded the way the design
 needs. Pinning costs a few evaluations per edge, at the design point only, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
 charts. A
-stretch narrower than the sample spacing between two failing samples is not seen.
+stretch narrower than the sample spacing between two failing samples is not seen. A window judges the
+design point only. The [feasible range of a choice](#the-feasible-range-of-a-choice) also covers the ends
+of the operating range and every checked condition, so it can be shorter.
 
 **Why a sample has no design.** For each sample of a sweep and each cell of a map, `stops` holds the
 failed items that leave it with no design. It is null where the sample has one. `stopClause`,
@@ -3229,7 +3231,7 @@ target. The gate capacitance `cgg` of the sized device loads the output too, so 
 `2*pi*GBW_target*CL` misses the target. The factor `1 + gbw_margin` makes up for that. The
 advisory check compares the thermal noise with its target. It shows a miss and leaves the verdict
 alone. Sweeping `gm_id` traces every check's margin and
-shows the feasible range between the headroom floor (at high `gm/ID`) and the point where the
+shows the feasible window between the headroom floor (at high `gm/ID`) and the point where the
 device runs out of inversion ceiling. A block that only sizes one transistor needs no
 `feasible-inversion` check (see [A block of one transistor](#a-block-of-one-transistor)).
 

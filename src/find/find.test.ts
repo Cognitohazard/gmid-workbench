@@ -8,8 +8,10 @@
 import { describe, expect, it } from 'vitest';
 import { conditionLabelIn, groupDevices, runConditions } from '../corners';
 import { generateDemoDevice, VA_PER_L } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import {
   lineText as rawText,
+  evaluateSheet,
   resolvedSheet,
   sanitizeSheet,
   standardProblems,
@@ -369,8 +371,8 @@ describe('no length', () => {
 });
 
 describe('the feasible range of a choice', () => {
-  const range = (doc: SheetDoc, name: string) => {
-    const { ends, ...r } = feasibleRange(name, doc, device, [TT], () => undefined);
+  const range = (doc: SheetDoc, name: string, dev = device) => {
+    const { ends, ...r } = feasibleRange(name, doc, dev, [TT], () => undefined);
     return { ...r, ends: ends?.map(({ fails: _, ...e }) => ({ ...e, by: e.by?.id })) };
   };
   /** The amplifier with every length typed, and each of `more` as a choice. */
@@ -431,6 +433,29 @@ describe('the feasible range of a choice', () => {
     expect(known.get('gmid')).toEqual(searched);
   });
 
+  it('of the gm/ID of a diode-connected transistor goes over what its own sizing can reach', () => {
+    // Its drain is at its gate. This device has a triode region, so the lowest gm/ID at the highest
+    // gate voltage depends on the drain voltage there.
+    const [triode] = groupDevices([
+      generateEkvDevice({ lengths: [0.18e-6, 0.5e-6], vsb: { min: 0, max: 0.05, step: 0.05 } }),
+    ]);
+    const diode = (value: number): SheetDoc => {
+      const doc = biased(value);
+      doc.params.find((p) => p.name === 'Av_target')!.value = 0.01;
+      const { vds: _, ...givens } = doc.givens!;
+      return { ...doc, givens: { ...givens, diode: true } };
+    };
+    const sized = (value: number) => evaluateSheet(diode(value), triode.conditions[0]).sizing?.ok;
+    const { searched, ends } = range(diode(12), 'gmid', triode);
+    const { lo, hi } = searched!;
+    expect([0.99, 1, 1.01].map((k) => sized(lo * k))).toEqual([false, true, true]);
+    expect([0.99, 1, 1.01].map((k) => sized(hi * k))).toEqual([true, true, false]);
+    expect(ends).toEqual([{ at: lo }, { at: hi }]);
+    // The present value moves neither end.
+    for (const value of [3, 25])
+      expect(range(diode(value), 'gmid', triode).searched).toEqual(searched);
+  });
+
   it('is written with every digit of a length, and the unit once where the ends share it', () => {
     const text = (unit: string, lo: number, hi: number, displayUnit?: string): string =>
       feasibleText({ name: 'x', ends: [{ at: lo }, { at: hi }] }, {
@@ -480,6 +505,31 @@ describe('the feasible range of a choice', () => {
       { at: 19, by: 'dip', again: expect.closeTo(17, 0) },
       { at: 21.7, by: 'top' },
     ]);
+  });
+
+  it('says at each end why the design has no answer beyond it', () => {
+    // The drain voltage leaves the table above 1 V, and the drain current is negative below 0.2 V.
+    const doc = typed(
+      1,
+      [],
+      [
+        {
+          name: 'V_x',
+          value: 0.5,
+          unit: 'V',
+          role: 'choice',
+          class: 'independent',
+          min: 0.01,
+          max: 1.6,
+        },
+      ],
+    );
+    doc.givens = { ...doc.givens!, vds: 'V_x', id: '20u*(V_x - 0.2)' };
+    const { ends } = feasibleRange('V_x', doc, device, [TT], () => undefined);
+    expect(ends?.map((e) => e.at)).toEqual([0.2001, 1]);
+    const why = ends!.map((e) => e.by?.reason?.map(lineText).join(' '));
+    expect(why[0]).toBe('The device of this sheet cannot be sized.');
+    expect(why[1]).toMatch(/drain-source voltage of 1\.0/);
   });
 
   it('is found where it is one value wide and no tried value is in it', () => {
@@ -556,8 +606,22 @@ describe('the feasible range of a choice', () => {
     );
     expect(range(loaded, 'I_d').ends).toEqual([
       { at: 2e-6 },
-      { at: 22e-6, by: 'dip', again: 52e-6 },
+      { at: 22e-6, by: 'dip', again: 51.55e-6 },
     ]);
+  });
+
+  it('of a current is found where it is a small part of two decades, from both sides', () => {
+    // The gain target of a common-gate stage, for example, holds only between two currents.
+    const stage = (value: number): SheetDoc => {
+      const doc = typed(
+        1,
+        [check('band', '(I_d - 15.2u)*(25.67u - I_d)', '>=', '0')],
+        [{ name: 'I_d', value, unit: 'A', role: 'choice', min: 2e-6, max: 200e-6 }],
+      );
+      return { ...doc, givens: { ...doc.givens!, id: 'I_d' } };
+    };
+    for (const value of [40e-6, 3e-6])
+      expect(range(stage(value), 'I_d').ends?.map((e) => e.at)).toEqual([15.2e-6, 25.67e-6]);
   });
 
   it('checks the ends of the operating range and every condition, and names where the limit is', () => {

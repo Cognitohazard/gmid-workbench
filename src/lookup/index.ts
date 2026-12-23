@@ -443,9 +443,6 @@ export function gmIdRange(table: DeviceTable, L: number): readonly [number, numb
   return [xmin, xmax];
 }
 
-/** The highest gm/ID over the fixed-L slice (gmIdRange). */
-export const gmIdCeiling = (table: DeviceTable, L: number): number => gmIdRange(table, L)[1];
-
 /** A curve over vgs oriented for inversion, and its turns where it is read from strong inversion. */
 export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
 

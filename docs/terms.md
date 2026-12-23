@@ -514,8 +514,8 @@ proves that each unknown is set exactly once and that each name resolves. See
 ## Sweep
 
 In a table, a sweep is an axis column with two or more values. In a sheet, a sweep evaluates the
-design across the range of one parameter. The end of a feasible range that lies between two samples
-is located by bisection. The map is the sweep of two parameters. See
+design across the range of one parameter. The edge of a window that lies between two samples is
+located by bisection. The map is the sweep of two parameters. See
 [Sweeps](sheet-format.md#sweeps).
 
 ## Table

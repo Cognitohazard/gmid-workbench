@@ -32,7 +32,6 @@ import {
   bindingCheck,
   limitingCheck,
   tightestRequirement,
-  rangeEndCheck,
   sheetSensitivities,
   withParams,
   isHardCheck,
@@ -5139,8 +5138,7 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['non-compliant', 'compliant']);
     // Nothing binds where the design was sized, so the feasibility question names no check...
     expect(bindingCheck(res)).toBeUndefined();
-    // ...and the range end's failure is named with its end, or by asking that run itself.
-    expect(rangeEndCheck(res)?.id).toBe('lo@node-floor');
+    // ...and the run of the range end names what fails there.
     expect(bindingCheck(res.rangeEnds![0])?.id).toBe('node-floor');
   });
 
@@ -5156,7 +5154,6 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(res.rangeEnds?.[0].error).toMatch(/^No value of x from 0 to 10 makes y equal to/);
     // no failing CHECK anywhere — the cause is the solve, so there is no check to name
     expect(bindingCheck(res)).toBeUndefined();
-    expect(rangeEndCheck(res)).toBeUndefined();
     // the failed range end does not leak error warnings into the base result
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
   });
@@ -5540,7 +5537,6 @@ describe('limitingCheck — the check closest to breaking', () => {
     expect(res.rangeEnds![0].checks[0].status).toBe('na');
     expect(limitingCheck(res)?.id).toBe('ceiling');
     expect(bindingCheck(res)).toBeUndefined();
-    expect(rangeEndCheck(res)).toBeUndefined();
   });
 
   it('has nothing to name when every hard check is na', () => {

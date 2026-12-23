@@ -2061,11 +2061,15 @@
       .filter((id) => id !== firstCheck?.id);
     const { id, at } = firstCheck ?? {};
     const key = at?.rangeEnd === undefined ? id : `${at.rangeEnd}${RANGE_END_SEP}${id}`;
-    return [...new Set([...(key === undefined ? [] : [key]), ...own])].map((k, i) => ({
-      id: k,
-      name: checkLabelOf(rr.doc, i === 0 && id !== undefined ? id : k),
-      title: checkIdText(k),
-    }));
+    // Where the design is sized (choiceHost).
+    const sizedAt = baseKey ?? keys[0];
+    const place = (rangeEnd?: string): string[] =>
+      sizedAt ? [lineText(limitPlace({ at: { key: sizedAt, rangeEnd } }, findWords))] : [];
+    return [...new Set([...(key === undefined ? [] : [key]), ...own])].map((k, i) => {
+      const first = i === 0 && id !== undefined;
+      const name = checkLabelOf(rr.doc, first ? id : k);
+      return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
+    });
   });
   const choices = choiceHost({
     evaluator,
