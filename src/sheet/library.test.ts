@@ -24,6 +24,7 @@ import type { DeviceTable } from '../types';
 import { runSheet, validateSheet, withParams } from './index';
 import { NODE_TOL, placementsOf, wiringRefusal } from './nodes';
 import { resolveSheetRefs } from './resolve';
+import { sizedNetlist, spiceText } from './spice';
 import {
   outsideIn,
   docExpressions,
@@ -1623,6 +1624,37 @@ describe('sheet library: the netlist', () => {
     // The sheets that declare no circuit are exactly the abstractions listed above.
     const none = LIBRARY.filter(({ doc }) => doc.nodes === 'none').map(({ file }) => file);
     expect(none.sort()).toEqual([...NOT_A_CIRCUIT].sort());
+  });
+
+  it('a load or compensation capacitor a circuit types is an element, written once in its netlist', () => {
+    // The capacitors each sheet draws, by the param that gives the value: one for each output, and
+    // one for each path across a second stage. Written down from the circuits.
+    const PER_SIDE = [
+      'multistage/fd-two-stage-ota.json',
+      'otas/degenerated-differential-pair.json',
+      'otas/differential-pair-tail.json',
+    ];
+    const off: string[] = [];
+    let sheets = 0;
+    for (const { file, doc, res } of EVALUATED) {
+      const typed = doc.params.map((p) => p.name).filter((n) => n === 'CL' || n === 'Cc');
+      if (doc.nodes === 'none' || !typed.length) continue;
+      sheets++;
+      const sides = PER_SIDE.includes(file) ? 2 : 1;
+      const net = sizedNetlist(resolveSheetRefs(doc, REFS).doc, res!);
+      const caps = net.elements.filter((e) => e.kind === 'C');
+      for (const n of typed)
+        if (caps.filter((e) => e.expr === n && e.value === res!.values[n]).length !== sides)
+          off.push(`${file}: ${n} is not drawn ${sides} time(s)`);
+      const cards = spiceText(net)
+        .split('\n')
+        .filter((l) => /^C(?!loop_)/.test(l))
+        .map((l) => l.split(/ +/).slice(1, 3).sort().join(' '));
+      if (cards.length !== typed.length * sides || new Set(cards).size !== cards.length)
+        off.push(`${file}: the netlist writes ${cards.join(', ')}`);
+    }
+    expect(off).toEqual([]);
+    expect(sheets).toBe(17);
   });
 
   it('no sheet carries the earlier gate wiring: a gate tie is a node two gates share', () => {

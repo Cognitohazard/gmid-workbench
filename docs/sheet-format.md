@@ -123,6 +123,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
 | `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#voltages-the-sheet-imposes-levels)). |
 | `elements`, `ports`, `analyses` | optional | Components other than transistors (resistors, capacitors, ideal sources), the nodes a parent may connect, and small-signal analyses: accepted and shape-checked, not yet read (see [Components, ports and analyses](#components-ports-and-analyses)). |
+| `findOrder` | array of string, optional | The lengths that the search finds, by name, in the order it finds them. It names each parameter with `prefer` once. Required when two or more parameters carry `prefer` (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
 | `feedback` | object, optional | The nodes with an imposed voltage that a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
 
 Evaluation runs in one pass: seed the params, compose any children, size the device, evaluate
@@ -160,6 +161,9 @@ Each entry in `params` is a named scalar input:
 | `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
+| `prefer` | `"min"` \| `"max"`, optional | Gives this choice to the search: the app finds the length nearest that end at which every hard requirement passes. Only a choice that is the length of a device may carry it (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
+| `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search stays inside it. Absent: the lengths that the tables hold. |
+| `found` | object, optional | `{ "value": …, "for": … }`: the length that the search found, and a fingerprint of the inputs it was found for. The app writes it. |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
 | `hold` | string, optional | Names the quantity that stays fixed in a corner check, and makes this parameter the one re-solved to keep it there. For a node voltage that hangs under a transistor's gate it is the gate voltage, written as the node plus the device's gate-source voltage (see [A node under a gate](#a-node-under-a-gate-hold)); for a current the design point types, it is the balance of the currents that current sets (see [A current the design point chooses](#a-current-the-design-point-chooses)). The parameter stays an ordinary, sweepable input at the design point. |
@@ -787,7 +791,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | Key | Heading | Items | Meaning |
 |-|-|-|-|
 | `not-read` | sheet not read | any | The engine cannot read the sheet or one entry. Examples are a format that it does not read, a reference that the library does not hold, a field that is not valid and a device with no table. |
-| `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. |
+| `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. So does a length with `prefer` for which no value was found. |
 | `outside-table` | outside the table | device | The device is asked for a point that its table does not hold. |
 | `cannot-evaluate` | cannot be calculated | any | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
 | `no-solution` | no solution (proved) | search | The search read the whole physical range of a node voltage, found no sign change, and showed that the relation moves one way there. |
@@ -1334,8 +1338,11 @@ How each kind is counted:
 | `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. R > 0 |
 | `C` | nothing at DC. C ≥ 0 |
 
-A component's value written as an expression may read params classed `independent` or `assumed`
-and equations of them, never a device quantity, a solved relation or an analysis.
+The value of a resistor or a source, written as an expression, may read params classed `independent`
+or `assumed` and equations of them, never a device quantity, a solved relation or an analysis. A
+capacitor carries no DC current, so its value changes no node voltage and no current. Its value may
+read any param, equation or device quantity of the sheet, such as `CL + in__cgg`. It is refused where
+it reads a name that nothing on the sheet defines, or an analysis.
 
 `ports` are the nodes a parent may connect (see [Naming the nodes](#naming-the-nodes-nodes)): a port
 is never reported as floating, and a port of the sheet the check runs on is not summed. `analyses`
@@ -1496,9 +1503,9 @@ Each device's operating point can be added as comments. The app's export dialog 
 the engine found and refuses it, quoting the engine's reason, for one it did not. The tools
 in `tools/verify` turn the netlist of every library sheet into an ngspice deck that drives nothing
 but the supplies, the inputs and the nodes the sheet leaves to the application, run it, and
-compare the sheet's figures with the simulation. Most load and compensation capacitors a sheet's
-bandwidth figures read are params rather than drawn capacitors, so the deck writer adds those from
-the params; the 5T OTA draws its load as a capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
+compare the sheet's figures with the simulation. The library sheets draw their load and compensation
+capacitors. The deck writer adds the resistors that a sheet's figures read and its wiring does not
+draw, such as a nulling resistor in series with a compensation capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
 states the deck conventions, the bands and the last results.
 
 ## Closing a bias loop (`solveFor`)
@@ -1748,6 +1755,69 @@ Change `V_B3_set` and the length is found again, with the width where the layout
 [A solved parameter with no range](#a-solved-parameter-with-no-range)). Either way, a drop that needs
 a length past the longest finds no solution, and says so with the relation read at both ends — not a
 width that has quietly drifted from `W_diode`.
+
+### A length found from the requirements (`prefer`)
+
+The requirements of a sheet often limit a length on both sides. In the 5T OTA, the gain needs a load
+length that is long enough, and the saturation of the input pair needs one that is short enough. You
+can give such a length to the search. State which end you prefer, and the search finds the length:
+
+```json
+{ "name": "L_ld", "value": 500e-9, "min": 180e-9, "max": 2e-6, "unit": "m", "role": "choice",
+  "prefer": "min" }
+```
+
+`min` prefers the shortest length, and `max` the longest. The parameter must have the role `choice`
+and be the length of one or more devices of the sheet or of its blocks. `value` stays the length
+that you typed, and `min` and `max` stay the ends of the slider. They do not limit the search.
+
+The search is outside the engine (`src/find/`). It types a trial length, and the engine evaluates one
+complete design with it. These rules hold:
+
+- **The lengths.** The search tries the lengths that the tables store, one after the other from the
+  preferred end. It stops at the first one that passes. Then it closes in between that length and the
+  last one that failed, until the two are one step of the drawing grid apart. The tables give the
+  grid (`drawing_grid`). Where none does, the step is 5 nm, and the result says so.
+- **What passes.** Each hard requirement with one limit must pass at each checked point. The points
+  are the design point and the ends of the operating range, at each selected condition. The design is
+  sized at the base condition and held at the others. An advisory check and an equality (`==`) do
+  not limit the length. A length at which the design has no answer does not pass, and the search
+  goes on.
+- **A requirement that the length cannot move.** A requirement that fails with the same margin at
+  each length does not stop the search. The verdict reports it.
+- **Two lengths or more.** The search finds each length once, in the order of `findOrder`. While it
+  finds one, each later length is at its typed `value`, and each earlier one is at the length found
+  for it. It does not go back to an earlier length.
+
+The search steps through the stored lengths because a requirement does not always move one way with
+the length. On a measured table, the gain can pass, fail and pass again. A stretch that passes can
+also lie completely between two stored lengths, and the search can miss it. So the result says that
+the length passes, and that a requirement fails one grid step before it. It never says that the length
+is the shortest or the longest possible.
+
+If no length passes, the parameter has no value. Everything that reads it is withheld, and the verdict
+is undetermined. The item of the parameter has the cause `not-determined`. The result of the search
+names the two requirements that conflict, or the one that fails at every length tried.
+
+The found length is stored as `found`, and every evaluation reads it: a sweep, the Picker, the
+sensitivity readout and a parent sheet. None of them runs the search again, so each keeps the length
+that was found for the sheet as it is. A sweep of the length itself, an override, or a parent that sets
+it types a value in its place. In `found`,
+`for` stands for all the inputs of the search: the sheet without its words, the content of the tables,
+the conditions and the solver settings. When an input changes, the stored length is out of date, and
+the app finds it again. The engine does not compare the two, so a script does that itself.
+
+A script calls the search and stores what it found:
+
+```js
+const result = findLengths(doc, device, keys, deviceOf, refs, base);
+const next = withFindResult(doc, result);
+```
+
+`result.lengths` has one entry for each length, with the length, what limits it, and the lengths that
+were tried. `searchLengths` gives the same result and can then calculate what each requirement allows
+on the other side (`reasons`), which takes about as long again. `foundIsCurrent(doc, foundFor(…))`
+says whether the stored lengths belong to their inputs. `foundLines` writes the result in sentences.
 
 ### Three ranges
 

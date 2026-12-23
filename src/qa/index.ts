@@ -993,6 +993,11 @@ const HEADER_READING: Readonly<
     unread: 'the sizer does not read it as the 1/f corner',
     severity: 'info',
   },
+  drawingGrid: {
+    expected: 'a number of metres above zero (5e-9, not 5n)',
+    unread: 'a found length is a multiple of 5\u00a0nm instead',
+    severity: 'info',
+  },
 };
 
 /** The value a field was read at from another header of the same file, when it was. */

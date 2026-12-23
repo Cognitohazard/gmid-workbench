@@ -511,6 +511,8 @@
   },
   "elements": [
     { "name": "rs_p", "kind": "R", "between": ["sp", "tail"], "value": "R_s" },
-    { "name": "rs_n", "kind": "R", "between": ["sn", "tail"], "value": "R_s" }
+    { "name": "rs_n", "kind": "R", "between": ["sn", "tail"], "value": "R_s" },
+    { "name": "CL_p", "kind": "C", "between": ["outp", "gnd"], "value": "CL" },
+    { "name": "CL_n", "kind": "C", "between": ["outn", "gnd"], "value": "CL" }
   ]
 }

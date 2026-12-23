@@ -29,7 +29,7 @@
   import { valueWithUnit } from './labels';
   import { pct } from './eng';
   import type { Snippet } from 'svelte';
-  import { mapSentences, type Sentence } from './sweepwords';
+  import { mapSentences, withKept, type KeptLength, type Sentence } from './sweepwords';
 
   let {
     map,
@@ -41,6 +41,7 @@
     onSet,
     xParam = {},
     yParam = {},
+    kept = [],
     sentences,
   }: {
     map: SheetSweep2;
@@ -56,6 +57,8 @@
     styleVersion: number;
     /** A check id in words. */
     checkText: (id: string) => string;
+    /** The found lengths that every cell keeps. */
+    kept?: readonly KeptLength[];
     /** Writes a cell's two values into the sheet. */
     onSet: (x: number, y: number) => void;
     /** Writes sentences with their "why", as under the sweep. */
@@ -540,15 +543,16 @@
       <span data-legend="design"><i class="outline"></i>the design as set</span>
     </div>
     <div class="cap" data-map-caption>
-      {#if failing.length === 1}
-        The requirement that fails on this plane is {failing[0]}.
-      {:else if failing.length}
-        The requirements that fail on this plane are {failing.join(' and ')}.
-      {:else if openCells.length}
-        No hard requirement fails in a cell that has a design.
-      {:else}
-        No hard requirement fails on this plane.
-      {/if}
+      {withKept(
+        kept,
+        failing.length === 1
+          ? `the requirement that fails on this plane is ${failing[0]}.`
+          : failing.length
+            ? `the requirements that fail on this plane are ${failing.join(' and ')}.`
+            : openCells.length
+              ? 'no hard requirement fails in a cell that has a design.'
+              : 'no hard requirement fails on this plane.',
+      )}
       {@render sentences(openCells)}
     </div>
   {/if}

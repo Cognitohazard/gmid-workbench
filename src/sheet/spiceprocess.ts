@@ -1,7 +1,8 @@
 // How each open process is called in an ngspice netlist: the form of a transistor card, the units
-// its width and length take, and the lines that load its models at a corner. The one place the
-// core keeps this; tools/gmid_decks.py builds the characterization decks the tables come from in
-// the same forms, and a test holds the two together. Pure; zero DOM.
+// its width and length take, the lines that load its models at a corner, and what its model names
+// stand for in a netlist that is read. The one place the core keeps this; tools/gmid_decks.py builds
+// the characterization decks the tables come from in the same forms, and a test holds the two
+// together. Pure; zero DOM.
 //
 // Model paths are written relative to PDK_ROOT, the directory the open PDKs are installed in
 // (volare's layout: <PDK_ROOT>/<variant>/libs.tech/ngspice). ngspice reads no environment
@@ -24,6 +25,18 @@ export interface SpiceProcess {
   readonly spiceinit: readonly string[];
 }
 
+/** What a model name of a netlist stands for: what a process says of it, or a designer. */
+export interface SpiceModelFacts {
+  /** A transistor on drain, gate, source and body; a resistor or a capacitor between its first two
+   *  nodes; or something else. */
+  readonly kind?: 'mos' | 'R' | 'C' | 'other';
+  readonly polarity?: 'n' | 'p';
+  /** The metres in one unit of L and W as a netlist writes them. */
+  readonly unit?: number;
+  /** Whether W is the total of all fingers of a transistor or the width of one. */
+  readonly width?: 'all-fingers' | 'one-finger';
+}
+
 /** Six significant figures, as gmid_decks writes a number (`%.6g`). */
 const g6 = (x: number): string => String(Number(x.toPrecision(6)));
 
@@ -37,12 +50,24 @@ const PROCESSES: readonly {
   readonly variants: RegExp;
   readonly nominal: string;
   readonly make: (variant: string) => SpiceProcess;
+  /** Its transistors, with the letter of the channel type as the first group, its capacitors and its
+   *  resistors, by model name. A model that takes its nodes in another order, or its sizes in another
+   *  unit, is left out: some RF transistors and the 20 V ones of sky130. */
+  readonly transistor: RegExp;
+  readonly capacitor: RegExp;
+  readonly resistor: RegExp;
+  /** The metres in one unit of L and W. */
+  readonly unit: number;
 }[] = [
   {
     // Lengths and widths in bare microns: the library sets `.option scale=1.0u`.
     name: 'sky130',
     variants: /^sky130[a-z]$/i,
     nominal: 'sky130A',
+    transistor: /^sky130_fd_pr__(?:esd_|special_)?([np])fet_(?!20v0)/i,
+    capacitor: /^sky130_fd_pr__cap_/i,
+    resistor: /^sky130_fd_pr__res_/i,
+    unit: 1e-6,
     make: (variant) => ({
       name: 'sky130',
       variant,
@@ -64,6 +89,10 @@ const PROCESSES: readonly {
     name: 'gf180mcu',
     variants: /^gf180mcu[a-z]$/i,
     nominal: 'gf180mcuD',
+    transistor: /^([np])(?:fet_0[356]v[03]|mos_[36]p[03])(?:_|$)/i,
+    capacitor: /^(?:cap_[np]mos|cap_mim|[np]moscap|mim)_/i,
+    resistor: /^(?:[np](?:plus|polyf)_[su]|nwell|rm\d|tm\d+k)(?:_|$)/i,
+    unit: 1,
     make: (variant) => ({
       name: 'gf180mcu',
       variant,
@@ -89,6 +118,26 @@ export function spiceProcessOf(pdk: string | undefined): SpiceProcess | undefine
   for (const p of PROCESSES) {
     if (name.toLowerCase() === p.name) return p.make(p.nominal);
     if (p.variants.test(name)) return p.make(`${p.name}${name.slice(-1).toUpperCase()}`);
+  }
+  return undefined;
+}
+
+/**
+ * What the known processes say of a model name in a netlist, or undefined for a name of none of them.
+ * In both, W is the total of all fingers, as their model files pass it to the transistor model.
+ */
+export function spiceModelFacts(model: string): SpiceModelFacts | undefined {
+  for (const p of PROCESSES) {
+    const channel = p.transistor.exec(model)?.[1].toLowerCase();
+    if (channel)
+      return {
+        kind: 'mos',
+        polarity: channel === 'p' ? 'p' : 'n',
+        unit: p.unit,
+        width: 'all-fingers',
+      };
+    if (p.capacitor.test(model)) return { kind: 'C' };
+    if (p.resistor.test(model)) return { kind: 'R' };
   }
   return undefined;
 }

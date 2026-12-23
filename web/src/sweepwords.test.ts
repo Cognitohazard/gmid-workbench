@@ -22,6 +22,8 @@ import {
   type MapNames,
   type Sentence,
   type SweepNames,
+  keptSentence,
+  keptWhileMoved,
 } from './sweepwords';
 
 /** The demo table, whose drain voltages end at 1.2 V. */
@@ -121,6 +123,37 @@ describe('the sentences under a sweep', () => {
       'At 4 of the 13 swept values, the device of this sheet is outside its table.',
     );
     expect(whyText(counted)[0]).toBe('This is the reason at VD = 1.3 V.');
+  });
+
+  it('start with the found lengths that every sample keeps', () => {
+    const kept = [{ name: 'L of ld', value: 345e-9 }];
+    const text = (l: string) => l.replaceAll('\u00a0', ' ');
+    const s = sweep(sheet());
+    const first = (n: SweepNames, windows = s.windows!) =>
+      text(sentenceText(windowSentences(s, windows, [], n)[0]));
+    expect(first({ ...names, kept })).toBe(
+      `With L of ld at 345 nm, the sheet is ${VERDICT_WORDS.feasible} for VD from 0.4 V to 1.2 V.`,
+    );
+    expect(first({ ...names, kept }, [])).toBe(
+      `With L of ld at 345 nm, no value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.feasible} design.`,
+    );
+    const held = sweep(sheet(), ss, tt);
+    expect(
+      text(sentenceText(windowSentences(held, held.windows!, [], { ...names, kept })[0])),
+    ).toMatch(/^With L of ld at 345 nm and the design sized at tt, the design is /);
+    expect(text(keptSentence(kept, true))).toBe(
+      'L of ld stays at 345 nm here, the length found for the design as set. After an edit, it is found again.',
+    );
+    expect(text(keptSentence(kept, false))).toBe(
+      'L of ld stays at 345 nm here. This length is out of date.',
+    );
+    const two = [...kept, { name: 'L of in', value: 500e-9 }];
+    expect(text(keptSentence(two, true))).toBe(
+      'L of ld stays at 345 nm and L of in at 500 nm here, the lengths found for the design as set. After an edit, they are found again.',
+    );
+    expect(text(keptWhileMoved(two))).toBe(
+      'When another choice changes, L of ld stays at 345 nm and L of in at 500 nm. After an edit, they are found again.',
+    );
   });
 
   it('say where the design has no size when a corner check has nothing to check', () => {
