@@ -446,11 +446,31 @@ describe('sheet library: vetting lints', () => {
     expect(bare).toEqual([]);
   });
 
-  it('every check against a target that the designer types decides the verdict, except noise', () => {
-    // The noise values leave out flicker noise, or read it from a typed corner, so a miss there
-    // advises.
-    let seen = 0;
+  it('every check against a typed target decides the verdict, unless it reads the noise of a table', () => {
+    // A noise value of the library leaves out flicker noise, or reads it from a typed corner, so
+    // a miss there advises. A check reads the noise of a table when an equation behind it does.
+    const NOISE = new Set([
+      'sth',
+      'sfl',
+      'svth',
+      'vnth',
+      'svth_m',
+      'vnth_m',
+      'svfl',
+      'vnfl',
+      'fco',
+    ]);
+    const readsNoise = (d: SheetDoc, expr: string, seen = new Set<string>()): boolean =>
+      exprNames(expr).some((name) => {
+        if (NOISE.has(name.split('__').pop()!)) return true;
+        if (seen.has(name)) return false;
+        seen.add(name);
+        const eq = d.equations?.find((e) => e.name === name);
+        return eq !== undefined && readsNoise(d, eq.expr, seen);
+      });
     const offenders: string[] = [];
+    let noise = 0;
+    let decide = 0;
     for (const { file, doc } of LIBRARY) {
       walkDocs(doc, file, (d, path) => {
         const typed = new Set(
@@ -459,13 +479,17 @@ describe('sheet library: vetting lints', () => {
             .map((p) => p.name),
         );
         for (const c of d.checks) {
-          if (!typed.has(c.lhs) && !typed.has(c.rhs)) continue;
-          seen++;
-          if (c.kind === 'advisory' && c.id !== 'noise-spec') offenders.push(`${path}: ${c.id}`);
+          const sides = [c.lhs, c.rhs].map(String);
+          if (!sides.some((x) => exprNames(x).some((n) => typed.has(n)))) continue;
+          const reads = sides.some((x) => readsNoise(d, x));
+          if (reads) noise++;
+          else decide++;
+          if ((c.kind === 'advisory') !== reads) offenders.push(`${path}: ${c.id} is ${c.kind}`);
         }
       });
     }
-    expect(seen).toBeGreaterThan(0);
+    expect(noise).toBeGreaterThan(0);
+    expect(decide).toBeGreaterThan(0);
     expect(offenders).toEqual([]);
   });
 

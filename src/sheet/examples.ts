@@ -281,7 +281,15 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       op: '>=',
       rhs: 'vstar_floor',
     },
-    { id: 'noise-spec', label: 'noise', kind: 'spec', lhs: 'vn_int', op: '<=', rhs: 'vn_target' },
+    // A noise value from the table advises:
+    {
+      id: 'noise-spec',
+      label: 'noise',
+      kind: 'advisory',
+      lhs: 'vn_int',
+      op: '<=',
+      rhs: 'vn_target',
+    },
     {
       id: 'offset-spec',
       label: 'offset',

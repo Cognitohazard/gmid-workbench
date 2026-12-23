@@ -22,6 +22,15 @@
       "note": "DC gain target: 20 (26 dB) is the range of a bare half-micron pair at moderate inversion, the class of a preamplifier or an open-loop transconductor. An example, to be replaced with the design's own spec"
     },
     {
+      "name": "CMRR_target",
+      "label": "CMRR",
+      "value": 1000,
+      "unit": "V/V",
+      "displayUnit": "dB",
+      "role": "spec",
+      "note": "common-mode rejection target: 1000 is 60 dB. An example, to be replaced with the design's own spec"
+    },
+    {
       "name": "GBW_target",
       "label": "GBW",
       "value": 8e6,
@@ -446,11 +455,11 @@
     {
       "id": "cmrr-spec",
       "label": "CMRR",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "CMRR",
       "op": ">=",
-      "rhs": "1000",
-      "note": "estimate: a longer tail L (lower tail gds) lifts CMRR; sim owns the real number"
+      "rhs": "CMRR_target",
+      "note": "an estimate: a longer tail L lowers the output conductance of the tail and raises the CMRR. A simulation confirms the number"
     }
   ],
   "operatingAxes": [
