@@ -1456,7 +1456,12 @@ export interface WidthsNotChecked {
 }
 
 /** The unit of the value of each kind of element. */
-const ELEMENT_UNITS: Readonly<Record<string, string>> = { R: 'ohm', C: 'F', I: 'A', V: 'V' };
+export const ELEMENT_UNITS: Readonly<Record<SheetElement['kind'], string>> = {
+  R: 'ohm',
+  C: 'F',
+  I: 'A',
+  V: 'V',
+};
 
 /**
  * Every place of a doc that holds an authored expression: the givens, constrained and solved params,

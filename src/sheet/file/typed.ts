@@ -14,7 +14,7 @@ import {
   parseDisplay,
   spellUnit,
 } from '../../units';
-import { isConstantName, type CheckOp } from '../types';
+import { ELEMENT_UNITS, isConstantName, type CheckOp } from '../types';
 import type { FileElement, FileParam } from './form';
 import { nodeOfVoltage, withJoinedNames } from './names';
 
@@ -41,13 +41,6 @@ export const quantityField = (transistor: string, quantity: string): Field => ({
   unit: namespaceUnit(quantity),
 });
 
-const UNIT_OF_KIND: Readonly<Record<FileElement['kind'], string>> = {
-  R: 'ohm',
-  C: 'F',
-  I: 'A',
-  V: 'V',
-};
-
 /** The value of a component. It has the name of the component, so an equation can read `R1`. */
 export const componentField = ({
   name,
@@ -56,7 +49,7 @@ export const componentField = ({
 }: Pick<FileElement, 'name' | 'kind' | 'testbench'>): Field => ({
   name,
   owner: testbench ? 'spec' : 'choice',
-  unit: UNIT_OF_KIND[kind],
+  unit: ELEMENT_UNITS[kind],
 });
 
 /** The voltage of a node, such as `V_out`. */
