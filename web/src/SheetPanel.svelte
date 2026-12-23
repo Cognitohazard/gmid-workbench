@@ -60,6 +60,7 @@
     isPureNumberUnit,
     plainNumber,
     formatQuantity,
+    inputVoltage,
     UNIT_SPACE,
     displayConversion,
     operatingPointOf,
@@ -216,6 +217,8 @@
   import ErrorReason from './ErrorReason.svelte';
   import Why from './Why.svelte';
   import { disabledWhy } from './disabled';
+  import InputRangeBar from './InputRangeBar.svelte';
+  import { inputRangeHost } from './inputRangeHost.svelte';
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
@@ -324,9 +327,9 @@
       ),
     ].join('\n'),
   );
-  /** The jobs that this panel asks for itself. The jobs of the table errors are asked for, and their
-   *  failures said, by the error marks (errorHost). */
-  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
+  /** The jobs that this panel asks for itself. The other jobs are asked for, and their failures said,
+   *  by the table errors (errorHost) and by the input range (inputRangeHost). */
+  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice' | 'inputrange'>;
   /** What each kind of job gives, as the subject of a sentence. */
   const JOB_WORDS: Record<PanelJob, string> = {
     run: 'The evaluation of this sheet',
@@ -750,16 +753,43 @@
   );
   const refKey = $derived(refRun?.key);
 
-  // ── The table errors: how far each number can be off because of the spacing of the table points.
-  // They are calculated after the result is on the screen (errorHost.svelte.ts), and only for a
-  // result of the inputs as they are now, so an old mark never stands beside a new number.
-  const errors = errorHost({
-    question: () =>
-      primary && runs.length && runsAnswer?.answered.about === asking
-        ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
-        : undefined,
+  // ── What is calculated after the result is on the screen, in a second worker, and only for a result
+  // of the inputs as they are now.
+  const background = new SheetEvaluator('job');
+  $effect(() => () => background.dispose());
+  const answeredRun = $derived(
+    primary && runs.length && runsAnswer?.answered.about === asking
+      ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
+      : undefined,
+  );
+  const after = {
+    evaluator: background,
+    question: () => answeredRun,
     first: () => refKey,
     paused: () => dragging || waiting,
+  };
+
+  // The input range: the input voltages at which every transistor stays in saturation.
+  const inputV = $derived(inputVoltage(cfg, refs));
+  const inputRange = inputRangeHost({
+    ...after,
+    has: () => inputV !== undefined,
+    sheet: () => sheetSlot,
+    keys: () => runs.filter((r) => r.result).map((r) => r.key),
+    where: (key, set) =>
+      [condText(key), ...Object.entries(set).map(([name, v]) => paramAt(name, v))].join(', '),
+  });
+  /** A check that compares the input voltage with an end of its asked range takes no row while it
+   *  holds, because the bar of the input range shows the same. */
+  const shownByInputRange = (r: CheckResult): boolean =>
+    inputV?.checks.includes(r.id) === true &&
+    r.status !== 'fail' &&
+    !((worstByCheck?.get(r.id)?.marginPct ?? 0) < 0);
+
+  // The table errors: how far each number can be off because of the spacing of the table points. An old
+  // mark never stands beside a new number.
+  const errors = errorHost({
+    ...after,
     pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
   });
   /** The point whose numbers the detail shows. */
@@ -1365,6 +1395,12 @@
       ...blockPaths(result?.blocks).map((path) => itemKey({ kind: 'sheet', path, name: '' })),
     ]),
   );
+  /** The card of a transistor, by its block path. */
+  const cardOf = (device: string): ItemRef => ({
+    kind: 'sheet',
+    path: device.split('.'),
+    name: '',
+  });
   /** Brings the row an item text names into view, and marks it for a moment. The tab and the
    *  column that hold the row open first. */
   async function goToItem(e: MouseEvent, ref: ItemRef): Promise<void> {
@@ -1847,18 +1883,15 @@
       .map((a) => `${a} stays at its design value`),
     ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
   ]);
+  /** A param with its value at a point: `VDD = 1.62 V`. */
+  const paramAt = (name: string, v: number): string =>
+    `${name}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(v, cfg.params.find((q) => q.name === name)?.unit)}`;
   /** The design point as the corners list names it: with the value each operating axis took in
    *  the run on screen. */
   const designPointName = (values: Record<string, number>): string =>
     [
       'design point',
-      ...sheetAxes.flatMap((a) =>
-        Number.isFinite(values[a])
-          ? [
-              `${a}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(values[a], cfg.params.find((q) => q.name === a)?.unit)}`,
-            ]
-          : [],
-      ),
+      ...sheetAxes.flatMap((a) => (Number.isFinite(values[a]) ? [paramAt(a, values[a])] : [])),
     ].join(', ');
   /** A point's compliance in the sized design's words, as the range ends read. */
   const POINT_WORD: Record<PointState, AnyVerdict | 'not-calculated'> = {
@@ -3965,6 +3998,74 @@
     ) ?? r.detail}{/if}
 {/snippet}
 
+<!-- The input range: a row of the checks table that is a result, so it has no part in the verdict. Its
+     second line is a bar, and over several conditions also the point where the margin is smallest. -->
+{#snippet inputRangeRows(cls: string)}
+  {@const { row, worst, failed, progress } = inputRange}
+  {@const grey = inputRange.outdated || waiting}
+  {@const calculating = !inputRange.outdated && progress.ready < progress.of}
+  {@const none = failed !== undefined || (row && !row.value)}
+  {@const why = failed === undefined ? (row?.why ?? []) : [`The calculation stopped: ${failed}.`]}
+  {@const mark = grey ? undefined : none ? 'na' : inputRange.mark}
+  <tr role={ROLE.row} class={cls} class:outdated={grey} data-input-range={mark ?? ''}>
+    <td role={ROLE.cell} class="name"
+      ><span class="g {mark ? STATUS_GLYPH[mark] : ''}">{mark ? CHIP[mark] : ''}</span><button
+        type="button"
+        class="rid rnote"
+        aria-expanded={opened.has('input-range')}
+        onclick={() => toggleOpen('input-range')}>input range</button
+      ></td
+    >
+    {#if none}
+      <td role={ROLE.cell} class="m rnum na" colspan="4"
+        >— {VERDICT_WORDS['not-calculated']}{@render inputRangeWhy(why)}</td
+      >
+    {:else if !row}
+      <td role={ROLE.cell} class="m rnum na swaiting" colspan="4">calculating</td>
+    {:else}
+      <td role={ROLE.cell} class="m rnum">{row.value}{row.asked ? ` / ${row.asked}` : ''}</td>
+      {#if row.margin === undefined && why.length}
+        <td role={ROLE.cell} class="m rmar na" colspan="3"
+          >{row.asked ? VERDICT_WORDS['not-calculated'] : ''}{@render inputRangeWhy(why)}</td
+        >
+      {:else}
+        <td role={ROLE.cell} class="m rmar" class:neg={row.fails}
+          >{row.margin}{@render inputRangeWhy(why)}</td
+        >
+        <td role={ROLE.cell} class="rbar" colspan="2"></td>
+      {/if}
+    {/if}
+  </tr>
+  {#if !none && (row?.bar || calculating || worst.length)}
+    <tr role={ROLE.row} class="rsubrow {cls}" class:outdated={grey} data-input-range-sub>
+      <td role={ROLE.cell} class="name rsub" colspan="5"
+        >{#if row?.bar}<InputRangeBar
+            bar={row.bar}
+            outdated={grey}
+            canOpen={(device) => linkable.has(itemKey(cardOf(device)))}
+            onopen={(e, device) => goToItem(e, cardOf(device))}
+          />{/if}{#if calculating && progress.of > 1}calculating {progress.ready} of {progress.of} conditions{/if}{#each worst as w, i (w.text)}{i
+            ? ' · '
+            : ''}<span class:neg={w.fails}>{w.text}</span>{/each}</td
+      >
+    </tr>
+  {/if}
+  {#if opened.has('input-range')}
+    <tr class="rnoterow" role={ROLE.row}>
+      <td role={ROLE.cell} colspan="5">
+        <p class="snote">
+          The input common-mode voltages at which every transistor stays in saturation, with the
+          sizes of this design.
+        </p>
+        {#each row?.limits ?? [] as l (l)}<p class="snote">{l}</p>{/each}
+      </td>
+    </tr>
+  {/if}
+{/snippet}
+{#snippet inputRangeWhy(why: readonly string[])}
+  {#if why.length}<Why text={why.join(' ')} about="is a number of the input range missing" />{/if}
+{/snippet}
+
 <!-- What follows a margin that is smaller than its table error. -->
 {#snippet withinNote(within: CheckMarks['within'], id = '')}
   {#if within}<span class="within" data-within-error={id}
@@ -5148,8 +5249,11 @@
               <table class="srules ct" role={ROLE.table}>
                 <tbody role={ROLE.rowgroup}>
                   {#each CHECK_GROUPS as g (g.label)}
-                    {@const rows = res.checks.filter((r) => (r.kind === 'physical') === g.physical)}
-                    {#if rows.length}
+                    {@const rows = res.checks.filter(
+                      (r) => (r.kind === 'physical') === g.physical && !shownByInputRange(r),
+                    )}
+                    {@const ranged = g.physical && inputV !== undefined}
+                    {#if rows.length || ranged}
                       <tr class="grp" role={ROLE.row}
                         ><td role={ROLE.cell} colspan="4" title={CONTROL_HELP.checkKind}
                           >{g.label}</td
@@ -5157,6 +5261,7 @@
                           >{rows.some((r) => markable.has(r.id)) ? 'critical' : ''}</td
                         ></tr
                       >
+                      {#if ranged}{@render inputRangeRows(g.cls)}{/if}
                       {#each rows as r}
                         {@const note = noteOf(r)}
                         {@const w = worstByCheck?.get(r.id)}
@@ -7337,8 +7442,12 @@
   .rsworst::before {
     content: ' · ';
   }
-  .rsworst.neg {
+  .rsworst.neg,
+  .rsub .neg {
     color: var(--fail);
+  }
+  .srules tr.outdated :is(td, .neg) {
+    color: var(--muted);
   }
   .within {
     color: var(--near);
@@ -7402,6 +7511,9 @@
     .srules td.rnum,
     .srules td.rmar {
       text-align: left;
+    }
+    .srules td.rnum {
+      grid-column: 1;
     }
     .srules td.rbar {
       display: none;

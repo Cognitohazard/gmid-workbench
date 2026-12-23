@@ -95,8 +95,15 @@ export interface InputRange {
   readonly margin?: number;
   /** The margin is at least this: the end it is taken from is the end of a table. */
   readonly atLeast?: true;
-  /** The checks of the sheet that compare the input voltage with an end of the asked range. */
-  readonly restated: readonly string[];
+}
+
+/** The input common-mode voltage of a sheet, as the sheet states it. */
+export interface InputVoltage {
+  /** The param that holds the typed input voltage. */
+  readonly name: string;
+  /** The checks that compare it with an end of the range that the sheet asks for. The input range
+   *  shows the same comparison. */
+  readonly checks: readonly string[];
 }
 
 // --- the input of a sheet -------------------------------------------------------------------------
@@ -542,17 +549,18 @@ function comparison(
   return { status: by < 0 ? 'fail' : 'pass', margin: by, ...(atLeast ? { atLeast } : {}) };
 }
 
-/** The checks of a sheet that compare its input voltage with an end that its operating range sets for
- *  it. The input range says the same, with a number for each end. */
-function restatedBy(doc: SheetDoc, input: Input): string[] {
+/** The input common-mode voltage of a sheet. Undefined where it has none. This reads the sheet only,
+ *  so it costs no evaluation. */
+export function inputVoltage(doc: SheetDoc, refs?: SheetRefIndex): InputVoltage | undefined {
+  const input = inputOf(linesOf(resolvedSheet(doc, refs).doc));
+  if (!input) return undefined;
   const inputs = new Set([input.name, input.given]);
   const ends = new Set(rangePoints(doc).map((p) => textOf(p.set[input.name])));
-  return doc.checks
-    .filter(({ lhs, rhs }) => {
-      const [l, r] = [textOf(lhs), textOf(rhs)];
-      return (inputs.has(l) && ends.has(r)) || (inputs.has(r) && ends.has(l));
-    })
-    .map((c) => c.id);
+  const checks = doc.checks.filter(({ lhs, rhs }) => {
+    const [l, r] = [textOf(lhs), textOf(rhs)];
+    return (inputs.has(l) && ends.has(r)) || (inputs.has(r) && ends.has(l));
+  });
+  return { name: input.name, checks: checks.map((c) => c.id) };
 }
 
 /**
@@ -579,7 +587,7 @@ export function inputRanges(
   if (!input) return [];
   const { run, sized, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
   const typed = whole.params.find((p) => p.name === input.name)!.value;
-  const common = { input: input.name, typed, restated: restatedBy(whole, input) };
+  const common = { input: input.name, typed };
   if (!design?.complete || !run.result) {
     const asked = design ? run : sized;
     const items = asked.state === 'not-evaluated' ? asked.items : undefined;

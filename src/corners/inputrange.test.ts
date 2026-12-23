@@ -10,7 +10,7 @@ import {
   type ConditionKey,
   type DeviceLookup,
 } from './index';
-import { inputRanges, type InputEnd, type InputRange } from './inputrange';
+import { inputRanges, inputVoltage, type InputEnd, type InputRange } from './inputrange';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { treeCheckResults, type SheetDoc } from '../sheet';
 import {
@@ -401,9 +401,19 @@ describe('the library', () => {
   const ranged = sheets.filter(({ doc }) => doc.params.some((p) => p.name === 'CM_dc'));
 
   it('has an input range on each amplifier with a typed input voltage, and on no other sheet', () => {
+    const files = ranged.map((s) => s.file);
     const found = sheets.filter(({ doc }) => rangesOf(doc).length > 0);
-    expect(found.map((s) => s.file)).toEqual(ranged.map((s) => s.file));
-    expect(ranged.length).toBeGreaterThan(8);
+    expect(found.map((s) => s.file)).toEqual(files);
+    const stated = sheets.filter(({ doc }) => inputVoltage(doc, REFS)?.name === 'CM_dc');
+    expect(stated.map((s) => s.file)).toEqual(files);
+    expect(files.length).toBeGreaterThan(8);
+  });
+
+  it('names the checks that compare the input voltage with the asked range', () => {
+    for (const { doc } of ranged)
+      expect(inputVoltage(doc, REFS)!.checks).toEqual(
+        doc.operatingAxes ? ['cm-not-below', 'cm-not-above'] : [],
+      );
   });
 
   it.each(ranged.map((s) => [s.file, s.doc] as const))(
@@ -445,7 +455,6 @@ describe('the library', () => {
       const asked = checks.filter(([id]) => id.startsWith('CM_dc='));
       expect(asked.length).toBeGreaterThan(0);
       expect(r.status).toBe(asked.some(([, c]) => c.margin < 0) ? 'fail' : 'pass');
-      expect(r.restated).toEqual(['cm-not-below', 'cm-not-above']);
     },
   );
 });

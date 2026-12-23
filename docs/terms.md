@@ -280,6 +280,13 @@ Infeasible is one of the four verdicts of a design. It is defined in
 cause `no-solution` makes a design infeasible. See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
+## Input range
+
+The input range is the set of input common-mode voltages at which every transistor of a sized design
+stays in saturation. The sizes are held. Each end names the transistor that leaves saturation beyond
+it. The sheet can ask for a range of its own, which the operating range states, and the margin
+compares the two. The function is `inputRanges`. See [Input range](sheet-format.md#input-range).
+
 ## Item
 
 An item is one entry of the result of an evaluation. It is the sheet, a value, a device, a search

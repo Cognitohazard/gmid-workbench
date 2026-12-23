@@ -2763,6 +2763,81 @@ An error that is left out is never written as zero. `gaps` names each case, with
 | `no-answer` | The point has no answer, so there is no number to estimate the error of. |
 | `no-design` | The sheet has no sized design. |
 
+## Input range
+
+The input range of a sized design is the lowest and the highest input common-mode voltage at which
+every transistor stays in saturation. `inputRanges` calculates it and names the transistor that sets
+each end. The range is a result: it changes no number, no check and no verdict.
+
+A sheet has an input range when it solves a node for a typed input voltage. The relation of the solved
+node has a typed voltage alone on one side, for example `CM_in = CM_dc`. Its other side reads the
+gate-source voltage of a pair of devices, and the gates of the pair sit on two inputs. An input is a
+node with a port, or a node that `levels` holds at that typed voltage.
+
+### How it is calculated
+
+The widths, the lengths and the bias are held, as in a corner check. At an end of the range one
+transistor has `|V_DS| = V_DSAT`. So that relation takes the place of the one that solves the node,
+and the input voltage becomes a result. The same search then finds the node, between ground and the
+supply. No input voltage is stepped.
+
+- The transistors with their channel on the solved node are tried first.
+- The saturation checks of the evaluation at an end show whether another transistor is out of
+  saturation there. That one limits first, so its own end is found next.
+- Only a device whose region is saturation can set an end. A device that the sheet keeps in another
+  region cannot.
+- An end counts only when the design is also in saturation halfway from there to the typed input
+  voltage.
+- Where no transistor sets an end, the end is ground or the supply. Where a device is first read past
+  the end of its table, the end is the last input voltage before that.
+
+### What a script gets (`inputRanges`)
+
+`inputRanges` takes what `runConditions` takes, for one condition. The design is sized at the base
+condition and held at the condition asked about:
+
+```js
+const [device] = groupDevices([table]);
+const [range] = inputRanges(sheet, device, conditionKeyOf(table.id), () => undefined);
+range.low; // { value: 0.958, by: { kind: 'transistor', device: 'tail' } }
+range.margin; // 0.042: the smaller distance to the range that the sheet asks for, in volts
+```
+
+The list is empty for a sheet with no input common-mode voltage. It has one entry, or one for each
+value that the operating range sets beside the input voltage, for example each supply. One entry costs
+six to nine evaluations of the sheet. On the open sky130 tables a library sheet takes between 40
+milliseconds and 3 seconds at one condition.
+
+| Field | Meaning |
+|-|-|
+| `input`, `typed` | The parameter that holds the typed input voltage, and its value. |
+| `set` | What the operating range sets beside the input voltage in this entry. |
+| `rails` | Ground and the supply, from `levels`. |
+| `low`, `high` | The two ends. When `low` is above `high`, no input voltage keeps every transistor in saturation. |
+| `asked` | The range of the input voltage that the operating range states. |
+| `status` | `pass` when the asked range lies inside the ends, and `fail` when it does not. It is absent when nothing is asked, or when the known ends do not decide it. |
+| `margin` | The smaller distance from an end of the asked range to the end on that side. It is negative when the asked range goes past that end. |
+| `atLeast` | Set when the margin is taken from the end of a table, so the circuit has at least that much. |
+
+An end with a number says in `by` what sets it:
+
+| `by.kind` | Meaning |
+|-|-|
+| `transistor` | The `device` leaves saturation beyond the end. |
+| `rail` | No transistor does, up to the supply or down to ground. |
+| `table` | A device is read past the end of its table beyond this voltage. `outside` names the device, the axis and the values of the table. |
+
+An end without a number says why:
+
+| `why.kind` | Meaning |
+|-|-|
+| `out` | The `device` is out of saturation at the typed input voltage, and no input voltage was found where it enters saturation. |
+| `inside` | The `device` is out of saturation at the input voltage `at`, and the voltage where it leaves saturation was not found. |
+| `no-answer` | The design gives no answer there. `stop` lists the items that failed. |
+
+`inputVoltage` reads the sheet only. It gives the name of the input parameter and the ids of the checks
+that compare it with an end of the asked range.
+
 ## Sweeps
 
 Two views trace a sheet across parameter ranges (both need finitely-bounded slider params):

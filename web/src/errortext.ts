@@ -102,8 +102,9 @@ const AXIS_WORDS: Readonly<Record<string, string>> = {
   vsb: 'V_SB',
   vgs: 'V_GS',
 };
-const axisWord = (axis: string): string => AXIS_WORDS[axis] ?? axis;
-const at = (v: number, axis: string): string => formatQuantity(v, axisUnit(axis));
+export const axisWord = (axis: string): string => AXIS_WORDS[axis] ?? axis;
+/** A place on an axis, with its unit. */
+export const axisText = (v: number, axis: string): string => formatQuantity(v, axisUnit(axis));
 
 /** A sentence of this file as safe HTML, with its voltages typeset. */
 export const typeset = (text: string): string =>
@@ -132,12 +133,13 @@ export function sourceLines(
 ): string[] {
   const { axis } = most;
   const word = axisWord(axis);
-  const range = device && `${at(device.points[0], axis)} and ${at(device.points[1], axis)}`;
+  const range =
+    device && `${axisText(device.points[0], axis)} and ${axisText(device.points[1], axis)}`;
   const from = !device
     ? `reading ${axis === 'l' ? 'the length' : word} between table points`
     : alone
-      ? `reading ${axis === 'l' ? 'the length' : word} at ${at(device.at, axis)}, between table points at ${range}`
-      : `${devicesWord([device.device])}, whose ${word} of ${at(device.at, axis)} is between table points at ${range}`;
+      ? `reading ${axis === 'l' ? 'the length' : word} at ${axisText(device.at, axis)}, between table points at ${range}`
+      : `${devicesWord([device.device])}, whose ${word} of ${axisText(device.at, axis)} is between table points at ${range}`;
   // A length between two stored ones may not help, because a model changes at certain lengths. The
   // length that a device uses always does.
   const lengths = device
@@ -146,8 +148,8 @@ export function sourceLines(
   const add =
     axis === 'l'
       ? lengths.length === 1
-        ? `Add a length of ${at(lengths[0], axis)} to the table.`
-        : `Add the lengths ${andWords(lengths.map((l) => at(l, axis)))} to the table.`
+        ? `Add a length of ${axisText(lengths[0], axis)} to the table.`
+        : `Add the lengths ${andWords(lengths.map((l) => axisText(l, axis)))} to the table.`
       : device
         ? `Add a ${word} step between ${range} to the table.`
         : `Add ${word} steps to the table.`;
@@ -175,7 +177,7 @@ export function gapText(gap: TableErrorGap, alone = false): string | undefined {
       return (
         `The table error leaves out ${word} of ${devicesWord(gap.devices, alone)}, because ` +
         `${gap.devices.length === 1 ? 'its' : 'their'} ${word} is below the first table step of ` +
-        `${at(Math.abs(gap.step), gap.axis)}.`
+        `${axisText(Math.abs(gap.step), gap.axis)}.`
       );
     }
     case 'no-result':
