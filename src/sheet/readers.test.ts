@@ -14,14 +14,13 @@ import { heldDocument } from './lines.fixtures';
 import { incompleteText, standardProblems } from './describe';
 import {
   stands,
-  unfinishedBecause,
   withoutRange,
   withParams,
   type CheckResult,
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { atHalfMicron, loadLibrary, namedEnds, table, REFS } from './library.fixtures';
+import { atHalfMicron, loadLibrary, namedEnds, sheet, table, REFS } from './library.fixtures';
 import { withoutColumns } from '../demo';
 
 // The sheet's common-mode range as two named ends, the form these readers were written against.
@@ -59,14 +58,12 @@ group('an advisory requirement', () => {
   it('that is missed leaves the design feasible and is listed; a critical one decides', () => {
     const advisory = evaluated(kinds('advisory'));
     expect(advisory.verdict?.verdict).toBe('feasible');
-    expect(advisory.feasible).toBe(true);
     expect(advisory.verdict?.missed?.map((m) => m.name)).toContain('gbw-spec');
     const own = advisory.verdict?.missed?.find((m) => m.name === 'gbw-spec')?.cause.data;
     expect(own?.lhs).toBe(advisory.values.GBW);
     expect(own?.rhs).toBe(1e12);
     const critical = evaluated(kinds('spec'));
     expect(critical.verdict?.verdict).toBe('non-compliant');
-    expect(critical.feasible).toBe(false);
     expect(critical.verdict?.failed.map((f) => f.name)).toEqual(['gbw-spec']);
     // The numbers of the design do not depend on which it is.
     expect(critical.values).toEqual(advisory.values);
@@ -87,14 +84,12 @@ group('an advisory requirement', () => {
     };
     const advisory = evaluated(open('advisory'));
     expect(advisory.verdict?.verdict).toBe('feasible');
-    expect(advisory.feasible).toBe(true);
     expect(isComplete(advisory)).toBe(true);
     expect(advisory.verdict?.notCalculated).toEqual([
       { kind: 'requirement', path: [], name: 'open' },
     ]);
     const critical = evaluated(open('spec'));
     expect(critical.verdict?.verdict).toBe('undetermined');
-    expect(critical.feasible).toBe(false);
   });
 
   it('decides nothing through an equation that nothing reads and that waits on its values', () => {
@@ -111,7 +106,6 @@ group('an advisory requirement', () => {
       ]),
     );
     expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.feasible).toBe(true);
     expect(isComplete(res)).toBe(true);
     // An equation that nothing reads and that has no number for a reason of its own still counts.
     const own = evaluated(waits([{ name: 'own', expr: 'sqrt(-Av)' }]));
@@ -148,10 +142,10 @@ group('an undetermined verdict', () => {
 });
 
 group('an equation that reads a name no entry declares', () => {
-  it('stands today and gives no design to read, and the verdict is undetermined', () => {
+  it('raises no error, gives no design to read, and leaves the verdict undetermined', () => {
     const res = evaluated(ghost);
     expect(stands(res)).toBe(true);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(isComplete(res)).toBe(false);
     expect(verdictOf(res.items ?? []).verdict).toBe('undetermined');
     // The structure gate finds the name before anything is evaluated, and the equation that reads
@@ -209,7 +203,6 @@ group('an equation that reads a name no entry declares', () => {
 
   it('says why there is no design, from the text module', () => {
     const res = evaluated(ghost);
-    expect(unfinishedBecause(res)).toEqual(['the evaluation did not complete']);
     const why = incompleteText(res.items ?? []);
     expect(why).toHaveLength(1);
     for (const f of why) for (const l of f.segments) expect(standardProblems(l)).toEqual([]);
@@ -227,9 +220,8 @@ group('a design that rests on an assumed level', () => {
     params: ota.params.map((p) => (p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p)),
   } as SheetDoc);
 
-  it('is feasible today and undetermined by its verdict', () => {
+  it('leaves the verdict undetermined', () => {
     const res = runSheet(withoutRange(assumed), table, undefined, REFS);
-    expect(res.feasible).toBe(true);
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.items?.find((i) => i.name === 'V_out_dc')).toMatchObject({
       status: 'failed',
@@ -237,7 +229,7 @@ group('a design that rests on an assumed level', () => {
     });
   });
 
-  it('is complete, as it stands today, and its sensitivities are computed', () => {
+  it('is complete, and its sensitivities are computed', () => {
     const res = evaluated(assumed);
     expect(stands(res)).toBe(true);
     expect(isComplete(res)).toBe(true);
@@ -249,27 +241,25 @@ group('a design that rests on an assumed level', () => {
     );
   });
 
-  it('passes nowhere in a sweep, as its verdict is undetermined, where today it passes', () => {
+  it('passes nowhere in a sweep, as its verdict is undetermined', () => {
     const s = sweepSheet(assumed, 'gm_id_in', table, 3, undefined, REFS, {
       range: 'checked',
       windows: true,
     });
-    expect(s.feasible).toEqual([true, true, true]);
     expect(s.verdicts).toEqual(['undetermined', 'undetermined', 'undetermined']);
     expect(s.windows).toEqual([]);
-    // Its range ends are not calculated, so they chart a gap, as today's no-answer does.
+    // Its range ends are not calculated, so they chart a gap.
     for (const c of s.checks.filter((x) => x.rangeEnd !== undefined))
       expect(c.marginPct).toEqual([null, null, null]);
   });
 });
 
 group('a sweep', () => {
-  it('passes where the sample reads feasible, beside today’s flag', () => {
+  it('passes where the sample reads feasible', () => {
     const s = sweepSheet(ghost, 'gm_id_in', table, 5, undefined, REFS, {
       range: 'checked',
       windows: true,
     });
-    expect(s.feasible).toEqual([true, true, true, true, true]);
     expect(s.verdicts).toEqual(Array(5).fill('undetermined'));
     expect(s.windows).toEqual([]);
     const plain = sweepSheet(soft(ota), 'gm_id_in', table, 5, undefined, REFS, {
@@ -280,9 +270,8 @@ group('a sweep', () => {
     expect(plain.windows).toHaveLength(1);
   });
 
-  it('gives each cell of a map its verdict, beside today’s flag', () => {
+  it('gives each cell of a map its verdict', () => {
     const m = sweepSheet2(ghost, 'gm_id_in', 'gm_id_ld', table, 3, undefined, REFS);
-    expect(m.feasible).toEqual(Array(3).fill(Array(3).fill(true)));
     expect(m.verdicts).toEqual(Array(3).fill(Array(3).fill('undetermined')));
   });
 
@@ -297,7 +286,6 @@ group('a sweep', () => {
     const res = (k: number): SheetResult => ({
       values: { k, y: 2 * k },
       checks: [],
-      feasible: true,
       warnings: [],
       items: [
         { kind: 'sheet', path: [], name: '', status: 'ok' },
@@ -317,8 +305,8 @@ group('a sweep', () => {
       undefined,
       (d) => ({
         res: res(d.params[0].value),
-        feasible: true,
-        stands: true,
+        verdict: 'feasible',
+        complete: false,
       }),
       undefined,
       'not-checked',
@@ -328,10 +316,9 @@ group('a sweep', () => {
 });
 
 group('a range end', () => {
-  it('reads its verdict where today’s state complies, and charts no margin where it is undetermined', () => {
+  it('charts no margin where its verdict is undetermined', () => {
     const res = runSheet(ghost, table, undefined, REFS);
     for (const e of res.rangeEnds ?? []) {
-      expect(e.state).toBe('complies');
       expect(e.verdict?.verdict).toBe('undetermined');
     }
     const s = sweepSheet(ghost, 'gm_id_in', table, 3, undefined, REFS, { range: 'checked' });
@@ -360,7 +347,7 @@ group('a range end', () => {
     );
     const [bad, other] = res.rangeEnds ?? [];
     expect(bad.verdict).toBeUndefined();
-    expect(bad).toMatchObject({ state: 'not-run', set: {}, checks: [] });
+    expect(bad).toMatchObject({ set: {}, checks: [] });
     expect(bad.items).toEqual([
       expect.objectContaining({
         kind: 'sheet',
@@ -392,7 +379,7 @@ group('a requirement that cannot be evaluated', () => {
     ],
   };
 
-  it('leaves the run complete, and its sensitivities are computed, as today', () => {
+  it('leaves the run complete, and its sensitivities are computed', () => {
     const res = evaluated(na);
     expect(stands(res)).toBe(true);
     expect(isComplete(res)).toBe(true);
@@ -430,14 +417,14 @@ group('a validation error on a requirement’s own entry only', () => {
     checks: ota.checks.map((c) => (c.id === 'gain-spec' ? { ...c, op: '==', tolPct: -1 } : c)),
   };
 
-  it('does not stand today, and is complete, with a verdict that is not feasible', () => {
-    const res = runSheet(badTolerance, table, undefined, REFS);
+  it('does not stand, and is complete, with an undetermined verdict', () => {
+    const res = runSheet(soft(badTolerance), table, undefined, REFS);
     expect(stands(res)).toBe(false);
     expect(isComplete(res)).toBe(true);
-    expect(res.verdict?.verdict).not.toBe('feasible');
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
-  it('is refused by both sensitivity views and passes nowhere in a sweep, as today', () => {
+  it('is refused by both sensitivity views and passes nowhere in a sweep', () => {
     expect(
       sheetSensitivities(badTolerance, table, undefined, { refs: REFS, params: ['gm_id_in'] })[0]
         .error,
@@ -449,15 +436,14 @@ group('a validation error on a requirement’s own entry only', () => {
       range: 'checked',
       windows: true,
     });
-    expect(s.feasible).toEqual([false, false, false]);
+    expect(s.verdicts).toEqual(Array(3).fill('undetermined'));
     expect(s.windows).toEqual([]);
   });
 });
 
 group('each sample of a sweep', () => {
-  it('says whether its numbers are all there, beside today’s flag', () => {
+  it('says whether its numbers are all there', () => {
     const s = sweepSheet(ghost, 'gm_id_in', table, 3, undefined, REFS, { range: 'checked' });
-    expect(s.stands).toEqual([true, true, true]);
     expect(s.complete).toEqual([false, false, false]);
     expect(
       sweepSheet(soft(ota), 'gm_id_in', table, 3, undefined, REFS, { range: 'checked' }).complete,
@@ -489,7 +475,7 @@ group('each sample of a sweep', () => {
   });
 
   it('carries a sized design’s verdict, passes where it is compliant, and gaps where none is given', () => {
-    const verdicts = ['compliant', undefined, 'non-compliant'] as const;
+    const verdicts = ['compliant', null, 'non-compliant'] as const;
     let i = 0;
     const s = sweepOf(
       doc,
@@ -497,24 +483,20 @@ group('each sample of a sweep', () => {
       3,
       undefined,
       () => ({
-        res: { values: {}, checks: [], feasible: true, warnings: [], items: [] },
-        feasible: true,
-        stands: true,
-        ...(verdicts[i] ? { verdict: verdicts[i] } : {}),
-        complete: (i++, true),
+        res: { values: {}, checks: [], warnings: [], items: [] },
+        verdict: verdicts[i++],
+        complete: true,
       }),
-      () => ({ feasible: false, stands: true, verdict: 'non-compliant', complete: true }),
+      () => ({ verdict: 'non-compliant', complete: true }),
       'not-checked',
     );
     expect(s.verdicts).toEqual(['compliant', null, 'non-compliant']);
-    // The middle sample has no verdict and is read by its flag, as today.
     expect(s.windows?.map((w) => [w.lo, w.hi])).toEqual([[0, expect.any(Number)]]);
   });
 
   it('charts a range end from the requirements whose own margin may be read', () => {
     const end = {
       name: 'hi',
-      state: 'does-not-comply' as const,
       set: {},
       checks: [check('holds', -0.5), check('stale', -0.9)],
       solved: {},
@@ -556,9 +538,9 @@ group('each sample of a sweep', () => {
       2,
       undefined,
       () => ({
-        res: { values: {}, checks: [], feasible: true, warnings: [], items: [], rangeEnds: [end] },
-        feasible: true,
-        stands: true,
+        res: { values: {}, checks: [], warnings: [], items: [], rangeEnds: [end] },
+        verdict: 'feasible',
+        complete: true,
       }),
       undefined,
       'checked',
@@ -568,7 +550,7 @@ group('each sample of a sweep', () => {
 });
 
 group('the result of a corner check', () => {
-  it('carries the sized-design verdict its own list gives, as the corners module computes it today', () => {
+  it('carries the sized-design verdict its own list gives', () => {
     const doc = withoutRange(resolvedSheet(ota, REFS).doc);
     const base = evaluateSheet(doc, table, undefined);
     const held = heldDocument(doc, base);

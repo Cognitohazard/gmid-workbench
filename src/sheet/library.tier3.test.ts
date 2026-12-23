@@ -156,10 +156,10 @@ const itDrawsItsTail = (
     // millivolts above that edge. The search steps in from that end to within its own tolerance,
     // so the root is bracketed on the table at the default settings.
     const claimed = runSheet(withParams(doc, { CM_lo: cmTooLow }), table, undefined, REFS);
-    expect(claimed.feasible).toBe(res.feasible);
+    expect(claimed.verdict?.verdict).toBe(res.verdict?.verdict);
     const lo = claimed.rangeEnds!.find((e) => e.name === 'CM_dc=lo')!;
     expect(lo.error).toBeUndefined();
-    expect(lo.state).toBe('does-not-comply');
+    expect(lo.verdict?.verdict).toBe('non-compliant');
     expect(hardFailsIn(lo)).toEqual(['tail.region']);
     expect(lo.solved.V_tail).toBeGreaterThan(vdsat - 0.03);
     expect(lo.solved.V_tail).toBeLessThan(vdsat - 0.015);
@@ -487,10 +487,10 @@ describe('tier-3 goldens: degenerated differential pair', () => {
     // the device's own output conductance equals the 3 µS load and the gain is 7.5 against a
     // target of 10. The linear range needs the tail to deliver about 20 µA into the two resistors,
     // which takes a reference programmed a little above that.
-    expect(res.feasible).toBe(true);
-    expect(res.rangeEnds?.map((e) => [e.name, e.state])).toEqual([
-      ['CM_dc=lo', 'complies'],
-      ['CM_dc=hi', 'complies'],
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
+      ['CM_dc=lo', 'compliant'],
+      ['CM_dc=hi', 'compliant'],
     ]);
   });
 });
@@ -1149,10 +1149,10 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // The defaults are chosen so that it does. With the pair carrying what the tail delivers
     // rather than the programmed current, the pair, the output mirror and the folding sources
     // need their 1 µm: with all of them at 0.5 µm the gain and the offset both miss.
-    expect(res.feasible).toBe(true);
-    expect(res.rangeEnds?.map((e) => [e.name, e.state])).toEqual([
-      ['CM_dc=lo', 'complies'],
-      ['CM_dc=hi', 'complies'],
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
+      ['CM_dc=lo', 'compliant'],
+      ['CM_dc=hi', 'compliant'],
     ]);
     const short = runSheet(withParams(doc, { L_cs: 0.5e-6, L_in: 0.5e-6 }), table, undefined, REFS);
     expect(hardFailsIn(short)).toEqual(expect.arrayContaining(['gain-spec', 'offset-spec']));
@@ -1211,7 +1211,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(0.8 + vgsAtBody(vgsIn, 0.8)).toBeLessThan(1.6);
     const far = runSheet(withParams(doc, { CM_hi: 1.6 }), table, undefined, REFS);
     const hi = far.rangeEnds!.find((e) => e.name === 'CM_dc=hi')!;
-    expect(hi.state).toBe('complies');
+    expect(hi.verdict?.verdict).toBe('compliant');
     expect(hi.error).toBeUndefined();
     expect(hi.solved.V_tail).toBeGreaterThan(0.8);
     expect(relErr(hi.solved.V_tail, heldAt(1.6, va(L_IN), va(L)))).toBeLessThan(2e-3);
@@ -1556,7 +1556,7 @@ const itIsAMirrorOta = (
     // below the supply the PMOS output device beside it.
     const failing = (over: Record<string, number>): string[] => {
       const r = runSheet(withParams(doc, over), table, undefined, REFS);
-      expect(r.feasible).toBe(false);
+      expect(r.verdict?.verdict).toBe('non-compliant');
       return hardFailsIn(r).filter((id) => id.endsWith('.region'));
     };
     expect(failing({ VDD: 1.4, V_out_dc: 0.2 })).toContain('moutn.region');
@@ -1963,7 +1963,7 @@ describe('tier-3 goldens: inverter-based OTA', () => {
     // of 30; and the narrow PMOS has the mismatch of a small device, which puts the offset at
     // 9.7 mV at one sigma even at its one-fifth weight, so 29 mV at three, against a target of 8 mV. The defaults are a design for
     // a process whose thresholds nearly fill the supply, and are not moved to close here.
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(hardFails(res)).toEqual(['gain-spec', 'offset-spec']);
     const gain = check(res, 'gain-spec');
     const av = ((10 + gmIdP) * (va(L) + 0.9)) / 2;
@@ -2029,20 +2029,19 @@ describe('operating-range honesty on the demo table', () => {
   // current-mirror OTA's CM_hi (1.35 V) is unreachable — the 0.55 V top of the tail bracket plus
   // the pair's gate-source voltage there, vgs(12) + 0.2 × 0.55, caps the producible common mode
   // near 1.23 V — so the tail-node solve finds no landing at cm-hi. The design is feasible where
-  // it is sized; what it cannot be given on this table is a compliance answer at that end.
-  // Locked as a golden so neither half is lost: the range end must never read as complying, and
-  // must never drag feasibility down with it.
+  // it is sized, and undetermined at that end on this table. Locked as a golden so neither half is
+  // lost: the range end never reads compliant, and it never changes the verdict of the design point.
   const res = runSheet(sheet('current-mirror-ota.json'), table, undefined, REFS);
 
-  it('the unreachable high CM_dc end is no answer, with the solver reason, and feasibility stands', () => {
-    expect(res.feasible).toBe(true);
+  it('the unreachable high CM_dc end is undetermined, with the solver reason, and the design is feasible', () => {
+    expect(res.verdict?.verdict).toBe('feasible');
     const hi = res.rangeEnds?.find((e) => e.name === 'CM_dc=hi');
-    expect(hi?.state).toBe('no-answer'); // asked, and nothing landed — not "never asked"
+    expect(hi?.verdict?.verdict).toBe('undetermined'); // asked, and nothing landed — not "never asked"
     expect(hi?.error).toMatch(
       /^V_tail, V_nmir and out_share depend on each other\. One search found no solution /,
     );
     expect(hi?.solved).toEqual({}); // a bracket end is never reported as a landing
-    expect(res.complies).toBe(false);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
   });
 
   it('the reachable low CM_dc end lands the tail node where the fixed design puts it', () => {
@@ -2055,7 +2054,7 @@ describe('operating-range honesty on the demo table', () => {
     // offset, so the node sits another half offset over 1.2 higher. Locked as intent, not as a
     // regression.
     const lo = res.rangeEnds?.find((e) => e.name === 'CM_dc=lo');
-    expect(lo?.state).toBe('complies');
+    expect(lo?.verdict?.verdict).toBe('compliant');
     // RECORDED from the engine on this table to six decimals. Beside it stands the held-width
     // landing in closed form: the pair's drain is the load's diode node, VDD − vgs(10), the pair
     // sits at gm/ID 12, its current is what the tail delivers at the node, and the offset between

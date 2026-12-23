@@ -49,6 +49,7 @@ const CALLS: Record<string, () => unknown> = {
   evaluateSheet: () => core.evaluateSheet(doc, table),
   exprProvenance: () => core.exprProvenance(doc, '', 'VDD'),
   exprRoots: () => core.exprRoots(doc, '', 'VDD', 'provenance'),
+  expressionSites: () => core.expressionSites(doc),
   findLengths: () => core.findLengths(file, device, [key], none, REFS, key),
   findOrderOf: () => core.findOrderOf(doc),
   findableLengths: () => core.findableLengths(doc),
@@ -56,6 +57,8 @@ const CALLS: Record<string, () => unknown> = {
   formatOf: () => core.formatOf(doc),
   foundFor: () => core.foundFor(file, device, [key], none, REFS, key),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
+  inputRanges: () => core.inputRanges(file, device, key, none, REFS),
+  inputVoltage: () => core.inputVoltage(file, REFS),
   levelEligibility: () => core.levelEligibility(doc, '', 'VDD'),
   markTargets: () => core.markTargets(doc, ['GBW_target'], { GBW_target: false }),
   namedBindings: () => core.namedBindings(file, REFS),
@@ -85,7 +88,7 @@ const CALLS: Record<string, () => unknown> = {
   sweepOf: () => {
     const sample = (d: SheetDoc) => {
       const at = core.evaluateSheet(d, table);
-      return { res: at, feasible: at.feasible, stands: true };
+      return { res: at, verdict: at.verdict?.verdict ?? null, complete: core.isComplete(at) };
     };
     return core.sweepOf(file, 'gm_id_in', 3, REFS, sample, undefined, 'not-checked');
   },

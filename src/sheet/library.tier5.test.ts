@@ -146,7 +146,7 @@ describe('tier5 goldens: Gm-C filter pole', () => {
     const noise = res.checks.find((r) => r.id === 'noise-spec');
     expect(noise?.kind).toBe('advisory');
     expect(noise?.status).toBe('fail');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 });
 
@@ -266,7 +266,7 @@ describe('tier5: the regions the application devices declare', () => {
     const vdsat = 2 * UT + (VGS_GMID10_L05 - (0.4 + 0.02 * Math.log(0.5 / 0.18 + 1)));
     expect(relErr(check.rhsValue, vdsat)).toBeLessThan(1e-3);
     expect(check.status).toBe('fail');
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(res.checks.map((c) => c.id)).not.toContain('dropout');
     const wider = runSheet(
       withParams(loadSheet('ldo-pass-device-error-amp.json'), { V_dropout: 0.25 }),
@@ -281,6 +281,6 @@ describe('tier5: the regions the application devices declare', () => {
     const doc = loadSheet('track-and-hold-budget.json');
     const res = runSheet(withParams(doc, { vds_test: 0.5 }), table);
     expect(res.checks.find((c) => c.id === 'region')!.status).toBe('fail');
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
   });
 });

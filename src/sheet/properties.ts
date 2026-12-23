@@ -20,6 +20,7 @@ import {
   engineSolved,
   OWN_DEVICE,
   outsideIn,
+  solvedRelation,
   solvedValuesIn,
   treeCheckResults,
   withoutRange,
@@ -30,7 +31,7 @@ import {
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
-import { solvedRelation, validateSheet } from './validate';
+import { validateSheet } from './validate';
 
 /** The factor a property is moved by each way: 1 % up, and down by the same ratio. */
 export const PROPERTY_FACTOR = 1.01;

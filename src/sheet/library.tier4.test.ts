@@ -491,7 +491,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table, undefined, REFS);
     expect(low.values.tail_headroom).toBeLessThan(0);
     expect(regionOf(low, 'tail').status).toBe('fail');
-    expect(low.feasible).toBe(false);
+    expect(low.verdict?.verdict).toBe('non-compliant');
   });
 
   it('the output interface is that same node, named, plus the input gate', () => {
@@ -562,7 +562,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
       expect([start, h.values.out_share]).toEqual([start, even.values.out_share]);
       expect([start, h.values.V_tail]).toEqual([start, even.values.V_tail]);
       expect([start, hard(h)]).toEqual([start, hard(even)]);
-      expect([start, h.feasible]).toEqual([start, even.feasible]);
+      expect([start, h.verdict?.verdict]).toEqual([start, even.verdict?.verdict]);
     }
   });
 });
@@ -849,7 +849,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     for (const name of ['casc', 'casco', 'tail'])
       expect([name, regionOf(res, name).status]).toEqual([name, 'pass']);
     const starved = runSheet(withParams(doc, { V_casc: 0.2 }), ekvTable(), undefined, REFS);
-    expect(starved.point?.state).toBe('does-not-comply');
+    expect(starved.verdict?.verdict).toBe('non-compliant');
     expect(hardFailsIn(starved)).toContain('casc.region');
   });
 
@@ -946,12 +946,12 @@ describe('tier4 goldens: Class-AB output stage (Monticelli)', () => {
     expect(doc.equations.find((r) => r.name === 'vgs_sum')!.expr).toBe('mn__vgs + abs(mp__vgs)');
     expect(doc.checks.map((c) => c.id)).toEqual(['swing-spec']);
     expect(res.checks.map((c) => c.id)).toEqual(['swing-spec']);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     // Moving the gate drives moves the reported sum, by 2 × (vgs(7) − vgs(8)) = 78 mV here, and
     // nothing fails over it.
     const harder = runSheet(withParams(doc, { gm_id_n: 7, gm_id_p: 7 }), table);
     expect(harder.values.vgs_sum).toBeGreaterThan(res.values.vgs_sum + 0.07);
-    expect(harder.feasible).toBe(true);
+    expect(harder.verdict?.verdict).toBe('feasible');
   });
 
   it('output resistance is the two devices in parallel — they conduct together at quiescent', () => {
@@ -1426,7 +1426,7 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     const low = runSheet(withParams(doc, { CM_dc: 0.75 }), table, undefined, REFS);
     expect(low.values.tail_headroom).toBeLessThan(0);
     expect(regionOf(low, 'tail').status).toBe('fail');
-    expect(low.feasible).toBe(false);
+    expect(low.verdict?.verdict).toBe('non-compliant');
   });
 
   it('total supply current is the two stage-2 branches, what the tail delivers, and the CMFB budget', () => {

@@ -340,7 +340,7 @@ describe('the search', () => {
       undefined,
       REFS,
     );
-    expect(hand.feasible).toBe(true);
+    expect(hand.verdict?.verdict).toBe('feasible');
     expect(bindingCheck(hand)).toBeUndefined();
   });
 
@@ -564,8 +564,8 @@ describe('the search', () => {
   // screening evaluation, then the current back-off.
   it('closes a sheet that is feasible where it is sized, whatever its range ends say', () => {
     const own = runSheet(sheet('otas/current-mirror-ota.json'), table, undefined, REFS);
-    expect(own.feasible).toBe(true);
-    expect(own.complies).toBe(false);
+    expect(own.verdict?.verdict).toBe('feasible');
+    expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
     const c = pick('otas/current-mirror-ota.json', {});
     expect(c.verdict).toBe('closed');
     expect(c.bindingCheck).toBeUndefined();
@@ -586,7 +586,7 @@ describe('the search', () => {
       undefined,
       REFS,
     );
-    expect(hand.feasible).toBe(true);
+    expect(hand.verdict?.verdict).toBe('feasible');
   });
 
   // The descent has to keep a gradient across a region where the evaluation does not settle —

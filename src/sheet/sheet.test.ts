@@ -24,7 +24,6 @@ import { foldedDemo } from '../lookup/fold.fixtures';
 import { derivedFallbacks, fallbackMessage } from '../derive';
 import {
   evaluateSheet,
-  cornerCheckOutcome,
   runSheet,
   validateSheet,
   sweepSheet,
@@ -144,7 +143,7 @@ describe('evaluateSheet — spec-first givens', () => {
     const res = evaluateSheet(doc, dev);
     expect(res.sizing?.ok).toBe(false);
     expect(res.sizing?.error).toBe(invalid?.message);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('a check restating a given spec reads as set by its own givens, not as a failure against them', () => {
@@ -167,7 +166,7 @@ describe('evaluateSheet — spec-first givens', () => {
     const res = evaluateSheet(doc, dev);
 
     expect(res.checks[0].status).toBe('amber'); // set by its own givens, not failed
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('names the missing column when a sheet gives a quantity the table cannot compute', () => {
@@ -180,7 +179,7 @@ describe('evaluateSheet — spec-first givens', () => {
 
     expect(res.sizing?.ok).toBe(false);
     expect(res.sizing?.error).toMatch(/ft cannot be bound on this table: it has no cgg column/);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 });
 
@@ -347,7 +346,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
 
   it('solves the param until it agrees with what it names', () => {
     const res = evaluateSheet(loopDoc(), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     // The landed value equals the value it solves for — that IS the contract — to the search's
     // own tolerance: SOLVE_TOL_REL of the 0.55 V range, stretched by the relation's slope of about 1.
     expect(Math.abs(res.values.vstar_est - res.values.vstar_actual)).toBeLessThanOrEqual(
@@ -390,12 +389,11 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       solving({ name: 'vstar_est', value: 0.2, min: 0.05, max: 0.6, solveFor: 'no_such_value' }),
       dev,
     );
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(solveErrors(res)).toEqual([
       'Nothing defines no_such_value, which vstar_est reads. Define no_such_value, change ' +
         'vstar_est, or evaluate on a table with a column of that name.',
     ]);
-    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('says a relation that does not cross its target in the range found no solution there, and no more', () => {
@@ -408,7 +406,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       ),
       dev,
     );
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(solveErrors(res)).toEqual([
       'No value of run from −10\u00a0V to 10\u00a0V makes run equal to onward. This range is the search ' +
         'range on the sheet, and the engine did not search outside it. onward is 15\u00a0V at the low ' +
@@ -437,7 +435,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       because: 'no-crossing',
       endsRead: true,
     });
-    expect(none.point).toEqual({ sized: false, state: 'no-answer', error: solveErrors(none)[0] });
+    expect(none.verdict?.verdict).toBe('undetermined');
     // A relation that reads a name nothing defines: not determined, before any search, which is not
     // the same answer either.
     const blind = evaluateSheet(
@@ -471,7 +469,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
         ),
         dev,
       );
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       expect(solveErrors(res)).toEqual([
         `No value of run brings run closer to onward. They are ${apart} apart at both ends and ` +
           'the middle of the range from −10\u00a0V to 10\u00a0V. Change the equation of run so that run ' +
@@ -519,7 +517,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(Math.abs(res.values.c_est - (4 / 3) * 1e-15)).toBeLessThanOrEqual(SOLVE_TOL_REL * 1e-14);
   });
 
@@ -529,7 +527,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     // solve that lands says nothing more.
     for (const k of [0.6, 0.95, 0.999]) {
       const res = evaluateSheet(geometric(k), dev);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
       expect(res.values.x).toBeCloseTo(1, 6);
       expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
     }
@@ -562,7 +560,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
           .map((w) => w.message),
       ).toEqual([message]);
       const res = evaluateSheet(doc, dev);
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       expect(solveErrors(res)).toEqual([message]);
     }
   });
@@ -580,7 +578,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     };
     const res = evaluateSheet(parent, dev);
     const child = res.blocks?.[0];
-    expect(child?.feasible).toBe(true);
+    expect(child?.verdict?.verdict).toBe('feasible');
     expect(res.values.c__vstar_actual).toBeCloseTo(
       evaluateSheet(loopDoc(), dev).values.vstar_est,
       6,
@@ -605,7 +603,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     const t0 = performance.now();
     const res = evaluateSheet(doc, dev);
     expect(performance.now() - t0).toBeLessThan(5000);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     const messages = solveErrors(res);
     expect(messages.length).toBeGreaterThan(0);
     for (const m of messages) {
@@ -631,8 +629,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       },
       dev,
     );
-    expect(res.blocks?.every((c) => c.feasible)).toBe(true);
-    expect(res.feasible).toBe(true);
+    expect(res.blocks?.every((c) => c.verdict?.verdict === 'feasible')).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('warns when a parent overrides a param the child solves for', () => {
@@ -731,7 +729,7 @@ describe('evaluateSheet — degrades instead of throwing', () => {
     expect(() => (res = evaluateSheet(doc, dev))).not.toThrow();
     expect(res.sizing?.ok).toBe(false);
     expect(res.warnings.some((w) => w.severity === 'error')).toBe(true);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('skips an equation with an undeclared name and warns', () => {
@@ -751,13 +749,13 @@ describe('evaluateSheet — degrades instead of throwing', () => {
     const res = evaluateSheet(doc); // no table
     expect(res.sizing?.ok).toBe(false);
     expect(res.warnings.some((w) => w.severity === 'error')).toBe(true); // unsolved sizing ⇒ error
-    expect(res.feasible).toBe(false); // never vacuously feasible without a successful size
+    expect(res.verdict?.verdict).toBe('undetermined'); // never vacuously feasible without a successful size
     expect(res.checks[0].status).toBe('pass'); // gm_id is a param, resolvable without a device
   });
 });
 
-describe('feasibility is fail-closed', () => {
-  it('a non-finite given expression is infeasible even when a param-only physical check passes', () => {
+describe('a sheet is never feasible by default', () => {
+  it('a non-finite given expression leaves the sheet undetermined even when a param-only physical check passes', () => {
     const doc = boundDoc({
       givens: { L: '1/0', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: '0.6' }, // L = Infinity → sizing fails
       checks: [{ id: 'param-inv', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: '20' }], // 12<=20 would pass
@@ -767,10 +765,10 @@ describe('feasibility is fail-closed', () => {
     expect(res.warnings.some((w) => w.rule === 'sheet-givens' && w.severity === 'error')).toBe(
       true,
     );
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
-  it('a failed spec check is infeasible, but a failed advisory check only advises', () => {
+  it('a failed spec check is non-compliant, but a failed advisory check only advises', () => {
     const base = boundDoc({
       params: [
         { name: 'a', value: 10 },
@@ -783,13 +781,13 @@ describe('feasibility is fail-closed', () => {
       dev,
     );
     expect(req.checks[0].status).toBe('fail');
-    expect(req.feasible).toBe(false);
+    expect(req.verdict?.verdict).toBe('non-compliant');
     const soft = evaluateSheet(
       { ...base, checks: [{ id: 'soft', kind: 'advisory', lhs: 'a', op: '<=', rhs: 'lim' }] },
       dev,
     );
     expect(soft.checks[0].status).toBe('fail');
-    expect(soft.feasible).toBe(true); // advisory checks never block
+    expect(soft.verdict?.verdict).toBe('feasible'); // advisory checks never block
   });
 
   it('runSheet folds a validation error (non-finite param) into feasibility', () => {
@@ -800,7 +798,7 @@ describe('feasibility is fail-closed', () => {
     });
     const res = runSheet(doc, dev);
     expect(res.warnings.some((w) => w.rule === 'sheet-param')).toBe(true);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 });
 
@@ -909,7 +907,7 @@ describe('validateSheet — every sized device states its drain voltage', () => 
 
   it('leaves the refusing to the sizing, which fails the run closed on the same words', () => {
     const res = runSheet(given({}), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.sizing?.error).toBe(NO_DRAIN);
     expect(res.sizing?.needs).toEqual(['vds']);
     // Validation and the sizing say it in the same words at the same place; the run carries it
@@ -982,10 +980,10 @@ describe('the noise & matching example', () => {
     expect(noise.at(-1)!).toBeGreaterThan(noise[0]!);
     // ... while the headroom margin DEGRADES (V* = 2/(gm/ID) shrinks).
     expect(head.at(-1)!).toBeLessThan(head[0]!);
-    // A bounded window: infeasible at both ends, feasible in the middle.
-    expect(sw.feasible[0]).toBe(false);
-    expect(sw.feasible.at(-1)).toBe(false);
-    expect(sw.feasible.some((f) => f)).toBe(true);
+    // A bounded window: non-compliant at both ends, feasible in the middle.
+    expect(sw.verdicts[0]).toBe('non-compliant');
+    expect(sw.verdicts.at(-1)).toBe('non-compliant');
+    expect(sw.verdicts).toContain('feasible');
   });
 });
 
@@ -1183,7 +1181,7 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
       doc.params = doc.params.map((q) => (q.name === 'ld_sign' ? { ...q, value: -1 } : q));
       // The bias reference is a library sheet the 5T composes by reference.
       const res = runSheet(doc, nfet, (id) => (id === 'pfet' ? pfet : undefined), REFS);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
       expect(new Set(noiseSourcesIn(res).map((d) => d.source))).toEqual(new Set(['measured']));
       const v = res.values;
       expect(v.vn_in).toBeGreaterThan(23.3e-9);
@@ -1219,10 +1217,9 @@ describe('sweepSheet — feasibility curve', () => {
     expect(Math.min(...finite)).toBeLessThan(0); // fails at the high-gm/ID end
 
     // A bounded feasible window exists: some samples close, some do not, and the highest
-    // gm/ID (least headroom) is infeasible.
-    expect(sw.feasible.some((f) => f)).toBe(true);
-    expect(sw.feasible.some((f) => !f)).toBe(true);
-    expect(sw.feasible.at(-1)).toBe(false);
+    // gm/ID (least headroom) is non-compliant.
+    expect(sw.verdicts).toContain('feasible');
+    expect(sw.verdicts.at(-1)).toBe('non-compliant');
   });
 
   it('returns an empty sweep for an unbounded or unknown parameter', () => {
@@ -1241,7 +1238,7 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(res.blocks).toHaveLength(1);
     const cs = res.blocks![0];
     expect(cs.name).toBe('cs');
-    expect(cs.feasible).toBe(true);
+    expect(cs.verdict?.verdict).toBe('feasible');
     // the provided scalars are visible in the parent scope as cs__*
     expect(res.values['cs__av0']).toBeCloseTo(cs.provides.av0, 12);
     // the parent's author math composed them: Av == av0 · cs__av0 (the cascode gain)
@@ -1254,7 +1251,7 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(runSheet(EXAMPLES[0], devBias).blocks).toBeUndefined();
   });
 
-  it('is fail-closed: an infeasible child drags the parent infeasible, attributed to the block', () => {
+  it('a child that cannot size leaves the parent undetermined, attributed to the block', () => {
     const badChild: SheetDoc = {
       title: 'bad',
       polarity: 'n',
@@ -1277,16 +1274,16 @@ describe('composition — blocks and the scalars they provide', () => {
       blocks: [{ name: 'c', doc: badChild }],
     };
     const res = runSheet(parent, dev);
-    expect(res.blocks![0].feasible).toBe(false);
-    expect(res.feasible).toBe(false);
+    expect(res.blocks![0].verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.some((w) => w.message.startsWith('Transistor c '))).toBe(true);
   });
 
   it('sweeping the shared choice bounds a feasible window over the whole tree', () => {
     const sw = sweepSheet(cascode, 'gm_id', devBias, 13);
-    expect(sw.feasible[0]).toBe(false); // gain too low at low gm/ID
-    expect(sw.feasible.at(-1)).toBe(false); // headroom gone at high gm/ID
-    expect(sw.feasible.some((f) => f)).toBe(true);
+    expect(sw.verdicts[0]).toBe('non-compliant'); // gain too low at low gm/ID
+    expect(sw.verdicts.at(-1)).toBe('non-compliant'); // headroom gone at high gm/ID
+    expect(sw.verdicts).toContain('feasible');
     const gain = sw.checks
       .find((r) => r.id === 'gain-spec')!
       .marginPct.filter((x): x is number => x != null);
@@ -1317,13 +1314,13 @@ describe('composition — blocks and the scalars they provide', () => {
     });
     const wide = generateDemoDevice({ W: 40e-6, vds: { min: 0, max: 1.2, step: 0.3 } });
     const resolve = (id: string) => (id === 'wide' ? wide : undefined);
-    expect(runSheet(parent('wide'), dev, resolve).blocks![0].feasible).toBe(true); // resolved
-    expect(runSheet(parent(undefined), dev, resolve).blocks![0].feasible).toBe(true); // inherited
+    expect(runSheet(parent('wide'), dev, resolve).blocks![0].verdict?.verdict).toBe('feasible'); // resolved
+    expect(runSheet(parent(undefined), dev, resolve).blocks![0].verdict?.verdict).toBe('feasible'); // inherited
 
     // A named device the resolver cannot supply fails closed with a clear, attributed message.
     const missing = runSheet(parent('missing'), dev, resolve);
-    expect(missing.blocks![0].feasible).toBe(false);
-    expect(missing.feasible).toBe(false);
+    expect(missing.blocks![0].verdict?.verdict).toBe('undetermined');
+    expect(missing.verdict?.verdict).toBe('undetermined');
     expect(
       missing.warnings.some(
         (w) =>
@@ -1367,8 +1364,8 @@ describe('composition — blocks and the scalars they provide', () => {
       blocks: [{ name: 'k', doc: noGivens, device: 'missing' }],
     };
     const res = runSheet(parent, dev, () => undefined);
-    expect(res.blocks![0].feasible).toBe(false);
-    expect(res.feasible).toBe(false);
+    expect(res.blocks![0].verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.some((w) => /no table of missing is loaded/.test(w.message))).toBe(true);
   });
 
@@ -1399,8 +1396,8 @@ describe('composition — blocks and the scalars they provide', () => {
       'Block c is not calculated, because its parent sheet gives it no value for I_bias. The ' +
         'parent sheet does not define I_budgett. Define I_budgett in the parent sheet.',
     );
-    expect(res.blocks![0].feasible).toBe(false); // wiring broke ⇒ child infeasible
-    expect(res.feasible).toBe(false); // ⇒ parent infeasible
+    expect(res.blocks![0].verdict?.verdict).toBe('undetermined'); // the wiring broke, so the child is not calculated
+    expect(res.verdict?.verdict).toBe('undetermined');
     // the child's provides are withheld, so dependent parent math is `na`, not a stale number
     expect('c__id' in res.values).toBe(false);
     expect('echo' in res.values).toBe(false);
@@ -1442,7 +1439,7 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(res.values.ueff).toBeCloseTo(atSizing(res), 12);
     expect(res.values.U).toBe(res.values.ueff);
     expect(res.values.U_scaled / res.values.U).toBeCloseTo(res.sizing!.W / extra.meta.W!, 12);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     // The sizing says which of its numbers are read at w0, so a reader need not know the table.
     expect(res.sizing?.passthrough).toEqual(['ueff']);
   });
@@ -1466,7 +1463,7 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(res.values.cs__ueff).toBe(child.provides.ueff);
     expect(res.values.U_twice).toBe(2 * child.provides.ueff);
     expect(res.checks[0].status).toBe('pass');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('a child bound to a named device provides that device’s column', () => {
@@ -1527,7 +1524,7 @@ describe('pass-through columns reach the sheet scope', () => {
     // "at w0, not scaled" line shows these.
     expect([...(res.sizing?.passthrough ?? [])].sort()).toEqual(['mob', 'table__k', 'table__ueff']);
     // An advisory note, not a failure: the sheet still means what it says.
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it("an equation's name is the sheet's too, and a column is left out only where its affixed name is taken as well", () => {
@@ -1945,7 +1942,7 @@ describe('fail-closed hardening', () => {
     };
     const res = evaluateSheet(doc);
     expect(res.checks[0].status).toBe('na');
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     const pre = validateSheet(doc);
     expect(pre.some((w) => w.rule === 'sheet-tol' && w.severity === 'error')).toBe(true);
   });
@@ -1963,7 +1960,7 @@ describe('fail-closed hardening', () => {
     const res = evaluateSheet(doc);
     expect(res.checks[0].margin).toBe(0);
     expect(res.checks[0].status).toBe('amber');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('an equation that computes non-finite from resolved inputs is an error, unless only an advisory requirement reads it', () => {
@@ -1977,12 +1974,12 @@ describe('fail-closed hardening', () => {
     const read = (d: SheetDoc) => {
       const res = evaluateSheet(d);
       const w = res.warnings.find((q) => q.rule === 'sheet-nonfinite');
-      return [w?.severity, res.feasible, res.verdict?.verdict];
+      return [w?.severity, res.verdict?.verdict];
     };
     const g = { id: 'g', lhs: 'bad', op: '>=', rhs: '0' } as const;
-    expect(read(doc([]))).toEqual(['error', false, 'undetermined']);
-    expect(read(doc([{ ...g, kind: 'spec' }]))).toEqual(['error', false, 'undetermined']);
-    expect(read(doc([{ ...g, kind: 'advisory' }]))).toEqual(['warning', true, 'feasible']);
+    expect(read(doc([]))).toEqual(['error', 'undetermined']);
+    expect(read(doc([{ ...g, kind: 'spec' }]))).toEqual(['error', 'undetermined']);
+    expect(read(doc([{ ...g, kind: 'advisory' }]))).toEqual(['warning', 'feasible']);
     // One critical requirement that reads it is enough to make it decide.
     expect(
       read(
@@ -1991,7 +1988,14 @@ describe('fail-closed hardening', () => {
           { ...g, id: 'h', kind: 'physical' },
         ]),
       ),
-    ).toEqual(['error', false, 'undetermined']);
+    ).toEqual(['error', 'undetermined']);
+    // So is any other expression that reads it, the drain voltage of a simplification among them.
+    // A component that only has its name does not read it.
+    const advised = doc([{ ...g, kind: 'advisory' }]);
+    const vds = { name: 'no-channel-length-modulation', vds: 'bad' } as const;
+    expect(read({ ...advised, simplifications: [vds] })).toEqual(['error', 'undetermined']);
+    const named = { kind: 'R', name: 'bad', value: '1', nodes: ['a', 'b'] } as never;
+    expect(read({ ...advised, elements: [named] })).toEqual(['warning', 'feasible']);
   });
 
   it('an unphysical given (negative gm) fails closed instead of sizing a negative width', () => {
@@ -1999,7 +2003,7 @@ describe('fail-closed hardening', () => {
     const res = evaluateSheet(doc, dev);
     expect(res.sizing?.ok).toBe(false);
     expect(res.values.W).toBeUndefined();
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('sweeping a param whose stored default is non-finite does not poison the sweep', () => {
@@ -2012,7 +2016,7 @@ describe('fail-closed hardening', () => {
     };
     const sw = sweepSheet(doc, 'k', undefined, 3);
     expect(sw.x).toHaveLength(3);
-    expect(sw.feasible).toEqual([true, true, true]);
+    expect(sw.verdicts).toEqual(Array(3).fill('feasible'));
   });
 });
 
@@ -2048,7 +2052,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(res.sizing?.ok).toBe(false);
     expect(res.sizing?.error).toMatch(/The sheet states no drain-source voltage/);
     expect(res.sizing?.needs).toEqual(['vds']);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('an undeclared body bias (vsb) defaults to 0 — the body-grounded case sizes cleanly', () => {
@@ -2112,7 +2116,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(res.sizing?.error).toMatch(
       /The table holds source-body voltages from 0\.2\u00a0V to 0\.6\u00a0V\. Give vsb a value that the table holds\.$/,
     );
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('a declaration the table cannot honor (no vds sweep) refuses the device, with the reason', () => {
@@ -2124,7 +2128,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     // table happened to be taken at, under a report that says 0.6 V.
     expect(res.sizing?.ok).toBe(false);
     expect(res.sizing?.bias).toBeUndefined();
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.sizing?.error).toMatch(/The table has no column for the drain-source voltage/);
     expect(res.sizing?.error).toMatch(/The sheet asks for a drain-source voltage of 0\.6\u00a0V/);
     // A failed sizing like any other: one error on the givens, carrying the same words.
@@ -2169,7 +2173,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
     expect(res.sizing?.outside).toEqual([
       { device: 'givens', quantity: 'vds', asked: 5, held: [vds[0], vds[vds.length - 1]] },
     ]);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
       res.sizing?.error,
     ]);
@@ -2188,9 +2192,9 @@ describe('bias declared in the givens (vds/vsb)', () => {
       blocks: [{ name: 'cs', doc: given({}, { provides: ['id'] }) }], // child's givens omit vds
     };
     const res = evaluateSheet(parent, dev3);
-    expect(res.blocks?.[0].feasible).toBe(false);
+    expect(res.blocks?.[0].verdict?.verdict).toBe('undetermined');
     expect(res.blocks?.[0].sizing?.needs).toEqual(['vds']);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     // The one error is the child's, under its block's name.
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([
       {
@@ -2224,7 +2228,7 @@ describe('bias declared in the givens (vds/vsb)', () => {
       ],
     };
     const res = evaluateSheet(parent, dev3);
-    expect(res.blocks?.[0].feasible).toBe(true);
+    expect(res.blocks?.[0].verdict?.verdict).toBe('feasible');
     expect(res.blocks?.[0].sizing?.bias).toEqual({ vds: 0.6, vsb: 0 });
     expect(res.values.cs__id).toBeGreaterThan(0);
   });
@@ -2248,7 +2252,7 @@ describe('a device is sized only on a table that carries what its givens use', (
   const expectRefused = (res: SheetResult, ...says: RegExp[]): void => {
     expect(res.sizing?.ok).toBe(false);
     expect(Number.isNaN(res.sizing?.W)).toBe(true);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(errorsOf(res)).toEqual([res.sizing?.error]);
     for (const re of says) expect(res.sizing?.error).toMatch(re);
   };
@@ -2447,7 +2451,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       // `vsb` line can never turn a refusal into a result.
       const res = evaluateSheet(boundDoc(), vsbOnce);
       expect(res.sizing?.ok).toBe(false);
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       expect(res.sizing?.needs).toEqual(['vsb']);
       expect(errorsOf(res)).toEqual([res.sizing?.error]);
       expect(res.sizing?.error).toMatch(/The sheet states no source-body voltage/);
@@ -2664,7 +2668,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(noLength.grid.axes.map((a) => a.name)).toEqual(['vds', 'vgs']);
       const res = evaluateSheet(boundDoc(), noLength);
       expect(res.sizing?.ok).toBe(false);
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       expect(res.sizing?.error).toMatch(/This table has no length sweep/);
     });
   });
@@ -2704,11 +2708,11 @@ describe('a device is sized only on a table that carries what its givens use', (
 
     it('a refused block fails the sheet closed and is named; the other block still sizes', () => {
       const res = runSheet(composed(), vdsSwept);
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       const [pair, load] = res.blocks!;
-      expect(pair.feasible).toBe(false);
+      expect(pair.verdict?.verdict).toBe('undetermined');
       expect(pair.sizing?.ok).toBe(false);
-      expect(load.feasible).toBe(true);
+      expect(load.verdict?.verdict).toBe('feasible');
       expect(load.sizing?.ok).toBe(true);
       // One error, in the sizing's words, naming the transistor of the block.
       const refused =
@@ -2729,7 +2733,7 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('the same sheet runs on a table that carries the sweep', () => {
       const res = runSheet(composed(), bothSwept);
       expect(errorsOf(res)).toEqual([]);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
       expect(res.blocks?.map((b) => b.sizing?.bias)).toEqual([
         { vds: 0.6, vsb: 0.3 },
         { vds: 0.6, vsb: 0 },
@@ -2742,7 +2746,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         vdsSwept,
       );
       expect(res.warnings.filter((w) => w.rule === 'sheet-givens')).toEqual([]);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
     });
 
     it('at a range end that asks for the missing sweep, the sized design has no answer', () => {
@@ -2758,20 +2762,19 @@ describe('a device is sized only on a table that carries what its givens use', (
       });
       const res = runSheet(doc, vdsSwept);
       expect(errorsOf(res)).toEqual([]);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
       const [up, down] = res.rangeEnds!;
-      expect(up.state).toBe('no-answer');
+      expect(up.verdict?.verdict).toBe('undetermined');
       expect(up.error).toMatch(
         /^Transistor pair cannot be sized\..*asks for a source-body voltage of 0\.3\u00a0V/,
       );
-      expect(down.state).toBe('complies');
+      expect(down.verdict?.verdict).toBe('compliant');
       expect(down.error).toBeUndefined();
-      expect(res.complies).toBe(false);
+      expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined', 'compliant']);
 
       // On a table with the sweep both ends are answered.
       const full = runSheet(doc, bothSwept);
-      expect(full.rangeEnds?.map((e) => e.state)).toEqual(['complies', 'complies']);
-      expect(full.complies).toBe(true);
+      expect(full.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
     });
 
     it('holds a block to the table that block is bound to', () => {
@@ -2810,7 +2813,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       // The other way round, the sheet's table would refuse it and the pair's own answers.
       const carried = runSheet(onItsOwn(composed()), vdsSwept, resolveTo(bothSwept));
       expect(errorsOf(carried)).toEqual([]);
-      expect(carried.feasible).toBe(true);
+      expect(carried.verdict?.verdict).toBe('feasible');
     });
 
     it('says a device was not sized where that is why a constrained node did not evaluate', () => {
@@ -2882,9 +2885,9 @@ describe('a device is sized only on a table that carries what its givens use', (
       });
       const res = runSheet(follower, vdsSwept);
       expect(errorsOf(res)).toEqual([]);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
       const [end] = res.rangeEnds!;
-      expect(end.state).toBe('no-answer');
+      expect(end.verdict?.verdict).toBe('undetermined');
       const solve = end.warnings.filter((w) => w.rule === 'sheet-solve' && w.severity === 'error');
       expect(solve.map((w) => w.message)).toEqual([
         expect.stringMatching(
@@ -2893,7 +2896,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       ]);
       expect(end.error).toBe(solve[0].message);
       // On a table with the sweep the same end is answered.
-      expect(runSheet(follower, bothSwept).rangeEnds?.[0].state).toBe('complies');
+      expect(runSheet(follower, bothSwept).rangeEnds?.[0].verdict?.verdict).toBe('compliant');
     });
 
     it('gives no answer at a range end with a refused device, whatever else failed there', () => {
@@ -2922,11 +2925,11 @@ describe('a device is sized only on a table that carries what its givens use', (
         const res = runSheet(doc(blocks), vdsSwept);
         expect(errorsOf(res)).toEqual([]);
         const [loadOnly, both] = res.rangeEnds!;
-        expect(loadOnly.state).toBe('no-answer');
+        expect(loadOnly.verdict?.verdict).toBe('undetermined');
         expect(loadOnly.error).toMatch(
           /^Transistor load asks for a drain current of 20\u00a0mA\. The table holds drain currents from/,
         );
-        expect(both.state).toBe('no-answer');
+        expect(both.verdict?.verdict).toBe('undetermined');
         expect(both.error).toMatch(
           /^Transistor pair cannot be sized\..*asks for a source-body voltage of 0\.3\u00a0V/,
         );
@@ -2965,7 +2968,7 @@ describe('composition semantics (ratified)', () => {
       ],
     });
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.b__id).toBeCloseTo(res.values.a__id / 2, 12);
     // the ratified direction produces no validator noise
     expect(validateSheet(doc).some((w) => w.rule === 'sheet-block-param')).toBe(false);
@@ -2984,8 +2987,8 @@ describe('composition semantics (ratified)', () => {
       ],
     };
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(false);
-    expect(res.blocks?.[0].feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.blocks?.[0].verdict?.verdict).toBe(undefined);
     expect(
       validateSheet(doc).some(
         (w) => w.rule === 'sheet-block-param' && /document order/.test(w.message),
@@ -3008,8 +3011,8 @@ describe('composition semantics (ratified)', () => {
       blocks: [{ name: 'c', doc: leaf('I_bias'), params: { I_bias: 'W * 1e-3' } }],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.blocks?.[0].feasible).toBe(false); // W is sized AFTER children — not in scope
-    expect(res.feasible).toBe(false);
+    expect(res.blocks?.[0].verdict?.verdict).toBe('undetermined'); // W is sized AFTER children — not in scope
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('duplicate block names are skipped fail-closed even via the unvalidated entrypoint', () => {
@@ -3025,8 +3028,8 @@ describe('composition semantics (ratified)', () => {
       ],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(false);
-    expect(res.blocks?.[1].feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.blocks?.[1].verdict?.verdict).toBe('undetermined');
     // the first block's provides are intact, not overwritten by the duplicate
     expect(res.values.a__id).toBeCloseTo(20e-6, 18);
   });
@@ -3124,7 +3127,7 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
   });
 
   it('solves alone', () => {
-    expect(evaluateSheet(solved('victim'), dev).feasible).toBe(true);
+    expect(evaluateSheet(solved('victim'), dev).verdict?.verdict).toBe('feasible');
   });
 
   it('is evaluated again, and told the budget ran out, when it was read back earlier at plenty', () => {
@@ -3195,7 +3198,7 @@ describe('a composed child read back from its tree', () => {
   it('settles a nest that re-asks its children the same questions, every level verified', () => {
     const res = evaluateSheet(level(0), dev);
     expect(res.solve).toEqual({ kind: 'settled' });
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
     let blocks = res.blocks;
     for (let k = 0; k < 3; k++) {
@@ -3237,7 +3240,7 @@ describe('bindingCheck — naming the cause of one verdict', () => {
 
   it('names the worst-margin failing hard check, ignoring advisory checks', () => {
     const res = runSheet(at({ vn_target: 1e-12, vos_target: 1e-9 }), devBias);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     const b = bindingCheck(res);
     const named = res.checks.find((r) => r.id === b?.id);
     expect(named?.status).toBe('fail');
@@ -3285,7 +3288,7 @@ describe('bindingCheck — naming the cause of one verdict', () => {
 describe('sweepSheet2 — the design-plane feasibility map', () => {
   const ex = EXAMPLES.find((e) => e.title === 'NMOS noise & matching')!;
 
-  it('agrees pointwise with runSheet and names the binding hard check per infeasible cell', () => {
+  it('agrees pointwise with runSheet and names the binding hard check of each cell that fails', () => {
     const sw = sweepSheet2(ex, 'gm_id', 'L', devBias, 5);
     expect(sw.x).toHaveLength(5);
     expect(sw.y).toHaveLength(5);
@@ -3306,8 +3309,8 @@ describe('sweepSheet2 — the design-plane feasibility map', () => {
         ),
       };
       const ref = runSheet(at, devBias);
-      expect(sw.feasible[yi][xi]).toBe(ref.feasible);
-      if (!ref.feasible && sw.binding[yi][xi] !== null) {
+      expect(sw.verdicts[yi][xi]).toBe(ref.verdict?.verdict);
+      if (ref.verdict?.verdict !== 'feasible' && sw.binding[yi][xi] !== null) {
         // the named binding check really is a failing hard check at that point
         const named = ref.checks.find((r) => r.id === sw.binding[yi][xi]);
         expect(named?.status).toBe('fail');
@@ -3315,9 +3318,9 @@ describe('sweepSheet2 — the design-plane feasibility map', () => {
       }
     }
     // the map is not degenerate: both regions exist on this example
-    const flat = sw.feasible.flat();
-    expect(flat.some((f) => f)).toBe(true);
-    expect(flat.some((f) => !f)).toBe(true);
+    const flat = sw.verdicts.flat();
+    expect(flat).toContain('feasible');
+    expect(flat).toContain('non-compliant');
   });
 
   it('returns an empty map for identical or unbounded params', () => {
@@ -3350,8 +3353,8 @@ describe('override and bias reporting fail closed (adversarial review regression
       blocks: [{ name: 'cs', doc: child, params: { I_bais: 'I_tail / 2' } }], // typo: I_bais
     };
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(false);
-    expect(res.blocks?.[0].feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.blocks?.[0].verdict?.verdict).toBe('undetermined');
     expect(res.values.cs__id).toBeUndefined(); // provides withheld, not the 20µA default
     expect(
       res.warnings.some(
@@ -3477,7 +3480,7 @@ describe('diode-connected givens', () => {
     expect(rec.asked).toBeCloseTo(0.05, 12);
     expect(rec.held[0]).toBeCloseTo(0.1, 12);
     expect(rec.held[1]).toBeCloseTo(1.2, 12);
-    expect(below.point?.state).toBe('no-answer');
+    expect(below.verdict?.verdict).toBe('undetermined');
   });
 
   it('refuses givens that declare both the connection and a vds', () => {
@@ -3495,7 +3498,7 @@ describe('diode-connected givens', () => {
     for (const table of [withoutColumns(fixTable(dev, { vds: 0.9 }), []), oneDrain]) {
       const res = runSheet(diodeDoc(), table);
       expect(res.sizing?.ok).toBe(false);
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       expect(res.sizing?.error).toMatch(/A diode connection reads it/);
       expect(res.sizing?.error).toMatch(
         /Load a table that holds a sweep of the drain-source voltage\.$/,
@@ -3528,7 +3531,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
   // inside the final bracket, so 4 digits is what a volt-scale range honestly guarantees.
   it('inverts an increasing relation to the root, from no starting guess at all', () => {
     const res = evaluateSheet(mk('2*x + 1', { lhs: 'y', rhs: 'T' }), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(2, 4);
   });
 
@@ -3542,7 +3545,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // scaling by |lhs| rejected every design constraint whose lhs IS the residual (it vanishes at
     // the root).
     const res = evaluateSheet(mk('2*x + 1', { lhs: 'y - T', rhs: '0' }), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(2, 4);
   });
 
@@ -3552,7 +3555,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     const doc = mk('2*x', { lhs: 'y', rhs: 'T' }, { min: -10, max: 9.5 });
     doc.params[1].value = 0; // T = 0 → root at x = 0, deliberately off the first midpoint
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(0, 4);
   });
 
@@ -3561,7 +3564,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     const doc = mk('1e6 + (x < 3 ? 0 : 10)', { lhs: 'y', rhs: 'T' });
     doc.params[1].value = 1000005;
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
       /y jumps past T at x = 3 without reaching it/,
     );
@@ -3577,7 +3580,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
       ),
     ).toBe(true);
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(
       res.warnings.some((w) => /design constraint needs both lhs and rhs/.test(w.message)),
     ).toBe(true);
@@ -3585,7 +3588,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
 
   it('fails closed when the range does not straddle the target', () => {
     const res = evaluateSheet(mk('x + 20', { lhs: 'y', rhs: 'T' }), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
       /^No value of x from 0 to 10 makes y equal to T\./,
     );
@@ -3595,7 +3598,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // A discontinuity steps across the target; the search converges to the step, and shipping
     // that point would size the design at an operating point that does not exist.
     const res = evaluateSheet(mk('x < 3 ? 0 : 10', { lhs: 'y', rhs: 'T' }), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
       /y jumps past T at x = 3 without reaching it/,
     );
@@ -3607,7 +3610,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // nearest point that evaluates and searches what is left: sqrt(x - 1) = 0.5 at x = 1.25.
     const res = evaluateSheet(mk('sqrt(x - 1)', { lhs: 'y', rhs: '0.5' }), dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(1.25, 4);
   });
 
@@ -3617,7 +3620,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // of 10/2^22: 1.0000038147, the first point of it above 1. The message quotes that range and
     // the reason the low end moved.
     const res = evaluateSheet(mk('sqrt(x - 1)', { lhs: 'y', rhs: '5' }), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       'No value of x makes the left side equal to the right side. The constraint of x is y = 5. The ' +
         'search range on the sheet is from 0 to 10. Below 1, the constraint of x gives no number. ' +
@@ -3685,7 +3688,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     const doc = pair({ lhs: 'b', rhs: '8' });
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(2, 4);
     expect(res.values.z).toBeCloseTo(3, 4);
     expect(res.values.b).toBeCloseTo(8, 4);
@@ -3709,7 +3712,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const x = 1.02 / 0.9999;
     expect(Math.abs(res.values.x - x)).toBeLessThanOrEqual(1e-5);
     expect(Math.abs(res.values.y - (2 + 0.01 * x))).toBeLessThanOrEqual(1e-5);
@@ -3743,7 +3746,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // the outer search brackets it. Each relation holds to its tolerance, 1e-6 of its 2 kV range.
     const res = evaluateSheet(rotating(false), dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const det = (1 - C) ** 2 + S ** 2;
     const [x, y] = [(1 - C - S) / det, (1 - C + S) / det];
     const tol = SOLVE_TOL_REL * 2000;
@@ -3765,7 +3768,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // A set of more than two is settled by repeated sweeps. These grow instead of settling.
     // Outcome 3: the members did not settle, never a value presented as an answer.
     const res = evaluateSheet(rotating(true), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
     expect(solve).toEqual([
       expect.stringMatching(
@@ -3811,7 +3814,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
   it("solves a child's design constraint inside its parent's when the child does not read the parent", () => {
     // A = 0.8 is fixed, so Q = 0.4 whatever P is, and P = 1 - Q = 0.6: a triangular pair.
     const res = evaluateSheet(nested('A0'), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.c__Q).toBeCloseTo(0.4, 4);
     expect(res.values.P).toBeCloseTo(0.6, 4);
   });
@@ -3824,7 +3827,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.P).toBeCloseTo(2 / 3, 5);
     expect(res.values.c__Q).toBeCloseTo(1 / 3, 5);
   });
@@ -3833,10 +3836,10 @@ describe('constrained params — a one-unknown search inside the stated range', 
     // A range claim sends the base run down a different path, and each range end re-solves both.
     const doc: SheetDoc = { ...nested('P'), operatingRange: [{ name: 'e', set: { A0: '0.9' } }] };
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.P).toBeCloseTo(2 / 3, 5);
-    expect(res.rangeEnds?.map((e) => [e.state, e.solved.P])).toEqual([
-      ['complies', expect.closeTo(2 / 3, 5)],
+    expect(res.rangeEnds?.map((e) => [e.verdict?.verdict, e.solved.P])).toEqual([
+      ['compliant', expect.closeTo(2 / 3, 5)],
     ]);
   });
 
@@ -3855,12 +3858,11 @@ describe('constrained params — a one-unknown search inside the stated range', 
     };
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       'Nothing defines nope, which z reads. Define nope, or change z.',
     ]);
     expect(res.withheld).toMatchObject({ z: '', x: '' });
-    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('finds a pair whose member reads its own param only through the other, by solving the other at each probe', () => {
@@ -3884,7 +3886,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     };
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(4, 5);
     expect(res.values.e).toBeCloseTo(8, 5);
   });
@@ -3919,7 +3921,7 @@ describe('solved params — what the search guarantees', () => {
     // close on it, the search in far fewer probes. Both answers sit within the final bracket of
     // SOLVE_TOL_REL x the 4-wide range around the same root.
     const res = evaluateSheet(one('x^3 + x', 3, -1, 3), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const ref = bisect((x) => x ** 3 + x - 3, -1, 3, SOLVE_TOL_REL * 4);
     expect(Math.abs(res.values.x - ref)).toBeLessThanOrEqual(2 * SOLVE_TOL_REL * 4);
     // The closed form (Cardano) agrees with both.
@@ -3956,7 +3958,7 @@ describe('solved params — what the search guarantees', () => {
       const T = (2e-3 + r) * 1.1 * (1 + k * 1.3e-16);
       const res = evaluateSheet(one('(2e-3 + x)*1.1', T, 1e-15, 1e-3), dev);
       expect([k, res.warnings.filter((w) => w.rule === 'sheet-solve')]).toEqual([k, []]);
-      expect([k, res.feasible]).toEqual([k, true]);
+      expect([k, res.verdict?.verdict]).toEqual([k, 'feasible']);
     }
   });
 
@@ -3998,7 +4000,7 @@ describe('solved params — what the search guarantees', () => {
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
     expect(solve).toEqual([
       expect.stringMatching(
@@ -4038,7 +4040,7 @@ describe('solved params — what the search guarantees', () => {
     };
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const a = (0.5 + 0.035 * 0.3) / (1 - 0.035 * 0.01);
     expect(Math.abs(res.values.a - a)).toBeLessThanOrEqual(SOLVE_TOL_REL);
     expect(Math.abs(res.values.b - (0.3 + 0.01 * a))).toBeLessThanOrEqual(SOLVE_TOL_REL);
@@ -4073,7 +4075,7 @@ describe('solved params — what the search guarantees', () => {
     };
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const a = (0.05 + 0.45 * k - 0.5 * k * k) / (1 - k * k);
     expect(Math.abs(res.values.a - a)).toBeLessThanOrEqual(2 * SOLVE_TOL_REL);
     expect(Math.abs(res.values.b - (0.95 + k * (a - 0.5)))).toBeLessThanOrEqual(2 * SOLVE_TOL_REL);
@@ -4113,7 +4115,7 @@ describe('solved params — what the search guarantees', () => {
     expect(res.values.A).toBeUndefined();
     expect(res.withheld?.A).toBe('A');
     expect(res.values.I).toBeCloseTo(2e-5, 9);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
         /^When the engine checked the solution, the two sides for A differed by 1\.02e-6\.$/,
@@ -4178,7 +4180,7 @@ describe('solved params — what the search guarantees', () => {
         );
         const label = order.map((q) => q.name).join('');
         expect([label, r.warnings.filter((w) => w.rule === 'sheet-solve')]).toEqual([label, []]);
-        expect([label, r.feasible]).toEqual([label, true]);
+        expect([label, r.verdict?.verdict]).toEqual([label, 'feasible']);
         for (const q of order)
           expect([
             label,
@@ -4217,7 +4219,7 @@ describe('solved params — what the search guarantees', () => {
         dev,
       );
       expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
-      expect(res.feasible).toBe(true);
+      expect(res.verdict?.verdict).toBe('feasible');
       expect(Math.abs(res.values.a - 0.125)).toBeLessThan(1e-5);
       expect(Math.abs(res.values.b - 0.8125)).toBeLessThan(1e-5);
     }
@@ -4247,7 +4249,7 @@ describe('solved params — what the search guarantees', () => {
       },
       dev,
     );
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const items = (res.items ?? []).filter((i) => i.kind === 'search');
     for (const i of items)
       expect(i).toMatchObject({ attributes: { nested: { outer: 'V', inner: 's' } } });
@@ -4351,7 +4353,7 @@ describe('solved params — what the search guarantees', () => {
       one('(x < 0.5 ? -0.001 : 0.001) + (x > 0.99 ? 1000 : 0)', 0, 0, 1),
       dev,
     );
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
       /y jumps past T at x = 0\.5 without reaching it/,
     );
@@ -4430,7 +4432,7 @@ describe('solved params — what the search guarantees', () => {
     // across the range is evidence of a root, so this is not no solution; the search could not
     // reach it, and says between which points it lies.
     const res = evaluateSheet(one('x > 0.4 && x < 0.5 ? sqrt(-1) : (x - 0.45)', 0, 0, 1), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
         /^y crosses T between 0\.4 and 0\.5\. The constraint of x gives no number at the values that the engine tried there\. At x = \S+, \S+ and \S+, y gives no number\./,
@@ -4457,7 +4459,7 @@ describe('solved params — what the search guarantees', () => {
   it('refuses a step right at either end of the range, where one side of the bracket lies outside it', () => {
     for (const expr of ['x < 3e-7 ? -0.5 : 1', 'x < 0.9999997 ? -1 : 0.5']) {
       const res = evaluateSheet(one(expr, 0, 0, 1), dev);
-      expect(res.feasible).toBe(false);
+      expect(res.verdict?.verdict).toBe('undetermined');
       expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
         /y jumps past T at x = \S+ without reaching it/,
       );
@@ -4559,7 +4561,7 @@ describe('a solve reads only a child whose own solve landed', () => {
     };
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(Math.abs(res.values.P - 0.8)).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
@@ -4657,7 +4659,7 @@ describe('a solve reads only a child whose own solve landed', () => {
       };
     };
     const res = evaluateSheet(level(0), dev);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     // The levels below each ran out inside the top's probes; the top's own X was not found, so the
     // block that reads it is not evaluated in the result, and what its probes said of it is not
     // reported — what is left is the top's failure, which says the budget.
@@ -4670,7 +4672,6 @@ describe('a solve reads only a child whose own solve landed', () => {
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
     expect(res.withheld).toMatchObject({ X: 'X', c0__X: 'X' });
     expect(res.blocks?.[0]).toMatchObject({ name: 'c0', provides: {}, checks: [] });
-    expect(cornerCheckOutcome(res).state).toBe('no-answer');
   });
 
   it('finds the real root where a failed child would have shown it phantom ones', () => {
@@ -4711,7 +4712,7 @@ describe('a solve reads only a child whose own solve landed', () => {
     };
     const res = evaluateSheet(doc, dev);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.P).toBeCloseTo(0.2, 5);
     expect(res.values.c__Q).toBeCloseTo(0.9, 5);
   });
@@ -4765,7 +4766,7 @@ describe('givens region — the region a device must operate in', () => {
     expect(r?.lhsValue).toBe(0.6);
     expect(r?.rhsValue).toBe(res.values.vdsat);
     expect(r?.margin).toBeCloseTo(0.6 - res.values.vdsat, 12);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     // Only the device's own check list carries it; the document's checks are untouched.
     expect(device('saturation', '0.6').checks).toEqual([]);
   });
@@ -4783,7 +4784,7 @@ describe('givens region — the region a device must operate in', () => {
         [['vds', -0.5]],
       ]);
       expect(region(res)?.status).toBe('na');
-      expect(res.point?.state).toBe('no-answer');
+      expect(res.verdict?.verdict).toBe('undetermined');
     }
     // The same magnitude the right way round is the ordinary comparison.
     expect(region(runSheet(device('saturation', '0.5'), above))?.status).toBe('pass');
@@ -4795,7 +4796,7 @@ describe('givens region — the region a device must operate in', () => {
     ).toBe('pass');
     const reversed = runSheet(device('saturation', '0.5', '12', { polarity: 'p' }), signed);
     expect(reversed.sizing?.outside?.map((r) => r.quantity)).toEqual(['vds']);
-    expect(reversed.point?.state).toBe('no-answer');
+    expect(reversed.verdict?.verdict).toBe('undetermined');
   });
 
   it('fails, and the design with it, where the given drain voltage pushes the device out of saturation', () => {
@@ -4803,7 +4804,7 @@ describe('givens region — the region a device must operate in', () => {
     const r = region(res);
     expect(r?.status).toBe('fail');
     expect(r?.margin).toBeCloseTo(0.1 - res.values.vdsat, 12);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(bindingCheck(res)?.id).toBe('region');
   });
 
@@ -4814,7 +4815,7 @@ describe('givens region — the region a device must operate in', () => {
     const r = region(res);
     expect(r).toMatchObject({ op: '<=', text: 'abs(vds) <= vdsat', status: 'pass' });
     expect(r?.margin).toBeCloseTo(res.values.vdsat - 0.05, 12);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     // The same switch asked to sit in saturation fails.
     expect(region(runSheet(device('saturation', '0.05', '4'), dev))?.status).toBe('fail');
   });
@@ -4829,7 +4830,7 @@ describe('givens region — the region a device must operate in', () => {
       { device: 'givens', quantity: 'vds', asked: 0.05, held: [0.3, 1.2] },
     ]);
     expect(region(res)?.status).toBe('na');
-    expect(res.point?.state).toBe('no-answer');
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('reads the magnitude of a signed drain voltage', () => {
@@ -4841,13 +4842,12 @@ describe('givens region — the region a device must operate in', () => {
   });
 
   it('reads na on a table with no vdsat column, which a hard check fails closed on', () => {
-    // An na hard check makes the design infeasible, as any physical check that cannot be read
-    // does; the run itself completes.
+    // An na hard check leaves the design undetermined, as any physical check that cannot be read
+    // does; the run itself raises no error.
     const res = runSheet(device('saturation', '0.6'), withoutColumns(dev, ['vdsat']));
     const r = region(res);
     expect(r?.status).toBe('na');
     expect(r?.detail).toBe('the table has no vdsat column');
-    expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
     expect(res.verdict?.verdict).toBe('undetermined');
     // The side the check does have is shown, and the missing one is the one that is named.
@@ -4866,8 +4866,7 @@ describe('givens region — the region a device must operate in', () => {
       const stated = runSheet(device('saturation', vds), dev);
       const omitted = runSheet(device(undefined, vds), dev);
       expect(region(omitted), vds).toEqual({ ...region(stated), byDefault: true });
-      expect(omitted.verdict?.verdict, vds).toEqual(stated.verdict?.verdict);
-      expect(omitted.feasible, vds).toBe(stated.feasible);
+      expect(omitted.verdict?.verdict, vds).toBe(stated.verdict?.verdict);
     }
     expect(runSheet(device(undefined, '0.6'), dev).verdict?.verdict).toBe('feasible');
     expect(runSheet(device(undefined, '0.1'), dev).verdict?.verdict).toBe('non-compliant');
@@ -4966,9 +4965,9 @@ describe('givens region — the region a device must operate in', () => {
       operatingRange: [{ name: 'low-drain', set: { V_d: '0.1' } }],
     });
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const [end] = res.rangeEnds!;
-    expect(end.state).toBe('does-not-comply');
+    expect(end.verdict?.verdict).toBe('non-compliant');
     const failed = end.items!.find((i) => i.kind === 'requirement' && i.name === 'region')!;
     expect(describeItem(failed).lines.at(-1)).toMatch(/^The sheet states no region for /);
     doc.params[2] = { ...doc.params[2], min: 0.05, max: 1.2 };
@@ -4989,9 +4988,9 @@ describe('givens region — the region a device must operate in', () => {
       operatingRange: [{ name: 'low-drain', set: { V_d: '0.1' } }],
     });
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const [end] = res.rangeEnds!;
-    expect(end.state).toBe('does-not-comply');
+    expect(end.verdict?.verdict).toBe('non-compliant');
     expect(end.checks.find((c) => c.id === 'region')?.status).toBe('fail');
   });
 
@@ -5100,11 +5099,10 @@ describe('operating range — the sized design asked at each range end, apart fr
 
   it('re-solves the design constraint at each range end and reports where it landed', () => {
     const res = runSheet(mk(), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.x).toBeCloseTo(2, 4); // base: y = 5 → x = 2
     expect(res.rangeEnds?.map((e) => e.name)).toEqual(['lo', 'hi']);
-    expect(res.rangeEnds?.map((e) => e.state)).toEqual(['complies', 'complies']);
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
     expect(res.rangeEnds?.[0].solved.x).toBeCloseTo(1, 4); // y = 3 → x = 1
     expect(res.rangeEnds?.[1].solved.x).toBeCloseTo(3, 4); // y = 7 → x = 3
   });
@@ -5137,9 +5135,8 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(res.checks.every((r) => r.status === 'pass' || r.status === 'amber')).toBe(true);
     // Two questions, two answers: the design meets its spec where it was sized, and does not
     // hold at one end of the range it claims.
-    expect(res.feasible).toBe(true);
-    expect(res.complies).toBe(false);
-    expect(res.rangeEnds?.map((e) => e.state)).toEqual(['does-not-comply', 'complies']);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['non-compliant', 'compliant']);
     // Nothing binds where the design was sized, so the feasibility question names no check...
     expect(bindingCheck(res)).toBeUndefined();
     // ...and the range end's failure is named with its end, or by asking that run itself.
@@ -5153,9 +5150,9 @@ describe('operating range — the sized design asked at each range end, apart fr
     const res = evaluateSheet(doc, dev);
     // The solve did not land, so nothing was measured at that end: not a failure of the design,
     // and never a pass. The design itself is untouched by it.
-    expect(res.feasible).toBe(true);
-    expect(res.rangeEnds?.[0].state).toBe('no-answer');
-    expect(res.complies).toBe(false);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined', 'compliant']);
     expect(res.rangeEnds?.[0].error).toMatch(/^No value of x from 0 to 10 makes y equal to/);
     // no failing CHECK anywhere — the cause is the solve, so there is no check to name
     expect(bindingCheck(res)).toBeUndefined();
@@ -5175,9 +5172,9 @@ describe('operating range — the sized design asked at each range end, apart fr
   it('a set expression that does not resolve is no answer at that end, by name', () => {
     const doc = mk({ operatingRange: [{ name: 'lo', set: { T: 'nonsense_name' } }] });
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(true);
-    expect(res.rangeEnds?.[0].state).toBe('no-answer');
-    expect(res.complies).toBe(false);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined']);
     expect(res.rangeEnds?.[0].error).toMatch(/did not evaluate to a finite number/);
   });
 
@@ -5191,8 +5188,7 @@ describe('operating range — the sized design asked at each range end, apart fr
       ],
     });
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(true);
-    expect(res.rangeEnds?.[1].state).toBe('does-not-comply');
+    expect(res.verdict?.verdict).toBe('feasible');
     const sw = sweepSheet(doc, 'x_floor', dev, 2, undefined, undefined, { range: 'checked' });
     const hiCurve = sw.checks.find((r) => r.id === 'hi@');
     // A hard requirement that gives no number leaves the end undetermined, not failing: the curve
@@ -5228,7 +5224,7 @@ describe('operating range — the sized design asked at each range end, apart fr
       operatingRange: [{ name: 'hi', set: { T: 'T_hi' } }],
     };
     const res = evaluateSheet(parent, dev);
-    expect(res.rangeEnds?.[0].state).toBe('no-answer');
+    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
     expect(res.rangeEnds?.[0].error).toMatch(
       /^block "amp": No value of x from 0 to 10 makes y equal to/,
     );
@@ -5271,51 +5267,50 @@ describe('operating range — the sized design asked at each range end, apart fr
       blocks: [{ name: 'amp', doc: child }],
     };
     const res = runSheet(parent, dev);
-    expect(res.feasible).toBe(true); // the child's base run is feasible; its range ends never ran
-    expect(res.blocks?.[0].feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible'); // the child's base run is feasible; its range ends never ran
+    expect(res.blocks?.[0].verdict?.verdict).toBe('feasible');
     expect(res.warnings.some((w) => /not evaluated in composition/.test(w.message))).toBe(true);
   });
 
-  it('a swept sample agrees with the same values evaluated alone, and a range end never moves feasibility', () => {
+  it('a swept sample agrees with the same values evaluated alone, and a range end never moves its verdict', () => {
     const doc = mk();
     const sw = sweepSheet(doc, 'x_floor', dev, 3, undefined, undefined, { range: 'checked' }); // samples 0, 0.8, 1.6
     // Base x = 2 clears every floor swept, so every sample is feasible — including 1.6, where the
-    // lo end (x = 1) falls below it. That is a compliance finding and has its own curve.
-    expect(sw.feasible).toEqual([true, true, true]);
-    expect(sw.stands).toEqual([true, true, true]);
+    // lo end (x = 1) falls below it. That end is non-compliant and has its own curve.
+    expect(sw.verdicts).toEqual(Array(3).fill('feasible'));
+    expect(sw.complete).toEqual([true, true, true]);
     const alone = evaluateSheet(withParams(doc, { x_floor: 1.6 }), dev);
-    expect(alone.feasible).toBe(true);
-    expect(alone.complies).toBe(false);
+    expect(alone.verdict?.verdict).toBe('feasible');
+    expect(alone.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['non-compliant', 'compliant']);
     const loCurve = sw.checks.find((r) => r.id === 'lo@');
     expect(loCurve).toBeDefined();
     expect(loCurve!.marginPct[2]).toBeLessThan(0); // where the sized design stops complying there
     expect(loCurve!.marginPct[0]).toBeGreaterThan(0);
   });
 
-  it('the 2-D map is a feasibility map: a range end cannot turn a cell, and a broken range still blocks', () => {
+  it('a range end cannot turn a cell of the 2-D map, and a broken range leaves every cell undetermined', () => {
     const doc = mk();
     doc.params.push({ name: 'slack', value: 0, min: 0, max: 1 });
     // x_floor up to 1.6 fails the lo end (x = 1) and never the centre (x = 2).
     const map = sweepSheet2(doc, 'x_floor', 'slack', dev, 3);
-    expect(map.feasible.flat()).toEqual(Array(9).fill(true));
+    expect(map.verdicts.flat()).toEqual(Array(9).fill('feasible'));
     expect(map.binding.flat()).toEqual(Array(9).fill(null));
     // A range the validator refuses makes the sheet a broken sheet here as everywhere else.
     const broken = mk({ operatingRange: [{ name: 'bad@name', set: { T: 'T_lo' } }] });
     broken.params.push({ name: 'slack', value: 0, min: 0, max: 1 });
-    expect(sweepSheet2(broken, 'x_floor', 'slack', dev, 3).feasible.flat()).toEqual(
-      Array(9).fill(false),
+    expect(sweepSheet2(broken, 'x_floor', 'slack', dev, 3).verdicts.flat()).toEqual(
+      Array(9).fill('undetermined'),
     );
   });
 
-  it('a structurally broken sheet has no design at any swept sample', () => {
+  it('a structurally broken sheet is undetermined at every swept sample', () => {
     // The evaluator tolerates a check id the validator refuses, so the sample itself completes.
-    // The sweep must still say there is no design, as runSheet does for the same document.
+    // The sweep must give the verdict that runSheet gives for the same document.
     const doc = mk({
       checks: [{ id: 'node.floor', kind: 'physical', lhs: 'x', op: '>=', rhs: 'x_floor' }],
     });
     const sw = sweepSheet(doc, 'x_floor', dev, 3);
-    expect(sw.feasible).toEqual([false, false, false]);
-    expect(sw.stands).toEqual([false, false, false]);
+    expect(sw.verdicts).toEqual(Array(3).fill('undetermined'));
   });
 
   it('a range end with no answer leaves a gap in its curve, never a failure', () => {
@@ -5444,7 +5439,7 @@ describe('tightestRequirement — what a design that holds says of its specifica
 
   it('names the tightest requirement of the sheet, past tighter limits and advice', () => {
     const res = evaluateSheet(doc('0.1'));
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(limitingCheck(res)?.id).toBe('limit');
     expect(tightestRequirement(res)?.id).toBe('spec-b');
   });
@@ -5453,7 +5448,7 @@ describe('tightestRequirement — what a design that holds says of its specifica
     // A reader that names only the sheet's own requirements can then tell that it must name none:
     // calling spec-b the tightest here would be a wrong claim.
     const res = evaluateSheet(doc('0.9'));
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(tightestRequirement(res)?.id).toBe('c.child-spec');
   });
 });
@@ -5482,7 +5477,7 @@ describe('limitingCheck — the check closest to breaking', () => {
 
   it('names the tightest hard check on a FEASIBLE tree, where nothing is failing', () => {
     const res = evaluateSheet(doc('0.99', '0.5'));
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(bindingCheck(res)).toBeUndefined(); // no check to blame — nothing failed
     // Path-keyed exactly as bindingCheck would name it.
     expect(limitingCheck(res)?.id).toBe('c.tightest');
@@ -5490,7 +5485,7 @@ describe('limitingCheck — the check closest to breaking', () => {
 
   it('agrees with bindingCheck once a check fails', () => {
     const res = evaluateSheet(doc('0.99', '2'));
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(bindingCheck(res)?.id).toBe('loose');
     expect(limitingCheck(res)?.id).toBe('loose');
   });
@@ -5513,7 +5508,7 @@ describe('limitingCheck — the check closest to breaking', () => {
       ],
       operatingRange: [{ name: 'lo', set: { a: 'A_lo' } }],
     });
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.rangeEnds![0].checks.find((r) => r.id === 'range')!.margin).toBe(0);
     // Asked of the range end's own run. The base run is a different question with its own
     // answer: there `range` (1 vs 0.5, 100%) is tighter than `tight` (1 vs 0.49, 104%).
@@ -5700,8 +5695,11 @@ describe('sheetSensitivities — which choice moves which margin', () => {
       ],
     };
     const res = evaluateSheet(doc);
-    expect(res.feasible).toBe(true);
-    expect(res.rangeEnds?.map((e) => e.state)).toEqual(['does-not-comply', 'no-answer']);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([
+      'non-compliant',
+      'undetermined',
+    ]);
 
     const [lo] = sheetSensitivities(doc, undefined, undefined, { check: 'lo@node-floor' });
     expect(lo.error).toBeUndefined();
@@ -5865,7 +5863,7 @@ describe('a given gate-source voltage in a sheet', () => {
     expect(res.values.vgs).toBeUndefined();
     expect(res.values.v_read).toBeUndefined();
     expect(res.withheld?.v_read).toBe('givens');
-    expect(res.point?.state).toBe('no-answer');
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('refuses a gate voltage paired with another operating-point quantity', () => {
@@ -6012,7 +6010,7 @@ describe('a block whose inputs failed', () => {
     const res = runSheet(chain(), dev);
     for (const name of ['a', 'b']) {
       const r = res.blocks?.find((x) => x.name === name);
-      expect(r?.feasible, name).toBe(false);
+      expect(r?.verdict?.verdict, name).toBe(undefined);
       expect(r?.sizing, name).toBeUndefined();
       expect(r?.checks, name).toEqual([]);
       expect(r?.provides, name).toEqual({});
@@ -6225,7 +6223,7 @@ describe('solving a length for a width', () => {
     const lo = at(0.45);
     const hi = at(0.55);
     for (const r of [lo, hi]) {
-      expect(r.feasible).toBe(true);
+      expect(r.verdict?.verdict).toBe('feasible');
       expect(r.solve).toEqual({ kind: 'settled' });
       expect(Math.abs(r.values.d__W / 0.5e-6 - 1)).toBeLessThan(1e-4);
       expect(r.values.d__L).toBe(r.values.L_d);
@@ -6236,7 +6234,7 @@ describe('solving a length for a width', () => {
 
   it('says so when the length the drop needs lies past the table', () => {
     const r = runSheet(bias(0.7), devBias);
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d' });
   });
 });

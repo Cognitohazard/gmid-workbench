@@ -66,12 +66,12 @@ describe('evaluating under settings', () => {
     expect(runSheet(doc, table, undefined, REFS).solve).toEqual({ kind: 'settled' });
     const one = runSheet(doc, table, undefined, REFS, with_({ solveSweeps: 1 }));
     expect(one.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
-    expect(one.feasible).toBe(false);
+    expect(one.verdict?.verdict).toBe('undetermined');
     expect(one.warnings.find((w) => w.rule === 'sheet-solve')?.message).toContain(
       'The engine searched each of them once, and they still moved.',
     );
     // A range end of a design that did not stand is never asked.
-    expect(one.rangeEnds?.map((e) => e.state)).toEqual(['not-run', 'not-run']);
+    expect(one.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([undefined, undefined]);
   });
 
   it('stops a solve at the evaluation budget it is given, and says how large it was', () => {
@@ -174,9 +174,9 @@ describe('evaluating under settings', () => {
     // sweep reads the settings, not the table's edge.
     const doc = sheet('otas/folded-cascode-ota.json');
     const knob = doc.params.find((p) => sweepable(p) && p.name === 'I_tail')!.name;
-    expect(sweepSheet(doc, knob, table, 2, undefined, REFS).stands).toEqual([true, true]);
+    expect(sweepSheet(doc, knob, table, 2, undefined, REFS).complete).toEqual([true, true]);
     const swept = sweepSheet(doc, knob, table, 2, undefined, REFS, with_({ solveSweeps: 1 }));
-    expect(swept.stands).toEqual([false, false]);
+    expect(swept.complete).toEqual([false, false]);
     const rows = sheetSensitivities(doc, table, undefined, {
       refs: REFS,
       settings: { ...DEFAULT_SETTINGS, solveSweeps: 1 },

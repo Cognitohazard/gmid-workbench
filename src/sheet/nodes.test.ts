@@ -447,7 +447,7 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     // table wherever an axis reads it, even outside the root product: no sign is right there.
     const twoWay = twoWayVgs(t);
     expect(refused(inverter(), twoWay)).toBe(true);
-    expect(runSheet(inverter(), twoWay).feasible).toBe(false);
+    expect(runSheet(inverter(), twoWay).verdict?.verdict).toBe('undetermined');
     expect(refused(inverter({ ldSel: 'p_sign*VDD - p_sign*V_out' }), twoWay)).toBe(true);
   });
 });
@@ -687,7 +687,7 @@ describe('the structure gate: a node the wiring states twice', () => {
     expect(r.blocks!.every((b) => b.sizing?.ok)).toBe(true);
     expect(r.nodes!.dof).toMatchObject({ proven: 2 });
     // The sheet stands by no design: the point has no answer.
-    expect(r.point?.state).toBe('no-answer');
+    expect(r.verdict?.verdict).toBe('undetermined');
     // The app and a script get the same result.
     const e = evaluateSheet(inverter(), t);
     expect(e.structure).toEqual(r.structure);
@@ -739,8 +739,8 @@ describe('the structure gate: a node the wiring states twice', () => {
     };
     const r = runSheet(doc, t);
     expect(r.structure).toBeUndefined();
-    expect(r.rangeEnds?.map((e) => [e.name, e.state, e.error])).toEqual([
-      ['hi', 'complies', undefined],
+    expect(r.rangeEnds?.map((e) => [e.name, e.verdict?.verdict, e.error])).toEqual([
+      ['hi', 'compliant', undefined],
     ]);
   });
 
@@ -967,7 +967,7 @@ describe('a structural diode: the gate on the drain node', () => {
     expect(
       errs(wired({ diode: false })).some((m) => m.includes('but the givens say diode: false')),
     ).toBe(true);
-    expect(runSheet(wired({ diode: false }), t).feasible).toBe(false);
+    expect(runSheet(wired({ diode: false }), t).verdict?.verdict).toBe('undetermined');
     expect(
       errs(wired({ diode: true }, { d: 'x', g: 'y', s: 'gnd', b: 'gnd' })).some((m) =>
         m.includes('the givens say diode: true'),
@@ -1066,7 +1066,7 @@ describe('the fixed-hardware rewrite keeps the wiring', () => {
     const r = runSheet(mirror, t);
     for (const e of r.rangeEnds!) {
       expect(e.error).toBeUndefined();
-      expect(e.state).not.toBe('no-answer');
+      expect(e.verdict?.verdict).toBe('compliant');
     }
     // Rewriting the normalized document keeps the flag the wires implied.
     expect(heldDocument(mirror, base).doc.blocks![0].doc!.givens!.diode).toBe(true);
@@ -1728,7 +1728,7 @@ describe('a selector is held to its table wherever it is read', () => {
         (w) => w.severity === 'error' && w.message.includes('"p_sign" is an axis-sign selector'),
       ),
     ).toBe(true);
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
   });
 
   it("sets a child's own selector from its table, whatever the parent's override says", () => {

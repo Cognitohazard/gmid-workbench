@@ -1,0 +1,138 @@
+// The sized design of a sheet, held at one condition: every width and length stays, and only the
+// operating point is found again, as in a corner check. What a caller changes from there is a typed
+// value, the table under a device, or the sheet itself.
+//
+// Pure; zero DOM.
+
+import type { ConditionKey, DeviceTable } from '../types';
+import {
+  OWN_DEVICE,
+  resolvedSheet,
+  withParams,
+  withoutRange,
+  type RunOptions,
+  type SheetDoc,
+  type SheetRefIndex,
+  type SheetResult,
+} from '../sheet';
+import { cornerCheckDoc } from '../sheet/coverage';
+import { channelLookup, evaluateLines } from '../sheet/eval';
+import { belowOf, isLine, linesOf, mapMembers, type LinedSheet } from '../sheet/lines';
+import { bindLinesByPolarity } from '../sheet/polarity';
+import { hasDesign } from '../sheet/states';
+import { childPath } from '../sheet/types';
+import { sameCondition } from '../condition';
+import {
+  projectingResolver,
+  runConditions,
+  tableAt,
+  type CharacterizedDevice,
+  type ConditionRun,
+  type DeviceLookup,
+} from './index';
+
+/** What holding a design takes besides the sheet, its devices and the condition. */
+export interface HeldOptions extends Pick<RunOptions, 'settings'> {
+  /** What runConditions returned for this sheet, this condition and this base, where the caller has
+   *  it. Absent: it is run first. */
+  readonly runs?: readonly ConditionRun[];
+}
+
+/** Which table a device is given: the one it is bound to, by its block path. */
+export type Tables = (device: string, table: DeviceTable) => DeviceTable;
+const AS_STORED: Tables = (_, table) => table;
+
+/** The sized design of a sheet at one condition, ready to be evaluated. */
+export interface HeldDesign {
+  /** The sheet with its hardware held, without its operating range. Each device is bound by its own
+   *  block path. */
+  readonly sheet: LinedSheet;
+  /** The table of each device, by block path. */
+  readonly tables: ReadonlyMap<string, DeviceTable>;
+  /** The run that sized the design gave a value for each expression a corner check holds. */
+  readonly complete: boolean;
+  readonly settings: HeldOptions['settings'];
+}
+
+function holdDesign(
+  doc: SheetDoc,
+  sized: SheetResult,
+  primary: DeviceTable | undefined,
+  resolve: ReturnType<typeof projectingResolver>,
+  settings: HeldOptions['settings'],
+): HeldDesign {
+  const held = cornerCheckDoc(linesOf(doc), sized);
+  const bound = bindLinesByPolarity(
+    withoutRange(held.doc),
+    primary?.meta.polarity?.device,
+    channelLookup(resolve, primary),
+  ).doc;
+  const tables = new Map<string, DeviceTable>();
+  // Each device is bound by its own path, so that one device can be given another table alone.
+  const own = (d: LinedSheet, path: string, table: DeviceTable | undefined): LinedSheet => {
+    if (table) tables.set(path || OWN_DEVICE, table);
+    return mapMembers(d, (b) => {
+      if (!belowOf(b)) return b;
+      const at = childPath(path, b.name);
+      const t = b.device === undefined ? table : resolve(b.device);
+      if (!isLine(b)) return { ...b, device: at, doc: b.doc && own(b.doc, at, t) };
+      if (t) tables.set(at, t);
+      return { ...b, device: at };
+    });
+  };
+  const sheet = own(bound, '', primary);
+  return { sheet, tables, complete: held.unrecorded.length === 0, settings };
+}
+
+/** One evaluation of the held design with the params in `set` at those values, each device on the
+ *  table that `tables` gives it. Undefined where a value it holds was not recorded. */
+export function evaluateHeld(
+  design: HeldDesign,
+  set: Readonly<Record<string, number>>,
+  tables: Tables = AS_STORED,
+): SheetResult | undefined {
+  if (!design.complete) return undefined;
+  const give = (device: string): DeviceTable | undefined => {
+    const t = design.tables.get(device);
+    return t && tables(device, t);
+  };
+  return evaluateLines(withParams(design.sheet, set), give(OWN_DEVICE), give, {
+    cornerCheck: true,
+    operatingPoint: true,
+    settings: design.settings,
+  });
+}
+
+/** The evaluation where every device and search of it gave a result, and undefined otherwise. */
+export const answered = (res: SheetResult | undefined): SheetResult | undefined =>
+  res?.items && hasDesign(res.items) ? res : undefined;
+
+/** The sized design of a sheet, held for its evaluation at `key`, with the condition's own run and
+ *  the run that sized the design. Undefined design: there is none. */
+export function heldAt(
+  doc: SheetDoc,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+  refs: SheetRefIndex | undefined,
+  base: ConditionKey,
+  options: HeldOptions,
+): { readonly run: ConditionRun; readonly sized: ConditionRun; readonly design?: HeldDesign } {
+  const { settings } = options;
+  const runs =
+    options.runs ?? runConditions(doc, primaryDevice, [key], deviceOf, refs, base, { settings });
+  const at = (k: ConditionKey): ConditionRun => runs.find((r) => sameCondition(r.key, k))!;
+  const [run, sized] = [at(key), at(base)];
+  if (!sized.result?.items || !hasDesign(sized.result.items)) return { run, sized };
+  return {
+    run,
+    sized,
+    design: holdDesign(
+      resolvedSheet(doc, refs).doc,
+      sized.result,
+      tableAt(primaryDevice, key),
+      projectingResolver(deviceOf, key),
+      settings,
+    ),
+  };
+}

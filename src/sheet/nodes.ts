@@ -3420,9 +3420,8 @@ const parentReports = (doc: LinedSheet, mode: WiringMode): boolean =>
  * declares `nodes: "none"`, states none, or is read by its parent has its declared selectors held
  * to the tables they are read on — every device of its own (the parent checks the one it reads)
  * and every child device it reads. A document in the earlier format reads no wiring key: one that
- * carries some is reported not evaluated. Warnings are appended; nothing else in the result moves,
- * except that a refusal — a selector the table contradicts — closes feasibility. The walk reads its
- * tolerances from `settings`.
+ * carries some is reported not evaluated. Warnings are appended, and nothing else in the result
+ * moves. The walk reads its tolerances from `settings`.
  */
 export function withNodes(
   doc: LinedSheet | TransistorLine,
@@ -3471,11 +3470,7 @@ export function withNodes(
     warnings = devices.length ? selectorProblems(devices, doc, symbolsOf(doc, res.values)) : [];
   }
   if (!warnings.length) return out;
-  return {
-    ...out,
-    warnings: [...out.warnings, ...warnings],
-    ...(warnings.some((w) => w.severity === 'error') ? { feasible: false } : {}),
-  };
+  return { ...out, warnings: [...out.warnings, ...warnings] };
 }
 
 /** A sheet's imposed levels and element values, evaluated in its own finished scope (see

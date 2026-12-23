@@ -134,8 +134,8 @@ describe('a block of one transistor as a line of its sheet', () => {
     const doc = holding(small(), { params: { gx: '60' } });
     const res = runSheet(doc, table);
     expect(linesOf(doc).blocks).toEqual([]);
-    expect(res.feasible).toBe(false);
-    expect(res.blocks?.[0]).toMatchObject({ name: 'm', feasible: false });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.blocks?.[0]).toMatchObject({ name: 'm', verdict: { verdict: 'undetermined' } });
   });
 });
 
