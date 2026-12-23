@@ -2,6 +2,7 @@
 // reader sees engineering notation with the unit and never the float the engine computed.
 
 import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
+import type { CheckMargin } from './types';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
  *  joined to the unit. A value from a tenth up to one reads without a prefix (0.45 V, not
@@ -73,6 +74,28 @@ export function marginText(v: number): string {
   if (a < 1e-4) return `${sign}<0.0001${UNIT_SPACE}%`;
   return `${sign}${Number(a.toFixed(-Math.floor(Math.log10(a))))}${UNIT_SPACE}%`;
 }
+
+/**
+ * A voltage in millivolts, which is how a designer reads headroom: whole millivolts, and under
+ * 10 mV two significant digits (32 mV, 1200 mV, 4.6 mV). `signed` puts a sign before it, as every
+ * margin has.
+ */
+export function millivoltText(v: number, signed = false): string {
+  if (!Number.isFinite(v)) return '—';
+  const mv = Math.abs(v * 1e3);
+  const text =
+    mv >= 9.95
+      ? mv.toFixed(0)
+      : mv > 0 && mv < 1e-4
+        ? '<0.0001'
+        : String(Number(mv.toPrecision(2)));
+  return `${v < 0 ? '−' : signed ? '+' : ''}${text}${UNIT_SPACE}mV`;
+}
+
+/** The margin of a check as text gives it: a percentage of its limit (marginText), and, for the
+ *  check of a device's region requirement, millivolts, because both its sides are voltages. */
+export const checkMarginText = (m: CheckMargin): string =>
+  m.region && m.margin !== undefined ? millivoltText(m.margin, true) : marginText(m.marginPct);
 
 /** A percentage as a message quotes it: three significant digits, and "under 0.001%" for less,
  *  where an SI prefix on a percent would read as a unit. */

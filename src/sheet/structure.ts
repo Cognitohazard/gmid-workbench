@@ -35,6 +35,7 @@ import {
   engineSolved,
   holds,
   namesOf,
+  solvedRelation,
   splitProvide,
   sameStructure,
   structureOrigin,
@@ -55,7 +56,6 @@ import {
   type Member,
   type TransistorLine,
 } from './lines';
-import { solvedRelation } from './validate';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 
 /** Which design the graph describes: the one sized at the design point, or the sized design in a
@@ -344,6 +344,49 @@ const EXTENSIVES: ReadonlySet<string> = new Set(EXTENSIVE);
 /** The device coordinates every sized device has as unknowns, whatever its givens name. */
 const COORDINATES: readonly string[] = ['L', 'vgs', 'vds', 'vsb', 'W', 'id'];
 
+/** What a name in an expression stands for. */
+export interface NameMeaning {
+  /** `value` is a constant or a scalar of the table. `nothing` is a name that nothing provides. */
+  readonly kind: UnknownKind | 'value' | 'nothing';
+  /** Its name at the place that has it, or that does not provide it. */
+  readonly name: string;
+  readonly at: Level;
+}
+
+/**
+ * What a name read at `lv` stands for: the first of a param, an equation, a scalar a child provides
+ * (an alias into the child), a quantity of the level's own sized device, a table scalar and a
+ * constant. `post` says the name is read after the level's sizing, when the width `w` is the sized
+ * device's; `deviceOk` is false for a parent's override, which the engine evaluates before the
+ * parent's own device exists.
+ */
+function meaningOf(
+  lv: Level,
+  name: string,
+  post: boolean,
+  deviceOk: boolean,
+  columns?: StructureOptions['columns'],
+): NameMeaning {
+  const is = (kind: NameMeaning['kind']): NameMeaning => ({ kind, name, at: lv });
+  if (lv.params.some((p) => p.name === name)) return is('param');
+  if (lv.equations.some((e) => e.name === name)) return is('equation');
+  const sized = !!lv.line && deviceOk;
+  // A column the level's table carries beyond the namespace, under its own name or its affixed one
+  // (`table__<column>`): a quantity of the device, read at its operating point like any other.
+  if (sized && columns?.(lv.path)?.has(name)) return is('device');
+  const split = splitProvide(name);
+  if (split) {
+    const kid = lv.kids.get(split[0]);
+    return kid?.provides.includes(split[1])
+      ? meaningOf(kid, split[1], true, true, columns)
+      : is('nothing');
+  }
+  if (sized && post && SIZED_META.has(name)) return is('device');
+  if (META_PUBLISHED.has(name)) return is('value');
+  if (sized && DEVICE_NAMES.has(name)) return is('device');
+  return is(Object.prototype.hasOwnProperty.call(CONSTANTS, name) ? 'value' : 'nothing');
+}
+
 class Builder {
   readonly unknowns = new Map<string, StructureUnknown>();
   readonly relations: StructureRelation[] = [];
@@ -407,35 +450,13 @@ class Builder {
     return this.unknown(`d:${lv.path}${q}`, 'device', lv.path, `${lv.path}${q}`);
   }
 
-  /**
-   * The unknown a name read at `lv` stands for, or undefined for a name that is no unknown: a
-   * constant, a table scalar, or a name nothing on the sheet provides (recorded as unresolved).
-   * A name means the first of: a param, an equation, a scalar a child provides (an alias into the
-   * child), a quantity of the level's own sized device, a table scalar. `post` says the name is
-   * read after the level's sizing, when the width `w` is the sized device's; `deviceOk` is false
-   * for a parent's override, which the engine evaluates before the parent's own device exists.
-   */
+  /** The unknown a name read at `lv` stands for (meaningOf), or undefined for a name that is no
+   *  unknown. A name that nothing on the sheet provides is recorded as unresolved. */
   resolve(lv: Level, name: string, post: boolean, deviceOk: boolean): string | undefined {
-    if (lv.params.some((p) => p.name === name)) return this.param(lv, name);
-    if (lv.equations.some((e) => e.name === name)) return this.equation(lv, name);
-    // A column the level's table carries beyond the namespace, under its own name or its affixed
-    // one (`table__<column>`): a quantity of the device, read at its operating point like any
-    // other.
-    if (!!lv.line && deviceOk && this.columns?.(lv.path)?.has(name)) return this.device(lv, name);
-    const split = splitProvide(name);
-    if (split) {
-      const kid = lv.kids.get(split[0]);
-      if (kid && kid.provides.includes(split[1])) return this.resolve(kid, split[1], true, true);
-      this.unresolved.add(`${lv.path}${name}`);
-      this.missed = true;
-      return undefined;
-    }
-    const sized = !!lv.line && deviceOk;
-    if (sized && post && SIZED_META.has(name)) return this.device(lv, name);
-    if (META_PUBLISHED.has(name)) return undefined;
-    if (sized && DEVICE_NAMES.has(name)) return this.device(lv, name);
-    if (Object.prototype.hasOwnProperty.call(CONSTANTS, name)) return undefined;
-    this.unresolved.add(`${lv.path}${name}`);
+    const m = meaningOf(lv, name, post, deviceOk, this.columns);
+    if (m.kind === 'value') return undefined;
+    if (m.kind !== 'nothing') return this[m.kind](m.at, m.name);
+    this.unresolved.add(`${m.at.path}${m.name}`);
     this.missed = true;
     return undefined;
   }
@@ -668,6 +689,13 @@ function device(b: Builder, lv: Level, line: TransistorLine): void {
       ...(widthInvariant(q) ? [] : [d('W')]),
     ]);
   }
+}
+
+/** The rule for what each name in an expression of a sheet or of its blocks stands for (meaningOf),
+ *  read after the sizing. `path` is the path of the place whose expression reads the name. */
+export function nameReader(doc: LinedSheet): (name: string, path: string) => NameMeaning {
+  const levels = new Map(levelsOf(doc).map((lv) => [lv.path, lv]));
+  return (name, path) => meaningOf(levels.get(path) as Level, name, true, true);
 }
 
 /** The graph of a resolved document in one mode, with the levels it was built from. */

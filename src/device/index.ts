@@ -717,15 +717,18 @@ registerExprFunction(
   'noise_rms',
   5,
   integratedNoise,
+  { args: [undefined, 'Hz', 'Hz', 'Hz', '1'], result: 'sqrt(arg1*Hz)' },
   'The fifth is the slope of the flicker noise, such as ef or M1__ef',
 );
 registerExprFunction(
   'pelgrom_vos',
   5,
   (avt, abeta, W, L, gm_id) => mismatch(W, L, gm_id, { avth: avt, abeta }).sigmaVos,
+  { args: ['V*m', 'm', 'm', 'm', '1/V'], result: 'V' },
 );
 registerExprFunction(
   'pelgrom_irel',
   5,
   (avt, abeta, W, L, gm_id) => mismatch(W, L, gm_id, { avth: avt, abeta }).sigmaIrel,
+  { args: ['V*m', 'm', 'm', 'm', '1/V'], result: '1' },
 );

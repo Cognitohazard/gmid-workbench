@@ -10,11 +10,11 @@ import {
   blockMessage,
   childPath,
   namesOf,
+  solvedRelation,
   splitProvide,
   type SizingReport,
   type TreeSizings,
 } from './types';
-import { solvedRelation } from './validate';
 
 /** The entries of a value that is a plain object; none where it is anything else. */
 const entriesOf = (v: unknown): [string, unknown][] =>

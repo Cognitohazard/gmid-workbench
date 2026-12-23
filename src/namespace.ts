@@ -320,3 +320,29 @@ export function quantityLabel(key: string): string | undefined {
     DERIVED_QUANTITIES.find((q) => q.key === key)?.label
   );
 }
+
+/** The unit of each name a sizing writes that is no base or derived quantity: the sized width, under
+ *  its two names, the length it was sized at, and SIZING_SCALARS. `EF` is the header that the
+ *  definition of `ef` reads. */
+const SIZING_UNITS: Readonly<Record<string, string>> = {
+  W: 'm',
+  w: 'm',
+  L: 'm',
+  w0: 'm',
+  ceiling: '1/V',
+  feasible: '1',
+  EF: '1',
+};
+
+/** The flicker-noise densities, each given at 1 Hz, with the power of that 1 Hz in it. An expression
+ *  reads each one also as its product with the 1 Hz: `sfl/sth` is the corner frequency, and
+ *  `svfl/f` is the density at `f`. */
+export const AT_ONE_HERTZ: Readonly<Record<string, number>> = { sfl: 1, svfl: 1, vnfl: 0.5 };
+
+/** The unit of a quantity of a device, by the name an expression reads it under. Undefined for a
+ *  name the namespace does not hold, a table's own extra column among them. */
+export const namespaceUnit = (key: string): string | undefined =>
+  Object.prototype.hasOwnProperty.call(SIZING_UNITS, key)
+    ? SIZING_UNITS[key]
+    : (BASE_QUANTITIES.find((q) => q.key === key)?.unit ??
+      DERIVED_QUANTITIES.find((q) => q.key === key)?.unit);

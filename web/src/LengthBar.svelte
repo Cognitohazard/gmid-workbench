@@ -12,6 +12,7 @@
     type FindWords,
     type LengthFound,
   } from '@gmid/mostab-core';
+  import BarTrack from './BarTrack.svelte';
   let {
     name,
     prefer,
@@ -182,23 +183,15 @@
       {/each}
     </div>
   {/if}
-  <div class="track" bind:clientWidth={width} role="img" aria-label={spoken}>
+  <BarTrack
+    bind:width
+    {spoken}
+    {spans}
+    {brackets}
+    here={value === undefined ? undefined : at(value)}
+  >
     <span class="arrow {prefer}" aria-hidden="true"></span>
-    {#each spans as s, k (k)}
-      <span
-        class="span {s.kind}"
-        data-span={s.kind}
-        style:left="{s.from}%"
-        style:width="{s.to - s.from}%"
-      ></span>
-    {/each}
-    {#each brackets as b, k (k)}
-      <span class="br {b.opens}" style:left="{b.x}%"></span>
-    {/each}
-    {#if value !== undefined}
-      <span class="here" data-found-mark style:left="{at(value)}%"></span>
-    {/if}
-  </div>
+  </BarTrack>
   {#if large && found}
     {#if found.tried.length}
       <div class="ticks" aria-hidden="true">
@@ -215,7 +208,6 @@
 
 <style>
   .lbar {
-    --bar: 0.375rem;
     padding: 0 0.5rem;
     width: 100%;
     box-sizing: border-box;
@@ -223,56 +215,9 @@
   .lbar.large {
     padding: 0 0.75rem;
   }
-  .track {
-    position: relative;
-    height: 1rem;
-  }
-  .track > span {
+  .arrow {
     position: absolute;
     box-sizing: border-box;
-  }
-  .span {
-    top: calc(50% - var(--bar) / 2);
-    height: var(--bar);
-  }
-  .removed {
-    background: var(--field-edge);
-  }
-  .allowed {
-    background: var(--field);
-    border: 1px solid var(--field-edge);
-  }
-  /* Hatched: no value exists here, because the search did not try these lengths. */
-  .open {
-    border: 1px solid var(--field-edge);
-    background: repeating-linear-gradient(135deg, var(--field) 0 2px, var(--field-edge) 2px 3px);
-  }
-  .gap {
-    border: 1px dashed var(--ink);
-    border-width: 1px 0;
-  }
-  .br {
-    top: 0;
-    height: 100%;
-    width: 0.3125rem;
-    border: 2px solid var(--muted);
-  }
-  .br.left {
-    border-left: 0;
-    transform: translateX(-100%);
-  }
-  .br.right {
-    border-right: 0;
-  }
-  .here {
-    top: 50%;
-    width: 0.625rem;
-    height: 0.625rem;
-    background: var(--ink);
-    outline: 1px solid var(--bg);
-    transform: translate(-50%, -50%) rotate(45deg);
-  }
-  .arrow {
     top: calc(50% - 0.25rem);
     border: 0.25rem solid transparent;
   }

@@ -45,7 +45,6 @@ import {
   engineSolved,
   finds,
   holds,
-  isHardCheck,
   joinProvide,
   constraintIssue,
   constrained,
@@ -69,11 +68,11 @@ import {
   solveFailedIn,
   unfoundIn,
   declarationWhy,
+  solvedRelation,
   PROVIDE_SEP,
   unitOfSides,
   stands,
   splitProvide,
-  unfinishedBecause,
   withFound,
   withParams,
   rangePoints,
@@ -104,7 +103,6 @@ import {
 } from './structure';
 import {
   STRUCTURE,
-  duplicateParams,
   readingSolved,
   structureGate,
   type StructureGate,
@@ -114,13 +112,13 @@ import { relationDirection, type ProofDirection, type ProofLevel, type ProofReas
 import { shownWay, type Shown } from './direction';
 import {
   dcInputs,
+  duplicateNames,
   openRanges,
   netlistRefused,
   notReadByItsRelation,
   notReadMessage,
   paramsOfTree,
   devicesReadBy,
-  solvedRelation,
   spelled,
   type OpenRanges,
 } from './validate';
@@ -215,8 +213,6 @@ import type {
   RangePoint,
   CornerKey,
   RangeEndReport,
-  PointOutcome,
-  PointState,
   SheetResult,
   SheetVar,
 } from './types';
@@ -854,8 +850,8 @@ function runSizing(
   unresolved?: SizingReport['unresolved'],
 ): Sized & { cause?: string } {
   const { states } = line;
-  // Every sizing failure surfaces an error warning AND an ok:false report, so the feasibility
-  // aggregate fails closed no matter which path failed (no silent unsized "feasible" design). A
+  // Every sizing failure surfaces an error warning AND an ok:false report, so the device's item is
+  // failed no matter which path failed (no silent unsized "feasible" design). A
   // given that did not resolve because it read a name a block withheld follows from that block,
   // and says so (`from`, the given's source).
   const fail = (
@@ -1069,7 +1065,7 @@ function evalCheck(
  *  comparison that authored checks and the engine's own region check share. A pass by a relative
  *  margin under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -1161,6 +1157,7 @@ function regionCheck(
     op,
     text: `abs(vds) ${op} vdsat`,
     ...(required?.byDefault ? { byDefault: true as const } : {}),
+    ...(region === 'saturation' || region === 'triode' ? { region } : {}),
   };
   // `vds` is the drain-source voltage where the check has one, so that the result shows which of
   // its two sides is missing.
@@ -1218,7 +1215,7 @@ function causeIn(
 }
 
 /** A result that stands for a block that was not evaluated: nothing sized, nothing checked. */
-const NOT_EVALUATED: SheetResult = { values: {}, checks: [], feasible: false, warnings: [] };
+const NOT_EVALUATED: SheetResult = { values: {}, checks: [], warnings: [] };
 
 /**
  * The params of a block, or the entries of a transistor line, with their values overridden by
@@ -1232,7 +1229,7 @@ const NOT_EVALUATED: SheetResult = { values: {}, checks: [], feasible: false, wa
  * Fail-closed: a declared override is the parent EXPLICITLY supplying a value, so one that
  * cannot resolve to a finite number must NOT silently fall back to the child's embedded
  * default — that would size a different design than the author wired and could still read
- * feasible. A failed override raises an error (blocking feasibility) and returns ok:false,
+ * feasible. A failed override raises an error (so the block's item is failed) and returns ok:false,
  * and the caller then does not evaluate the child at all: sized on its own default it would report
  * a design nobody wired, and its findings would read as findings about this one.
  *
@@ -1630,8 +1627,8 @@ const isImposed = (imposed: Readonly<Record<string, number>> | undefined, name: 
  * into the parent `values` as flat `name__key` names, roll up its warnings (prefixed + attributed),
  * and return a per-child report. Runs BEFORE the parent's sizing/equations so the parent can
  * reference a child's outputs anywhere — including its own givens (e.g. a cascode carrying the
- * child's current). Fail-closed: a child that errors or is infeasible drags the parent down via the
- * rolled-up error warning + the children-feasibility fold in evaluateSheet.
+ * child's current). Fail-closed: a child's items are part of its parent's list, so a child that is
+ * not evaluated, or that fails a requirement, decides the parent's verdict too.
  *
  * `warn` raises this node's own findings; `rollUp` passes a child's on, already attributed to its
  * block. Every output a child does not publish because it failed enters `withheld`, with the block
@@ -1686,7 +1683,6 @@ function evalBlocks(
       reports.push({
         name: block.name,
         title: at ? title : (ref ?? ''),
-        feasible: false,
         provides: {},
         checks: [],
         items: [
@@ -1821,7 +1817,6 @@ function evalBlocks(
       const report: SheetBlockReport = {
         name: block.name,
         title,
-        feasible: false,
         provides: {},
         checks: [],
         // Not evaluated, by the withholding rule over what its parent sets for it: a key that
@@ -1859,8 +1854,8 @@ function evalBlocks(
       circuit ? childCircuit(declared, circuit, path, covered, block, parent) : {},
     );
 
-    // Roll up child warnings, attributed to the block (so a child error fails the
-    // parent's closed feasibility, and the message points at the offending block).
+    // Roll up child warnings, attributed to the block, so the message points at the block that
+    // raised it.
     for (const w of res.warnings) rollUp(childWarning(block.name, res, w));
 
     // Expose the child's declared `provides` as flat parent scalars — but ONLY when the child's
@@ -1892,7 +1887,6 @@ function evalBlocks(
     const report: SheetBlockReport = {
       name: block.name,
       title,
-      feasible: res.feasible,
       ...(res.sizing ? { sizing: res.sizing } : {}),
       provides,
       checks: res.checks,
@@ -2198,31 +2192,11 @@ function evaluateLine(
     values,
     sizing: sized.report,
     checks,
-    feasible: holdsUp(sized.report, values, checks, warnings),
     warnings,
     ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
   });
 }
 const NO_NAMES: ReadonlySet<string> = new Set();
-
-/** Whether what a sheet or a line evaluated by itself stands: its transistor sized, where it has
- *  one, with the sizer's own verdict (gm/ID at most the data's ceiling); every hard check (physical
- *  = physical floor, spec = application spec) holds, by any margin; and nothing errored. Advisory
- *  checks are excluded. */
-function holdsUp(
-  sizing: SizingReport | undefined,
-  values: Readonly<Record<string, number>>,
-  checks: readonly CheckResult[],
-  warnings: readonly QAWarning[],
-): boolean {
-  return (
-    // Today the sizer throws past the ceiling, so the flag is belt-and-suspenders, but it must
-    // never be silently ignored.
-    (!sizing || (sizing.ok && values.feasible !== 0)) &&
-    checks.every((c) => !isHardCheck(c.kind) || c.status === 'pass' || c.status === 'amber') &&
-    !warnings.some((w) => w.severity === 'error')
-  );
-}
 
 /** A child's wiring, to be read once its tree has settled: what withNodes needs of it. Keyed by
  *  the child's report, so only the reports of the evaluation a tree keeps are ever read. A child
@@ -2267,7 +2241,7 @@ export function operatingPointOf(
  * of the tree before this one is thrown away unread. Where the tree's point is not `sized`, nothing
  * is walked or checked, and each child that would have run its own check reports not-evaluated
  * (see unwalkedReport). A child's findings are attributed to its block path and follow the tree's
- * own warnings; an error among them fails the child, every block above it, and the tree closed.
+ * own warnings; each one also fails an item of the child, which every block above it lists.
  */
 function finishWiring(
   res: SheetResult,
@@ -2280,12 +2254,10 @@ function finishWiring(
   const visit = (
     reports: readonly SheetBlockReport[],
     path: readonly string[],
-  ): { blocks: SheetBlockReport[]; failed: boolean } => {
-    let failed = false;
-    const blocks = reports.map((report) => {
+  ): SheetBlockReport[] =>
+    reports.map((report) => {
       const below = report.blocks ? visit(report.blocks, [...path, report.name]) : undefined;
-      let out: SheetBlockReport = below ? { ...report, blocks: below.blocks } : report;
-      let bad = below?.failed ?? false;
+      let out: SheetBlockReport = below ? { ...report, blocks: below } : report;
       /** The findings this block's own wiring check raised. */
       let found: readonly QAWarning[] = [];
       const pending = PENDING_WIRING.get(report);
@@ -2306,7 +2278,6 @@ function finishWiring(
         );
         const at = [...path, report.name];
         for (const w of walked.warnings) extra.push(prefixBlockPath(at, w));
-        if (walked.warnings.some((w) => w.severity === 'error')) bad = true;
         found = walked.warnings;
         out = {
           ...out,
@@ -2332,21 +2303,10 @@ function finishWiring(
             ),
           ),
         };
-      if (bad) {
-        out = { ...out, feasible: false };
-        failed = true;
-      }
       return out;
     });
-    return { blocks, failed };
-  };
-  const { blocks, failed } = visit(res.blocks, []);
-  return {
-    ...res,
-    blocks,
-    warnings: [...res.warnings, ...extra],
-    ...(failed ? { feasible: false } : {}),
-  };
+  const blocks = visit(res.blocks, []);
+  return { ...res, blocks, warnings: [...res.warnings, ...extra] };
 }
 
 /** One node of a sheet tree as it is evaluated: its document, its table, how its children find
@@ -2425,7 +2385,7 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
       unresolved: report.unresolved.filter((q) => !docless.some((pre) => q.startsWith(pre))),
     };
   const wiring = wiringFindings(node);
-  const duplicates = duplicateParams(doc.params);
+  const duplicates = duplicateNames(doc);
   // The common case, every library sheet: nothing to find.
   if (
     !duplicates.length &&
@@ -2866,11 +2826,15 @@ function evaluateOnce(
   //     A value that a block does not provide has a finding of its own, by its name, because the
   //     sheet's validation finds the same (standingFindings).
   if (node.gated && !node.gated.device && !node.gated.design) {
-    const raise = (problems: readonly StructureFinding[], symbol?: string): void => {
+    const raise = (
+      problems: readonly StructureFinding[],
+      symbol?: string,
+      severity: 'warning' | 'error' = 'warning',
+    ): void => {
       if (problems.length)
         warn({
           rule: 'sheet-structure',
-          severity: 'warning',
+          severity,
           message: structureMessage(problems),
           location: problems[0].relations[0] ?? '',
           ...(symbol !== undefined ? { symbol } : {}),
@@ -2880,7 +2844,10 @@ function evaluateOnce(
       f.why === 'unresolved' && f.names.length === 1 && splitProvide(f.names[0])
         ? f.names[0]
         : undefined;
-    raise(node.gated.problems.filter((f) => provided(f) === undefined));
+    // A name declared twice is refused by the sheet's validation, in the same words.
+    const twice = (f: StructureFinding): boolean => f.why === 'duplicate';
+    for (const f of node.gated.problems) if (twice(f)) raise([f], undefined, 'error');
+    raise(node.gated.problems.filter((f) => provided(f) === undefined && !twice(f)));
     for (const f of node.gated.problems) if (provided(f) !== undefined) raise([f], provided(f));
   }
 
@@ -2946,18 +2913,10 @@ function evaluateOnce(
       });
   }
 
-  // 6. Overall feasibility, fail-closed: the sheet's own transistor sized, what the sheet evaluated
-  //    stands (holdsUp), and EVERY child is feasible.
-  const feasible =
-    (!own || sized !== undefined) &&
-    holdsUp(sizing, values, checks, warnings) &&
-    (blocks?.every((c) => c.feasible) ?? true);
-
   const out: SheetResult = {
     values,
     sizing,
     checks,
-    feasible,
     warnings,
     ...(blocks ? { blocks } : {}),
     ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
@@ -3006,8 +2965,8 @@ interface SolveBudget {
   readonly children: Map<string, { res: SheetResult; cost: number }>;
 }
 
-/** The evaluation, marked infeasible, with the failure as its solve outcome and its message as one
- *  more error warning. */
+/** The evaluation with the failure as its solve outcome and its message as one more error
+ *  warning. */
 function solveFailed(res: SheetResult, failure: SolveFailure, doc?: LinedSheet): SheetResult {
   return failedWith(res, failure, doc && solveCause(doc, res, failure));
 }
@@ -3117,7 +3076,6 @@ function readersOfUnfound(
 function failedWith(res: SheetResult, failure: SolveFailure, cause?: string): SheetResult {
   return {
     ...res,
-    feasible: false,
     solve: failure,
     warnings: [
       ...res.warnings,
@@ -3193,7 +3151,6 @@ export function evaluateSheet(
     return {
       values: {},
       checks: [],
-      feasible: false,
       warnings,
       items,
       verdict: designVerdict(undefined, items),
@@ -3248,12 +3205,12 @@ export function evaluateLines(
 
 /** How a caller asks evaluateSheet about a document. */
 export interface EvaluateOptions {
-  /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its point
-   *  is classified like a range end's (cornerCheckOutcome). */
+  /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its
+   *  verdict is a sized design's, written as a range end's is (endVerdict). */
   cornerCheck?: boolean;
-  /** The assumed DC inputs the design rests on (dcInputs). Where any are listed the point has no
-   *  compliance answer, though its wiring is still checked (see pointOutcome), and no range end is
-   *  run. Absent, the document's own list is read, so the centre and the range ends agree. */
+  /** The assumed DC inputs the design rests on (dcInputs). Where any are listed the point is
+   *  undetermined, though its wiring is still checked, and no range end is run. Absent, the
+   *  document's own list is read, so the centre and the range ends agree. */
   assumed?: readonly string[];
   /** The tolerances and caps to evaluate under (see Settings). Absent: DEFAULT_SETTINGS. */
   settings?: Settings;
@@ -3280,8 +3237,8 @@ export interface EvaluateOptions {
   centre?: SheetResult;
 }
 
-/** How one node of a tree is evaluated (see evaluateNode): the tree's evaluation budget, and, at
- *  the top, how its point is classified. */
+/** How one node of a tree is evaluated (see evaluateNode): what its caller asked, and the tree's
+ *  evaluation budget. */
 interface NodeOptions extends EvaluateOptions {
   budget?: SolveBudget;
   /** The ranges read at the top of the tree for this node's params that state none; absent at
@@ -3299,12 +3256,12 @@ interface NodeOptions extends EvaluateOptions {
 
 /**
  * Evaluate one node of a sheet tree: solve it (below). A node below the top returns its solved
- * result as it is — its wiring is read when the whole tree has settled. At the top, the run is
- * classified once as a compliance point (pointOutcome), and then, only where its sizing stood,
- * every node's wiring is read on that settled design: the children's (finishWiring), then the
- * top's own walk (withNodes) — so a solver probe's intermediate value is never a wiring
- * disagreement, and a point with no sized design reports not-evaluated rather than findings (see
- * withoutWalk). A call at the top of a tree (no budget passed) starts the tree's evaluation budget.
+ * result as it is — its wiring is read when the whole tree has settled. At the top, and only where
+ * the evaluation stands (see stands) with every device read on its table, every node's wiring is
+ * read on that settled design: the children's (finishWiring), then the top's own walk (withNodes)
+ * — so a solver probe's intermediate value is never a wiring disagreement, and a point with no
+ * sized design reports not-evaluated rather than findings (see withoutWalk). A call at the top of a
+ * tree (no budget passed) starts the tree's evaluation budget.
  * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its design-point value, that the
  * figures rest on that gate not moving (idealBiasWarnings).
  */
@@ -3408,35 +3365,12 @@ function evaluateNode(
     idealBiases.length || imposedNote.length
       ? { ...solved, warnings: [...solved.warnings, ...idealBiases, ...imposedNote] }
       : solved;
-  const point = pointOutcome(res, opts.cornerCheck === true, opts.assumed);
   const keepPoint = opts.operatingPoint === true;
-  if (!point.sized) {
-    const unwalked = withoutWalk(doc, finishWiring(res, false, settings, keepPoint));
-    return top(withItems(written, { ...unwalked, point }, opts.assumed));
-  }
-  const out = withNodes(
-    doc,
-    finishWiring(res, true, settings, keepPoint),
-    table,
-    STANDALONE,
-    settings,
-  );
-  // The point was classified before the wiring was read; a selector the table contradicts then
-  // leaves the run infeasible, so a centre that complied does not.
-  const raised = out.warnings.slice(res.warnings.length).find((w) => w.severity === 'error');
-  return top(
-    withItems(
-      written,
-      {
-        ...out,
-        point:
-          raised && point.state === 'complies'
-            ? { ...point, state: 'does-not-comply', error: raised.message }
-            : point,
-      },
-      opts.assumed,
-    ),
-  );
+  // The wiring is read only where there is a sized design to read it on.
+  const sized = stands(res) && !outsideIn(res).length;
+  const wired = finishWiring(res, sized, settings, keepPoint);
+  const out = sized ? withNodes(doc, wired, table, STANDALONE, settings) : withoutWalk(doc, wired);
+  return top(withItems(written, out, opts.assumed));
 }
 
 /** The evaluation with its item list and the verdict the list gives (SheetResult.items). */
@@ -6512,15 +6446,15 @@ function unitsOfSolved(
  * of a swept sample never disagreeing with the same numbers evaluated alone. A base run that did
  * not stand costs one, for the reason below.
  *
- * Two questions, answered apart. `feasible` is the base run's own verdict and nothing here
- * touches it. `complies` is whether that design, HELD FIXED (see coverage.ts), still works at
- * every range end — conditional on there being a design at all. Where the base run sizes the
- * design, it has one when every device, search and sheet item is ok (hasDesign); where it does
- * not, every end comes back `not-run` rather than carrying a verdict about hardware the engine
- * never landed on — a failed solve withholds what it did not find (withUnfound), and "the devices
- * that do not read it sized" is nowhere near enough to have produced an instance. A value that
- * gives no number and a check that fails do not gate: a centre that misses its spec is still a
- * design, and whether it holds across its claimed range is still a real question.
+ * Two questions, answered apart. The result's verdict says what the design is where it is sized.
+ * Each end's verdict says what that design, HELD FIXED (see coverage.ts), is there — conditional on
+ * there being a design at all. Where the base run sizes the design, it has one when every device,
+ * search and sheet item is ok (hasDesign); where it does not, no end has a verdict, because the
+ * engine never landed on hardware to check — a failed solve withholds what it did not find
+ * (withUnfound), and "the devices that do not read it sized" is nowhere near enough to have
+ * produced an instance. A value that gives no number and a check that fails do not gate: a centre
+ * that misses its spec is still a design, and whether it holds across its claimed range is still a
+ * real question.
  *
  * A corner check (`opts.cornerCheck`) is given hardware that is already held, so each end evaluates that
  * document as it is: no second hold, and no gate, as a held centre that is not complete says
@@ -6540,7 +6474,7 @@ function evaluateWithRange(
   if (opts.cornerCheck !== true && !hasDesign(base.items ?? [])) {
     // No `set`: no end is asked about hardware the base run did not land on.
     const items = notCalculated(base.items ?? []);
-    return { ...base, rangeEnds: rangeEnds.map((e) => unrunEnd(e, 'not-run', { items })) };
+    return { ...base, rangeEnds: rangeEnds.map((e) => unrunEnd(e, { items })) };
   }
   // A design resting on an assumed voltage has no answer at a range end: holding a typed guess
   // fixed while the range moves around it measures the guess. Asked, and declined with the
@@ -6551,9 +6485,9 @@ function evaluateWithRange(
     const nodes = unwalkedReport(doc);
     const items = notCalculated(base.items ?? []);
     const reports = rangeEnds.map((e) =>
-      unrunEnd(e, 'no-answer', { error, ...(nodes ? { nodes } : {}), items }),
+      unrunEnd(e, { error, ...(nodes ? { nodes } : {}), items }),
     );
-    return { ...base, rangeEnds: reports, complies: false };
+    return { ...base, rangeEnds: reports };
   }
   const held: SizedHardware =
     opts.cornerCheck === true
@@ -6566,7 +6500,6 @@ function evaluateWithRange(
   return {
     ...base,
     rangeEnds: reports,
-    complies: reports.every((r) => r.state === 'complies'),
     verdict: designVerdict(writtenOf(doc), base.items ?? [], reports, base.simplified?.items),
   };
 }
@@ -6588,14 +6521,9 @@ const cornerOf = (point: RangePoint, set: Record<string, number>): CornerKey =>
 
 /** A range end's report with nothing evaluated in it: no outcomes, no landing, no warnings, and
  *  whatever `extra` says (an error, the point asked about, the wiring report) over that. */
-const unrunEnd = (
-  point: RangePoint,
-  state: PointState,
-  extra: Partial<RangeEndReport> = {},
-): RangeEndReport => ({
+const unrunEnd = (point: RangePoint, extra: Partial<RangeEndReport> = {}): RangeEndReport => ({
   name: point.name,
   ...(point.corner ? { corner: cornerOf(point, extra.set ?? {}) } : {}),
-  state,
   set: {},
   checks: [],
   solved: {},
@@ -6604,42 +6532,24 @@ const unrunEnd = (
 });
 
 /**
- * What one evaluation of a SIZED design in a corner check amounts to, as an answer to "does it still work here":
- * the classification every compliance point shares, whether "here" is a range end or another
- * process condition.
+ * Why the outcomes of one evaluation's checks are not findings about the point it was asked at, in
+ * words (RangeEndReport.error). Undefined where they are: the evaluation completed, with every
+ * device read on its table.
  *
- * - it completed, every device read on its table: `complies` when every hard check holds, else
- *   `does-not-comply` (the failures are in the run's checks);
- * - a device was read beyond its table (outsideIn) — a bias, a length, a gate voltage, or a current
- *   its fixed width would need a gate voltage past the swept range for: `no-answer`, with the
- *   records' own words as `error`;
- * - it did not complete for any other reason — a solve that did not land, a search that found no
- *   crossing included, which is not shown to be no solution: `no-answer`, with `error` — the
- *   solver's message verbatim where there is one.
- *
- * An `error` means the run's check outcomes are not findings about this point.
+ *  - a device has no table to size it on: that, before what the rest of the run did without it;
+ *  - a device was read beyond its table (outsideIn) — a bias, a length, a gate voltage, or a current
+ *    a fixed width would need a gate voltage past the swept range for: the records' own words;
+ *  - a solve did not land, a search that found no crossing included: the solver's message verbatim;
+ *  - anything else raised an error: its message;
+ *  - the wiring states a wire twice: those statements. The design is sized, but stands by neither.
  */
-export function cornerCheckOutcome(res: SheetResult): {
-  state: Exclude<PointState, 'not-run'>;
-  error?: string;
-} {
-  // The SOLVER's own message when one exists — a child's solve failure rolls up mid-evaluation
-  // and later diagnostics (a non-finite parent equation) land after it, so "last error" alone
-  // reports the consequence instead of the cause. The last error of any kind is the fallback.
-  // (Reverse loop: the target lib predates findLast, and a filter would copy the array to read
-  // one element.)
-  const solveErr = lastSolveFailure(res);
-  let lastError: string | undefined;
-  for (let i = res.warnings.length - 1; i >= 0 && lastError === undefined; i--)
-    if (res.warnings[i].severity === 'error') lastError = res.warnings[i].message;
-  const err = solveErr ?? lastError;
-
+export function whyUnmeasured(res: SheetResult): string | undefined {
   // First: did every device have a table that could answer for it? One that was refused leaves
   // the rest of the run evaluating a design with a device missing, so whatever stopped it next —
   // a solve that could not land, another device running out of table — is a consequence, and
   // which of them happens to be reported last depends on the order the blocks are written in.
   const refused = refusedIn(res);
-  if (refused.length) return { state: 'no-answer', error: refused.join(' ') };
+  if (refused.length) return refused.join(' ');
 
   // Then: was every device read on its table? A device asked for a point its table does not
   // hold is not sized (SizingReport.outside), so whatever the run did next rests on a device that
@@ -6647,56 +6557,22 @@ export function cornerCheckOutcome(res: SheetResult): {
   // would need a gate voltage past either end of the swept range here: it is not shown that the
   // hardware fails there, only that the table does not say — whether the table's gate range covers
   // all the wiring permits, and whether the current rises with gate voltage along the slice, are
-  // not checked — so it is no answer, like any other read beyond the data.
+  // not checked.
   const outside = outsideIn(res);
-  if (outside.length) return { state: 'no-answer', error: outside.map(outsideMessage).join(' ') };
-  // Any other solve that found no solution in its range, or did not settle, is no answer. Its
-  // message may quote the device failure that bounded the search (the relation not evaluating
-  // past some point), and that quote is the reason for the range searched, not this point's
-  // verdict.
-  if (solveErr !== undefined) return { state: 'no-answer', error: solveErr };
-  if (err !== undefined) return { state: 'no-answer', error: err };
-  return { state: res.feasible ? 'complies' : 'does-not-comply' };
-}
+  if (outside.length) return outside.map(outsideMessage).join(' ');
 
-/**
- * One run as a point of the compliance question (see PointOutcome), classified once: the wiring
- * walk's gate reads `sized`, and a range end and a process condition read the answer. A held
- * design (`held`) is read as cornerCheckOutcome reads it: sized where it raised no error and read no
- * device beyond its table. A design sized here is sized where it stands (see stands) and read every
- * device on its table, and answers for itself: it complies where it is feasible. One that read a
- * device beyond its table (outsideIn) has no answer, and is never feasible, compliant or failing.
- * One that did not stand — a solve that did not land, a search that found no crossing included —
- * has no answer either. A design resting on an assumed level (`assumed`) is still sized, and gives
- * no answer.
- */
-export function pointOutcome(
-  res: SheetResult,
-  held: boolean,
-  assumed: readonly string[] = [],
-): PointOutcome {
-  let sized: boolean;
-  let answer: Omit<PointOutcome, 'sized'>;
-  if (held) {
-    answer = cornerCheckOutcome(res);
-    sized = answer.error === undefined;
-  } else {
-    // A device read beyond its table is not sized, and the point has no answer whatever else the
-    // run did: never complies, never infeasible, never a failure the design is shown to have.
-    const outside = outsideIn(res);
-    sized = stands(res) && !outside.length;
-    answer = outside.length
-      ? { state: 'no-answer', error: outside.map(outsideMessage).join(' ') }
-      : sized
-        ? { state: res.feasible ? 'complies' : 'does-not-comply' }
-        : { state: 'no-answer', error: unfinishedBecause(res)[0] };
-  }
-  if (assumed.length) answer = { state: 'no-answer', error: assumedLevelRefusal(assumed) };
-  // A wire the wiring states twice leaves the design sized, and walked, but stands by none of it.
+  // The SOLVER's own message when one exists — a child's solve failure rolls up mid-evaluation
+  // and later diagnostics (a non-finite parent equation) land after it, so "last error" alone
+  // reports the consequence instead of the cause. The last error of any kind is the fallback.
+  // (Reverse loop: the target lib predates findLast, and a filter would copy the array to read
+  // one element.)
+  const solve = lastSolveFailure(res);
+  if (solve !== undefined) return solve;
+  for (let i = res.warnings.length - 1; i >= 0; i--)
+    if (res.warnings[i].severity === 'error') return res.warnings[i].message;
+
   const twice = (res.structure ?? []).filter((f) => f.why === 'wiring');
-  if (twice.length && answer.state !== 'no-answer')
-    answer = { state: 'no-answer', error: structureMessage(twice) };
-  return { sized, ...answer };
+  return twice.length ? structureMessage(twice) : undefined;
 }
 
 /** Why a range end's `set` expression gives no number against the design run, by the withholding
@@ -6739,15 +6615,9 @@ function rangeEndCause(
 
 /** One range end: resolve its `set` expressions against the base result, re-evaluate the
  *  FIXED-HARDWARE form of the doc with those values (through evaluateNode, so the run cannot
- *  recurse into range ends), and classify the outcome (see RangeEndReport.state):
- *
- *  - every hard check holds: `complies`. One fails: `does-not-comply`, the failures in `checks`.
- *  - a device was read beyond its table — a bias, a length, a gate voltage, or a current its held
- *    width would need a gate voltage past the swept range for: `no-answer`, the records in
- *    `outside` and their words in `error`.
- *  - the run could not be completed — a `set` that does not resolve, a solve that does not land
- *    (a search that found no crossing included): `no-answer`, the underlying message VERBATIM in `error`, so a shared-budget
- *    starvation stays distinguishable from "nothing in the range reaches it". */
+ *  recurse into range ends), and report it with the verdict of its own items (endVerdict). Where the
+ *  end's own entry gives no values to run at, nothing is evaluated: the end's one item is the
+ *  failure of that entry, so its verdict is undetermined, and `error` says why. */
 function runRangeEnd(
   rangeEnd: RangePoint,
   held: SizedHardware,
@@ -6764,17 +6634,20 @@ function runRangeEnd(
     ? { assumedSource: [...held.assumedSource] }
     : undefined;
   const over: Record<string, number> = {};
-  /** Asked, and nothing was evaluated that could answer. */
+  /** The wiring report of an end that nothing was evaluated at. */
   const unwalked = unwalkedReport(held.doc);
   // The error has no item of its own, so it is the failed sheet item of the end's own list.
-  const unanswered = (error: string, cause: Cause): RangeEndReport =>
-    unrunEnd(rangeEnd, 'no-answer', {
+  const unanswered = (error: string, cause: Cause): RangeEndReport => {
+    const items: Item[] = [{ kind: 'sheet', path: [], name: '', status: 'failed', cause }];
+    return unrunEnd(rangeEnd, {
       set: over,
       error,
       ...(unwalked ? { nodes: unwalked } : {}),
       ...assumed,
-      items: [{ kind: 'sheet', path: [], name: '', status: 'failed', cause }],
+      items,
+      ...withVerdict(items, writtenOf(held.doc)),
     });
+  };
   // A named end reads every expression against the base result. A corner reads it against the base
   // result with each axis param at its value at this corner, set in the order the axes read each
   // other: an axis param not yet set is no value at all, never its design value.
@@ -6809,10 +6682,21 @@ function runRangeEnd(
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
       if (lo > hi) {
+        const unit = held.doc.params.find((p) => p.name === param)?.unit;
         const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',
-          data: { why: 'operating-range', names: [rangeEnd.name], message },
+          data: {
+            why: 'operating-range',
+            names: [rangeEnd.name],
+            message,
+            reversed: {
+              param,
+              ...(unit ? { unit } : {}),
+              lo: { expression: axis.lo, value: lo },
+              hi: { expression: axis.hi, value: hi },
+            },
+          },
         });
       }
     }
@@ -6842,7 +6726,7 @@ function runRangeEnd(
     settings,
     ...(imposed ? { imposed } : {}),
   });
-  const { state, error: err } = res.point as PointOutcome;
+  const err = whyUnmeasured(res);
   const outside = outsideIn(res);
   // The solved map is "where the range end LANDED" — a run with an `error` (a solve that never
   // landed, data read somewhere else) leaves values that must not be reported as a landing.
@@ -6856,7 +6740,6 @@ function runRangeEnd(
   return {
     name: rangeEnd.name,
     ...(rangeEnd.corner ? { corner: cornerOf(rangeEnd, over) } : {}),
-    state,
     set: over,
     checks: res.checks,
     ...(res.blocks ? { blocks: res.blocks } : {}),

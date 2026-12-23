@@ -319,7 +319,7 @@ describe('tier1 goldens: Source follower', () => {
     expect(
       Math.abs((res.sizing?.bias?.vds ?? NaN) - (1.8 - 1.2 + res.values.vgs)),
     ).toBeLessThanOrEqual(SOLVE_TOL_REL * 1.6);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings).toHaveLength(0);
     expect(res.assumptions).toEqual([]);
   });
@@ -520,7 +520,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     expect(relErr(rec.asked, 1.8 - VGS_GMID12_L05)).toBeLessThan(1e-4);
     expect(rec.held[1]).toBeCloseTo(1.2, 12);
     expect(checkOf(beyond, 'input-consistent-p').status).toBe('na');
-    expect(beyond.point?.state).toBe('no-answer');
+    expect(beyond.verdict?.verdict).toBe('undetermined');
     expect(beyond.nodes!.state).toBe('not-evaluated');
   });
 
@@ -568,7 +568,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     // An output 0.2 V higher leaves the PMOS 0.7 V, under that, and the design fails there.
     const high = runSheet(withParams(doc, { V_out: 1.1 }), table);
     expect(hardFails(high)).toContain('p.region');
-    expect(high.feasible).toBe(false);
+    expect(high.verdict?.verdict).toBe('non-compliant');
   });
 
   it('does not close on this table at its defaults: the gain is short', () => {
@@ -578,7 +578,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
     // PMOS 0.667 V of overdrive, deep in strong inversion at gm/ID 3.0. The composite gm/ID is
     // 10.0, and on this table's Early voltage the gain is 17.0 against a target of 20; the
     // trip-point check reads fail as well (above). Every other check holds.
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(hardFails(res)).toEqual(['gain-spec']);
     const gain = checkOf(res, 'gain-spec');
     const av = ((7 + gmIdP) * (VA_PER_L * 0.5e-6 + 0.9)) / 2;
@@ -735,6 +735,6 @@ describe('tier1: the regions the stage devices declare', () => {
     const at = runSheet(withParams(doc, { vds_test: 0.7 }), table);
     const check = at.checks.find((c) => c.id === 'region')!;
     expect([check.status, check.lhsValue]).toEqual(['fail', 0.7]);
-    expect(at.feasible).toBe(false);
+    expect(at.verdict?.verdict).toBe('non-compliant');
   });
 });

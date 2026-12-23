@@ -1097,8 +1097,8 @@ group('the texts of a finding with no item of its own', () => {
       },
     };
     expect(describe(set).lines).toEqual([
-      'Range end lo sets VD to nonsense_name.',
       'At the design point, nonsense_name gives no number.',
+      'Range end lo sets VD to nonsense_name.',
     ]);
     const unrecorded: Item = {
       kind: 'sheet',

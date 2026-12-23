@@ -20,7 +20,9 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
-import { gapsMessage } from './describe';
+import { gapsMessage, structureMessage } from './describe';
+import type { StructureFinding } from './gate';
+import { unitProblems } from './units';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
@@ -61,6 +63,7 @@ import {
   holds,
   constrained,
   torn,
+  solvedRelation,
   constraintIssue,
   declarationWhy,
   statesDrain,
@@ -1375,13 +1378,6 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
- *  a design constraint, the param less the value it names for a solveFor. */
-export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
-  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
-  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
-}
-
 /** Validation's words for a solved param whose relation does not read it (notReadByItsRelation):
  *  the evaluation refuses the param in the same words, so a reader of both meets them once. */
 export function notReadMessage(p: SheetVar): string {
@@ -1819,6 +1815,7 @@ export function validateSheet(
 
   // Which params of the tree may state no range is a question of the whole tree, asked at its top.
   const open = _depth === 0 ? openRanges(doc) : _open;
+  out.push(...duplicateProblems(doc));
   out.push(...paramProblems(doc, open));
   out.push(...givensProblems(doc, wiredAsDiode));
   out.push(...checkProblems(doc));
@@ -1827,6 +1824,7 @@ export function validateSheet(
   out.push(...noiseFormProblems(doc));
   out.push(...polarityProblems(doc));
   out.push(...displayUnitProblems(doc));
+  out.push(...unitProblems(doc));
 
   // A diode connection already fixes vds; declaring both means one of them is a fiction, and
   // guessing which the author meant would be worse than saying so.
@@ -1953,6 +1951,41 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
   }
   return out;
 }
+
+/** Each name that more than one param or equation of `doc` has, as the finding that validation
+ *  refuses the sheet with and that the structure gate withholds the name's readers on. In the order
+ *  each name first appears, params before equations. A script can pass an entry with no name, which
+ *  no expression can read, so two of those are no such name. */
+export function duplicateNames(doc: Pick<SheetDoc, 'params' | 'equations'>): StructureFinding[] {
+  const at = new Map<string, { places: number[]; equationPlaces: number[] }>();
+  const declare = (name: unknown, list: 'places' | 'equationPlaces', k: number): void => {
+    if (typeof name !== 'string' || !name.trim()) return;
+    const d = at.get(name) ?? { places: [], equationPlaces: [] };
+    d[list].push(k + 1);
+    at.set(name, d);
+  };
+  doc.params.forEach((p, k) => declare(p.name, 'places', k));
+  doc.equations.forEach((e, k) => declare(e.name, 'equationPlaces', k));
+  return [...at]
+    .filter(([, d]) => d.places.length + d.equationPlaces.length > 1)
+    .map(([name, { places, equationPlaces }]) => ({
+      why: 'duplicate',
+      names: [name],
+      relations: equationPlaces.length ? [name] : [],
+      ...(places.length ? { places } : {}),
+      ...(equationPlaces.length ? { equationPlaces } : {}),
+    }));
+}
+
+/** A name that more than one param or equation of the sheet has. The evaluation withholds what reads
+ *  it and reports it in the same words. */
+const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
+  duplicateNames(doc).map((finding) => ({
+    rule: 'sheet-structure',
+    severity: 'error',
+    message: structureMessage([finding]),
+    location: finding.names[0],
+  }));
 
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[] {

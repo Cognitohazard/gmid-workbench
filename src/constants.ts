@@ -44,6 +44,16 @@ export const CONSTANTS: Readonly<Record<string, number>> = {
   gamma: GAMMA_DEFAULT,
 };
 
+/** The unit of each named constant. `pi` has none: an expression reads it as a typed number. */
+export const CONSTANT_UNITS: Readonly<Record<string, string>> = {
+  k: 'J/K',
+  q: 'C',
+  T: 'K',
+  eps: 'F/m',
+  UT: 'V',
+  gamma: '1',
+};
+
 /** Absolute temperature [K] for a table temperature in °C. */
 export const kelvin = (tempC: number): number => tempC + 273.15;
 

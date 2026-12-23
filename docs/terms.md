@@ -25,9 +25,8 @@ Amber is the status of a `>=` or `<=` check that holds by less than the near-mis
 ## Assumed voltage
 
 An assumed voltage is a sizing voltage that the circuit of the sheet sets, but that the sheet types
-as a value for now. A design that an assumed voltage reaches is undetermined, and it has no
-compliance answer at any point. The sheet file
-writes `"class": "assumed"` on the parameter. See [Parameters](sheet-format.md#parameters).
+as a value for now. A design that an assumed voltage reaches is undetermined, and no other point of
+it is calculated. The sheet file writes `"class": "assumed"` on the parameter. See [Parameters](sheet-format.md#parameters).
 
 ## Axis column
 
@@ -98,9 +97,8 @@ Compliance is the answer to the second question about a design. It tells if the 
 run sized still works at each point where it is checked. The verdicts of a sized design are defined
 in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The
 result writes them as `compliant`, `non-compliant`, `no-operating-point` and `undetermined`
-(`SizedVerdict`). The state of each point is `complies`, `does-not-comply`, `no-answer` or `not-run`.
-See [Two questions: feasibility, and
-compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+(`SizedVerdict`). A point that the engine did not calculate has no verdict. See [Two questions:
+feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 ## Condition
 
@@ -207,8 +205,8 @@ result names the quantity, the missing column and the form used. Each sized devi
 ## Feasibility
 
 Feasibility is the answer to the first question about a design. It tells if the design type can
-meet the specification at the condition where it is sized. The result writes it as `feasible`. See
-[Feasibility](sheet-format.md#feasibility).
+meet the specification at the condition where it is sized. The verdict of the design point gives the
+answer, and the result writes it in `verdict`. See [Feasibility](sheet-format.md#feasibility).
 
 ## Feasible
 
@@ -241,6 +239,14 @@ The givens declare the device that a sheet sizes. They fix exactly two quantitie
 state the drain voltage, and the engine reads the rest from the table. The screen calls them the
 device of this sheet. The sheet file writes `givens`. See
 [The givens](sheet-format.md#the-givens-givens).
+
+## Headroom
+
+The headroom of a transistor is its drain-source voltage less its V_DSAT. It is positive in
+saturation. The engine gives it for each transistor that a sheet requires to be in saturation. A
+diode-connected transistor has none, because its drain is its gate. The screen shows it in
+millivolts, and a script reads it with `headroomOf`. See [The
+region](sheet-format.md#the-region-region).
 
 ## Hold
 
@@ -280,6 +286,13 @@ Infeasible is one of the four verdicts of a design. It is defined in
 cause `no-solution` makes a design infeasible. See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
+## Input range
+
+The input range is the set of input common-mode voltages at which every transistor of a sized design
+stays in saturation. The sizes are held. Each end names the transistor that leaves saturation beyond
+it. The sheet can ask for a range of its own, which the operating range states, and the margin
+compares the two. The function is `inputRanges`. See [Input range](sheet-format.md#input-range).
+
 ## Item
 
 An item is one entry of the result of an evaluation. It is the sheet, a value, a device, a search
@@ -297,7 +310,8 @@ See [References](sheet-format.md#references).
 ## Margin
 
 The margin of a check is the signed distance from a side to its bound, positive when the check
-holds. The relative margin divides it by the bound. The screen shows a signed percentage. See
+holds. The relative margin divides it by the bound. The screen shows a signed percentage, and it shows
+millivolts for the saturation of a transistor. See
 [Checks](sheet-format.md#checks-checks).
 
 ## Netlist comparison
@@ -395,7 +409,7 @@ A check at a range end has a name such as `cm-lo@sr-spec`. See
 ## Read beyond the table
 
 A read beyond the table asks a device for a point that its table does not hold. The device is not
-sized, and the point has no answer. The screen heading is `outside the table`, and the cause key is
+sized, and the verdict of the point is undetermined unless a critical requirement fails. The screen heading is `outside the table`, and the cause key is
 `outside-table`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
 
 ## Reference
@@ -415,9 +429,9 @@ See [The region](sheet-format.md#the-region-region).
 
 A requirement is a check that states a target of the application, for example a limit on the noise.
 The number is its target. The designer marks each requirement as critical or advisory, with a box in
-its row of the group Requirements. The sheet file writes the check kind `spec` for a critical
-requirement and `advisory` for an advisory one. As an item kind, a requirement is any check (see [Item](#item)). See [Check
-kinds](sheet-format.md#check-kinds).
+its row of the group Requirements or under its field in the Picker. The sheet file writes the check
+kind `spec` for a critical requirement and `advisory` for an advisory one. As an item kind, a
+requirement is any check (see [Item](#item)). See [Check kinds](sheet-format.md#check-kinds).
 
 ## Residual
 
@@ -468,7 +482,8 @@ range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 ## Solved parameter
 
 A solved parameter is a parameter that the engine finds by a search, because it carries `solveFor`
-or `designConstraint`. A solved parameter cannot be swept. See
+or `designConstraint`. A solved parameter cannot be swept. The screen lists it in the group `Found`
+of the design column. See
 [Closing a bias loop](sheet-format.md#closing-a-bias-loop-solvefor).
 
 ## Spec parameter

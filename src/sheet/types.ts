@@ -24,7 +24,13 @@ import {
   type NoiseSource,
   type ReaderNote,
 } from '../derive';
-import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
+import {
+  BASE_KEYS,
+  BASE_QUANTITIES,
+  DERIVED_QUANTITIES,
+  SIZING_SCALARS,
+  namespaceUnit,
+} from '../namespace';
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
 import { CONSTANTS } from '../constants';
@@ -866,6 +872,13 @@ export function torn(p: SheetVar): p is SheetVar & { solveFor: string } {
   return typeof p.solveFor === 'string' && p.solveFor !== '';
 }
 
+/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
+ *  a design constraint, the param less the value it names for a solveFor. */
+export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
+  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
+  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
+}
+
 /** A param the ENGINE resolves rather than the author setting — torn or constrained, both found by
  *  the same one-unknown search. The one predicate for every surface that renders "solved, not set": read-only
  *  fields, slider suppression. (`sweepable` keeps its own structural test on purpose: it must
@@ -1403,8 +1416,47 @@ export const DOC_KEYS: ReadonlySet<string> = new Set<string>([
  *  is told how to migrate rather than seeing an unknown key. */
 export const EARLIER_BLOCK_KEYS: readonly string[] = ['wiring'];
 
+/** What the unit of an authored expression must agree with (see ExpressionSite). `unit` is absent
+ *  where the entry states none. */
+export type SiteUnit =
+  /** The unit that an equation declares for its own value. */
+  | { readonly kind: 'declared'; readonly unit?: string }
+  /** The unit of what the value is given to. */
+  | { readonly kind: 'needed'; readonly unit?: string }
+  /** The two expressions are compared with each other, in `unit` where the entry states one. */
+  | { readonly kind: 'sides'; readonly unit?: string }
+  /** Nothing outside the expression: `hold`, and an override of a param nobody can read yet. */
+  | { readonly kind: 'none' };
+
+/** One place of a doc that holds an expression, or the two sides of one relation. */
+export interface ExpressionSite {
+  readonly exprs: readonly string[];
+  /** The entry that holds it, as a finding locates it. */
+  readonly location: string;
+  /** What the value is, in a sentence: `Rout`, `I_D of in`, `node out`. */
+  readonly what: string;
+  readonly unit: SiteUnit;
+  /** The equation or the check that the place is, where it is one. */
+  readonly equation?: SheetEquation;
+  readonly check?: SheetCheck;
+}
+
+/** An expression whose units could not be checked, because a value that it reads states no unit that
+ *  is known (SheetResult.unitsNotChecked). */
+export interface UnitsNotChecked {
+  /** What the expression gives, as ExpressionSite.what. */
+  readonly name: string;
+  /** The path of the block that writes it, `''` for the sheet's own. */
+  readonly path: string;
+  /** The names without a unit, and the typed numbers that could carry one. */
+  readonly without: readonly string[];
+}
+
+/** The unit of the value of each kind of element. */
+const ELEMENT_UNITS: Readonly<Record<string, string>> = { R: 'ohm', C: 'F', I: 'A', V: 'V' };
+
 /**
- * Every authored expression in a doc, in one flat list: the givens, constrained and solved params,
+ * Every place of a doc that holds an authored expression: the givens, constrained and solved params,
  * the equations, both sides of every check, each block's param overrides,
  * each range end's setting, each axis's two ends, each imposed level, and each element value and analysis frequency
  * written as an expression. Lives HERE for the same reason the key sets above do: a consumer
@@ -1412,50 +1464,77 @@ export const EARLIER_BLOCK_KEYS: readonly string[] = ['wiring'];
  * is added — so a new expression-bearing field joins this walk in the same edit that adds it
  * to its interface.
  */
-export function docExpressions(doc: SheetDoc): string[] {
-  const out: string[] = [];
+export function expressionSites(doc: SheetDoc): ExpressionSite[] {
+  const out: ExpressionSite[] = [];
+  // A persisted document may carry the wrong shape, which validation names.
+  const entries = <T>(list: readonly T[] | undefined) =>
+    (Array.isArray(list) ? list.filter(isObject) : []) as Extract<T, object>[];
+  const add = (location: string, what: string, unit: SiteUnit, ...exprs: string[]): void =>
+    void out.push({ exprs, location, what, unit });
+  const needed = (unit: string | undefined): SiteUnit => ({ kind: 'needed', unit });
+  /** The unit that a param of `of` needs; none where the sheet has no such param to read. */
+  const ofParam = (of: SheetDoc | undefined, name: string): SiteUnit => {
+    const p = entries(of?.params).find((q) => q.name === name);
+    return p ? needed(p.unit) : { kind: 'none' };
+  };
   if (doc.givens) {
     for (const [k, v] of Object.entries(doc.givens)) {
-      if (givenIsExpression(k) && typeof v === 'string') out.push(v);
+      if (givenIsExpression(k) && typeof v === 'string')
+        add('givens', k, needed(namespaceUnit(k)), v);
     }
   }
-  for (const p of doc.params) {
-    if (constrained(p)) out.push(p.designConstraint.lhs, p.designConstraint.rhs);
-    if (torn(p)) out.push(p.solveFor);
-    if (holds(p)) out.push(p.hold);
+  for (const p of entries(doc.params)) {
+    const relation = `relation of ${p.name}`;
+    if (constrained(p))
+      add(p.name, relation, { kind: 'sides' }, p.designConstraint.lhs, p.designConstraint.rhs);
+    if (torn(p)) add(p.name, relation, needed(p.unit), p.solveFor);
+    if (holds(p)) add(p.name, `hold of ${p.name}`, { kind: 'none' }, p.hold);
   }
-  for (const r of doc.equations) out.push(r.expr);
-  for (const r of doc.checks) out.push(r.lhs, r.rhs);
-  for (const u of doc.blocks ?? []) out.push(...Object.values(u.params ?? {}));
-  for (const e of doc.operatingRange ?? []) out.push(...Object.values(e.set));
-  for (const a of doc.operatingAxes ?? []) out.push(a.lo, a.hi);
-  // Read as `unknown` where a persisted document may carry the wrong shape; validation names it.
+  for (const equation of entries(doc.equations)) {
+    const { name, unit, expr } = equation;
+    const declared: SiteUnit = { kind: 'declared', unit };
+    out.push({ exprs: [expr], location: name, what: name, unit: declared, equation });
+  }
+  for (const check of entries(doc.checks)) {
+    const { id, label, unit, lhs, rhs } = check;
+    const sides: SiteUnit = { kind: 'sides', unit };
+    out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
+  }
+  for (const u of entries(doc.blocks))
+    for (const [k, v] of Object.entries(u.params ?? {}))
+      add(u.name, `${k} of ${u.name}`, ofParam(u.doc, k), v);
+  for (const e of entries(doc.operatingRange))
+    for (const [k, v] of Object.entries(e.set ?? {}))
+      add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
+  for (const a of entries(doc.operatingAxes))
+    add(a.param, `range of ${a.param}`, ofParam(doc, a.param), a.lo, a.hi);
   const levels: unknown = doc.levels;
   if (isObject(levels))
-    for (const v of Object.values(levels)) if (typeof v === 'string') out.push(v);
-  for (const e of Array.isArray(doc.elements) ? doc.elements : [])
-    if (typeof e?.value === 'string') out.push(e.value);
-  for (const a of Array.isArray(doc.analyses) ? doc.analyses : [])
-    if (typeof a?.at === 'string') out.push(a.at);
-  for (const s of [
-    ...(Array.isArray(doc.simplifications) ? doc.simplifications : []),
-    ...(doc.blocks ?? []).flatMap((b) =>
-      Array.isArray(b.simplifications) ? b.simplifications : [],
-    ),
-  ])
-    if (isObject(s) && typeof s.vds === 'string') out.push(s.vds);
+    for (const [k, v] of Object.entries(levels))
+      if (typeof v === 'string') add(k, `node ${k}`, needed('V'), v);
+  for (const e of entries(doc.elements))
+    if (typeof e.value === 'string')
+      add(e.name, `component ${e.name}`, needed(ELEMENT_UNITS[e.kind]), e.value);
+  for (const a of entries(doc.analyses))
+    if (typeof a.at === 'string') add(a.name, `frequency of ${a.name}`, needed('Hz'), a.at);
+  for (const s of [doc, ...entries(doc.blocks)].flatMap((d) => entries(d.simplifications)))
+    if (typeof s.vds === 'string')
+      add('simplifications', 'vds of the simplification', needed('V'), s.vds);
   return out;
 }
 
+/** Every authored expression in a doc, in one flat list (see expressionSites). */
+export const docExpressions = (doc: SheetDoc): string[] =>
+  expressionSites(doc).flatMap((s) => s.exprs);
+
 /** A block's evaluated summary, surfaced so the UI can show each child's title,
- *  feasibility, and the scalar values it exposed — without re-evaluating the tree.
+ *  verdict, and the scalar values it exposed — without re-evaluating the tree.
  *  `checks` (and nested `blocks`) carry the child's own check outcomes so a composed
  *  report or sweep can show WHICH check below the top sheet binds — otherwise a
- *  feasibility flip caused by a child's check has no visible cause at the top. */
+ *  change of verdict caused by a child's check has no visible cause at the top. */
 export interface SheetBlockReport {
   name: string;
   title: string;
-  feasible: boolean;
   /** The child's own sized operating point (W, VGS, ID, bias) or its sizing error — so a
    *  composed view can show each block's sizing, not just the scalars it exposes upward.
    *  Absent for a child that has no givens or died before sizing. */
@@ -1549,7 +1628,7 @@ export interface DevicePoint {
 
 /** The outcome of a sheet's DC wiring check. `not-applicable` is a sheet that declares
  *  `nodes: "none"`. `not-evaluated` is a check that did not run, and its report is neither clean
- *  nor with findings: the point has no sized design for it to read (see PointOutcome.sized), or the
+ *  nor with findings: the point has no sized design for it to read (see evaluateNode), or the
  *  document carries wiring keys in the earlier format, which does not read them. */
 export type NodesState =
   'checked-clean' | 'checked-with-findings' | 'not-applicable' | 'not-evaluated';
@@ -1638,22 +1717,6 @@ export interface RangeEndReport {
   name: string;
   /** On a corner of the axes: the end each axis is at and the value it took, in axis order. */
   corner?: CornerKey;
-  /**
-   * Which of FOUR outcomes this range end reached. `complies` / `does-not-comply` are verdicts
-   * about the sized design, measured at this end. The other two are not verdicts and must never
-   * be shown as one:
-   *
-   * - `not-run`: the question was never put, because the base run produced no design to hold
-   *   (see `stands`). Carries no `error` and no outcomes — nothing ran.
-   * - `no-answer`: the question was put and could not be answered. The run did not complete (a
-   *   solve that did not land, an override that did not resolve), or a device was read beyond its
-   *   table (`outside`). `error` says which; the check outcomes it may carry were taken at a point
-   *   that is not the one asked about, so nothing reads them as findings.
-   *
-   * A solved wire that finds no crossing anywhere the wiring lets it go is `no-answer` like any
-   * other search that did not land: finding none is not shown to be no solution.
-   */
-  state: PointState;
   set: Record<string, number>;
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
@@ -1662,13 +1725,16 @@ export interface RangeEndReport {
    *  SolveRange). Absent where the end was not run. */
   ranges?: SolveRange[];
   warnings: QAWarning[];
+  /** Why the outcomes in `checks` are not findings about this end, where they are not
+   *  (rangeEndFinished): its entry gives no values to run at, its run did not complete, or it read a
+   *  device beyond its table. */
   error?: string;
   /** Every device this run read beyond its table (see OutsideTable, outsideIn), the sheet's own
    *  among them — the end's report carries no sizing of its own, so the records ride here. Absent
-   *  where every device was read on its table. Such an end is `no-answer`. */
+   *  where every device was read on its table. */
   outside?: OutsideTable[];
-  /** The DC wiring check of this run, on a sheet that states wiring: `not-evaluated` wherever the
-   *  end has no answer (see NodesState). */
+  /** The DC wiring check of this run, on a sheet that states wiring: `not-evaluated` where the
+   *  end has no sized design to read it on (see NodesState). */
   nodes?: NodesReport;
   /** Blocks whose givens named neither a width nor a current, so this run held the base current
    *  by ASSUMPTION — an ideal source, since the sheet never said where the current comes from.
@@ -1681,15 +1747,10 @@ export interface RangeEndReport {
    *  design, or failed with the finding about its own entry. */
   items?: Item[];
   /** The end's verdict, from its items (endVerdict). Absent where the engine did not calculate
-   *  the end. `state` is still written beside it. */
+   *  the end: the design point gives no design, the design rests on an assumed voltage, or
+   *  validation refused the end's entry. */
   verdict?: Verdict<SizedVerdict>;
 }
-
-/** A range end's outcome — one compliance point's. `not-run` and `no-answer` are first-class
- *  answers, not absences: asking a question of a design that does not exist, or of data that
- *  does not reach, has no honest verdict, and inventing one (either way) is what these two
- *  states exist to prevent. */
-export type PointState = 'complies' | 'does-not-comply' | 'no-answer' | 'not-run';
 
 /**
  * Every declared range end, named the way a reader is told it: the quantity and value its `set`
@@ -1828,7 +1889,29 @@ export interface CheckResult {
   /** The sheet does not state this requirement: it is the default region of a device, saturation
    *  (see regionRequirement). A reader is told so wherever the check decides the result. */
   byDefault?: true;
+  /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
+   *  margin is one, and text gives it in millivolts (checkMarginText). */
+  region?: Region;
 }
+
+/** The margin of a check as text reads it: relative to its limit, and, for the check of a device's
+ *  region requirement, the region and the margin in volts. */
+export interface CheckMargin {
+  marginPct: number;
+  margin?: number;
+  region?: Region;
+}
+
+/** A check by its tree key (treeCheckResults), with its margin. */
+export interface NamedMargin extends CheckMargin {
+  id: string;
+}
+
+/** The margin of an outcome as text reads it. */
+export const marginOf = (c: CheckResult): CheckMargin => ({
+  marginPct: c.marginPct,
+  ...(c.region ? { region: c.region, margin: c.margin } : {}),
+});
 
 /**
  * The headline of the sized operating point for display, or an error when the sizing
@@ -1921,31 +2004,17 @@ export interface SizingReport {
 
 /**
  * The full evaluation of a sheet: every resolved scalar, the sizing report, the check
- * outcomes, an overall feasibility, and any validation/eval warnings.
- *
- * `feasible` is fail-closed: true only when declared givens sized successfully, every
- * physical AND spec check holds (pass or near-miss), and no error-severity warning
- * was raised (including validation errors, via runSheet). Advisory checks do not affect it.
+ * outcomes, the verdict with the items it is read from, and any validation/eval warnings.
  */
 export interface SheetResult {
   values: Record<string, number>;
   sizing?: SizingReport;
   checks: CheckResult[];
-  feasible: boolean;
   warnings: QAWarning[];
   /** Present (possibly empty) only when the sheet composes children; absent for a leaf. */
   blocks?: SheetBlockReport[];
   /** Present only when the doc declares an operating range (top-level evaluation only). */
   rangeEnds?: RangeEndReport[];
-  /**
-   * Whether the design this run produced, held fixed, still works at every end of its claimed
-   * operating range — true only when every range end came back `complies`. A second question,
-   * never folded into `feasible`: a design that meets every spec where it was sized and loses a
-   * range end is feasible and does not comply. ABSENT when the range ends were not run, which
-   * is the honest shape: an unasked question is not a `false`, and a consumer that read one
-   * would report a failure the engine never looked for.
-   */
-  complies?: boolean;
   /**
    * The params classed `assumed` whose value reaches at least one device's sizing, anywhere in
    * the tree — the levels this design was sized under rather than solved for. Qualified by block
@@ -1973,9 +2042,6 @@ export interface SheetResult {
   /** This sheet's imposed levels and element values, where its wiring joins its parent's walk (see
    *  WiringValues). */
   wiringValues?: WiringValues;
-  /** This run as one point of the compliance question (see pointOutcome): set on a top-level
-   *  evaluation. */
-  point?: PointOutcome;
   /** How this sheet's own solved params came out (see SolveOutcome); a child's own are on its
    *  report. */
   solve?: SolveOutcome;
@@ -2003,19 +2069,23 @@ export interface SheetResult {
    *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
    *  empty string. Absent where the sheet's statements determine one design. */
   structure?: readonly StructureFinding[];
+  /** The expressions of the sheet and its blocks whose units could not be checked, because a value
+   *  states no unit. Set by a run that validates the sheet; absent where every one was checked. */
+  unitsNotChecked?: readonly UnitsNotChecked[];
   /** This sheet's own solved params that the evaluation imposed at given values instead of solving
    *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
    *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */
   imposed?: string[];
   /** Every item of this evaluation with its status — the sheet first, then its values, its
    *  searches, its device, its equations and checks, and each block's items under its name (see
-   *  states.ts) — and the verdict they give. The fields above are today's readings of the same
-   *  outcome; nothing reads these yet. */
+   *  states.ts). */
   items?: Item[];
+  /** The verdict that the items give (designVerdict): what the design is where it is sized, with the
+   *  failed items it rests on and the advisory requirements that did not decide it. */
   verdict?: Verdict;
-  /** The sized-design verdict of a corner check (EvaluateOptions.cornerCheck), from its own list, in a sized design's
-   *  words, written as a range end's is (endVerdict). Absent on any other run, and where the run's
-   *  list is one sheet item that is not ok. `verdict` is still written beside it. */
+  /** On a corner check (EvaluateOptions.cornerCheck), the same outcome in the words of a sized
+   *  design, from the same items, as a range end's is (endVerdict). Absent on any other run, and
+   *  where the run's list is one sheet item that is not ok. */
   sizedVerdict?: Verdict<SizedVerdict>;
   /** The sheet solved on its simplified circuit, beside this result and never part of it (see
    *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
@@ -2344,25 +2414,11 @@ export function lastSolveFailure(res: {
 }
 
 /**
- * One run as a point of the compliance question, classified once and read by every reader — the
- * wiring walk's gate, a range end, a process condition. Two facts, kept apart:
- *  - `sized`: the sizing at this point stood — no solve error, no device refused or unsized, and
- *    no device read beyond its table. Only then does the wiring check run.
- *  - `state` (with `error` where the point is no verdict): the answer the point gives. A design
- *    resting on an assumed level was sized, and still has no answer.
- */
-export interface PointOutcome {
-  sized: boolean;
-  state: Exclude<PointState, 'not-run'>;
-  error?: string;
-}
-
-/**
  * Whether an evaluation produced numbers worth standing on — the ONE definition of "there is a
  * design here", shared by the sensitivity readout (which will not difference around a point that
- * is not one) and the range-end runs (which will not hold hardware fixed at one). A hard check
+ * is not one) and the wiring check (which reads a settled design). A hard check
  * FAILING is a perfectly good point: the signed margin is exactly the signal those callers want,
- * and refusing the infeasible side would blind them precisely where a designer needs them. What
+ * and refusing the failing side would blind them precisely where a designer needs them. What
  * does not stand is an evaluation that could not be COMPLETED: an error-severity diagnostic (which
  * givens that did not size already raise, and a failed design constraint raises through
  * solveFailed). What happened at a range end is not part of it: that is a question about the
@@ -2373,24 +2429,16 @@ export function stands(res: SheetResult): boolean {
   return !res.warnings.some((w) => w.severity === 'error');
 }
 
-/** Why an evaluation that did not stand did not complete, in its own words: its error
- *  diagnostics, in order. Never empty — a refusal with no reason is indistinguishable from a
- *  verdict — so a run with none reads that the evaluation did not complete. */
-export function unfinishedBecause(res: SheetResult): string[] {
-  const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
-  return errors.length ? errors : ['the evaluation did not complete'];
-}
+/** Whether the run of a range end finished: the engine calculated the end, and nothing stopped its
+ *  run or read a device beyond its table. Its check outcomes are then findings about the sized
+ *  design there, also where the verdict is undetermined, for example because an equation that no
+ *  requirement reads gives no number. A reader of margins also needs a decided verdict with every
+ *  number there (endMeasured). */
+export const rangeEndFinished = (e: Pick<RangeEndReport, 'verdict' | 'error'>): boolean =>
+  e.verdict !== undefined && e.error === undefined;
 
-/** The range end was run and left no check outcomes to read: it could not be answered, or a held
- *  device could not carry its current there. As distinct from `not-run`, where nothing was
- *  attempted at all. Named once rather than retyped at each consumer: it is a two-field
- *  conjunction, and the site that gets its polarity wrong is the site that turns "we did not
- *  look" back into "we looked and it failed". */
-export const rangeEndBroke = (e: RangeEndReport): boolean =>
-  e.state !== 'not-run' && e.error !== undefined;
-
-/** The same doc with its operating range dropped, so an evaluation of it answers feasibility
- *  alone and never enters the range-end runs. Structural. */
+/** The same doc with its operating range dropped, so an evaluation of it answers for the
+ *  design point alone and never enters the range-end runs. Structural. */
 export function withoutRange<D extends Pick<SheetDoc, 'operatingRange' | 'operatingAxes'>>(
   doc: D,
 ): D {
@@ -2402,8 +2450,7 @@ export function withoutRange<D extends Pick<SheetDoc, 'operatingRange' | 'operat
  *  for a report that carries them already gathered (RangeEndReport.outside), those — each
  *  with `device` set to the device's path as findings name it — `givens` for the sheet's own
  *  device, `stage1.load` for a child's — in tree order. Empty when every device was read on its
- *  table. A run with any has no answer: the design point, a corner check, a range end and a condition
- *  run alike. */
+ *  table. */
 export const outsideIn = (
   res: TreeSizings & { outside?: readonly OutsideTable[] },
 ): OutsideTable[] =>
@@ -2505,12 +2552,10 @@ export function indexTreeResults(
  *  that names a check across a whole evaluation shares (the binding and limiting checks,
  *  the sensitivity readout), so they can never disagree about what a check is called.
  *
- *  A range end that carries an `error` contributes NOTHING: its checks were evaluated wherever its
- *  solve stopped, or with a device read beyond its table — a point the engine was not asked about
- *  — so reading them as outcomes names a check that was measured on a phantom. The range end's
- *  own `error` is the finding there. A range end that was not run contributes nothing for the
- *  plainer reason that it has no outcomes at all — stated rather than left to the empty array,
- *  so the two reasons stay tellable apart here as everywhere else. */
+ *  A range end whose outcomes are not findings (rangeEndFinished) contributes NOTHING. Where it
+ *  carries an `error`, its checks were evaluated wherever its solve stopped, or with a device read
+ *  beyond its table — a point the engine was not asked about — so reading them as outcomes names a
+ *  check that was measured on a phantom. */
 export function treeCheckResults(res: {
   checks: readonly CheckResult[];
   blocks?: readonly SheetBlockReport[];
@@ -2519,7 +2564,7 @@ export function treeCheckResults(res: {
   const byPath = new Map<string, CheckResult>();
   indexTreeResults(res.checks, res.blocks, '', byPath);
   for (const e of res.rangeEnds ?? [])
-    if (e.state !== 'not-run' && e.error === undefined)
+    if (rangeEndFinished(e))
       indexTreeResults(e.checks, e.blocks, `${e.name}${RANGE_END_SEP}`, byPath);
   return byPath;
 }
@@ -2527,7 +2572,7 @@ export function treeCheckResults(res: {
 /**
  * One check's response to one parameter's perturbation — the missing half of a margin. A margin
  * says how much room a constraint has; this says which knob moves it, and how fast, so
- * "infeasible" comes with somewhere to turn.
+ * a requirement that fails comes with somewhere to turn.
  *
  * Margins are DIFFERENCED raw (see CheckResult.rawMargin), in SI units of the check's own two
  * sides. `deltaPlus`/`deltaMinus` are the change over one step in each direction — the ranking
@@ -2642,7 +2687,7 @@ export interface SweepWindow {
 
 /**
  * A leaf sheet evaluated across a grid of one parameter's [min,max] range: the X samples, each
- * check's relative-margin curve, and the overall feasibility at each point. The classic gm/ID
+ * check's relative-margin curve, and the verdict at each point. The classic gm/ID
  * feasibility-region view — wherever every hard check's curve sits at or above zero, the design
  * is feasible. Empty (`x: []`) when the named parameter is not a finitely-bounded slider variable.
  */
@@ -2655,18 +2700,12 @@ export interface SheetSweep {
   range: 'checked' | 'not-checked';
   x: number[];
   checks: SheetSweepCheck[];
-  feasible: boolean[];
   /** Where the knob passes, its edges located between samples — present only when asked for (see
    *  SweepOptions.windows), since each edge costs a few more evaluations. */
   windows?: SweepWindow[];
-  /**
-   * Whether each sample's evaluation completed (see `stands`). A sample that did not is
-   * infeasible, and its check margins were read wherever a solve stopped — carried as data so a
-   * consumer comparing samples never mistakes that for a design that merely misses a spec.
-   */
-  stands: boolean[];
-  /** Whether every number of each sample is there (isComplete), parallel to `x`. `stands` is still
-   *  written beside it. */
+  /** Whether every number of each sample is there (isComplete), parallel to `x`. The margins of a
+   *  sample that is not complete were read wherever a solve stopped, so a reader that compares
+   *  samples never takes them for a design that merely misses a spec. */
   complete: boolean[];
   /** Each sample's verdict, parallel to `x`: a design's where the design is sized at the sample, a
    *  sized design's in a corner check there; null where the sampler gives none. A pass window is where
@@ -2705,10 +2744,10 @@ export interface SweepCurve {
 /**
  * A sheet evaluated across the 2-D grid of two parameters' [min,max] ranges — the design-plane
  * view (gm_id × L is the classic) a 1-D cut cannot answer, e.g. "the minimum L that stays
- * feasible across the whole gm_id range". `feasible[yi][xi]` maps the region; `binding[yi][xi]`
- * names the WORST failing hard check at each infeasible cell (tree-path id, so a child's
- * check is named as `cs.headroom`), or null where feasible / failed without a failing check
- * (e.g. a sizing error). Empty (`x: []`) unless both params are distinct, finitely-bounded
+ * feasible across the whole gm_id range". `verdicts[yi][xi]` maps the region; `binding[yi][xi]`
+ * names the WORST failing hard check at each non-compliant cell (tree-path id, so a child's
+ * check is named as `cs.headroom`), or null where no check decides the verdict (e.g. a sizing
+ * error). Empty (`x: []`) unless both params are distinct, finitely-bounded
  * slider variables.
  */
 export interface SheetSweep2 {
@@ -2720,7 +2759,6 @@ export interface SheetSweep2 {
   range: 'checked' | 'not-checked';
   x: number[];
   y: number[];
-  feasible: boolean[][];
   /** Where the range is checked: each cell's report at every point of the operating range,
    *  `[yi][xi][k]` in rangePoints order. Absent where it is not checked. */
   rangeEnds?: RangeEndReport[][][];
@@ -2733,11 +2771,11 @@ export interface SheetSweep2 {
    *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,
    *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
    *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
-  limiting: ({ id: string; marginPct: number } | null)[][];
+  limiting: (NamedMargin | null)[][];
   /** Why each cell has no design to measure, `[yi][xi]`; null where it has one. */
   stops: (SampleStop | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read
-   *  on its table. A cell with any is infeasible with no check to name (`binding` null). */
+   *  on its table. */
   outside: OutsideTable[][][];
   /** The one named result asked for (Sweep2Options.value), at each cell, `[yi][xi]`, null where
    *  the cell does not determine it (see SweepCurve). Absent where none was asked for, or where

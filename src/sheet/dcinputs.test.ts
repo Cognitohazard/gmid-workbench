@@ -310,7 +310,7 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = runSheet(doc, table);
     expect(res.sizing?.ok, res.sizing?.error).toBe(true);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.sizing!.W / table.meta.W!).toBeCloseTo(4, 12);
   });
 

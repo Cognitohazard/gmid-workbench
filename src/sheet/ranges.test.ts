@@ -48,7 +48,9 @@ describe('a node voltage that states no range', () => {
     expect(widths(open)).toEqual(widths(stated));
     // In a corner check, the node is re-solved in the range its wiring gives it there.
     expect(stated.rangeEnds?.length).toBeGreaterThan(0);
-    expect(open.rangeEnds?.map((e) => e.state)).toEqual(stated.rangeEnds?.map((e) => e.state));
+    expect(open.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(
+      stated.rangeEnds?.map((e) => e.verdict?.verdict),
+    );
   });
 
   it('inside a child sheet, takes its range from the wiring of the whole tree', () => {
@@ -124,10 +126,8 @@ describe('a length that states no range', () => {
 
   it('says the table does not reach, not that the design fails, where no length it holds will do', () => {
     const r = runSheet(bias(0.7), devBias);
-    expect(r.feasible).toBe(false);
-    expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
-    expect(r.point?.state).toBe('no-answer');
     expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.solve).toMatchObject({ kind: 'no-solution', unknown: 'L_d', from: 'table' });
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
       /^No value of L_d makes W of block d equal to W_diode\. The engine searched the lengths that the table holds, .* Load a table that holds a wider range of lengths\.$/,
     );
