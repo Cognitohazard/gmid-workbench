@@ -15,8 +15,8 @@
 import type { ConditionKey, OutsideTable } from '../types';
 import {
   OWN_DEVICE,
+  headroomOf,
   resolvedSheet,
-  treeCheckResults,
   type SheetDoc,
   type SheetRefIndex,
   type SheetResult,
@@ -232,12 +232,9 @@ type Read =
 
 function readOf(res: SheetResult | undefined, input: Input): Read {
   const headroom = new Map(
-    [...treeCheckResults({ checks: res?.checks ?? [], blocks: res?.blocks })].flatMap(([id, c]) => {
-      const path = id.split(PATH_SEP);
-      return path.pop() === REGION_CHECK_ID && c.op === '>='
-        ? [[path.join(PATH_SEP) || OWN_DEVICE, c.rawMargin] as const]
-        : [];
-    }),
+    headroomOf({ checks: res?.checks ?? [], blocks: res?.blocks, items: res?.items }).map(
+      ({ device, here }) => [device || OWN_DEVICE, here?.headroom ?? NaN] as const,
+    ),
   );
   const at = answered(res)?.values[input.name];
   return at !== undefined && [at, ...headroom.values()].every(Number.isFinite)

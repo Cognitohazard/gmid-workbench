@@ -7,6 +7,7 @@
   import {
     andList,
     marginSpeaksFor,
+    markTargets,
     pickTopology,
     preflightCondition,
     projectingResolver,
@@ -20,10 +21,12 @@
     nm,
     SPEC_FIELDS,
     checkLabelOf,
+    checkSideText,
     formatQuantity,
     paramLabelOf,
     upperFirst,
     type CharacterizedDevice,
+    type CriticalTargets,
     type DeviceLookup,
     type PickerCandidate,
     type PickerSortKey,
@@ -33,12 +36,13 @@
     type SheetRefEntry,
     type SpecName,
     type ConditionKey,
+    checkMarginText,
     VERDICT_WORDS,
   } from '@gmid/mostab-core';
   import { SvelteSet } from 'svelte/reactivity';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { fieldMark, markInvalid, pct, valueText } from './eng';
+  import { fieldMark, markInvalid, valueText } from './eng';
   import { disabledWhy } from './disabled';
   import {
     SPEC_VIEW,
@@ -79,6 +83,10 @@
   // The spec being typed. A field is absent, never zero, when the designer has not stated it:
   // an empty box means "not my requirement, keep the sheet's own default".
   let spec = $state<PickerSpec>({});
+  /** The targets whose critical box the designer changed; the others are as their field starts. */
+  let marks = $state<CriticalTargets>({});
+  const isCritical = (t: NonNullable<SpecFieldView['target']>, m: CriticalTargets): boolean =>
+    m[t.name] ?? t.critical;
   // Both per-sheet bounds, set in Settings: either one can be the one that stops a search, and a
   // designer who cannot move the binding one cannot buy a deeper search. The clock binds on a
   // real PDK table (~180 ms an evaluation, so 1.5 s buys under ten); the evaluation cap binds
@@ -106,6 +114,8 @@
    *  field mid-run cannot make the table a mix of two questions or restate the coverage
    *  denominator under rows that were scored against a different one. */
   let ranSpec = $state.raw<PickerSpec>({});
+  /** The critical boxes the current results were searched with, frozen with the spec. */
+  let ranMarks = $state.raw<CriticalTargets>({});
   /** The device the current results were searched on, for the same reason. */
   let ranTable = $state('');
   /** The bench state the current results were searched against: which devices exist, what is
@@ -218,6 +228,7 @@
     // reading them inside the queue would let a bench edit mid-run produce one table of rows
     // answered on two different benches, ranked against each other with nothing saying so.
     const frozen = { ...$state.snapshot(spec) } as PickerSpec;
+    const critical = { ...$state.snapshot(marks) } as CriticalTargets;
     const index = refs;
     const key = nominalKey;
     const device = primary;
@@ -227,6 +238,7 @@
     const budget = { msBudget, evalBudget };
     const settings = solverSettings();
     ranSpec = frozen;
+    ranMarks = critical;
     ranTable = tableUid(table);
     ranRevision = bench.revision;
     ranSettings = JSON.stringify(settings);
@@ -267,6 +279,7 @@
         c = pickTopology(frozen, s, table, projected, {
           refs: index,
           settings,
+          critical,
           ...budget,
           now: () => performance.now(),
         });
@@ -305,6 +318,12 @@
     if (results.length === 0) return null;
     if (SPEC_FIELDS.some((f) => (spec[f.name] ?? null) !== (ranSpec[f.name] ?? null)))
       return 'spec';
+    // The box of an empty field is not on the form, so only a typed target can differ by it.
+    const boxMoved = ({ name, target: t }: SpecFieldView): boolean =>
+      t !== undefined &&
+      spec[name] !== undefined &&
+      isCritical(t, marks) !== isCritical(t, ranMarks);
+    if (SPEC_VIEW.some(boxMoved)) return 'spec';
     const nominalUid = nominalTable ? tableUid(nominalTable) : '';
     if (nominalUid !== ranTable || bench.revision !== ranRevision) return 'bench';
     return JSON.stringify(solverSettings()) !== ranSettings ? 'settings' : null;
@@ -356,15 +375,34 @@
   function why(c: PickerCandidate): string {
     if (c.cause) return c.cause;
     return c.worstMargin
-      ? `tightest check: ${checkName(c.path, c.worstMargin.id)}`
+      ? `tightest: ${checkName(c.path, c.worstMargin.id)}`
       : 'no critical requirement could be measured at this point';
+  }
+
+  /** The advisory targets that a row names, the worst first: each that the design misses, with its
+   *  value and its limit, and on a closed row each that gives no number, because the row would
+   *  otherwise read as if the design met it. */
+  function advisories(c: PickerCandidate): { id: string; missed: boolean; text: string }[] {
+    const side = (id: string, v: number): string => checkSideText(docAt(c.path), id, v);
+    return [
+      ...(c.missed ?? []).map((m) => ({
+        id: m.id,
+        missed: true,
+        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}, advisory`,
+      })),
+      ...(c.verdict === 'closed' ? (c.notCalculated ?? []) : []).map((n) => ({
+        id: n.id,
+        missed: false,
+        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}, advisory`,
+      })),
+    ];
   }
 
   /** The margin column, and the one case where it must refuse to print a number: when the core
    *  says the margin does not speak for this candidate, the cell prints "—" and puts the number,
    *  with what it does and does not cover, in the tooltip. */
   function margin(c: PickerCandidate): string {
-    return c.worstMargin && marginSpeaksFor(c) ? pct(c.worstMargin.marginPct) : '—';
+    return c.worstMargin && marginSpeaksFor(c) ? checkMarginText(c.worstMargin) : '—';
   }
 
   function marginTitle(c: PickerCandidate): string {
@@ -372,7 +410,7 @@
     const at = checkName(c.path, c.worstMargin.id);
     if (marginSpeaksFor(c)) return `worst critical margin at this point: ${at}`;
     // No requirement fails here, so the margin of one that passes says nothing about the reason.
-    return `No critical requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
+    return `No critical requirement fails at this point. The smallest margin is ${checkMarginText(c.worstMargin)}, at ${at}.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
@@ -413,7 +451,8 @@
       const v = values[name];
       if (v !== undefined) overrides[name] = v;
     }
-    onOpen(doc, overrides);
+    // The boxes go with the design, so its sheet gives the verdict that the row shows.
+    onOpen(markTargets(doc, c.specApplied, ranMarks), overrides);
     opened = c.title;
   }
 </script>
@@ -429,6 +468,27 @@
       <th>Spec used <Help text={CONTROL_HELP.pickerCoverage} /></th>
     </tr>
   </thead>
+{/snippet}
+
+<!-- The advisory targets of a row: the worst, with the count of the others, which a click lists. -->
+{#snippet advisoryLines(c: PickerCandidate)}
+  {@const all = advisories(c)}
+  {@const open = whyOpen.has(c.path)}
+  {#each open ? all : all.slice(0, 1) as a, i (a.id)}
+    <div class="adv" data-advisory={a.id}>
+      <span class="item"
+        >{#if a.missed}<span class="g fail" role="img" aria-label="missed">✗</span>
+        {/if}{a.text}</span
+      >{#if i === 0 && all.length > 1}&nbsp;· <button
+          type="button"
+          class="btn quiet"
+          aria-expanded={open}
+          title={open ? 'show only the first' : 'show each of them'}
+          onclick={() => toggleWhy(c.path)}
+          data-more>{open ? 'less' : `${all.length - 1} more`}</button
+        >{/if}
+    </div>
+  {/each}
 {/snippet}
 
 <!-- One row markup for both tables: a partitioned candidate is shown exactly what a ranked
@@ -479,16 +539,21 @@
     </td>
     <td class="mar" title={marginTitle(c)}>{margin(c)}</td>
     <td class="why">
+      <!-- What keeps the design from the whole spec comes first: a missed advisory target of a
+           design that was found, else the reason that none was. -->
+      {#if c.verdict === 'closed'}{@render advisoryLines(c)}{/if}
       <!-- Three lines until clicked; a click opens the whole of it in place, and closes it again. -->
       <button
         type="button"
         class="clamp"
         class:full={whyOpen.has(c.path)}
+        class:second={c.verdict === 'closed' && advisories(c).length > 0}
         aria-expanded={whyOpen.has(c.path)}
         title={whyOpen.has(c.path) ? 'show less' : 'show all of it'}
         onclick={() => toggleWhy(c.path)}
         data-why>{w}</button
       >
+      {#if c.verdict !== 'closed'}{@render advisoryLines(c)}{/if}
     </td>
     <td class="iq">{iq(c)}</td>
     <td class="cov" title={ignoredText(c)}>{coverage(c)}</td>
@@ -568,9 +633,25 @@
             onchange={(e) => commitField(f, e.currentTarget)}
           />
         </label>
-        {#if f.converted && v !== undefined}<div class="rng" data-conversion={f.name}>
-            {conversionText(f, v)}
-          </div>{/if}
+        {#if v !== undefined && (f.converted || f.target)}
+          <div class="under">
+            {#if f.converted}<div class="rng" data-conversion={f.name}>
+                {conversionText(f, v)}
+              </div>{/if}
+            {#if f.target}
+              {@const t = f.target}
+              <label class="crit" title={CONTROL_HELP.pickerCritical}
+                ><input
+                  type="checkbox"
+                  aria-label="{f.word} is critical"
+                  checked={isCritical(t, marks)}
+                  onchange={(e) => (marks = { ...marks, [t.name]: e.currentTarget.checked })}
+                  data-critical={t.name}
+                /> critical</label
+              >
+            {/if}
+          </div>
+        {/if}
       </div>
     {/each}
   </div>
@@ -647,8 +728,8 @@
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
               : sortKey === 'margin'
-                ? `best margin first; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
-                : `designs found first, then by current · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+                ? `best margin first; a design that misses an advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
+                : `lowest current first; a design that misses an advisory target ranks lower; the rest below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>
 
@@ -753,6 +834,26 @@
   .sf {
     position: relative;
     min-width: 0;
+  }
+  /* Under a typed field: what the engine receives at the left, the critical box at the right. */
+  .under {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-2);
+  }
+  .crit {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+    margin-left: auto;
+    min-height: var(--h-row);
+    font: var(--t-note);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .crit input {
+    margin: 0;
   }
   /* flex: none, or the column shrinks a box that scrolls sideways to nothing. */
   .scroll {
@@ -887,6 +988,22 @@
   }
   /* Three lines, enough for what ended the search and the requirement that fails, and the whole
      text when it is clicked. A button with its chrome reset, so it reads as the text it is. */
+  .res .why .clamp.second {
+    color: var(--faint);
+  }
+  /* An advisory target of a row. A name, its value and its unit stay on one line. */
+  .res .adv .item {
+    white-space: nowrap;
+  }
+  /* The count of the other misses reads as part of the line, so it keeps no padding of a button. */
+  .res .adv .btn {
+    height: auto;
+    padding: 0;
+  }
+  .res .adv .g {
+    width: auto;
+    margin-right: 0.35em;
+  }
   .res .why .clamp {
     display: -webkit-box;
     -webkit-box-orient: vertical;

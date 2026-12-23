@@ -338,6 +338,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
             limit: tight.check.rhsValue,
             error: margin,
             unit: as.unit,
+            ...(check.region ? { region: check.region } : {}),
             ...(elsewhere ? { where: o.pointName(worst.key, worst.rangeEnd) } : {}),
           }
         : undefined;

@@ -242,6 +242,14 @@ state the drain voltage, and the engine reads the rest from the table. The scree
 device of this sheet. The sheet file writes `givens`. See
 [The givens](sheet-format.md#the-givens-givens).
 
+## Headroom
+
+The headroom of a transistor is its drain-source voltage less its V_DSAT. It is positive in
+saturation. The engine gives it for each transistor that a sheet requires to be in saturation. A
+diode-connected transistor has none, because its drain is its gate. The screen shows it in
+millivolts, and a script reads it with `headroomOf`. See [The
+region](sheet-format.md#the-region-region).
+
 ## Hold
 
 A hold keeps a quantity fixed in a corner check, and re-solves one parameter to keep it there. At
@@ -304,7 +312,8 @@ See [References](sheet-format.md#references).
 ## Margin
 
 The margin of a check is the signed distance from a side to its bound, positive when the check
-holds. The relative margin divides it by the bound. The screen shows a signed percentage. See
+holds. The relative margin divides it by the bound. The screen shows a signed percentage, and it shows
+millivolts for the saturation of a transistor. See
 [Checks](sheet-format.md#checks-checks).
 
 ## Netlist comparison
@@ -422,9 +431,9 @@ See [The region](sheet-format.md#the-region-region).
 
 A requirement is a check that states a target of the application, for example a limit on the noise.
 The number is its target. The designer marks each requirement as critical or advisory, with a box in
-its row of the group Requirements. The sheet file writes the check kind `spec` for a critical
-requirement and `advisory` for an advisory one. As an item kind, a requirement is any check (see [Item](#item)). See [Check
-kinds](sheet-format.md#check-kinds).
+its row of the group Requirements or under its field in the Picker. The sheet file writes the check
+kind `spec` for a critical requirement and `advisory` for an advisory one. As an item kind, a
+requirement is any check (see [Item](#item)). See [Check kinds](sheet-format.md#check-kinds).
 
 ## Residual
 
@@ -475,7 +484,8 @@ range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 ## Solved parameter
 
 A solved parameter is a parameter that the engine finds by a search, because it carries `solveFor`
-or `designConstraint`. A solved parameter cannot be swept. See
+or `designConstraint`. A solved parameter cannot be swept. The screen lists it in the group `Found`
+of the design column. See
 [Closing a bias loop](sheet-format.md#closing-a-bias-loop-solvefor).
 
 ## Spec parameter

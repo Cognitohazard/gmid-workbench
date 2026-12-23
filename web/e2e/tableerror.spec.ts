@@ -124,12 +124,12 @@ test('table error: a mark follows its value, and opens its reason under the row'
   const sp = await open(page, 'Common gate');
   await errorsReady(sp);
 
-  // After the value and before the limit, in the check row and in the verdict sentence.
+  // After the value and before the limit, in the check row. The line under the title has no mark,
+  // because the error is smaller than the margin.
   const row = sp.locator('[data-check="gain-spec"]');
   await expect(row).toContainText(/dB ±\u00a00\.\d+\u00a0dB \/ 20\u00a0dB/);
-  await expect(sp.locator('[data-verdict-reason]')).toContainText(
-    /kΩ ±\u00a0[\d.]+\u00a0% against at most 2\u00a0kΩ/,
-  );
+  await expect(sp.locator('[data-missed]')).toContainText(/kΩ \/ 2\u00a0kΩ −\d+\u00a0%/);
+  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('±');
   // The sheet's own device holds its width, so its gate-source voltage carries the error.
   await expect(sp.locator('[data-sized]')).toHaveText(
     /^W [\d.]+\u00a0µm · VGS [\d.]+\u00a0mV ±\u00a0[\d.]+\u00a0% · ID 20\u00a0µA$/,
@@ -249,7 +249,7 @@ test('table error: a margin inside its own error reads as a near miss, with the 
   await expect(row.locator('[data-table-error="within"]')).toHaveCount(1);
 });
 
-test('table error: a margin has the same digits in the row, the worst check and the corner table', async ({
+test('table error: a margin has the same digits in the row, the line under the title and the corner table', async ({
   page,
 }) => {
   const sp = await open(page, 'Common gate', ['tt', 'ss']);
@@ -269,8 +269,8 @@ test('table error: a margin has the same digits in the row, the worst check and 
   expect(Math.round(+margin)).toBeGreaterThan(+error);
 
   const within = `within its table error of ${error}\u00a0%`;
-  await expect(sp.locator('[data-worst]')).toContainText(
-    new RegExp(`gain\\s+clears its limit by ${margin}\\u00a0% at .+, ${within}\\.`),
+  await expect(sp.locator('[data-tightest]')).toContainText(
+    new RegExp(`tightest gain \\+${margin}\\u00a0% ±\\u00a0${error}\\u00a0% at (tt|ss)`),
   );
   // The same corner in the corner table.
   const corner = (await sub.innerText()).match(/ at (tt|ss),/)![1];

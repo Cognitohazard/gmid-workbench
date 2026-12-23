@@ -795,11 +795,11 @@
        the operating point and its bias on the left, the scale and what reads it on the right. -->
   <div class="cols">
     <div class="col">
-      <!-- The two groups are "Operating point and scale" made visible: physics bounds the first, the
-           designer chooses the second. One from each is the usual design; either group's own pair
-           works too (gm and I_D fix gm/I_D between them). -->
+      <!-- The designer chooses the operating point, for example gm/I_D. The targets set the size: GBW
+           and the load give gm, and the slew rate gives the current. One from each group is the usual
+           design; either group's own pair works too (gm and I_D fix gm/I_D between them). -->
       <div class="gh">
-        Operating point <span class="x">· set by physics</span>
+        Operating point <span class="x">· your choice</span>
         <Help text={CONTROL_HELP.bindPoint} />
       </div>
       <div class="fields">
@@ -833,7 +833,7 @@
     </div>
     <div class="col">
       <div class="gh">
-        Size <span class="x">· your choice of scale</span>
+        Size <span class="x">· set by your target</span>
         <Help text={CONTROL_HELP.bindSize} />
       </div>
       <div class="fields">

@@ -2,11 +2,11 @@
 // the bar. The numbers and the names come from the core (inputRanges). Pure: no DOM and no Svelte.
 
 import {
-  MINUS,
   OWN_DEVICE,
   UNIT_SPACE,
   VERDICT_WORDS,
   lineText,
+  millivoltText,
   plainNumber,
   stopClause,
   type ConditionKey,
@@ -64,13 +64,6 @@ export interface RangeRow {
 /** An input voltage in V, to the millivolt. */
 const volts = (v: number): string => plainNumber(Number(v.toFixed(3)));
 const withUnit = (text: string): string => `${text}${UNIT_SPACE}V`;
-
-/** A margin in mV with its sign: whole millivolts, and two digits below 10 mV. */
-function millivolts(v: number): string {
-  const mv = Math.abs(v) * 1e3;
-  const n = mv < 10 ? plainNumber(mv, 2) : String(Math.round(mv));
-  return `${v < 0 ? MINUS : '+'}${n}${UNIT_SPACE}mV`;
-}
 
 const deviceName = (device: string): string =>
   device === OWN_DEVICE ? 'this sheet’s device' : device;
@@ -213,7 +206,7 @@ export function rangeRow(range: InputRange): RangeRow {
     value,
     ...(asked ? { asked: `${volts(asked[0])} to ${withUnit(volts(asked[1]))}` } : {}),
     ...(margin !== undefined
-      ? { margin: `${range.atLeast ? `≥${UNIT_SPACE}` : ''}${millivolts(margin)}` }
+      ? { margin: `${range.atLeast ? `≥${UNIT_SPACE}` : ''}${millivoltText(margin, true)}` }
       : {}),
     fails: status === 'fail',
     why: why.map(sentence),
