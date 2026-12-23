@@ -139,7 +139,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
 ## Library and test doctrine
 
-- **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads infeasible on silicon, that is a valid result. It is not a defect to tune away.
+- **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads non-compliant or infeasible on silicon, that is a valid result. It is not a defect to tune away.
 - **CI finds defects in the engine, not in sheets.** The golden tests pin exact expected numbers. They run on the synthetic device and check the arithmetic of the engine. The project measures if a library sheet is feasible on silicon, but CI does not enforce it.
 - **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also says that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
 
