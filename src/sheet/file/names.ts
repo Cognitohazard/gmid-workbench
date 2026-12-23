@@ -39,6 +39,10 @@ export const withNames = (expr: string, to: (name: string) => string): string =>
     return whole(by) || expr.trim() === name ? by : `(${by})`;
   });
 
+/** An expression of an old sheet, where `log` is the natural logarithm, with its name in the new one. */
+export const withNaturalLog = (expr: string): string =>
+  expr.replace(/(?<![\w.])log(?=\s*\()/g, 'ln');
+
 /** Whether an expression reads `name` itself, and not a quantity or a longer name with it. */
 export const reads = (expr: string, name: string): boolean =>
   [...expr.matchAll(NAME)].some(([x]) => x === name);

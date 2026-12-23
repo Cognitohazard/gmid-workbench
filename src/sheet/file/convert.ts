@@ -70,8 +70,8 @@ import {
   type FileTransistor,
 } from './form';
 import { GENERIC, MISMATCH, withMismatch, type Sized } from './mismatch';
-import { nodeVoltage, reads, withDots, withJoinedNames, withNames } from './names';
-import { hasOneCurrent, heldBySource, nodeValues } from './nodevoltages';
+import { nodeVoltage, reads, withDots, withJoinedNames, withNames, withNaturalLog } from './names';
+import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
 import { readSheet } from './read';
 
 // ---------------------------------------------------------------------------------------------
@@ -253,6 +253,10 @@ const NUMBER = /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/;
 /** An expression that is a number, as a number. */
 const numeric = (text: string): Expression => (NUMBER.test(text) ? Number(text) : text);
 
+/** The size of a voltage whose sign the sheet leaves to the table of the transistor. */
+const magnitude = (x: Expression): Expression =>
+  typeof x === 'number' ? Math.abs(x) : `abs(${x})`;
+
 /** A typed current that comes in at a port from outside. */
 interface Source {
   readonly port: string;
@@ -301,6 +305,8 @@ class Conversion {
   private readonly used = new Set<string>();
   private readonly imposed = new Map<string, Expression>();
   private readonly required = new Map<string, Expression>();
+  /** The nodes that keep a typed voltage at each condition. */
+  private readonly kept = new Set<string>();
   private readonly reading = new Set<string>();
   private readonly sources: Source[] = [];
 
@@ -399,7 +405,7 @@ class Conversion {
     const plain = signs.length
       ? expr.replace(new RegExp(`(^|[(,])(\\s*)(?:${signs.join('|')})\\s*\\*\\s*`, 'g'), '$1$2')
       : expr;
-    return numeric(withNames(plain, (name) => this.nameOf(name, post, equation)));
+    return numeric(withNaturalLog(withNames(plain, (name) => this.nameOf(name, post, equation))));
   }
 
   private nameOf(name: string, post: boolean, equation?: string): string {
@@ -630,25 +636,51 @@ class Conversion {
       if (gates.has(formOf(String(expr))))
         this.removed({ what: nodeVoltage(node), is: said, why: 'circuit' });
       else if (bySource.has(node) && this.typed(expr)) this.imposed.set(node, said);
-      else this.require(nodeVoltage(node), said);
+      else {
+        this.require(nodeVoltage(node), said);
+        this.keep(node);
+      }
     }
   }
 
-  /** A typed voltage of a transistor that nothing else gives, as a voltage of its nodes. */
+  /** Notes that a node keeps its required voltage at each condition, as in the old sheet, where the
+   *  gates move. A node of gates alone keeps its own without a loop. */
+  private keep(node: string): void {
+    if (currentCount(this.tree, node)) this.kept.add(node);
+  }
+
+  /** The port that a loop outside the sheet drives for each node that keeps its voltage. */
+  private feedback(): Record<string, string> | undefined {
+    const ports = loopPorts(this.tree, [...this.kept], this.imposed, this.doc.feedback);
+    for (const node of this.kept)
+      if (heldIn(ports, node) === undefined)
+        this.toSet({ what: `feedback.${node}`, why: 'not set' });
+    return Object.keys(ports).length ? ports : undefined;
+  }
+
+  /** A typed voltage of a transistor that nothing else gives, as a voltage of its nodes. One of a
+   *  p-channel transistor without a sign is positive there, because the transistor conducts. */
   private voltage(line: TransistorLine, on: DeviceNodes, quantity: string, expr: string): void {
     const [x, y] = TERMINAL_VOLTAGES[quantity];
     const [high, low] = line.polarity === 'p' ? [on[y], on[x]] : [on[x], on[y]];
-    const said = this.say(expr, false);
+    const typed = this.say(expr, false);
+    const said = this.hasKnownSign(line, expr) ? typed : magnitude(typed);
     const bySource = low === GROUND && heldBySource(this.tree, [high]).has(high);
-    if (bySource && this.typed(expr) && !this.imposed.has(high)) this.imposed.set(high, said);
-    else if (high === GROUND) this.require(nodeVoltage(low), `-(${said})`);
+    if (bySource && this.typed(expr) && !this.imposed.has(high)) {
+      this.imposed.set(high, said);
+      return;
+    }
+    if (high === GROUND) this.require(nodeVoltage(low), `-(${said})`);
     else this.require(nodeVoltage(high, low === GROUND ? undefined : low), said);
+    const moving = [high, low].filter((node) => node !== GROUND && !this.imposed.has(node));
+    if (moving.length === 1) this.keep(moving[0]);
   }
 
-  /** Whether a typed voltage of a transistor is positive in the direction that its current flows. The
-   *  sign of one of a p-channel transistor is that of its table, unless the sheet says otherwise. */
+  /** Whether a typed voltage of a transistor is zero, or positive in the direction that its current
+   *  flows. The sign of one of a p-channel transistor is that of its table, unless the sheet says
+   *  otherwise. */
   private hasKnownSign({ polarity }: TransistorLine, expr: string): boolean {
-    if (polarity !== 'p' || /^\s*abs\s*\(/.test(expr)) return true;
+    if (polarity !== 'p' || /^\s*abs\s*\(/.test(expr) || numeric(expr) === 0) return true;
     const node = parseExpr(expr);
     const isSign = (name: string): boolean =>
       isSelector(
@@ -688,7 +720,7 @@ class Conversion {
         const by = String(doc?.givens?.[quantity as keyof SheetGivens]).trim();
         const note = doc?.params.find((p) => p.name === by)?.note;
         if (note) notes.push(`${quantity}: ${note}`);
-      } else if (this.hasKnownSign(line, expr))
+      } else if (quantity !== 'vsb' || this.hasKnownSign(line, expr))
         for (const on of placements) this.voltage(line, on, quantity, expr);
       else this.toSet({ what, is: this.say(expr, false), why: 'no form' });
     }
@@ -725,7 +757,7 @@ class Conversion {
   private isFed(node: string): boolean {
     const { ports, levels } = this.lines;
     const isOpen = !!ports?.includes(node) && heldIn(levels, node) === undefined;
-    return isOpen && hasOneCurrent(this.tree, node);
+    return isOpen && currentCount(this.tree, node) === 1;
   }
 
   private members(): string[] {
@@ -939,7 +971,7 @@ class Conversion {
       ports: doc.ports,
       imposed: names(this.imposed),
       required: names(this.required),
-      feedback: doc.feedback,
+      feedback: this.feedback(),
       blocks: some(blocks),
       transistors: some(transistors),
       elements: some(elements),

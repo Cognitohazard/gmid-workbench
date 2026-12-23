@@ -25,29 +25,45 @@ function givenBut(lines: LinedSheet, kept: readonly string[]): Pick<Given, 'repe
 
 const entries = libraryEntries();
 
-/** The library sheets that need a statement that their circuit doesn't give, or that lack one. In all
- *  the others, each typed voltage, each typed current and each search repeats the circuit. */
-const LIBRARY: Readonly<Record<string, Omit<Given, 'repeated'> & { kept?: string[] }>> = {
-  'applications/gm-c-filter-pole': { tooMany: ['outn'] },
+interface InLibrary extends Omit<Given, 'repeated'> {
+  /** The statements that the circuit doesn't give. */
+  readonly kept?: string[];
+  /** The input that a loop drives, for each output that keeps its voltage at each condition. */
+  readonly loops?: Record<string, string>;
+  /** The outputs whose loop the circuit doesn't show. */
+  readonly noLoops?: string[];
+}
+
+/** The library sheets that need a statement that their circuit doesn't give, or that lack one, or
+ *  that keep an output voltage. In all the others, each typed voltage, each typed current and each
+ *  search repeats the circuit. */
+const LIBRARY: Readonly<Record<string, InLibrary>> = {
+  'applications/gm-c-filter-pole': { tooMany: ['outn'], noLoops: ['outp', 'outn'] },
+  'applications/ldo-pass-device-error-amp': { loops: { out: 'vg' } },
   'applications/sc-settling-to-ota-spec': { kept: ['p:beta'] },
   'mirrors-bias/nmos-mirror-output': { kept: ['d:vgs', 'd:vds'] },
   'mirrors-bias/pmos-bias-diode': { kept: ['d:id'], notSet: ['vdd'] },
   'mirrors-bias/pmos-bias-reference': { notSet: ['vdd'] },
   'mirrors-bias/pmos-cascode-bias': { notSet: ['vdd'] },
-  'multistage/class-ab-output-monticelli': { kept: ['d:mn.id'] },
-  'multistage/fd-telescopic-ota': { tooMany: ['outp'] },
-  'multistage/fd-two-stage-ota': { tooMany: ['outn'] },
+  'multistage/class-ab-output-monticelli': { kept: ['d:mn.id'], loops: { out: 'gn' } },
+  'multistage/fd-telescopic-ota': { tooMany: ['outp'], noLoops: ['outn', 'outp'] },
+  'multistage/fd-two-stage-ota': { tooMany: ['outn'], noLoops: ['outp', 'outn'] },
   'multistage/stage2-current-source-load': { kept: ['d:vgs'] },
-  'multistage/two-stage-cascode-comp-ota': { kept: ['p:V_tail'] },
-  'multistage/two-stage-miller-ota': { kept: ['p:V_tail'] },
-  'otas/current-mirror-ota': { kept: ['p:V_tail'] },
-  'otas/five-transistor-ota': { kept: ['p:V_tail'] },
-  'otas/folded-cascode-ota': { kept: ['p:V_tail'] },
-  'otas/gain-boosted-cascode-ota': { kept: ['d:boost.id'], tooMany: ['b'] },
-  'otas/inverter-based-ota': { kept: ['d:n.id'] },
-  'otas/telescopic-cascode-ota': { kept: ['p:V_tail'] },
-  'stages/cascode-cs-amp': { kept: ['d:in.id'] },
-  'stages/cmos-inverter-amp': { kept: ['d:n.id'] },
+  'multistage/two-stage-cascode-comp-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'multistage/two-stage-miller-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'otas/current-mirror-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'otas/five-transistor-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'otas/folded-cascode-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'otas/gain-boosted-cascode-ota': {
+    kept: ['d:boost.id'],
+    tooMany: ['b'],
+    noLoops: ['out', 'a', 'b'],
+  },
+  'otas/inverter-based-ota': { kept: ['d:n.id'], loops: { out: 'in' } },
+  'otas/telescopic-cascode-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'stages/cascode-cs-amp': { kept: ['d:in.id'], loops: { out: 'vbp' } },
+  'stages/cmos-inverter-amp': { kept: ['d:n.id'], loops: { out: 'in' } },
+  'stages/cs-amp-current-source-load': { loops: { out: 'in' } },
   'stages/common-gate': { kept: ['d:id'] },
   'stages/source-degenerated-cs-amp': { kept: ['d:id'] },
 };
@@ -55,8 +71,8 @@ const pathOf = new Map(entries.map(({ path, doc }) => [doc.title, path]));
 const inLibrary: ConvertOptions = {
   library: REFS,
   given: (sheet) => {
-    const { kept = [], ...open } = LIBRARY[pathOf.get(sheet.title) ?? ''] ?? {};
-    return { ...givenBut(sheet, kept), ...open };
+    const { kept = [], tooMany, notSet } = LIBRARY[pathOf.get(sheet.title) ?? ''] ?? {};
+    return { ...givenBut(sheet, kept), tooMany, notSet };
   },
 };
 
@@ -84,11 +100,13 @@ describe('the sheets of the library', () => {
     expect(read.findings).toEqual([]);
     expect(writeSheet(read.file!)).toBe(text);
 
-    const { tooMany = [], notSet = [] } = LIBRARY[path] ?? {};
+    const { tooMany = [], notSet = [], loops, noLoops = [] } = LIBRARY[path] ?? {};
+    expect(file!.feedback).toEqual(loops);
     const own = report.toSet.filter((t) => t.sheet === undefined);
     expect(own).toEqual([
       ...tooMany.map((node) => ({ what: `V(${node})`, why: 'too many' })),
       ...notSet.map((node) => ({ what: `V(${node})`, why: 'not set' })),
+      ...noLoops.map((node) => ({ what: `feedback.${node}`, why: 'not set' })),
     ]);
     const said = JSON.stringify(file, (key, value: unknown) =>
       ['description', 'note', 'justification'].includes(key) ? undefined : value,
@@ -234,19 +252,98 @@ describe('the statements of a transistor', () => {
     expect(file!.imposed).toEqual({ out: 'V_out', in: 0.6 });
   });
 
-  it('reads the sign of a p-channel voltage only where the sheet states it', () => {
-    const typed = (vgs: string) => {
-      const blocks = [part(small({ W: '1e-5', vgs }, 'p'), 'vdd')];
-      return convert(old({ blocks, levels: { vdd: '1.8', out: 'V_out' } }), ['d:m.vgs']);
+  it('takes the size of a p-channel voltage without a sign, but not of one to the body', () => {
+    const typed = (quantity: string, value: string) => {
+      const point: Record<string, string> = quantity === 'vgs' ? {} : { gm_id: '10' };
+      const doc = small({ W: '1e-5', ...point, [quantity]: value }, 'p');
+      const block = { ...part(doc, 'vdd'), nodes: { d: 'out', g: 'in', s: 'vdd', b: 'well' } };
+      const levels = { vdd: '1.8', out: 'V_out' };
+      const { file, report } = convert(old({ blocks: [block], levels }), [`d:m.${quantity}`]);
+      return { required: file!.required, toSet: report.toSet };
     };
-    expect(typed('abs(V_ds)').file!.required).toEqual({
-      'V(vdd) - V(in)': 'abs((V_out))',
+    const gate = (is: unknown) => ({ required: { 'V(vdd) - V(in)': is }, toSet: [] });
+    expect(typed('vgs', 'abs(V_ds)')).toEqual(gate('abs((V_out))'));
+    expect(typed('vgs', 'V_ds')).toEqual(gate('abs(V_out)'));
+    expect(typed('vgs', '-0.6')).toEqual(gate(0.6));
+    expect(typed('vsb', '0')).toEqual({ required: { 'V(well) - V(vdd)': 0 }, toSet: [] });
+    expect(typed('vsb', 'V_ds')).toEqual({
+      required: undefined,
+      toSet: [{ what: 'm.vsb', is: 'V_out', why: 'no form' }],
     });
-    expect(typed('V_ds').report.toSet).toEqual([{ what: 'm.vgs', is: 'V_out', why: 'no form' }]);
+  });
+});
+
+describe('the node voltages that a sheet types', () => {
+  /** A transistor on the nodes `d g s`. */
+  const on = (name: string, nodes: string, polarity = 'n', givens = {}) => {
+    const [d, g, s] = nodes.split(' ');
+    const doc = small({ gm_id: '10', id: 'I_d', ...givens }, polarity);
+    return { ...part(doc), name, nodes: { d, g, s, b: s } };
+  };
+  const circuit = (blocks: unknown[], over: Record<string, unknown> = {}) => {
+    const sheet = old({
+      ports: ['in', 'vbp', 'out'],
+      levels: { vdd: '1.8', out: 'V_out' },
+      equations: [],
+      blocks,
+      ...over,
+    });
+    const { file, report } = convert(sheet, over.kept as string[]);
+    return { file: file!, toSet: report.toSet };
+  };
+  const load = on('load', 'out vbp vdd', 'p');
+
+  it('stay at each condition through the input that lowers the node', () => {
+    const stage = circuit([on('m', 'out in gnd'), load]).file;
+    expect(stage.required).toEqual({ 'V(out)': 'V_out' });
+    expect(stage.feedback).toEqual({ out: 'in' });
+    // Through a second stage, a rise of the first gate raises the output, so it is not that gate.
+    const second = [on('m1', 'x in gnd'), on('d1', 'x x vdd', 'p'), on('m2', 'out x vdd', 'p')];
+    const { file, toSet } = circuit([...second, on('i2', 'out bias gnd')]);
+    expect(file.feedback).toBeUndefined();
+    expect(toSet).toEqual([{ what: 'feedback.out', why: 'not set' }]);
+  });
+
+  it('keep the input that the sheet names', () => {
+    const { file } = circuit([on('m', 'out in gnd'), load], { feedback: { out: 'vbp' } });
+    expect(file.feedback).toEqual({ out: 'vbp' });
+  });
+
+  it('leave the loops to the designer where two outputs share an input', () => {
+    const { file, toSet } = circuit(
+      [on('a', 'out in gnd'), on('b', 'x in gnd'), load, on('c', 'x vbp vdd', 'p')],
+      { levels: { vdd: '1.8', out: 'V_out', x: 'V_out' } },
+    );
+    expect(file.feedback).toBeUndefined();
+    expect(toSet.map((t) => t.what)).toEqual(['feedback.out', 'feedback.x']);
+  });
+
+  it('stay as well where a transistor states one that the circuit does not give', () => {
+    const { file } = circuit([on('m', 'out in gnd'), load], {
+      levels: { vdd: '1.8' },
+      kept: ['d:load.vds'],
+    });
+    expect(file.required).toEqual({ 'V(vdd) - V(out)': 'abs(V_out)' });
+    expect(file.feedback).toEqual({ out: 'in' });
+  });
+
+  it('come from a source at a supply of resistors, and not in the middle of a divider', () => {
+    const elements = [
+      { name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 1e3 },
+      { name: 'R2', kind: 'R', between: ['out', 'gnd'], value: 1e3 },
+    ];
+    const { file } = circuit([], { elements });
+    expect(file.imposed).toEqual({ vdd: 1.8 });
+    expect(file.required).toEqual({ 'V(out)': 'V_out' });
   });
 });
 
 describe('the values of a sheet', () => {
+  it('writes the natural logarithm as ln', () => {
+    const { file } = convert(old({ equations: [{ name: 'log_2', expr: 'log (2)*log10(m__gm)' }] }));
+    expect(file!.equations).toEqual([{ name: 'log_2', expr: 'ln (2)*log10(m.gm)' }]);
+  });
+
   it('keeps the ends of a slider as data, and offers them as a range', () => {
     const { file, report } = convert(old());
     expect(file!.params![0]).toEqual({ name: 'I1', owner: 'choice', value: 2e-5, unit: 'A' });
