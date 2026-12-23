@@ -1,0 +1,258 @@
+// What a designer types into a field or on a line of a sheet: a number with its prefix and unit, an
+// expression, a requirement such as `T0 >= 45 dB`, or an equation. The file keeps a typed number as a
+// value with a name, so that it can have a range and be swept. The name follows from the field.
+//
+// Pure; zero DOM.
+
+import { parse, type ExprNode } from '../../expr';
+import { statedUnit, unitSpelling, type UnitRead } from '../../expr/units';
+import { namespaceUnit } from '../../namespace';
+import {
+  asciiMinus,
+  displayConversion,
+  isPureNumberUnit,
+  parseDisplay,
+  spellUnit,
+} from '../../units';
+import { isConstantName, type CheckOp } from '../types';
+import type { FileElement, FileParam } from './form';
+import { nodeOfVoltage, withJoinedNames } from './names';
+
+// ---------------------------------------------------------------------------------------------
+// The names of typed numbers
+// ---------------------------------------------------------------------------------------------
+
+/** The unit of a number, and the unit that it is shown in where that is another one. */
+export interface UnitOf {
+  readonly unit?: string;
+  readonly displayUnit?: string;
+}
+
+/** A field for a number: the name under which the file keeps it, and whose value it is. */
+export interface Field extends UnitOf {
+  readonly name: string;
+  readonly owner: FileParam['owner'];
+}
+
+/** A quantity of a transistor, such as `gm_id_M1`. */
+export const quantityField = (transistor: string, quantity: string): Field => ({
+  name: `${quantity}_${transistor}`,
+  owner: 'choice',
+  unit: namespaceUnit(quantity),
+});
+
+const UNIT_OF_KIND: Readonly<Record<FileElement['kind'], string>> = {
+  R: 'ohm',
+  C: 'F',
+  I: 'A',
+  V: 'V',
+};
+
+/** The value of a component. It has the name of the component, so an equation can read `R1`. */
+export const componentField = ({
+  name,
+  kind,
+  testbench,
+}: Pick<FileElement, 'name' | 'kind' | 'testbench'>): Field => ({
+  name,
+  owner: testbench ? 'spec' : 'choice',
+  unit: UNIT_OF_KIND[kind],
+});
+
+/** The voltage of a node, such as `V_out`. */
+export const nodeField = (node: string): Field => ({ name: `V_${node}`, owner: 'spec', unit: 'V' });
+
+const END_OF_NAME: Readonly<Record<CheckOp, string>> = { '>=': 'min', '<=': 'max', '==': 'equal' };
+
+/** The limit of a requirement, such as `T0_min` for the requirement `T0 >= 45 dB`. */
+export function limitField(limited: string, op: CheckOp, unit: UnitOf = {}): Field {
+  const node = nodeOfVoltage(limited);
+  const name = node
+    ? `V_${node}`
+    : /^[\w.]+$/.test(limited)
+      ? limited.replaceAll('.', '_')
+      : 'limit';
+  return { name: `${name}_${END_OF_NAME[op]}`, owner: 'spec', ...unit };
+}
+
+/** `wanted`, or the first of `wanted_2`, `wanted_3`, … that is not taken. The name of a constant is
+ *  taken, because an equation that reads it means the constant. */
+export function freeName(wanted: string, taken: ReadonlySet<string>): string {
+  let name = wanted;
+  for (let i = 2; taken.has(name) || isConstantName(name); i++) name = `${wanted}_${i}`;
+  return name;
+}
+
+/** The entry that keeps a number typed in `field`. Without `value` it is open. */
+export function namedValue(
+  { name, owner, unit, displayUnit }: Field,
+  value: number | undefined,
+  taken: ReadonlySet<string>,
+): FileParam {
+  return {
+    name: freeName(name, taken),
+    owner,
+    ...(value === undefined ? {} : { value }),
+    ...(unit === undefined ? {} : { unit }),
+    ...(displayUnit === undefined ? {} : { displayUnit }),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The text of a field
+// ---------------------------------------------------------------------------------------------
+
+/** A typed number in SI units. `units` is there where the text states another unit than its field. */
+export interface TypedNumber {
+  readonly value: number;
+  readonly units?: UnitOf;
+}
+
+/** What a text says: a number, an expression, or why it is neither. */
+export type Typed = TypedNumber | { readonly expression: string } | { readonly refused: string };
+
+const NUMBER_AND_REST = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(\S.*)$/s;
+const WORD = /^[^\d\W]\w*$/;
+
+/** A product without the last digits that the calculation adds, so 150 nm is 1.5e-7 m in the file. */
+const rounded = (x: number): number => Number(x.toPrecision(15));
+
+const samePowers = (a: UnitRead, b: UnitRead): boolean =>
+  // The last one is the power of ten of the prefix.
+  a.powers.slice(0, -1).every((x, i) => Math.abs(x - b.powers[i]) < 1e-9);
+
+/** A number with a unit that is not spelled as the field spells it, such as `45 dB` for a ratio. */
+function withItsUnit(text: string, { unit }: UnitOf): TypedNumber | 'other unit' | undefined {
+  const [, digits, stated] = NUMBER_AND_REST.exec(asciiMinus(text)) ?? [];
+  if (stated === undefined) return undefined;
+  const number = Number(digits);
+  const read = statedUnit(stated, stated);
+  if (read.unstated.length || !Number.isFinite(number)) return undefined;
+  if (stated === 'dB')
+    return isPureNumberUnit(unit)
+      ? {
+          value: 10 ** (number / 20),
+          units: { unit: unit && unit !== '1' ? unit : 'V/V', displayUnit: 'dB' },
+        }
+      : 'other unit';
+  const ten = read.powers[read.powers.length - 1];
+  const value = rounded(number * 10 ** ten);
+  if (unit !== undefined && unit !== '1')
+    return samePowers(read, statedUnit(unit, unit)) ? { value } : 'other unit';
+  const base = ten
+    ? unitSpelling({ powers: [...read.powers.slice(0, -1), 0], unstated: [] })
+    : stated.replace(/[ΩΩ]/g, 'ohm').replace(/°/g, 'deg');
+  // A prefix in front of the whole unit is written with the number, as in `15 m` beside `V`.
+  const shown = ten && !stated.endsWith(base) && displayConversion(base, stated);
+  return { value, units: { unit: base, ...(shown ? { displayUnit: stated } : {}) } };
+}
+
+/**
+ * Reads the text of a field. `unit` is the unit of the field, if it has one, and `displayUnit` the one
+ * that it is shown in. An expression is taken as it is typed, also with a mistake in it, because the
+ * sheet shows the mistake at its place and leaves out only what reads it.
+ */
+export function readTyped(text: string, field: UnitOf = {}): Typed {
+  const typed = text.trim();
+  // A prefix belongs to the power, so 1 µm^2 is 1e-12 m^2.
+  if (!/[\^²]/.test(typed))
+    try {
+      return { value: rounded(parseDisplay(typed, field.unit, field.displayUnit)) };
+    } catch {
+      // not a number as the field writes it
+    }
+  const read = withItsUnit(typed, field);
+  const [, , rest = ''] = NUMBER_AND_REST.exec(asciiMinus(typed)) ?? [];
+  if (read === 'other unit' || (!read && WORD.test(rest.trim()))) {
+    const units = [field.displayUnit, field.unit].filter((u) => u && u !== '1') as string[];
+    const as = units.length ? ` in ${units.map(spellUnit).join(' or ')}` : '';
+    return { refused: `${typed} is not a number${as}.` };
+  }
+  return read ?? { expression: typed };
+}
+
+// ---------------------------------------------------------------------------------------------
+// A line
+// ---------------------------------------------------------------------------------------------
+
+/** A requirement as a line states it. Without `limit`, the limit is still to be typed. */
+export interface RequirementLine {
+  readonly lhs: string;
+  readonly op: CheckOp;
+  readonly limit?: string;
+}
+
+/** An equation as a line states it. */
+export interface EquationLine {
+  readonly name: string;
+  readonly expr: string;
+}
+
+const COMPARISONS = /[<>=!]=|[<>≤≥=]/g;
+const OPS: Readonly<Record<string, CheckOp>> = {
+  '>=': '>=',
+  '≥': '>=',
+  '>': '>=',
+  '<=': '<=',
+  '≤': '<=',
+  '<': '<=',
+  '==': '==',
+};
+const TURNED: Readonly<Record<CheckOp, CheckOp>> = { '>=': '<=', '<=': '>=', '==': '==' };
+
+/** The comparisons of a line that do not stand in brackets. */
+const comparisonsOf = (line: string): RegExpExecArray[] =>
+  [...line.matchAll(COMPARISONS)].filter(({ index }) => {
+    const before = line.slice(0, index);
+    return before.split('(').length === before.split(')').length;
+  });
+
+/**
+ * Reads a line as a requirement: `T0 >= 45 dB`, `45 dB <= T0`, or `T0` alone, which is at least a
+ * value that is still to be typed. The signs `>` and `<` are read as `>=` and `<=`.
+ */
+export function readRequirement(line: string): RequirementLine | { readonly refused: string } {
+  const isNumber = (text: string): boolean => 'value' in readTyped(text);
+  const [found, second] = comparisonsOf(line);
+  if (second) return { refused: 'A requirement has one limit. Write a line for each limit.' };
+  const op = found ? OPS[found[0]] : '>=';
+  if (!op) return { refused: 'Write >= or <= between the result and its limit.' };
+  const at = found ? found.index : line.length;
+  const left = line.slice(0, at).trim();
+  const right = line.slice(at + (found?.[0].length ?? 0)).trim();
+  if (left && !isNumber(left)) return { lhs: left, op, ...(right ? { limit: right } : {}) };
+  if (right && !isNumber(right))
+    return { lhs: right, op: TURNED[op], ...(left ? { limit: left } : {}) };
+  return { refused: 'Write the name of a result, such as gain >= 40 dB.' };
+}
+
+/** Reads a line as an equation, `T0 = beta*A_ea`. */
+export function readEquation(line: string): EquationLine | { readonly refused: string } {
+  const [found] = comparisonsOf(line);
+  const name = line.slice(0, found?.index ?? 0).trim();
+  const expr = line.slice((found?.index ?? 0) + 1).trim();
+  return found?.[0] === '=' && name && expr
+    ? { name, expr }
+    : { refused: 'Write a name, = and an expression, such as gain = gm*Rout.' };
+}
+
+/** Whether the result of an expression is in decibels: `dB(x)`, `20*log10(x)`, or a sum of these. */
+export function inDecibels(expr: string): boolean {
+  const calls = (n: ExprNode, name: string): boolean =>
+    n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === name;
+  const isTwenty = (n: ExprNode): boolean =>
+    n.type === 'UnaryExpression' ? isTwenty(n.argument) : n.type === 'Literal' && n.value === 20;
+  const read = (n: ExprNode): boolean => {
+    if (n.type === 'UnaryExpression') return read(n.argument);
+    if (n.type !== 'BinaryExpression') return calls(n, 'dB');
+    const { operator, left, right } = n;
+    if (operator === '*')
+      return (isTwenty(left) && calls(right, 'log10')) || (isTwenty(right) && calls(left, 'log10'));
+    return (operator === '+' || operator === '-') && (read(left) || read(right));
+  };
+  try {
+    return read(parse(withJoinedNames(expr)));
+  } catch {
+    return false;
+  }
+}
