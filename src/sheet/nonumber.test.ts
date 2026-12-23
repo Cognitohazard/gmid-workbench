@@ -31,7 +31,9 @@ describe('noNumberIn', () => {
     const at = { a: 2, b: 2, n: -4, z: 0 };
     expect(noNumberIn('1/(a - b)', at)).toEqual({ kind: 'zero-divisor', part: 'a - b' });
     expect(noNumberIn('3 + sqrt(n)*a', at)).toEqual({ kind: 'negative-root', part: 'n' });
-    expect(noNumberIn('log(z)', at)).toEqual({ kind: 'log', part: 'z' });
+    expect(noNumberIn('ln(z)', at)).toEqual({ kind: 'log', part: 'z' });
+    expect(noNumberIn('dB(z)', at)).toEqual({ kind: 'log', part: 'z' });
+    expect(noNumberIn('dB(n)', at)).toBeUndefined();
     expect(noNumberIn('n^0.5', at)).toEqual({ kind: 'power', part: 'n' });
   });
 

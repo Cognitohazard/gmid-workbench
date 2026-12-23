@@ -8,6 +8,7 @@ import type { CheckKind, CheckOp, Region, SolveRange } from './types';
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
+import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -80,6 +81,7 @@ export interface NotReadData {
     readonly value?: unknown;
     readonly key?: string;
     readonly problem: EntryProblem;
+    readonly refused?: string;
     readonly relation?: 'designConstraint' | 'solveFor';
   };
   /** Set where the finding came from validating the document before it was evaluated, rather
@@ -89,9 +91,11 @@ export interface NotReadData {
 
 /** A read beyond a device's table, with what sets the quantity it asked for: the value on the sheet,
  *  where that is one value the designer types, or the nodes, for a voltage between two of them. Ground
- *  is left out of the nodes, because its voltage does not change. */
+ *  is left out of the nodes, because its voltage does not change. `setAbove` counts the sheets from the
+ *  device's own up to the one that holds the value, and is absent where that is its own. */
 export type OutsideTableData = OutsideTable & {
   readonly setBy?: string;
+  readonly setAbove?: number;
   readonly nodes?: readonly string[];
 };
 
@@ -216,9 +220,9 @@ export interface CannotEvaluateData {
   /** For a device whose sizing derives a quantity that is not a positive finite number: which
    *  quantity, and the value it came to. */
   readonly sizing?: { readonly quantity: 'gm' | 'gm_id' | 'id' | 'W'; readonly value: number };
-  /** For a syntax error: the expression as the sheet writes it, the character position (from 0)
-   *  where the parser refuses it, where that is known, and the parser's words for why. */
-  readonly syntax?: { readonly expression: string; readonly at?: number; readonly problem: string };
+  /** For a syntax error, or an expression that the engine refuses: the expression as the sheet writes
+   *  it, and why it is not read. */
+  readonly syntax?: { readonly expression: string } & SyntaxProblem;
   /** For a range end whose `set` gives no number against the design run: the end, the param it
    *  sets, and the expression, as the sheet writes it. */
   readonly rangeEnd?: {
@@ -465,6 +469,9 @@ export interface FailsData {
   readonly region?: Region;
   /** The sheet states no region for the device, so `region` is the default one, saturation. */
   readonly regionByDefault?: true;
+  /** The check is that of the smallest width: its left side is the width of the device, its right
+   *  side the smallest width of its table, in metres. */
+  readonly minWidth?: true;
 }
 
 /** The closed list of causes, each with its data. */
@@ -1146,6 +1153,7 @@ export const failsCause = (r: {
   unit?: string;
   region?: Region;
   regionByDefault?: true;
+  minWidth?: true;
 }): Cause => ({
   kind: 'fails',
   data: {
@@ -1153,6 +1161,7 @@ export const failsCause = (r: {
     ...(r.unit !== undefined ? { unit: r.unit } : {}),
     ...(r.region !== undefined ? { region: r.region } : {}),
     ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
+    ...(r.minWidth ? { minWidth: true as const } : {}),
     lhs: r.lhsValue,
     rhs: r.rhsValue,
     margin: r.margin,

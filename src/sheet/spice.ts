@@ -55,6 +55,8 @@ export interface NetlistDevice {
   L?: number;
   /** The characterization width [m] of the table it was sized on, which W scales. */
   W0?: number;
+  /** The smallest width [m] that its table lets it be drawn at, where the table gives one. */
+  minWidth?: number;
   /** Its four wires per placement, in the top sheet's namespace. */
   placements: DeviceNodes[];
   /** The operating point the sizing states for one placement: drain current (a magnitude) and
@@ -233,6 +235,9 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
         sized: ok,
         ...(ok ? { W: sizing.W, L: sizing.L } : {}),
         ...(ok && sizing.W0 !== undefined ? { W0: sizing.W0 } : {}),
+        ...(ok && sizing.minWidth?.smallest !== undefined
+          ? { minWidth: sizing.minWidth.smallest }
+          : {}),
         placements: [...wires],
         point: ok
           ? {
@@ -516,7 +521,8 @@ function tablesRead(net: SizedNetlist, opts: SpiceTextOptions): string {
 
 /** The header's lines saying how each transistor's width is written: as copies in parallel of the
  *  width its table was characterized at, and the rule where the sized width is not a whole
- *  multiple of it; a device whose table width is not known is named as one device of its width. */
+ *  multiple of it or a copy would be too narrow to draw; a device whose table width is not known is
+ *  named as one device of its width. */
 function widthNote(net: SizedNetlist): string[] {
   const sized = net.devices.filter((d) => d.sized && d.W !== undefined);
   if (!sized.length) return [];
@@ -525,7 +531,10 @@ function widthNote(net: SizedNetlist): string[] {
     ...comment(
       'widths: each transistor is m copies in parallel (m=). The table (# W:) scales by width ' +
         'as such copies do. m is the sized width over the table width, rounded and at least 1. ' +
-        'Each copy is the sized width over m.',
+        'Each copy is the sized width over m.' +
+        (sized.some((d) => d.minWidth !== undefined)
+          ? ' m is never so large that a copy is below the smallest width of its table (# min_width:).'
+          : ''),
     ),
     ...(unknown.length
       ? comment(
@@ -690,7 +699,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     }
     // Copies of the table's width in parallel, as the table scales; one device of the full width
     // where the table's width is not known, which the note under the header says.
-    const m = d.W0 !== undefined ? widthCopies(d.W, d.W0) : 1;
+    const m = d.W0 !== undefined ? widthCopies(d.W, d.W0, d.minWidth) : 1;
     d.placements.forEach((p, i) => {
       const at = [p.d, p.g, p.s, p.b].map(spiceNode) as [string, string, string, string];
       const card = proc
@@ -753,7 +762,9 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const looped = new Set(loops.flatMap((f) => [f.wire, f.input]));
 
   const sourced = new Set<string>();
-  /** The plain sources written for ports, by wire: the AC input is one of them. */
+  const ports = new Set(net.ports.map((p) => p.wire));
+  /** The plain sources written for ports, by wire: the AC input is one of them. The sheet may hold
+   *  a port itself, as it holds an input at the common mode. */
   const portSources = new Map<string, string[]>();
   /** `w is <what>`: a voltage source at its level, or a comment where none can be written. */
   const source = (w: string, level: number | undefined, what: string, port: boolean): void => {
@@ -770,7 +781,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     else {
       const card = [unique(`V${w}`), spiceNode(w), '0', spiceNumber(level)];
       body.push(card);
-      if (port) portSources.set(w, card);
+      if (ports.has(w)) portSources.set(w, card);
     }
   };
   for (const l of net.levels) source(l.wire, l.value, `imposed by the sheet (${l.expr})`, false);

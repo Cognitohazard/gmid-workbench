@@ -124,7 +124,7 @@
     },
     {
       "name": "N_tau_req",
-      "expr": "log(1/eps_settle)",
+      "expr": "ln(1/eps_settle)",
       "unit": "1",
       "note": "time constants needed to settle to eps_settle"
     },

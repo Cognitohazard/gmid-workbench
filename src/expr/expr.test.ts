@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { createEngine, syntaxAt } from './index';
+import { createEngine, parse, syntaxAt } from './index';
+import { printExpr } from './print';
 import { ExprError } from '../types';
 import type { Scope, Value } from '../types';
 
@@ -61,7 +62,7 @@ describe('createEngine — functions', () => {
     ['(-a)^2', 9],
     ['+a^2', 9],
     ['--a^2', 9],
-    ['!a^2', 0],
+    ['not a^2', 0],
     ['2^3^2', 512],
     ['(2^3)^2', 64],
     ['a^-2', 1 / 9],
@@ -113,7 +114,10 @@ describe('createEngine — functions', () => {
     expect(eng.evaluate('abs(-5)', scopeOf({}))).toBe(5);
     expect(eng.evaluate('sign(-3)', scopeOf({}))).toBe(-1);
     expect(eng.evaluate('atan(0)', scopeOf({}))).toBe(0);
-    expect(eng.evaluate('log(exp(1))', scopeOf({}))).toBeCloseTo(1, 12);
+    expect(eng.evaluate('ln(exp(1))', scopeOf({}))).toBeCloseTo(1, 12);
+    expect(eng.evaluate('dB(x)', s)).toBeCloseTo(40, 12);
+    expect(eng.evaluate('dB(-x)', s)).toBeCloseTo(40, 12);
+    expect(eng.evaluate('deg(atan(1))', scopeOf({}))).toBeCloseTo(45, 12);
   });
 });
 
@@ -127,17 +131,54 @@ describe('createEngine — ternary and conditions', () => {
     expect([...r2]).toEqual([9, 9]);
   });
 
-  it('supports logical && / || in the condition', () => {
-    const s = scopeOf({ x: 1, y: 0 });
-    expect(eng.evaluate('x>0 && y==0 ? 1 : 2', s)).toBe(1);
-    expect(eng.evaluate('x<0 || y==0 ? 1 : 2', s)).toBe(1);
-    expect(eng.evaluate('x<0 && y==0 ? 1 : 2', s)).toBe(2);
+  it.each([
+    ['x>0 and y==0', 1],
+    ['x<0 or y==0', 1],
+    ['x<0 and y==0', 0],
+    ['not x>0', 0],
+    ['not x>0 or y==0', 1],
+    ['not (x>0 and y>0)', 1],
+    ['x<0 and y>0 or x>0', 1],
+    ['x>0 or x>0 and y>0', 1],
+    ['(x>0)and(y==0)', 1],
+  ])('reads the logic of %s', (expr, want) => {
+    expect(eng.evaluate(`${expr} ? 1 : 0`, scopeOf({ x: 1, y: 0 }))).toBe(want);
+  });
+
+  it('reads a name that starts with the word of an operator as a name', () => {
+    const s = scopeOf({ order: 1, android: 2, notch: 3 });
+    expect(eng.evaluate('order + android*notch', s)).toBe(7);
   });
 });
 
 describe('createEngine — constants and eng-notation literals', () => {
-  it('"100n" parses to 1e-7', () => {
-    expect(eng.evaluate('100n', scopeOf({}))).toBeCloseTo(1e-7, 18);
+  it.each([
+    ['100n', 1e-7],
+    ['2.5p', 2.5e-12],
+    ['5u', 5e-6],
+    ['5µ', 5e-6],
+    ['5μ', 5e-6],
+    ['10m', 1e-2],
+    ['10M', 1e7],
+    ['10meg', 1e7],
+    ['10MEG', 1e7],
+    ['4k', 4e3],
+    ['3g', 3e9],
+    ['3G', 3e9],
+    ['1e3k', 1e6],
+    ['2*pi*10M', 2 * Math.PI * 1e7],
+  ])('reads the prefix in %s as a value field does', (expr, want) => {
+    expect((eng.evaluate(expr, scopeOf({})) as number) / want).toBeCloseTo(1, 12);
+  });
+
+  it.each(['2T', '2t', '1.5THz'])('reads no tera in %s, because T is the temperature', (expr) => {
+    expect(() => eng.evaluate(expr, scopeOf({}))).toThrow(ExprError);
+  });
+
+  it('reads k after a number as 1000 where the Boltzmann constant is written, or T is not', () => {
+    const s = scopeOf({ T: 300, k: 2, UT: 5 });
+    expect(eng.evaluate('4*k*T*10k', s)).toBe(4 * 2 * 300 * 1e4);
+    expect(eng.evaluate('UT*10k', s)).toBe(5e4);
   });
 
   it('resolves named constants (pi, UT) from the constant map', () => {
@@ -196,6 +237,94 @@ describe('createEngine — errors', () => {
   it('throws ExprError when an array is used as a ternary condition', () => {
     const a = new Float64Array([1, 2]);
     expect(() => eng.evaluate('a ? 1 : 2', scopeOf({ a }))).toThrow(ExprError);
+  });
+});
+
+describe('values in parallel', () => {
+  const s = scopeOf({ a: 3e3, b: 6e3, c: 2e3, gm: 2 });
+  it.each([
+    ['a || b', 'par(a, b)'],
+    ['a||b||c', 'par(a, b, c)'],
+    ['gm*(a || b)', 'gm*par(a, b)'],
+    ['(a || b) + c', 'par(a, b) + c'],
+    ['(a + b) || c', 'par(a + b, c)'],
+    ['(1/gm) || b', 'par(1/gm, b)'],
+    ['a^2 || b^2', 'par(a^2, b^2)'],
+    ['max(a, b) || c', 'par(max(a, b), c)'],
+    ['10k || 10k', 'par(10k, 10k)'],
+    ['(a || b) > 1k ? a || b : c', 'par(a, b) > 1k ? par(a, b) : c'],
+    ['max(a || b, c)', 'max(par(a, b), c)'],
+  ])('calculates %s as %s', (sign, call) => {
+    expect(eng.evaluate(sign, s)).toBe(eng.evaluate(call, s));
+  });
+
+  it('takes the columns of a table', () => {
+    const [x, y] = [new Float64Array([2, 4]), new Float64Array([2, 12])];
+    expect([...arr(eng.evaluate('x || y', scopeOf({ x, y })))]).toEqual([1, 3]);
+  });
+});
+
+describe('a form that a designer can read in two ways', () => {
+  const brackets = 'Beside another operator, `||` needs brackets, as in `gm*(ro1 || ro2)`.';
+  const or = 'The sign `||` means in parallel, so write `or` for a logical or.';
+  const twice = (number: string, plain: string, product: string): string =>
+    `The number \`${number}\` can be read as \`${plain}\` or as \`${product}\`, so write one of the two.`;
+  it.each([
+    ['gm*a || b', 'mixed', 5, brackets],
+    ['a || b*c', 'mixed', 2, brackets],
+    ['a + b || c', 'mixed', 6, brackets],
+    ['a || b - c', 'mixed', 2, brackets],
+    ['-a || b', 'mixed', 3, brackets],
+    ['a > 1 || b > 1 ? 1 : 0', 'or', 6, or],
+    ['(a || b) or c ? 1 : 0', 'or', 3, or],
+    ['(a > b) || (c > d) ? 1 : 0', 'or', 8, or],
+    ['a || (not b) ? 1 : 0', 'or', 2, or],
+    ['a > 1 && b > 1 ? 1 : 0', 'and', 6, 'Write `and` for a logical and.'],
+    ['!a ? 1 : 0', 'not', 0, 'Write `not` for a logical not.'],
+    ['2*log(a)', 'log', 2, 'The name `log` stands for two functions, so write `ln` or `log10`.'],
+    ['a + 1.5V', 'unit', 4, 'A number in an equation has no unit, so write `1.5`.'],
+    ['a*10MHz', 'unit', 2, 'A number in an equation has no unit, so write `10M`.'],
+    ['a*10 kOhm', 'unit', 2, 'A number in an equation has no unit, so write `10k`.'],
+    [
+      '10K',
+      'kelvin',
+      0,
+      'The number `10K` can be in thousands or in kelvins, so write `10k` or `10`.',
+    ],
+    ['4k*T*gm', 'prefix', 0, twice('4k', '4e3', '4*k')],
+    ['sqrt(T*(2/3)*1.5e1k)', 'prefix', 13, twice('1.5e1k', '15000', '1.5e1*k')],
+  ])('is refused in %s, with what to write', (expr, refused, at, problem) => {
+    expect(syntaxAt(expr)).toMatchObject({ problem, refused, at });
+    expect(() => eng.compile(expr)).toThrow(problem.replaceAll('`', '"'));
+  });
+
+  it('does not refuse a name that starts as a refused form does', () => {
+    const s = scopeOf({ log: 2, log_gain: 3 });
+    expect(eng.evaluate('log*log_gain', s)).toBe(6);
+  });
+
+  it('says of an operator with nothing after it that the value is missing', () => {
+    for (const e of ['a ||', 'a and', 'a or', 'not'])
+      expect(syntaxAt(e), e).toMatchObject({
+        problem: expect.stringMatching(/^Expected expression/),
+      });
+  });
+});
+
+describe('the text of a tree', () => {
+  it.each([
+    ['gm*(a || b)', 'gm * (a || b)'],
+    ['par(a, b)', 'par(a, b)'],
+    ['(a + b) || c^2', '(a + b) || c ^ 2'],
+    ['(a || b)^2', '(a || b) ^ 2'],
+    ['-(a || b)', '-(a || b)'],
+    ['(a or b) and not c ? 1 : 0', '(a or b) and not c ? 1 : 0'],
+    ['a or b and c ? 1 : 0', '(a or b and c) ? 1 : 0'],
+    ['not (a > b) ? 1 : 0', 'not a > b ? 1 : 0'],
+    ['x*10M', 'x * 10M'],
+  ])('of %s is %s, which reads back as the same tree', (src, text) => {
+    expect(printExpr(parse(src))).toBe(text);
+    expect(printExpr(parse(text))).toBe(text);
   });
 });
 

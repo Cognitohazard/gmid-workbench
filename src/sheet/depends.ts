@@ -11,6 +11,7 @@ import {
   reach,
   readersIn,
   relationsOf,
+  restsOn,
   treeOf,
   type Level,
   type SheetTree,
@@ -22,6 +23,7 @@ import {
   PATH_SEP,
   blockPath,
   engineSolved,
+  finds,
   holds,
   type ParamClass,
   type SheetDoc,
@@ -248,6 +250,30 @@ export function statedBy(tree: SheetTree, lv: Level, quantity: string): StatedBy
     path = at.parent.path;
   }
   return undefined;
+}
+
+/** What sets the point that a transistor is read at. */
+export interface SetterOf {
+  /** The value that the designer types for it, on the transistor's own sheet or on one above. */
+  readonly typed?: StatedBy;
+  /** The two nodes that give it, for a voltage that does not follow from such a value. */
+  readonly nodes?: readonly [string, string];
+}
+
+/** What sets a quantity of the transistor of `lv`, under the name that its table has for it (`l`,
+ *  `vds`). Neither where the transistor states an expression, or where a search, a hold or a choice of
+ *  the length gives the value. */
+export function setterOf(tree: SheetTree, lv: Level, quantity: string): SetterOf {
+  const by = statedBy(tree, lv, quantity === 'l' ? 'L' : quantity);
+  const p = by?.at.params.find((q) => q.name === by.param);
+  const typed = p && !engineSolved(p) && !holds(p) && !finds(p) ? by : undefined;
+  const id = `d:${lv.path}${quantity}`;
+  const nodes = tree.endsOf(id);
+  const relation = nodes && relationsOf(tree.graph).get(id);
+  const rests = (x: StatedBy): boolean =>
+    !!relation && restsOn(tree.graph, relation).has(`p:${x.at.path}${x.param}`);
+  if (nodes && !(typed && rests(typed))) return { nodes };
+  return typed ? { typed } : {};
 }
 
 /** The transistors that each param of a tree states the `quantity` of (statedBy), by the path of the

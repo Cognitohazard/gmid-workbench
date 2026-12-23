@@ -200,42 +200,30 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   expect(await page.evaluate(() => localStorage.getItem('gmid.processPicks'))).toBeNull();
 });
 
-test('a value outside the new tables turns amber; a missing polarity leaves blocks unbound', async ({
+test('a value outside the new tables is one to correct; a missing polarity leaves blocks unbound', async ({
   page,
 }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-c-nmos');
   const sp = await otaOnPmos(page);
-  await expect(sp.locator('input.num.out')).toHaveCount(0);
+  await expect(sp.locator('[data-outside]')).toHaveCount(0);
 
   await process(page, 'demo_c').click();
   await expect(pop(page)).toHaveCount(0);
   await expect(banner(page)).toContainText(
     'PMOS pmos_demo → nothing (demo_c holds none, so ldr, ld are left unbound',
   );
-  // The lengths typed for demo_a's 500 nm devices lie below demo_c's 1 µm: kept, named, amber.
+  // The lengths typed for demo_a's 500 nm devices lie below demo_c's 1 µm: kept and named.
   await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
   await expect(banner(page)).toContainText('L_in 500\u00a0nm');
   for (const p of ['L_in', 'L_tail']) {
     const row = sp.locator(`[data-param="${p}"]`);
-    await expect(row.locator('input.num')).toHaveClass(/\bout\b/);
+    await expect(row.locator('input.num')).toHaveAttribute('aria-invalid', 'true');
     await expect(row.locator('input.num')).toHaveValue('500 n');
-    await expect(row.locator(`.rng.out[data-outside="${p}"]`)).toHaveText(
-      "! outside nmos_c's tables: L 1\u00a0µm to 4\u00a0µm",
+    await expect(sp.locator(`[data-outside="${p}"]`)).toHaveText(
+      'L is 500\u00a0nm. The table has 1\u00a0µm to 4\u00a0µm.',
     );
   }
-  // Amber, not red: the red state is kept for a value that is not a number.
-  await expect(sp.locator('[data-param="L_in"] input.num')).toHaveCSS(
-    'border-top-color',
-    await page.evaluate(() => {
-      const probe = document.createElement('i');
-      probe.style.color = 'var(--near)';
-      document.body.append(probe);
-      const c = getComputedStyle(probe).color;
-      probe.remove();
-      return c;
-    }),
-  );
   // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
   await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
   // The engine's message names that device the way the app names a device, never by its stored
@@ -287,8 +275,8 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   const lin = sp.locator('[data-param="L_in"] input.num');
   await lin.fill('2u');
   await lin.press('Enter');
-  await expect(lin).not.toHaveClass(/\bout\b/);
-  await expect(sp.locator('[data-param="L_tail"] input.num')).toHaveClass(/\bout\b/);
+  await expect(sp.locator('[data-outside="L_in"]')).toHaveCount(0);
+  await expect(sp.locator('[data-outside="L_tail"]')).toBeVisible();
 });
 
 test('a block whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
@@ -310,10 +298,10 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   await expect(prompt).toContainText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText('Undetermined at tt');
   // The verdict line names the load once, in the prompt: no block's own "cannot read" sentence,
-  // and no fix of a consequence ("Define …"). A cause of its own, the bias part's length, stays.
+  // and no fix of a consequence ("Define …"). The lengths that demo_c does not hold stay.
   await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block');
   await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('Define');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText('outside its table');
+  await expect(sp.locator('[data-to-correct]')).toHaveText(' · 2 to correct: L of tail · L of in');
   const centre = sp.locator('[data-design-point]').first();
   await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
   await expect(centre).toContainText('Undetermined: load pmos_demo · demo_c');

@@ -28,7 +28,7 @@ describe('the names in an expression', () => {
     ['V( in ) - V(out)/V', 'V( <node in> ) - V(<node out>)/<value V>'],
     ['sqrt(x)+dB (y) + max(a,b)', 'sqrt(<value x>)+dB (<value y>) + max(<value a>,<value b>)'],
     ['1e3*e3 + 2.5meg*k + 5µ', '1e3*<value e3> + 2.5meg*<value k> + 5µ'],
-    ['a >= b and not c', '<value a> >= <value b> <value and> <value not> <value c>'],
+    ['a >= b and not c', '<value a> >= <value b> and not <value c>'],
     ['(in + ', '(<value in> + '],
   ])('finds what each name in %s stands for', (expr, marked) => {
     expect(withReads(expr, (name, of, quantity) => `<${of} ${name}${quantity}>`)).toBe(marked);

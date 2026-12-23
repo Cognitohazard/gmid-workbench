@@ -310,11 +310,10 @@ input[type='radio'] {
   color: var(--faint);
 }
 
-/* ---------- Field: typed, changed, solved, outside the tables, invalid. A typed value is a box
-   with a visible edge and a heavier bottom edge; a changed one is tinted until saved; a solved
-   one sits on the sunk ground with no edge and is read-only; one outside the active tables is amber and
-   names the range the tables hold (in .rng.out); an invalid one, not a number, is red and says
-   why (in .rng.bad). */
+/* ---------- Field: typed, changed, solved, to correct. A typed value is a box with a visible edge
+   and a heavier bottom edge; a changed one is tinted until saved; a solved one sits on the sunk
+   ground with no edge and is read-only; one to correct, because it is not a number or lies outside
+   the tables, is red and says why (in .rng.bad). */
 .fld {
   display: inline-flex;
   align-items: center;
@@ -474,11 +473,6 @@ math .cases mtd + mtd {
   white-space: normal;
   pointer-events: none;
 }
-.fld.out input {
-  border-color: var(--near);
-  border-style: solid;
-  background: var(--near-tint);
-}
 .fld.solved input {
   border-color: transparent;
   background: var(--sunk);
@@ -493,7 +487,6 @@ math .cases mtd + mtd {
   color: var(--faint);
   margin-top: -1px;
 }
-.fld.out + .rng,
 .rng.out {
   color: var(--near);
 }

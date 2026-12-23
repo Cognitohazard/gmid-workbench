@@ -37,6 +37,20 @@ export const GAMMA_DEFAULT_LABEL: string = Number.isInteger(GAMMA_DEFAULT)
  *  states none is read at: pure 1/f noise. A table's own `# EF:` header or `ef` column shadows it. */
 export const FLICKER_SLOPE_DEFAULT = 1;
 
+/**
+ * Margins within this relative distance of zero snap to exactly 0. Two mechanisms park a
+ * check ON its own boundary by construction: a spec set by its own givens (given
+ * gm = 2π·GBW·CL, then check GBW >= GBW_target) lands within floating-point rounding, and
+ * a range end lands CM_in within the constraint's landing tolerance of the very range end
+ * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
+ * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
+ * either verdict is a coin flip. 1e-5 covers the constraint case with margin while staying two
+ * orders below the ~0.05% the sizer resolves between table points — a check "failing" by
+ * less than the data can distinguish is not failing, it is sitting on the boundary,
+ * and the snap reads it as the deterministic near-miss (amber) that it is.
+ */
+export const MARGIN_SNAP_REL = 1e-5;
+
 /** Named constants available to every expression (pi, k, q, T, eps, UT, gamma). */
 export const CONSTANTS: Readonly<Record<string, number>> = {
   ...PHYS,
@@ -52,6 +66,17 @@ export const CONSTANT_UNITS: Readonly<Record<string, string>> = {
   eps: 'F/m',
   UT: 'V',
   gamma: '1',
+};
+
+/** What each named constant is, in words. */
+export const CONSTANT_LABELS: Readonly<Record<string, string>> = {
+  pi: 'π',
+  k: 'Boltzmann constant',
+  q: 'elementary charge',
+  T: 'temperature',
+  eps: 'vacuum permittivity',
+  UT: 'thermal voltage kT/q',
+  gamma: 'thermal noise factor',
 };
 
 /** Absolute temperature [K] for a table temperature in °C. */

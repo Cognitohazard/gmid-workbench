@@ -17,7 +17,7 @@ import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
 const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
-import { createEngine, scalarScope, namesOf } from '../expr';
+import { LOGIC_WORDS, createEngine, refusal, scalarScope, namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
@@ -36,7 +36,7 @@ import {
   loopOf,
 } from './depends';
 import { treeOf, type Level, type SheetTree, partsOf, reach } from './structure';
-import { unitProblems } from './units';
+import { expressionProblem, unitProblems } from './units';
 import {
   blockWires,
   composedWiringProblems,
@@ -70,7 +70,7 @@ import {
   PARAM_CLASSES,
   PROVIDE_SEP,
   REGIONS,
-  REGION_CHECK_ID,
+  MIN_WIDTH_CHECK_ID,
   engineChecks,
   CHECK_KINDS,
   CHECK_OPS,
@@ -959,6 +959,7 @@ export function validateSheet(
   // Which params of the tree may state no range is a question of the whole tree, asked at its top.
   const open = _open ?? new Set(openRanges(doc).map(({ p }) => p));
   out.push(...duplicateProblems(doc));
+  out.push(...logicNameProblems(doc));
   out.push(...paramProblems(doc, open));
   out.push(...givensProblems(doc, wiredAsDiode));
   out.push(...checkProblems(doc));
@@ -1119,6 +1120,19 @@ const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
     message: structureMessage([finding]),
     location: finding.names[0],
   }));
+
+/** A param or an equation named with a word of the logic, which every expression reads as the operator:
+ *  `not + 1` is not (+1). */
+const logicNameProblems = (doc: SheetDoc): QAWarning[] =>
+  [...doc.params, ...doc.equations]
+    .filter(({ name }) => LOGIC_WORDS.has(name))
+    .map(({ name }) => ({
+      rule: 'sheet-param',
+      severity: 'error',
+      message: `"${name}" is a logical operator, so no value can have this name`,
+      location: name,
+      about: { kind: 'entry', field: 'name', value: name, problem: 'reserved' },
+    }));
 
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: SheetDoc, open: ReadonlySet<SheetVar>): QAWarning[] {
@@ -1372,19 +1386,23 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
         location: 'givens',
         about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
       });
-    // The region check is reported under its own id beside the authored ones, and results are
-    // keyed by id (see engineChecks).
-    if (engineChecks(asWired).length && doc.checks.some((r) => r.id === REGION_CHECK_ID))
-      out.push({
-        rule: 'sheet-check',
-        severity: 'error',
-        message:
-          `check id "${REGION_CHECK_ID}" is the id of the check the engine adds for the region ` +
-          'the device must operate in — rename the authored check, or drop it in favour of the ' +
-          'region',
-        location: REGION_CHECK_ID,
-        about: { kind: 'entry', field: 'id', value: REGION_CHECK_ID, problem: 'reserved' },
-      });
+    // The checks the engine adds are reported under their own ids beside the authored ones, and
+    // results are keyed by id (see engineChecks).
+    for (const { id } of engineChecks(asWired))
+      if (doc.checks.some((r) => r.id === id))
+        out.push({
+          rule: 'sheet-check',
+          severity: 'error',
+          message:
+            `check id "${id}" is the id of the check the engine adds for ` +
+            (id === MIN_WIDTH_CHECK_ID
+              ? 'the smallest width the device can be drawn at — rename the authored check, or ' +
+                'drop it'
+              : 'the region the device must operate in — rename the authored check, or drop it in ' +
+                'favour of the region'),
+          location: id,
+          about: { kind: 'entry', field: 'id', value: id, problem: 'reserved' },
+        });
   }
 
   // A param or equation named like a constant shadows it: every expression of the sheet that
@@ -1730,13 +1748,21 @@ function rangeProblems(doc: SheetDoc): QAWarning[] {
             about: { kind: 'entry', field: 'set', key: k, problem: 'solved' },
           });
         }
-        if (typeof expr !== 'string' || !parses(expr)) {
+        const unread = endProblem(doc, expr);
+        if (unread) {
           out.push({
             rule: 'sheet-range',
             severity: 'error',
-            message: `range end "${name}": the expression for "${k}" does not parse`,
+            message: `range end "${name}": the expression for "${k}" ${unread.says}`,
             location: name,
-            about: { kind: 'entry', field: 'set', key: k, value: expr, problem: 'syntax' },
+            about: {
+              kind: 'entry',
+              field: 'set',
+              key: k,
+              value: expr,
+              problem: 'syntax',
+              ...(unread.refused ? { refused: unread.refused } : {}),
+            },
           });
         }
         const read = setReads(doc, expr);
@@ -1756,6 +1782,19 @@ function rangeProblems(doc: SheetDoc): QAWarning[] {
   }
   if (doc.operatingRange?.length || doc.operatingAxes?.length) out.push(...complianceReach(doc));
   return out;
+}
+
+/** What a finding says of an end of a range that is not read, and why the engine refuses it where it
+ *  does (expressionProblem). Undefined for an end that is read. */
+function endProblem(
+  doc: SheetDoc,
+  expr: unknown,
+): { readonly says: string; readonly refused?: string } | undefined {
+  const p = typeof expr === 'string' ? expressionProblem(doc, expr) : { problem: '' };
+  if (!p) return undefined;
+  return p.refused
+    ? { says: `is refused. ${refusal(p.problem).message}`, refused: p.problem }
+    : { says: 'does not parse' };
 }
 
 /** The constant scope a design-point read of an axis's ends evaluates against. */
@@ -1798,8 +1837,9 @@ function axisProblems(doc: SheetDoc): QAWarning[] {
       );
     for (const end of ['lo', 'hi'] as const) {
       const expr = a[end];
-      if (typeof expr !== 'string' || !parses(expr)) {
-        error(`the operating axis "${param}": its ${end} end does not parse`);
+      const unread = endProblem(doc, expr);
+      if (typeof expr !== 'string' || unread) {
+        error(`the operating axis "${param}": its ${end} end ${unread?.says}`);
         readable = false;
         continue;
       }

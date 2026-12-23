@@ -54,8 +54,8 @@ describe('an end of a search where the relation gives no number', () => {
   it.each([
     ['the low end', `x < 1 ? ${NONE} : x - 7`, 7],
     ['the high end', `x > 9 ? ${NONE} : x - 3`, 3],
-    ['both ends, with the root in the lower half', `x < 1 || x > 9 ? ${NONE} : x - 3.1`, 3.1],
-    ['both ends, with the root in the upper half', `x < 1 || x > 9 ? ${NONE} : x - 6.9`, 6.9],
+    ['both ends, with the root in the lower half', `x < 1 or x > 9 ? ${NONE} : x - 3.1`, 3.1],
+    ['both ends, with the root in the upper half', `x < 1 or x > 9 ? ${NONE} : x - 6.9`, 6.9],
   ])('is halved only until the relation changes sign: %s', (_, expr, root) => {
     // Placing one edge to the search's tolerance takes over 20 halvings.
     const r = within(120, ten(expr));
@@ -84,7 +84,7 @@ describe('an end of a search where the relation gives no number', () => {
   });
 
   it('is placed exactly where the first sign change is a gap, which is named as the reason', () => {
-    const r = runSheet(one(`x < 1 || (x > 6 && x < 7) ? ${NONE} : x - 6.5`), table);
+    const r = runSheet(one(`x < 1 or (x > 6 and x < 7) ? ${NONE} : x - 6.5`), table);
     const s = searchOf(r);
     if (s.status !== 'failed' || s.cause.kind !== 'cannot-evaluate') throw new Error('not refused');
     const at = s.cause.data.unevaluable!.at;
@@ -104,7 +104,7 @@ describe('an end of a search where the relation gives no number', () => {
 
   it('steps round a gap inside the bracket no further than the next sign change', () => {
     // The first probe inside [0, 10] is 7.5, in the gap. The half below it changes sign.
-    const r = within(200, ten(`x > 7 && x < 8 ? ${NONE} : (x < 3 ? x - 3 : (x - 3)/7)`));
+    const r = within(200, ten(`x > 7 and x < 8 ? ${NONE} : (x < 3 ? x - 3 : (x - 3)/7)`));
     expect(r.solve).toEqual({ kind: 'settled' });
     for (let k = 0; k < 10; k++) expect(r.values[`x${k}`]).toBeCloseTo(3, 4);
   });

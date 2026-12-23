@@ -3,7 +3,7 @@
 
 import { compileExpr } from '../derive';
 import { parse, scalarScope, type ExprNode } from '../expr';
-import { printExpr } from './direction';
+import { printExpr } from '../expr/print';
 
 /** The operation that gives no number, and the operand it fails on, as the sheet writes it: a
  *  division by a zero operand, a square root of a negative one, a logarithm of one that is not
@@ -60,7 +60,8 @@ export function noNumberIn(
       const part = printExpr(at.arguments[0]);
       const x = valueOf(at.arguments[0]);
       if (fn === 'sqrt' && x < 0) return { kind: 'negative-root', part };
-      if ((fn === 'log' || fn === 'log10') && x <= 0) return { kind: 'log', part };
+      const isLog = fn === 'ln' || fn === 'log10' || (fn === 'dB' && x === 0);
+      if (isLog && x <= 0) return { kind: 'log', part };
     }
     return { kind: 'part', part: printExpr(at) };
   } catch {

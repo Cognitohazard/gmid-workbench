@@ -4,9 +4,9 @@
 * noise row is thermal only, read from the thermal noise the tables store for each device
 * (sth, the simulator's own channel noise at each table point):
 *
-*   vn_in 28.42 nV/rtHz = sqrt(17.30^2 + 17.32^2 + 9.99^2 + 10.42^2)
+*   vn_in 28.43 nV/rtHz = sqrt(17.30^2 + 17.33^2 + 9.99^2 + 10.42^2)
 *     17.30  pair, diode side (inr__vnth_m)
-*     17.32  pair, output side (in__vnth_m)
+*     17.33  pair, output side (in__vnth_m)
 *      9.99  load diode side, its noise current through the mirror's gain, referred by the pair's gm
 *            (ldr__vnth_m * ldr__gm * Ai / gm_pair)
 *     10.42  load output side (ld__vnth_m * ld__gm / gm_pair)
@@ -26,17 +26,18 @@ VDD  vdd  0    1.8
 IB   vdd  nb   20u
 XMB  nb   nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
 XMT  tail nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
-XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
-XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
-XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
-XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
+XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7299
+XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7299
+XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5751
+XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5751
 CL   out  0    2p
 
-* inputs: v(inp) - v(inn) = VID + v(os), centred on CM_dc
+* inputs: at DC v(inp) = CM_dc and v(inn) = CM_dc - v(os); VID drives them differentially
 VCM  cm   0    1.1
-VID  dif  os   dc 0 ac 1
+EOS  cmn  cm   os  0 -1
+VID  dif  0    dc 0 ac 1
 EP   inp  cm   dif 0  0.5
-EN   inn  cm   dif 0 -0.5
+EN   inn  cmn  dif 0 -0.5
 
 * output servo: integrates V_out_dc - v(out) onto node os
 VREF ref  0    0.9

@@ -214,10 +214,9 @@ evaluation.
 A parameter with a finite `min`/`max` (where `max > min`) is what a sweep can walk; without
 them, the parameter is a fixed scalar. Stored `value`s are SI throughout — the JSON holds
 `2e-12` farads. In the GUI, numeric fields **display and accept engineering notation**
-(`2p`, `500n`, `20u`, `1meg`, `1.8`), parsed with the SPICE/SI suffix convention
-(`m` = milli, `meg` = mega, `u` = micro; case-insensitive) and normalized on entry, so a field
-showing `2p` writes `2e-12` back to the JSON. A malformed entry is rejected and the field
-restores its last value.
+(`2p`, `500n`, `20u`, `1meg`, `1.8`) with [the prefixes that an equation
+reads](#the-expression-language). The value is normalized on entry, so a field showing `2p` writes
+`2e-12` back to the JSON. A malformed entry is rejected and the field restores its last value.
 
 ## Inline math in prose
 
@@ -369,6 +368,15 @@ wherever the device is read:
   sheet's own, the block path for a block's), what was asked (`vds`, `vsb`, `l`, `vgs`, `gm_id`,
   `id`, `gm`, …), the value asked, and the two ends of what the table holds. The run's error is
   generated from the record. A reader decides from the record, never from the message.
+- **The values are compared with the table before any search.** A length, a voltage or a `gm/ID`
+  that no search changes can already put a device beyond its table. A solved parameter that waits on
+  that device is then not searched, because no trial value brings the device back onto its table.
+- **The result names the typed value.** `typedOutside(doc, result)` gives each typed value that lies
+  outside a table once: the blocks down to the sheet that holds it (`path`), its name (`param`), its
+  `quantity` and `value`, the devices that read it (`reads`) and the range that all their tables hold
+  (`held`). For a length that lacks only its prefix, `meant` gives the length with it. A length of
+  0.5 m gives 0.5 µm, and 500 m gives 500 nm, where the tables hold that length. A voltage has no
+  `meant`, because the range of a voltage starts at 0 V and so holds almost any value in millivolts.
 - **What reads the device is withheld**, with the device as the cause (`withheld`, a finding's
   `cause`: `givens` for the sheet's own device, the block's path one level up). Everything that does
   not read it is still evaluated and shown.
@@ -493,6 +501,45 @@ A diode-connected device has no region check, because its drain is its gate. Thi
 belongs to the engine wherever it adds the check, so validation refuses an authored check with that
 id on the same sheet.
 
+### The smallest width (`min_width`)
+
+A process draws no channel below a smallest width. The table of a device states it in the header
+`min_width` (see [Metadata](mostab-format.md#metadata-lines)). The engine then adds a check to each
+transistor that is sized on that table:
+
+```
+W >= W_min
+```
+
+`W` is the sized width of the transistor. A wide transistor is drawn as `m` equal copies in parallel,
+each near the width that its table was characterized at. `m` is never so large that a copy is below
+the smallest width (see [Simulating the wiring](#simulating-the-wiring)). A transistor that is wide
+enough can thus always be drawn.
+
+The check has the id `min-width` and the kind `physical`, so a transistor that is too narrow makes the
+design non-compliant. A width on the limit passes. The check is on each device, whatever its
+`region`, and also on a diode-connected one. A typed `W` is checked like any other. A device with
+several placements has one width, so it has one check. Where the device is not sized, the check gives
+no number and reads `na`.
+
+The search for a length, the feasible range of a choice and the Picker take it as a requirement like
+any other. A low gm/ID needs little width, for example, so the check can set the low end of the
+range of a gm/ID.
+
+`widthsOf` gives the check of each transistor, blocks included, with the smallest margin first.
+
+A table without the header gives no check. The result then lists it in `widthsNotChecked`:
+
+```json
+{ "tables": ["nch_x"], "all": false }
+```
+
+`all` is true where no table of the design states a smallest width. `widthsNotCheckedText` writes the
+sentence that the app shows.
+
+The engine reserves the id `min-width` on each sheet that sizes its own device, so validation refuses
+an authored check with that id there.
+
 ## Equations (`equations`)
 
 Each entry in `equations` is a named author expression — an intermediate `let` or an output —
@@ -517,20 +564,59 @@ only because it reads such an equation decides nothing either.
 Every expression string — the givens' fields, equations, and both sides of a check — is evaluated by
 the same small engine. It works over flat scalars in the sheet's namespace.
 
-**Operators:** `+ - * / ^` (`^` is exponentiation), unary minus, the comparison operators
-`> < >= <= == !=`, the logical operators `&& || !`, and the `cond ? a : b` ternary.
-Comparisons and logic are scalar.
+**Operators:** `+ - * / ^` (`^` is exponentiation), unary minus, `||` (in parallel), the comparison
+operators `> < >= <= == !=`, the logical operators `and`, `or` and `not`, and the `cond ? a : b`
+ternary. Comparisons and logic are scalar.
 
 Powers read as in a hand equation. A minus sign applies to the whole power, so `-a^2` is `-(a^2)`.
 Stacked powers group from the right, so `2^3^2` is `2^9`, which is 512. An exponent can have a sign,
 as in `a^-2`.
 
-**Engineering-notation literals:** a number glued to an SI/SPICE suffix is rewritten before
-parsing — `100n`, `2p`, `1.5u`, `10meg`, `4k`, `3g`, `2t`. So `gm = "2*pi*GBW*2p"` is legal.
+**In parallel:** `ro1 || ro2` is the resistance of the two in parallel, and `a || b || c` takes more
+than two. It gives the same number as `par(ro1, ro2)`. These rules keep one meaning for each
+expression:
 
-**Built-in functions:** `sqrt`, `log` (natural log), `log10`, `exp`, `abs`, `atan`, `sign`;
-the variadic `min`/`max`; and `par(a, b, …)` — the parallel combination `1 / Σ(1/xᵢ)`, useful
-for combining conductances or capacitances.
+- `||` is for resistances only. Capacitances and conductances in parallel add, so the engine refuses
+  `C1 || C2` and says to write `C1 + C2`. It reads the kind of a value from its
+  [unit](#units-unit), so it cannot refuse a value that states no unit.
+- Beside `+`, `-`, `*` or `/`, a parallel value needs brackets, as in `gm*(ro1 || ro2)`. The engine
+  refuses `gm*ro1 || ro2`, because a designer can read it in two ways.
+- Logic has its own words, as in `Vov > 0.1 and gain > 20`. The engine refuses `&&`, `!`, and `||`
+  between two comparisons, and it says which word to write. No param and no equation can have one of
+  the three words as its name.
+
+An expression that the engine refuses has no number, and nothing that reads it has one. The engine
+evaluates the rest of the sheet, and the result says what to write. Validation refuses the sheet itself
+where the expression is a component value, a node voltage, the frequency of an analysis, the drain
+voltage of a simplification or an end of a range.
+
+**Numbers with a prefix:** a letter directly after a number is an SI prefix, as in the numeric fields.
+So `gm = "2*pi*GBW*2p"` is legal. The prefixes are `f`, `p`, `n`, `u` or `µ`, `m`, `k`, `M` and `G`.
+The case counts, so `10m` is 10 milli and `10M` is 10 mega. `meg` in any case also means mega, and `g`
+also means giga. There is no prefix for tera, because `T` is the temperature. A number in an equation
+has no unit, so write `1.5` and not `1.5V`. A netlist that you import keeps the meaning that SPICE gives
+its numbers, where `M` is milli.
+
+A prefix can also be a name in the expression, and the number then has two readings. The engine refuses
+it and gives both, so that you write the one that you mean:
+
+- On a sheet with a value `n`, the engine refuses `2n*UT`. Write `2*n*UT` or `2e-9*UT`.
+- `k` is the Boltzmann constant, so the engine refuses `4k*T`. Write `4*k*T`, or `4e3*T` for 4000 times
+  the temperature. In an expression that reads `T` and `k`, such as `4*k*T*10k`, `10k` is 10 thousand.
+
+**Built-in functions:**
+
+| Function | Value |
+| --- | --- |
+| `sqrt(x)`, `exp(x)`, `abs(x)`, `sign(x)` | The square root, the exponential, the absolute value and the sign. |
+| `ln(x)`, `log10(x)` | The natural logarithm and the logarithm to base 10. The engine refuses `log(x)`, because the name stands for either. |
+| `dB(x)` | `20*log10(abs(x))`, for a ratio of two voltages or of two currents, such as a gain. For a ratio of two powers, write `10*log10(x)`. |
+| `atan(x)`, `deg(x)` | The arc tangent in radians, and an angle in radians changed to degrees, as in `deg(atan(f/fp))`. |
+| `min(a, b, …)`, `max(a, b, …)` | The least and the greatest of the values. |
+| `par(a, b, …)` | `1 / Σ(1/xᵢ)`, for resistances in parallel, or for capacitances or conductances in series. |
+
+The argument of `exp`, `atan`, `dB` and `deg` has no unit. [The unit check](#units-unit) warns where it
+has one.
 
 **Named constants** (always in scope): `pi`, `k` (Boltzmann), `q` (elementary charge), `T`
 (the table's characterization temperature, in kelvin), `UT` (thermal voltage `kT/q`), and
@@ -1677,8 +1763,9 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   (`# W:`). The table scales its values by width as such copies do, and a single wide device does
   not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
   `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
-  and each copy is the sized width over `m`, so the total is the sized width. A header line states
-  this rule;
+  and each copy is the sized width over `m`, so the total is the sized width. Where the table gives
+  a smallest width (`min_width`), `m` is never so large that a copy is below it. A header line
+  states this rule;
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
@@ -2984,9 +3071,10 @@ each end. The range is a result: it changes no number, no check and no verdict.
 
 A sheet has an input range when it solves a node for a typed input voltage. The relation of the solved
 node has a typed voltage alone on one side, for example `CM_in = CM_dc`. Its other side reads the
-gate-source voltage of a pair of devices, and the gates of the pair sit on two inputs. An input is a
-node with a port, or a node that `levels` holds at that typed voltage. A pair with an ideal current
-source on its source node has no input range, because that source works at any voltage.
+gate-source voltage of a differential pair, or of one of its two transistors. The gates of the pair
+sit on two inputs. An input is a node with a port, or a node that `levels` holds at that typed
+voltage. A pair with an ideal current source on its source node has no input range, because that
+source works at any voltage.
 
 ### How it is calculated
 
@@ -3304,7 +3392,8 @@ drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
 enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The engine adds a third, `region`,
-which checks that the device is in saturation at `V_ds`. The spec check compares the GBW with the
+which checks that the device is in saturation at `V_ds`. Where the table states a smallest width, the
+engine adds a fourth, `min-width`. The spec check compares the GBW with the
 target. The gate capacitance `cgg` of the sized device loads the output too, so a `gm` of exactly
 `2*pi*GBW_target*CL` misses the target. The factor `1 + gbw_margin` makes up for that. The
 advisory check compares the thermal noise with its target. It shows a miss and leaves the verdict

@@ -50,6 +50,8 @@ describe('equationHtml', () => {
     ['a/b*c', '[a / b]·c'],
     ['a/b/c', '[[a / b] / c]'],
     ['par(a, b)', 'a∥b'],
+    ['a || b || c', 'a∥b∥c'],
+    ['gm*(a || b)', 'g_m(a∥b)'],
     ['par(a + b, c*d)', '(a+b)∥c·d'],
     ['x + par(a, b)', 'x+(a∥b)'],
     ['x*par(a, b)', 'x(a∥b)'],
@@ -57,12 +59,15 @@ describe('equationHtml', () => {
     ['abs(a - b)', '|a−b|'],
     ['min(a, b + c)', 'min(a,b+c)'],
     ['log10(a)', 'log_10(a)'],
-    ['log(a)', 'ln(a)'],
+    ['ln(a)', 'ln(a)'],
+    ['dB(a)', 'dB(a)'],
+    ['deg(a)', 'deg(a)'],
     ['atan(a)', 'arctan(a)'],
     ['exp(a/b)', 'e^[[a / b]]'],
     ['a > 0 ? b : c', '{{b if a>0; c otherwise}'],
     ['x*(a > 0 ? b : c)', 'x({{b if a>0; c otherwise})'],
-    ['a > 0 && !b || c == d ? 1 : 0', '{{1 if a>0 and not b or c=d; 0 otherwise}'],
+    ['not (a or b) ? 1 : 0', '{{1 if not (a or b); 0 otherwise}'],
+    ['a > 0 and not b or c == d ? 1 : 0', '{{1 if a>0 and not b or c=d; 0 otherwise}'],
   ])('draws %s', (expr, want) => expect(drawn(expr)).toBe(want));
 
   it('puts brackets where the engine calculates a part first', () => {
@@ -99,6 +104,7 @@ describe('equationHtml', () => {
 
   it('writes a number as the app writes a pure number', () => {
     expect(drawn('100m')).toBe('0.1');
+    expect(drawn('3k')).toBe('3000');
     expect(drawn('20u')).toBe('2e-5');
     expect(drawn('W/1e-6')).toBe('[W / 1e-6]');
   });

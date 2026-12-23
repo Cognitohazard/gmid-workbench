@@ -817,6 +817,7 @@ export function validate(table: DeviceTable): QAWarning[] {
     ...filledFindings(table),
     ...unsetFindings(table),
     ...unreadableHeaders(table),
+    ...smallestWidth(table),
     ...idSign(table),
   );
   return out;
@@ -1054,6 +1055,11 @@ const HEADER_READING: Readonly<
     unread: 'a found length is a multiple of 5\u00a0nm instead',
     severity: 'info',
   },
+  minWidth: {
+    expected: 'a number of metres above zero (4.2e-7, not 0.42u)',
+    unread: 'no width sized on the table is checked against the smallest width',
+    severity: 'warning',
+  },
 };
 
 /** The value a field was read at from another header of the same file, when it was. */
@@ -1095,6 +1101,23 @@ function unreadableHeaders(table: DeviceTable): QAWarning[] {
           },
     ];
   });
+}
+
+/** A smallest width above the width that the table was simulated at: the simulated device could then
+ *  not be drawn, so one of the two headers is wrong. */
+function smallestWidth({ meta: { W, minWidth } }: DeviceTable): QAWarning[] {
+  if (W === undefined || minWidth === undefined || minWidth <= W) return [];
+  return [
+    {
+      rule: 'min-width',
+      severity: 'warning',
+      message:
+        `its # min_width: header gives ${formatQuantity(minWidth, 'm')}, which is above the ` +
+        `width of the simulated device, ${formatQuantity(W, 'm')} — that device could not be ` +
+        `drawn, so check both headers`,
+      location: 'min_width',
+    },
+  ];
 }
 
 /**

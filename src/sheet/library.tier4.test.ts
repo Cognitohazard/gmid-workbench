@@ -293,19 +293,15 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   // The two input devices are one width on one source. The output-side one is sized for gm/ID 12;
   // its partner carries 1/R_LD times its current at a drain 101 mV lower — the mirror node instead
   // of the stage-1 output — and needs more gate-source voltage for both reasons. The model's
-  // current law gives how much (vgsForCurrentRatio); the common mode is the tail node plus the
-  // mean of the two, so the tail node is a short fixed point:
-  //   tail node   V_tail = (CM_dc − vgs(12) − Δ/2)/1.2 = 0.358608 V,   Δ = 5.294 mV
-  //   tail        20 µA × (2.5 + 0.358608)/(2.5 + 0.610063) = 18.383 µA
-  //   output side 18.383 µA × 0.491899 = 9.043 µA, diode side 9.340 µA
+  // current law gives how much (vgsForCurrentRatio). The output-side one is on the non-inverting
+  // input, so its gate-source voltage sets the tail node:
+  //   tail node   V_tail = (CM_dc − vgs(12))/1.2 = 0.360814 V,   Δ = 5.296 mV
+  //   tail        20 µA × (2.5 + 0.360814)/(2.5 + 0.610063) = 18.397 µA
+  //   output side 18.397 µA × 0.491899 = 9.050 µA, diode side 9.348 µA
   const share = R_LD / (1 + R_LD);
-  let vTail = V_TAIL;
-  let delta = 0;
-  for (let i = 0; i < 30; i++) {
-    const ratio = ((1 / R_LD) * (VA05 + V_1 - vTail)) / (VA05 + V_MIR - vTail);
-    delta = vgsForCurrentRatio(VGS_GMID12_L05, ratio) - VGS_GMID12_L05;
-    vTail = sourceNodeUnder(1.0 - delta / 2, VGS_GMID12_L05);
-  }
+  const vTail = V_TAIL;
+  const pairRatio = ((1 / R_LD) * (VA05 + V_1 - vTail)) / (VA05 + V_MIR - vTail);
+  const delta = vgsForCurrentRatio(VGS_GMID12_L05, pairRatio) - VGS_GMID12_L05;
   /** What the tail delivers to the pair. */
   const iTail = (I1 * (VA05 + vTail)) / (VA05 + VGS_GMID10_L05);
   const iOut = iTail * share;
@@ -316,7 +312,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   // Half the differential input reaches the stage-1 output through the mirror and half directly:
   // gm1 = (gm_in·Ai + gm_ino)/2. gm scales with (VA + vds) exactly as id does, so the mirror's
   // output device has R_LD times its diode device's gm, and the diode node also carries that
-  // device's gds and the diode-side input device's: Ai = R_LD·74.72/80.52 = 0.898. The diode-side
+  // device's gds and the diode-side input device's: Ai = R_LD·74.78/80.59 = 0.898. The diode-side
   // input device sits at the slightly weaker inversion its larger gate drive gives (gm/ID 11.73 in
   // the model).
   const ai = mirrorGain(
@@ -372,8 +368,8 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('the tail misses its reference by the drain-voltage ratio of the demo model', () => {
-    // The tail node (0.359 V) sits below the reference's diode drop (0.610 V), so the tail
-    // under-delivers by 8.05 %. 1e-2 of that error is 2 mV of drain voltage.
+    // The tail node (0.361 V) sits below the reference's diode drop (0.610 V), so the tail
+    // under-delivers by 8.01 %. 1e-2 of that error is 2 mV of drain voltage.
     expect(relErr(1 - v.tail__id / I1, 1 - iTail / I1)).toBeLessThan(1e-2);
   });
 
@@ -437,7 +433,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
 
   it('the systematic offset is the difference of the two input gate-source voltages at rest', () => {
     // The diode-side input device carries 3.3 % more current at a drain 101 mV lower, and in the
-    // model that takes 5.29 mV more gate-source voltage. The row reads the difference directly.
+    // model that takes 5.30 mV more gate-source voltage. The row reads the difference directly.
     expect(v.vos_sys).toBe(Math.abs(v.in__vgs - v.ino__vgs));
     expect(v.in__vgs).toBeGreaterThan(v.ino__vgs);
     expect(relErr(v.vos_sys, delta)).toBeLessThan(1e-2);
@@ -456,12 +452,12 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('bandwidth and slew follow what the first stage delivers; the RHP zero is the second stage’s', () => {
-    // (11.73 × 9.340 µA × 0.898 + 12 × 9.043 µA)/2 = 103.4 µS. The bandwidth is 5.10 MHz, against
+    // (11.73 × 9.348 µA × 0.898 + 12 × 9.050 µA)/2 = 103.5 µS. The bandwidth is 5.11 MHz, against
     // the 5.49 MHz that gm1/(2π·Cc) gives, because the second stage's gain is only 20.
     expect(relErr(v.gm1, gm1)).toBeLessThan(1e-3);
     expect(relErr(v.Ai, ai)).toBeLessThan(1e-3);
     expect(relErr(v.wc, wc)).toBeLessThan(1e-3);
-    // The stage-1 limit binds: 18.38 µA into 3 pF is slower than 65.59 µA into 5 pF.
+    // The stage-1 limit binds: 18.40 µA into 3 pF is slower than 65.59 µA into 5 pF.
     expect(relErr(v.SR, Math.min(iTail / CC, i2 / C_LOAD))).toBeLessThan(1e-3);
     expect(relErr(v.z_rhp, gm2 / CC)).toBeLessThan(1e-3);
     // The second stage is sized at gm/ID 12 on the current its load hands it, so its gm is exact.
@@ -477,7 +473,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('stage-1 gain reads the two conductances on the stage-1 output node', () => {
-    // Av1 = 103.4 µS × 182.1 kΩ = 18.8.
+    // Av1 = 103.5 µS × 181.9 kΩ = 18.8.
     expect(relErr(v.Rout1, rout1)).toBeLessThan(1e-3);
     expect(relErr(v.Av1, gm1 * rout1)).toBeLessThan(1e-3);
     expect(relErr(v.Rout1, 1 / ((v.ino__gds * (1 + v.Ai)) / 2 + v.ld1o__gds))).toBeLessThan(1e-12);
@@ -511,7 +507,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
       'in',
     ]);
     // The tail device shares its reference's gate, so its saturation voltage is the reference's:
-    // 0.358608 − vdsat(vgs(10)) = 0.123 V of headroom at the default common mode.
+    // 0.360814 − vdsat(vgs(10)) = 0.126 V of headroom at the default common mode.
     expect(relErr(v.tail_headroom, vTail - vdsatDemo(VGS_GMID10_L05, L05))).toBeLessThan(1e-2);
     expect(relErr(v.tail_headroom, v.V_tail - v.tail__vdsat)).toBeLessThan(1e-12);
     expect(regionOf(res, 'tail').status).toBe('pass');
@@ -532,7 +528,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     expect(v.cgg_in).toBe(v.in__cgg);
     expect(relErr(v.cgg_in, cggOf(block(res, 'ino').W, L05))).toBeLessThan(1e-9);
     // Supply current is what the tail delivers plus what the second-stage load delivers:
-    // 18.38 µA + 65.59 µA. The reference branch is shared bias and is not counted.
+    // 18.40 µA + 65.59 µA. The reference branch is shared bias and is not counted.
     expect(relErr(v.I_q, iTail + i2)).toBeLessThan(1e-3);
     expect(relErr(v.I_q, v.tail__id + v.ld2__id)).toBeLessThan(1e-12);
   });
@@ -612,8 +608,10 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   //                with its drain at V1 instead of the mirror node, needs the gate voltage the two
   //                cascodes share. The model's current law puts it at 0.887430 V, 5.5 mV above V_A.
   // With the drains that close, the offset is almost all the current ratio: 2.87 mV.
-  //   tail node    (CM_dc − vgs(12) − Δ/2)/1.2 = 0.359619 V
-  //   tail         20 µA × (2.5 + 0.359619)/(2.5 + 0.532095) = 18.862 µA
+  // The output-side input device is on the non-inverting input, so its gate-source voltage sets the
+  // tail node:
+  //   tail node    (CM_dc − vgs(12))/1.2 = 0.360814 V
+  //   tail         20 µA × (2.5 + 0.360814)/(2.5 + 0.532095) = 18.870 µA
   // The second-stage load is a mirror output of the same gm/ID-14 reference at K2 = 3 times its
   // width, its drain at the 0.9 V output:
   //   load         3 × 20 µA × (2.5 + 0.9)/(2.5 + 0.532095) = 67.280 µA
@@ -623,15 +621,13 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   const V_A = V_MIR - 0.25;
   const share = R_LD / (1 + R_LD);
   let vX = V_A;
-  let vTail = V_TAIL;
-  let delta = 0;
   for (let i = 0; i < 50; i++) {
     const cascRatio = (R_LD * (VA05 + 0.25)) / (VA05 + V_1 - vX);
     vX = V_A - (vgsForCurrentRatio(VGS_GMID10_L05, cascRatio) - VGS_GMID10_L05) / 1.2;
-    const ratio = ((1 / R_LD) * (VA05 + vX - vTail)) / (VA05 + V_A - vTail);
-    delta = vgsForCurrentRatio(VGS_GMID12_L05, ratio) - VGS_GMID12_L05;
-    vTail = sourceNodeUnder(1.0 - delta / 2, VGS_GMID12_L05);
   }
+  const vTail = V_TAIL;
+  const pairRatio = ((1 / R_LD) * (VA05 + vX - vTail)) / (VA05 + V_A - vTail);
+  const delta = vgsForCurrentRatio(VGS_GMID12_L05, pairRatio) - VGS_GMID12_L05;
   const iTail = (I1 * (VA05 + vTail)) / (VA05 + VGS_GMID14_L05);
   const iOut = iTail * share;
   const iIn = iTail - iOut;
@@ -708,7 +704,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   });
 
   it('the tail misses its reference, and the split is solved so the stage-1 output balances', () => {
-    // The tail node (0.360 V) sits below the reference's diode drop (vgs(14) = 0.532 V).
+    // The tail node (0.361 V) sits below the reference's diode drop (vgs(14) = 0.532 V).
     expect(relErr(v.V_tail, vTail)).toBeLessThan(1e-3);
     expect(relErr(1 - v.tail__id / I1, 1 - iTail / I1)).toBeLessThan(1e-2);
     // What the output-side cascode passes up is what the mirror's output device returns, to the
@@ -782,7 +778,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     );
     // The second stage and its load carry one current at one |vds|, which cancels against gm.
     expect(relErr(v.Av2, gm2 / (2 * gdsOf(i2, L05, 0.9)))).toBeLessThan(1e-9);
-    // The stage-1 slew limit is what the tail delivers into Cc: 18.86 µA into 3 pF is slower than
+    // The stage-1 slew limit is what the tail delivers into Cc: 18.87 µA into 3 pF is slower than
     // 67.28 µA into 5 pF.
     expect(relErr(v.SR, Math.min(iTail / CC, i2 / C_LOAD))).toBeLessThan(1e-3);
     expect(relErr(v.SR, v.tail__id / CC)).toBeLessThan(1e-12);

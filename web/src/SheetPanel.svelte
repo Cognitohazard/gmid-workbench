@@ -9,7 +9,6 @@
     aggregateConditionRuns,
     projectingResolver,
     sameCondition,
-    tableAt,
     conditionKeyId,
     conditionKeyOf,
     conditionLabelIn,
@@ -122,11 +121,14 @@
     isDefaultRegion,
     describe as describeItem,
     failsBrief,
+    MIN_WIDTH_CHECK_ID,
     REGION_CHECK_ID,
     millivoltText,
     findingLines,
     tellsFinding,
     unitsNotCheckedText,
+    widthsNotCheckedText,
+    widthsOf,
     DEVICE_NAMES,
     holdWaitsOn,
     parentSaysWhy,
@@ -151,6 +153,7 @@
     firstSimplification,
     type SimplificationName,
     type SheetSimplification,
+    typedOutside,
   } from '@gmid/mostab-core';
   import { markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
@@ -226,7 +229,8 @@
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
-  import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
+  import { updateBlockAt } from './processswitch';
+  import { outsideText } from './correct';
 
   let {
     cfg: stored,
@@ -444,8 +448,10 @@
    *  several conditions the verdict line has no "why", so it tells none of them. */
   const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
     const items = result?.items ?? [];
-    const failed = multi ? [] : (shownVerdict?.failed ?? []);
-    const told = failed.filter(toldInFull).flatMap((f) => itemAt(items, f) ?? []);
+    const told = [
+      ...(multi ? [] : (shownVerdict?.failed ?? []).filter(toldInFull)),
+      ...(verdictHere?.failed ?? []).filter(saidAtField),
+    ].flatMap((f) => itemAt(items, f) ?? []);
     return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
   });
   /** Whether the load prompt names the block that a warning is about, with what to load or to bind
@@ -529,6 +535,10 @@
   // name in them is typeset as its own row is.
   const unitLines = $derived(allWarn.filter((w) => w.rule === 'sheet-units').map((w) => w.message));
   const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
+  // The tables that give no smallest width, so the widths on them are not checked.
+  const widthsNote = $derived.by(() =>
+    result?.widthsNotChecked ? widthsNotCheckedText(result.widthsNotChecked) : undefined,
+  );
   const namesIn = (d: SheetDoc): string[] => [
     ...[...d.params, ...d.equations].map((x) => x.name),
     ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
@@ -1050,9 +1060,6 @@
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
    *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
   const result = $derived<SheetResult | undefined>(refRun?.result);
-  /** The primary table the detail was computed on: the device's table at the reference
-   *  condition, which is the active table only when the panel is asking about that condition. */
-  const refTable = $derived(refKey && primary ? tableAt(primary, refKey) : undefined);
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
   /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
@@ -1105,24 +1112,64 @@
    *  bound table (the sign hints). The evaluations project in the worker through the same core
    *  function, so nothing on the panel can mix conditions the verdict above it did not. */
   const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
-  /** Typed values a device reads as a table coordinate that lie outside that table, by param:
-   *  the field is marked and names the range the table holds. The engine refuses the read
-   *  itself; this says which number the designer typed caused it. */
-  const outsideMarks = $derived(
-    new Map(
-      outsideValues(rr.doc, (binding) => (binding ? resolveDevice?.(binding) : refTable)).map(
-        (o) => [o.param, o],
-      ),
+  /** The typed values that the run on screen found outside a table, for the designer to correct.
+   *  One that was typed again since that run waits for the next one. */
+  const toCorrect = $derived(
+    (result ? typedOutside(rr.doc, result) : []).filter(
+      (o) => o.path.length || cfg.params.some((p) => p.name === o.param && p.value === o.value),
     ),
   );
+  /** Those of this sheet's own params, whose fields carry the message. */
+  const outsideFields = $derived(
+    new Map(toCorrect.flatMap((o) => (o.path.length ? [] : [[o.param, o] as const]))),
+  );
+  /** Whether a field says why this item failed: a transistor that reads the value typed there. */
+  const saidAtField = (f: ItemRef & { cause: Cause }): boolean => {
+    const { cause } = f;
+    if (f.kind !== 'device' || cause.kind !== 'outside-table') return false;
+    const device = f.path.join(PATH_SEP);
+    return [...outsideFields.values()].some(
+      (o) => o.quantity === cause.data.quantity && o.reads.some((x) => x.device === device),
+    );
+  };
+  /** A verdict without the failed items whose reason a field gives. */
+  const untoldAtField = <V extends AnyVerdict>(v: Verdict<V> | undefined): Verdict<V> | undefined =>
+    v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) };
+  /** Whether the fields say all of why a check gives no number: every transistor that it waits on
+   *  reads a value typed there. `id` is the key of the check in the tree, `in.region` for a block. */
+  const checkSaidAtField = (id: string): boolean => {
+    const path = id.split(PATH_SEP);
+    const items = result?.items;
+    const item = itemAt(items, {
+      kind: 'requirement',
+      path: path.slice(0, -1),
+      name: path.at(-1)!,
+    });
+    return (
+      item?.status === 'withheld' &&
+      item.on.every((o) => {
+        const by = o.frame === undefined ? itemAt(items, o) : undefined;
+        return by?.status === 'failed' && saidAtField(by);
+      })
+    );
+  };
+  /** Whether the line under the title names every value to correct, past the first five. */
+  let everyCorrection = $state(false);
+  const CORRECTIONS = 5;
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
   // run's own verdict: the design's where it is sized, the sized design's in a corner check. The
   // word, the reason under it and every item text are the core's (VERDICT_WORDS, verdictText,
   // describe); the panel only lays them out.
   // While the numbers wait for a length they are not the design's, so there is no verdict.
+  const verdictHere = $derived(holding ? result?.sizedVerdict : result?.verdict);
+  /** Whether the fields say all of why the verdict is undetermined. */
+  const verdictSaidAtField = $derived(
+    !!verdictHere?.failed.length &&
+      verdictHere.failed.every((f) => f.end === undefined && saidAtField(f)),
+  );
   const shownVerdict = $derived.by((): Verdict<DesignVerdict | SizedVerdict> | undefined =>
-    multi || !result || waiting ? undefined : holding ? result.sizedVerdict : result.verdict,
+    multi || waiting ? undefined : verdictHere,
   );
   /** An item of a list by its reference. */
   const itemAt = (items: readonly Item[] | undefined, ref: ItemRef): Item | undefined =>
@@ -1147,6 +1194,8 @@
     return { words: `${checkLabelOf(rr.doc, r.id)} ${OP_SYM[c.op] ?? c.op}`, limit: c.rhs.trim() };
   };
   const isNumber = (text: string): boolean => text !== '' && Number.isFinite(Number(text));
+  /** The limit of the check of the smallest width, as its relation names it. */
+  const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
   /** A named segment as the panel reads it: a check of this sheet by its label. */
   const segLabel = (seg: Line[number]): string =>
     seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
@@ -1292,6 +1341,11 @@
     ];
     return `Not calculated, because no ${andWords(names)} was found.`;
   };
+  /** Why a check gives no number, as its row says it; undefined where the fields say it all. */
+  const noNumberText = (r: CheckResult): string | undefined =>
+    r.status !== 'na' || !r.detail || checkSaidAtField(r.id)
+      ? undefined
+      : (noLengthFor(r.id) ?? r.detail);
   /** Each length of the sheet that can be given to the search, with the devices that have it. */
   const findable = $derived(findableLengths(rr.doc));
   /** What is said of a length in the words under it while it has no answer that belongs to the
@@ -1312,7 +1366,7 @@
         [{ kind: 'text', text: `${unfoundText}.` }],
         ...(unfound.none.why === 'no-answer' ? (unfound.none.by.reason ?? []) : []),
       ];
-    return reasonOf(promptedVerdict(shownVerdict), result?.items, result?.rangeEnds);
+    return reasonOf(untoldAtField(promptedVerdict(shownVerdict)), result?.items, result?.rangeEnds);
   });
   /** The run on screen when it started and did not complete: its values are partial. */
   const partialRun = $derived(
@@ -1399,6 +1453,25 @@
   /** What the row for saturation is found by: the check of the sheet's own transistor, whichever
    *  transistor the row shows. */
   const SATURATION: ItemRef = { kind: 'requirement', path: [], name: REGION_CHECK_ID };
+  /** The width of each transistor against the smallest width of its table, the smallest margin first.
+   *  The sizes are the same at every point measured. */
+  const widths = $derived(result ? widthsOf(result) : []);
+  /** What the row for the smallest width is found by. */
+  const SMALLEST_WIDTH: ItemRef = { kind: 'requirement', path: [], name: MIN_WIDTH_CHECK_ID };
+  /** The row that stands for this check of every transistor, where the check has one. */
+  const sharedRow = (r: CheckResult): ItemRef | undefined =>
+    r.region === 'saturation' ? SATURATION : r.minWidth ? SMALLEST_WIDTH : undefined;
+  /** The same, for a check by its tree key. */
+  const sharedRowOf = (id: string): ItemRef | undefined =>
+    headrooms.some((d) => d.id === id)
+      ? SATURATION
+      : widths.some((d) => d.id === id)
+        ? SMALLEST_WIDTH
+        : undefined;
+  /** Whether a check by its tree key is that of a transistor's width. */
+  const ofWidth = (id: string): boolean => sharedRowOf(id) === SMALLEST_WIDTH;
+  /** What follows the name of a width that is too small, at a corner that has no other miss. */
+  const SAME_WIDTH = ', the same at every corner';
   /** The items a name in a text can link to: the rows this panel draws for them. */
   const linkable = $derived(
     new Set([
@@ -1408,6 +1481,7 @@
       ),
       ...(result?.checks ?? []).map((c) => itemKey({ kind: 'requirement', path: [], name: c.id })),
       ...(headrooms.length ? [itemKey(SATURATION)] : []),
+      ...(widths.length ? [itemKey(SMALLEST_WIDTH)] : []),
       ...blockPaths(result?.blocks).map((path) => itemKey({ kind: 'sheet', path, name: '' })),
     ]),
   );
@@ -1418,8 +1492,8 @@
     name: '',
   });
   /** Brings the row an item text names into view, and marks it for a moment. The tab and the
-   *  column that hold the row open first. */
-  async function goToItem(e: MouseEvent, ref: ItemRef): Promise<void> {
+   *  column that hold the row open first. With `field`, the row's field takes the keyboard focus. */
+  async function goToItem(e: MouseEvent, ref: ItemRef, field = false): Promise<void> {
     const row = (e.currentTarget as HTMLElement)
       .closest('.sheet')
       ?.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemKey(ref))}"]`);
@@ -1436,6 +1510,7 @@
     row.classList.remove('sflash');
     void row.offsetWidth;
     row.classList.add('sflash');
+    if (field) row.querySelector('input')?.focus({ preventScroll: true });
   }
 
   // ── What the header may say. The verdict where the design was sized is one answer, and the count
@@ -1675,19 +1750,23 @@
   const transistor = (device: string): string => device || 'this sheet’s device';
   /** The rows of one group of the checks. Every transistor that must be in saturation has one such
    *  check, so one row stands for all of them, with the check of the one that has the least headroom.
-   *  A check in a block has its tree key as its id. */
+   *  The smallest width has such a row too, with the narrowest transistor. A check in a block has its
+   *  tree key as its id. */
   const checkRows = (res: SheetResult, physical: boolean): CheckResult[] => {
     const own = res.checks.filter(
       (r) => (r.kind === 'physical') === physical && !shownByInputRange(r),
     );
-    const least = physical ? headrooms[0] : undefined;
-    const check = least && treeCheckResults(res).get(least.id);
-    if (!check) return own;
-    return [{ ...check, id: least.id }, ...own.filter((r) => r.region !== 'saturation')];
+    if (!physical) return own;
+    const all = treeCheckResults(res);
+    const shared = [headrooms[0], widths[0]].flatMap((d): CheckResult[] => {
+      const check = d && all.get(d.id);
+      return check ? [{ ...check, id: d.id }] : [];
+    });
+    return [...shared, ...own.filter((r) => !shared.some((s) => sharedRow(s) === sharedRow(r)))];
   };
   /** The name that a row is found by. */
   const rowItem = (r: CheckResult): string =>
-    itemKey(r.region === 'saturation' ? SATURATION : { ...SATURATION, name: r.id });
+    itemKey(sharedRow(r) ?? { kind: 'requirement', path: [], name: r.id });
 
   /** One condition's own answers, for the breakdown. Each is the run's own verdict beside its
    *  own label — the header never stands in for one of these, and none of them ever stands in
@@ -1734,11 +1813,11 @@
   };
   /** What a row reports: the check that binds at the design point, where its margin was read
    *  there (pointCheck), and the range end that fails worst, else the first with no verdict that
-   *  passes. */
+   *  passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
   const rowPoints = (r: ConditionRun) => {
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt }) => pt.rangeEnd !== undefined && !passes(pt));
+      .filter(({ pt, at }) => pt.rangeEnd !== undefined && !passes(pt) && !(at && ofWidth(at.id)));
     const failing = ends
       .filter((e) => fails(e.pt) && e.at)
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
@@ -1763,6 +1842,8 @@
     const { centre, end } = rowPoints(r);
     /** A check with its margin, and the table error of that margin where it is the larger. */
     const margin = (c: NamedMargin, rangeEnd?: string, lead = '') => {
+      if (r.design !== 'sized' && ofWidth(c.id))
+        return { text: `${lead}${checkIdText(c.id)}${SAME_WIDTH}` };
       const within = withinAt({ key: r.key, rangeEnd }, c.id);
       return {
         text: `${lead}${checkIdText(c.id)} ${within?.margin ?? checkMarginText(c)}`,
@@ -1975,7 +2056,7 @@
   const checkRef = (id: string): ItemRef => {
     const path = id.split(PATH_SEP);
     const name = path.pop() ?? id;
-    return headrooms.some((d) => d.id === id) ? SATURATION : { kind: 'requirement', path, name };
+    return sharedRowOf(id) ?? { kind: 'requirement', path, name };
   };
   /** A condition inside the line, whose values have the dots between them. */
   const inLine = (text: string): string => text.replace(/\s·\s/g, ', ');
@@ -2000,8 +2081,7 @@
     if (ref?.kind !== 'requirement') return false;
     const id = keyOf(ref);
     return (
-      missed.some((m) => keyOf(m.ref) === id) &&
-      (!ref.path.length || headrooms.some((d) => d.id === id))
+      missed.some((m) => keyOf(m.ref) === id) && (!ref.path.length || sharedRowOf(id) !== undefined)
     );
   };
   /** The table error of a miss at its point. */
@@ -2016,11 +2096,13 @@
     const marks = m ? missMarks(m, 'verdict') : {};
     return marks.within ? marks : {};
   };
-  /** The critical check that a corner misses, the largest miss first. */
+  /** The critical check that a corner misses, the largest miss first. A width is the same at every
+   *  corner, so away from the design's own point one is named only where nothing else is missed. */
   const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
     if (!r || !pt) return undefined;
-    const [m] = missedChecks([{ ...r, points: [pt] }]);
-    return m?.critical ? m : undefined;
+    const all = missedChecks([{ ...r, points: [pt] }]).filter((m) => m.critical);
+    const own = r.design === 'sized' && pt.rangeEnd === undefined;
+    return (own ? undefined : all.find((m) => !ofWidth(keyOf(m.ref)))) ?? all[0];
   };
   const endMiss = (e: RangeEndReport): MissedCheck | undefined =>
     missAt(
@@ -2095,7 +2177,9 @@
     const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
-      : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
+      : check?.minWidth
+        ? `W ≥ ${SMALLEST_WIDTH_WORDS}`
+        : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
@@ -2798,15 +2882,20 @@
     if (!spiceOpen) return undefined;
     const shown = holding ? result?.sizedVerdict : result?.verdict;
     const verdict = shown?.verdict;
-    // As segments for the dialog's quote, which marks the names in them.
-    const reasonLines = reasonOf(shown, result?.items, result?.rangeEnds);
+    // As segments for the dialog's quote, which marks the names in them. A reason that the panel
+    // gives at a field is quoted from there.
+    const reasonLines = reasonOf(untoldAtField(shown), result?.items, result?.rangeEnds);
+    const atFields = cfg.params.flatMap((p) => {
+      const out = outsideFields.get(p.name);
+      return out ? [{ field: paramLabel(p), html: outsideText(out, p) }] : [];
+    });
     const refused = (why: string) => ({
       verdict,
       net: undefined,
       options: {},
       table: undefined,
       generic: false,
-      refusal: { why, reasons: reasonLines },
+      refusal: { why, atFields, reasons: reasonLines },
     });
     if (spiceBlocked) return refused(spiceBlocked);
     if (waiting)
@@ -2917,6 +3006,7 @@
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
       ...rangeNotes.map((n) => `# note: ${n}`),
       ...(unitsNote ? [`# note: ${unitsNote}`] : []),
+      ...(widthsNote ? [`# note: ${widthsNote}`] : []),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
       ...errorNotes.map((n) => `# note: ${n}`),
       ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
@@ -3433,7 +3523,8 @@
       restatedWarnings.length +
       boundGroups.length +
       errorNotes.length +
-      (unitsNote ? 1 : 0),
+      (unitsNote ? 1 : 0) +
+      (widthsNote ? 1 : 0),
   );
   /** What each tab holds now, after its label: the swept values, whether a map or feasible ranges are
    *  being calculated, and the count of notes. */
@@ -3505,7 +3596,7 @@
 
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
-  {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
+  {@const out = outsideFields.get(p.name)}
   <!-- An axis-sign selector a table sets shows the table's sign and takes no typing: the typed
        value is never what the engine reads, so the field never shows it. -->
   {@const sel = selectorOf(p.name)}
@@ -3526,11 +3617,14 @@
         : 'none'
     : notFound(p) || sel?.from === 'conflict'
       ? '—'
-      : fieldText(
-          fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
-          p.unit,
-          p.displayUnit,
-        )}
+      : out?.meant
+        ? // The digits as typed, "0.5" and not "500 mm", because only their prefix is wrong.
+          `${p.value}`
+        : fieldText(
+            fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
+            p.unit,
+            p.displayUnit,
+          )}
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
   {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
@@ -3548,7 +3642,7 @@
       class:stale={finding !== undefined}
       class:none={shown === 'none'}
       class:changed={changedParam(p)}
-      class:out={!!out}
+      class:bad={!!out}
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
     >
@@ -3579,11 +3673,16 @@
         display={p.displayUnit}
         text={shown}
         onSet={(v) => setParam(p.name, v)}
-        class={{ solved: locked, fromtable: fromTable, out: !!out }}
+        class={{ solved: locked, fromtable: fromTable }}
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={locked}
         aria-readonly={locked ? 'true' : undefined}
-        aria-describedby={sel ? `${panelUid}-sel-${p.name}` : undefined}
+        aria-describedby={sel
+          ? `${panelUid}-sel-${p.name}`
+          : out
+            ? `${panelUid}-out-${p.name}`
+            : undefined}
+        aria-invalid={out ? 'true' : undefined}
         tabindex={locked ? -1 : undefined}
         title={sel ? selectorText(sel) : given ? CONTROL_HELP.foundLength : solvedHelp(p)}
         style={given || findable.has(p.name) ? undefined : `min-width: ${shown.length + 2}ch`}
@@ -3635,13 +3734,28 @@
           onchange={() => (dragging = false)}
         />
       {/if}
-      {#if out}
-        <span class="rng out vout" data-outside={p.name}
-          >! outside {out.device}'s tables: {outsideSpan(out)}</span
-        >
-      {/if}
     </div>
     <ErrorReason {mark} />
+    {#if out}
+      <!-- The one place that says what is wrong with the value. The button is there only where one
+           correction is clear, and the value changes only on a click. -->
+      <div class="rng bad scorrect" data-outside={p.name}>
+        <span id="{panelUid}-out-{p.name}" role="alert">{@html outsideText(out, p)}</span>
+        {#if out.meant}
+          {@const { value, text } = out.meant}
+          <button
+            type="button"
+            class="btn"
+            data-use-meant={p.name}
+            onclick={(e) => {
+              // The button goes with the message, so the field takes the keyboard focus.
+              e.currentTarget.closest('.sfield')?.querySelector('input')?.focus();
+              setParam(p.name, value);
+            }}>use {text}</button
+          >
+        {/if}
+      </div>
+    {/if}
     {#if engineSolved(p)}
       {@const r = searchOf(p.name)}
       {@const search = itemAt(result?.items, { kind: 'search', path: [], name: p.name })}
@@ -3711,9 +3825,9 @@
                 : `${opened.has(`length:${p.name}`) ? '▾' : '▸'} why`}</button
           >{/if}</span
       >
-    {:else if isSweepable(p)}
+    {:else if isSweepable(p) && !out}
       {#if p.value < p.min || p.value > p.max}
-        <span class="rng out vout" data-sweep-outside={p.name}
+        <span class="rng out" data-sweep-outside={p.name}
           >{paramLabel(p)} = {valueText(p.value, p.unit, p.displayUnit)} lies outside its sweep range
           {sweepSpan(p)}</span
         >
@@ -3836,9 +3950,7 @@
   {#if w}worst {within?.margin ?? checkMarginText(w)} at {worstAt(
       w.key,
       w.rangeEnd,
-    )}{@render withinNote(within, r.id)}{:else if r.status === 'na' && r.detail}{noLengthFor(
-      r.id,
-    ) ?? r.detail}{/if}
+    )}{@render withinNote(within, r.id)}{:else}{noNumberText(r)}{/if}
 {/snippet}
 
 <!-- The input range: a row of the checks table that is a result, so it has no part in the verdict. Its
@@ -3939,6 +4051,26 @@
   </table>
 {/snippet}
 
+<!-- The width of every transistor, against the smallest width of its table. -->
+{#snippet widthList()}
+  <table class="hlist" data-widths>
+    <thead>
+      <tr><th>width</th><th class="hnum">W</th><th class="hnum">smallest</th></tr>
+    </thead>
+    <tbody>
+      {#each widths as d (d.id)}
+        <tr data-width={d.id}>
+          <th scope="row">{transistor(d.device)}</th>
+          <td class="m hnum" class:neg={d.check.margin < 0}
+            >{checkSideText(rr.doc, d.id, d.check.lhsValue)}</td
+          >
+          <td class="m hnum">{checkSideText(rr.doc, d.id, d.check.rhsValue)}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/snippet}
+
 <!-- The line under the title where the verdict is decided: the verdict word and where it holds, then
      what the design misses, or, where it misses nothing, its tightest requirement and its least
      headroom. A value stays on one line with its name. -->
@@ -3966,6 +4098,41 @@
     />{#if m.critical}{` ${marks.within?.margin ?? checkMarginText(m.fails)}`}{/if}{:else}{VERDICT_WORDS[
       'not-calculated'
     ]}{/if}{#if at}{` at ${at}`}{/if}{#if !m.critical}, advisory{/if}
+{/snippet}
+<!-- The typed values that lie outside their tables, each a link to its field, or to the card of the
+     block that holds it. More than six are the first five and the count of the rest. -->
+{#snippet corrections()}
+  {@const all = everyCorrection || toCorrect.length <= CORRECTIONS + 1}
+  <span data-to-correct
+    >{` · ${toCorrect.length} to correct: `}{#each all ? toCorrect : toCorrect.slice(0, CORRECTIONS) as o, k (k)}{@const ref: ItemRef =
+        o.path.length
+          ? { kind: 'sheet', path: o.path, name: '' }
+          : { kind: 'value', path: [], name: o.param }}{k
+        ? ' · '
+        : ''}<button
+        type="button"
+        class="iref"
+        data-ref={itemKey(ref)}
+        onclick={(e) => goToItem(e, ref, !o.path.length)}
+        >{o.path.length
+          ? `${o.param} in ${o.path.join(PATH_SEP)}`
+          : paramLabelOf(cfg, o.param)}</button
+      >{/each}{#if !all}&nbsp;· <button
+        type="button"
+        class="iref"
+        data-more-to-correct
+        onclick={() => (everyCorrection = true)}>{toCorrect.length - CORRECTIONS} more</button
+      >{/if}</span
+  >
+{/snippet}
+<!-- What a corner chip gives of its miss. The design's own point gives the values of a width that is
+     too small, and every other corner only its name. -->
+{#snippet cornerMiss(m: MissedCheck, marks: CheckMarks, own: boolean)}
+  {@const id = keyOf(m.ref)}
+  {#if !own && ofWidth(id)}{@render lineName(
+      id,
+      checkLabelOf(rr.doc, id),
+    )}{SAME_WIDTH}{:else}{@render missValues(m, marks)}{/if}
 {/snippet}
 {#snippet lineValues()}
   {#if missed.length}
@@ -4024,10 +4191,11 @@
 
 <!-- What a check compares: its label against its limit where its left side is a formula, else the
      relation as the sheet writes it. The check of a region compares magnitudes, and reads as a
-     designer writes it: V_DS against V_DSAT. -->
+     designer writes it: V_DS against V_DSAT. The check of the smallest width names its limit in
+     words. -->
 {#snippet relation(r: CheckResult)}
   {@const short = shortRelation(r)}
-  {#if !short}<Equation
+  {#if r.minWidth}W ≥ {SMALLEST_WIDTH_WORDS}{:else if !short}<Equation
       expr={r.region ? r.text.replace('abs(vds)', 'vds') : r.text}
     />{:else}{short.words}
     {#if isNumber(short.limit)}{checkSideText(rr.doc, r.id, Number(short.limit))}{:else}<Equation
@@ -4635,9 +4803,11 @@
                     ? ` at ${inLine(condText(agg.base))}`
                     : ''}</span
               >
-              {@render lineValues()}{:else}<b class="vw {wordClass(v)}"
-                >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
-              >{multiLead}.{/if}
+              {@render lineValues()}{#if toCorrect.length}{@render corrections()}{/if}{:else}<b
+                class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
+              >{#if toCorrect.length}{agg.base
+                  ? ` at ${condText(agg.base)}`
+                  : ''}{@render corrections()}{:else}{multiLead}.{/if}{/if}
             {#if unfoundText}<span class="sl">{capital(unfoundText)}.</span>{/if}
             {#if v === 'feasible'}{@render openCornerLines()}{/if}
             {@render outdated()}
@@ -4648,7 +4818,11 @@
           {@const byValues = valued(v)}
           {@const told = v === 'non-compliant' && byValues}
           {@const [lead, rest] = (
-            told ? [[], reasonLines.filter((l) => !saidByLine(l))] : splitLead(reasonLines)
+            told
+              ? [[], reasonLines.filter((l) => !saidByLine(l))]
+              : toCorrect.length
+                ? [[], reasonLines]
+                : splitLead(reasonLines)
           ).map((ls, i) => ls.map((l, k) => markLine(l, shownPoint, `verdict:${i}.${k}`)))}
           <!-- The verdict word and the condition lead once; the values, or the engine's reason,
                follow. -->
@@ -4658,9 +4832,9 @@
                   >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
                 >{/snippet}
               {#if byValues}<span class="lv">{@render word()}{inLine(verdictStamp)}</span>
-                {@render lineValues()}
+                {@render lineValues()}{#if toCorrect.length}{@render corrections()}{/if}
                 {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                  >{/each}{:else}{@render word()}{verdictStamp}{#if lead.length}:
+                  >{/each}{:else}{@render word()}{verdictStamp}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
                   {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                     >{/each}{:else}.{/if}{/if}
               {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
@@ -4671,7 +4845,7 @@
               />{/each}
             <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
-            {#if rest.length || (partialRun && !unfound)}
+            {#if rest.length || (partialRun && !unfound && !toCorrect.length)}
               <details class="swhy srest" data-why>
                 <summary>why</summary>
                 {#each rest as l, k (k)}<p>{@render line(l)}</p>
@@ -5149,12 +5323,13 @@
                           >{rows.some((r) => markable.has(r.id)) ? 'critical' : ''}</td
                         ></tr
                       >
-                      {#if ranged && rows[0]?.region !== 'saturation'}{@render inputRangeRows(
-                          g.cls,
-                        )}{/if}
+                      <!-- The input range follows the rows that stand for every transistor. -->
+                      {@const lead = rows.findLast((r) => sharedRow(r))}
+                      {#if ranged && !lead}{@render inputRangeRows(g.cls)}{/if}
                       {#each rows as r}
                         {@const note = noteOf(r)}
-                        {@const w = worstByCheck?.get(r.id)}
+                        <!-- A width is the same at every corner, so it has no worst one. -->
+                        {@const w = r.minWidth ? undefined : worstByCheck?.get(r.id)}
                         {@const worstFails = w !== undefined && w.marginPct < 0}
                         {@const wcheck = w && checkAt(w, r.id)}
                         {@const marks = errors.check(
@@ -5242,7 +5417,7 @@
                         >
                           <td role={ROLE.cell} class="name rsub" colspan="5"
                             ><span class="m req rrel">{@render relation(r)}</span
-                            >{#if w || (r.status === 'na' && r.detail)}<span
+                            >{#if w || noNumberText(r)}<span
                                 class="rsworst"
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
@@ -5275,6 +5450,7 @@
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
                             <td role={ROLE.cell} colspan="5">
                               {#if r.region === 'saturation'}{@render headroomList()}{/if}
+                              {#if r.minWidth}{@render widthList()}{/if}
                               {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
                               {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                                   {r.detail}
@@ -5286,9 +5462,7 @@
                             </td>
                           </tr>
                         {/if}
-                        {#if ranged && r.region === 'saturation'}{@render inputRangeRows(
-                            g.cls,
-                          )}{/if}
+                        {#if ranged && r === lead}{@render inputRangeRows(g.cls)}{/if}
                       {/each}
                     {/if}
                   {/each}
@@ -5303,7 +5477,8 @@
               {@const dline =
                 !dpt || waiting || unfound || passes(dpt)
                   ? undefined
-                  : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
+                  : (reasonLines[0] ??
+                    (verdictSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
               {@const dmiss = missAt(refRun, dpt)}
               <!-- An advisory target never decides a corner's verdict, but one that is missed there is
                  said beside it, with the mark of a miss, so "compliant" never hides it. -->
@@ -5337,7 +5512,11 @@
                         .flatMap((m) => m.blocks)
                         .join(', ')}</i
                     >{:else if dmiss && dline}<i
-                      >· {@render missValues(dmiss, cornerMarks(dmiss))}</i
+                      >· {@render cornerMiss(
+                        dmiss,
+                        cornerMarks(dmiss),
+                        refRun?.design === 'sized',
+                      )}</i
                     >{:else if dline}<i>· {@render line(dline)}</i>{/if}
                 </span>
                 {#each res.rangeEnds as e (e.name)}
@@ -5365,7 +5544,7 @@
                     {#if v === 'compliant'}{#each solved as s (s.name)}<i
                           >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
                         >{/each}{:else if miss}<i
-                        >· {@render missValues(miss, missMarks(miss, `end:${e.name}`))}</i
+                        >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
                       >{:else if lines.length}<i
                         >· {@render line(
                           v ? endLine(e, lines[0]) : unnamedEnd(lowerLead(lines[0]), e.name),
@@ -5414,7 +5593,12 @@
                         {pt.rangeEnd !== undefined
                           ? endName(pt.rangeEnd)
                           : designPointName(r.result?.values ?? {})}
-                        {#if why && miss}<i>· {@render missValues(miss, cornerMarks(miss))}</i
+                        {#if why && miss}<i
+                            >· {@render cornerMiss(
+                              miss,
+                              cornerMarks(miss),
+                              r.design === 'sized' && pt.rangeEnd === undefined,
+                            )}</i
                           >{:else if why && !shared}<i>· {@render line(why)}</i>{/if}
                       </span>
                     {/each}
@@ -6014,6 +6198,7 @@
           {#if unitsNote}<p class="pinfo" data-units-note>
               {@html markNames(unitsNote, unitNames, [])}
             </p>{/if}
+          {#if widthsNote}<p class="pinfo" data-widths-note>{widthsNote}</p>{/if}
           {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
               {@html typeset(n)}
             </p>{/each}
@@ -6807,9 +6992,14 @@
     width: 6.5rem;
     font-size: var(--row);
   }
-  /* A typed value outside the table that reads it names the range the table holds, under it. */
-  .vout {
-    flex-basis: 100%;
+  /* What is wrong with a typed value, with its correction, in the full width of the row. */
+  .scorrect {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    margin: var(--s-1) 0;
+    white-space: normal;
   }
   .svar :global(.num.solved) {
     cursor: default;
@@ -7409,7 +7599,7 @@
     white-space: normal;
     line-height: 1.4;
   }
-  /* The headroom of each transistor, in the note of its row. */
+  /* The headroom or the width of each transistor, in the note of its row. */
   .hlist {
     border-collapse: collapse;
     font-size: var(--head);

@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import {
+  expressionField,
   loadDemo,
+  typeExpression,
   loadDemoNoVsb,
   pickQuantity,
   storedTables,
@@ -103,14 +105,15 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   await expect(gmgds.locator('.pfoot')).toContainText('fT');
   await page.screenshot({ path: `${SCREENS}/panels.png`, fullPage: true });
 
-  // The custom-expression escape hatch still works: switch Y to custom, type a bad expression
-  // → the panel error shows and no chart is left under it.
+  // A typed expression that does not parse says so at its field, and the chart keeps the last one
+  // that did.
   await pickQuantity(ySel, '__custom__');
-  const yCustom = p0.locator('.ex').first();
-  await yCustom.fill('gm/(');
-  await yCustom.blur();
-  await expect(p0.locator('.perr')).toBeVisible();
-  await expect(p0.locator('canvas')).toHaveCount(0);
+  const yCustom = expressionField(p0, 'Y');
+  await typeExpression(yCustom, 'gm/(');
+  await expect(yCustom).toHaveAttribute('aria-invalid', 'true');
+  await expect(yCustom).toHaveValue('gm/(');
+  await expect(p0.locator('.perr')).toHaveCount(0);
+  await expect(p0.locator('canvas')).toBeVisible();
 
   expect(errors).toEqual([]);
 });
@@ -1053,9 +1056,7 @@ test('axis scale: a log request on non-positive data renders linear and drops th
 
   // Force Y to an expression that is negative across the whole sweep (no log-safe samples).
   await pickQuantity(p0.locator('.qpick').first(), '__custom__');
-  const yCustom = p0.locator('.ex').first();
-  await yCustom.fill('0-id');
-  await yCustom.blur();
+  await typeExpression(expressionField(p0, 'Y'), '0-id');
   await expect(p0.locator('canvas')).toBeVisible();
 
   // Request a log Y: the chart can't log non-positive data, so it must render linear AND the axis
