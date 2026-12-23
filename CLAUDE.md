@@ -8,7 +8,7 @@ The designer writes a design as a sheet, which holds equations and decisions abo
 
 The design loop needs no simulator, and the designer uses simulation only for the final confirmation. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
 
-A further aim is mostly not built. It is to prove from the equations and the device trends what a design can and cannot achieve. The designer then does not need a sweep to find out.
+A further aim is mostly not built. It is to prove from the equations and the device trends what a design can and cannot achieve, and to show what each target costs. The designer then does not need a sweep to find out.
 
 The app also contains a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
 
@@ -57,14 +57,16 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
 
-## Where each kind of fact is written
+## Location of each kind of fact
 
 Each kind of fact is written in one file. Other files link to that file and do not repeat the fact, because a copy can drift from the original. When you add a fact, put it in the file for its kind:
 
 - `README.md` — the vision and the planned tool, for a circuit designer
 - `CLAUDE.md` — the architecture rules and the writing rules
 - `CONTRIBUTING.md` — the checks, the reviews and the CI runs that bring a change to `main`
+- `docs/how-it-works.md` — one evaluation of a sheet from start to end, for a designer
 - `docs/sheet-format.md` — how to write each key of a sheet, and what the engine does with it
+- `docs/sheet-format-updates.md` — how to update a sheet or a script that was written for an earlier format
 - `docs/terms.md` — the meaning of each project term, with its word on the screen and its key in the sheet file
 - `docs/ui.md` — the decisions about the user interface, the design language and the rules for text on the screen
 - `docs/mostab-format.md` — the CSV format of the device tables
@@ -79,15 +81,16 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   The engine does not solve all the node voltages of a circuit at the same time, as a circuit simulator does. Some analyses stay in scope because they need no such solution. A small-signal analysis at a known operating point is one linear solve, with no iteration and no question of convergence. A static nonlinearity is fixed hardware that the engine evaluates across an input, and the tables give it point by point. The time that one node needs to move is an integral over table values while the other nodes stay at their voltages. A transient in which several nodes move together is a simulation, and it is out of scope.
 
   **The sizing engine obeys these rules:**
-  - The engine evaluates the expressions that the author of the sheet wrote, and it checks the rules that the author wrote. It can carry the declared connections forward, but only in one pass of fixed length, with no iteration.
+  - The engine evaluates the expressions that the author of the sheet wrote, and it checks the rules that the author wrote. It carries the declared connections forward to set the search range of each node voltage. It repeats this until no range widens, at most 2n + 3 times for the n solved values of the top sheet.
   - Before the engine evaluates a sheet, it proves from the structure of the sheet that the sheet describes exactly one design. Exactly one relation sets each unknown, or one named search finds it. No relation is left over. The engine puts the searches in an order in which each search reads only values that are already known.
   - The designer can leave a decision open and let a routine outside the engine explore it, for example with a sweep of a length. This routine is called a strategy, and it runs only when the designer asks for it. Each time before the engine evaluates the sheet, the strategy gives the open decision a trial value. The engine counts the decision as set, so it always evaluates one complete design. The engine never solves for the decision.
   - The engine evaluates each expression in the direction that the author wrote it. Sometimes a value depends on itself through the tables, for example in a bias loop. The author then marks the value as solved and gives the relation that it must satisfy. The engine searches for that value in one dimension, between two bounds that bracket the root. It never iterates from a first guess.
   - The engine searches for a node voltage in its physical range, which is between the voltages of the nodes around it. If the relation changes sign across that range, a root exists. If the sign is the same at the two ends, this proves that no design exists only when the relation is monotonic in the unknown. KCL at that one node, with the other voltages held, is monotonic. A relation that the table shows to be monotonic across the range is also monotonic. In all other cases, if the engine finds no sign change, the result is undetermined.
   - The engine searches for the length of a device across the lengths in its table. It searches for a current, a ratio or a resistance across the range that the designer gives. If it finds no root there, this shows only that no root is in that range, so the result is undetermined.
-  - Each search finds one unknown. When two unknowns depend on each other, the engine searches for one of them. At each trial value of that unknown, it searches for the other. The result says that it did this.
-  - Sometimes more than two unknowns depend on one another. Then the engine first proves the design on a simplified circuit that the designer declared. Examples are a circuit with ideal current mirrors and a circuit with no channel-length modulation. In that circuit, the unknowns do not depend on one another. The engine can suggest a simplification that separates them, but it never applies one itself.
-  - From the simplified design, the engine solves the full circuit with a fixed number of repeated searches. The result says which circuit each statement is about: the simplified circuit or the full circuit. It also says if the full circuit settled and the engine verified it, or why the full circuit did not settle. If the full circuit does not settle, this never proves that no design exists.
+  - Each search finds one unknown. When two unknowns depend on each other, the engine searches for one of them. At each trial value of that unknown, it searches for the other. The result says that it did this. One unknown, or a pair, is found by bracketed searches, so its result does not depend on a starting point.
+  - Sometimes three or more unknowns depend on one another. The engine then finds them by sweeps of one-unknown searches, at most a fixed number of times. The sweeps start from the middle of each range. When the sheet declares a simplification, they start from the solution of the simplified circuit. This needs a solution at which the full circuit can be calculated.
+  - A set that settles is checked as one simultaneous answer. A set that does not settle reads undetermined, and this never proves that no design exists. Where such a set has more than one solution, the start decides which one the engine finds.
+  - A designer can declare a simplified circuit, for example a circuit with no channel-length modulation. The engine then also solves that circuit and reports it apart. The result says which circuit each statement is about. The engine can suggest a simplification that separates a set, but it never applies one itself.
   - Each verdict is one of four, and each verdict has its own label:
     - Feasible means that the engine found a design and that each critical requirement is satisfied.
     - Non-compliant means that a critical requirement fails, whatever is still unknown.
@@ -96,6 +99,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that condition.
   - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
   - Critical requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one critical requirement fails, it decides the verdict. If the engine cannot evaluate a critical requirement, the verdict is undetermined, unless a different one fails.
+  - An imposed value comes before the requirements. It is a value that a script gives to a solved parameter, so the engine takes it as given and does not search for it. The verdict is then undetermined even when a critical requirement fails, because the values are not at a design that the engine solved.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 
@@ -128,7 +132,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
 ## Library and test doctrine
 
-- **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads infeasible on silicon, that is a valid result. It is not a defect to tune away.
+- **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads non-compliant or infeasible on silicon, that is a valid result. It is not a defect to tune away.
 - **CI finds defects in the engine, not in sheets.** The golden tests pin exact expected numbers. They run on the synthetic device and check the arithmetic of the engine. The project measures if a library sheet is feasible on silicon, but CI does not enforce it.
 - **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also says that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
 
@@ -148,6 +152,7 @@ Make the text sound like a person who explains the work to a colleague:
 - Join a claim to its reason with "because" or "so". The reader then knows why a rule exists and can apply it to a new case.
 - Use plain verbs, such as runs, checks and reports. Do not change a verb into a noun, as in "performs the evaluation of".
 - Do not write about the app, the engine or the project as if it were a person. It has no wishes, knowledge, habits or feelings, so do not write "the engine wants", "the app knows" or "why it works this way". A heading names its topic in plain technical words, for example "Design principles".
+- Do not write a heading or a bold lead-in as a hidden question, such as "What the app does" or "How it works". It promises an answer and gives the reader no information. Write the topic itself, for example "Features".
 - Give an example or a number when a general statement leaves the reader to guess.
 - Write "you" when you tell the reader what to do.
 - Say plainly, in one sentence, what is not known or not tested.
@@ -167,6 +172,8 @@ Do not use these in committed text:
 - Codenames or shorthand that only a person in this conversation can understand.
 
 Where the field has a standard term, use it, for example Kirchhoff's current law or KCL, degrees of freedom, or saturation. Do not write an invented paraphrase. Plain words mean no internal jargon. It does not mean that you avoid terms that an analog designer already knows.
+
+Use the word "engine" only in text for contributors, such as this file, the code and its comments. The README, the user documents and the text on the screen say "the tool", because a designer uses one tool and does not see its parts.
 
 The names of competitors or libraries are correct when they identify real artifacts, for example "mostab format" or "ngspice".
 

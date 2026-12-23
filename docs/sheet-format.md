@@ -1617,8 +1617,9 @@ checked against nothing.
 **What the earlier format now means.** A document with no format version is still read, but it
 cannot name a node, so a sized device in one is refused by this rule until the document is
 migrated: the refusal says so. To migrate it, add `"formatVersion": 2` and write the nodes of each
-device (see [Naming the nodes](#naming-the-nodes-nodes)). A block's earlier `wiring` is not read in
-any format. An earlier-format child composed into a
+device (see [Naming the nodes](#naming-the-nodes-nodes)). [Updating a sheet or a script for the
+current format](sheet-format-updates.md) lists the other changes. A block's earlier `wiring` is not
+read in any format. An earlier-format child composed into a
 format-version-2 sheet is not refused: the block that composes it names its device's nodes.
 
 ### Circuit sheets and equation-only sheets
