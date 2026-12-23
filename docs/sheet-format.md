@@ -536,6 +536,9 @@ expression:
 - Logic has its own words, as in `Vov > 0.1 and gain > 20`. The engine refuses `&&`, `!`, and `||`
   between two comparisons, and it says which word to write.
 
+An expression that the engine refuses has no number, and nothing that reads it has one. The sheet still
+loads, the engine evaluates the rest of it, and the result says what to write.
+
 **Numbers with a prefix:** a letter directly after a number is an SI prefix, as in the numeric fields.
 So `gm = "2*pi*GBW*2p"` is legal. The prefixes are `f`, `p`, `n`, `u` or `µ`, `m`, `k`, `M`, `G` and
 `T`. The case counts, so `10m` is 10 milli and `10M` is 10 mega. `meg` in any case also means mega,

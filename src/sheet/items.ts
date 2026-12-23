@@ -1194,12 +1194,7 @@ function withSyntax(cause: Cause, ref: ItemRef, doc: SheetDoc | undefined): Caus
   const sources =
     ref.kind === 'requirement'
       ? (doc?.checks ?? []).filter((c) => c.id === ref.name).flatMap((c) => [c.lhs, c.rhs])
-      : [
-          ...(doc?.equations ?? []).filter((e) => e.name === ref.name).map((e) => e.expr),
-          ...(doc?.params ?? [])
-            .filter((p) => p.name === ref.name)
-            .flatMap((p) => [p.designConstraint?.lhs, p.designConstraint?.rhs, p.solveFor, p.hold]),
-        ];
+      : (doc?.equations ?? []).filter((e) => e.name === ref.name).map((e) => e.expr);
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
     const at = expressionProblem(doc, expression);
@@ -1274,7 +1269,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
     },
   }),
   'sheet-parse': (w, ref, stage) =>
-    ref.kind === 'value' || ref.kind === 'requirement' || ref.kind === 'search'
+    ref.kind === 'value' || ref.kind === 'requirement'
       ? { kind: 'cannot-evaluate', data: { why: 'syntax', name: ref.name, reason: w.message } }
       : entryNotWellFormed('expression')(w, ref, stage),
   'sheet-param': (w, ref, stage) => {
@@ -1432,13 +1427,6 @@ function nextCause(prior: Cause, found: Cause): Cause {
     prior.data.why === 'syntax' &&
     found.kind === 'not-read' &&
     found.data.field?.problem === 'syntax';
-  // A search that never gets a number from its relation follows from a relation that is not read.
-  const unread =
-    prior.kind === 'cannot-evaluate' &&
-    prior.data.unevaluable !== undefined &&
-    found.kind === 'cannot-evaluate' &&
-    found.data.why === 'syntax';
-  if (unread) return found;
   // A check whose operator the engine does not know is the evaluation's finding too: the check is
   // not judged there, which its run reads.
   const sameOperator =

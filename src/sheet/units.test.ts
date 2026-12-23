@@ -280,7 +280,7 @@ describe('values in parallel that are not resistances', () => {
         ],
         checks: [check('Cx', '1f')],
       }),
-      'Cx is written as C1 || C2.',
+      'One side of the relation of Cx is written as C1 || C2.',
     ],
     [
       'a value set for a block',
@@ -342,6 +342,18 @@ describe('values in parallel that are not resistances', () => {
 });
 
 describe('an expression that the engine refuses', () => {
+  it('stops only what reads it, so the sheet still loads and gives the rest', () => {
+    const doc = plain(
+      { name: 'n', expr: 'log(k1)' },
+      { name: 'm', expr: '2*n' },
+      { name: 'R', expr: 'V1/I1', unit: 'ohm' },
+    );
+    expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
+    const { values } = runSheet(doc);
+    expect([values.n, values.m]).toEqual([undefined, undefined]);
+    expect(values.R).toBeCloseTo(1e6, 6);
+  });
+
   it('says what to write in a relation that a search solves', () => {
     const doc: SheetDoc = {
       title: 'log',
@@ -358,7 +370,7 @@ describe('an expression that the engine refuses', () => {
       ),
     ).toEqual([
       'x gives no number.',
-      'x is written as log(x).',
+      'One side of the relation of x is written as log(x).',
       'The name log stands for two functions, so write ln or log10.',
     ]);
   });

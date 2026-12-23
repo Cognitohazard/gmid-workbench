@@ -2376,7 +2376,13 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
         ? [t`${subject} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
         : [head, t`The sheet does not define ${nm(d.name)}.`];
     case 'syntax':
-      return [head, ...syntaxLines(subject, d.syntax)];
+      return [
+        head,
+        ...syntaxLines(
+          ref?.kind === 'search' ? t`One side of the relation of ${subject}` : subject,
+          d.syntax,
+        ),
+      ];
     case 'no-column':
       return [
         head,

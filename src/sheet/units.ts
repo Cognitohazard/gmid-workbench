@@ -193,7 +193,7 @@ function unitsOf(doc: SheetDoc): SheetUnits {
     });
     if (refused.length) {
       const [{ value, why }] = refused;
-      if (!site.range)
+      if (site.unsaid)
         problems.push({
           rule: 'sheet-parse',
           severity: 'error',
@@ -216,8 +216,8 @@ function unitsOf(doc: SheetDoc): SheetUnits {
   return { problems, notChecked };
 }
 
-/** An error for each expression that the engine refuses (problemAt), and a warning for each one whose
- *  units do not agree, on a sheet with its blocks left out. */
+/** A warning for each expression of a sheet whose units do not agree, its blocks left out, and an error
+ *  for each one that the engine refuses (problemAt) where no result says so. */
 export const unitProblems = (doc: SheetDoc): readonly QAWarning[] => unitsOf(doc).problems;
 
 /** The expressions of a sheet and its blocks whose units could not be checked. */
