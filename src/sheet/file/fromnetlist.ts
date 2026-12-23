@@ -3,9 +3,10 @@
 // components, and the test bench around it. What the designer decides stays open: the gm/ID of each
 // transistor that no tie sizes, and each value that the netlist does not state.
 //
-// A test bench is the top level of a file that has sources and calls the circuit once. A source that
-// holds a node of the circuit becomes its voltage, and every other part becomes a component that
-// belongs to the test bench.
+// A test bench is the top level of a file that has sources and calls the circuit once. A source of it
+// that holds a port of the circuit becomes the voltage of that port, and every other part becomes a
+// component that belongs to the test bench. A source of the circuit becomes a voltage only where no
+// other sheet can change it.
 //
 // Pure; zero DOM.
 
@@ -15,6 +16,7 @@ import { definitionOf } from '../../netlist/parts';
 import { isProbe, probesJoined } from '../../netlist/probes';
 import { readSpice } from '../../netlist/read';
 import type {
+  CircuitElement,
   CircuitOther,
   CircuitQuestion,
   CircuitRemark,
@@ -69,7 +71,6 @@ const HEADROOM = { min: 0.05, kind: 'advisory' } as const;
 
 /** The terminals of the parts that the sheet has no law for, in the order of a SPICE line. */
 const TERMINALS_OF: Readonly<Record<string, readonly string[]>> = {
-  M: TERMINALS,
   D: ['anode', 'cathode'],
   Q: ['c', 'b', 'e', 's'],
   J: ['d', 'g', 's'],
@@ -143,6 +144,13 @@ function benchCall(file: SpiceFile, name: string, note: Note): PartLine | undefi
   return call.nodes.length === circuit.ports.length ? call : undefined;
 }
 
+/** Whether a part has zero copies, and a note that says so. */
+function isAbsent(part: CircuitTransistor | CircuitElement | CircuitOther, note: Note): boolean {
+  if (part.copies.value !== 0) return false;
+  note(part, `${part.name} has zero copies, so the sheet leaves it out.`);
+  return true;
+}
+
 /** The parts of a circuit that are no transistors, on the nodes that `to` gives. A current probe is
  *  left out, because its two nodes are one. */
 function partsOf(
@@ -154,7 +162,7 @@ function partsOf(
   const components = circuit.elements.flatMap((e): Component[] => {
     const { name, kind } = e;
     const between: Component['between'] = [to(e.between[0]), to(e.between[1])];
-    if (isProbe(e)) return [];
+    if (isProbe(e) || isAbsent(e, note)) return [];
     if (between[0] === between[1]) {
       note(e, `${name} has both ends on one node, so the sheet leaves it out.`);
       return [];
@@ -170,36 +178,37 @@ function partsOf(
         : { value: rounded(kind === 'R' ? one / copies : one * copies) };
     return [{ name, kind, between, ...value, testbench }];
   });
-  const unknown = circuit.others.map((o) => ({ ...o, nodes: o.nodes.map(to), testbench }));
+  const unknown = circuit.others
+    .filter((o) => !isAbsent(o, note))
+    .map((o) => ({ ...o, nodes: o.nodes.map(to), testbench }));
   return { components, unknown };
 }
 
-/** The transistors of a circuit on the nodes that `at` gives, and those that are capacitors: both ends
- *  of the channel are on one node, so they carry no current and have no operating point. */
+/** The transistors of a circuit on the nodes that `at` gives. */
 function transistorsOf(
   circuit: SpiceCircuit,
   at: (key: string) => string,
   note: Note,
-): { transistors: Transistor[]; capacitors: Unknown[] } {
-  const transistors: Transistor[] = [];
-  const capacitors: Unknown[] = [];
-  for (const t of circuit.transistors) {
+): Transistor[] {
+  return circuit.transistors.flatMap((t): Transistor[] => {
     const [d, g, s, b] = TERMINALS.map((k) => at(t.nodes[k]));
-    const { name, model, polarity } = t;
-    if (d === s && g === s)
+    const { name } = t;
+    const polarity = t.polarity!;
+    if (isAbsent(t, note)) return [];
+    if (d === s && g === s) {
       note(t, `${name} has its drain, gate and source on one node, so the sheet leaves it out.`);
-    else if (d === s) {
-      note(t, `${name} has its drain and its source on one node, so it is a capacitor.`);
-      capacitors.push({ name, kind: 'M', nodes: [d, g, s, b], model, testbench: false });
-    } else if (d === b) {
+      return [];
+    }
+    if (d === s) note(t, `${name} has its drain and its source on one node, so it is a capacitor.`);
+    else if (d === b) {
       note(
         t,
         `${name} has its drain at its body, so the sheet exchanges its drain and its source.`,
       );
-      transistors.push({ ...t, polarity: polarity!, nodes: { d: s, g, s: d, b } });
-    } else transistors.push({ ...t, polarity: polarity!, nodes: { d, g, s, b } });
-  }
-  return { transistors, capacitors };
+      return [{ ...t, polarity, nodes: { d: s, g, s: d, b } }];
+    }
+    return [{ ...t, polarity, nodes: { d, g, s, b } }];
+  });
 }
 
 /** The circuit `name` of a file, with its test bench where the file has one. */
@@ -215,14 +224,13 @@ function drawingOf(
   // A global node is a port too, because another sheet reaches a node of this one only at a port.
   const global = circuit.nodes.map((n) => n.key).filter((k) => isGlobalNode(k, file));
   const inside = partsOf(circuit, false, at, note);
-  const { transistors, capacitors } = transistorsOf(circuit, at, note);
   const drawing: Drawing = {
     circuit: {
       ...circuit,
       nodes: circuit.nodes.filter((n) => at(n.key) === n.key),
     },
-    transistors,
-    unknown: [...capacitors, ...inside.unknown],
+    transistors: transistorsOf(circuit, at, note),
+    unknown: inside.unknown,
     ports: [...new Set([...circuit.ports, ...global].map(at))].filter((k) => k !== '0'),
     components: inside.components,
     names: new Map(circuit.nodes.map((n) => [n.key, n.name])),
@@ -242,7 +250,8 @@ function drawingOf(
   /** The node of the circuit that a node of the test bench is. */
   const onto = new Map([['0', '0'], ...global.map((k) => [benchAt(k), at(k)] as const)]);
   // Two ports on one node of the test bench stay two ports, with a wire between them. What the test
-  // bench has there goes to the port with its name, or else to one that is not only an input.
+  // bench has there goes to the port with its name, or else to one that is not only an input. A
+  // port that the circuit joins to ground puts the node of the test bench at ground.
   const joins = grouped(
     circuit.ports.map((port, i) => ({ key: at(port), outer: benchAt(keyOf(call.nodes[i])) })),
     ({ outer }) => outer,
@@ -250,14 +259,18 @@ function drawingOf(
   const carries = (key: string): boolean =>
     drawing.transistors.some((t) => t.nodes.d === key || t.nodes.s === key) ||
     drawing.components.some((e) => e.between.includes(key));
+  const nameAt = (key: string): string => (key === '0' ? GROUND : names.get(key)!);
   for (const [outer, joined] of joins) {
-    const keys = [...new Set(joined.map((j) => j.key))].filter((k) => k !== '0');
-    const main = onto.get(outer) ?? keys.find((k) => k === outer) ?? keys.find(carries) ?? keys[0];
-    if (main === undefined) continue;
+    const keys = [...new Set(joined.map((j) => j.key))];
+    const main =
+      onto.get(outer) ??
+      ['0', outer].find((k) => keys.includes(k)) ??
+      keys.find(carries) ??
+      keys[0];
     onto.set(outer, main);
     for (const key of keys.filter((k) => k !== main))
       drawing.components.push({
-        name: `V_${names.get(key)!}_${main === '0' ? GROUND : names.get(main)!}`,
+        name: `V_${nameAt(key)}_${nameAt(main)}`,
         kind: 'V',
         between: [key, main],
         value: 0,
@@ -296,21 +309,27 @@ function drawingOf(
 /** A voltage as a sum of sources, each with its sign. */
 type Terms = readonly { sign: 1 | -1; source: Component }[];
 
-/** The voltage of every node that a chain of voltage sources joins to ground, and the sources that
- *  no such chain uses. */
-function heldBySources(components: readonly Component[]): {
+/** The voltage of every node that a chain of voltage sources joins to one of the `references`, and the
+ *  sources that no such chain uses. `follows` tells whether a chain goes through a source, from one of
+ *  its nodes to the other. */
+function heldBySources(
+  components: readonly Component[],
+  references: readonly string[],
+  follows: (source: Component, from: string, to: string) => boolean,
+): {
   held: Map<string, Terms>;
   rest: Set<Component>;
 } {
   const sources = components.filter((e) => e.kind === 'V');
   const rest = new Set(sources);
-  const held = new Map<string, Terms>([['0', []]]);
+  const held = new Map<string, Terms>(references.map((key) => [key, []]));
   // The map grows while the loop runs, so a chain is followed to its end.
   for (const [node, terms] of held)
     for (const source of sources) {
       const [from, to] = source.between;
       const [next, sign] = from === node ? ([to, -1] as const) : ([from, 1] as const);
       if ((from !== node && to !== node) || held.has(next)) continue;
+      if (!follows(source, node, next)) continue;
       held.set(next, [...terms, { sign, source }]);
       rest.delete(source);
     }
@@ -334,12 +353,13 @@ function sumOf(terms: Terms, nameOf: (source: Component) => string): Expression 
 /** What sizes a transistor: `of` is the one that it is tied to, and `times` its width over the width
  *  of that one. */
 interface Tie {
-  of: number;
+  of: Transistor;
   times: number;
 }
 
-/** Whether a transistor is always off, because its gate is at its source. It has no gm/ID. */
-const isOff = ({ nodes }: Transistor): boolean => nodes.g === nodes.s;
+/** Whether a transistor never carries a current, because its gate or its drain is at its source. It
+ *  has no gm/ID. */
+const isOff = ({ nodes }: Transistor): boolean => nodes.g === nodes.s || nodes.d === nodes.s;
 
 /**
  * The ties of the mirrors and the pairs. A mirror is tied to its diode, or else to its smallest
@@ -348,30 +368,28 @@ const isOff = ({ nodes }: Transistor): boolean => nodes.g === nodes.s;
  */
 function tiesOf(
   transistors: readonly Transistor[],
-  isSupply: (node: string) => boolean,
-): { ties: Map<number, Tie>; lead: (i: number) => number } {
-  const widths = transistors.map((t) => times(amount(t.W), amount(t.copies)));
-  const ratio = (a: number, b: number): number | undefined => {
-    const [x, y] = [transistors[a], transistors[b]];
-    if (isOff(x) || isOff(y) || !same(amount(x.L), amount(y.L))) return undefined;
+  isHeld: (node: string) => boolean,
+): { ties: Map<Transistor, Tie>; lead: (t: Transistor) => Transistor } {
+  const widths = new Map(transistors.map((t) => [t, times(amount(t.W), amount(t.copies))]));
+  const ratio = (x: Transistor, y: Transistor): number | undefined => {
+    if (!same(amount(x.L), amount(y.L))) return undefined;
     if (x.model.toLowerCase() !== y.model.toLowerCase()) return undefined;
-    const r = over(widths[b], widths[a]);
-    return r && !r.unit ? r.n : undefined;
+    const r = over(widths.get(y), widths.get(x));
+    return r && !r.unit && r.n > 0 && Number.isFinite(r.n) ? r.n : undefined;
   };
-  const ties = new Map<number, Tie>();
-  const lead = (i: number): number => {
-    const tie = ties.get(i);
-    return tie ? lead(tie.of) : i;
+  const ties = new Map<Transistor, Tie>();
+  const lead = (t: Transistor): Transistor => {
+    const tie = ties.get(t);
+    return tie ? lead(tie.of) : t;
   };
-  const tie = (i: number, of: number): void => {
-    const r = ratio(of, i);
-    if (r !== undefined) ties.set(i, { of, times: Number(r.toPrecision(6)) });
+  const tie = (t: Transistor, of: Transistor): void => {
+    const r = ratio(of, t);
+    if (r !== undefined) ties.set(t, { of, times: Number(r.toPrecision(6)) });
   };
 
-  const matches = matchesOf(transistors, isSupply, ratio);
-  const isDiode = (i: number): boolean => transistors[i].nodes.g === transistors[i].nodes.d;
-  const smallest = (group: readonly number[]): number | undefined =>
-    group.reduce<number | undefined>(
+  const matches = matchesOf(transistors, isHeld, (a, b) => ratio(transistors[a], transistors[b]));
+  const smallest = (group: readonly Transistor[]): Transistor | undefined =>
+    group.reduce<Transistor | undefined>(
       (x, y) => (x !== undefined && ratio(x, y)! > 1 - 1e-6 ? x : y),
       undefined,
     );
@@ -380,17 +398,21 @@ function tiesOf(
   const mirrors = matches.filter((m) => m.kind === 'mirror');
   for (const { a, b } of mirrors) union(String(a), String(b));
   const mirrored = new Set(mirrors.flatMap((m) => [m.a, m.b]));
-  const groups = grouped(mirrored, (i) => find(String(i)));
-  for (const group of groups.values()) {
-    group.sort((a, b) => a - b);
-    const first = smallest(group.filter(isDiode)) ?? smallest(group)!;
-    for (const i of group) if (i !== first) tie(i, first);
+  const groups = grouped(
+    [...mirrored].sort((a, b) => a - b),
+    (i) => find(String(i)),
+  );
+  for (const members of groups.values()) {
+    const group = members.map((i) => transistors[i]);
+    const first = smallest(group.filter((t) => t.nodes.g === t.nodes.d)) ?? smallest(group)!;
+    for (const t of group) if (t !== first) tie(t, first);
   }
   for (const { kind, a, b } of matches) {
-    if (kind !== 'pair' || lead(a) === lead(b)) continue;
-    if (!ties.has(b)) tie(b, a);
-    else if (!ties.has(a)) tie(a, b);
-    else tie(lead(b), lead(a));
+    const [x, y] = [transistors[a], transistors[b]];
+    if (kind !== 'pair' || lead(x) === lead(y)) continue;
+    if (!ties.has(y)) tie(y, x);
+    else if (!ties.has(x)) tie(x, y);
+    else tie(lead(y), lead(x));
   }
   return { ties, lead };
 }
@@ -476,18 +498,15 @@ const markOf = (p: { testbench: boolean }): { testbench?: true } =>
   p.testbench ? { testbench: true } : {};
 
 /**
- * The voltages and the components. A source that holds a node of the circuit is the voltage of that
- * node. One that holds a node of the test bench stays a component, because a voltage does not say
- * that it belongs there.
+ * The voltages and the components. A source of the test bench that holds a port is the voltage of that
+ * port. One that holds a node of the test bench stays a component, because a voltage does not say
+ * that it belongs there. `references` are the nodes at 0 V.
  */
 function componentsOf(
   { circuit, ports, components, unknown, outside }: Drawing,
   { nameOf, node, keep }: Names,
-): {
-  held: ReadonlySet<string>;
-  imposed: Record<string, Expression>;
-  elements: (FileElement | FileUnsupported)[];
-} {
+  references: readonly string[],
+): { imposed: Record<string, Expression>; elements: (FileElement | FileUnsupported)[] } {
   // The value of a component has the name of the component, so that name is free for it. The sources
   // of a top level are given, as those of a test bench are.
   const valueOf = (e: Component): string => {
@@ -495,7 +514,15 @@ function componentsOf(
     const given = circuit.top && /[VI]/.test(e.kind);
     return keep(given ? { ...field, owner: 'spec' } : field, e.value, new Set());
   };
-  const { held, rest } = heldBySources(components);
+  // A sheet that uses this one sets the voltages of its ports, and drops those that stand here. So a
+  // source of the circuit is a voltage only at an inner node, and only where its other end is not at
+  // a port. Elsewhere it stays a component.
+  const { held, rest } = heldBySources(
+    components,
+    references,
+    ({ testbench }, from, to) =>
+      testbench || circuit.top === true || !(ports.includes(from) || ports.includes(to)),
+  );
   const parts = components.filter((e) => e.kind !== 'V' || rest.has(e));
   const met = new Set([...parts.flatMap((e) => e.between), ...unknown.flatMap((o) => o.nodes)]);
   const imposed: Record<string, Expression> = {};
@@ -533,18 +560,19 @@ function componentsOf(
       };
     }),
   ];
-  return { held: new Set(held.keys()), imposed, elements };
+  return { imposed, elements };
 }
 
 /** The transistors with their lengths and their ties, and what the netlist states beside these. */
 function transistorsIn(
-  { transistors, ports }: Drawing,
+  { transistors, ports, components }: Drawing,
   { nameOf, node, keep }: Names,
-  held: ReadonlySet<string>,
+  references: readonly string[],
 ): { sized: FileSized[]; stated: FromNetlist['stated'] } {
-  const isHeld = (key: string): boolean =>
-    held.has(key) || (ports.includes(key) && isSupply(key, transistors));
-  const { ties, lead } = tiesOf(transistors, isHeld);
+  const active = transistors.filter((t) => !isOff(t));
+  const supplies = [...references, ...ports.filter((key) => isSupply(key, active))];
+  const { held } = heldBySources(components, supplies, () => true);
+  const { ties, lead } = tiesOf(active, (key) => held.has(key));
   const size = (quantity: 'L' | 'W', of: Transistor, value: number | undefined): string =>
     keep(quantityField(nameOf(of), quantity), value === undefined ? undefined : rounded(value));
   /** The length of each transistor that starts the ties of others, which they share. */
@@ -559,12 +587,12 @@ function transistorsIn(
     [...models.values()].filter((type) => type === t.polarity).length === 1;
 
   const stated: FromNetlist['stated'] = {};
-  const sized = transistors.map((t, i): FileSized => {
+  const sized = transistors.map((t): FileSized => {
     const name = nameOf(t);
-    const [one, copies, L] = [t.W?.value, t.copies.value, lengthOf(transistors[lead(i)])];
+    const [one, copies, L] = [t.W?.value, t.copies.value, lengthOf(lead(t))];
     const W = one === undefined || copies === undefined ? undefined : rounded(one * copies);
     stated[name] = { model: t.model, ...(W !== undefined ? { W } : {}) };
-    const tie = ties.get(i);
+    const tie = ties.get(t);
     const times = tie && tie.times !== 1 ? `${tie.times}*` : '';
     return {
       name,
@@ -572,8 +600,8 @@ function transistorsIn(
       ...Object.fromEntries(TERMINALS.map((k) => [k, node(t.nodes[k])])),
       ...(isOnly(t) ? {} : { device: t.model }),
       L,
-      ...(tie ? { W: `${times}${nameOf(transistors[tie.of])}.W` } : {}),
-      // No gm/ID can size a transistor that is off, so it takes the width of the netlist.
+      ...(tie ? { W: `${times}${nameOf(tie.of)}.W` } : {}),
+      // No gm/ID can size a transistor without a current, so it takes the width of the netlist.
       ...(isOff(t) ? { region: 'none', W: size('W', t, W) } : {}),
     };
   });
@@ -584,10 +612,9 @@ function transistorsIn(
 function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file' | 'stated'>> {
   const { circuit, transistors, ports, components, unknown } = drawing;
   const names = namesOf(drawing);
-  const { held, imposed, elements } = componentsOf(drawing, names);
-  const { sized, stated } = transistorsIn(drawing, names, held);
 
   // Where nothing is at ground, the reference is the node of the n-channel wells.
+  const references = ['0'];
   const nodes = [
     ...circuit.nodes.map((n) => n.key),
     ...components.flatMap((e) => e.between),
@@ -596,9 +623,11 @@ function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file
   const nTypes = transistors.filter((t) => t.polarity === 'n');
   const [well, ...others] = new Set(nTypes.map((t) => t.nodes.b));
   if (!nodes.includes('0') && !others.length && ports.includes(well)) {
-    imposed[names.node(well)] = 0;
+    references.push(well);
     note(nTypes[0], `No node is at ground, so the sheet takes ${names.node(well)} as 0 V.`);
   }
+  const { imposed, elements } = componentsOf(drawing, names, references);
+  const { sized, stated } = transistorsIn(drawing, names, references);
 
   const params = names.params();
   const file: FileSheet = {

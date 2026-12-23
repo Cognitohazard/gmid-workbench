@@ -224,6 +224,56 @@ X1 inp inn out vdd vss ib ota`);
     expect(file.imposed).toEqual({ inp: 'V2', vdd: 'V1', vss: 0 });
   });
 
+  it('has ground at a port that the circuit joins to ground', () => {
+    const { file } = sheetFromNetlist(`title
+V1 vdd 0 1.8
+V2 in 0 0.7
+R1 vdd a 1k
+C1 a in 1p
+X1 in vdd a a follower
+.subckt follower in vdd e f
+M1 vdd in f 0 nch W=1u L=1u
+V0 0 e 0
+.ends
+${MODELS}`);
+    expect([file!.ports, file!.imposed]).toEqual([
+      ['in', 'vdd', 'f'],
+      { in: 'V2', vdd: 'V1', f: 0 },
+    ]);
+    expect(file!.elements!.map((e) => [e.name, 'between' in e && e.between])).toEqual([
+      ['R1', ['vdd', 'gnd']],
+      ['C1', ['gnd', 'in']],
+    ]);
+  });
+
+  it('without ground has its reference at the wells, and its sources count from there', () => {
+    const file = bench('V1 vdd vss 1.8\nV2 inp vss 1\nX1 inp inn out vdd vss ib ota');
+    expect([file.imposed, file.elements]).toEqual([{ inp: 'V2', vdd: 'V1', vss: 0 }, undefined]);
+  });
+
+  it('gives the voltages of the ports, and a source of the circuit stays with the circuit', () => {
+    const file = sheet(`title
+Vdd vdd 0 1.8
+Vin in 0 0.5
+X1 in out vb vdd biased
+.subckt biased in out vb vdd
+Vb vdd vb 0.7
+Vs in in2 0.1
+Vc c 0 0.9
+Ve e c 0.2
+M1 x in2 0 0 nch W=1u L=1u
+M2 y c x 0 nch W=1u L=1u
+M3 out e y 0 nch W=1u L=1u
+M4 out vb vdd vdd pch W=1u L=1u
+.ends
+${MODELS}`);
+    expect(file.imposed).toEqual({ in: 'Vin', vdd: 'Vdd', c: 'Vc', e: 'Vc + Ve' });
+    expect(file.elements).toEqual([
+      { name: 'Vb', kind: 'V', between: ['vdd', 'vb'], value: 'Vb' },
+      { name: 'Vs', kind: 'V', between: ['in', 'in2'], value: 'Vs' },
+    ]);
+  });
+
   it('counts copies in parallel', () => {
     const file = bench(
       `V1 vdd 0 1.8\nR1 out 0 10k m=4\nC1 out 0 1p m=4\nX1 inp inn out vdd 0 ib ota`,
@@ -364,6 +414,21 @@ ${MODELS}`;
       ]);
   });
 
+  it('ties no two transistors that share a supply only, also behind a source', () => {
+    const stages = (rail: string): unknown[] =>
+      sized(
+        sheet(`.subckt a in1 in2 out1 out2 vdd
+L1 vdd rail 1n
+M1 out1 in1 ${rail} vdd pch W=4u L=1u
+M2 out2 in2 ${rail} vdd pch W=4u L=1u
+M3 rail in1 0 0 nch W=1u L=1u
+.ends
+${MODELS}`),
+      ).map((t) => t.W);
+    expect(stages('vdd')).toEqual([undefined, undefined, undefined]);
+    expect(stages('rail')).toEqual([undefined, undefined, undefined]);
+  });
+
   it('ties two transistors whose width and length are names without a value', () => {
     const result = sheetFromNetlist(`.subckt a x y inn inp tail
 M1 x inn tail 0 nch W={w1} L={l1}
@@ -407,20 +472,52 @@ ${MODELS}`);
     ]);
   });
 
-  it('has a transistor that is off with the sizes of the netlist', () => {
-    expect(sized(file).at(-1)).toEqual({
-      ...{ name: 'M4', type: 'n', d: 'out', g: 'vss', s: 'vss', b: 'vss' },
-      ...{ region: 'none', L: 'L_M4', W: 'W_M4' },
+  it('has a transistor without a current with the sizes of the netlist', () => {
+    expect(sized(file).slice(-2)).toEqual([
+      {
+        ...{ name: 'M4', type: 'n', d: 'out', g: 'vss', s: 'vss', b: 'vss' },
+        ...{ region: 'none', L: 'L_M4', W: 'W_M4' },
+      },
+      {
+        ...{ name: 'M5', type: 'n', d: 'out', g: 'in', s: 'out', b: 'vss' },
+        ...{ region: 'none', L: 'L_M5', W: 'W_M5' },
+      },
+    ]);
+    expect([valueOf(file, 'W_M4'), valueOf(file, 'W_M5')]).toEqual([6e-6, 1e-6]);
+  });
+
+  it('does not change the ties of the others', () => {
+    const more = `MC1 vdd x vdd vdd pch W=4u L=1u
+MC2 vss ib vss vss nch W=1u L=1u
+MD tail inp tail vss nch W=2u L=0.5u
+M1 x inn`;
+    const widths = (text: string): Record<string, unknown> =>
+      Object.fromEntries(sized(sheet(text)).map((t) => [t.name, t.W]));
+    expect(widths(OTA.replace('M1 x inn', more))).toEqual({
+      ...{ MC1: 'W_MC1', MC2: 'W_MC2', MD: 'W_MD' },
+      ...widths(OTA),
     });
-    expect(valueOf(file, 'W_M4')).toBe(6e-6);
+  });
+
+  it('is left out where it has zero copies', () => {
+    const none = sheetFromNetlist(`.subckt a in out vdd
+M1 out in 0 0 nch W=1u L=1u
+M2 g g vdd vdd pch W=1u L=1u m=0
+M3 out g vdd vdd pch W=1u L=1u
+R1 out 0 1k m=0
+D1 0 in clamp m=0
+.ends
+${MODELS}`);
+    const sheet = sheetOf(none);
+    expect(lines(sheet)).toEqual(['M1 n out in gnd gnd', 'M3 p out g vdd vdd']);
+    expect(sheet.elements).toBeUndefined();
+    expect(reasons(none)).toEqual(
+      ['M2', 'R1', 'D1'].map((n) => `${n} has zero copies, so the sheet leaves it out.`),
+    );
   });
 
   it('is an unsupported component where the sheet has no law for it', () => {
     expect(file.elements).toEqual([
-      {
-        ...{ name: 'M5', kind: 'unsupported', model: 'nch' },
-        nodes: { d: 'out', g: 'in', s: 'out', b: 'vss' },
-      },
       {
         ...{ name: 'D1', kind: 'unsupported', model: 'clamp' },
         nodes: { anode: 'vss', cathode: 'in' },
