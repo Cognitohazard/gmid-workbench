@@ -251,6 +251,8 @@ export interface PickerCandidate {
   /** Whether a budget ran out during the search (as opposed to closing, stalling, or reaching
    *  the round cap). `cause` states it in words; this is the flag to branch on. */
   budgetExhausted: boolean;
+  /** Which of the two budgets ran out. Absent when neither did. */
+  limit?: 'evaluations' | 'time';
   /** What the reported point rests on that the spec did not state, one sentence each, from the
    *  run that produced it (see runCaveats): noise figures read by the γ estimate or a lesser
    *  form or at an assumed temperature, a bias left at its default, a DC input the design was
@@ -335,7 +337,7 @@ interface Meter {
   evals: number;
   exhausted: boolean;
   /** Which of the two limits ended the search, once one did. */
-  limit?: 'evaluations' | 'time';
+  limit?: PickerCandidate['limit'];
   readonly evalBudget: number;
   readonly msBudget: number;
   readonly started: number;
@@ -1160,6 +1162,7 @@ export function pickTopology(
     elapsedMs: clock() - meter.started,
     budget: { evalBudget: meter.evalBudget, msBudget: meter.msBudget },
     budgetExhausted: meter.exhausted,
+    ...(meter.limit === undefined ? {} : { limit: meter.limit }),
     ...(caveats.items ? { caveats: caveats.sentences, caveatItems: caveats.items } : {}),
   };
 }

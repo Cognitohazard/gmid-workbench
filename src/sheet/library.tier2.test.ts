@@ -281,13 +281,13 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     expect(Math.abs(lo - (bias - vgs10) / (1 + BODY_FACTOR))).toBeLessThan(2e-4);
     // The node lands about 50 mV above the reference device's knee, 2·UT plus the 0.183481 V
     // overdrive of gm/ID 10: the margin the bias diode's inversion level was chosen to leave, which
-    // the advisory node-margin check compares against node_margin and the region check holds hard.
+    // the node-margin check compares against node_margin. The region check asks only for the knee.
     const knee = 2 * UT + 0.183481;
     expect(Math.abs(res.values.node_headroom - (lo - res.values.ref__vdsat))).toBeLessThan(1e-12);
     expect(Math.abs(lo - knee - 0.05)).toBeLessThan(2e-3);
     const margin = res.checks.find((c) => c.id === 'node-margin')!;
     expect([margin.kind, margin.lhsValue, margin.rhsValue]).toEqual([
-      'advisory',
+      'spec',
       res.values.node_headroom,
       0.05,
     ]);

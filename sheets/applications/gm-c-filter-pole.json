@@ -196,7 +196,7 @@
       "lhs": "vn_int",
       "op": "<=",
       "rhs": "vn_target",
-      "note": "integrated input noise under budget; read from the table's own noise where it carries it, and from the γ = 1 estimate otherwise; the simulator owns noise sign-off"
+      "note": "integrated input noise under budget. The check is advisory, because the flicker noise in the value follows from the typed corner fco_est and not from the table. The thermal noise comes from the table where the table carries it, and from the γ = 1 estimate where it does not"
     },
     {
       "id": "dynamic-range",
@@ -205,12 +205,12 @@
       "lhs": "DR_dB",
       "op": ">=",
       "rhs": "DR_target",
-      "note": "estimate-grade: uses V* as the linearity proxy; distortion sign-off is sim-owned"
+      "note": "an estimate: V* stands for the linear range. The check is advisory, because its noise value is the one of the noise check. A simulation confirms the distortion"
     },
     {
       "id": "device-fast-enough",
       "label": "device fT",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "ft_dev",
       "op": ">=",
       "rhs": "ft_margin*f_c",

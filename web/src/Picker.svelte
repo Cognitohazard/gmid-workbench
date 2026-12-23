@@ -322,8 +322,14 @@
     'did-not-close': 'search did not close; verdict at the point it reached',
     'could-not-be-searched': 'not searched',
   };
+  /** A search that reached a limit left choices untried, so its line names the limit. */
+  const RAN_OUT: Record<NonNullable<PickerCandidate['limit']>, string> = {
+    time: 'search ran out of time; verdict at the point it reached',
+    evaluations: 'search ran out of evaluations; verdict at the point it reached',
+  };
   function searchText(c: PickerCandidate): string {
-    return `${SEARCH[c.verdict]} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
+    const how = c.verdict === 'did-not-close' && c.limit ? RAN_OUT[c.limit] : SEARCH[c.verdict];
+    return `${how} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
   }
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
