@@ -4,7 +4,15 @@
 // name resolves. What a problem touches, and everything that reads it, is withheld from the
 // evaluation; the rest is evaluated as usual. Pure and table-free: it reads one report.
 
-import { identifiersOf, restsOn, type CircuitGraph, type StructureRelation } from './structure';
+import {
+  givenBy,
+  reach,
+  readersIn,
+  relationsOf,
+  restsOn,
+  type CircuitGraph,
+  type StructureRelation,
+} from './structure';
 import { OWN_DEVICE, PATH_SEP, parses } from './types';
 
 /** The cause a name the structure gate withholds carries (SheetResult.withheld): the sheet's own
@@ -104,10 +112,6 @@ export interface StructureGates {
   readonly unread: ReadonlySet<string>;
 }
 
-/** The unknown a relation gives its result to: what it determines, or, for a solved relation, the
- *  param its search finds. */
-const targetOf = (x: StructureRelation): string => x.determines ?? `p:${x.about}`;
-
 /** Whether an expression a relation evaluates parses; one with none (a table relation) does. */
 const readable = (expr: string | undefined): boolean => expr === undefined || parses(expr);
 
@@ -140,25 +144,14 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   const levels = new Map<string, StructureGate>();
   const withheld = new Map<string, Origin>();
 
-  // What reads each unknown. An imposed param is a value: nothing is reached through it.
-  const readers = new Map<string, string[]>();
-  for (const x of r.relations) {
-    const to = targetOf(x);
-    for (const v of x.reads)
-      if (v !== to) {
-        const list = readers.get(v) ?? [];
-        list.push(to);
-        readers.set(v, list);
-      }
-  }
-  /** Those of `from` and everything that reads one of them, directly or through others. */
-  const reachedFrom = (from: Iterable<string>): Set<string> => {
-    const reached = new Set(from);
-    // A set gives what is added to it while it is read.
-    for (const u of reached)
-      for (const v of readers.get(u) ?? []) if (!imposed.has(v)) reached.add(v);
-    return reached;
-  };
+  /** Those of `from` and everything that reads one of them, directly or through others. An imposed
+   *  param is a value: nothing is reached through it. */
+  const reachedFrom = (from: Iterable<string>): Set<string> =>
+    reach(from, (u) =>
+      readersIn(r)
+        .get(u)
+        ?.filter((v) => !imposed.has(v)),
+    );
 
   for (const level of new Set(['', ...r.relations.map((x) => x.level)])) {
     const own = (l: string): boolean => l === level;
@@ -194,22 +187,20 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       // equation, and a solved relation, whose search would otherwise only find nothing evaluates.
       const reads = r.relations.filter(
         (x) =>
-          x.unplaced === true &&
+          x.unplaced?.includes(q) === true &&
           x.kind !== 'given' &&
           x.kind !== 'override' &&
-          own(x.at ?? x.level) &&
-          x.expr !== undefined &&
-          identifiersOf(x.expr).includes(name),
+          own(x.at ?? x.level),
       );
       if (!reads.length) continue;
       add(
         {
           why: 'unresolved',
           names: [name],
-          relations: reads.map((x) => nameOf(targetOf(x))),
+          relations: reads.map((x) => nameOf(givenBy(x))),
           ...(sized ? { column: true as const } : {}),
         },
-        reads.map(targetOf),
+        reads.map(givenBy),
       );
     }
 
@@ -267,7 +258,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   // A name that nothing defines may be the param's own device read through a column, and an
   // expression that does not parse reads nothing the analysis can see: neither shows that a relation
   // does not read its param.
-  const unseen = restsOn(r, (x) => (x.unplaced || !readable(x.expr) ? [x.id] : []));
+  const unseen = (x: StructureRelation): boolean => !!x.unplaced || !readable(x.expr);
+  const by = relationsOf(r);
   const unread = new Set(
     r.relations
       .filter(
@@ -275,7 +267,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
           x.determines === null &&
           !(r.depends[x.id] ?? []).includes(`p:${x.about}`) &&
           !imposed.has(`p:${x.about}`) &&
-          !unseen(x).size,
+          !unseen(x) &&
+          ![...restsOn(r, x)].some((id) => by.get(id)?.determines && unseen(by.get(id)!)),
       )
       .map((x) => x.about),
   );

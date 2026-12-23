@@ -2,8 +2,9 @@
 // equations to look at again. The app and a script read the same words, and each name of the sheet or
 // of the file is a segment of its own. No sentence says that an equation is right or wrong.
 
+import { namesOf } from '../expr';
 import { andLines, lineText, nm, quantityText, t, upperFirst, type Line } from '../sheet/describe';
-import { PATH_SEP, namesOf, splitProvide, type SheetDoc } from '../sheet/types';
+import { PATH_SEP, splitProvide, type SheetDoc } from '../sheet/types';
 import {
   blocksOfComponent,
   deviceOfName,

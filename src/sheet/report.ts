@@ -4,6 +4,8 @@
 // quantity again. A trial of a search asks for it only where the trial gives no number and the
 // search has to say why. Pure; zero DOM.
 
+import { namesOf } from '../expr';
+import { sheetOf, treeOf } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
@@ -28,7 +30,6 @@ import {
   belowOf,
   blockWires,
   isLine,
-  ownLine,
   placeOf,
   solvedRelation,
   writtenOf,
@@ -57,7 +58,6 @@ import {
   holds,
   isConstantName,
   joinProvide,
-  namesOf,
   prefixBlockPath,
   prefixBlockWarning,
   sameStructure,
@@ -75,6 +75,7 @@ import {
   type SolveFailure,
   type SolveRange,
   type Unsearched,
+  META_PUBLISHED,
 } from './types';
 
 // ---------------------------------------------------------------------------------------------
@@ -160,6 +161,20 @@ export function unreadAt(levels: ReadonlyMap<string, CircuitLevel>, path: string
     if (!levels.has(at)) break;
   }
   return { level: at, name: STRUCTURE };
+}
+
+/** What a name that stands for nothing (`amp.bias__vgs`) follows from: the block that it asks for an
+ *  output, where that block is not evaluated and its sheet is not known. */
+export function unknownBlock(
+  levels: ReadonlyMap<string, CircuitLevel>,
+  name: string,
+): Origin | undefined {
+  const level = levels.get(sheetOf(name));
+  const block = splitProvide(name.slice(sheetOf(name).length))?.[0];
+  const member = level?.place.members.find((m) => m.name === block);
+  return member && level?.unread.get(member)?.own
+    ? { level: `${level.path}${member.name}${PATH_SEP}`, name: STRUCTURE }
+    : undefined;
 }
 
 /** A value, and a range, of a param as a message quotes them. */
@@ -311,7 +326,7 @@ export class Report {
         from = at ? undefined : unreadAt(this.pass.of.circuit.levels, scalar.level);
       } else if (reading.unplaced.includes(n)) {
         const at = this.levelAt(reading.level);
-        from = at && this.originOfOutput(at, n);
+        from = at && unknownBlock(this.pass.of.circuit.levels, at.path + n);
       } else continue;
       if (!from) return undefined;
       if (from === ITSELF) itself = true;
@@ -340,32 +355,19 @@ export class Report {
 
   /** What a name that a level reads and that has no number there follows from. */
   private originOfName(level: CircuitLevel, name: string): Origin | undefined {
-    const { place, path } = level;
-    const { cell } = this.pass.of.order;
-    if (place.equations.some((e) => e.name === name)) {
-      const at = cell.get(`e:${path}${name}`);
-      return at === undefined ? undefined : this.originOf(at);
-    }
-    const device = place.line && DEVICE_NAMES.has(name) ? this.originOfDevice(level) : undefined;
-    if (device) return device;
-    if (place.params.some((p) => p.name === name)) {
-      const at = cell.get(`p:${path}${name}`);
-      return at === undefined ? undefined : this.originOf(at);
-    }
-    return this.originOfOutput(level, name);
-  }
-
-  /** What an output of a block (`amp__gain`) that has no number in `level` follows from. */
-  private originOfOutput(level: CircuitLevel, name: string): Origin | undefined {
-    const [block, key] = splitProvide(name) ?? [];
-    const member = level.place.members.find((m) => m.name === block);
-    if (!member || key === undefined) return undefined;
-    const path = `${level.path}${member.name}${PATH_SEP}`;
-    const unread = level.unread.get(member);
-    if (unread) return unread.own ? { level: path, name: STRUCTURE } : undefined;
-    const below = this.levelAt(path);
-    if (!below?.place.provides.includes(key)) return undefined;
-    return this.originOfName(below, key) ?? this.failedBelow(path, level.path);
+    const { tree, levels } = this.pass.of.circuit;
+    const { kind, at, name: own } = tree.meaning(name, level.path);
+    if (kind === 'nothing') return unknownBlock(levels, level.path + name);
+    const place = levels.get(at.path);
+    if (!place) return unreadAt(levels, at.path);
+    const cell = this.pass.of.order.cell.get(`${kind[0]}:${at.path}${own}`);
+    const from =
+      kind === 'param' || kind === 'equation'
+        ? cell !== undefined && this.originOf(cell)
+        : place.line &&
+          (kind === 'device' || META_PUBLISHED.has(own)) &&
+          this.originOfDevice(place);
+    return from || this.failedBelow(at.path, level.path);
   }
 
   /** What a transistor that is not sized follows from. One read beyond its table, or that waits on
@@ -464,7 +466,7 @@ export class Report {
           ? providesOf(at, m)
           : [];
       for (const n of keys.map((k) => joinProvide(m.name, k)))
-        if (!Object.hasOwn(values, n)) put(n, this.originOfOutput(level, n));
+        if (!Object.hasOwn(values, n)) put(n, this.originOfName(level, n));
     }
     if (place.line) {
       const from = this.originOfDevice(level);
@@ -913,17 +915,18 @@ export class Report {
     name: string,
     values: Readonly<Record<string, number>>,
   ): ItemRef | 'constant' | undefined {
-    const { params, equations, members, line } = parent.place;
     const from = this.originOfName(parent, name);
     if (from) return refOf(from, parent);
-    const p = params.find((q) => q.name === name);
-    if (p) return { kind: kindOf(p), path: [], name };
-    if (equations.some((e) => e.name === name)) return { kind: 'value', path: [], name };
-    if (isConstantName(name) && !Object.hasOwn(values, name)) return 'constant';
-    if (line && DEVICE_NAMES.has(name)) return { kind: 'device', path: [], name: OWN_DEVICE };
+    const { kind, at } = this.pass.of.circuit.tree.meaning(name, parent.path);
     const block = splitProvide(name)?.[0];
-    return members.some((m) => m.name === block)
-      ? { kind: 'sheet', path: [block as string], name: '' }
+    if (block !== undefined && parent.place.members.some((m) => m.name === block))
+      return { kind: 'sheet', path: [block], name: '' };
+    const p = kind === 'param' && at.params.find((q) => q.name === name);
+    if (p) return { kind: kindOf(p), path: [], name };
+    if (kind === 'equation') return { kind: 'value', path: [], name };
+    if (kind === 'value' && isConstantName(name) && !Object.hasOwn(values, name)) return 'constant';
+    return kind !== 'nothing' && at.line
+      ? { kind: 'device', path: [], name: OWN_DEVICE }
       : undefined;
   }
 
@@ -1332,8 +1335,13 @@ export function operatingPointOf(
 function temperatureReaders(doc: LinedSheet): string[] {
   let out = TEMPERATURE_READERS.get(doc);
   if (!out) {
-    const own = new Set([...doc.params.map((p) => p.name), ...doc.equations.map((e) => e.name)]);
-    out = readersOf(doc, (n) => (n === 'T' || n === 'UT') && !own.has(n));
+    const tree = treeOf(doc);
+    out = readersOf(
+      tree,
+      tree.top,
+      ({ kind, name, at }) =>
+        kind === 'value' && at === tree.top && (name === 'T' || name === 'UT'),
+    );
     TEMPERATURE_READERS.set(doc, out);
   }
   return out;
@@ -1452,15 +1460,15 @@ function holdNoNumberBy(
         ? { by: { kind: 'device', path: [b], name: OWN_DEVICE }, outside: o }
         : { by: { kind: 'sheet', path: [b], name: '' } };
     }
-    if (ownLine(doc) && DEVICE_NAMES.has(n)) {
+    const { kind, at } = treeOf(doc).meaning(n, '');
+    if (at.line && (kind === 'device' || META_PUBLISHED.has(n))) {
       const o = res.sizing?.outside?.[0];
       return { by: { kind: 'device', path: [], name: OWN_DEVICE }, ...(o ? { outside: o } : {}) };
     }
-    const p = doc.params.find((q) => q.name === n);
+    const p = kind === 'param' && at.params.find((q) => q.name === n);
     if (p)
       return { by: { kind: engineSolved(p) || p.hold ? 'search' : 'value', path: [], name: n } };
-    if (doc.equations.some((e) => e.name === n))
-      return { by: { kind: 'value', path: [], name: n } };
+    if (kind === 'equation') return { by: { kind: 'value', path: [], name: n } };
   }
   return {};
 }

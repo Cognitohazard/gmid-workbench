@@ -10,6 +10,7 @@
 //
 // Pure: no conversion changes its document. Zero DOM.
 
+import { namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import {
   DEVICE_NAMES,
@@ -23,7 +24,6 @@ import {
   isConstantName,
   isObject,
   joinProvide,
-  namesOf,
   parses,
   sameStructure,
   splitProvide,

@@ -22,7 +22,7 @@ import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } f
 import { unreadHeader } from '../parse';
 import { storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
-import { createEngine } from '../expr';
+import { createEngine, namesOf } from '../expr';
 
 // Compile each standard derived definition once, shared across all calls.
 const ENGINE = createEngine();
@@ -329,10 +329,6 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
   ].join(' · ');
 }
 
-/** The same grammar with no name taken as a constant: its `names` are every identifier an
- *  expression reads — `gamma` among them, which the shared engine counts as the constant. */
-const EVERY_NAME = createEngine({});
-
 /** A test of whether a name is one of `roots` or a derived quantity some form of which reads one —
  *  a fact about the static namespace, so decided once per name. */
 export function derivedFrom(roots: readonly string[]): (name: string) => boolean {
@@ -340,25 +336,12 @@ export function derivedFrom(roots: readonly string[]): (name: string) => boolean
   const reads = (name: string): boolean => {
     let hit = known.get(name);
     if (hit === undefined) {
-      hit =
-        DERIVED_FORMS.get(name)?.some((f) =>
-          EVERY_NAME.compile(f.compiled.src).names.some(reads),
-        ) ?? false;
+      hit = DERIVED_FORMS.get(name)?.some((f) => namesOf(f.compiled.src).some(reads)) ?? false;
       known.set(name, hit);
     }
     return hit;
   };
   return reads;
-}
-
-/** Whether an expression reads a name that `reads` accepts. One that does not compile reads
- *  nothing. */
-export function expressionReads(src: string, reads: (name: string) => boolean): boolean {
-  try {
-    return EVERY_NAME.compile(src).names.some(reads);
-  } catch {
-    return false;
-  }
 }
 
 const throughGamma = derivedFrom(['gamma']);
@@ -369,7 +352,7 @@ const throughGamma = derivedFrom(['gamma']);
  * table's own noise or the estimate depending on the table (noiseSource), so wherever it is shown
  * it has to say which.
  */
-export const readsGamma = (src: string): boolean => expressionReads(src, throughGamma);
+export const readsGamma = (src: string): boolean => namesOf(src).some(throughGamma);
 
 const FORM_ORDER: readonly string[] = [...DERIVED_FORMS.keys()];
 

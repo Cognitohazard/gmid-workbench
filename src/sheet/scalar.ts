@@ -2,10 +2,10 @@
 // why. Pure; zero DOM.
 
 import { compileExpr } from '../derive';
-import { scalarScope } from '../expr';
+import { scalarScope, namesOf } from '../expr';
 import type { QAWarning, Scope, Value } from '../types';
 import type { CircuitLevel } from './circuit';
-import { isConstantName, namesOf } from './types';
+import { isConstantName } from './types';
 
 /** For a reading whose failure is said elsewhere. */
 export const NO_WARN = (): void => {};

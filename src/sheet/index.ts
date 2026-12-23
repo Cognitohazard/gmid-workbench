@@ -32,7 +32,8 @@ import type {
   SweepCurve,
   SweepWindow,
 } from './types';
-import { dcInputs, validateSheet } from './validate';
+import { typedVoltages } from './depends';
+import { validateSheet } from './validate';
 import {
   isLine,
   belowOf,
@@ -106,21 +107,14 @@ export {
   type OpenPolarity,
   type PolarityBinding,
 } from './polarity';
-// Named rather than `export *`: validate.ts also exports reachedGivens, for a test that holds it
-// and dcInputs to the same reach, and that is not public API.
 export {
-  configEligibility,
-  dcInputs,
   exprProvenance,
-  exprRoots,
-  levelEligibility,
-  validateSheet,
-  type DcInputs,
+  typedVoltages,
   type ExprProvenance,
-  type ExprRoots,
   type RootClass,
-  type RootsPolicy,
-} from './validate';
+  type TypedVoltages,
+} from './depends';
+export { configEligibility, levelEligibility, validateSheet } from './validate';
 export { inWordsOfCause, tellsFinding } from './items';
 export { unitsNotCheckedText } from './units';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
@@ -228,7 +222,7 @@ export function runSheet(
   // which every evaluation passes through, and noted on its result.
   const r = resolvedSheet(doc, refs);
   const pre = [...r.warnings, ...validateSheet(r.doc)];
-  const assumptions = dcInputs(r.doc).assumed;
+  const assumptions = typedVoltages(r.doc).assumed;
   const res = evaluateSheet(r.doc, table, resolveDevice, {
     assumed: assumptions,
     settings: opts.settings,
@@ -909,7 +903,6 @@ export {
   STRUCTURE_ASSUMPTIONS,
   analyzeStructure,
   decomposeGraph,
-  identifiersOf,
   searchOrder,
   summarizeStructure,
   widthInvariant,

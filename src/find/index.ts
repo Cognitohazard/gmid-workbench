@@ -17,6 +17,7 @@
 //
 // Pure; zero DOM.
 
+import { PATH_SEP } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import { conditionKeyId } from '../condition';
 import { ContentHash, tableContentHash } from '../content';
@@ -49,7 +50,7 @@ import {
   type SheetVar,
 } from '../sheet';
 import { linesOf } from '../sheet/lines';
-import { setBy } from '../sheet/nodes';
+import { chainOf, setBy } from '../sheet/depends';
 
 /** The step a length can be drawn in where no table gives one [m]. */
 export const DEFAULT_DRAWING_GRID = 5e-9;
@@ -206,10 +207,9 @@ export function withFindResult(doc: SheetDoc, result: FindResult): SheetDoc {
 export function findableLengths(doc: SheetDoc): Map<string, readonly string[]> {
   const names = choiceKnobs(doc).flatMap((p) => (holds(p) ? [] : p.name));
   return new Map(
-    [...setBy(linesOf(doc), 'L', names)].map(([name, chains]) => [
-      name,
-      chains.map((chain) => chain.map((b) => b.name).join('.')),
-    ]),
+    [...setBy(linesOf(doc), 'L')]
+      .filter(([name]) => names.includes(name))
+      .map(([name, devices]) => [name, devices.map((lv) => lv.path.slice(0, -PATH_SEP.length))]),
   );
 }
 
@@ -991,7 +991,7 @@ function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
     ],
   });
   const devices = (quantity: 'L' | 'gm_id') =>
-    setBy(linesOf(probe.doc), quantity, [p.name]).get(p.name) ?? [];
+    (setBy(linesOf(probe.doc), quantity).get(p.name) ?? []).map(chainOf);
 
   const lengths = devices('L');
   if (lengths.length) {

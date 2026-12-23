@@ -2,9 +2,10 @@
 // flicker noise without its slope. A result says each one only where something reads such a figure,
 // so a design that reads none carries no warning. Pure, DOM-free.
 
+import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { GATE_CAPACITANCES } from './capacitance';
-import { derivedFrom, derivedForm, expressionReads, metaScalars, tableHolds } from './index';
+import { derivedFrom, derivedForm, metaScalars, tableHolds } from './index';
 
 /** Which figures a note is about. */
 export type NotedFigures = 'gate-capacitance' | 'flicker-slope';
@@ -28,7 +29,7 @@ export const readsNoted = (about: NotedFigures, name: string): boolean => NOTED[
 
 /** Whether an expression reads one of the noted figures, itself or through a derived quantity. */
 export const expressionReadsNoted = (about: NotedFigures, src: string): boolean =>
-  expressionReads(src, NOTED[about]);
+  namesOf(src).some(NOTED[about]);
 
 /** The fix for a table that holds only the channel part of the gate capacitance. */
 export const CAPACITANCE_FIX = 'Load a table that holds the total gate capacitance.';

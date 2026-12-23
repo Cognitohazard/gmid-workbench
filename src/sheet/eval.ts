@@ -14,7 +14,7 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import { scalarScope, syntaxAt } from '../expr';
+import { scalarScope, syntaxAt, namesOf } from '../expr';
 import {
   MAX_BLOCK_DEPTH,
   outsideIn,
@@ -25,7 +25,6 @@ import {
   engineSolved,
   prefixBlockWarning,
   lastSolveFailure,
-  namesOf,
   solveFailedIn,
   stands,
   splitProvide,
@@ -60,7 +59,8 @@ import {
   type StructureGates,
   type StructureFinding,
 } from './gate';
-import { dcInputs, duplicateNames, netlistRefused } from './validate';
+import { typedVoltages } from './depends';
+import { duplicateNames, netlistRefused } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import { hasDesign, type Cause, type SizedVerdict, type Item, type Verdict } from './states';
@@ -104,6 +104,7 @@ import type {
 } from './types';
 import {
   type Run,
+  type SolveOptions,
   separatedBy,
   declaresSimplification,
   unknownOf,
@@ -462,7 +463,7 @@ export function evaluateLines(
   // wiring walk of the evaluation reads that one value.
   const asked: EvaluateOptions = {
     ...opts,
-    assumed: opts.assumed ?? dcInputs(writtenOf(doc)).assumed,
+    assumed: opts.assumed ?? typedVoltages(writtenOf(doc)).assumed,
     settings: settingsFrom(opts.settings ?? DEFAULT_SETTINGS),
   };
   // rangePoints reads only well-formed lists: evaluate never throws, and a malformed doc
@@ -476,11 +477,8 @@ export function evaluateLines(
 }
 
 /** How a caller asks evaluateSheet about a document. */
-export interface EvaluateOptions {
-  /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its
-   *  verdict is a sized design's, written as a range end's is (endVerdict). */
-  cornerCheck?: boolean;
-  /** The assumed DC inputs the design rests on (dcInputs). Where any are listed the point is
+export interface EvaluateOptions extends SolveOptions {
+  /** The assumed DC inputs the design rests on (typedVoltages). Where any are listed the point is
    *  undetermined, though its wiring is still checked, and no range end is run. Absent, the
    *  document's own list is read, so the centre and the range ends agree. */
   assumed?: readonly string[];
@@ -490,16 +488,6 @@ export interface EvaluateOptions {
    *  for by the run a designer reads, the design where it is sized; left off by sweeps, held
    *  conditions and range ends, which would otherwise hold one point per device per evaluation. */
   operatingPoint?: boolean;
-  /** Solved params imposed at given values, so the evaluation is one pass with no search: by name for
-   *  the top sheet's own, by block path for a block's (`amp.V_x`, see childPath). An imposed param is
-   *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
-   *  result (see solvedValuesIn) holds that design while something else is moved. */
-  imposed?: Readonly<Record<string, number>>;
-  /** One small-signal property of one device taken `factor` times larger, everything else about
-   *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
-   *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
-   *  sheet's formulas lean on a property; it never describes the hardware. */
-  perturb?: Readonly<{ device: string; key: string; factor: number }>;
   /** Ask only this point of the operating range, by its name in rangePoints (a corner's key or a
    *  named end's name): a probe that reads one check living on one point need not run the others.
    *  Absent: every point is asked. */

@@ -582,3 +582,62 @@ describe('the verdict after a failure comes from the failure', () => {
     expect(res.rangeEnds?.[0].verdict).toBeUndefined();
   });
 });
+
+describe('a transistor waits on an equation that it reads and that has no number', () => {
+  const lone = (equations: SheetDoc['equations'], more: Partial<SheetDoc> = {}): SheetDoc => ({
+    title: 'one transistor',
+    polarity: 'n',
+    params: [
+      { name: 'L', value: 0.5e-6 },
+      { name: 'I', value: 2e-5 },
+    ],
+    givens: { L: 'L', id: 'I + 0*extra', gm_id: '10', vds: '0.6' },
+    equations,
+    checks: [],
+    nodes: 'none',
+    formatVersion: 2,
+    ...more,
+  });
+  const listed = (r: SheetResult): string[] => r.warnings.map((w) => w.message);
+
+  it('names the equation, and says nothing of how the transistor is written', () => {
+    const res = runSheet(lone([{ name: 'extra', expr: '2*extra' }]), dev);
+    expect(res.items?.find((i) => i.kind === 'device')).toMatchObject({
+      status: 'withheld',
+      on: [{ kind: 'value', name: 'extra', cause: 'cannot-evaluate' }],
+    });
+    expect(listed(res)).toEqual([
+      '1 requirement and 1 transistor are not calculated, because extra gives no number.',
+      'extra gives no number. extra reads extra, which gives no number.',
+    ]);
+    expect(res.warnings.map((w) => w.severity)).toEqual(['info', 'error']);
+  });
+
+  it('reads an equation named like a function in the same way', () => {
+    const max = lone([{ name: 'max', expr: '2*max' }]);
+    max.givens = { ...max.givens!, id: 'I + 0*max' };
+    expect(listed(runSheet(max, dev))).toEqual([
+      '1 requirement and 1 transistor are not calculated, because max gives no number.',
+      'max gives no number. max reads max, which gives no number.',
+    ]);
+  });
+
+  it("reads the transistor's own value in an equation of the same name, and finds a loop through it", () => {
+    // The width of the transistor and the temperature of its table have the names w and T.
+    for (const name of ['w', 'T', 'gm']) {
+      const own = lone([]);
+      own.givens = { ...own.givens!, id: 'I' };
+      const plain = runSheet({ ...own, equations: [{ name: 'copy', expr: name }] }, dev);
+      const twice = runSheet({ ...own, equations: [{ name, expr: `2*${name}` }] }, dev);
+      expect(twice.values[name]).toBe(2 * plain.values.copy);
+    }
+    // The current reads the width of the block, whose current reads w.
+    const doc = lone([{ name: 'w', expr: '2*w' }], {
+      blocks: [{ name: 'b', doc: child, params: { I: 'I + 0*w' } }],
+    });
+    doc.givens = { ...doc.givens!, id: 'I + 0*b__W' };
+    expect(waiting(runSheet(doc, dev))).toEqual([
+      '1 value, 1 requirement and 1 block are not calculated, because the statements do not determine the device of this sheet.',
+    ]);
+  });
+});

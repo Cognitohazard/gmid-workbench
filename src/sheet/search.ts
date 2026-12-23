@@ -4,9 +4,10 @@
 // them in order and gives the finished solve (Solution): the calculation with each param where its
 // search landed, and why the others were not found. Pure, deterministic, never throws. Zero DOM.
 
+import { isTyped } from './depends';
 import type { DeviceTable, OutsideTable } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import { additiveCoefficient, scalarScope } from '../expr';
+import { additiveCoefficient, scalarScope, namesOf } from '../expr';
 import {
   OWN_DEVICE,
   PATH_SEP,
@@ -15,14 +16,11 @@ import {
   constraintIssue,
   constrained,
   deviceName,
-  isConstantName,
-  namesOf,
   ranged,
   failedParams,
   declarationWhy,
   PROVIDE_SEP,
   unitOfSides,
-  splitProvide,
   SIMPLIFICATION_NAMES,
   firstSimplification,
   type StartRefusal,
@@ -32,15 +30,17 @@ import {
   type SolveRange,
 } from './types';
 import {
-  restsOn,
   circuitGraph,
+  relationsOf,
+  restsOn,
   searchPlan,
   searchSets,
   sheetOf,
-  type CircuitGraph,
   type SearchInside,
   type SearchStep,
   type StructureRelation,
+  type Level,
+  treeOf,
 } from './structure';
 import {
   Calculation,
@@ -61,11 +61,12 @@ import {
   type Solved,
   type Solving,
   type Standing,
+  unknownBlock,
 } from './report';
-import { STRUCTURE, type Origin, undeterminedBy, type StructureGates } from './gate';
+import { type Origin, undeterminedBy, type StructureGates } from './gate';
 import { relationDirection, type ProofDirection, type ProofLevel, type ProofReason } from './proof';
 import { shownWay, type Shown } from './direction';
-import { openRanges, paramsOfTree, spelled, type OpenRanges } from './validate';
+import { openRanges, paramsOfTree, spelled } from './validate';
 import type { Settings } from './settings';
 import {
   noSolutionCause,
@@ -83,16 +84,25 @@ import { quantityText, rangeText, sideText } from './quantity';
 import { evalFinite } from './scalar';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
-import {
-  isLine,
-  membersOf,
-  writtenOf,
-  solvedRelation,
-  type LinedSheet,
-  type Member,
-} from './lines';
+import { isLine, membersOf, writtenOf, solvedRelation, type LinedSheet } from './lines';
 import { linearValue, solvedWiring, type SolvedWire, type SolvedWiring } from './nodes';
-import type { EvaluateOptions } from './eval';
+
+/** What a caller asks of the solve of a sheet. */
+export interface SolveOptions {
+  /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its
+   *  verdict is a sized design's, written as a range end's is (endVerdict). */
+  cornerCheck?: boolean;
+  /** Solved params imposed at given values, so the evaluation is one pass with no search: by name for
+   *  the top sheet's own, by block path for a block's (`amp.V_x`, see childPath). An imposed param is
+   *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
+   *  result (see solvedValuesIn) holds that design while something else is moved. */
+  imposed?: Readonly<Record<string, number>>;
+  /** One small-signal property of one device taken `factor` times larger, everything else about
+   *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
+   *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
+   *  sheet's formulas lean on a property; it never describes the hardware. */
+  perturb?: Readonly<{ device: string; key: string; factor: number }>;
+}
 
 /** Whether a run imposes `name` (EvaluateOptions.imposed). */
 const isImposed = (imposed: Readonly<Record<string, number>> | undefined, name: string): boolean =>
@@ -103,7 +113,7 @@ export interface Run {
   readonly asked: Asked;
   readonly circuit: Circuit;
   readonly settings: Settings;
-  readonly options: Pick<EvaluateOptions, 'imposed' | 'perturb' | 'cornerCheck'>;
+  readonly options: SolveOptions;
   /** What the check before the calculation withholds. The simplified circuit has the statements of the
    *  full one, so both read the one of the full circuit. */
   readonly gates: StructureGates;
@@ -204,12 +214,7 @@ function unevaluableCause(member: SearchData, at: UnevaluableAt, lead?: Unevalua
 /** Whether an expression reads only values the designer types and constants: it is the same at
  *  every value of a solved param. */
 const fixedIn = (doc: LinedSheet, expr: string): boolean =>
-  namesOf(expr).every((n) => {
-    const p = doc.params.find((q) => q.name === n);
-    if (p) return !engineSolved(p) && !p.hold;
-    // A constant's name is the constant unless the sheet defines it some other way.
-    return isConstantName(n) && !doc.equations.some((e) => e.name === n);
-  });
+  [...treeOf(doc).meanings(expr, '').values()].every(isTyped);
 
 /** One solved param as a search reads it: the range it may be searched in and where that range came
  *  from, and how messages name it. */
@@ -438,15 +443,18 @@ function idealBiasesOf(doc: LinedSheet, wiring: SolvedWiring | undefined): Map<s
   return idealBias;
 }
 
-/** The table each block chain below the top is sized on: the top's, or the one the last block on the
- *  way down that names a device resolves to. */
-export const tablesBelow =
-  ({ table, resolveDevice }: Asked) =>
-  (chain: readonly Member[]): DeviceTable | undefined => {
-    let t = table;
-    for (const b of chain) if (b.device !== undefined) t = resolveDevice?.(b.device);
-    return t;
+/** The table that each level of the tree is sized on: the top's, or the one that the last block on
+ *  the way down that names a device resolves to. */
+export function tablesBelow({
+  table,
+  resolveDevice,
+}: Asked): (at: Level) => DeviceTable | undefined {
+  const tableAt = ({ member, parent }: Level): DeviceTable | undefined => {
+    if (member?.device !== undefined) return resolveDevice?.(member.device);
+    return parent ? tableAt(parent) : table;
   };
+  return tableAt;
+}
 
 /**
  * The range of every solved or held param in the tree that states none and may go without one
@@ -462,7 +470,7 @@ export function rangesOfTree(asked: Asked): ReadonlyMap<string, FoundRange> {
   const written = writtenOf(doc);
   const params = paramsOfTree(written);
   const open = openRanges(written, params);
-  if (!open) return found;
+  if (!open.length) return found;
   const solved: string[] = [];
   const reach = new Map<string, [number, number]>();
   const values = new Map<string, number>();
@@ -486,7 +494,7 @@ export function rangesOfTree(asked: Asked): ReadonlyMap<string, FoundRange> {
     (a) => units.get(a),
   );
   /** The range read for one param, by its name in the walk. */
-  const read = (atom: string, lengths: Member[][] | undefined): FoundRange => {
+  const read = (atom: string, lengths: readonly Level[] | undefined): FoundRange => {
     const r = reads.get(atom);
     const sw = wiring?.wires.get(atom);
     if (r && 'range' in r && sw)
@@ -521,11 +529,7 @@ export function rangesOfTree(asked: Asked): ReadonlyMap<string, FoundRange> {
         `the longest the table reaches`,
     };
   };
-  const add = (o: OpenRanges, path: string): void => {
-    for (const [name, q] of o.params) found.set(`${path}${name}`, read(q.atom, q.lengths));
-    for (const [name, below] of o.blocks) add(below, `${path}${name}${PATH_SEP}`);
-  };
-  add(open, '');
+  for (const { id, atom, lengths } of open) found.set(id, read(atom, lengths));
   return found;
 }
 
@@ -2443,19 +2447,6 @@ function refuseOutside(ctx: SolveContext, solving: OpenSheet): void {
   });
 }
 
-/** The relations of a graph by the unknown each one determines, or by the param it is solved for. */
-const RELATIONS = new WeakMap<CircuitGraph, ReadonlyMap<string, StructureRelation>>();
-
-function relationsOf(graph: CircuitGraph): ReadonlyMap<string, StructureRelation> {
-  let known = RELATIONS.get(graph);
-  if (!known)
-    RELATIONS.set(
-      graph,
-      (known = new Map(graph.relations.map((x) => [x.determines ?? `p:${x.about}`, x]))),
-    );
-  return known;
-}
-
 /**
  * What the relation of the solved param `id` follows from, where something it reads, directly or
  * through other quantities, has no value whatever the searches find: the first such thing in the
@@ -2491,12 +2482,9 @@ function waitsOn(ctx: SolveContext, id: string, blocks = false): Origin | undefi
       if (from) return from;
     }
     // An output of a block whose sheet is not known is a name that nothing defines.
-    const at = x.unplaced ? levels.get(x.at ?? x.level) : undefined;
-    for (const n of at ? namesOf(x.expr) : []) {
-      const block = splitProvide(n)?.[0];
-      const member = at!.place.members.find((m) => m.name === block);
-      if (member && at!.unread.get(member)?.own)
-        return { level: `${at!.path}${member.name}${PATH_SEP}`, name: STRUCTURE };
+    for (const n of x.unplaced ?? []) {
+      const from = unknownBlock(levels, n);
+      if (from) return from;
     }
     return undefined;
   };
@@ -2836,11 +2824,9 @@ function refuseBeyondWires(ctx: SolveContext, { calculated }: OpenSheet, pass: P
     const tol = tolAt(u, x, solveTolRel);
     if (x >= wires[0] - tol && x <= wires[1] + tol) continue;
     const from = { level: u.path, name: u.p.name };
-    const rests = restsOn(graph, (r) => (r.determines === `p:${u.id}` ? [u.id] : []));
-    const relations = relationsOf(graph);
     const reads = (id: string): boolean => {
-      const relation = relations.get(`p:${id}`);
-      return relation !== undefined && rests(relation).has(u.id);
+      const relation = relationsOf(graph).get(`p:${id}`);
+      return relation !== undefined && restsOn(graph, relation).has(`p:${u.id}`);
     };
     const kept = ctx.failed.filter(
       (f) => !failedParams(f.failure).some((n) => reads(`${f.path}${n}`)),

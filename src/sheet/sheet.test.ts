@@ -1839,6 +1839,19 @@ describe('validateSheet — composition', () => {
     ]);
   });
 
+  it("does not ask for a value that the block provides, such as a constant's name", () => {
+    // The name k is the Boltzmann constant, so the block has no value of its own to give for it.
+    const doc: SheetDoc = {
+      title: 't',
+      polarity: 'n',
+      params: [],
+      equations: [{ name: 'a', expr: 'kid__k' }],
+      checks: [],
+      blocks: [{ name: 'kid', doc: boundDoc({ provides: ['gm', 'k'] }) }],
+    };
+    expect(validateSheet(doc).filter((x) => x.rule === 'sheet-provide-coverage')).toEqual([]);
+  });
+
   it('says so when a sheet with no givens claims to expose a name that does not exist', () => {
     const doc: SheetDoc = {
       title: 't',

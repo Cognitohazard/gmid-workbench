@@ -396,7 +396,7 @@ export function operatingPointAxis(grid: Grid, prefix: string, context: string):
  * inverted there, oriented for inversion. Both are pure functions of
  * the table and the length, so each is built once and read again by every later sizing on the
  * same table at the same length — the sheet engine sizes many devices on one cached table (see
- * sheet/eval.ts), and the solver sizes the same ones again on every probe.
+ * sheet/transistor.ts), and the solver sizes the same ones again on every probe.
  */
 interface LengthSlice {
   /** The length read: the one asked for, or the nearest end of the table's lengths. */

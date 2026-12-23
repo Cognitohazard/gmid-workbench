@@ -4,6 +4,42 @@
 import tseslint from 'typescript-eslint';
 import svelte from 'eslint-plugin-svelte';
 
+/**
+ * The files that read the names in an expression, each with its reason. Every other file asks the tree
+ * of the sheet (SheetTree in src/sheet/structure.ts) what a name stands for and what depends on what,
+ * so one rule answers both. A file that needs such an answer calls the tree and is not added here.
+ */
+const READS_NAMES = {
+  'src/expr/index.ts': 'finds the names',
+  'src/sheet/structure.ts':
+    'gives each name its meaning, and makes the graph of what depends on what',
+  'src/sheet/calculate.ts': 'evaluates an expression, with the value of each name from the graph',
+  'src/sheet/scalar.ts': 'evaluates an expression on values it is given',
+  'src/sheet/proof.ts':
+    'reads which way an expression moves, with the direction of each name from the graph',
+  'src/sheet/lines.ts': 'reads a block of one transistor as a line, which comes before the tree',
+  'src/sheet/circuit.ts': 'lists what a block whose sheet is not known would provide',
+  'src/sheet/types.ts': 'puts the operating axes in order, which are not in the graph',
+  'src/sheet/report.ts': 'says which name leaves an expression without a number',
+  'src/sheet/items.ts': 'says which name leaves an expression without a number',
+  'src/sheet/eval.ts': 'says which name leaves the value of a range end without a number',
+  'src/sheet/search.ts': 'lists the names that a relation shows on the screen',
+  'src/sheet/validate.ts':
+    'finds a form that an expression is written in, and gives reasons in the order of the names',
+  'src/sheet/propose.ts': 'finds a form that a hold is written in',
+  'src/sheet/properties.ts': 'reads the definition of a derived quantity',
+  'src/derive/index.ts': 'reads the definition of a derived quantity',
+  'src/derive/availability.ts': 'reads the definition of a derived quantity',
+  'src/derive/readernotes.ts': 'reads the definition of a derived quantity',
+  'src/lookup/index.ts': 'reads the definition of a derived quantity',
+  'src/qa/index.ts': 'reads the definition of a derived quantity',
+  'src/series/index.ts': 'reads the definition of a derived quantity',
+  'src/netlist/readers.ts': 'reads the definition of a derived quantity',
+  'src/netlist/values.ts': 'evaluates a value of a SPICE netlist',
+  'src/netlist/describe.ts': 'shows the expression that ties two sizes',
+  'src/picker/index.ts': 'finds the requirements whose limit is a typed target',
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -55,5 +91,30 @@ export default tseslint.config(
         { skipStrings: false, skipTemplates: false, skipComments: false, skipRegExps: false },
       ],
     },
+  },
+  {
+    files: ['src/**/*.ts', 'web/src/**/*.ts', 'web/src/**/*.svelte'],
+    ignores: ['**/*.test.ts', '**/*.fixtures.ts', ...Object.keys(READS_NAMES)],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          "ImportSpecifier[imported.name='namesOf']",
+          "MemberExpression[property.name='names'][object.property.name='compiled']",
+          "MemberExpression[property.name='names'][object.name='compiled']",
+          "MemberExpression[property.name='names'][object.callee.name='compileExpr']",
+          "MemberExpression[property.name='names'][object.callee.property.name='compile']",
+        ].map((selector) => ({
+          selector,
+          message:
+            'Ask the tree of the sheet (SheetTree) what an expression reads. READS_NAMES in eslint.config.js lists the files that read the names themselves.',
+        })),
+      ],
+    },
+  },
+  {
+    // eval.ts puts a result together from what the searches find, so it reads search.ts.
+    files: ['src/sheet/search.ts'],
+    rules: { 'no-restricted-imports': ['error', { patterns: ['./eval'] }] },
   },
 );
