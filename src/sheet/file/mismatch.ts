@@ -21,7 +21,10 @@ export interface Sized {
 
 /** The coefficients by the names that they have in an old sheet, with the values that a sheet states
  *  where its process gives none: 5 mV µm for V_TH, and 1 % µm for the current factor. */
-export const GENERIC: Readonly<Record<string, number>> = { avt: 5e-9, abeta: 1e-8 };
+export const GENERIC: ReadonlyMap<string, number> = new Map([
+  ['avt', 5e-9],
+  ['abeta', 1e-8],
+]);
 
 const CALL = new RegExp(`(?<![\\w.])(${Object.keys(QUANTITY).join('|')})\\s*\\(`, 'g');
 

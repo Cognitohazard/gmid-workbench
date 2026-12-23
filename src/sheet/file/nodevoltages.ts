@@ -51,13 +51,12 @@ export function nodeValues(tree: SheetTree, names: readonly string[]): Map<strin
  */
 export function heldBySource(tree: SheetTree, typed: readonly string[]): Set<string> {
   const flat = flatCircuit(tree.levels.values());
-  const [top, ...below] = flat.sheets;
+  const [top] = flat.sheets;
   const values = scalarScope(Object.fromEntries(tree.top.params.map((p) => [p.name, p.value])));
   // A source whose value needs a calculation counts as positive, which is how a sheet draws it.
   const currentOf = ({ element, sheet }: FlatElement): number =>
     (sheet === top ? valueIn(element.value, values) : undefined) ?? 1;
-  const asked = { ...flat, sheets: [{ ...top, doc: { ...top.doc, ports: [...typed] } }, ...below] };
-  const held = portsFedFromOutside(asked, currentOf);
+  const held = portsFedFromOutside(flat, currentOf, typed);
   const currents = currentsAt(flat);
   for (const node of typed)
     if (currents.get(node)?.every((c) => 'element' in c && c.element.element.kind === 'R'))

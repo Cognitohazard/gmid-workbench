@@ -28,7 +28,7 @@ import {
 } from '../lines';
 import { statesWiring } from '../flat';
 import { sanitizeSheet, sheetRefusal } from '../load';
-import { resolveSheetRefs, type SheetRefIndex } from '../resolve';
+import { resolveSheetRefs, type SheetRefHit, type SheetRefIndex } from '../resolve';
 import { treeOf, type SheetTree } from '../structure';
 import {
   DEVICE_NAMES,
@@ -41,14 +41,17 @@ import {
   isObject,
   splitProvide,
   type DeviceNodes,
+  type SheetBlock,
   type SheetCheck,
   type SheetDoc,
+  type SheetGivens,
   type SheetSimplification,
   type SheetVar,
 } from '../types';
+import { asBlock, type BlockSheet } from './asblock';
 import {
   FILE_VERSION,
-  QUANTITIES,
+  expressionsOf,
   type Expression,
   type FileBlock,
   type FileCheck,
@@ -66,8 +69,9 @@ import {
   type FileTransistor,
 } from './form';
 import { GENERIC, MISMATCH, withMismatch, type Sized } from './mismatch';
-import { nodeOfVoltage, nodeVoltage, reads, withDots, withNames } from './names';
+import { nodeVoltage, reads, withDots, withJoinedNames, withNames } from './names';
 import { hasOneCurrent, heldBySource, nodeValues } from './nodevoltages';
+import { readSheet } from './read';
 
 // ---------------------------------------------------------------------------------------------
 // What goes in and what comes out
@@ -86,8 +90,9 @@ export interface Given {
 }
 
 export interface ConvertOptions {
-  readonly given: (sheet: SheetDoc) => Given;
-  /** The sheets that a block can name in `ref`. */
+  readonly given: (sheet: LinedSheet) => Given;
+  /** The sheets that a block can name in `ref`. One that is a file of this format comes as it is, with
+   *  the sheets that it carries. */
   readonly library?: SheetRefIndex;
   /** The version of a sheet of the library, which a copy taken from there keeps. */
   readonly versionOf?: (ref: string) => string | undefined;
@@ -157,26 +162,38 @@ export interface Converted {
  */
 export function convertSheet(raw: unknown, options: ConvertOptions): Converted {
   const report = { removed: [], toSet: [], sweeps: [] };
-  if (isObject(raw) && raw.formatVersion === FILE_VERSION)
-    return { file: raw as unknown as FileSheet, report };
+  if (isNew(raw)) return { file: raw, report };
   const refused = sheetRefusal(raw);
   if (refused !== undefined) return { refused, report };
   const lost: string[] = [];
   const doc = sanitizeSheet(raw, 0, lost);
   if (!doc) return { refused: 'The file is not a sheet. Load a sheet file.', report };
-  const { library } = options;
-  const run: Run = { ...options, report };
+  const { library = new Map() } = options;
+  const run: Run = { ...options, library, report };
   run.report.toSet.push(...lost.map((what): ToSet => ({ what, why: 'damaged' })));
-  const whole = library ? resolveSheetRefs(doc, library).doc : doc;
+  // A sheet in the library that is a file of this format needs no conversion (readBlock).
+  const old = new Map([...library].filter(([, hit]) => !isNew(sheetOf(hit))));
+  const whole = resolveSheetRefs(doc, old).doc;
   return { file: new Conversion(whole, doc, run, options.path).file, report };
 }
 
+const isNew = (sheet: unknown): sheet is FileSheet =>
+  isObject(sheet) && sheet.formatVersion === FILE_VERSION;
+
+const sheetOf = (hit: SheetRefHit | undefined): unknown =>
+  hit && 'doc' in hit ? hit.doc : undefined;
+
 /** What the conversions of a sheet and of its blocks share. */
 interface Run extends ConvertOptions {
+  readonly library: SheetRefIndex;
   readonly report: { removed: Removed[]; toSet: ToSet[]; sweeps: Sweep[] };
 }
 
-/** The names of the sheets' own transistors in the library. Any other sheet's own is `M1`. */
+/** What an object holds under a name that the author of a sheet chose. */
+const heldIn = <V>(values: Readonly<Record<string, V>> | undefined, name: string): V | undefined =>
+  values && Object.hasOwn(values, name) ? values[name] : undefined;
+
+/** The names of the sheets' own transistors in the library. Any other sheet's own is OWN_NAME. */
 export const OWN_NAMES: Readonly<Record<string, string>> = {
   'applications/gm-c-filter-pole': 'in',
   'applications/ldo-pass-device-error-amp': 'pass',
@@ -204,6 +221,8 @@ export const OWN_NAMES: Readonly<Record<string, string>> = {
   'stages/source-degenerated-cs-amp': 'in',
   'stages/source-follower': 'in',
 };
+const OWN_NAME = 'M1';
+const ownName = (path = ''): string => heldIn(OWN_NAMES, path) ?? OWN_NAME;
 
 // ---------------------------------------------------------------------------------------------
 // One sheet
@@ -220,6 +239,17 @@ const TERMINAL_VOLTAGES: Readonly<Record<string, readonly ['g' | 'd' | 's', 's' 
 /** The units of a value that the designer has to give a range for, because no table limits it, are all
  *  but these: a length, a voltage and gm/ID. */
 const LIMITED_BY_TABLE: ReadonlySet<string | undefined> = new Set(['m', 'V', '1/V', 'S/A']);
+
+/** The keys of an old sheet whose text is for its reader. */
+const PROSE: ReadonlySet<string> = new Set([
+  'title',
+  'description',
+  'label',
+  'note',
+  'justification',
+  'unit',
+  'displayUnit',
+]);
 
 /** An entry without the keys that it has no value for. */
 const only = <T extends object>(entry: T): T =>
@@ -242,28 +272,27 @@ interface Source {
 /** A sheet that blocks use. */
 interface Copy {
   readonly name: string;
-  /** The old sheet as text. Two blocks with one text use one copy. */
+  /** The sheet as it came. Two blocks with one text use one copy. */
   readonly text: string;
-  readonly sheet: Conversion;
   readonly libraryVersion?: string;
+  readonly file: FileSheet;
+  readonly as: BlockSheet;
 }
 
 class Conversion {
   readonly file: FileSheet;
-  /** What the new sheet calls each name that the old one provides. */
-  readonly provided = new Map<string, string>();
-  /** The params that the new sheet doesn't have, so that a parent can't set them. */
-  readonly gone = new Map<string, RemovedWhy>();
-  /** The params that are only the voltage of a port, or the current that comes in there. `id` is the
-   *  transistor current that it is. */
-  readonly atPort = new Map<string, { readonly port: string; readonly id?: string }>();
+  /** The name of the sheet's own transistor. */
+  readonly own: string;
 
+  /** The old sheet, with the names that its blocks have in the new format, and without their sheets. */
+  private readonly doc: SheetDoc;
   private readonly lines: LinedSheet;
   private readonly tree: SheetTree;
   private readonly given: Given;
   /** Whether the sheet is a circuit, so that nodes give the voltages of its transistors. */
   private readonly wired: boolean;
-  private readonly own: string;
+  /** Why the new sheet doesn't have a param. */
+  private readonly gone = new Map<string, RemovedWhy>();
   /** The sheets that the blocks use, by their names in this file. */
   private readonly copies = new Map<string, Copy>();
   /** The sheet of each block. */
@@ -281,11 +310,9 @@ class Conversion {
   private readonly required = new Map<string, Expression>();
   private readonly reading = new Set<string>();
   private readonly sources: Source[] = [];
-  /** The transistors that state their sizes. */
-  private sized: readonly FileSized[] = [];
 
   constructor(
-    private readonly doc: SheetDoc,
+    private readonly old: SheetDoc,
     /** The sheet as it is stored, where a block with a `ref` alone holds no sheet. */
     private readonly stored: SheetDoc,
     private readonly run: Run,
@@ -294,15 +321,54 @@ class Conversion {
     /** The name of the copy in the report. */
     private readonly copy?: string,
   ) {
-    this.lines = linesOf(doc);
+    const { blocks } = linesOf(old);
+    for (const block of blocks) this.readBlock(block);
+    this.doc = this.withNewBlocks(blocks.map((b) => b.at));
+    const lines = linesOf(this.doc);
+    this.lines = {
+      ...lines,
+      blocks: lines.blocks.map((b) => only({ ...b, doc: this.linesInside(b) })),
+    };
     this.tree = treeOf(this.lines);
-    this.given = run.given(doc);
+    this.given = run.given(this.lines);
     this.wired = statesWiring(this.lines);
-    const names = [...this.lines.transistors, ...this.lines.blocks].map((x) => x.name);
-    this.own = this.free((path && OWN_NAMES[path]) || 'M1', names);
-    for (const block of this.lines.blocks) this.readBlock(block);
+    this.own = this.free(ownName(path), this.members());
     this.readValues();
     this.file = this.write();
+  }
+
+  /** The lines of the sheet of a block, with each voltage that this sheet sets at one of its ports. */
+  private linesInside({ name, params = {} }: LinedBlock): LinedSheet | undefined {
+    const { lines, atPort = [] } = this.blocks.get(name)?.as ?? {};
+    const set = [...atPort].flatMap(([key, { port, current }]) =>
+      current === undefined && heldIn(params, key) !== undefined ? [[port, key]] : [],
+    );
+    return lines && { ...lines, levels: { ...lines.levels, ...Object.fromEntries(set) } };
+  }
+
+  /** The old sheet as it would be with each block in the new format: it reads `bias__ref__W` where it
+   *  read `bias__W`. The blocks at the indexes `at` have a sheet of their own, which goes. */
+  private withNewBlocks(at: readonly number[]): SheetDoc {
+    const { blocks } = this.old;
+    const bare = blocks?.map((b, i) => (at.includes(i) ? only({ ...b, doc: undefined }) : b));
+    const renamed = (x: unknown): unknown => {
+      if (typeof x === 'string') return this.newNames(x);
+      if (Array.isArray(x)) return x.map(renamed);
+      if (!isObject(x)) return x;
+      return Object.fromEntries(
+        Object.entries(x).map(([k, v]) => [k, PROSE.has(k) ? v : renamed(v)]),
+      );
+    };
+    return renamed(only({ ...this.old, blocks: bare })) as SheetDoc;
+  }
+
+  /** An expression with each quantity of a block under the name that the new sheet of the block has. */
+  private newNames(expr: string): string {
+    return withNames(expr, (name) => {
+      const [block, inside] = splitProvide(name) ?? [];
+      const as = block && inside && this.blocks.get(block)?.as.newName(inside);
+      return as ? withJoinedNames(`${block}.${as}`) : name;
+    });
   }
 
   /** `name`, or with a number behind it where the sheet has something of that name. */
@@ -354,18 +420,23 @@ class Conversion {
   /** What the new sheet calls the scalar `name` of one of its transistors or blocks. */
   private memberName(member: string, name: string): string {
     const plain = `${member}.${withDots(name)}`;
-    const line = this.lines.transistors.find((t) => t.name === member);
-    if (!line) {
-      const provided = this.blocks.get(member)?.sheet.provided.get(name);
-      return provided === undefined ? plain : `${member}.${provided}`;
-    }
-    const entry = line.entries.find((p) => p.name === name);
-    const value = this.tree.meaning(name, `${member}${PATH_SEP}`).kind === 'param' && entry;
-    if (!value || this.reading.has(plain)) return plain;
+    const small = this.smallSheet(this.lines.transistors.find((t) => t.name === member));
+    const value = small?.doc.params.find((p) => p.name === name)?.value;
+    const isValue = this.tree.meaning(name, `${member}${PATH_SEP}`).kind === 'param';
+    if (value === undefined || !isValue || this.reading.has(plain)) return plain;
     this.reading.add(plain);
-    const said = this.say(line.params?.[name] ?? value.value, false);
+    const said = this.say(heldIn(small?.params, name) ?? value, false);
     this.reading.delete(plain);
     return String(said);
+  }
+
+  /** The block of the old sheet that holds a transistor in a small sheet. The sheet's own transistor
+   *  has none. */
+  private smallSheet(
+    line: TransistorLine | undefined,
+  ): (SheetBlock & { doc: SheetDoc }) | undefined {
+    const block = line?.at === undefined ? undefined : this.doc.blocks?.[line.at];
+    return block?.doc && { ...block, doc: block.doc };
   }
 
   /** Whether an expression reads the param `name`, also through the equations of the sheet. */
@@ -593,7 +664,7 @@ class Conversion {
 
   private transistor(line: TransistorLine): FileTransistor[] {
     const name = line.name || this.own;
-    const doc = line.block?.doc;
+    const doc = this.smallSheet(line)?.doc;
     const written = this.wired
       ? placementsOf(line.name ? line.nodes : this.doc.nodes)?.filter((n) =>
           [n.d, n.g, n.s, n.b].every((node) => typeof node === 'string'),
@@ -618,8 +689,9 @@ class Conversion {
         });
       else if (!isVoltage || !placements.length) {
         states[quantity] = this.say(expr, false);
-        const entry = line.entries.find((p) => p.name === line.states[quantity]?.written.trim());
-        if (entry?.note) notes.push(`${quantity}: ${entry.note}`);
+        const by = String(doc?.givens?.[quantity as keyof SheetGivens]).trim();
+        const note = doc?.params.find((p) => p.name === by)?.note;
+        if (note) notes.push(`${quantity}: ${note}`);
       } else if (this.hasKnownSign(line, expr))
         for (const on of placements) this.voltage(line, on, quantity, expr);
       else this.toSet({ what, is: this.say(expr, false), why: 'no form' });
@@ -655,8 +727,9 @@ class Conversion {
   /** Whether a node is a port where one transistor alone conducts. The typed current of that one is
    *  then the current from outside. */
   private isFed(node: string): boolean {
-    const { ports, levels = {} } = this.lines;
-    return !!ports?.includes(node) && !(node in levels) && hasOneCurrent(this.tree, node);
+    const { ports, levels } = this.lines;
+    const isOpen = !!ports?.includes(node) && heldIn(levels, node) === undefined;
+    return isOpen && hasOneCurrent(this.tree, node);
   }
 
   private members(): string[] {
@@ -683,24 +756,36 @@ class Conversion {
 
   // --- the blocks ------------------------------------------------------------------------------
 
-  /** Converts the sheet of a block, once for each sheet, and gives it a name in this file. */
+  /** Reads the sheet of a block, once for each sheet, and gives it a name in this file. A sheet of
+   *  this format from the library stays as it is, and any other is converted. */
   private readBlock({ name: block, ref, at }: LinedBlock): void {
-    const doc = this.doc.blocks?.[at]?.doc;
+    const { library, versionOf } = this.run;
+    const hit = ref === undefined ? undefined : library.get(ref);
+    const found = sheetOf(hit);
+    const doc = this.old.blocks?.[at]?.doc ?? (isNew(found) ? found : undefined);
     if (!doc || this.blocks.has(block)) return;
+    // A file with a mistake in it is not used, and its block is listed as one without a sheet.
+    if (isNew(doc) && readSheet(doc).findings.length) return;
+    // The library has a sheet under its whole path, and a `ref` can also give the last part alone.
+    const path = (hit && [...library].find(([, sheet]) => sheet === hit)?.[0]) ?? ref;
     const text = JSON.stringify(doc);
-    const base = ref ?? block;
+    const base = path ?? block;
     let name = base;
     for (let i = 2; (this.copies.get(name)?.text ?? text) !== text; i++) name = `${base}-${i}`;
     if (name !== base) this.removed({ what: `${block}.ref`, is: base, why: 'other sheet' });
     let copy = this.copies.get(name);
     if (!copy) {
-      const own = this.stored.blocks?.[at]?.doc;
-      const hit = own || ref === undefined ? undefined : this.run.library?.get(ref);
-      const stored = own ?? (hit && 'doc' in hit ? hit.doc : doc);
-      const path = this.copy === undefined ? name : `${this.copy}, ${name}`;
-      const sheet = new Conversion(doc, stored, this.run, ref, path);
-      const libraryVersion = own || ref === undefined ? undefined : this.run.versionOf?.(ref);
-      copy = { name, text, sheet, libraryVersion };
+      const embedded = this.stored.blocks?.[at]?.doc;
+      const inReport = this.copy === undefined ? name : `${this.copy}, ${name}`;
+      let file: FileSheet;
+      let own = ownName(path);
+      if (isNew(doc)) file = doc;
+      else {
+        const stored = embedded ?? (hit && 'doc' in hit ? hit.doc : doc);
+        ({ file, own } = new Conversion(doc, stored, this.run, path, inReport));
+      }
+      const libraryVersion = embedded || path === undefined ? undefined : versionOf?.(path);
+      copy = { name, text, libraryVersion, file, as: asBlock(file, own) };
       this.copies.set(name, copy);
     }
     this.blocks.set(block, copy);
@@ -709,24 +794,21 @@ class Conversion {
   private block(block: LinedBlock): FileBlock {
     const { name, ref, device, ports, nodes } = block;
     const copy = this.blocks.get(name);
-    const sheet = copy?.sheet;
     if (!copy) this.toSet({ what: name, is: ref, why: 'no sheet' });
     if (nodes !== undefined) this.toSet({ what: name, is: JSON.stringify(nodes), why: 'no form' });
     const params: [string, Expression][] = [];
     for (const [key, expr] of Object.entries(block.params ?? {})) {
-      const said = this.say(expr, false);
-      const why = sheet?.gone.get(key);
-      const outside = sheet?.atPort.get(key);
-      const node = outside && ports?.[outside.port];
-      if (outside && !node)
-        this.toSet({ what: `${name}.${outside.port}`, is: said, why: 'not set' });
-      else if (outside?.id)
-        this.removed({ what: `${name}.${outside.id}`, is: said, why: 'current' });
-      else if (node) this.removed({ what: nodeVoltage(node), is: said, why: 'nodes' });
-      else if (why === undefined) params.push([key, said]);
-      else if (key in GENERIC && said !== GENERIC[key] && !(said === key && this.isGeneric(key)))
-        this.toSet({ what: `${name}.${key}`, is: said, why: 'coefficient' });
-      else this.removed({ what: `${name}.${key}`, is: said, why });
+      const is = this.say(expr, false);
+      const at = copy?.as.atPort.get(key);
+      const node = at && heldIn(ports, at.port);
+      if (at && !node) this.toSet({ what: `${name}.${at.port}`, is, why: 'not set' });
+      else if (at?.current) this.removed({ what: `${name}.${at.current}`, is, why: 'current' });
+      else if (node) this.removed({ what: nodeVoltage(node), is, why: 'nodes' });
+      else if (!copy || copy.as.params.has(key)) params.push([key, is]);
+      else if (!GENERIC.has(key)) this.removed({ what: `${name}.${key}`, is, why: 'unread' });
+      else if (is === GENERIC.get(key) || (is === key && this.isGeneric(key)))
+        this.removed({ what: `${name}.${key}`, is, why: 'table' });
+      else this.toSet({ what: `${name}.${key}`, is, why: 'coefficient' });
     }
     return only({
       name,
@@ -738,49 +820,26 @@ class Conversion {
     });
   }
 
-  /** The params that only the voltage or the current from outside at a port reads. Those count where
-   *  the sheet is used alone, so a parent has no value to pass. */
-  private portValues(file: FileSheet): void {
-    const { params = [], ports, imposed = {}, required = {} } = file;
-    const outside = [
-      ...Object.entries(imposed).map(([port, value]) => ({ port, value, id: undefined })),
-      ...Object.entries(required).map(([left, value]) => ({
-        port: nodeOfVoltage(left) ?? '',
-        value,
-        id: undefined,
-      })),
-      ...this.sources,
-    ];
-    const others = [
-      ...expressionsOf({ ...file, elements: file.elements?.filter((e) => !e.testbench) }),
-      ...Object.keys(required),
-    ];
-    for (const { name } of params) {
-      const [first, ...more] = outside.filter(({ value }) => reads(String(value), name));
-      if (!first || more.length || first.value !== name || !ports?.includes(first.port)) continue;
-      if (!others.some((x) => reads(String(x), name)))
-        this.atPort.set(name, only({ port: first.port, id: first.id }));
-    }
-  }
-
   // --- the results -----------------------------------------------------------------------------
 
-  /** The transistors of this sheet as an equation of `parent` reads them, where `passed` gives what
-   *  the parent sets for each param. */
-  private sizedIn(block: string, passed: ReadonlyMap<string, Expression>): Sized[] {
-    const inParent = (x: unknown): Expression | undefined => passed.get(String(x));
-    return this.sized.map((t) => ({
-      name: `${block}.${t.name}`,
-      W: inParent(t.W),
-      L: inParent(t.L),
-      gm_id: inParent(t.gm_id),
-    }));
+  /** The transistors of the blocks as an equation of this sheet reads them. */
+  private sizedIn(blocks: readonly FileBlock[]): Sized[] {
+    return blocks.flatMap(({ name, params = {} }) => {
+      const passed = (x: Expression | undefined): Expression | undefined =>
+        heldIn(params, String(x));
+      return (this.blocks.get(name)?.as.sized ?? []).map((t) => ({
+        name: `${name}.${t.name}`,
+        W: passed(t.W),
+        L: passed(t.L),
+        gm_id: passed(t.gm_id),
+      }));
+    });
   }
 
   /** Whether a mismatch coefficient of this sheet has the value that a table without one gets. */
   private isGeneric(name: string): boolean {
     const p = this.lines.params.find((x) => x.name === name);
-    return !!p && p.value === GENERIC[name] && !solvedRelation(p);
+    return !!p && p.value === GENERIC.get(name) && !solvedRelation(p);
   }
 
   private check(c: SheetCheck): FileCheck {
@@ -796,18 +855,15 @@ class Conversion {
    * transistor from the W and the gm/ID that this sheet provides, so with those two it provides the
    * mismatch as well.
    */
-  private provides(): string[] | undefined {
-    const names = this.doc.provides?.map((name) => {
-      const said = String(this.say(name));
-      let as = said;
-      if (!/^\w+(\.\w+)*$/.test(said) || NUMBER.test(said)) {
-        as = name.replaceAll(PROVIDE_SEP, '_');
-        this.equations.push({ name: as, expr: numeric(said) });
-      }
-      this.provided.set(name, as);
+  private provides(own: readonly FileSized[]): string[] | undefined {
+    const names = this.old.provides?.map((name) => {
+      const said = String(this.say(this.newNames(name)));
+      if (said === withDots(name) || said === `${this.own}.${name}`) return said;
+      const as = name.replaceAll(PROVIDE_SEP, '_');
+      this.equations.push({ name: as, expr: numeric(said) });
       return as;
     });
-    const mismatch = this.sized
+    const mismatch = own
       .filter((t) => ['W', 'gm_id'].every((q) => names?.includes(`${t.name}.${q}`)))
       .flatMap((t) => MISMATCH.map((q) => `${t.name}.${q}`));
     return names && [...names, ...mismatch];
@@ -833,6 +889,13 @@ class Conversion {
     return out.length ? Object.fromEntries(out) : undefined;
   }
 
+  /**
+   * The new file. The steps stand in the order that they need:
+   * - `param` takes a repeated statement for an open choice (`used`), and `transistor` then doesn't
+   *   report it as removed.
+   * - `transistor` finds the currents from outside (`sources`), which become elements.
+   * - `param` and `provides` add equations.
+   */
   private write(): FileSheet {
     const { doc, lines } = this;
     this.levels();
@@ -845,16 +908,10 @@ class Conversion {
       ...(doc.elements ?? []).map((e) => only({ ...e, value: this.say(e.value) })),
       ...this.sources.map((source) => this.sourceAt(source)),
     ];
-    this.sized = transistors.filter((t): t is FileSized => !('placed' in t));
-    const provides = this.provides();
-    const sized = [
-      ...this.sized,
-      ...blocks.flatMap(({ name, params = {} }) => {
-        const passed = new Map(Object.entries(params));
-        return this.blocks.get(name)?.sheet.sizedIn(name, passed) ?? [];
-      }),
-    ];
-    const generic = Object.keys(GENERIC).every((k) => this.isGeneric(k));
+    const own = transistors.filter((t): t is FileSized => t.placed === undefined);
+    const provides = this.provides(own);
+    const sized = [...own, ...this.sizedIn(blocks)];
+    const generic = [...GENERIC.keys()].every((k) => this.isGeneric(k));
     const mismatch = (x: Expression): Expression =>
       generic && typeof x === 'string' ? withMismatch(x, sized) : x;
     const equations = [
@@ -871,8 +928,8 @@ class Conversion {
       this.toSet({ what: nodeVoltage(node), why: 'too many' });
     for (const node of this.given.notSet ?? [])
       this.toSet({ what: nodeVoltage(node), why: 'not set' });
-    const sheets = [...this.copies.values()].map(({ name, libraryVersion, sheet }): FileCopy =>
-      only({ name, libraryVersion, sheet: sheet.file }),
+    const sheets = [...this.copies.values()].map(({ name, libraryVersion, file }): FileCopy =>
+      only({ name, libraryVersion, sheet: file }),
     );
     const some = <T>(list: readonly T[]): T[] | undefined => (list.length ? [...list] : undefined);
     const names = <T>(map: ReadonlyMap<string, T>): Record<string, T> | undefined =>
@@ -898,50 +955,22 @@ class Conversion {
       sheets: some(sheets),
       metadata: sweeps && { sweeps },
     });
-    this.portValues(file);
     return this.withoutCoefficients(file, generic);
   }
 
   /** Leaves out each mismatch coefficient that nothing reads any more. One that is still read stays a
    *  typed value of the designer, because no table states it. */
   private withoutCoefficients(file: FileSheet, generic: boolean): FileSheet {
-    const { params, imposed = {}, required = {} } = file;
-    const all = [
-      ...expressionsOf(file),
-      ...Object.values(imposed),
-      ...Object.entries(required).flat(),
-    ];
-    const kept = params?.filter(({ name, value }) => {
-      if (!(name in GENERIC)) return true;
+    const all = expressionsOf(file);
+    const kept = file.params?.filter(({ name, value }) => {
+      if (!GENERIC.has(name)) return true;
       if (!generic || all.some((x) => reads(String(x), name))) {
         this.toSet({ what: name, is: value, why: 'coefficient' });
         return true;
       }
-      this.gone.set(name, 'table');
       this.removed({ what: name, is: value, why: 'table' });
       return false;
     });
     return only({ ...file, params: kept });
   }
-}
-
-/** Every expression of a sheet, without those of its node voltages. */
-function expressionsOf(file: FileSheet): Expression[] {
-  const { params = [], blocks = [], transistors = [], elements = [] } = file;
-  const { equations = [], checks = [], provides = [] } = file;
-  const simplified = [file, ...blocks, ...transistors].flatMap(
-    (x) => (x as Pick<FileSheet, 'simplifications'>).simplifications ?? [],
-  );
-  return [
-    ...params.flatMap((p) => Object.values(('operatingRange' in p && p.operatingRange) || {})),
-    ...blocks.flatMap((b) => Object.values(b.params ?? {})),
-    ...transistors.flatMap((t) =>
-      Object.entries(t).flatMap(([k, v]) => (QUANTITIES.includes(k) ? [v as Expression] : [])),
-    ),
-    ...elements.flatMap((e) => ('value' in e ? [e.value] : [])),
-    ...equations.map((e) => e.expr),
-    ...checks.flatMap((c) => [c.lhs, c.rhs]),
-    ...simplified.flatMap((s) => (typeof s !== 'string' && s.vds !== undefined ? [s.vds] : [])),
-    ...provides,
-  ];
 }

@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { REFS, libraryEntries } from '../library.fixtures';
-import { linesOf, ownLine } from '../lines';
+import { linesOf, ownLine, type LinedSheet } from '../lines';
+import { buildSheetRefIndex } from '../resolve';
 import type { SheetDoc } from '../types';
 import { convertSheet, OWN_NAMES, type ConvertOptions, type Given } from './convert';
 import { example, numbersFrom } from './file.fixtures';
@@ -12,8 +13,7 @@ import { readSheet } from './read';
 import { writeSheet } from './write';
 
 /** What the circuit of a sheet gives, where only the statements in `kept` are decisions. */
-function givenBut(sheet: SheetDoc, kept: readonly string[]): Pick<Given, 'repeated'> {
-  const lines = linesOf(sheet);
+function givenBut(lines: LinedSheet, kept: readonly string[]): Pick<Given, 'repeated'> {
   const every = [
     ...lines.transistors.flatMap(({ name, states }) =>
       Object.keys(states).map((q) => (name ? `d:${name}.${q}` : `d:${q}`)),
@@ -343,10 +343,69 @@ describe('the sheets of the blocks', () => {
     expect(report.removed).toContainEqual({ what: 'b.ref', is: REF, why: 'other sheet' });
   });
 
+  it('have the whole path of the library as their name, also where a block gives the last part', () => {
+    const short = bias('a', { ref: 'nmos-bias-reference' });
+    const { file } = convert(old({ blocks: [short, bias('b')] }), [], { library: REFS });
+    expect(file!.sheets!.map((s) => s.name)).toEqual([REF]);
+    expect(file!.blocks!.map((b) => b.ref)).toEqual([REF, REF]);
+    expect(file!.sheets![0].sheet.transistors!.map((t) => t.name)).toEqual(['ref']);
+  });
+
   it('are still to find where neither the block nor the library has one', () => {
     const { file, report } = convert(old({ blocks: [bias('a')] }));
     expect(file!.sheets).toBeUndefined();
     expect(report.toSet).toEqual([{ what: 'a', is: REF, why: 'no sheet' }]);
+  });
+});
+
+describe('a library that is in the new format', () => {
+  const files = entries.map(({ path, doc }) => ({
+    path,
+    doc: convertSheet(doc, { ...inLibrary, path }).file as unknown as SheetDoc,
+  }));
+  const library = buildSheetRefIndex(files);
+
+  it.each(entries.filter((e) => e.doc.blocks?.length).map((e) => e.path))(
+    'gives the file of %s that the old library gives',
+    (path) => {
+      const { doc } = entries.find((e) => e.path === path)!;
+      const { file, report } = convertSheet(doc, { ...inLibrary, library, path });
+      expect(file).toEqual(converted(path).file);
+      expect(report.toSet).toEqual(converted(path).report.toSet.filter((t) => !t.sheet));
+    },
+  );
+
+  const REF = 'mirrors-bias/nmos-bias-reference';
+  const withBias = (file: unknown) =>
+    convert(
+      old({
+        blocks: [
+          { name: 'a', ref: REF, ports: { vdd: 'vdd', vb: 'a' }, params: { I_ref: 'I1', x: '2' } },
+        ],
+        equations: [{ name: 'y', expr: 'a__W' }],
+      }),
+      [],
+      { library: buildSheetRefIndex([{ path: REF, doc: file as SheetDoc }]) },
+    );
+  const bias = files.find((f) => f.path === REF)!.doc as unknown as FileSheet;
+
+  it('passes a value that any key of the block reads, and names one that the block does not have', () => {
+    const { file, report } = withBias(bias);
+    expect(file!.blocks![0].params).toEqual({ I_ref: 'I1' });
+    expect(file!.equations).toEqual([{ name: 'y', expr: 'a.ref.W' }]);
+    expect(report.removed).toContainEqual({ what: 'a.x', is: 2, why: 'unread' });
+
+    const x = { name: 'x', owner: 'spec', value: 0.05 };
+    const own = { ...bias, params: [...bias.params!, x], imposed: { vdd: 'x' } };
+    const passed = (over: object) => withBias({ ...own, ...over }).file!.blocks![0].params?.x;
+    expect(passed({})).toBeUndefined();
+    expect(passed({ headroom: { min: 'x', kind: 'advisory' } })).toBe(2);
+    expect(passed({ goal: { min: 'x*ref.W' } })).toBe(2);
+  });
+
+  it('lists a block whose file has a mistake in it as one without a sheet', () => {
+    const { report } = withBias({ ...bias, params: 5 });
+    expect(report.toSet).toContainEqual({ what: 'a', is: REF, why: 'no sheet' });
   });
 });
 
@@ -394,7 +453,7 @@ describe('what comes in', () => {
           else holder[key] = `${String(holder[key])} + nosuch`;
         }
         const share = next();
-        const given = (s: SheetDoc): Given => ({
+        const given = (s: LinedSheet): Given => ({
           repeated: new Set([...givenBut(s, []).repeated].filter(() => next() < share)),
         });
         const { file, refused } = convertSheet(sheet, { given, library: REFS, path });
