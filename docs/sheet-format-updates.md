@@ -18,7 +18,7 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 **Say what sets the gate of a device in a corner check.** A device can have a gate voltage and a current but no width. In a corner check, the tool keeps its width and current, unless a `hold` balances its current. Validation gives the warning `sheet-ideal-current` when the sheet does not say which, except for a diode connection.
 
-**Give the slope of the flicker noise to a noise over a band.** `noise_rms`, and `integratedNoise` of the core, take the slope as their fifth argument. A call with four arguments gives no number, and the message says what to add. Add the `ef` of the device whose corner the call reads, for example `M1__ef`.
+**Give the slope of the flicker noise to a noise over a band.** `noise_rms`, and `integratedNoise` of the core, take the slope as their fifth argument. In a sheet, a call of `noise_rms` with four arguments gives no number, and the message says what to add. In a script, a call of `integratedNoise` with four arguments throws an error. Add the `ef` of the device whose corner the call reads, for example `M1__ef`.
 
 **Check the outputs that you read from a library sheet.** The library draws bias references and cascode bias branches as child sheets. It also has no `provides` entries that nothing reads. If your sheet reads an output of a library sheet by reference, check that the name exists.
 
