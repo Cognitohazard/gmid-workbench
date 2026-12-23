@@ -684,7 +684,7 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
     // from the mirror error too, so the error is calculated from it and only I_bias is searched.
     expect(res.values.mpm__id).toBe(res.values.m1__id);
     expect(res.values.mir_err).toBeCloseTo(res.values.mpm__id! / res.values.mpd__id! - 1, 14);
-    const searched = res.items!.filter((i) => i.kind === 'search' && i.attributes);
+    const searched = res.items!.filter((i) => 'attributes' in i && i.attributes?.kind === 'search');
     expect(searched.map((i) => i.name)).toEqual(['I_bias']);
     // The mirror's V_GS is read off the table at gm/ID 8, so it carries the interpolation error.
     expect(relErr(res.values.V_dm2, 1.8 - vgs1)).toBeLessThan(1e-4);

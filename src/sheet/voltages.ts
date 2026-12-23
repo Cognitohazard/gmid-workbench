@@ -1,14 +1,8 @@
-// What gives each node of a circuit its voltage. A netlist and the voltages that a sheet writes are
-// statements about pairs of nodes: a source holds a node, a transistor's V_DS puts its drain above its
-// source. One statement gives each node its voltage, in the order that a designer uses: a source, a
-// node voltage that the sheet names, the V_GS of a sized transistor above a source that is known, and
-// then any other voltage that the sheet types for a transistor. V_DS, V_SB and V_GS of each transistor
-// are then differences of node voltages. A statement that gives no node is left over, and the check of
-// the wiring compares it with the two nodes.
-//
-// The choice reads what depends on what and no values, so it is made once for each structure. A
-// statement that needs the node itself gives it only where no other statement can. The graph then has a
-// loop, which its check reports. Pure; zero DOM.
+// What a netlist and the lines of a sheet say about the voltages of the nodes, as statements about pairs
+// of nodes: a source holds a node, a transistor's V_DS puts its drain above its source, and Ohm's law
+// puts one end of a resistor above the other. One statement gives each node its voltage (plan.ts). V_DS,
+// V_SB and V_GS of each transistor are then differences of node voltages. A statement that gives no node
+// is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
 import { REF, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
 import { axisPoly, givenPlace, sourceOf, type Forms } from './forms';
