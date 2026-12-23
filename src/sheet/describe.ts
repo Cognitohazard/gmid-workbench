@@ -745,6 +745,10 @@ function checkLine(c: TableCheckRecord): Line {
   return t`${part} was checked at every table point in its drain-current range, and between them.`;
 }
 
+/** That nothing shows which way a relation moves with its unknown. */
+const notOneWay = (d: SearchData): Line =>
+  t`The engine did not show that ${sidesOf(d.relation).lhs} minus ${sidesOf(d.relation).rhs} only rises or only falls.`;
+
 /** Why a search over the physical range, both ends read, is not a proof: the first condition that
  *  failed, with the fix where one exists. */
 function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
@@ -834,8 +838,10 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return [t`${ex(r.expr)} has no value at an end of the range.`];
     case 'unknown-name':
       return [t`The engine cannot follow ${nm(r.name)}.`];
-    case 'hold':
-      return [t`The engine does not check the direction of a value that a hold sets.`];
+    case 'circuit':
+      return r.why?.kind === 'table' && r.why.why.kind !== 'wrong-way'
+        ? proofReasonLines(d, r.why.why)
+        : [notOneWay(d)];
     case 'range':
       return [t`The search did not cover the whole physical range of ${U}.`];
     case 'group':
@@ -1017,9 +1023,7 @@ function noSolutionText(
       lines.push(
         ...(d.direction && !d.direction.shown
           ? proofReasonLines(d, d.direction.reason)
-          : [
-              t`The engine did not show that ${sidesOf(d.relation).lhs} minus ${sidesOf(d.relation).rhs} only rises or only falls.`,
-            ]),
+          : [notOneWay(d)]),
       );
   } else if (d.range.from === 'table')
     lines.push(advice(t`Load a table that holds a wider range of lengths.`));

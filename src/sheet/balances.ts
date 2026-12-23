@@ -135,18 +135,26 @@ export interface DrivenCircuit {
   readonly flat: FlatCircuit;
   /** The nodes at the voltage of a source. */
   readonly held: ReadonlySet<string>;
-  /** Each further statement about node voltages, as a form that is zero and is a straight line in node
-   *  voltages. For example, `out - 0.9` puts the node `out` at 0.9 V with no source. */
+  /** The nodes whose currents are not known to balance, so they give no balance, and each voltage source
+   *  whose voltage is not known to stay, by the term of its current. */
+  readonly loose?: ReadonlySet<string>;
+  /** Each further statement about the circuit, as a form that is zero. It is a straight line in node
+   *  voltages and in currents, each current by its term (currentTermOf). For example, `out - 0.9` puts
+   *  the node `out` at 0.9 V with no source. */
   readonly lines: readonly Poly[];
   readonly currentOf: SourceValue;
 }
+
+/** The term of a form that stands for a current: `i(in)`, `i(pair[1])`, `i(rbias)`. */
+export const currentTermOf = (c: NodeCurrent): string =>
+  `i(${'device' in c ? c.placed : c.terminal})`;
 
 /** How the balances of a circuit change with its unknowns. */
 export interface BalanceChanges {
   /** Each node that no source holds, and the current of each voltage source. */
   readonly unknowns: readonly string[];
   /** By node, the change of the current that leaves it per volt of each unknown. A voltage source and
-   *  each line that the caller adds has a row too, with the change of its difference. */
+   *  each line that the caller adds has a row too, with the change of its form. */
   readonly rows: ReadonlyMap<string, ReadonlyMap<string, Poly>>;
   /** The slope that each symbol of a row stands for. Any other symbol is the conductance of a resistor.
    *  Every symbol stands for a positive number. */
@@ -159,7 +167,7 @@ export interface BalanceChanges {
  * voltage must be stated. `slopesOf` names the slopes that the table of a transistor has.
  */
 export function balanceChanges(
-  { flat, held, lines, currentOf }: DrivenCircuit,
+  { flat, held, loose, lines, currentOf }: DrivenCircuit,
   slopesOf: (device: FlatDevice) => ReadonlySet<SlopeName>,
 ): BalanceChanges {
   const known = (w: string): boolean => w === GROUND || held.has(w);
@@ -174,50 +182,60 @@ export function balanceChanges(
     if (sum.size) r.set(by, sum);
     else r.delete(by);
   };
+  /** Adds the change of a current, `k` times, to a row. */
+  const flow = (row: string, c: NodeCurrent, k: number): void => {
+    if ('device' in c) {
+      // A higher gate, drain or body voltage makes the current of an n-channel transistor larger, and
+      // that of a p-channel transistor smaller. A higher source voltage does the reverse.
+      const { device, on, placed } = c;
+      const sign = device.line.polarity === 'p' ? -k : k;
+      const has = slopesOf(device);
+      for (const [slope, by] of [
+        ['gm', on.g],
+        ['gds', on.d],
+        ['gmb', on.b],
+      ] as const) {
+        if (!has.has(slope)) continue;
+        const symbol = `${slope}(${placed})`;
+        slopes.set(symbol, { slope, device, on, placed });
+        change(row, by, scale(atomPoly(symbol), sign));
+        change(row, on.s, scale(atomPoly(symbol), -sign));
+      }
+      return;
+    }
+    const { element, from, to } = c.element;
+    if (element.kind === 'R') {
+      const g = atomPoly(`1/${c.terminal}`);
+      change(row, from, scale(g, k));
+      change(row, to, scale(g, -k));
+    } else if (element.kind === 'V') change(row, currentTermOf(c), constPoly(k));
+  };
 
   for (const { wires } of flat.devices)
     for (const { d, g, s, b } of wires)
       for (const w of [d, g, s, b]) if (!known(w)) unknowns.add(w);
-  for (const [w, { currents, rule }] of nodeRules(flat, currentOf)) {
+  const currents = new Map<string, NodeCurrent>();
+  for (const [w, { currents: list, rule }] of nodeRules(flat, currentOf)) {
+    for (const c of list) currents.set(currentTermOf(c), c);
     if (known(w)) continue;
     unknowns.add(w);
-    if (rule === 'fed') continue;
+    if (rule === 'fed' || loose?.has(w)) continue;
     rows.set(w, new Map());
-    for (const c of currents) {
-      if ('device' in c) {
-        // For both channel types, a higher gate, drain or body voltage makes more current leave the
-        // drain node, and a higher source voltage less. At the source node it is the reverse.
-        const { device, on, placed } = c;
-        const k = c.end === 'd' ? 1 : -1;
-        const has = slopesOf(device);
-        for (const [slope, by] of [
-          ['gm', on.g],
-          ['gds', on.d],
-          ['gmb', on.b],
-        ] as const) {
-          if (!has.has(slope)) continue;
-          const symbol = `${slope}(${placed})`;
-          slopes.set(symbol, { slope, device, on, placed });
-          change(w, by, scale(atomPoly(symbol), k));
-          change(w, on.s, scale(atomPoly(symbol), -k));
-        }
-        continue;
-      }
-      const { element, from, to } = c.element;
-      if (element.kind === 'R') {
-        const g = atomPoly(`1/${c.terminal}`);
-        change(w, w, g);
-        change(w, w === from ? to : from, scale(g, -1));
-      } else if (element.kind === 'V') change(w, `i(${c.terminal})`, constPoly(-c.into));
-    }
+    for (const c of list) flow(w, c, -c.into);
   }
   const line = (row: string, form: Poly): void => {
     rows.set(row, new Map());
-    for (const [w, c] of form) if (w !== '') change(row, w, constPoly(c));
+    for (const [term, k] of form) {
+      const c = currents.get(term);
+      if (c) flow(row, c, k);
+      else if (term !== '') change(row, term, constPoly(k));
+    }
   };
-  for (const { element, sheet, from, to } of flat.elements)
-    if (element.kind === 'V')
-      line(`v(${childPath(sheet.inst, element.name)})`, add(atomPoly(from), atomPoly(to), -1));
+  for (const { element, sheet, from, to } of flat.elements) {
+    const name = childPath(sheet.inst, element.name);
+    if (element.kind === 'V' && !loose?.has(`i(${name})`))
+      line(`v(${name})`, add(atomPoly(from), atomPoly(to), -1));
+  }
   lines.forEach((form, i) => line(`line(${i})`, form));
   return { unknowns: [...unknowns], rows, slopes };
 }
