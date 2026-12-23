@@ -280,6 +280,10 @@ describe('the row of a difference', () => {
     expect(row(plus('Rx out vbn 1k'))).toEqual([
       ['Rx', 'no such part', '1 kΩ from out to vbn', looks('.*')],
     ]);
+    // Without a value, the line of the file says what the part is.
+    expect(row(plus('XZ1 out vbn missing_cell'))).toEqual([
+      ['XZ1', 'no such part', 'XZ1 out vbn missing_cell', looks('.*')],
+    ]);
     expect(row(['Mld2 out vbn 0 0 nmos W=1.03142u L=0.5u m=3\n', ''])).toEqual([
       ['ld2', 'n-channel transistor', 'no such part'],
     ]);

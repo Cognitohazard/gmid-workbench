@@ -280,7 +280,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
         sheet: none,
         netlist: device
           ? t`${device.polarity}-channel transistor`
-          : component?.nodes.length === 2
+          : component?.value && component.nodes.length === 2
             ? componentText(component, inNetlist)
             : (quoted(part.lines)[0] ?? []),
         ...(again.short ? { look: again.short } : {}),

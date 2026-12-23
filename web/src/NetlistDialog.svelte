@@ -238,7 +238,17 @@
         nm(d.netlist),
       ]),
     ];
-    return commas(all.length > FEW ? [...all.slice(0, 2), text(`${all.length - 2} more`)] : all);
+    return all.length > FEW
+      ? [...commas(all.slice(0, 2)), ...text(` and ${all.length - 2} more`)]
+      : commas(all);
+  });
+  /** The lines that were not read, by whether one can hold a part. */
+  const unreadSummary = $derived.by((): string => {
+    const [parts, others] = [read?.unread.length ?? 0, file?.spice.unused ?? 0];
+    return [
+      ...(parts ? [`${parts} can hold a part`] : []),
+      ...(others ? [`${others} ${others === 1 ? 'describes' : 'describe'} no part`] : []),
+    ].join(', ');
   });
   const isOpen = (key: string): boolean => open[key] ?? (key === 'ports' && unchecked.length > FEW);
   const toggle = (key: string): void => void (open[key] = !isOpen(key));
@@ -340,7 +350,7 @@
       <dt>{@render line(side === 'sheet' ? componentName(c.id) : [nm(c.id)])}</dt>
       <dd>
         {@render line(
-          c.nodes.length === 2
+          c.nodes.length === 2 && (c.value || side === 'sheet')
             ? componentText(c, (w) => [nm(side === 'sheet' ? w : nodeName(w))])
             : [{ kind: 'expr', text: c.lines[0]?.text ?? '' }],
         )}
@@ -784,7 +794,10 @@
                   r,
                 )}{/each}
               {#if read.unread.length > FEW}
-                <p class="muted">Lines not read has {read.unread.length - FEW} more.</p>
+                <p class="muted">
+                  {read.unread.length - FEW} more {read.unread.length - FEW === 1 ? 'is' : 'are'} listed
+                  under Lines not read.
+                </p>
               {/if}
             </div>
           {/if}
@@ -800,14 +813,7 @@
           {@render closed('extra', 'Sources and loads', extraSummary(result), extras)}
         {/if}
         {#if read.unread.length || file?.spice.unused}
-          {@render closed(
-            'unread',
-            'Lines not read',
-            text(
-              `${read.unread.length + (file?.spice.unused ?? 0)}${file?.spice.unused ? ', such as simulation commands and options' : ''}`,
-            ),
-            notRead,
-          )}
+          {@render closed('unread', 'Lines not read', text(unreadSummary), notRead)}
         {/if}
         {#if unknown}
           {@render closed(

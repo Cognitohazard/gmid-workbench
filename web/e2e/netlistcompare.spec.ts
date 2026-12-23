@@ -189,7 +189,7 @@ test('each difference is a row that opens, and names what to look at again', asy
   await expect((await opened(page, 'extra')).locator('[data-only-in="sheet"]')).toContainText('CL');
   // A line that can hold a part and is not read stands in the open, with its reason.
   await expect(dlg.locator('[data-not-read]')).toContainText('M8 out en');
-  await expect(closed(page, 'unread')).toContainText(/Lines not read\s*\d+/);
+  await expect(closed(page, 'unread')).toContainText(/1 can hold a part, \d+ describes? no part/);
   // The table of the pairs opens in place.
   await opened(page, 'transistors');
   await expect(dlg.locator('[data-pairs] tbody')).toHaveCount(6);
@@ -343,7 +343,9 @@ M4 c
   await expect(parts).toContainText('in (1) and in (2) can each be XA or XB.');
   // Three of the lines that were not read stand in the open, and the closed line has all of them.
   await expect(dlg.locator('[data-not-read] .remark')).toHaveCount(3);
-  await expect(dlg.locator('[data-not-read]')).toContainText('Lines not read has 1 more.');
+  await expect(dlg.locator('[data-not-read]')).toContainText(
+    '1 more is listed under Lines not read.',
+  );
   await expect((await opened(page, 'unread')).locator('.remark')).toHaveCount(4);
 
   await parts.locator('[data-decide]').first().selectOption('XB');
@@ -399,7 +401,7 @@ test('a model that nothing tells about is asked about, and pasted text is read',
 
   // The answers are a closed line of the result, and one of them is changed.
   const answers = closed(page, 'answers');
-  await expect(answers).toContainText('nch_lvt is n-channel, x33 is p-channel, 2 more');
+  await expect(answers).toContainText('nch_lvt is n-channel, x33 is p-channel and 2 more');
   await opened(page, 'answers');
   await expect(answers).toContainText(
     'nch_lvt is n-channel, x33 is p-channel, L and W are in µm, W is the width of all fingers',
