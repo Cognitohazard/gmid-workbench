@@ -203,8 +203,10 @@
           {#if coloured}
             <div class="scale" data-map-scale={coloured.name}>
               <span class="m">{colourText(coloured.span[0], coloured, words)}</span>
-              <i style:background={gradient}></i>
-              <span class="m">{colourText(coloured.span[1], coloured, words)}</span>
+              {#if coloured.span[1] > coloured.span[0]}
+                <i style:background={gradient}></i>
+                <span class="m">{colourText(coloured.span[1], coloured, words)}</span>
+              {/if}
               <span>{coloured.name}{isLog(coloured.span) ? ', log' : ''}</span>
             </div>
           {/if}

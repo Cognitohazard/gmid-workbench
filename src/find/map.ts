@@ -12,6 +12,7 @@ import {
   type PointProbe,
 } from '../corners';
 import {
+  MARGIN_SNAP_REL,
   choiceKnobs,
   namedResults,
   sweepable,
@@ -480,7 +481,11 @@ class Mapping {
     const clear = pairs.filter((p) => p.state !== 'fails');
     const span = (values: readonly (number | null | undefined)[]): { span?: Span } => {
       const given = values.filter((v) => typeof v === 'number');
-      return given.length ? { span: [Math.min(...given), Math.max(...given)] } : {};
+      if (!given.length) return {};
+      const [lo, hi] = [Math.min(...given), Math.max(...given)];
+      // A result that no choice moves differs only by the noise of the calculation.
+      const same = hi - lo <= MARGIN_SNAP_REL * Math.max(Math.abs(lo), Math.abs(hi));
+      return { span: same ? [lo, lo] : [lo, hi] };
     };
     const area = span(clear.map((p) => p.area)).span;
     return {

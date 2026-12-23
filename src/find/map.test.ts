@@ -246,6 +246,20 @@ describe('what decides a map', () => {
     expect(withRef('blocks/leaf').every((r) => r.pieces.length === 1)).toBe(true);
     expect(withRef('blocks/nope').map((r) => r.none?.why)).toEqual(noAnswer);
   });
+
+  it('is the choice of the parent where a block has a length that was given to the search', () => {
+    const gain = [check('gain', 'Av', '>=', '40')];
+    const inside = (own: Partial<SheetVar>): MapRow[] => {
+      const block = amp(gain, [{ ...L_X, ...own }, GMID]);
+      const params = { L_x: 'L_x', gmid: 'gmid' };
+      return [...map({ ...amp([]), blocks: [{ name: 'c', params, doc: block }] }).rows];
+    };
+    const rows = inside({ prefer: 'min' });
+    expect(rows.some((r) => r.pieces.length)).toBe(true);
+    expect(rows).toEqual(inside({}));
+    // The edges are those of the same requirement on the sheet itself.
+    expect(rows.map(spans)).toEqual(map(amp(gain)).rows.map(spans));
+  });
 });
 
 describe('the axes', () => {
@@ -298,6 +312,16 @@ describe('the designs of a map', () => {
     }
     const clear = m.pairs.filter((p) => p.state === 'passes').map((p) => p.values[0]!);
     expect(m.results[0].span).toEqual([Math.min(...clear), Math.max(...clear)]);
+  });
+
+  it('give one value for a result that neither choice moves', () => {
+    // The two choices cancel, but for the rounding of the arithmetic.
+    const fixed = { name: 'fixed', expr: '1.1*(L_x*gmid)/gmid/L_x' };
+    const d = amp([check('size', 'L_x', '<=', '1u')]);
+    const { results } = map({ ...d, equations: [...d.equations, fixed] });
+    const [lo, hi] = results.find((r) => r.name === 'fixed')!.span!;
+    expect(lo).toBeCloseTo(1.1, 9);
+    expect(hi).toBe(lo);
   });
 
   it('name the smallest gate area that was found, within 1 % of the best of a fine grid', () => {
