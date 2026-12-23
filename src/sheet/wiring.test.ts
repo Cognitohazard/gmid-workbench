@@ -15,6 +15,7 @@ import { asRead, heldDocument } from './lines.fixtures';
 import {
   REFS,
   loadLibrary,
+  notACircuit,
   sheet as librarySheet,
   table as libraryTable,
   twoWayVgs,
@@ -1590,12 +1591,17 @@ describe('a child result read back from its tree is walked as the settled tree h
 });
 
 describe('a selector on a sheet that is not a circuit', () => {
-  it('takes its value from the table: the rail-to-rail input stage reads p_sign = +1 on an N-style table', () => {
-    const base = librarySheet('multistage/rail-to-rail-input-stage.json');
-    expect(base.nodes).toBe('none');
+  it('takes its value from the table: p_sign reads +1 on an N-style table', () => {
     const at = (v: number, table = t) =>
       runSheet(
-        { ...base, params: base.params.map((p) => (p.name === 'p_sign' ? { ...p, value: v } : p)) },
+        notACircuit({
+          title: 'one device in no circuit',
+          polarity: 'p',
+          params: [param('p_sign', v, { unit: '1', convention: 'axis-sign' })],
+          givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: 'p_sign*0.6' },
+          equations: [],
+          checks: [],
+        }),
         table,
       );
     const selectorErrors = (r: SheetResult) =>

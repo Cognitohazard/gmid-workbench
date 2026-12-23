@@ -1,15 +1,33 @@
 {
   "title": "Gm-C filter pole",
-  "description": "One transconductor-capacitor integrator pole, $f_c = g_m/(2*\\pi*C_{int})$, sized from the cutoff spec. $g_m$ is fixed by $f_c$ into the integrating cap with an over-design factor; $g_m/I_D$ is the efficiency choice. The transconductor's $V^*$ is reported as a small-signal linear-range proxy, the integrated input noise (thermal floor plus a $1/f$ tail) is checked against a budget, and the resulting dynamic range is estimated. Assumes a single dominant pole and a simple differential transconductor; the true large-signal linearity depends on the Gm cell topology and is sim-owned. Feeds a downstream filter sheet that cascades these poles. The sheet declares that it is not a circuit: the transconductor's drain voltage is stated rather than connected, so the sheet has no ports and nothing is solved.",
+  "description": "One transconductor-capacitor integrator pole, $f_c = g_m/(2*\\pi*C_{int})$, sized from the cutoff spec. $g_m$ is fixed by $f_c$ into the integrating capacitor with an over-design factor, and $g_m/I_D$ is the efficiency choice. The netlist draws the transconductor as an NMOS differential pair with an ideal tail source, an ideal current source as each load, and $C_{int}$ on each output. It holds the balanced state with no input signal. The inputs and the outputs sit at one common mode, because each integrator of a filter drives the input of the next one. The sheet reports $V^*$ as a small-signal proxy for the linear range, checks the integrated input noise (thermal floor plus a $1/f$ tail) against a budget, and estimates the dynamic range. It assumes a single dominant pole. A simulation confirms the large-signal linearity. A filter sheet can use this pole as one of several.",
   "polarity": "n",
   "params": [
     {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    {
+      "name": "CM_dc",
+      "label": "input and output CM",
+      "value": 1.0,
+      "unit": "V",
+      "role": "spec",
+      "note": "the common mode of the inputs and of the outputs. A common-mode loop, which is not drawn, holds the outputs there",
+      "class": "independent"
+    },
+    {
       "name": "f_c",
       "label": "cutoff frequency",
-      "value": 1e7,
+      "value": 10000000.0,
       "unit": "Hz",
       "role": "spec",
-      "note": "integrator cutoff frequency"
+      "note": "integrator cutoff frequency",
+      "class": "independent"
     },
     {
       "name": "C_int",
@@ -17,7 +35,8 @@
       "value": 2e-12,
       "unit": "F",
       "role": "spec",
-      "note": "integrating capacitor"
+      "note": "integrating capacitor",
+      "class": "independent"
     },
     {
       "name": "od_factor",
@@ -27,17 +46,19 @@
       "max": 1,
       "unit": "1",
       "role": "choice",
-      "note": "over-design factor on gm for parasitic pole loading and PVT"
+      "note": "over-design factor on gm for parasitic pole loading and PVT",
+      "class": "independent"
     },
     {
-      "name": "gm_id",
+      "name": "gm_id_in",
       "label": "gm/ID",
       "value": 12,
       "min": 6,
       "max": 18,
       "unit": "1/V",
       "role": "choice",
-      "note": "transconductor inversion choice"
+      "note": "transconductor inversion choice",
+      "class": "independent"
     },
     {
       "name": "L",
@@ -49,13 +70,18 @@
       "role": "choice"
     },
     {
-      "name": "vds",
-      "label": "V_DS",
-      "value": 0.6,
+      "name": "V_tail",
+      "label": "tail node",
+      "value": 0.2,
+      "min": 0.02,
+      "max": 1.0,
       "unit": "V",
-      "role": "spec",
-      "note": "transconductor drain bias, signed to the table axis. Stated by the designer: the transconductor's input and output common-mode voltages and the tail node that would set it are not on this sheet",
-      "class": "independent"
+      "role": "choice",
+      "designConstraint": {
+        "lhs": "CM_in",
+        "rhs": "CM_dc"
+      },
+      "note": "the tail node, which the engine finds: it searches between min and max until the pair needs exactly the input common mode CM_dc"
     },
     {
       "name": "vstar_floor",
@@ -68,7 +94,7 @@
     {
       "name": "fco_est",
       "label": "flicker corner",
-      "value": 8e6,
+      "value": 8000000.0,
       "unit": "Hz",
       "role": "spec",
       "note": "flicker corner estimate — about 8.4 MHz was measured on a sky130 typical-corner realization of this stage at the shipped operating point, so the megahertz class is the honest default rather than the tens of kilohertz an older process would suggest. It stays an estimate; read fco from the table when it carries noise PSDs. At this corner the shipped defaults overrun vn_target on purpose — the red advisory is the 1/f tail made visible. Widen the budget, shrink the band, or spend transconductance to close it"
@@ -84,7 +110,7 @@
     {
       "name": "f_hi",
       "label": "noise band to",
-      "value": 1e7,
+      "value": 10000000.0,
       "unit": "Hz",
       "role": "spec",
       "note": "noise integration band, upper limit (typically the passband edge)"
@@ -126,12 +152,25 @@
   ],
   "givens": {
     "L": "L",
-    "gm": "2*pi*f_c*C_int*(1 + od_factor)",
-    "gm_id": "gm_id",
-    "vds": "vds",
+    "id": "I_side",
+    "gm_id": "gm_id_in",
+    "vds": "CM_dc - V_tail",
+    "vsb": "V_tail",
     "region": "saturation"
   },
   "equations": [
+    {
+      "name": "CM_in",
+      "expr": "V_tail + vgs",
+      "unit": "V",
+      "note": "the input common mode that the pair needs at this tail node. The engine moves the tail node until this equals CM_dc"
+    },
+    {
+      "name": "I_side",
+      "expr": "2*pi*f_c*C_int*(1 + od_factor)/gm_id_in",
+      "unit": "A",
+      "note": "the current of one side of the pair, from the gm that the cutoff frequency needs and the chosen gm/ID. The tail source carries two of them, so it sets the current of the pair"
+    },
     {
       "name": "V_lin",
       "expr": "vstar",
@@ -175,7 +214,7 @@
       "label": "gm/ID within the table",
       "unit": "1/V",
       "kind": "physical",
-      "lhs": "gm_id",
+      "lhs": "gm_id_in",
       "op": "<=",
       "rhs": "ceiling",
       "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
@@ -218,5 +257,57 @@
     }
   ],
   "formatVersion": 2,
-  "nodes": "none"
+  "nodes": [
+    {
+      "d": "outn",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd"
+    },
+    {
+      "d": "outp",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd"
+    }
+  ],
+  "levels": {
+    "vdd": "VDD",
+    "vinp": "CM_dc",
+    "vinn": "CM_dc",
+    "outp": "CM_dc",
+    "outn": "CM_dc"
+  },
+  "elements": [
+    {
+      "name": "itail",
+      "kind": "I",
+      "between": ["tail", "gnd"],
+      "value": "2*I_side"
+    },
+    {
+      "name": "iload_p",
+      "kind": "I",
+      "between": ["vdd", "outp"],
+      "value": "I_side"
+    },
+    {
+      "name": "iload_n",
+      "kind": "I",
+      "between": ["vdd", "outn"],
+      "value": "I_side"
+    },
+    {
+      "name": "Cint_p",
+      "kind": "C",
+      "between": ["outp", "gnd"],
+      "value": "C_int"
+    },
+    {
+      "name": "Cint_n",
+      "kind": "C",
+      "between": ["outn", "gnd"],
+      "value": "C_int"
+    }
+  ]
 }

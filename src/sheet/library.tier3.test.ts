@@ -26,6 +26,7 @@ import { runSheet, SOLVE_TOL_REL, withParams } from './index';
 import { isHardCheck, type SheetDoc, type SheetResult } from './types';
 import {
   atHalfMicron,
+  shortTable,
   table,
   relErr,
   va,
@@ -151,11 +152,11 @@ const itDrawsItsTail = (
     // as the low end changes nothing where the design is sized, and at that range end the tail's
     // saturation check is the one hard check that fails.
     const vdsat = vdsatDemo(vgsRef, L);
-    // On the current-mirror OTA the mirror node's search runs into the table's 1.2 V of drain
-    // voltage: below V_nmir = 0.6 V its PMOS is read beyond the table, and the root lies a few
-    // millivolts above that edge. The search steps in from that end to within its own tolerance,
-    // so the root is bracketed on the table at the default settings.
-    const claimed = runSheet(withParams(doc, { CM_lo: cmTooLow }), table, undefined, REFS);
+    // The table here stops at 1.2 V of drain voltage. On the current-mirror OTA the mirror node's
+    // search runs into that end: below V_nmir = 0.6 V its PMOS is read beyond the table, and the
+    // root lies a few millivolts above that edge. The search steps in from that end to within its
+    // own tolerance, so the root is bracketed on the table at the default settings.
+    const claimed = runSheet(withParams(doc, { CM_lo: cmTooLow }), shortTable, undefined, REFS);
     expect(claimed.verdict?.verdict).toBe(res.verdict?.verdict);
     const lo = claimed.rangeEnds!.find((e) => e.name === 'CM_dc=lo')!;
     expect(lo.error).toBeUndefined();

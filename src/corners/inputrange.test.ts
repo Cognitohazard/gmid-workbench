@@ -145,6 +145,7 @@ function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
       ? [{ at: end.value, device: end.by.device, out: i === 0 ? -1e-3 : 1e-3 }]
       : [],
   );
+  if (!ends.length) return [];
   const operatingRange = ends.flatMap(({ at, out }, i) => [
     { name: `in${i}`, set: { [input]: String(at - out) } },
     { name: `out${i}`, set: { [input]: String(at + out) } },
@@ -157,8 +158,8 @@ function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
   const outAt = (point: string): string[] => {
     expect(verdicts.get(point)).toMatch(/^(non-)?compliant$/);
     return [...treeCheckResults(run.result!)].flatMap(([id, c]) =>
-      id.startsWith(`${point}@`) && id.endsWith('.region') && c.margin < 0
-        ? [id.slice(point.length + 1, -'.region'.length)]
+      id.startsWith(`${point}@`) && /(^|[@.])region$/.test(id) && c.margin < 0
+        ? [id.slice(point.length + 1, -'.region'.length) || 'givens']
         : [],
     );
   };
@@ -487,12 +488,20 @@ describe('the library', () => {
     });
   });
 
+  // The sheets where no transistor sets an end. An ideal source stands for each tail, so it has no
+  // saturation limit, and the pair itself stays in saturation up to the highest input voltage.
+  const NO_TRANSISTOR_LIMIT = [
+    'applications/gm-c-filter-pole.json',
+    'applications/strongarm-comparator.json',
+    'multistage/rail-to-rail-input-stage.json',
+  ];
+
   it.each(ranged.map((s) => [s.file, s.doc] as const))(
     '%s: the saturation checks flip at each end, and agree with the asked range',
-    (_, doc) => {
+    (file, doc) => {
       const r = rangeOf(doc);
       const probed = aroundEnds(doc, r);
-      expect(probed.length).toBeGreaterThan(0);
+      expect(probed.length > 0).toBe(!NO_TRANSISTOR_LIMIT.includes(file));
       for (const end of probed) {
         expect(end.inside).toEqual([]);
         expect(end.outside).toContain(end.device);

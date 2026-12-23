@@ -116,7 +116,7 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'SC settling to OTA spec');
   // A drain voltage the demo table does not hold: the design is undetermined.
-  const vds = sp.locator('.svar[data-param="vds_in"] .num');
+  const vds = sp.locator('.svar[data-param="V_out_dc"] .num');
   await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');

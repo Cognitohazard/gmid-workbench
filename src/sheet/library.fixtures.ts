@@ -88,10 +88,15 @@ export const REFS: SheetRefIndex = buildSheetRefIndex(libraryEntries());
 // the engine solved — is read on a smooth curve between them. Both ranges reach past everything
 // the library asks for, at its defaults and at every range end: the largest body bias is 0.76 V
 // (the folded cascode's input pair at the top of its common-mode range) and the largest drain-
-// source voltage 1.19 V (the current-mirror OTA's PMOS output device whose drain is the NMOS
-// diode's node, one diode drop above ground under a 1.8 V supply). A library test holds the
-// table to that.
+// source voltage 1.30 V (the StrongARM comparator's input pair, whose drains are 0.2 V below a
+// 1.8 V supply at the end of the integration phase). A library test holds the table to that.
 export const table = generateDemoDevice({
+  vds: { min: 0, max: 1.5, step: 0.05 },
+  vsb: { min: 0, max: 0.9, step: 0.05 },
+});
+
+/** The same device with drain voltages to 1.2 V only, for a test of a read beyond the table. */
+export const shortTable = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
   vsb: { min: 0, max: 0.9, step: 0.05 },
 });
