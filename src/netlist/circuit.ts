@@ -52,15 +52,30 @@ function partCount(def: Definition, open: ReadonlySet<Definition> = new Set()): 
   return n;
 }
 
+/** The key of a node by its name as written (CircuitNode.key). */
+export const keyOf = (raw: string): string => {
+  const key = raw.toLowerCase();
+  return key === 'gnd' || key === 'gnd!' ? '0' : key;
+};
+
+/** Whether a node is the same one in every circuit of the file: ground, a `.global` node, or a net
+ *  with an exclamation mark behind its name. The schematic editor of Virtuoso names a global net so,
+ *  and CDL then declares it in a comment. */
+export const isGlobalNode = (key: string, file: SpiceFile): boolean =>
+  key === '0' || file.globals.has(key) || key.endsWith('!');
+
 /**
  * Open the circuit `name` of a file (SpiceCircuitSummary.name). `facts` says what is known of a model
  * that the file does not define; by default the process cards. To answer a question of the result, pass
- * facts that hold the answer too. Undefined where the file has no such circuit.
+ * facts that hold the answer too. `call` is a call of the circuit at the top level. With it, the
+ * circuit has the parameters and the copies that the call gives, and otherwise those of the circuit
+ * itself. Undefined where the file has no such circuit.
  */
 export function spiceCircuit(
   file: SpiceFile,
   name: string,
   facts: (model: string) => SpiceModelFacts | undefined = spiceModelFacts,
+  call?: PartLine,
 ): SpiceCircuit | undefined {
   const { root, globals } = file;
   const top =
@@ -92,11 +107,8 @@ export function spiceCircuit(
     known.add(key);
     return key;
   };
+  /** A node that the file declares as global, which wins over a port of the same name. */
   const isGlobal = (key: string): boolean => key === '0' || globals.has(key);
-  const keyOf = (raw: string): string => {
-    const key = raw.toLowerCase();
-    return key === 'gnd' ? '0' : key;
-  };
 
   const questions = new Map<string, CircuitQuestion>();
   const ask = (q: CircuitQuestion['ask'], model: string, part: string, example?: string): void => {
@@ -210,6 +222,21 @@ export function spiceCircuit(
     };
   };
 
+  /** How many of a part stand in parallel, where `above` counts the calls that hold it. A subcircuit
+   *  with a parameter m of its own uses it inside. Otherwise m counts copies. */
+  const copiesOf = (
+    p: PartLine,
+    called: Definition | undefined,
+    above: CircuitValue,
+    frame: Frame,
+    full: string,
+  ): CircuitValue => {
+    const own = p.given.get('m');
+    return own === undefined || called?.params.has('m')
+      ? above
+      : times(above, valued(p, `the number of copies of ${full}`, own, frame));
+  };
+
   /** Add the parts of `def` to the result. `path` is the calls that lead to it, each with a dot,
    *  `ports` the nodes that its ports stand for, and `above` the copies of those calls. */
   const open = (
@@ -224,18 +251,14 @@ export function spiceCircuit(
     const nodeOf = (raw: string): string => {
       const key = keyOf(raw);
       if (isGlobal(key)) return node(key, raw);
-      return ports.get(key) ?? node(path.toLowerCase() + key, path + raw);
+      const local = isGlobalNode(key, file) ? '' : path;
+      return ports.get(key) ?? node(local.toLowerCase() + key, local + raw);
     };
     for (const p of def.parts) {
       const full = path + p.name;
       const at = { line: p.line, text: p.text };
-      const own = p.given.get('m');
       const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
-      // A subcircuit with a parameter m of its own uses it inside. Otherwise m counts copies.
-      const copies =
-        own === undefined || called?.params.has('m')
-          ? above
-          : times(above, valued(p, `the number of copies of ${full}`, own, frame));
+      const copies = copiesOf(p, called, above, frame, full);
 
       if (called) {
         if (called.ports.length !== p.nodes.length) {
@@ -312,11 +335,23 @@ export function spiceCircuit(
   }
   const ports = new Map(top.ports.map((raw) => [keyOf(raw), node(keyOf(raw), raw)]));
   out.ports = [...ports.values()];
-  const topFrame = top === root ? rootFrame : frameOf(top, rootFrame);
-  open(top, topFrame, '', ports, ONE, new Set([top]));
+  const topFrame =
+    top === root
+      ? rootFrame
+      : call
+        ? calledFrame(top, rootFrame, call.given, call.name).frame
+        : frameOf(top, rootFrame);
+  open(
+    top,
+    topFrame,
+    '',
+    ports,
+    call ? copiesOf(call, top, ONE, rootFrame, call.name) : ONE,
+    new Set([top]),
+  );
 
   // What a call gives the circuit is not seen when it is opened by itself.
-  if (top !== root)
+  if (top !== root && !call)
     for (const def of [root, ...root.inner.values()])
       for (const p of def.parts) {
         if (p.letter !== 'X' || definitionOf(p.model!, def) !== top) continue;
