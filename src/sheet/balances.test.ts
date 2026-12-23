@@ -73,6 +73,11 @@ describe('a port that no source holds', () => {
     expect(fed({ m: 'p out vb vdd vdd' }, ['out', 'vdd'])).toEqual(['out', 'vdd']);
   });
 
+  it('answers the same for nodes that are no ports', () => {
+    const flat = flatOf({ ref: 'I vdd vb', m: 'n vb vb gnd gnd' }, []);
+    expect([...portsFedFromOutside(flat, () => 1e-5, ['vdd', 'vb'])]).toEqual(['vdd']);
+  });
+
   it('balances where currents can arrive and leave, and where a resistor is on it', () => {
     expect(fed({ n: 'n out in gnd gnd', p: 'p out in vdd vdd' }, ['out'])).toEqual([]);
     expect(fed({ casc: 'n a vb out gnd', in: 'n out in gnd gnd' }, ['out'])).toEqual([]);
