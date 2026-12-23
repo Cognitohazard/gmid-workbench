@@ -49,18 +49,18 @@ const LIBRARY: Readonly<Record<string, InLibrary>> = {
   'multistage/fd-telescopic-ota': { tooMany: ['outp'], noLoops: ['outn', 'outp'] },
   'multistage/fd-two-stage-ota': { tooMany: ['outn'], noLoops: ['outp', 'outn'] },
   'multistage/stage2-current-source-load': { kept: ['d:vgs'] },
-  'multistage/two-stage-cascode-comp-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
-  'multistage/two-stage-miller-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
-  'otas/current-mirror-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
-  'otas/five-transistor-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
-  'otas/folded-cascode-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'multistage/two-stage-cascode-comp-ota': { loops: { out: 'vinn' } },
+  'multistage/two-stage-miller-ota': { loops: { out: 'vinn' } },
+  'otas/current-mirror-ota': { loops: { out: 'vinn' } },
+  'otas/five-transistor-ota': { loops: { out: 'vinn' } },
+  'otas/folded-cascode-ota': { loops: { out: 'vinn' } },
   'otas/gain-boosted-cascode-ota': {
     kept: ['d:boost.id'],
     tooMany: ['b'],
     noLoops: ['out', 'a', 'b'],
   },
   'otas/inverter-based-ota': { kept: ['d:n.id'], loops: { out: 'in' } },
-  'otas/telescopic-cascode-ota': { kept: ['p:V_tail'], loops: { out: 'vinn' } },
+  'otas/telescopic-cascode-ota': { loops: { out: 'vinn' } },
   'stages/cascode-cs-amp': { kept: ['d:in.id'], loops: { out: 'vbp' } },
   'stages/cmos-inverter-amp': { kept: ['d:n.id'], loops: { out: 'in' } },
   'stages/cs-amp-current-source-load': { loops: { out: 'in' } },
@@ -123,8 +123,8 @@ describe('the sheets of the library', () => {
     const { file, report } = converted('otas/five-transistor-ota');
     expect(circuitOf(file!)).toEqual({
       ports: ['vinp', 'vinn'],
-      imposed: { vdd: 'VDD' },
-      required: { 'V(out)': 'V_out_dc', CM_in: 'CM_dc', 'in.id': 'tail.id*(1 + mir_err)/2' },
+      imposed: { vdd: 'VDD', vinp: 'CM_dc' },
+      required: { 'V(out)': 'V_out_dc', 'in.id': 'tail.id*(1 + mir_err)/2' },
       feedback: { out: 'vinn' },
       transistors: {
         tail: 'type n, d tail, g vbn, s gnd, b gnd, L L_tail, W bias.ref.W',
@@ -139,7 +139,7 @@ describe('the sheets of the library', () => {
       ['mir_err', 'choice', { min: -0.98, max: 0.98 }],
     ]);
     expect(file!.equations).toContainEqual(
-      expect.objectContaining({ name: 'CM_in', expr: 'V(tail) + (in.vgs + inr.vgs)/2' }),
+      expect.objectContaining({ name: 'CM_in', expr: 'V(tail) + inr.vgs' }),
     );
     expect(report.removed).toContainEqual({
       what: 'in.vds',
