@@ -53,10 +53,11 @@ describe('a typed value outside the table, on a sheet with a search', () => {
         meant: { value: 5e-7, text: '0.5\u00a0µm' },
       },
     ]);
-    // The tail node waits on the pair. The search for it does not run, so it is no failure.
+    // The tail node waits on the transistor of the pair whose gate is at the common mode. The search
+    // for it does not run, so it is no failure.
     expect(res.items?.find((i) => i.name === 'V_tail')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'device', path: ['in'], cause: 'outside-table' }],
+      on: [{ kind: 'device', path: ['inr'], cause: 'outside-table' }],
     });
     expect(res.solve).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
