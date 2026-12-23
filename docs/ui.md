@@ -182,9 +182,10 @@ with its meaning, in the same pull request.
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
    hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
    of a found length hatches the lengths that the search did not try. The bar of the input range
-   hatches the part past the end of a table. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
-   `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
-   limits on the margin chart. This serves motivation 1.
+   hatches the part past the end of a table. The map of two choices hatches the part that is not
+   calculated yet. A cross-hatch is reserved for a proof that no design exists. Dots in the
+   `--fail` colour mark the band below 0 under the physical limits on the margin chart. This serves
+   motivation 1.
 
 5. **A dotted edge and the ≈ sign mark an approximation.** The values of a simplified circuit have a
    dotted edge in the `--sim` colour, and they are italic and marked ≈. A line that states a lesser
@@ -534,7 +535,7 @@ Four tabs divide the rest of the panel:
   finds (`Found`) follow. Then come the simplification, the operating range and the composed blocks. The
   result column has the condition controls, the checks, the corners, the wiring line, the noise
   source and the current that each node with an imposed voltage delivers.
-- Sweep holds the sweep control, the margin chart and the map in two dimensions.
+- Sweep holds the sweep control, the margin chart and the map of two choices.
 - Sensitivity holds the table of the choices with their feasible ranges. Below it, two closed lists
   hold all the results by choice and the results by device property.
 - Details holds the values, the node voltages, the operating point of each device, the notes and the
@@ -673,12 +674,11 @@ options are the sizing condition, the conditions that you choose, and all condit
 segmented control. If you load only one condition, the other options stay in place but disabled,
 with their reason under them.
 
-Each sweep and each map has a box that also checks each design at each corner of the operating
+The chart of one swept choice has a box that also checks each design at each corner of the operating
 range. It is off by default, because it multiplies the number of evaluations. Its label gives that
-cost before you tick it. With two corners, the sweep box reads `3 times the evaluations`. The map
-box reads `1323 evaluations instead of 441`, because a map has 21 by 21 cells (`SWEEP2_POINTS` in
-`src/sheet/index.ts`). When the box is off, the chart says that those quantities stay at their
-design values.
+cost before you tick it. With two corners, it reads `3 times the evaluations`. When the box is off,
+the chart says that those quantities stay at their design values. The map of two choices has no such
+box, because it checks exactly what the verdict checks.
 
 ### The margin chart
 
@@ -720,21 +720,64 @@ caption of a named result gives each gap in its curve that the hatch does not co
 
 ### The map
 
-The map in the sheet panel shows one design for each pair of values of two parameters
-(`SweepMap.svelte`). Its fill is one hue, from light to dark, for the margin of the limiting
-requirement. An undetermined cell is plain grey. A map of one named result takes its colours from
-the colormap. A hover names the cell. An ink outline marks the cell nearest the design as set, and
-the key under the map names that outline (`designCell`). No cell has the outline when the design
-lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
-the map then offers to undo that change.
+The map of two choices shows where every critical requirement passes when two choices move together
+(`ChoiceMap.svelte`). The other choices stay as they are. It is in the Sweep tab, and it takes the
+place of the margin chart when you pick a second choice.
 
-The caption under the map names each requirement that fails in a cell. It then counts the cells with
-no design for each reason, for example `In 276 of the 441 cells, the engine found no solution for
-V_tail.` The marker `why` after a reason opens the text and the fix for one of those cells, and the
-text starts with the two values of that cell. The caption gives the three most common reasons. It
-then counts the cells of the others, and `why` lists those reasons with their counts. On a map of
-one result, the caption counts the cells where the result has no value. A hover over a cell also
-gives its reason and the fix.
+**It checks what the verdict checks.** It has no setting of its own for conditions. A link beside the
+lists says what it checks, for example `at 9 conditions` or `at tt · 27 °C`, and a click opens
+`Check at`. On a finished map, the mark of your design is in the feasible part exactly when no critical
+requirement fails at a corner that the sheet checks. The last row goes through your design, so this
+also holds beside an edge between two other rows. That row belongs to the design that the map was drawn
+for. After you change the two values, the mark can stand on the wrong side of such an edge.
+
+**You ask for it.** `Draw map` starts it, because it takes from half a minute to several minutes. The
+button then reads `Stop`, the tab reads `running`, and the count of the rows stands beside it. The rows
+nearest to your design come first. A change of the two choices themselves keeps the map, because it
+holds for each of their values. Any other change clears it, and the button comes back. After `Stop`,
+the finished rows stay.
+
+**The feasible part has a fill, and each of its edges is a requirement.**
+
+- The fill is `--map-clear`. The rest has the ground of the page, which means that no design was found
+  there. The part that is not calculated yet is hatched. Where more rows can come between two rows, all
+  of the space between them is hatched, except the feasible part that goes on.
+- An edge has the colour of its requirement. The requirements take `--s1` to `--s4` in the order of the
+  sheet, and the physical limits follow. A fifth edge is ink.
+- A label on the side that fails says what fails, for example `Gain below 32 dB` or
+  `inr leaves saturation`. The colour is therefore never the only sign. With several conditions, the
+  label also names the one where the longest part of the edge fails first. A click on the label opens
+  the requirement in the Design tab. A label with no free place is left out.
+- An edge is a smooth curve through calculated values, and it never goes past them. When you point at
+  it, it gives the requirement, the condition and the end of the operating range there. A click names
+  the other requirements that fail one step beyond it.
+- The axes follow the bar of the feasible range. A length, a current and a range of a decade or more
+  are logarithmic, and gm/ID is linear.
+
+**Three marks name designs, and the table beside the map gives their values.** An open diamond is your
+design, a filled diamond is the smallest gate area that was found, and a ring is the most room. Room is
+how far both choices can move at the same time before a requirement fails, for example `±14 %`. It
+rounds down. Where your design fails, its requirement stands there, for example `✗ gain`. `use` writes
+the two values of a design into the sheet, and a line under the map offers to undo that.
+
+**Point at a place to read its design.** The label gives the two values at once. After 0.3 s, it adds
+the tightest requirement and the gate area of the calculated design, and its value of the result that
+colours the map. A click writes the two values. On a touch screen, the first tap shows the label with
+`use`. The arrow keys move the place, Enter writes it and Escape leaves it.
+
+**A colour is one result over the feasible part.** You pick the result or the gate area. The fill then
+takes the colormap, the edges are ink on a halo of the ground, and a scale gives the smallest and the
+largest value. The colour is read between calculated designs, so it is for a look at the trend. The
+label at a place gives the calculated value. The colour is logarithmic where the largest value is ten
+times the smallest or more, and the scale then says `log`.
+
+**Where no pair passes, the line above the map reads `none found`.** The map then shows the two edges
+that cross, so you see which requirements leave no room between them. Each label stands on the side
+where its requirement fails. When the same requirement fails at each place, the line says so, for
+example `none found · gain fails everywhere`. The screen never says that no design exists.
+
+In a panel narrower than 44 rem, the map is square and as wide as the panel, and the table stands under
+it.
 
 ### Viewer charts
 

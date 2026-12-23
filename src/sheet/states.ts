@@ -844,9 +844,9 @@ export type MissedRequirement = ItemRef & {
 };
 
 /**
- * Why one sample of a sweep, or one cell of a map, has no design to measure: the failed items that
- * its verdict rests on (Verdict.failed), where that verdict is undetermined, infeasible or no
- * operating point. Its text is stopClause's and stopLines' (./describe.ts).
+ * Why one sample of a sweep has no design to measure: the failed items that its verdict rests on
+ * (Verdict.failed), where that verdict is undetermined, infeasible or no operating point. Its text is
+ * stopClause's and stopLines' (./describe.ts).
  */
 export interface SampleStop {
   readonly failed: Verdict['failed'];

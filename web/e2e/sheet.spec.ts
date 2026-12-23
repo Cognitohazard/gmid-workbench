@@ -4,6 +4,7 @@ import {
   loadDemo,
   loadDemoPair,
   loadDemoNoVsb,
+  drawMap,
   pickSheet,
   confirmImport,
   addSheet,
@@ -535,50 +536,6 @@ test('design sheet: a missed advisory requirement is marked as a miss, and only 
   expect(await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e))).toBe(place);
 });
 
-test('design sheet: a second sweep param renders a 2-D feasibility heatmap, persisted', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.on('pageerror', (e) => errors.push(String(e)));
-
-  await page.goto('/');
-  await loadDemo(page);
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-
-  // First sweep param → the 1-D margin chart.
-  await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').selectOption('gm_id');
-  await expect(sp.locator('.pchart canvas')).toBeVisible();
-
-  // Add the second (×) param → the heatmap replaces the 1-D chart, with a caption that names what
-  // limits the region.
-  await sp.locator('.swsel2 select').selectOption('L');
-  const canvas = sp.locator('.smapc');
-  await expect(canvas).toBeVisible();
-  await expect(sp.locator('.pchart')).toHaveCount(0);
-  await expect(sp.locator('[data-sweep-map]')).toContainText('Each cell is one design');
-
-  // The heatmap canvas has a real (nonzero) size.
-  const box = await canvas.boundingBox();
-  expect(box!.width).toBeGreaterThan(0);
-  expect(box!.height).toBeGreaterThan(0);
-  // The canvas stays inside its box, so it never covers the axis label and caption below it.
-  const frame = await sp.locator('.smap').boundingBox();
-  expect(box!.y + box!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
-
-  // The second param survives a reload through the dashboard sanitizer.
-  await page.reload();
-  await loadDemo(page);
-  const sp2 = page.locator('.grid .panel').last();
-  await sheetTab(sp2, 'sweep');
-  await expect(sp2.locator('.swsel2 select')).toHaveValue('L');
-  await expect(sp2.locator('.smapc')).toBeVisible();
-
-  expect(errors).toEqual([]);
-});
-
 test('design sheet: a param note surfaces as a title tooltip', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
@@ -1072,28 +1029,6 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   await sp.locator('[data-plot]').selectOption('Av');
   const caption = sp.locator('[data-sweep-caption][data-plot-curve="Av"]');
   await expect(caption).toContainText('against Av_target in dB', { timeout: 60_000 });
-
-  // On the map the gain target reads dB too: its title says so, and its ticks are round in dB,
-  // placed where those dB values fall among cells spaced evenly in the ratio.
-  await sp.locator('.swsel2 select').selectOption('Ib');
-  const map = sp.locator('[data-sweep-map]');
-  await expect(map.locator('.smapc[data-map-verdicts]')).toBeVisible({ timeout: 120_000 });
-  await expect(map.locator('[data-axis-title="x"]')).toContainText('Av_target (dB)');
-  const xt = map.locator('.xticks span');
-  const texts = await xt.allInnerTexts();
-  expect(texts.length).toBeGreaterThan(1);
-  for (const t of texts) expect(Number(t) % 5, `${t} is a round dB value`).toBe(0);
-  const at = await xt.evaluateAll((els) =>
-    els.map((e) => parseFloat((e as HTMLElement).style.left)),
-  );
-  // 20 dB is the first cell's centre and 40 dB the last's; 30 dB (31.6 V/V) lies a quarter of the
-  // way across in the ratio, not halfway.
-  const i30 = texts.indexOf('30');
-  expect(i30).toBeGreaterThanOrEqual(0);
-  expect(at[i30]).toBeLessThan(40);
-  // A click sets the field to the cell's value, read back in dB.
-  await map.locator('.smapc').click({ position: { x: 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText('Av_target\u00a0=\u00a020');
 });
 
 test('design sheet: an imported diode connection survives import and reload (not silently stripped)', async ({
@@ -2649,7 +2584,7 @@ test('design sheet: a solved param whose search fails shows no number, nor does 
   expect(errors).toEqual([]);
 });
 
-test('design sheet: a run whose own search failed is still swept and mapped, each sample its own design', async ({
+test('design sheet: a run whose own search failed is still swept, each sample its own design', async ({
   page,
 }) => {
   const sp = await failedSearchPanel(page);
@@ -2660,44 +2595,13 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   await sp.locator('.swsel select').selectOption('goal');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 30_000 });
   await expect(sp.getByText('no design to sweep')).toHaveCount(0);
-  // The same for the map of two params.
+  // A map says where the verdict changes, and this design has none yet.
   await sp.locator('.swsel2 select').selectOption('Ib');
-  const map = sp.locator('.smapc');
-  await expect(map).toBeVisible({ timeout: 30_000 });
-  // Beyond a goal of 3 the search finds no root: those cells have no answer, so they read
-  // undetermined, never as a failed requirement; below it every requirement holds.
-  await expect(map).toHaveAttribute('data-map-verdicts', /^feasible:\d+ undetermined:\d+$/);
-  // The caption and the legend say the same as the cells: no cell with a design fails a
-  // requirement, and the others are counted with their reason.
-  const caption = sp.locator('[data-map-caption]');
-  await expect(caption).toHaveText(
-    /^No critical requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
-  );
-  // "why" opens the text of one of those cells, which it names, with the fix.
-  await caption.locator('[data-stop-why] summary').click();
-  await expect(caption.locator('[data-stop-why] p').first()).toHaveText(
-    /^This is the reason at goal\s=\s\S+ and Ib\s=\s.+\.$/,
-  );
-  await expect(caption.locator('[data-stop-why] p').last()).toHaveText(
-    'Widen the search range of x.',
-  );
-  await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
-    /margin 0 to \+60\u00a0%, faint to strong$/,
-    /non-compliant$/,
-    /infeasible$/,
-    /undetermined$/,
-    /the design as set$/,
-  ]);
-  // Under the pointer, an undetermined cell says why and what to change.
-  const box = (await map.boundingBox())!;
-  await map.hover({ position: { x: box.width - 3, y: box.height / 2 } });
-  await expect(map).toHaveAttribute(
-    'title',
-    /: undetermined\nx has no solution in its search range\.\nWiden the search range of x\.$/i,
-  );
+  await expect(sp.locator('[data-no-map]')).toBeVisible();
+  await expect(sp.locator('[data-draw-map]')).toHaveAttribute('aria-disabled', 'true');
 });
 
-test('design sheet: a sweep across the end of the table says where the table ends, on the line and on the map', async ({
+test('design sheet: a sweep across the end of the table says where the table ends, and the map stops there', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -2759,22 +2663,10 @@ test('design sheet: a sweep across the end of the table says where the table end
     'The table holds drain-source voltages from 0\u00a0V to 1.2\u00a0V.',
   );
 
-  // On the map, the cells past the table's end have no answer, and say why under the pointer.
-  await sp.locator('.swsel2 select').selectOption('gm_id');
-  const canvas = sp.locator('.smapc');
-  await expect(canvas).toBeVisible();
-  await expect(sp.locator('[data-map-legend]')).toContainText('undetermined');
-  const box = (await canvas.boundingBox())!;
-  await canvas.hover({ position: { x: box.width - 3, y: box.height / 2 } });
-  // The cell's place and verdict, then its reason and what to change.
-  await expect(canvas).toHaveAttribute(
-    'title',
-    /^VD = [^\n]+: undetermined\nThe device of this sheet is outside its table\.\nChange VD, or load a table /,
-  );
-  await canvas.hover({ position: { x: 3, y: box.height / 2 } });
-  await expect(canvas).toHaveAttribute(
-    'title',
-    /^VD = [^\n]+: feasible, saturation limits at \+\d+\u00a0mV/,
+  // The map searches only what the table holds, so its clear part ends there with no requirement.
+  const map = await drawMap(sp, 'VD', 'gm_id');
+  await expect(map.locator('[data-map-plot]')).toHaveAccessibleName(
+    /^VD 400\u00a0mV to 1\.2\u00a0V, /,
   );
 
   expect(errors).toEqual([]);
@@ -2887,9 +2779,7 @@ test('design sheet: each device’s operating point, the current at each imposed
   expect(errors).toEqual([]);
 });
 
-test('design sheet: a sweep plots a named result of the sheet, as a curve and across the map', async ({
-  page,
-}) => {
+test('design sheet: a sweep plots a named result of the sheet as a curve', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -2921,20 +2811,8 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
     .toBe(0);
   await sp.locator('.pchart').screenshot({ path: `${SCREENS}/sweep-named-result.png` });
 
-  // With a second param, each cell of the map is coloured by the same result.
-  await sp.locator('.swsel2 select').selectOption('L');
-  const mapCaption = sp.locator('[data-map-value="GBW"]');
-  await expect(mapCaption).toContainText(/^Each cell is coloured by GBW, from\s/);
-  await expect(sp.locator('.smapc')).toBeVisible();
-  await sp.locator('.smap').screenshot({ path: `${SCREENS}/map-named-result.png` });
-
-  // Back to margins: the feasibility map returns.
   await sp.locator('[data-plot]').selectOption('');
-  await expect(sp.locator('[data-map-value]')).toHaveCount(0);
-  await expect(sp.locator('[data-map-legend]')).toBeVisible();
-
   // A value the engine solves for is a named result too: the 5T OTA's tail voltage is a curve.
-  await sp.locator('.swsel2 select').selectOption('');
   await pickSheet(sp, '5T OTA');
   await sp.locator('.swsel select').selectOption('I_tail');
   // The list follows the sweep's own names, so it carries the tail voltage once the sweep answers.

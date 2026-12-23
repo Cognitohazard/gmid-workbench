@@ -36,6 +36,8 @@
     withPreferred,
     PREFERRED,
     type FindWords,
+    gateArea,
+    conditionWords,
     treeCheckResults,
     rangeEndNames,
     rangePoints,
@@ -75,7 +77,6 @@
     joinProvide,
     BIAS_AXES,
     SWEEP_POINTS,
-    SWEEP2_POINTS,
     type SheetDoc,
     type SheetGivens,
     type SheetVar,
@@ -83,7 +84,6 @@
     selectorText,
     type SheetCheck,
     type SheetBlock,
-    type SheetSweep2,
     type SweepWindow,
     type SheetBlockReport,
     type SolveRange,
@@ -188,7 +188,9 @@
   import ChoiceTable from './ChoiceTable.svelte';
   import { choiceHost } from './choiceHost.svelte';
   import DecisionsView from './DecisionsView.svelte';
-  import SweepMap from './SweepMap.svelte';
+  import ChoiceMap from './ChoiceMap.svelte';
+  import MapControls from './MapControls.svelte';
+  import { mapHost } from './mapHost.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
@@ -339,7 +341,8 @@
   const JOB_WORDS: Record<PanelJob, string> = {
     run: 'The evaluation of this sheet',
     sweep: 'The sweep',
-    sweep2: 'The map',
+    map: 'The map',
+    place: 'The design at a place on the map',
     sens: 'The calculation of the changes for 1\u00a0%',
     searched: 'The preparation of the range of each choice',
     feasible: 'The search for the values that a choice can have',
@@ -753,14 +756,12 @@
   );
   /** Nothing to show yet: the first verdict for this sheet is still being evaluated. */
   const firstRun = $derived(runs.length === 0 && evaluator.busy('run'));
-  /** A sweep or a design-plane map is being taken. */
-  const sweeping = $derived(evaluator.busy('sweep') || evaluator.busy('sweep2'));
   /** What the worker is doing while the page shows its last answer. The first verdict needs no
    *  line of its own: the badge says it is being evaluated. */
   const busyText = $derived.by(() => {
     if (waiting) return '';
     if (evaluator.busy('run')) return runs.length ? 'updating…' : '';
-    if (sweeping) return 'sweeping…';
+    if (evaluator.busy('sweep')) return 'sweeping…';
     if (evaluator.busy('props')) return 'reading device properties…';
     return evaluator.busy('sens') ? 'computing sensitivities…' : '';
   });
@@ -2071,9 +2072,6 @@
   /** Whether every point of every condition complies. */
   const allComply = $derived(corners.total > 0 && corners.comply === corners.total);
 
-  /** One condition where the design is sized: a map of two choices is about one such point. */
-  const oneSized = $derived(!multi && !holding);
-
   // ── The Sensitivity tab: how the design moves with each choice, and how far each choice can go.
   /** An undetermined verdict gives no design to step around: a change taken there would describe
    *  values the engine did not determine. */
@@ -2122,10 +2120,14 @@
   const shownChoices = $derived([
     ...new Map(choiceKnobs(cfg).map((p) => [p.name, p] as const)).values(),
   ]);
+  /** Opens the row or the card of a limit in the Design tab, where it has one. */
+  const openLimit = (l: Limit): ((e: MouseEvent) => void) | undefined => {
+    const ref = l.id === undefined ? undefined : checkRef(l.id);
+    return ref && linkable.has(itemKey(ref)) ? (e) => void goToItem(e, ref) : undefined;
+  };
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
    *  fails first. */
   const limitWords = (l: Limit) => {
-    const ref = l.id === undefined ? undefined : checkRef(l.id);
     const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
@@ -2135,9 +2137,7 @@
     return {
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
-      ...(ref && linkable.has(itemKey(ref))
-        ? { open: (e: MouseEvent) => void goToItem(e, ref) }
-        : {}),
+      open: openLimit(l),
     };
   };
 
@@ -2171,11 +2171,10 @@
   const sweepBase = $derived(
     sweepKey && baseKey && !sameCondition(sweepKey, baseKey) ? baseKey : undefined,
   );
-  // Whether each sample of the sweep, and each cell of the map, is also asked at every corner of
-  // the operating range the selection counts. Off by default: the range multiplies the work by the
+  // Whether each sample of the sweep is also asked at every corner of the operating range the
+  // selection counts. Off by default: the range multiplies the work by the
   // number of its points, and a chart drawn with it off says the range was not checked.
   let sweepRange = $state(false);
-  let mapRange = $state(false);
   /** The range points the selection counts on this sheet (rangePoints of the cut sheet). */
   const rangeCount = $derived(rangePoints(rrCut).length);
   /** The quantities the corner check moves, as the controls and notes name them: the selection's
@@ -2221,7 +2220,7 @@
   $effect(() => {
     ask(
       'sweep',
-      active && sweepKey && sweepReady
+      active && !twoD && sweepKey && sweepReady
         ? {
             kind: 'sweep',
             doc: rrCut,
@@ -2280,52 +2279,51 @@
   const plotNames = $derived(
     swept ? swept.values.map((c) => c.name) : cfg.equations.map((e) => e.name),
   );
-  // A pick holds while a new sweep is on its way, so the map asked for alongside it keeps it too.
+  // A pick holds while a new sweep is on its way, and after it where the sweep has that result.
   const plotted = $derived(!swept || plotNames.includes(plotPick) ? plotPick : '');
   /** The plotted result's curve on the sweep shown. */
   const curve = $derived(plotted ? swept?.values.find((c) => c.name === plotted) : undefined);
 
-  // ── 2-D feasibility map: a second (×) param turns the 1-D margin chart into a design-plane
-  // heatmap (feasible region vs the two params). Choices are the sweepable params minus the first.
-  // One design plane belongs to one condition the design is sized at: with several selected, or
-  // the nominal design held at one, there is no such plane, so the control is offered again as
-  // soon as the panel sizes the design at the one condition it asks about.
+  // ── The map of two choices: a second (×) param maps where every requirement passes when the two move
+  // together. It checks exactly what the verdict checks, and it is calculated when the designer asks.
   const sweepable2 = $derived(sweepable.filter((p) => p.name !== active));
   const active2 = $derived(
-    oneSized && active && sweep2 && sweepable2.some((p) => p.name === sweep2) ? sweep2 : '',
+    active && sweep2 && sweepable2.some((p) => p.name === sweep2) ? sweep2 : '',
   );
   const twoD = $derived(active2 !== ''); // active2 is only ever set while `active` is
-  let swept2Answer = $state.raw<{ answered: Answered<'sweep2'>; map: SheetSweep2 | null } | null>(
-    null,
-  );
-  $effect(() => {
-    ask(
-      'sweep2',
-      // Each cell sizes its own design: the map needs a run that exists, not a complete one.
-      twoD && result !== undefined && refKey
-        ? {
-            kind: 'sweep2',
-            doc: rrCut,
-            param: active,
-            param2: active2,
-            at: refKey,
-            points: SWEEP2_POINTS,
-            range: mapRange ? 'checked' : 'not-checked',
-            settings: solver,
-            ...(plotted ? { value: plotted } : {}),
-          }
-        : undefined,
-      (r) => (swept2Answer = r && { answered: r.answered, map: r.result }),
-    );
+  /** Why no map can be drawn: the design has no verdict, and not only because no length was found that
+   *  the map moves itself. */
+  const unmapped = $derived.by(() => {
+    if (!undecided) return false;
+    const missing = lengths.order.filter((n) => lengths.of(n)?.none);
+    return !missing.length || missing.some((n) => n !== active && n !== active2);
   });
-  const swept2 = $derived(
-    swept2Answer?.answered.job.param === active &&
-      swept2Answer.answered.job.param2 === active2 &&
-      (swept2Answer.answered.job.value ?? '') === plotted &&
-      swept2Answer.answered.job.range === (mapRange ? 'checked' : 'not-checked')
-      ? swept2Answer.map
-      : null,
-  );
+  const map = mapHost({
+    question: () => (result && !waiting && !unmapped ? answeredRun : undefined),
+    inputs: () => asking,
+    axes: () => (twoD ? [active, active2] : undefined),
+    sheet: () => cfg,
+    store: (doc) => onChange(doc),
+    failed: (kind, e) => failed(kind, e),
+    answered: (kind) => answered(kind),
+  });
+  /** What colours the map: the gate area, or a named result of the sheet. */
+  let mapColour = $state('');
+  const mapWords = $derived({
+    ...findWords,
+    checks: result ? treeCheckResults(result) : new Map<string, CheckResult>(),
+  });
+  /** The design on the sheet, for its mark on the map and its row beside it. */
+  const mapDesign = $derived.by(() => {
+    const sized = runs.find((r) => r.design === 'sized')?.result;
+    const miss = missed.find((m) => m.critical);
+    return {
+      x: shownParam(active)?.value ?? NaN,
+      y: shownParam(active2)?.value ?? NaN,
+      ...(sized && answeredRun ? { area: gateArea(cfg, sized) } : {}),
+      ...(miss ? { misses: checkLabelOf(rr.doc, keyOf(miss.ref)) } : {}),
+    };
+  });
 
   // One line per requirement and advisory check, margin as a percentage, styled by the check's kind
   // and then its order: requirements in the four series hues, 2 px; advisory checks dashed in
@@ -2566,7 +2564,7 @@
     }
     return out;
   };
-  /** The found lengths that every sample of a sweep or a map keeps, because the search does not run
+  /** The found lengths that every sample of a sweep and every design of a map keeps, because the search does not run
    *  again at each value, and what is said of them. They are read from the sheet that it was made
    *  from. */
   const keptBy = (
@@ -2582,7 +2580,9 @@
     return { lengths: held, note: held.length ? keptSentence(held, current) : '' };
   };
   const sweepKept = $derived(keptBy(sweptAnswer?.answered.job));
-  const mapKept = $derived(keptBy(swept2Answer?.answered.job));
+  const mapKept = $derived(
+    keptBy(map.doc && { doc: map.doc, param: active, param2: active2 }).note,
+  );
   /** How the sentences under the chart name what the sweep holds. */
   const sweepNames = $derived({
     param: activeLabel,
@@ -3337,51 +3337,6 @@
     ].filter((g) => g.params.length),
   );
 
-  // ── The 2-D map (SweepMap) sets the design to a cell on click: both values are written into the
-  // sheet as typed values, and the two they replaced are kept so one click takes them back.
-  let mapSet = $state<{
-    from: Pick<SheetDoc, 'params' | 'findOrder'>;
-    set: Record<string, number>;
-    to: string;
-  } | null>(null);
-  /** The undo is offered only while both values are still the ones the map set: an edit since, or
-   *  another pair of params swept, retires it rather than letting it overwrite newer work. */
-  const mapUndo = $derived(
-    mapSet &&
-      Object.entries(mapSet.set).every(
-        ([n, v]) =>
-          (n === active || n === active2) && cfg.params.find((p) => p.name === n)?.value === v,
-      )
-      ? mapSet
-      : null,
-  );
-  function setFromMap(x: number, y: number): void {
-    const set: Record<string, number> = { [active]: x, [active2]: y };
-    // A length given to the search is typed from here on.
-    let doc = cfg;
-    for (const p of cfg.params) if (p.name in set && finds(p)) doc = withPreferred(doc, p.name);
-    mapSet = {
-      from: { params: cfg.params.filter((p) => p.name in set), findOrder: cfg.findOrder },
-      set,
-      to: `${paramLabelOf(cfg, active)}${UNIT_SPACE}=${UNIT_SPACE}${paramValueText(active, x)}, ${paramLabelOf(cfg, active2)}${UNIT_SPACE}=${UNIT_SPACE}${paramValueText(active2, y)}`,
-    };
-    onChange({
-      ...doc,
-      params: doc.params.map((p) => (p.name in set ? { ...p, value: set[p.name] } : p)),
-    });
-  }
-  function undoMapSet(): void {
-    if (mapUndo) {
-      const { params, findOrder } = mapUndo.from;
-      onChange({
-        ...cfg,
-        params: cfg.params.map((p) => params.find((q) => q.name === p.name) ?? p),
-        ...(findOrder ? { findOrder } : {}),
-      });
-    }
-    mapSet = null;
-  }
-
   // ── Simplification. A declaration changes only where the full circuit's searches start, and adds
   // the simplified circuit's report; the design is still solved on the full circuit. The sheet's
   // control offers the bare form; a block entry's offers the typed form too, since one typed drain
@@ -3520,17 +3475,34 @@
       (unitsNote ? 1 : 0) +
       (widthsNote ? 1 : 0),
   );
-  /** What each tab holds now, after its label: the swept values, whether feasible ranges are being
-   *  calculated, and the count of notes. */
+  /** What each tab holds now, after its label: the swept values, whether a map or feasible ranges are
+   *  being calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
     const notes = noteCount;
     return {
       design: '',
-      sweep: active ? (twoD ? `${activeLabel} × ${paramLabelOf(cfg, active2)}` : activeLabel) : '',
+      sweep: map.running
+        ? 'running'
+        : twoD
+          ? `${activeLabel} × ${paramLabelOf(cfg, active2)}`
+          : active
+            ? activeLabel
+            : '',
       sensitivity: choices.finding ? 'running' : '',
       details: notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : '',
     };
   });
+  /** Opens the choice of the conditions, which the map follows. */
+  async function openCheckAt(e: MouseEvent): Promise<void> {
+    const at = (e.currentTarget as HTMLElement)
+      .closest('.sheet')
+      ?.querySelector<HTMLElement>('[data-corner-conditions] button');
+    tab = 'design';
+    side = 'result';
+    await tick();
+    at?.scrollIntoView({ block: 'center' });
+    at?.focus();
+  }
   /** Closes the Export menu after an item runs, with the focus back on the menu's button. */
   function closeMenu(e: MouseEvent): void {
     const menu = (e.currentTarget as HTMLElement).closest('details') as HTMLDetailsElement;
@@ -5718,6 +5690,18 @@
               </select>
             </label>
           {/if}
+          {#if active && sweepable2.length}
+            <label class="swsel2" title={CONTROL_HELP.sheetSweep2}>
+              ×
+              <select
+                value={active2}
+                onchange={(e) => onSweep2((e.currentTarget as HTMLSelectElement).value)}
+              >
+                <option value="">off</option>
+                {#each sweepable2 as p}<option value={p.name}>{paramLabel(p)}</option>{/each}
+              </select>
+            </label>
+          {/if}
           <!-- Each sample also asked at every range point the selection counts: off by default. -->
           {#if active && !twoD && rangeCount}
             <label class="swrange" title={CONTROL_HELP.sweepRange}>
@@ -5726,7 +5710,7 @@
             </label>
           {/if}
           <!-- With several conditions on the page the chart still draws one: this one. -->
-          {#if active && multi && runs.length}
+          {#if active && !twoD && multi && runs.length}
             <label class="swsel" title={CONTROL_HELP.sweepAt}>
               at
               <select
@@ -5740,7 +5724,7 @@
               </select>
             </label>
           {/if}
-          {#if active && plotNames.length}
+          {#if active && !twoD && plotNames.length}
             <label class="swplot" title={CONTROL_HELP.sweepPlot}>
               plot
               <select
@@ -5753,72 +5737,39 @@
               </select>
             </label>
           {/if}
-          {#if active && sweepable2.length}
-            <label
-              class="swsel2"
-              title={oneSized ? CONTROL_HELP.sheetSweep2 : CONTROL_HELP.cornerOneAtATime}
-            >
-              ×
-              <select
-                value={active2}
-                use:disabledWhy={oneSized
-                  ? null
-                  : { reason: CONTROL_HELP.cornerOneAtATime, inline: true }}
-                onchange={(e) => onSweep2((e.currentTarget as HTMLSelectElement).value)}
-              >
-                <option value="">off</option>
-                {#each sweepable2 as p}<option value={p.name}>{paramLabel(p)}</option>{/each}
-              </select>
-            </label>
-          {/if}
-          <!-- The map's cost is shown before its range switch is on: each cell is one evaluation, and
-         each range point adds one more per cell. -->
-          {#if twoD && rangeCount}
-            <label class="swrange" title={CONTROL_HELP.mapRange}>
-              <input type="checkbox" data-map-range bind:checked={mapRange} />Also check each design
-              at the {cornersWords}
-              <span data-map-count={SWEEP2_POINTS ** 2 * (1 + rangeCount)}
-                >({SWEEP2_POINTS ** 2 * (1 + rangeCount)} evaluations instead of {SWEEP2_POINTS **
-                  2})</span
-              >
-            </label>
+          {#if twoD}
+            <MapControls
+              host={map}
+              bind:colour={mapColour}
+              results={cfg.equations.map((e) => e.name)}
+              at={multi
+                ? `${keys.length} conditions`
+                : single
+                  ? lineText(conditionWords(primary, single))
+                  : ''}
+              onAt={openCheckAt}
+              notReady={unmapped ? CONTROL_HELP.analysisUndetermined : NOT_YET}
+            />
           {/if}
         </span>
       </div>
       {#if tab === 'sweep'}
-        {#if twoD && swept2 && swept2.x.length}
-          {#if rangeCount && swept2.range !== 'checked'}
-            <div class="scap" data-range-not-checked>
-              {cornerParamsText}
-              {stayWords} in every cell. To check the corners too, tick “Also check each design at the
-              {cornersWords}”.
-            </div>
+        {#if twoD}
+          {#if unmapped}
+            <p class="feas" data-no-map>{CONTROL_HELP.analysisUndetermined}</p>
           {/if}
-          {#if mapKept.note}
-            <div class="scap" data-kept-lengths>{mapKept.note}</div>
+          {#if mapKept}
+            <div class="scap" data-kept-lengths>{mapKept}</div>
           {/if}
-          <SweepMap
-            map={swept2}
-            kept={mapKept.lengths}
-            xName={paramLabelOf(cfg, active)}
-            yName={paramLabelOf(cfg, active2)}
-            design={{
-              x: shownParam(active)?.value,
-              y: shownParam(active2)?.value,
-            }}
+          <ChoiceMap
+            host={map}
+            words={mapWords}
+            params={[sweptParam, cfg.params.find((p) => p.name === active2)]}
+            design={mapDesign}
+            colour={mapColour}
+            onOpen={openLimit}
             {styleVersion}
-            checkText={checkIdText}
-            onSet={setFromMap}
-            {sentences}
-            xParam={cfg.params.find((p) => p.name === active) ?? {}}
-            yParam={cfg.params.find((p) => p.name === active2) ?? {}}
           />
-          {#if mapUndo}
-            <p class="feas" data-map-set>
-              Set from the map: {mapUndo.to}.
-              <button type="button" class="rm" onclick={undoMapSet}>undo</button>
-            </p>
-          {/if}
         {:else if active && chartData && !twoD && swept}
           {@const at = condText(swept.key)}
           <!-- Which of the two curves this is: the design sized at the chart's condition at every
@@ -5958,7 +5909,7 @@
           {#if hatchedNote.length}
             <div class="feas" data-uncalculated-note>{@render sentences(hatchedNote)}</div>
           {/if}
-        {:else if active && sweeping}
+        {:else if active && evaluator.busy('sweep')}
           <!-- The sweep is running in the background; the chart appears here when it is done. -->
           <p class="feas sbusy" data-sweeping>sweeping {activeLabel}…</p>
         {:else if active && sweepKey && sweepRun && !sweepReady}
@@ -6723,6 +6674,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--s-1) var(--s-2);
+  }
+  .stools {
+    min-height: var(--h-button);
   }
   .scorners .seg button {
     font-size: var(--row);

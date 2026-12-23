@@ -13,7 +13,6 @@ import {
   type ConditionSweep,
   type Line,
   type SampleStop,
-  type SheetSweep2,
   type SweepCurve,
   type SweepWindow,
 } from '@gmid/mostab-core';
@@ -44,14 +43,6 @@ export interface SweepNames {
   readonly sizedAt: string;
   /** The found lengths that the sweep keeps. */
   readonly kept?: readonly KeptLength[];
-}
-
-/** How the panel names the two parameters of a map and their values. */
-export interface MapNames {
-  readonly x: string;
-  readonly y: string;
-  readonly valueX: (v: number) => string;
-  readonly valueY: (v: number) => string;
 }
 
 /** A length that the search found and that every sample of a sweep or a map keeps. */
@@ -354,57 +345,4 @@ export function gapSentences(
         : {}),
     };
   });
-}
-
-/** The most reasons a map's caption names. */
-const MAP_REASONS = 3;
-
-/** Why cells of a map have no value: how many cells each of the most common reasons takes, and the
- *  others behind "why". On a map of one result these are the cells where it has no value, else those
- *  with no design. */
-export function mapSentences(map: SheetSweep2, n: MapNames): Sentence[] {
-  const open = map.stops.flatMap((row, yi) =>
-    row
-      .map((stop, xi) => ({
-        stop,
-        on: map.value?.on[yi][xi],
-        z: map.value?.z[yi][xi],
-        x: map.x[xi],
-        y: map.y[yi],
-      }))
-      .filter((c) => (map.value ? c.z === null : c.stop)),
-  );
-  const cells = map.x.length * map.y.length;
-  const reasons = gapGroups(open).map(({ clause, count, first }): Sentence & { count: number } => {
-    const stop = stopOn(first.stop, first.on ?? undefined);
-    return {
-      count,
-      text: `In ${shareText(count, cells, 'cell')}, `,
-      clause,
-      ...(stop
-        ? {
-            stop,
-            at: `${pointText(n.x, n.valueX(first.x))} and ${pointText(n.y, n.valueY(first.y))}`,
-          }
-        : {}),
-    };
-  });
-  const total = (list: readonly { count: number }[]): number =>
-    list.reduce((sum, r) => sum + r.count, 0);
-  const others = reasons.slice(MAP_REASONS);
-  const unnamed = open.length - total(reasons);
-  const cellsText = (count: number): string => `${count} other ${count === 1 ? 'cell' : 'cells'}`;
-  return [
-    ...reasons.slice(0, MAP_REASONS),
-    ...(others.length
-      ? [{ text: `In ${cellsText(total(others))}, the reason is different.`, others }]
-      : []),
-    ...(unnamed
-      ? [
-          {
-            text: `In ${cellsText(unnamed)}, ${map.value ? `${map.value.name} has no value` : 'there is no design'}.`,
-          },
-        ]
-      : []),
-  ];
 }

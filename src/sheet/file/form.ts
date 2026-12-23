@@ -1,0 +1,546 @@
+// The sheet file, format version 3: what each entry holds, and the one table per entry that says
+// which keys it may have, in the order in which they are written. The reader checks a file against
+// these tables, and the writer takes the order of the keys from them.
+//
+// A sheet states a circuit, the decisions of the designer and the equations. The voltages and the
+// currents of a transistor follow from its nodes, so a transistor states only what is decided for it.
+// An expression reads a quantity of a transistor with a dot, `M1.gds`, and one of a transistor in a
+// block as `bias.ref.W`.
+//
+// Zero DOM.
+
+import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
+import { BINDABLE } from '../../device';
+import {
+  CHECK_OPS,
+  ELEMENT_KINDS,
+  REGIONS,
+  TERMINALS,
+  isObject,
+  type CheckOp,
+  type Region,
+  type SheetElement,
+} from '../types';
+import { joinedNames, withDots } from './names';
+
+/** The format version of the file that this folder reads and writes. */
+export const FILE_VERSION = 3;
+
+// ---------------------------------------------------------------------------------------------
+// The entries
+// ---------------------------------------------------------------------------------------------
+
+/** A number, or an expression in the names of the sheet. */
+export type Expression = number | string;
+
+/** What every entry may carry for the reader of the sheet. No result reads it. */
+export interface Described {
+  /** The entry in the words of the designer, such as "load capacitance". */
+  label?: string;
+  note?: string;
+}
+
+/** A simplification by its name, or with the drain voltage it reads each transistor at. */
+export type FileSimplification = string | { name: string; vds?: Expression };
+
+/** The two ends of a range. An end that is left out sets no limit there. */
+export interface FileRange<End> {
+  min?: End;
+  max?: End;
+}
+
+/** A value that is given from outside, such as a supply or a target. */
+export interface FileSpec extends Described {
+  name: string;
+  owner: 'spec';
+  /** A number. An expression reads parts that are only in the test bench, and a sheet that uses this
+   *  one as a block then sets the value. */
+  value?: Expression;
+  unit?: string;
+  displayUnit?: string;
+  /** The design is sized at `value`, and must also work at both ends. An end that is left out is
+   *  `value` itself. */
+  operatingRange?: FileRange<Expression>;
+}
+
+/** A value that the designer decides. Without `value` it is open, and the tool finds it. */
+export interface FileChoice extends Described {
+  name: string;
+  owner: 'choice';
+  value?: number;
+  unit?: string;
+  displayUnit?: string;
+  /** The values that the designer accepts, all of them. */
+  range?: FileRange<number>;
+  /** The value that the tool found, and the inputs it was found for. */
+  found?: { value: number; for: string };
+}
+
+export type FileParam = FileSpec | FileChoice;
+
+/** How much more than V_DSAT every transistor in saturation needs across it. */
+export interface FileHeadroom {
+  min: Expression;
+  kind: FileCheckKind;
+}
+
+/**
+ * The key that marks a transistor whose current may flow both ways, such as a switch. Without it,
+ * V_DS (V_SD of a p-channel transistor) is never negative.
+ */
+export const BOTH_WAYS = 'bidirectional';
+
+/** The keys that every transistor may have: its place in the circuit. */
+interface Placement extends Described {
+  name: string;
+  type: 'n' | 'p';
+  /** The nodes of the drain, the gate, the source and the body. A sheet that is not a circuit has
+   *  none, and its transistors state `vds`, `vsb` and `vgs` or `diode`. */
+  d?: string;
+  g?: string;
+  s?: string;
+  b?: string;
+  [BOTH_WAYS]?: boolean;
+  testbench?: boolean;
+}
+
+/**
+ * One transistor. Beside the keys here, it states quantities under their own names (QUANTITIES), such
+ * as `"L": "L_in"` and `"gm_id": 12`.
+ */
+export interface FileSized extends Placement {
+  device?: string;
+  /** Saturation where it is left out. */
+  region?: Region | 'none';
+  diode?: boolean;
+  headroom?: FileHeadroom;
+  simplifications?: FileSimplification[];
+  [quantity: string]: unknown;
+}
+
+/** A second placement of a transistor: the same W and L on other nodes. */
+export interface FilePlaced extends Placement {
+  /** The name of the transistor that states the sizes. */
+  placed: string;
+}
+
+export type FileTransistor = FileSized | FilePlaced;
+
+export interface FileElement extends Described {
+  name: string;
+  kind: SheetElement['kind'];
+  between: [string, string];
+  value: Expression;
+  testbench?: boolean;
+}
+
+/** A part of an imported circuit that has no table and no law here, such as a bipolar transistor. */
+export interface FileUnsupported extends Described {
+  name: string;
+  kind: 'unsupported';
+  /** Each terminal and its node. */
+  nodes: Record<string, string>;
+  model?: string;
+  testbench?: boolean;
+}
+
+/** Another sheet used as a part of this one. */
+export interface FileBlock extends Described {
+  name: string;
+  /** The name of the sheet that it is, which the file carries in `sheets`. */
+  ref?: string;
+  /** The block that this one is a second copy of: the same sizes at its own voltages. */
+  placed?: string;
+  /** Whether the block is left out where this sheet is itself a block. */
+  testbench?: boolean;
+  device?: string;
+  /** Each port of the block and the node it is joined to, or null for one that is left open. */
+  ports?: Record<string, string | null>;
+  params?: Record<string, Expression>;
+  /** The table of single transistors in the block, by the name of each. */
+  devices?: Record<string, string>;
+  simplifications?: FileSimplification[];
+}
+
+/** What the result of an equation is, so that the tool can check it against the circuit. */
+export type FileMeasure =
+  | { what: 'gain'; from: Expression; to: Expression }
+  | { what: 'unity-gain frequency' | 'phase margin'; of: string }
+  | { what: 'resistance'; at: Expression };
+
+export interface FileEquation extends Described {
+  name: string;
+  expr: Expression;
+  unit?: string;
+  measures?: FileMeasure;
+}
+
+/** A critical requirement decides the verdict. An advisory one is shown and decides nothing. */
+export type FileCheckKind = 'critical' | 'advisory';
+
+export interface FileCheck extends Described {
+  id: string;
+  kind: FileCheckKind;
+  lhs: Expression;
+  op: CheckOp;
+  rhs: Expression;
+  /** The tolerance of `==`, in percent. */
+  tolPct?: number;
+  displayUnit?: string;
+  justification?: string;
+}
+
+/** What the open choices of a sheet are found for. `none` leaves every design that passes equal. */
+export type FileGoal = 'none' | { min: Expression } | { max: Expression };
+
+export interface FileSheet {
+  formatVersion: typeof FILE_VERSION;
+  title: string;
+  description?: string;
+  params?: FileParam[];
+  /** The nodes that a sheet may join when it uses this one as a block. */
+  ports?: string[];
+  /** The voltage of each node that a source holds. */
+  imposed?: Record<string, Expression>;
+  /** What the design must reach, exactly: the two sides are equal. `V(out)` is the voltage of a node. */
+  required?: Record<string, Expression>;
+  /** The nodes that a loop outside the sheet keeps at their required voltage, each with the node that
+   *  the loop drives. */
+  feedback?: Record<string, string>;
+  blocks?: FileBlock[];
+  transistors?: FileTransistor[];
+  elements?: (FileElement | FileUnsupported)[];
+  equations?: FileEquation[];
+  headroom?: FileHeadroom;
+  checks?: FileCheck[];
+  goal?: FileGoal;
+  /** The names that a sheet may read when it uses this one as a block, such as `Rout` and `M1.W`. */
+  provides?: string[];
+  simplifications?: FileSimplification[];
+  /** A copy of each sheet that the blocks of this one use, so that the file holds the whole design. */
+  sheets?: FileCopy[];
+  /** Whatever a program keeps with the sheet, such as headings and places on a canvas. No result reads
+   *  it, and a key that is not known here is kept. */
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * A copy of a sheet inside the file of another one. It is the same as the file that it came from, with
+ * the copies that its own blocks use. So two blocks can hold two versions of one sheet.
+ */
+export interface FileCopy {
+  /** The name that a block gives in `ref`. */
+  name: string;
+  /** The version of the library's sheet that the designer last took, or last decided not to take. */
+  libraryVersion?: string;
+  sheet: FileSheet;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tables
+// ---------------------------------------------------------------------------------------------
+
+/** One value: what it takes, in words, and whether a value is one. */
+interface Single {
+  readonly takes: string;
+  readonly is: (value: unknown) => boolean;
+  /** What to write in place of a value that is refused for its form. */
+  readonly fix?: (value: unknown) => string | undefined;
+}
+
+/** What a key holds: one value, a list (`sorted` where it is written in the order of the names in it),
+ *  names that the author chooses with a value each (`by` where they are more than names), or an entry
+ *  with keys of its own. */
+export type Shape =
+  | Single
+  | { readonly list: Shape; readonly sorted?: true }
+  | { readonly names: Shape; readonly by?: Single }
+  | EntryShape
+  | { readonly single: Single; readonly or: EntryShape };
+
+/** An entry with the table of its keys, which can depend on what it holds. */
+export interface EntryShape {
+  readonly entry: (value: Readonly<Record<string, unknown>>) => EntryKind;
+}
+
+/** A kind of entry: its name in a message, and its keys in the order in which they are written. */
+export interface EntryKind {
+  readonly noun: string;
+  readonly keys: Readonly<Record<string, KeyShape>>;
+}
+
+/** What a key holds, and whether an entry says nothing without it. */
+export type KeyShape = Shape & { readonly needed?: true };
+
+/** The keys that a type names one by one. */
+export type Named<T> = keyof { [K in keyof T as string extends K ? never : K]: T[K] };
+/** A table with every key of `T`. A key that `T` must have is marked as needed. */
+type Table<T> = {
+  readonly [K in Named<T>]-?: undefined extends T[K]
+    ? Shape & { readonly needed?: never }
+    : Shape & { readonly needed: true };
+};
+
+const kind = <T>(noun: string, keys: Table<T>): EntryKind => ({ noun, keys });
+const entry = <T>(noun: string, keys: Table<T>): EntryShape => {
+  const it = kind<T>(noun, keys);
+  return { entry: () => it };
+};
+const needed = <S extends Shape>(shape: S): S & { readonly needed: true } => ({
+  ...shape,
+  needed: true,
+});
+
+const isNumber = (x: unknown): boolean => typeof x === 'number' && Number.isFinite(x);
+const isText = (x: unknown): boolean => typeof x === 'string';
+const isName = (x: unknown): boolean => typeof x === 'string' && x.trim() !== '';
+
+/** The first name of an expression that is written as the calculation writes it, `M1__gds`. */
+const joinedIn = (x: unknown): string | undefined =>
+  typeof x === 'string' ? joinedNames(x)[0] : undefined;
+
+const NUMBER: Single = { takes: 'a number', is: isNumber };
+const TEXT: Single = { takes: 'text', is: isText };
+const NAME: Single = { takes: 'a name', is: isName };
+/** A value that can name a quantity of a transistor. It does so with a dot. */
+const withQuantities = (takes: string, is: (x: unknown) => boolean): Single => ({
+  takes,
+  is: (x) => is(x) && !joinedIn(x),
+  fix: (x) => {
+    const joined = joinedIn(x);
+    return joined && `Write ${withDots(joined)} in place of ${joined}.`;
+  },
+});
+const EXPRESSION = withQuantities('a number or an expression', (x) => isNumber(x) || isName(x));
+const PROVIDED = withQuantities('a name', isName);
+const MARK: Single = { takes: 'true or false', is: (x) => typeof x === 'boolean' };
+const PORT: Single = { takes: 'a node or null', is: (x) => x === null || isName(x) };
+const PAIR: Single = {
+  takes: 'a list of two nodes',
+  is: (x) => Array.isArray(x) && x.length === 2 && x.every(isName),
+};
+const ANYTHING: Single = { takes: 'an object', is: isObject };
+const word = (...words: readonly string[]): Single => ({
+  takes: `${words.slice(0, -1).join(', ')}${words.length > 1 ? ' or ' : ''}${words.at(-1)}`,
+  is: (x) => words.includes(x as string),
+});
+
+const VERSION: Single = { takes: String(FILE_VERSION), is: (x) => x === FILE_VERSION };
+const KIND = word('critical', 'advisory');
+
+const range = <End>(end: Single): Shape => entry<FileRange<End>>('range', { min: end, max: end });
+
+const HEADROOM = entry<FileHeadroom>('headroom', { min: needed(EXPRESSION), kind: needed(KIND) });
+
+const SIMPLIFICATIONS: Shape = {
+  list: {
+    single: NAME,
+    or: entry<Exclude<FileSimplification, string>>('simplification', {
+      name: needed(NAME),
+      vds: EXPRESSION,
+    }),
+  },
+};
+
+const SPEC = kind<FileSpec>('spec', {
+  name: needed(NAME),
+  label: TEXT,
+  owner: needed(word('spec', 'choice')),
+  value: EXPRESSION,
+  unit: TEXT,
+  displayUnit: TEXT,
+  operatingRange: range<Expression>(EXPRESSION),
+  note: TEXT,
+});
+
+const CHOICE = kind<FileChoice>('choice', {
+  name: needed(NAME),
+  label: TEXT,
+  owner: needed(word('spec', 'choice')),
+  value: NUMBER,
+  unit: TEXT,
+  displayUnit: TEXT,
+  range: range<number>(NUMBER),
+  found: entry<NonNullable<FileChoice['found']>>('found value', {
+    value: needed(NUMBER),
+    for: needed(TEXT),
+  }),
+  note: TEXT,
+});
+
+/** The keys of a value whose owner is not one of the two: those of either. */
+const VALUE: EntryKind = {
+  noun: 'value',
+  keys: { ...SPEC.keys, range: CHOICE.keys.range, found: CHOICE.keys.found },
+};
+
+/**
+ * The quantities that a transistor may state, in the order in which they are written: first those
+ * that most sheets state, then every other quantity of the namespace. `L` and `W` are the length and
+ * the width of the transistor, and `l` and `w` are those of its table.
+ */
+export const QUANTITIES: readonly string[] = [
+  ...new Set([
+    'L',
+    'W',
+    'gm_id',
+    'id',
+    'gm',
+    ...BINDABLE,
+    ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
+      .map((q) => q.key)
+      .filter((k) => k !== 'l' && k !== 'w'),
+  ]),
+];
+
+const PLACED_ON = Object.fromEntries(TERMINALS.map((k) => [k, NAME])) as Record<
+  (typeof TERMINALS)[number],
+  Single
+>;
+
+const SECOND = kind<FilePlaced>('second placement', {
+  name: needed(NAME),
+  label: TEXT,
+  type: needed(word('n', 'p')),
+  ...PLACED_ON,
+  placed: needed(NAME),
+  [BOTH_WAYS]: MARK,
+  testbench: MARK,
+  note: TEXT,
+});
+
+/** The keys of a transistor that are not quantities. */
+export const TRANSISTOR_KEYS: Table<FileSized> = {
+  name: needed(NAME),
+  label: TEXT,
+  type: needed(word('n', 'p')),
+  ...PLACED_ON,
+  device: NAME,
+  region: word(...REGIONS),
+  diode: MARK,
+  [BOTH_WAYS]: MARK,
+  testbench: MARK,
+  headroom: HEADROOM,
+  simplifications: SIMPLIFICATIONS,
+  note: TEXT,
+};
+
+const SIZED: EntryKind = (() => {
+  const { headroom, simplifications, note, ...first } = TRANSISTOR_KEYS;
+  const states = Object.fromEntries(QUANTITIES.map((q) => [q, EXPRESSION]));
+  return { noun: 'transistor', keys: { ...first, ...states, headroom, simplifications, note } };
+})();
+
+const ELEMENT = kind<FileElement>('component', {
+  name: needed(NAME),
+  label: TEXT,
+  kind: needed(word(...ELEMENT_KINDS, 'unsupported')),
+  between: needed(PAIR),
+  value: needed(EXPRESSION),
+  testbench: MARK,
+  note: TEXT,
+});
+
+const UNSUPPORTED = kind<FileUnsupported>('part', {
+  name: needed(NAME),
+  label: TEXT,
+  kind: needed(word('unsupported')),
+  nodes: needed({ names: NAME }),
+  model: TEXT,
+  testbench: MARK,
+  note: TEXT,
+});
+
+const BLOCK = kind<FileBlock>('block', {
+  name: needed(NAME),
+  label: TEXT,
+  ref: TEXT,
+  placed: NAME,
+  testbench: MARK,
+  device: NAME,
+  ports: { names: PORT },
+  params: { names: EXPRESSION },
+  devices: { names: NAME },
+  simplifications: SIMPLIFICATIONS,
+  note: TEXT,
+});
+
+const WHAT = word('gain', 'unity-gain frequency', 'phase margin', 'resistance');
+const MEASURED = {
+  gain: kind<Extract<FileMeasure, { what: 'gain' }>>('gain', {
+    what: needed(WHAT),
+    from: needed(EXPRESSION),
+    to: needed(EXPRESSION),
+  }),
+  resistance: kind<Extract<FileMeasure, { what: 'resistance' }>>('resistance', {
+    what: needed(WHAT),
+    at: needed(EXPRESSION),
+  }),
+  other: kind<Extract<FileMeasure, { of: string }>>('measure', {
+    what: needed(WHAT),
+    of: needed(NAME),
+  }),
+};
+
+const EQUATION = entry<FileEquation>('equation', {
+  name: needed(NAME),
+  label: TEXT,
+  expr: needed(EXPRESSION),
+  unit: TEXT,
+  measures: {
+    entry: ({ what }) =>
+      what === 'gain' || what === 'resistance' ? MEASURED[what] : MEASURED.other,
+  },
+  note: TEXT,
+});
+
+const CHECK = entry<FileCheck>('requirement', {
+  id: needed(NAME),
+  label: TEXT,
+  kind: needed(KIND),
+  lhs: needed(EXPRESSION),
+  op: needed(word(...CHECK_OPS)),
+  rhs: needed(EXPRESSION),
+  tolPct: NUMBER,
+  displayUnit: TEXT,
+  justification: TEXT,
+  note: TEXT,
+});
+
+const LEAST = kind<Extract<FileGoal, { min: Expression }>>('goal', { min: needed(EXPRESSION) });
+const MOST = kind<Extract<FileGoal, { max: Expression }>>('goal', { max: needed(EXPRESSION) });
+
+const COPY = kind<FileCopy>('sheet', {
+  name: needed(NAME),
+  libraryVersion: TEXT,
+  sheet: needed({ entry: () => SHEET }),
+});
+
+/** The keys of a sheet. */
+export const SHEET: EntryKind = kind<FileSheet>('sheet', {
+  formatVersion: needed(VERSION),
+  title: needed(TEXT),
+  description: TEXT,
+  params: {
+    list: {
+      entry: ({ owner }) => (owner === 'spec' ? SPEC : owner === 'choice' ? CHOICE : VALUE),
+    },
+  },
+  ports: { list: NAME },
+  imposed: { names: EXPRESSION },
+  required: { names: EXPRESSION, by: EXPRESSION },
+  feedback: { names: NAME },
+  blocks: { list: { entry: () => BLOCK } },
+  transistors: { list: { entry: ({ placed }) => (placed === undefined ? SIZED : SECOND) } },
+  elements: {
+    list: { entry: (e) => (e.kind === 'unsupported' ? UNSUPPORTED : ELEMENT) },
+  },
+  equations: { list: EQUATION },
+  headroom: HEADROOM,
+  checks: { list: CHECK },
+  goal: { single: word('none'), or: { entry: ({ max }) => (max === undefined ? LEAST : MOST) } },
+  provides: { list: PROVIDED },
+  simplifications: SIMPLIFICATIONS,
+  sheets: { list: { entry: () => COPY }, sorted: true },
+  metadata: ANYTHING,
+});

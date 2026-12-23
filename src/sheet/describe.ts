@@ -3264,8 +3264,8 @@ const failedClause = (f: ItemRef & { readonly cause: Cause; readonly end?: strin
 const stopRoots = (s: SampleStop): SampleStop['failed'] =>
   rootsFirst(s.failed).filter((f) => !holdWaitsOn(f, s.failed));
 
-/** Why a sample of a sweep or a cell of a map has no design to measure, as a clause after a place or
- *  "because": the first item that failed. Undefined where the sample names none. */
+/** Why a sample of a sweep has no design to measure, as a clause after a place or "because": the
+ *  first item that failed. Undefined where the sample names none. */
 export function stopClause(s: SampleStop): Line | undefined {
   const [f] = stopRoots(s);
   if (!f) return undefined;
@@ -3277,17 +3277,11 @@ export function stopClause(s: SampleStop): Line | undefined {
 export const stopLines = (s: SampleStop): readonly Line[] =>
   distinctLines(stopRoots(s).flatMap((f) => findingLines(stopText(f))));
 
-/** What the designer changes to give a sample a design: the fix of the item that stopClause names. */
-export function stopFix(s: SampleStop): Line | undefined {
-  const [f] = stopRoots(s);
-  return f && stopText(f).fix;
-}
-
 const stopText = (f: SampleStop['failed'][number]): FindingText =>
   describe({ ...f, status: 'failed' }, [], f.end ? { end: f.end } : {});
 
-/** Why samples of a sweep or cells of a map have no value: the different reasons as clauses, each
- *  with its number of samples and the first of them, the most common reason first. A sample is named
+/** Why samples of a sweep have no value: the different reasons as clauses, each with its number of
+ *  samples and the first of them, the most common reason first. A sample is named
  *  by what its result waits on (`on`), else by why it has no design (`stop`). One that gives neither
  *  is not counted. */
 export function gapGroups<

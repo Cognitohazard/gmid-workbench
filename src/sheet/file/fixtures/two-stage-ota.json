@@ -1,0 +1,103 @@
+{
+  "formatVersion": 3,
+  "title": "two-stage OTA",
+  "params": [
+    { "name": "V_out2", "owner": "choice", "value": 0.9, "unit": "V" },
+    { "name": "VDD", "owner": "spec", "value": 1.8, "unit": "V" },
+    { "name": "CM_dc", "owner": "spec", "value": 1, "unit": "V" },
+    { "name": "L_tail", "owner": "choice", "value": 5e-7, "unit": "m" },
+    { "name": "gm_id_tail", "owner": "choice", "value": 10, "unit": "1/V" },
+    { "name": "K2", "owner": "choice", "value": 3, "unit": "1" },
+    { "name": "L_ld1", "owner": "choice", "value": 5e-7, "unit": "m" },
+    { "name": "gm_id_ld1", "owner": "choice", "value": 8, "unit": "1/V" },
+    { "name": "L_s2", "owner": "choice", "value": 5e-7, "unit": "m" },
+    { "name": "gm_id_s2", "owner": "choice", "value": 12, "unit": "1/V" },
+    { "name": "L_in", "owner": "choice", "value": 5e-7, "unit": "m" },
+    { "name": "gm_id_in", "owner": "choice", "value": 12, "unit": "1/V" },
+    { "name": "I1", "owner": "choice", "value": 2e-5, "unit": "A" },
+    { "name": "CL", "owner": "spec", "value": 5e-12, "unit": "F" },
+    { "name": "Cc", "owner": "choice", "value": 3e-12, "unit": "F" }
+  ],
+  "ports": ["vdd", "vinp", "vinn", "out"],
+  "imposed": { "vdd": "VDD", "vinp": "CM_dc" },
+  "required": { "V(out)": "V_out2" },
+  "feedback": { "out": "vinn" },
+  "blocks": [
+    {
+      "name": "bias",
+      "ref": "mirrors-bias/nmos-bias-reference",
+      "ports": { "vdd": "vdd", "vb": "vbn" },
+      "params": { "I_ref": "I1", "L_ref": "L_tail", "gm_id_ref": "gm_id_tail" }
+    },
+    {
+      "name": "first",
+      "ref": "user/first-stage",
+      "ports": { "vdd": "vdd", "vinp": "vinn", "vinn": "vinp", "out": "o1", "vbn": "vbn" },
+      "params": {
+        "W_tail": "bias.ref.W",
+        "L_tail": "L_tail",
+        "L_in": "L_in",
+        "gm_id_in": "gm_id_in",
+        "L_ld": "L_ld1",
+        "gm_id_ld": "gm_id_ld1"
+      }
+    }
+  ],
+  "transistors": [
+    { "name": "ld2", "type": "n", "d": "out", "g": "vbn", "s": "gnd", "b": "gnd", "L": "L_tail", "W": "K2*bias.ref.W" },
+    { "name": "s2", "type": "p", "d": "out", "g": "o1", "s": "vdd", "b": "vdd", "L": "L_s2", "gm_id": "gm_id_s2" }
+  ],
+  "elements": [
+    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL", "testbench": true },
+    { "name": "Cc", "kind": "C", "between": ["z", "out"], "value": "Cc" },
+    { "name": "Rz", "kind": "R", "between": ["o1", "z"], "value": "1/s2.gm" }
+  ],
+  "equations": [],
+  "checks": [],
+  "sheets": [
+    {
+      "name": "user/first-stage",
+      "sheet": {
+        "formatVersion": 3,
+        "title": "first stage of an OTA",
+        "params": [
+          { "name": "VDD", "owner": "spec", "value": 1.8, "unit": "V" },
+          { "name": "CM_dc", "owner": "spec", "value": 1.1, "unit": "V" },
+          { "name": "V_out_dc", "owner": "spec", "value": 0.9, "unit": "V" },
+          { "name": "CL", "owner": "spec", "value": 2e-12, "unit": "F" },
+          { "name": "W_tail", "owner": "spec", "value": "bias.ref.W", "unit": "m" },
+          { "name": "I_tail", "owner": "choice", "value": 2e-5, "unit": "A" },
+          { "name": "L_tail", "owner": "choice", "value": 5e-7, "unit": "m" },
+          { "name": "gm_id_tail", "owner": "choice", "value": 10, "unit": "S/A" },
+          { "name": "L_in", "owner": "choice", "value": 5e-7, "unit": "m" },
+          { "name": "gm_id_in", "owner": "choice", "value": 12, "unit": "S/A" },
+          { "name": "L_ld", "owner": "choice", "value": 5e-7, "unit": "m" },
+          { "name": "gm_id_ld", "owner": "choice", "value": 8, "unit": "S/A" }
+        ],
+        "ports": ["vdd", "vinp", "vinn", "out", "vbn"],
+        "imposed": { "vdd": "VDD", "vinp": "CM_dc" },
+        "required": { "V(out)": "V_out_dc" },
+        "feedback": { "out": "vinn" },
+        "blocks": [
+          {
+            "name": "bias",
+            "ref": "mirrors-bias/nmos-bias-reference",
+            "testbench": true,
+            "ports": { "vdd": "vdd", "vb": "vbn" },
+            "params": { "I_ref": "I_tail", "L_ref": "L_tail", "gm_id_ref": "gm_id_tail" }
+          }
+        ],
+        "transistors": [
+          { "name": "tail", "type": "n", "d": "tail", "g": "vbn", "s": "gnd", "b": "gnd", "L": "L_tail", "W": "W_tail" },
+          { "name": "in", "type": "n", "d": "out", "g": "vinn", "s": "tail", "b": "gnd", "L": "L_in", "gm_id": "gm_id_in" },
+          { "name": "inr", "type": "n", "d": "mir", "g": "vinp", "s": "tail", "b": "gnd", "L": "L_in", "W": "in.W" },
+          { "name": "ldr", "type": "p", "d": "mir", "g": "mir", "s": "vdd", "b": "vdd", "L": "L_ld", "gm_id": "gm_id_ld" },
+          { "name": "ld", "type": "p", "d": "out", "g": "mir", "s": "vdd", "b": "vdd", "L": "L_ld", "W": "ldr.W" }
+        ],
+        "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL", "testbench": true }],
+        "equations": [],
+        "checks": []
+      }
+    }
+  ]
+}
