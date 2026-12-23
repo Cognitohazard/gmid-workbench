@@ -19,13 +19,9 @@ The same equations and tables make four more features possible:
 - **Design across corners.** The same W and L meet every spec across process, temperature and supply.
 - **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process and then sized like a single device.
 
-## Design workflow
+## Calculation method
 
 **General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. A read between two stored points of the table adds a small error, which the tool estimates. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
-
-**Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
-
-**Performance limits.** Each circuit has limits that no choice of sizes can exceed. The tool proves a limit from the equations of the sheet and the tables, and the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
 
 **Degrees of freedom.** Kirchhoff's laws and the device tables leave the designer at least two free choices for each transistor, such as its gm/ID and its length. A value, an equation or a named search can set each one. Before the calculation, the tool proves from the structure of the sheet that each is set exactly once. If a part of the sheet has a problem, everything that depends on it is withheld. The result names the problem and its fix.
 
@@ -44,6 +40,14 @@ The last two effects are minor. They remain here only where a circuit has two va
 
 The points on convergence and proof hold for one unknown, or for two that depend on each other. Three or more unknowns that depend on one another are found by repeated searches, one at a time. The searches start from a declared simplified circuit, or from the middle of each range. If they do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
 
+[docs/how-it-works.md](docs/how-it-works.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
+
+## Design workflow
+
+**Targets and open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
+
+**Performance limits.** Each circuit has limits that no choice of sizes can exceed. The tool proves a limit from the equations of the sheet and the tables, and the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
+
 **Verdicts.** The designer marks each target as critical or advisory, and a physical limit such as saturation is always critical. A missed advisory target is named beside the verdict and does not change it. Each evaluation ends in one of five verdicts:
 
 - Feasible means that a design was found and that it meets each critical requirement.
@@ -59,8 +63,6 @@ The points on convergence and proof hold for one unknown, or for two that depend
 **Reusable blocks.** A differential pair and a current mirror are blocks of an op amp, and the op amp is a block of a larger design. The table of a characterized block is calculated from the tables of its transistors, with no new simulation. The sizes inside the block stay visible.
 
 **Final simulation.** The SPICE export writes the sized design as a netlist, so a simulator can confirm it.
-
-[docs/how-it-works.md](docs/how-it-works.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
 
 ## Features
 
