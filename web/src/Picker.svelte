@@ -97,9 +97,11 @@
   let sortKey = $state<PickerSortKey>('margin');
   /** The rows whose "what limits it" text is open in full. */
   const whyOpen = new SvelteSet<string>();
-  function toggleWhy(path: string): void {
-    if (whyOpen.has(path)) whyOpen.delete(path);
-    else whyOpen.add(path);
+  /** The rows whose missed library targets are listed. */
+  const libraryOpen = new SvelteSet<string>();
+  function toggle(open: SvelteSet<string>, path: string): void {
+    if (open.has(path)) open.delete(path);
+    else open.add(path);
   }
   /** Whether the explanation of how the search works is open. Closed by default. */
   let about = $state(false);
@@ -379,23 +381,44 @@
       : 'no critical requirement could be measured at this point';
   }
 
+  interface Advisory {
+    id: string;
+    /** Whether the target is one that you typed. The others are the library's. */
+    typed: boolean;
+    missed: boolean;
+    text: string;
+  }
+
   /** The advisory targets that a row names, the worst first: each that the design misses, with its
    *  value and its limit, and on a closed row each that gives no number, because the row would
    *  otherwise read as if the design met it. */
-  function advisories(c: PickerCandidate): { id: string; missed: boolean; text: string }[] {
+  function advisories(c: PickerCandidate, typed: boolean): Advisory[] {
+    const end = typed ? ', advisory' : '';
     const side = (id: string, v: number): string => checkSideText(docAt(c.path), id, v);
     return [
       ...(c.missed ?? []).map((m) => ({
         id: m.id,
+        typed: m.name !== undefined,
         missed: true,
-        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}, advisory`,
+        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}${end}`,
       })),
       ...(c.verdict === 'closed' ? (c.notCalculated ?? []) : []).map((n) => ({
         id: n.id,
+        typed: n.name !== undefined,
         missed: false,
-        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}, advisory`,
+        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}${end}`,
       })),
-    ];
+    ].filter((a) => a.typed === typed);
+  }
+
+  /** The count of the library targets that a row lists on a click. */
+  function libraryText(all: Advisory[]): string {
+    const missed = all.filter((a) => a.missed).length;
+    const unknown = all.length - missed;
+    const targets = (n: number): string => `${n} library target${n === 1 ? '' : 's'}`;
+    const none = VERDICT_WORDS['not-calculated'];
+    if (!missed) return `${targets(unknown)} ${none}`;
+    return `✗ ${targets(missed)} missed${unknown ? `, ${unknown} ${none}` : ''}`;
   }
 
   /** The margin column, and the one case where it must refuse to print a number: when the core
@@ -433,7 +456,7 @@
    *  name-and-unit match discloses itself. */
   function ignoredText(c: PickerCandidate): string {
     if (c.specCoverage.supplied === 0)
-      return 'no spec was typed, so this sheet was searched at its own authored values';
+      return 'no spec was typed, so this sheet was searched at its own values, and its targets are advisory';
     if (!c.specIgnored.length) return 'every field you supplied was used by this sheet';
     return c.specIgnored.map((m) => `${m.name}: ${m.reason}`).join('\n');
   }
@@ -470,9 +493,10 @@
   </thead>
 {/snippet}
 
-<!-- The advisory targets of a row: the worst, with the count of the others, which a click lists. -->
+<!-- The advisory targets that you typed: the worst, with the count of the others, which a click
+     lists. -->
 {#snippet advisoryLines(c: PickerCandidate)}
-  {@const all = advisories(c)}
+  {@const all = advisories(c, true)}
   {@const open = whyOpen.has(c.path)}
   {#each open ? all : all.slice(0, 1) as a, i (a.id)}
     <div class="adv" data-advisory={a.id}>
@@ -484,11 +508,32 @@
           class="btn quiet"
           aria-expanded={open}
           title={open ? 'show only the first' : 'show each of them'}
-          onclick={() => toggleWhy(c.path)}
+          onclick={() => toggle(whyOpen, c.path)}
           data-more>{open ? 'less' : `${all.length - 1} more`}</button
         >{/if}
     </div>
   {/each}
+{/snippet}
+
+<!-- The library targets that a row misses. You did not type them, so they are a count, which a click
+     lists. -->
+{#snippet libraryLines(c: PickerCandidate)}
+  {@const all = advisories(c, false)}
+  {@const open = libraryOpen.has(c.path)}
+  {#if all.length}
+    <div class="lib">
+      <button
+        type="button"
+        aria-expanded={open}
+        title={open ? 'show only the count' : 'show each of them'}
+        onclick={() => toggle(libraryOpen, c.path)}
+        data-library>{libraryText(all)}</button
+      >
+      {#if open}
+        {#each all as a (a.id)}<div class="item" data-advisory={a.id}>{a.text}</div>{/each}
+      {/if}
+    </div>
+  {/if}
 {/snippet}
 
 <!-- One row markup for both tables: a partitioned candidate is shown exactly what a ranked
@@ -539,21 +584,23 @@
     </td>
     <td class="mar" title={marginTitle(c)}>{margin(c)}</td>
     <td class="why">
-      <!-- What keeps the design from the whole spec comes first: a missed advisory target of a
-           design that was found, else the reason that none was. -->
+      <!-- What keeps the design from the whole spec comes first: a missed advisory target that you
+           typed where a design was found, else the reason that none was. The library's targets come
+           last, because you did not ask for them. -->
       {#if c.verdict === 'closed'}{@render advisoryLines(c)}{/if}
       <!-- Three lines until clicked; a click opens the whole of it in place, and closes it again. -->
       <button
         type="button"
         class="clamp"
         class:full={whyOpen.has(c.path)}
-        class:second={c.verdict === 'closed' && advisories(c).length > 0}
+        class:second={c.verdict === 'closed' && advisories(c, true).length > 0}
         aria-expanded={whyOpen.has(c.path)}
         title={whyOpen.has(c.path) ? 'show less' : 'show all of it'}
-        onclick={() => toggleWhy(c.path)}
+        onclick={() => toggle(whyOpen, c.path)}
         data-why>{w}</button
       >
       {#if c.verdict !== 'closed'}{@render advisoryLines(c)}{/if}
+      {@render libraryLines(c)}
     </td>
     <td class="iq">{iq(c)}</td>
     <td class="cov" title={ignoredText(c)}>{coverage(c)}</td>
@@ -577,7 +624,8 @@
   </h2>
   <p class="lede">
     Type the spec you have. Every amplifier and buffer sheet in the library is searched against it,
-    and each says whether it closes, at what current, and what binds it.
+    and each says whether it closes, at what current, and what binds it. A target that you do not
+    type is advisory.
   </p>
   <div class="honesty" id="picker-about" hidden={!about} data-about>
     <p>{CONTROL_HELP.picker}</p>
@@ -728,8 +776,8 @@
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
               : sortKey === 'margin'
-                ? `best margin first; a design that misses an advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
-                : `lowest current first; a design that misses an advisory target ranks lower; the rest below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+                ? `best margin first; a design that misses a typed advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
+                : `lowest current first; a design that misses a typed advisory target ranks lower; the rest below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>
 
@@ -992,7 +1040,8 @@
     color: var(--faint);
   }
   /* An advisory target of a row. A name, its value and its unit stay on one line. */
-  .res .adv .item {
+  .res .adv .item,
+  .res .lib .item {
     white-space: nowrap;
   }
   /* The count of the other misses reads as part of the line, so it keeps no padding of a button. */
@@ -1003,6 +1052,23 @@
   .res .adv .g {
     width: auto;
     margin-right: 0.35em;
+  }
+  .res .lib {
+    color: var(--muted);
+  }
+  .res .lib button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .res .lib .item {
+    margin-left: 1.1em;
   }
   .res .why .clamp {
     display: -webkit-box;

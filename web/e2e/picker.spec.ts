@@ -137,7 +137,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(rows).toHaveCount(SEARCHABLE);
   await expect(pk.locator('[data-progress]')).toContainText(`${SEARCHABLE} of ${SEARCHABLE}`);
   // A sheet the queue could not evaluate at all is named, not silently missing from the count.
-  await expect(pk.locator('.fail')).toHaveCount(0);
+  await expect(pk.locator('p.fail')).toHaveCount(0);
 
   // Each verdict renders as its own chip, and no cause cell comes out visually empty. That the
   // core never composes a blank cause is pinned in vitest across the whole library; what is
@@ -165,7 +165,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   expect(groups).toEqual([...groups].sort((a, b) => a - b));
   await expect(pk.locator('[data-stale]')).toHaveCount(0);
   await expect(pk.locator('.sortbar .hint')).toContainText(
-    'best margin first; a design that misses an advisory target ranks lower; ' +
+    'best margin first; a design that misses a typed advisory target ranks lower; ' +
       'non-compliant, infeasible and undetermined below',
   );
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
@@ -287,7 +287,6 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   await expect(noise).not.toBeChecked();
   await type('vn_target', '');
   await expect(noise).toHaveCount(0);
-  // The offset target of the sheet itself is tight on this device, and it is not the question here.
   await type('vos_target', '40m');
 
   // As a critical target, 100 MHz is what the search works towards.
@@ -298,7 +297,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   };
   await search();
   await expect(ota).toHaveAttribute('data-verdict', 'feasible');
-  await expect(ota.locator('[data-advisory]')).toHaveCount(0);
+  await expect(ota.locator('[data-advisory="gbw-spec"]')).toHaveCount(0);
   const reached = await current();
 
   // As an advisory one, the design takes less current, and its row names the miss. The noise target
@@ -318,12 +317,28 @@ test('topology picker: each typed target is critical or advisory, and the box ch
     /^✗\s*GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory$/,
   );
 
-  // The sheet that the row opens has the same boxes, and so the same verdict.
+  // The degenerated pair asks for a linear range, which has no field here. So that target is
+  // advisory, and the row counts it after its tightest requirement. A click lists it.
+  const pair = pk.locator('tr.row[data-path="otas/degenerated-differential-pair"]');
+  await expect(pair).toHaveAttribute('data-verdict', 'feasible');
+  const library = pair.locator('[data-library]');
+  await expect(library).toHaveText(/^✗ \d library targets? missed$/);
+  await expect(pair.locator('td.why')).toHaveText(/tightest: .*library targets? missed\s*$/);
+  await expect(pair.locator('[data-advisory="linrange-spec"]')).toHaveCount(0);
+  await library.click();
+  await expect(library).toHaveAttribute('aria-expanded', 'true');
+  await expect(pair.locator('[data-advisory="linrange-spec"]')).toHaveText(
+    /^linear range [\d.]+\u00a0m?V \/ [\d.]+\u00a0m?V$/,
+  );
+
+  // The sheet that the row opens has the same boxes, and so the same verdict. A target that was
+  // not typed has no tick.
   await ota.locator('button.open').click();
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.shead strong')).toHaveText('5T OTA');
   await expect(sp.locator('[data-critical="gbw-spec"]')).not.toBeChecked();
   await expect(sp.locator('[data-critical="noise-spec"]')).not.toBeChecked();
+  await expect(sp.locator('[data-critical="gain-spec"]')).not.toBeChecked();
   await expect(sp.locator('[data-critical="offset-spec"]')).toBeChecked();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
 });
@@ -359,6 +374,21 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   const cov = await pk.locator('tr.row td.cov').allInnerTexts();
   expect([...new Set(cov)]).toEqual(['defaults']);
 
+  // Nothing typed asks for nothing, so no target of a sheet rejects its design.
+  await expect(pk.locator('tr.v-did-not-close')).toHaveCount(0);
+
+  // Typing a field after the run says so, instead of leaving the table looking like its answer.
+  const gbw = pk.locator('input[data-spec="GBW_target"]');
+  await gbw.fill('100M');
+  await gbw.blur();
+  await expect(pk.locator('[data-stale]')).toContainText('search again');
+  await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
+  await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
+  await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
+    timeout: 120_000,
+  });
+  await expect(pk.locator('tr.row')).toHaveCount(SEARCHABLE);
+
   // A search that the time limit stopped says so under its verdict, and only such a search does.
   const stopped = pk.locator('tr.v-did-not-close');
   const byTime = stopped.filter({ hasText: 'The search stopped at its time limit of 30\u00a0ms' });
@@ -368,12 +398,6 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   await expect(byTime.filter({ hasText: 'search ran out of time' })).toHaveCount(
     await byTime.count(),
   );
-
-  // Typing a field after the run says so, instead of leaving the table looking like its answer.
-  const vdd = pk.locator('input[data-spec="VDD"]');
-  await vdd.fill('1.8');
-  await vdd.blur();
-  await expect(pk.locator('[data-stale]')).toContainText('search again');
 });
 
 test('topology picker: a result that rests on an assumption is marked, and its tooltip names it', async ({
