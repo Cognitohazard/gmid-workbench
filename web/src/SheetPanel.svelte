@@ -7328,6 +7328,7 @@
     display: flex;
     justify-content: flex-end;
     align-items: center;
+    min-width: 2.5rem;
     height: var(--h-row);
     cursor: pointer;
   }
