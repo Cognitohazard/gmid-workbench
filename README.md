@@ -31,7 +31,7 @@ The same equations and tables make four more features possible:
 
 **Values that depend on themselves.** The tail voltage of a differential pair sets the `vsb` and the `vds` of the pair. These set its `vgs`, which in turn sets the tail voltage, so no explicit formula gives it. The tool finds such a value with a bracketed search between the voltages of the neighbouring nodes. The search uses no starting guess, because a guess causes these problems:
 
-- **Convergence.** A solver that starts from a guess follows the local slope. A kink in the table data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a continuous relation and a sign change between the bounds.
+- **Convergence.** A solver that starts from a guess, such as the Newton-Raphson method in SPICE, follows the local slope. A kink in the table data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a continuous relation and a sign change between the bounds.
 - **Proof.** A failed solve cannot tell a bad guess from a circuit with no solution. A bracketed search finds the root, proves from a monotonic relation that none exists, or gives the reason why the result is undetermined.
 - **Corners and processes.** A guess that works at the typical corner can fail at a slow corner, at a supply limit or in another process. The bracket of a node voltage comes from the circuit, and the bracket of a length comes from the table. Neither needs a change. For a current, a ratio or a resistance, the designer gives the range.
 - **Traceability.** A guess is not a design decision, but it can change the result. Here, the sheet and the tables alone decide the result.
