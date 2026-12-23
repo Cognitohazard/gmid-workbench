@@ -1030,7 +1030,8 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     const doc = underGate({ name: 'X', value: X0, min: 0, max: 0.4, hold: 'X + R' }, drainHi);
     doc.equations = [{ name: 'R', expr: '0 - X' }];
     const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined']);
     expect(res.rangeEnds?.[0].error).toMatch(
       /^The left side does not change with X from 0 to 0\.4\. The hold on X does not determine X\./,
@@ -1262,16 +1263,17 @@ describe('the verdict of a range end, apart from the verdict of the design', () 
     expect(res.verdict?.verdict).toBe('feasible');
   });
 
-  it('separates a design that is feasible from one that holds across its range', () => {
+  it('is non-compliant where the design complies at its design point and not at one end', () => {
     // This design meets its spec where it is sized (y = 10 ≤ 12) and stops complying at the high
-    // end (y = 14). Neither verdict moves the other.
+    // end (y = 14). Each point keeps its own verdict, and the sheet has the worst of them.
     const res = evaluateSheet(
       mk({ params: [...mk().params.slice(0, 3), { name: 'cap', value: 12 }] }),
       dev,
     );
     expect(res.checks[0].status).toBe('pass');
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'non-compliant']);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('non-compliant');
   });
 
   it('is absent on a sheet that claims no range at all', () => {
@@ -1301,7 +1303,8 @@ describe('a range end the data or the sheet cannot speak for', () => {
 
   it('declines a range end the table does not reach, instead of answering from its edge', () => {
     const res = evaluateSheet(offHull(), dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     const e = res.rangeEnds![0];
     expect(e.set).toEqual({ VD: 1.5 });
     // The device is not sized at the table's edge. The `vd-cap` check reads no device and fails

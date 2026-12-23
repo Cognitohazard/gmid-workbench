@@ -25,8 +25,9 @@ searches the library of sheets for a circuit that meets your specification.
 
 The sheet panel starts with the verdict. The four verdicts are feasible, non-compliant, infeasible
 and undetermined, and `CLAUDE.md` defines each one. The engine can also check a sized design, which
-is a design with fixed sizes, at a different condition. That check gives its own verdict, for
-example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
+is a design with fixed sizes, at a different condition. Each point that is checked gives its own
+verdict, for example compliant when each requirement holds there. The verdict of the sheet follows
+the worst point. Under the verdict, four tabs divide
 the panel. The Design tab has two columns. The design column holds the targets
 and the choices, and the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab shows how far each choice can move, and how the results move with it.
@@ -117,8 +118,8 @@ definition. The sentence behind the mark opens the same way.
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
 
-- `--ok` marks a feasible design, or a sized design that is compliant.
-- `--fail` marks a non-compliant design.
+- `--ok` marks a feasible sheet, or a point where the sized design is compliant.
+- `--fail` marks a non-compliant sheet or point.
 - `--und` marks an undetermined result.
 - `--near` marks a value at or past a limit, for example a value outside the range of the tables. It
   also marks a result that used a lesser form of a definition.
@@ -193,7 +194,7 @@ with its meaning, in the same pull request.
    (`approx.ts`). A dotted underline under a word is a different mark. It means that a click on the
    word explains it. This serves motivations 1 and 2.
 
-6. **Each glyph has one meaning.** ✓ marks a feasible design or a compliant sized design, ✗ a
+6. **Each glyph has one meaning.** ✓ marks a feasible sheet or a compliant point, ✗ a
    non-compliant one, ⊘ a proof that no design exists, ? an undetermined result and — a result that
    the engine did not calculate (`verdict.ts`). ≈ marks an approximation. ! marks a value at or past
    a limit, and a warning, for example of the data-quality checks. A circled i marks a note. A glyph
@@ -332,9 +333,25 @@ On a phone-width panel, the box stays at the right end of the name, and the numb
 their own. A second line under it gives the relation and the worst condition in full. Text in a check row
 never ends in an ellipsis, because a cut relation hides the number that the row checks.
 
-The line under the head row of the sheet panel gives the verdict as values (`.sverdict` in
-`SheetPanel.svelte`). It starts with the verdict word and the condition where the engine checked the
-design. Then it gives one or two values, each after a dot. Each name in the line opens its row.
+The badge and the line under the head row follow the worst point that is checked: the design point,
+each end of the operating range, and each condition that `Check at` selects. The first line that
+applies decides:
+
+| What the engine found | Badge | Line |
+|-|-|-|
+| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine |
+| A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
+| The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
+| A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
+| Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
+
+The badge, the first word of the line, the header of the SPICE export and the header of the
+copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
+corner, so its header says that it fails.
+
+The line gives the verdict as values (`.sverdict` in `SheetPanel.svelte`). It starts with the verdict
+word and the condition where the engine checked the design. Then it gives one or two values, each
+after a dot. Each name in the line opens its row.
 
 - **A design that misses nothing** shows its tightest requirement and the least
   [headroom](terms.md#headroom) of a transistor. For example, it reads
@@ -353,8 +370,13 @@ design. Then it gives one or two values, each after a dot. Each name in the line
 - **Several missed checks** show the first one and a count, for example `2 more`. The count opens the
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
-- **A design that complies at several conditions** counts them, as in `Compliant at 5 of 5
-  conditions`. Each value then has its corner, because the corners differ in condition.
+- **A sheet that is checked at several conditions** counts them, as in `Feasible at 5 of 5
+  conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
+  corners differ in condition. A design that is sized at one condition and checked at another counts
+  as two conditions.
+- **A corner where the sized design has no operating point** has the corner after the ✗. The proof
+  opens from `why`. A requirement that fails at a different point comes first, because it has a
+  number.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -362,20 +384,23 @@ The line shows a table error only where it is larger than the margin, because th
 decide the check. The row shows every other mark. On a narrow panel, the line
 breaks at a dot, so a value stays beside its name. A value that is wider than the panel wraps.
 
-If a corner is undetermined, the line names the corner and gives its reason, because one open
-corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
-controls stay close under the verdict.
+If a corner is undetermined and nothing fails, the line names the corner and gives its reason. One
+open corner leaves the verdict undetermined. For a device that has no table at a condition, the reason
+is short, for example `no table of pch there`. Only the first corner shows. The others open from
+`why`, so the controls stay close under the verdict.
 
 A device whose sheet states no region has a check that its author did not write. When that check
 decides the verdict, `why` says that saturation is the default and how the sheet changes it. The note
 of the check row says the same, also when the check passes.
 
-The badge beside the sheet title (`.vbadge`) gets its look from `verdict.ts`. When the panel checks
-several conditions, the badge is `.feasb`. The five looks differ in glyph, border and fill, so you
-can tell them apart without colour:
+The badge beside the sheet title (`.vbadge`) has one form for one condition and for several, and it
+holds only the glyph and the word. It gets its look from `verdict.ts`. A design that is not sized at
+the nominal condition, or that is checked only at another one, has a stamp after the badge
+(`[data-badge-stamp]`), for example `sized at tt, checked at ss · −40 °C`. The five looks differ in
+glyph, border and fill, so you can tell them apart without colour:
 
-- `.v-ok` shows ✓ for a feasible design or a compliant sized design.
-- `.v-fail` shows ✗ for a non-compliant design.
+- `.v-ok` shows ✓ for a feasible sheet or a compliant point.
+- `.v-fail` shows ✗ for a non-compliant sheet or point.
 - `.v-proved` shows ⊘ in a ring of ink. It marks a proof, either that no design exists or that a
   sized design has no operating point.
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
@@ -610,8 +635,10 @@ the engine checks it with the tables and values of that corner.
 
 The chips of the operating range (`.sedge`) show the [design point](terms.md#design-point) and each
 end of the operating range. Each chip shows the verdict glyph, the verdict word, a dot and the name
-of the point. The count of compliant points includes the design point. That count is a chip with a
-neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
+of the point. The count of compliant points includes the design point. It names only the points
+without an answer, for example `Complies at 7 of 9 corners · 1 undetermined`, because the reader can
+subtract to find the number that fail. That count is a chip with a neutral outline (`.compb`) and no
+status colour, because the chips already show which points fail.
 
 A chip that does not comply gives its reason after the name and a dot, in one line. Where a critical
 check fails, the reason has the form of the line under the title, for example
@@ -639,15 +666,17 @@ there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (
 table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
 restyled table as a table.
 
-The verdict of a condition has its own cell, so the detail never repeats the verdict word. The detail
+The verdict of a condition has its own cell, so the detail never repeats the verdict word. It is the
+worst of the points of that condition, in the words of a point. So the row where the design is sized
+also reads `compliant` (`conditionVerdict` in `src/corners/index.ts`). The detail
 gives the margin of the requirement that binds. Where no margin was read, it gives the reason. The
 detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 
-When you check the design at one condition and it is sized at another, the block cards show that
-sized design. A block card never reads compliant while the corner row does not. A block whose own
-requirements hold then shows the verdict of the row, and its card says why (`cardVerdict` in
-`SheetPanel.svelte`). The sized hardware complies only as a whole, so a block cannot comply by
-itself.
+A block card shows the worst verdict of its own block over every point that is checked (`blockOver` in
+`src/corners/index.ts`). It counts only the requirements of that block, so the card that fails shows
+where to look. For example, a tail that leaves saturation at one end of the input range reads
+`✗ non-compliant` there, and the card of the input pair reads `✓ feasible`. When the point that
+decides is not the one on the screen, the reason in the card starts with the name of that point.
 
 The `Check at` control selects the conditions at which the panel checks the design. Its three
 options are the sizing condition, the conditions that you choose, and all conditions. It is a
@@ -684,7 +713,10 @@ the engine did not calculate, so a gap never looks like a margin.
 
 The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
 that the engine builds from the result. The first sentence says where the sheet is feasible, for
-example `The sheet is feasible for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
+example `The sheet is feasible for VD from 400 mV to 1.2 V.` The word feasible needs every point of
+the sheet. When the box for the corners is off, or the panel checks several conditions, the sentence
+names what the sweep asked instead. An example is `At its design values, the sheet meets every
+critical requirement for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
 range then says what stops the design there. It names the requirements that fail, or the reason for
 no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
 `why` after a reason opens the text of the item that failed, with its fix. That text is set in from
@@ -1012,6 +1044,13 @@ library sheet keeps its own.
 The search lowers the current of a design only where you typed a critical target. Without one,
 nothing says how low the current can go, so the search leaves it.
 
+A design in the results is feasible only where it also passes at each end of its operating range, at
+the condition that the button names. The search moves the choices at the design point, because a
+trial that also asks two ends takes three times as long. The last step asks the ends, and it lowers the current as
+far as the design still passes at all of them. Where the design fails at an end, that step first
+raises the current (`leastCurrent` in `src/picker/index.ts`). A margin or a miss that is read at an
+end names it, for example `tightest: gain at CM_dc = 1.35 V`.
+
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
@@ -1033,7 +1072,8 @@ shows `3` in grey, because each library sheet starts at three sigmas (`unset` in
 
 The line under each verdict says how the search ended. A search that reached one of its limits reads
 "search ran out of time" or "search ran out of evaluations", because it left choices untried. The
-verdict above it belongs to the point that the search reached.
+verdict above it belongs to the point that the search reached. A search that found a feasible design
+and reached the limit in the last step reads "search closed; out of time before the lowest current".
 
 In the row of a feasible design, the column "What limits it" has up to three parts, in this order:
 
@@ -1227,7 +1267,8 @@ Copy results and the SPICE export share one Export menu in the head row of the s
 (`[data-export-menu]`), because both take the result out of the app. Below a panel width of 64 rem,
 the menu is labelled More.
 
-The SPICE export refuses a design that is infeasible, undetermined or withheld. It then quotes the
+The SPICE export writes the design at its design point, also where a corner fails or has no answer. It
+refuses a design that is infeasible, undetermined or withheld at that point. It then quotes the
 reason that the engine gave (`SpiceExport.svelte`). The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
 

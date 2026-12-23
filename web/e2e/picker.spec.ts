@@ -451,8 +451,8 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   // The coarse grid leaves a node of some sheets unsolved. No critical requirement fails there, so
   // the margin cell shows a dash, and its tooltip gives the smallest margin and its requirement.
   await expect(
-    pk.locator('tr.row td.mar[title^="No critical requirement fails at this point."]').first(),
-  ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, at .+\.$/);
+    pk.locator('tr.row td.mar[title^="No critical requirement of this design fails."]').first(),
+  ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, for .+\.$/);
 
   expect(errors).toEqual([]);
 });

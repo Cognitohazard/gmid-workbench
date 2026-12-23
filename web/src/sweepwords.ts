@@ -43,6 +43,8 @@ export interface SweepNames {
   readonly sizedAt: string;
   /** The found lengths that the sweep keeps. */
   readonly kept?: readonly KeptLength[];
+  /** The condition of the sweep, where the sheet is checked at others too. */
+  readonly at?: string;
 }
 
 /** A length that the search found and that every sample of a sweep or a map keeps. */
@@ -199,7 +201,8 @@ function blockerSentences(s: ConditionSweep, hatched: readonly Hatch[], n: Sweep
 }
 
 /** Where the sheet is feasible, or the sized design compliant, and what stops it past each edge.
- *  Where no value passes, what stops the most values. */
+ *  Where no value passes, what stops the most values. A sheet is feasible only where every point
+ *  that it checks passes, so a sweep that leaves some of them out names the ones that it asked. */
 export function windowSentences(
   s: ConditionSweep,
   windows: readonly SweepWindow[],
@@ -222,14 +225,21 @@ export function windowSentences(
       ...blockerSentences(s, hatched, n),
     ];
   }
+  const values = `for ${n.param} ${spansText(windows, n)}.`;
+  // The samples have the words of one point where the range ends were left out (SheetSweep.verdicts).
+  const own = s.verdicts.includes('compliant') ? 'at its design values' : '';
+  const asked = [n.at ? `at ${n.at}` : '', own].filter(Boolean).join(', ');
+  const meets = 'the sheet meets every critical requirement';
+  const said = !asked
+    ? `the sheet is ${VERDICT_WORDS.feasible} ${values}`
+    : kept.length
+      ? `${meets} ${asked} ${values}`
+      : `${asked}, ${meets} ${values}`;
   return [
     {
       text: held
-        ? `With ${kept.length ? `${keptText(kept)} and ` : ''}${n.hardware}, the design is ${VERDICT_WORDS.compliant} for ${n.param} ${spansText(windows, n)}.`
-        : withKept(
-            kept,
-            `the sheet is ${VERDICT_WORDS.feasible} for ${n.param} ${spansText(windows, n)}.`,
-          ),
+        ? `With ${kept.length ? `${keptText(kept)} and ` : ''}${n.hardware}, the design is ${VERDICT_WORDS.compliant} ${values}`
+        : withKept(kept, said),
     },
     ...windows.flatMap((w) => edgeSentences(w, n)),
   ];

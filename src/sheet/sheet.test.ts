@@ -2797,7 +2797,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       });
       const res = runSheet(doc, vdsSwept);
       expect(errorsOf(res)).toEqual([]);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.designPoint?.verdict).toBe('compliant');
+      expect(res.verdict?.verdict).toBe('undetermined');
       const [up, down] = res.rangeEnds!;
       expect(up.verdict?.verdict).toBe('undetermined');
       expect(up.error).toMatch(
@@ -2920,7 +2921,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       });
       const res = runSheet(follower, vdsSwept);
       expect(errorsOf(res)).toEqual([]);
-      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.designPoint?.verdict).toBe('compliant');
+      expect(res.verdict?.verdict).toBe('undetermined');
       const [end] = res.rangeEnds!;
       expect(end.verdict?.verdict).toBe('undetermined');
       const solve = end.warnings.filter((w) => w.rule === 'sheet-solve' && w.severity === 'error');
@@ -4876,7 +4878,8 @@ describe('givens region — the region a device must operate in', () => {
       operatingRange: [{ name: 'low-drain', set: { V_d: '0.1' } }],
     });
     const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     const [end] = res.rangeEnds!;
     expect(end.verdict?.verdict).toBe('non-compliant');
     const failed = end.items!.find((i) => i.kind === 'requirement' && i.name === 'region')!;
@@ -4899,7 +4902,8 @@ describe('givens region — the region a device must operate in', () => {
       operatingRange: [{ name: 'low-drain', set: { V_d: '0.1' } }],
     });
     const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('non-compliant');
     const [end] = res.rangeEnds!;
     expect(end.verdict?.verdict).toBe('non-compliant');
     expect(end.checks.find((c) => c.id === 'region')?.status).toBe('fail');
@@ -5039,16 +5043,21 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(bad.rangeEnds?.[0].solved).toEqual({}); // a bracket end is not a landing
   });
 
-  it('a check failing ONLY at a range end leaves the design feasible, and is named with its end', () => {
+  it('a check failing ONLY at a range end makes the sheet non-compliant, and is named with its end', () => {
     const doc = mk();
     doc.params.find((p) => p.name === 'x_floor')!.value = 1.5; // base x=2 passes; lo end x=1 fails
     const res = evaluateSheet(doc, dev);
     expect(res.checks.every((r) => r.status === 'pass' || r.status === 'amber')).toBe(true);
-    // Two questions, two answers: the design meets its spec where it was sized, and does not
-    // hold at one end of the range it claims.
-    expect(res.verdict?.verdict).toBe('feasible');
+    // The design meets its spec where it was sized, and not at one end of the range it claims. The
+    // sheet follows the worst of the two.
+    expect(res.designPoint).toEqual({ verdict: 'compliant', failed: [] });
+    expect(res.verdict).toMatchObject({
+      verdict: 'non-compliant',
+      decidedBy: [{ rangeEnd: 'lo' }],
+      failed: [{ kind: 'requirement', name: 'node-floor', end: 'lo' }],
+    });
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['non-compliant', 'compliant']);
-    // Nothing binds where the design was sized, so the feasibility question names no check...
+    // Nothing binds where the design was sized...
     expect(bindingCheck(res)).toBeUndefined();
     // ...and the run of the range end names what fails there.
     expect(bindingCheck(res.rangeEnds![0])?.id).toBe('node-floor');
@@ -5059,8 +5068,13 @@ describe('operating range — the sized design asked at each range end, apart fr
     doc.params.find((p) => p.name === 'T_lo')!.value = 0.5; // y spans [1, 21]: unreachable
     const res = evaluateSheet(doc, dev);
     // The solve did not land, so nothing was measured at that end: not a failure of the design,
-    // and never a pass. The design itself is untouched by it.
-    expect(res.verdict?.verdict).toBe('feasible');
+    // and never a pass.
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict).toMatchObject({
+      verdict: 'undetermined',
+      decidedBy: [{ rangeEnd: 'lo' }],
+      failed: [{ kind: 'search', name: 'x', end: 'lo' }],
+    });
     expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined', 'compliant']);
     expect(res.rangeEnds?.[0].error).toMatch(/^No value of x from 0 to 10 makes y equal to/);
@@ -5081,8 +5095,8 @@ describe('operating range — the sized design asked at each range end, apart fr
   it('a set expression that does not resolve is no answer at that end, by name', () => {
     const doc = mk({ operatingRange: [{ name: 'lo', set: { T: 'nonsense_name' } }] });
     const res = evaluateSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
-    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined']);
     expect(res.rangeEnds?.[0].error).toMatch(/did not evaluate to a finite number/);
   });
@@ -5097,7 +5111,7 @@ describe('operating range — the sized design asked at each range end, apart fr
       ],
     });
     const res = evaluateSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.verdict?.verdict).toBe('undetermined');
     const sw = sweepSheet(doc, 'x_floor', dev, 2, undefined, undefined, { range: 'checked' });
     const hiCurve = sw.checks.find((r) => r.id === 'hi@');
     // A hard requirement that gives no number leaves the end undetermined, not failing: the curve
@@ -5181,15 +5195,18 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(res.warnings.some((w) => /not evaluated in composition/.test(w.message))).toBe(true);
   });
 
-  it('a swept sample agrees with the same values evaluated alone, and a range end never moves its verdict', () => {
+  it('a swept sample agrees with the same values evaluated alone, at its range ends too', () => {
     const doc = mk();
     const sw = sweepSheet(doc, 'x_floor', dev, 3, undefined, undefined, { range: 'checked' }); // samples 0, 0.8, 1.6
-    // Base x = 2 clears every floor swept, so every sample is feasible — including 1.6, where the
-    // lo end (x = 1) falls below it. That end is non-compliant and has its own curve.
-    expect(sw.verdicts).toEqual(Array(3).fill('feasible'));
+    // Base x = 2 clears every floor swept. At 1.6 the lo end (x = 1) falls below it, so that sample
+    // is non-compliant, and its check is named with the end.
+    expect(sw.verdicts).toEqual(['feasible', 'feasible', 'non-compliant']);
+    expect(sw.failing).toEqual([[], [], ['lo@node-floor']]);
+    // Without the ends each sample is the design point alone, in the words of one point.
+    expect(sweepSheet(doc, 'x_floor', dev, 3).verdicts).toEqual(Array(3).fill('compliant'));
     expect(sw.complete).toEqual([true, true, true]);
     const alone = evaluateSheet(withParams(doc, { x_floor: 1.6 }), dev);
-    expect(alone.verdict?.verdict).toBe('feasible');
+    expect(alone.verdict?.verdict).toBe('non-compliant');
     expect(alone.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['non-compliant', 'compliant']);
     const loCurve = sw.checks.find((r) => r.id === 'lo@');
     expect(loCurve).toBeDefined();
@@ -5588,7 +5605,11 @@ describe('sheetSensitivities — which choice moves which margin', () => {
       ],
     };
     const res = evaluateSheet(doc);
-    expect(res.verdict?.verdict).toBe('feasible');
+    // A requirement that fails at one end decides, while the other end is undetermined.
+    expect(res.verdict).toMatchObject({
+      verdict: 'non-compliant',
+      decidedBy: [{ rangeEnd: 'lo' }],
+    });
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([
       'non-compliant',
       'undetermined',

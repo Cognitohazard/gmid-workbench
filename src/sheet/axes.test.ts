@@ -210,7 +210,11 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       ['S', 'lo'],
       ['V', 'lo'],
     ]);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict).toMatchObject({
+      verdict: 'undetermined',
+      decidedBy: [{ rangeEnd: 'S=lo,V=lo' }, { rangeEnd: 'S=lo,V=hi' }],
+    });
     expect(res.rangeEnds?.[3].solved.x).toBeCloseTo(3.5, 4); // V = 8 → y = 2x + 1 = 8
   });
 
@@ -273,10 +277,10 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     const runs = runConditions(doc, device, keys, () => undefined, undefined, keys[0]);
     expect(runs.map((r) => r.points.length)).toEqual([9, 9, 9]);
     const agg = aggregateConditionRuns(runs);
-    // The checked points: 27 points over three conditions, less the sized centre.
-    expect(agg.checkedPoints.total).toBe(26);
-    expect(agg.sizedVerdict?.verdict).toBe('non-compliant');
-    const decided = agg.sizedVerdict!.decidedBy.map((p) => `${p.key.corner} ${p.rangeEnd}`);
+    // 27 points over three conditions.
+    expect(agg.checkedPoints.total).toBe(27);
+    expect(agg.verdict?.verdict).toBe('non-compliant');
+    const decided = agg.verdict!.decidedBy.map((p) => `${p.key.corner} ${p.rangeEnd}`);
     expect(decided).toEqual(
       keys.flatMap((k) =>
         [
@@ -357,7 +361,14 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
       written.checks.filter((k) => k.rangeEnd).map((k) => k.marginPct),
     );
     expect(off.range).toBe('not-checked');
-    expect({ ...off, range: undefined }).toEqual({ ...bare, range: undefined });
+    // The same samples, in the words of one point where the sheet has more points than were asked.
+    expect(bare.verdicts).toContain('feasible');
+    expect(off.verdicts).toEqual(bare.verdicts.map((v) => (v === 'feasible' ? 'compliant' : v)));
+    expect({ ...off, range: undefined, verdicts: [] }).toEqual({
+      ...bare,
+      range: undefined,
+      verdicts: [],
+    });
   });
 
   it('a map of two choices asks every corner, and names the one where a requirement fails', () => {

@@ -44,7 +44,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const head = (await pre.innerText()).split('\n');
   expect(head.slice(1, 5)).toEqual([
     '* condition tt',
-    `* verdict: ${verdict}`,
+    `* verdict: ${verdict} at tt`,
     '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
     '* process: the tables declare none (no # pdk: header), so each transistor is a',
   ]);

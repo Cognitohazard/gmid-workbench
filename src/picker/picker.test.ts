@@ -322,9 +322,10 @@ describe('the search', () => {
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 7, supplied: 7 });
     expect(c.specIgnored).toEqual([]);
-    // One screening evaluation plus the current back-off's bisection: the repair stage never
-    // ran, which is the point of this golden — the spec closed the sheet, not the search.
-    expect(c.evals).toBe(8);
+    // One screening evaluation, and eight steps of the current back-off at three points each: the
+    // repair stage never ran, which is the point of this golden — the spec closed the sheet, not
+    // the search.
+    expect(c.evals).toBe(1 + 8 * 3);
     expect(c.bindingCheck).toBeUndefined();
     // The bandwidth stops the back-off, at the low end of the common-mode range, where the tail
     // delivers the least. GBW is proportional to the tail current here, so the current is within
@@ -345,7 +346,8 @@ describe('the search', () => {
   // The same sheet at the tight spec — which is its shipped default — is the repair case. The
   // search ranks the knobs against `offset-spec` and moves three of them: the input pair goes to
   // the top of its gm/ID slider, and the pair and the load get longer. Stage 2 then backs the
-  // programmed current off until the bandwidth target binds, at 11.6 µA. The assertion below
+  // programmed current off until the bandwidth target binds at the low end of the common-mode range, at
+  // 11.8 µA. The assertion below
   // re-evaluates that point standalone rather than trusting the search's own verdict.
   it('repairs the five-transistor OTA at its tight spec, and the endpoint stands alone', () => {
     const c = pick('otas/five-transistor-ota.json', {
@@ -362,7 +364,7 @@ describe('the search', () => {
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 9, supplied: 9 });
     expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in', 'L_in', 'L_ld']);
-    expect(c.knobs.I_tail).toBeCloseTo(1.15625e-5, 12);
+    expect(c.knobs.I_tail).toBeCloseTo(1.184375e-5, 12);
     expect(c.knobs.gm_id_in).toBe(18);
     expect(c.knobs.L_in).toBeCloseTo(1.69667e-6, 11);
     expect(c.knobs.L_ld).toBeCloseTo(2e-6, 12);
@@ -537,22 +539,18 @@ describe('the search', () => {
     expect(c.bindingCheck?.marginPct).toBeGreaterThan(-0.05);
   });
 
-  // The picker answers FEASIBILITY, and a sheet's claimed operating range is a different question
-  // — asked of one design, held fixed, on its own sheet. So nothing about a range end may reach a
-  // candidate: not its verdict, not its margin, not its cost. The same sheet with and without its
-  // range is one candidate, to the last field, even when the range end is one the design fails.
-  it('gives the same answer whatever the sheet claims about its operating range', () => {
-    // A sheet the search has to MOVE, on which the range end pulls the other way. It needs
-    // k >= 4.5 and starts at 2, so it is infeasible until the scan raises k. Its own worst margin
-    // grows with k all the way to the top of the slider. Its range end caps k at 10, so that
-    // end's margin shrinks as k grows. A search that counted the range end would stop short;
-    // one that answers feasibility goes to the top.
-    const doc = (ranged: boolean): SheetDoc => ({
+  // The search moves the knobs at the design point alone, and its last step asks the design that it
+  // found at the range ends, so a closed candidate passes at each of them.
+  it('asks the design that it found at the range ends, and names the end of the worst margin', () => {
+    // It needs k >= 4.5 and starts at 2, so it is infeasible until the scan raises k. Its worst
+    // margin at the design point grows with k to the top of the slider, where the range end, which
+    // caps k at `Lim_lo`, leaves the least room.
+    const doc = (Lim_lo?: number): SheetDoc => ({
       title: 'ranged',
       polarity: 'n',
       params: [
         { name: 'Lim', value: 100, role: 'spec' },
-        { name: 'Lim_lo', value: 10, role: 'spec' },
+        { name: 'Lim_lo', value: Lim_lo ?? 10, role: 'spec' },
         { name: 'k', value: 2, min: 1, max: 9, role: 'choice' },
       ],
       equations: [],
@@ -560,30 +558,112 @@ describe('the search', () => {
         { id: 'need', kind: 'spec', lhs: 'k', op: '>=', rhs: '4.5' },
         { id: 'cap', kind: 'physical', lhs: 'k', op: '<=', rhs: 'Lim' },
       ],
-      ...(ranged ? { operatingRange: [{ name: 'lo', set: { Lim: 'Lim_lo' } }] } : {}),
+      ...(Lim_lo === undefined ? {} : { operatingRange: [{ name: 'lo', set: { Lim: 'Lim_lo' } }] }),
     });
-    // The premise, by hand. At k = 9 the sheet's own margins are (9 - 4.5)/4.5 = 100% and
-    // (100 - 9)/100 = 91%; at the next scan sample down, k = 19/3, they are 41% and 94%. So
-    // k = 9 is the better design. At the range end the cap is 10: 10% of room at k = 9 against
-    // 37% at 19/3 — the range end prefers the smaller k.
-    const endRoom = (k: number): number =>
-      runSheet(withParams(doc(true), { k }), table).rangeEnds![0].checks.find(
-        (r) => r.id === 'cap',
-      )!.marginPct;
-    expect(endRoom(9)).toBeCloseTo(0.1, 12);
-    expect(endRoom(19 / 3)).toBeCloseTo(11 / 30, 12);
-
     const at = (d: SheetDoc) => pickTopology({}, { path: 'synthetic/ranged', doc: d }, table);
-    const c = at(doc(true));
-    expect(c.verdict).toBe('closed');
-    expect(c.knobs).toEqual({ k: 9 });
-    expect(c.worstMargin).toEqual({ id: 'cap', marginPct: 0.91 });
-    expect(c).toEqual(at(doc(false)));
+    // At k = 9 the margins are (9 - 4.5)/4.5 = 100 % and (100 - 9)/100 = 91 %.
+    const alone = at(doc());
+    expect(alone).toMatchObject({ verdict: 'closed', knobs: { k: 9 } });
+    expect(alone.worstMargin).toEqual({ id: 'cap', marginPct: 0.91 });
+    // At the range end the cap is 10, so 10 % of room is left there.
+    const ranged = at(doc(10));
+    expect(ranged).toMatchObject({ verdict: 'closed', knobs: { k: 9 } });
+    expect(ranged.worstMargin).toMatchObject({
+      id: 'cap',
+      place: 'Lim\u00a0=\u00a010, range end lo',
+    });
+    expect(ranged.worstMargin?.marginPct).toBeCloseTo(0.1, 12);
+    // The check of the ends is one evaluation at the design point and one at the end.
+    expect(ranged.evals).toBe(alone.evals + 2);
+    // A cap of 8 fails there, and no current is there to raise. The row names the end.
+    const failing = at(doc(8));
+    expect(failing).toMatchObject({ verdict: 'did-not-close', sheetVerdict: 'non-compliant' });
+    expect(failing.bindingCheck).toMatchObject({
+      id: 'cap',
+      place: 'Lim\u00a0=\u00a08, range end lo',
+    });
+    expect(failing.cause).toBe(
+      'At Lim\u00a0=\u00a08, range end lo, cap fails: it is 9, and at most 8 is required.',
+    );
+  });
+
+  describe('the last step, on a design whose current pays for its bandwidth', () => {
+    // GBW is k times the current, and the range end takes `loss` of it away. The current starts at
+    // 10 uA and its slider goes from 1 uA to `max`.
+    const doc = (loss: number, max = 40e-6, start = 10e-6): SheetDoc => ({
+      title: 'current',
+      polarity: 'n',
+      params: [
+        { name: 'GBW_target', value: 5e6, unit: 'Hz', role: 'spec' },
+        { name: 'I', value: start, min: 1e-6, max, unit: 'A', role: 'choice' },
+        { name: 'k', value: 1e12 },
+        { name: 'share', value: 1 },
+        { name: 'share_lo', value: 1 - loss },
+      ],
+      equations: [{ name: 'GBW', expr: 'k*I*share', unit: 'Hz' }],
+      checks: [{ id: 'gbw-spec', kind: 'spec', lhs: 'GBW', op: '>=', rhs: 'GBW_target' }],
+      operatingRange: [{ name: 'lo', set: { share: 'share_lo' } }],
+    });
+    const at = (d: SheetDoc, GBW_target: number, opts: { evalBudget?: number } = {}) =>
+      pickTopology({ GBW_target }, { path: 'synthetic/current', doc: d }, table, undefined, opts);
+
+    it('lowers the current until the target is just met at the range end', () => {
+      // 5 MHz takes 5 uA at the design point and 6.25 uA at the end.
+      const c = at(doc(0.2), 5e6);
+      expect(c.verdict).toBe('closed');
+      expect(c.knobs.I).toBeGreaterThanOrEqual(6.25e-6);
+      expect(c.knobs.I).toBeLessThan(1.03 * 6.25e-6);
+      expect(c.worstMargin).toMatchObject({
+        id: 'gbw-spec',
+        place: 'share\u00a0=\u00a00.8, range end lo',
+      });
+      // One screening evaluation, then the ends once, the lowest current and six halvings, each at
+      // two points.
+      expect(c.evals).toBe(1 + 2 * 8);
+    });
+
+    it('raises the current where the design that it found fails at the range end', () => {
+      // 9 MHz passes at the design point with 10 uA, and takes 11.25 uA at the end.
+      const c = at(doc(0.2), 9e6);
+      expect(c.verdict).toBe('closed');
+      expect(c.knobs.I).toBeGreaterThanOrEqual(11.25e-6);
+      expect(c.knobs.I).toBeLessThan(1.02 * 11.25e-6);
+    });
+
+    it('stays inside the slider, and names the range end where no current passes there', () => {
+      const c = at(doc(0.2, 11e-6), 9e6);
+      expect(c.verdict).toBe('did-not-close');
+      expect(c.knobs).toEqual({});
+      expect(c.sheetVerdict).toBe('non-compliant');
+      expect(c.cause).toBe(
+        'At share\u00a0=\u00a00.8, range end lo, gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is ' +
+          'required.',
+      );
+      expect(c.budgetExhausted).toBe(false);
+    });
+
+    it('keeps the lowest current that passed where the limit ends the last step', () => {
+      // Six evaluations end the step after two of the six halvings.
+      const c = at(doc(0.2), 5e6, { evalBudget: 9 });
+      expect(c).toMatchObject({ verdict: 'closed', budgetExhausted: true, limit: 'evaluations' });
+      expect(c.knobs.I).toBeGreaterThan(6.25e-6);
+      expect(c.knobs.I).toBeLessThan(10e-6);
+    });
+
+    it('says that a limit ended the step where the design still fails at the range end', () => {
+      const c = at(doc(0.2), 9e6, { evalBudget: 3 });
+      expect(c).toMatchObject({ verdict: 'did-not-close', limit: 'evaluations' });
+      expect(c.cause).toBe(
+        'The search stopped at its limit of 3 evaluations. At share\u00a0=\u00a00.8, range end lo, ' +
+          'gbw-spec fails: it is 8\u00a0MHz, and at least 9\u00a0MHz is required. Raise its limit in the ' +
+          'solver settings.',
+      );
+    });
   });
 
   it('still refuses a sheet whose operating range does not validate', () => {
-    // The range is not evaluated by the search, but a sheet with a structurally broken range is
-    // a broken sheet: it must not come back closed because the defect was in the part set aside.
+    // The search leaves the range out until its last step, but a sheet with a structurally broken
+    // range is a broken sheet: it must not come back closed because the search set that part aside.
     const doc: SheetDoc = {
       title: 'broken-range',
       polarity: 'n',
@@ -598,34 +678,38 @@ describe('the search', () => {
   });
 
   // On a library sheet: with a gain target of 19, the current-mirror OTA meets every critical spec
-  // where it is sized on the demo device, and its `cm-hi` range end cannot be answered there (the tail node finds no landing).
-  // That is the sheet's to report. The picker's candidate is closed with no search at all — one
-  // screening evaluation, then the current back-off.
-  it('closes a sheet that is feasible where it is sized, whatever its range ends say', () => {
+  // where it is sized on the demo device, and its upper range end cannot be answered there (the tail
+  // node finds no landing). That end does not show that the design fails, and it does not show that
+  // it passes, so the row stays open and says where.
+  it('does not close a sheet that has no answer at a range end, and names the end', () => {
     const f = 'otas/current-mirror-ota.json';
     const asked = { Av_target: 19 };
     const own = runSheet(withParams(sheet(f), asked), table, undefined, REFS);
-    expect(own.verdict?.verdict).toBe('feasible');
+    expect(own.designPoint?.verdict).toBe('compliant');
     expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
     const c = pick(f, { ...ownTargets(f), ...asked });
-    expect(c.verdict).toBe('closed');
+    expect(c).toMatchObject({ verdict: 'did-not-close', sheetVerdict: 'undetermined', knobs: {} });
     expect(c.bindingCheck).toBeUndefined();
-    expect(c.evals).toBe(8);
+    expect(c.cause).toMatch(
+      /^At CM_dc\u00a0=\u00a01\.35\u00a0V, the design is undetermined\. No value of V_tail /,
+    );
+    // A current says nothing of an end with no answer, so none is tried.
+    expect(c.evals).toBe(4);
     expect(c.budgetExhausted).toBe(false);
   });
 
-  // A second repair golden, on a sheet with held cascode nodes. The telescopic OTA misses its
+  // A second repair golden, on a sheet with held cascode nodes. The folded-cascode OTA misses its
   // offset target at its defaults on this table; the search closes it, and the point it reports
-  // is feasible when evaluated by itself. Whether that design then holds across its claimed
-  // common-mode range is not something the candidate says anything about.
-  it('repairs the telescopic OTA, and the point it reports stands alone', () => {
-    const f = 'otas/telescopic-cascode-ota.json';
+  // is feasible when evaluated by itself, across its common-mode range.
+  it('repairs the folded-cascode OTA, and the point it reports stands alone', () => {
+    const f = 'otas/folded-cascode-ota.json';
     const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
     expect(Object.keys(c.knobs)).toContain('gm_id_in');
     const doc = markTargets(sheet(f), c.specApplied);
     const hand = runSheet(withParams(doc, c.knobs), table, undefined, REFS);
     expect(hand.verdict?.verdict).toBe('feasible');
+    expect(hand.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
   });
 
   // The descent has to keep a gradient across a region where the evaluation does not settle —
@@ -1021,7 +1105,8 @@ describe('the current back-off', () => {
       const c = pick(f, asked, undefined, critical);
       expect(c.verdict).toBe('closed');
       expect(c.knobs).toEqual({});
-      expect(c.evals).toBe(1);
+      // The sheet as it is, and then the same design at its three points.
+      expect(c.evals).toBe(4);
     }
   });
 

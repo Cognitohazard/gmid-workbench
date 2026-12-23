@@ -159,7 +159,8 @@ const itDrawsItsTail = (
     // root lies a few millivolts above that edge. The search steps in from that end to within its
     // own tolerance, so the root is bracketed on the table at the default settings.
     const claimed = runSheet(withParams(doc, { CM_lo: cmTooLow }), shortTable, undefined, REFS);
-    expect(claimed.verdict?.verdict).toBe(res.verdict?.verdict);
+    expect(claimed.designPoint?.verdict).toBe(res.designPoint?.verdict);
+    expect(claimed.verdict?.verdict).toBe('non-compliant');
     const lo = claimed.rangeEnds!.find((e) => e.name === 'CM_dc=lo')!;
     expect(lo.error).toBeUndefined();
     expect(lo.verdict?.verdict).toBe('non-compliant');
@@ -2139,10 +2140,9 @@ describe('operating-range honesty on the demo table', () => {
   // current-mirror OTA's CM_hi (1.35 V) is unreachable — the 0.55 V top of the tail bracket plus
   // the pair's gate-source voltage there, vgs(12) + 0.2 × 0.55, caps the producible common mode
   // near 1.23 V — so the tail-node solve finds no landing at cm-hi. The demo device reaches a gain
-  // of 19.3, short of the sheet's target of 20, so this block asks for 19. The design is then
-  // feasible where it is sized, and undetermined at that end on this table. Locked as a golden so
-  // neither half is lost: the range end never reads compliant, and it never changes the verdict of
-  // the design point.
+  // of 19.3, short of the sheet's target of 20, so this block asks for 19. The design then
+  // complies where it is sized, and it is undetermined at that end on this table, so the sheet is
+  // undetermined. Locked as a golden so that neither half is lost.
   const res = runSheet(
     withParams(sheet('current-mirror-ota.json'), { Av_target: 19 }),
     table,
@@ -2150,8 +2150,9 @@ describe('operating-range honesty on the demo table', () => {
     REFS,
   );
 
-  it('the unreachable high CM_dc end is undetermined, with the solver reason, and the design is feasible', () => {
-    expect(res.verdict?.verdict).toBe('feasible');
+  it('the unreachable high CM_dc end is undetermined, with the solver reason, and so is the sheet', () => {
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('undetermined');
     const hi = res.rangeEnds?.find((e) => e.name === 'CM_dc=hi');
     expect(hi?.verdict?.verdict).toBe('undetermined'); // asked, and nothing landed — not "never asked"
     expect(hi?.error).toMatch(

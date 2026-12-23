@@ -12,6 +12,7 @@ import type {
   Item,
   RelationField,
   SampleStop,
+  SheetVerdict,
   UnresolvedDevice,
   Verdict,
   WithheldOn,
@@ -1084,7 +1085,7 @@ export const prefixBlockPath = (segments: readonly string[], w: QAWarning): QAWa
 /**
  * One end of the sheet's claimed operating range: one more full evaluation of THIS doc with the
  * named params' values overridden — each `set` expression evaluated against the base result —
- * whose outcome is reported as compliance, beside feasibility and never folded into it (see
+ * whose outcome has its own verdict, which the verdict of the sheet also reads (see
  * RangeEndReport.state). The canonical use is the claimed common-mode range:
  * `{name: "cm-lo", set: {CM_dc: "CM_lo"}}` asks whether the design the base run produced still
  * holds at the low end, EXACTLY (its own constraint solve over the full stated range, its own
@@ -1529,7 +1530,7 @@ export interface SheetBlockReport {
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
   /** The block's verdict where it is designed (the design point of a run that sizes it), read from
-   *  its own items and its own document as the sheet's is (designVerdict). Its items are the run's
+   *  its own items and its own document as the sheet's is (verdictOf). Its items are the run's
    *  list under the block's path (blockLists). Absent in a corner check of the block, and where
    *  it was not calculated: its own sheet item is withheld. */
   verdict?: Verdict;
@@ -2010,13 +2011,14 @@ export interface SheetResult {
    *  searches, its device, its equations and checks, and each block's items under its name (see
    *  states.ts). */
   items?: Item[];
-  /** The verdict that the items give (designVerdict): what the design is where it is sized, with the
-   *  failed items it rests on and the advisory requirements that did not decide it. */
-  verdict?: Verdict;
-  /** On a corner check (EvaluateOptions.cornerCheck), the same outcome in the words of a sized
-   *  design, from the same items, as a range end's is (endVerdict). Absent on any other run, and
-   *  where the run's list is one sheet item that is not ok. */
-  sizedVerdict?: Verdict<SizedVerdict>;
+  /** The verdict of the sheet over every point of this run, which are the design point and each range
+   *  end (runVerdict): with the points that decide it, the failed items it rests on and the advisory
+   *  requirements that did not decide it. Absent where the engine calculated none of the points. */
+  verdict?: SheetVerdict;
+  /** The verdict of the design point alone, from `items`, as each range end has its own
+   *  (RangeEndReport.verdict). Absent on a corner check whose list is one sheet item that is not
+   *  ok. */
+  designPoint?: Verdict<SizedVerdict>;
   /** The sheet solved on its simplified circuit, beside this result and never part of it (see
    *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
    *  solves something; absent on corner checks, range ends and runs that hold solved values. */
@@ -2578,8 +2580,8 @@ export interface SheetSweepCheck {
 }
 
 /**
- * One stretch of a swept knob's range where every hard check passes (on a held sweep: where the
- * sized design complies), with the knob's other params where they are. An edge between two samples
+ * One stretch of a swept knob's range where every hard check passes at each point that the samples
+ * were asked at (SheetSweep.range), with the knob's other params where they are. An edge between two samples
  * is located by halving the gap between them (WINDOW_EDGE_STEPS times) and is the last passing
  * value found, so the window never claims a value that fails. `below` and `above` name the hard
  * checks that fail just past each edge, by tree path; empty where none does — the design did not
@@ -2608,7 +2610,7 @@ export interface SweepWindow {
  * A leaf sheet evaluated across a grid of one parameter's [min,max] range: the X samples, each
  * check's relative-margin curve, and the verdict at each point. The classic gm/ID
  * feasibility-region view — wherever every hard check's curve sits at or above zero, the design
- * is feasible. Empty (`x: []`) when the named parameter is not a finitely-bounded slider variable.
+ * meets every critical requirement. Empty (`x: []`) when the named parameter is not a finitely-bounded slider variable.
  */
 export interface SheetSweep {
   param: string;
@@ -2626,9 +2628,10 @@ export interface SheetSweep {
    *  sample that is not complete were read wherever a solve stopped, so a reader that compares
    *  samples never takes them for a design that merely misses a spec. */
   complete: boolean[];
-  /** Each sample's verdict, parallel to `x`: a design's where the design is sized at the sample, a
-   *  sized design's in a corner check there; null where the sampler gives none. A pass window is where
-   *  it is feasible or compliant and the sample is complete. */
+  /** Each sample's verdict, parallel to `x`: the verdict of the sheet where the sample was asked at
+   *  every point of the sheet (asksEveryPoint), else the worst of the points that it was asked at, in
+   *  the words of one point; null where the sampler gives none. A pass window is where it is feasible
+   *  or compliant and the sample is complete. */
   verdicts: (DesignVerdict | SizedVerdict | null)[];
   /** Each sample's reads beyond a table (see OutsideTable, outsideIn), parallel to `x`: empty where
    *  every device was read on its table. A sample with any is the mark of a point the table does
@@ -2637,7 +2640,8 @@ export interface SheetSweep {
   outside: OutsideTable[][];
   /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
   stops: (SampleStop | null)[];
-  /** The hard checks that fail at each sample, by tree path, parallel to `x`. */
+  /** The hard checks that fail at each sample, by tree path, parallel to `x`. One that fails only at
+   *  a range end is named `end@check` (RANGE_END_SEP). */
   failing: string[][];
   /** Each named result of the sheet across the sweep (namedResults: its equations, its solved
    *  values, then the values its blocks provide), parallel to `x` (see SweepCurve). A value a block

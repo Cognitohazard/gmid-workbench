@@ -69,7 +69,7 @@ import { quantityText } from './quantity';
 import { NO_WARN, evalFinite } from './scalar';
 import {
   blockLists,
-  designVerdict,
+  runVerdict,
   endVerdict,
   notCalculated,
   standingFindings,
@@ -413,7 +413,7 @@ export function evaluateSheet(
       checks: [],
       warnings,
       items,
-      verdict: designVerdict(undefined, items),
+      ...runVerdict(undefined, items),
     };
   }
   // A choice given to the search is evaluated at the value found for it (withFound).
@@ -524,8 +524,8 @@ function evaluateNode(
   const solution = solveTree(start ? { ...run, start } : run);
   const simplified = simple ? withFullCircuit(run, simple, solution) : undefined;
   const solved = solution.report.at('').res;
-  // A corner check's result carries its sized-design verdict, written by the function that writes a range
-  // end's: a held centre and its ends are separate points, each read from its own list.
+  // A corner check asks a design that was sized elsewhere, so its design point is read as a range
+  // end is (endVerdict).
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the sized design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
@@ -536,16 +536,13 @@ function evaluateNode(
       warnings: standingFindings(written, r.items ?? [], r.warnings),
       ...(blocks ? { blocks } : {}),
     };
-    const withBlocks = simplified
-      ? {
-          ...listed,
-          simplified,
-          verdict: designVerdict(written, r.items ?? [], [], simplified.items),
-        }
-      : listed;
-    if (opts.cornerCheck !== true) return withBlocks;
-    const sizedVerdict = endVerdict(r.items, written);
-    return sizedVerdict ? { ...withBlocks, sizedVerdict } : withBlocks;
+    if (opts.cornerCheck === true) {
+      const { verdict: _v, designPoint: _p, ...rest } = listed;
+      return { ...rest, ...runVerdict(written, r.items ?? [], { held: true }) };
+    }
+    if (!simplified) return listed;
+    const { items: other } = simplified;
+    return { ...listed, simplified, ...runVerdict(written, r.items ?? [], { simplified: other }) };
   };
   const idealBiases = opts.cornerCheck ? idealBiasWarnings(doc) : [];
   const imposedNote = imposedWarnings(solved);
@@ -843,9 +840,10 @@ function unitsOfSolved(
  * of a swept sample never disagreeing with the same numbers evaluated alone. A base run that did
  * not stand costs one, for the reason below.
  *
- * Two questions, answered apart. The result's verdict says what the design is where it is sized.
- * Each end's verdict says what that design, HELD FIXED (see coverage.ts), is there — conditional on
- * there being a design at all. Where the base run sizes the design, it has one when every device,
+ * Each point has its own verdict. The design point's (SheetResult.designPoint) says what the design
+ * is where it is sized. Each end's says what that design, HELD FIXED (see coverage.ts), is there —
+ * conditional on there being a design at all. The result's `verdict` is the one over all of these
+ * points (sheetVerdictOf). Where the base run sizes the design, it has one when every device,
  * search and sheet item is ok (hasDesign); where it does not, no end has a verdict, because the
  * engine never landed on hardware to check — a failed solve withholds what it did not find,
  * and "the devices that do not read it sized" is nowhere near enough to have
@@ -868,10 +866,19 @@ function evaluateWithRange(
   const rangeEnds = rangePoints(doc).filter(
     (e) => opts.rangePoint === undefined || e.name === opts.rangePoint,
   );
+  const withEnds = (ends: RangeEndReport[]): SheetResult => ({
+    ...base,
+    rangeEnds: ends,
+    ...runVerdict(writtenOf(doc), base.items ?? [], {
+      ends,
+      simplified: base.simplified?.items,
+      held: opts.cornerCheck === true,
+    }),
+  });
   if (opts.cornerCheck !== true && !hasDesign(base.items ?? [])) {
     // No `set`: no end is asked about hardware the base run did not land on.
     const items = notCalculated(base.items ?? []);
-    return { ...base, rangeEnds: rangeEnds.map((e) => unrunEnd(e, { items })) };
+    return withEnds(rangeEnds.map((e) => unrunEnd(e, { items })));
   }
   // A design resting on an assumed voltage has no answer at a range end: holding a typed guess
   // fixed while the range moves around it measures the guess. Asked, and declined with the
@@ -884,7 +891,7 @@ function evaluateWithRange(
     const reports = rangeEnds.map((e) =>
       unrunEnd(e, { error, ...(nodes ? { nodes } : {}), items }),
     );
-    return { ...base, rangeEnds: reports };
+    return withEnds(reports);
   }
   const held: SizedHardware =
     opts.cornerCheck === true
@@ -894,11 +901,7 @@ function evaluateWithRange(
   const reports = rangeEnds.map((e) =>
     runRangeEnd(e, held, base, table, resolveDevice, settings, opts.imposed),
   );
-  return {
-    ...base,
-    rangeEnds: reports,
-    verdict: designVerdict(writtenOf(doc), base.items ?? [], reports, base.simplified?.items),
-  };
+  return withEnds(reports);
 }
 
 /** A range end's verdict from its list (endVerdict), where the engine calculated the end. */

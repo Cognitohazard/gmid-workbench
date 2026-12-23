@@ -260,14 +260,26 @@ group('a sweep', () => {
       range: 'checked',
       windows: true,
     });
-    expect(s.verdicts).toEqual(Array(5).fill('undetermined'));
+    // A requirement that fails at one range end decides the first sample; no sample passes.
+    expect(s.verdicts).toEqual(['non-compliant', ...Array(4).fill('undetermined')]);
     expect(s.windows).toEqual([]);
     const plain = sweepSheet(soft(ota), 'gm_id_in', table, 5, undefined, REFS, {
       range: 'checked',
       windows: true,
     });
-    expect(plain.verdicts).toEqual(Array(5).fill('feasible'));
+    // The first sample leaves the range at one end. Each one is what a run of the same values gives.
+    expect(plain.verdicts).toEqual(['non-compliant', ...Array(4).fill('feasible')]);
+    expect(plain.verdicts).toEqual(
+      plain.x.map(
+        (gm_id_in) =>
+          runSheet(withParams(soft(ota), { gm_id_in }), table, undefined, REFS).verdict?.verdict,
+      ),
+    );
     expect(plain.windows).toHaveLength(1);
+    const [{ lo, below }] = plain.windows!;
+    expect(lo).toBeGreaterThan(plain.x[0]);
+    expect(lo).toBeLessThanOrEqual(plain.x[1]);
+    expect(below).toEqual(['cm-lo@tail.region']);
   });
 
   it('leaves a gap where a value’s item is not ok, though the withheld record holds none', () => {
@@ -431,7 +443,8 @@ group('a validation error on a requirement’s own entry only', () => {
       range: 'checked',
       windows: true,
     });
-    expect(s.verdicts).toEqual(Array(3).fill('undetermined'));
+    // A requirement that fails at one range end decides the first sample; no sample passes.
+    expect(s.verdicts).toEqual(['non-compliant', 'undetermined', 'undetermined']);
     expect(s.windows).toEqual([]);
   });
 });
@@ -545,15 +558,13 @@ group('each sample of a sweep', () => {
 });
 
 group('the result of a corner check', () => {
-  it('carries the sized-design verdict its own list gives', () => {
+  it('carries the verdict of its point that its own list gives', () => {
     const doc = withoutRange(resolvedSheet(ota, REFS).doc);
     const base = evaluateSheet(doc, table, undefined);
     const held = heldDocument(doc, base);
     const res = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
-    expect(res.sizedVerdict).toBeDefined();
-    expect(res.sizedVerdict).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
-    // A run that is not held carries none.
-    expect(base.sizedVerdict).toBeUndefined();
+    expect(res.designPoint).toBeDefined();
+    expect(res.designPoint).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
   });
 
   it('gives each block of a corner check the sized design’s verdict, and the design run the design’s', () => {

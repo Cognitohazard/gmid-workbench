@@ -813,18 +813,22 @@ export function withoutSet(c: Cause): Cause {
 
 // ── The verdict ───────────────────────────────────────────────────────────────────────────────
 
-/** The verdict at the design point. */
+/** The verdict of a sheet, over every point where it is checked (sheetVerdictOf), and of a block
+ *  where it is sized. */
 export type DesignVerdict = 'infeasible' | 'non-compliant' | 'feasible' | 'undetermined';
-/** The verdict at a checked point (a range end, another process condition). */
+/** The verdict of one point: the design point, a range end, another process condition. */
 export type SizedVerdict = 'no-operating-point' | 'non-compliant' | 'compliant' | 'undetermined';
+
+/** An item with the name of the range end it is read at (`end`), where it is not one of the design
+ *  point's list. */
+export type AtEnd<R extends ItemRef = ItemRef> = R & { readonly end?: string };
 
 /** A verdict, with the failed items it rests on: for an infeasible or non-compliant one, the items
  *  that decide it; for an undetermined one, every failed item. */
 export interface Verdict<V extends string = DesignVerdict> {
   readonly verdict: V;
-  /** Each failed item the verdict rests on. One of a range end's own list carries the end's name
-   *  (`end`), as it is not in the design point's list. */
-  readonly failed: readonly (ItemRef & { readonly cause: Cause; readonly end?: string })[];
+  /** Each failed item the verdict rests on. */
+  readonly failed: readonly AtEnd<ItemRef & { readonly cause: Cause }>[];
   /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
    *  undetermined. */
   readonly imposed?: readonly ItemRef[];
@@ -832,13 +836,28 @@ export interface Verdict<V extends string = DesignVerdict> {
    *  so a feasible design can carry them. */
   readonly missed?: readonly MissedRequirement[];
   /** The advisory requirements that give no number, where any does. They decide nothing either. */
-  readonly notCalculated?: readonly ItemRef[];
+  readonly notCalculated?: readonly AtEnd[];
 }
 
 /** An advisory requirement that fails, with its two sides and its margin. */
-export type MissedRequirement = ItemRef & {
-  readonly cause: Extract<Cause, { kind: 'fails' }>;
-};
+export type MissedRequirement = AtEnd<
+  ItemRef & { readonly cause: Extract<Cause, { kind: 'fails' }> }
+>;
+
+/** One verdict over several points, with the points that decide it: none where every one complies. */
+export interface VerdictOver<V extends string, P> {
+  readonly verdict: V;
+  readonly decidedBy: readonly P[];
+}
+
+/** A point of one run: the design's own point, or the range end of that name. */
+export interface RunPoint {
+  readonly rangeEnd?: string;
+}
+
+/** The verdict of a sheet over the points of one run (runVerdict in items.ts). It lists each item
+ *  once: at the design point where that point lists it, else at the first range end that does. */
+export type SheetVerdict = Verdict & VerdictOver<DesignVerdict, RunPoint>;
 
 /**
  * Why one sample of a sweep has no design to measure: the failed items that its verdict rests on
@@ -852,11 +871,14 @@ export interface SampleStop {
   readonly unsized?: true;
 }
 
-/** Why a sample whose verdict is `v` has no design to measure; null where it has one. */
+/** Why a sample whose verdict is `v` has no design to measure; null where it has one. A sheet with
+ *  no operating point at a range end is non-compliant with no requirement that fails, so it has the
+ *  items that prove it. */
 export const stopOf = (v: Verdict<DesignVerdict | SizedVerdict> | undefined): SampleStop | null =>
   v?.verdict === 'undetermined' ||
   v?.verdict === 'infeasible' ||
-  v?.verdict === 'no-operating-point'
+  v?.verdict === 'no-operating-point' ||
+  (v?.verdict === 'non-compliant' && v.failed[0] && !v.failed.some((f) => f.cause.kind === 'fails'))
     ? { failed: v.failed }
     : null;
 
@@ -1068,12 +1090,6 @@ const okRule: VerdictRule = (items, failed) =>
  *  open ruling, and this order is the one line that holds it. */
 const VERDICT_RULES: readonly VerdictRule[] = [imposedRule, provedRule, failsRule, okRule];
 
-/** A range end's list, by the end's name (RangeEndReport). */
-export interface EndList {
-  readonly name: string;
-  readonly items?: readonly Item[];
-}
-
 /**
  * The sheet item of a range end's own list where the end's own entry is not well formed: the item
  * of kind sheet with no path, wherever it is in the list, failed with a finding of validation, or
@@ -1097,34 +1113,8 @@ export function endEntryNotWellFormed(
   return undefined;
 }
 
-/**
- * The verdict of a sheet, from the design point's list and its range ends' lists: verdictOf of the
- * design point, then one rule after "a requirement fails": a range end whose own entry is not well
- * formed (endEntryNotWellFormed) leaves the verdict undetermined, and `failed` names that end's sheet item with the end's name.
- * The sheet carries the end, so it is not feasible while the end's entry is not well formed; the
- * design point itself was calculated, so its list holds no copy of the finding.
- */
-export function sheetVerdictOf(
-  design: readonly Item[],
-  ends: readonly EndList[],
-  unread: ReadonlySet<string> = NONE,
-): Verdict {
-  const v = verdictOf(design, unread);
-  if (v.verdict === 'infeasible' || v.verdict === 'non-compliant') return v;
-  const own = ends.flatMap((e) => {
-    const i = endEntryNotWellFormed(e.items);
-    return i ? [{ kind: 'sheet' as const, path: [], name: '', cause: i.cause, end: e.name }] : [];
-  });
-  if (!own.length) return v;
-  return { ...v, verdict: 'undetermined', failed: [...v.failed, ...own] };
-}
-
-/** The verdict of a checked point: verdictOf, in the words a sized design is asked in. */
-export function sizedVerdictOf(
-  items: readonly Item[],
-  unread: ReadonlySet<string> = NONE,
-): Verdict<SizedVerdict> {
-  const v = verdictOf(items, unread);
+/** A verdict in the words of one point. */
+export function atPoint(v: Verdict): Verdict<SizedVerdict> {
   const word: Record<DesignVerdict, SizedVerdict> = {
     infeasible: 'no-operating-point',
     'non-compliant': 'non-compliant',
@@ -1132,6 +1122,67 @@ export function sizedVerdictOf(
     undetermined: 'undetermined',
   };
   return { ...v, verdict: word[v.verdict] };
+}
+
+/** The verdict of a checked point: verdictOf, in the words of one point. */
+export const sizedVerdictOf = (
+  items: readonly Item[],
+  unread: ReadonlySet<string> = NONE,
+): Verdict<SizedVerdict> => atPoint(verdictOf(items, unread));
+
+/** A point where one design is checked. */
+export interface PointChecked<P> {
+  readonly at: P;
+  /** The design is sized here, so a proof that this point has no operating point is a proof that no
+   *  design exists. At every other point only the sizes of one design were checked. */
+  readonly sized?: boolean;
+  /** Absent where the engine did not calculate the point. */
+  readonly verdict?: { readonly verdict: SizedVerdict };
+}
+
+/** The verdicts of a point that decide over several points, the first that any point has. */
+const DECIDING = ['non-compliant', 'no-operating-point', 'undetermined'] as const;
+
+/**
+ * The worst of several points of one design, in the words of one point (DECIDING). A point that the
+ * engine did not calculate counts as undetermined, because nothing shows that the design complies
+ * there. Absent where the engine calculated none of them.
+ */
+export function worstOf<P>(
+  points: readonly PointChecked<P>[],
+): VerdictOver<SizedVerdict, P> | undefined {
+  if (!points.some((p) => p.verdict)) return undefined;
+  for (const verdict of DECIDING) {
+    const by = points.filter((p) => (p.verdict?.verdict ?? 'undetermined') === verdict);
+    if (by.length) return { verdict, decidedBy: by.map((p) => p.at) };
+  }
+  return { verdict: 'compliant', decidedBy: [] };
+}
+
+/**
+ * The verdict of a sheet over every point where it is checked: the design point, each range end and
+ * each other condition. The first line that applies decides:
+ *  1. the engine proved at the point where the design is sized that no design exists: infeasible;
+ *  2. a critical requirement fails at any point: non-compliant;
+ *  3. the engine proved that the sized design has no operating point at a point: non-compliant,
+ *     because a design with other sizes can have one there;
+ *  4. a point is undetermined, or the engine did not calculate it: undetermined;
+ *  5. otherwise: feasible.
+ * Absent where the engine calculated no point.
+ */
+export function sheetVerdictOf<P>(
+  points: readonly PointChecked<P>[],
+): VerdictOver<DesignVerdict, P> | undefined {
+  const none = points.filter((p) => p.sized && p.verdict?.verdict === 'no-operating-point');
+  if (none.length) return { verdict: 'infeasible', decidedBy: none.map((p) => p.at) };
+  const worst = worstOf(points);
+  const word: Record<SizedVerdict, DesignVerdict> = {
+    'non-compliant': 'non-compliant',
+    'no-operating-point': 'non-compliant',
+    undetermined: 'undetermined',
+    compliant: 'feasible',
+  };
+  return worst && { ...worst, verdict: word[worst.verdict] };
 }
 
 /** The cause of a requirement that does not hold. An advisory one is failed all the same, with

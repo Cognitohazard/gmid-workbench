@@ -723,10 +723,10 @@ describe('several lengths', () => {
 
     it('by an override: it leaves the order of the searches', () => {
       const set = withOverrides(found, { L_x: 800 * nm });
-      expect([set.findOrder, verdict(set)]).toEqual([['L_y'], 'feasible']);
+      expect([set.findOrder, verdict(set)]).toEqual([['L_y'], 'compliant']);
       expect(verdict(withOverrides(found, { L_x: 600 * nm }))).toBe('non-compliant');
       const both = withOverrides(found, { L_x: 700 * nm, L_y: 500 * nm });
-      expect(['findOrder' in both, verdict(both)]).toEqual([false, 'feasible']);
+      expect(['findOrder' in both, verdict(both)]).toEqual([false, 'compliant']);
     });
 
     it('by a parent: the block takes that length, and the other as found', () => {
@@ -740,7 +740,7 @@ describe('several lengths', () => {
         checks: [],
         blocks: [{ name: 'a', params: { L_x }, doc: found }],
       });
-      expect(verdict(parent('800n'))).toBe('feasible');
+      expect(verdict(parent('800n'))).toBe('compliant');
       expect(verdict(parent('600n'))).toBe('non-compliant');
     });
   });
@@ -805,9 +805,9 @@ describe('what is stored', () => {
     const run = (d: SheetDoc) => runConditions(d, device, [TT], () => undefined)[0];
     const found = run(withFindResult(doc, find(doc)));
     expect(um(found.result?.values.L_x)).toBe(0.615);
-    expect(found.points[0].verdict?.verdict).toBe('feasible');
+    expect(found.result?.verdict?.verdict).toBe('feasible');
     const none = run(doc);
-    expect(none.points[0].verdict?.verdict ?? 'none').not.toBe('feasible');
+    expect(none.result?.verdict?.verdict ?? 'none').not.toBe('feasible');
     expect(none.result?.checks[0].status).toBe('na');
     expect(resolvedSheet(doc).doc.params[0].value).toBeNaN();
     // The sheet itself has no fault: only its value is missing.

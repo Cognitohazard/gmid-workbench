@@ -51,8 +51,9 @@ import {
 } from './eval';
 import {
   aboutTheSheet,
+  asksEveryPoint,
   blockLists,
-  designVerdict,
+  runVerdict,
   noValueOn,
   givesValue,
   isNotCalculated,
@@ -176,10 +177,6 @@ export function sampleValue(res: SheetResult | undefined, name: string): number 
   return Number.isFinite(v) ? v : null;
 }
 
-/** One sample's items with validation's findings on them, as runSheet puts them. */
-const sampleItems = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Item[] =>
-  withFindings(res.items ?? [], findings, doc, 'validation');
-
 /** Validate + evaluate a sheet, merging validation warnings ahead of eval warnings. A
  *  validation error (e.g. a non-finite param, which eval silently skips, or a block's
  *  structural error) also fails the item it is about, so a structurally broken
@@ -215,10 +212,27 @@ export function runSheet(
     ...inheritedPolarityWarnings(linesOf(r.doc), table, resolveDevice),
     ...mixedProcessWarnings(linesOf(r.doc), table, resolveDevice),
   ];
-  // What validation found is on the items too, each on the entry it names: a finding about one
-  // range end on the sheet item of that end's own list, which an end that was not run has too.
-  // A finding about the operating axes is about every corner they span.
-  const points = rangePoints(r.doc);
+  const { items, ...verdicts } = judged(r.doc, res, pre);
+  // Each block's own list is the run's list, validation's findings included, under its path.
+  const blocks = blockLists(r.doc, items, res.blocks, false);
+  return {
+    ...withValidation([...pre, ...bound], res, r.doc, items),
+    assumptions,
+    ...verdicts,
+    ...(blocks ? { blocks } : {}),
+    items,
+  };
+}
+
+/** One evaluation with validation's findings on its items, and the verdict of each point that they
+ *  leave: what a script reads from runSheet, and what a sample of a sweep reads. */
+type Judged = Pick<SheetResult, 'verdict' | 'designPoint' | 'rangeEnds'> & { items: Item[] };
+
+function judged(doc: SheetDoc, res: SheetResult, pre: readonly QAWarning[]): Judged {
+  // Each finding is on the entry it names: a finding about one range end on the sheet item of that
+  // end's own list, which an end that was not run has too. A finding about the operating axes is
+  // about every corner they span.
+  const points = rangePoints(doc);
   const endNames = new Set(points.map((e) => e.name));
   const corners = new Set(points.filter((e) => e.corner).map((e) => e.name));
   const onEnd = (w: QAWarning): boolean =>
@@ -228,11 +242,11 @@ export function runSheet(
   const ownedBy = (w: QAWarning, name: string): boolean =>
     w.location === name || (w.location === AXES_LOCATION && corners.has(name));
   // A finding about one range end is on that end's list alone; the sheet's verdict reads the ends'
-  // lists (sheetVerdictOf), so it is not feasible while the end's entry is not well formed.
+  // lists (runVerdict), so it is not feasible while the end's entry is not well formed.
   const items = withFindings(
     res.items ?? [],
     pre.filter((w) => !onEnd(w)),
-    r.doc,
+    doc,
     'validation',
   );
   // A range end's run evaluates the entries of the sheet, so its list takes validation's findings
@@ -240,7 +254,7 @@ export function runSheet(
   // the design point's list; the end is then not calculated, as it is where the design point gives
   // no design, so an end never reads compliant on a sheet with a validation error.
   const errors = pre.filter((w) => w.severity === 'error' && !onEnd(w));
-  const entries = errors.filter((w) => !aboutTheSheet(r.doc, w));
+  const entries = errors.filter((w) => !aboutTheSheet(doc, w));
   const wholeSheet = errors.length > entries.length;
   const rangeEnds = res.rangeEnds?.map((e) => {
     const own = pre.filter((w) => w.severity === 'error' && onEnd(w) && ownedBy(w, e.name));
@@ -251,10 +265,10 @@ export function runSheet(
         ? notCalculated(items)
         : (e.items ?? [{ kind: 'sheet', path: [], name: '', status: 'ok' }]),
       notRun ? own : [...own, ...entries],
-      r.doc,
+      doc,
       'validation',
     );
-    const blocks = blockLists(r.doc, list, e.blocks, true);
+    const blocks = blockLists(doc, list, e.blocks, true);
     // An end refused on its own entry is not run: it carries nothing its run evaluated, no set
     // values, no checks, no landing and no verdict.
     if (own.length)
@@ -268,17 +282,12 @@ export function runSheet(
         ...(blocks ? { blocks } : {}),
       };
     const { verdict: _verdict, ...rest } = e;
-    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list, r.doc) };
+    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list, doc) };
   });
-  // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(r.doc, items, res.blocks, false);
   return {
-    ...withValidation([...pre, ...bound], res, r.doc, items),
-    assumptions,
-    ...(rangeEnds ? { rangeEnds } : {}),
-    ...(blocks ? { blocks } : {}),
     items,
-    verdict: designVerdict(r.doc, items, rangeEnds, res.simplified?.items),
+    ...(rangeEnds ? { rangeEnds } : {}),
+    ...runVerdict(doc, items, { ends: rangeEnds, simplified: res.simplified?.items }),
   };
 }
 
@@ -433,9 +442,8 @@ export function limitingCheck(res: RunChecks): NamedMargin | undefined {
  *  nothing was evaluated), its verdict and whether it is complete. */
 export interface SweepSample {
   readonly res?: SheetResult;
-  /** The sample's verdict: a design's where the design is sized at the sample, a
-   *  sized design's in a corner check there; null where the engine calculated nothing. A pass window
-   *  is where it is feasible or compliant and the sample is complete. */
+  /** The sample's verdict (SheetSweep.verdicts); null where the engine calculated nothing. A pass
+   *  window is where it is feasible or compliant and the sample is complete. */
   readonly verdict: DesignVerdict | SizedVerdict | null;
   /** Why the sample has no design to measure, where it has none (see SampleStop). */
   readonly stop?: SampleStop | null;
@@ -496,9 +504,9 @@ export function sweepOf(
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
   collectTreeChecks(linesOf(r.doc), '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
-  // margin there, per sample — where along this knob the design stops complying at that end. It
-  // says nothing of the design point, whose verdict it never moves. Held in a parallel array
-  // (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no id matching.
+  // margin there, per sample — where along this knob the design stops complying at that end. Held
+  // in a parallel array (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no
+  // id matching.
   const rangeEndChecks: SheetSweepCheck[] = rangePoints(r.doc).map((e) => ({
     id: e.name + RANGE_END_SEP,
     kind: 'spec',
@@ -537,6 +545,19 @@ export function sweepOf(
       return rr && isFailing(rr) && readable(c.id) ? [c.id] : [];
     });
   };
+  /** The hard checks failing in one sample: at the design point by their own ids, and then each one
+   *  that fails at a range end only, named `end@check` at the first such end. */
+  const failingAt = (res: SheetResult): string[] => {
+    const own = failingIn(ownChecks(res), res.items);
+    const seen = new Set(own);
+    for (const e of res.rangeEnds ?? [])
+      for (const id of endMeasured(e) ? failingIn(treeCheckResults(e), e.items) : [])
+        if (!seen.has(id)) {
+          seen.add(id);
+          own.push(`${e.name}${RANGE_END_SEP}${id}`);
+        }
+    return own;
+  };
   /** Each sample's failing hard checks. */
   const failedAt: string[][] = [];
   /** Each sample's items. A curve that joins late reads the ones before it for its gap. */
@@ -557,7 +578,7 @@ export function sweepOf(
     for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
     const byPath = new Map<string, CheckResult>();
     if (res) indexTreeResults(res.checks, res.blocks, '', byPath);
-    failedAt.push(failingIn(byPath, res?.items));
+    failedAt.push(res ? failingAt(res) : []);
     for (const rl of checks) {
       const rr = byPath.get(rl.id);
       rl.marginPct.push(
@@ -594,7 +615,7 @@ export function sweepOf(
     const s = probe(withParams(r.doc, { [param]: t }), findings);
     return {
       ok: passes(s),
-      failing: s.res ? failingIn(ownChecks(s.res), s.res.items) : [],
+      failing: s.res ? failingAt(s.res) : [],
       outside: s.res ? outsideIn(s.res) : [],
       stop: s.stop ?? null,
     };
@@ -680,27 +701,18 @@ export function sweepSheet(
   // validation are the design point's alone.
   const range = opts.range ?? 'not-checked';
   const swept = range === 'checked' ? doc : withoutRange(doc);
+  const whole = asksEveryPoint(doc, range);
   const sample = (d: SheetDoc, findings: readonly QAWarning[]): SweepSample => {
     const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
-    const items = sampleItems(res, findings, d);
-    const v = designVerdict(d, items, res.rangeEnds, res.simplified?.items);
+    const { items, rangeEnds, verdict, designPoint } = judged(d, res, findings);
     return {
-      res,
-      verdict: v.verdict,
-      stop: stopOf(v),
+      res: rangeEnds ? { ...res, rangeEnds } : res,
+      verdict: (whole ? verdict : designPoint)?.verdict ?? null,
+      stop: stopOf(verdict),
       complete: isComplete({ items }),
     };
   };
-  // Feasibility never reads a range end, so an edge is located without them: one evaluation a probe.
-  return sweepOf(
-    swept,
-    param,
-    n,
-    refs,
-    sample,
-    opts.windows ? (d, findings) => sample(withoutRange(d), findings) : undefined,
-    range,
-  );
+  return sweepOf(swept, param, n, refs, sample, opts.windows ? sample : undefined, range);
 }
 
 // The structural analysis: read-only, table-free, and read by nothing an evaluation does.

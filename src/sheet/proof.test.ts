@@ -268,7 +268,8 @@ describe('a full circuit proved to have no solution', () => {
     const base = evaluateSheet(follower(0.6), table, undefined);
     const held = heldDocument(follower(0.2), base);
     const h = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
-    expect(h.sizedVerdict?.verdict).toBe('no-operating-point');
+    expect(h.designPoint?.verdict).toBe('no-operating-point');
+    expect(h.verdict?.verdict).toBe('non-compliant');
     expect(searchCause(h.items, 'V_s').kind).toBe('no-solution');
   });
 

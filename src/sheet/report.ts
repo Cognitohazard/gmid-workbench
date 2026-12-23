@@ -17,7 +17,7 @@ import { solveFailureOf } from './derived';
 import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
 import {
   advisoryValues,
-  designVerdict,
+  runVerdict,
   itemsOf,
   resolveWithheld,
   searchItems,
@@ -1430,7 +1430,7 @@ export const withItems = (
     ...res,
     checks: withReasons(res.checks, resolved),
     items: resolved,
-    verdict: designVerdict(doc, resolved),
+    ...runVerdict(doc, resolved),
   };
 };
 
@@ -1456,7 +1456,7 @@ function withImposedMarks(doc: SheetDoc, res: SheetResult, held: readonly string
       },
     };
   });
-  return { ...res, items, verdict: designVerdict(doc, items) };
+  return { ...res, items, ...runVerdict(doc, items) };
 }
 
 /**
