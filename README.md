@@ -24,6 +24,9 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
   embedded inline or included **by reference** from the sheet library (with a flatten
   export for a frozen, self-contained copy). The authoring model is documented in
   [docs/sheet-format.md](docs/sheet-format.md).
+- **Comparison with a schematic** — open the SPICE netlist of your schematic beside a sheet, and
+  the app lists every place where the two circuits differ: a transistor, a connection, a mirror
+  ratio or exchanged inputs. For each one it names the equations of the sheet to look at again.
 - **Topology picker** — type the spec you have (supply, load, gain, gain-bandwidth, slew,
   noise, offset, common-mode range) and every amplifier and buffer sheet in the library is
   searched against it on the loaded device: which design-types close, at what quiescent
@@ -271,7 +274,9 @@ dropping it unsaid.
 ### Reading a SPICE netlist
 
 The core reads the netlist of a circuit as a list of transistors, elements, nodes and sizes. It
-reads the SPICE that ngspice runs and xschem writes. The app has no screen for this yet.
+reads the SPICE that ngspice runs and xschem writes. The app uses it to compare a sheet with a
+netlist, and a script can do the same (see
+[Comparing a sheet with a netlist](#comparing-a-sheet-with-a-netlist)).
 
 ```js
 import { readSpice, spiceCircuit } from './dist/index.js';
@@ -303,6 +308,31 @@ argument:
 const known = (model) => (model === 'nch' ? { polarity: 'n', unit: 1, width: 'one-finger' } : undefined);
 spiceCircuit(file, file.proposed, known);
 ```
+
+### Comparing a sheet with a netlist
+
+`compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and
+connections. It takes the sheet, the circuit of the evaluated sheet and the circuit of the netlist.
+This example uses `sheet` and `table` of the first example, and `amp` of the reader example:
+
+```js
+import {
+  compareNetlist,
+  comparisonOutcome,
+  differenceTexts,
+  lineText,
+  sizedNetlist,
+} from './dist/index.js';
+
+const compared = compareNetlist(sheet, sizedNetlist(sheet, runSheet(sheet, table)), amp);
+console.log(comparisonOutcome(compared, 'amp.spice').text);
+for (const d of differenceTexts(compared, sheet)) console.log(lineText(d.head)); // one sentence each
+```
+
+For a sheet that includes others by reference, pass `resolvedSheet(sheet, refs).doc` in place of
+`sheet`. The fourth argument of `compareNetlist` takes the parts and the ports that you pair
+yourself: `{ parts: [['tail', 'XM1']], ports: [['vinp', 'plus']] }`. A node of the netlist is given
+by its key, which is its name in lower case.
 
 ### Updating a sheet written for an earlier format
 

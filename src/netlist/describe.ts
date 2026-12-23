@@ -376,9 +376,12 @@ export function foundTexts(c: Comparison): Line[] {
     sheet: c.sheet.find((d) => d.id === p.sheet)!,
     netlist: c.netlist.find((d) => d.id === p.netlist)!,
   }));
-  const differ = pairs.map((p) => sizesDiffer(p.sheet, p.netlist)).filter((x) => x !== undefined);
-  const other = differ.filter(Boolean).length;
-  const of = differ.length === 1 ? '' : ` in all ${differ.length}`;
+  const sized = pairs.flatMap((p) => {
+    const differ = sizesDiffer(p.sheet, p.netlist);
+    return differ === undefined ? [] : [{ id: p.sheet.id, differ }];
+  });
+  const other = sized.filter((x) => x.differ).length;
+  const one = sized.length === 1 && transistorName(sized[0].id);
   const unsized = c.sheet.filter((d) => !d.W || !d.L);
   const size = unsized.every((d) => d.L) ? 'W' : 'W or L';
   const open = [
@@ -394,13 +397,15 @@ export function foundTexts(c: Comparison): Line[] {
       : all === 1
         ? t`The transistor of the sheet is found.`
         : t`All ${String(all)} transistors of the sheet are found.`,
-    ...(!differ.length
+    ...(!sized.length
       ? []
-      : other === 0
-        ? [t`W and L are equal${of}.`]
-        : other === differ.length
-          ? [t`W or L differs${of}.`]
-          : [t`W or L differs in ${String(other)} of ${String(differ.length)}.`]),
+      : one
+        ? [other ? t`W or L of ${one} differs.` : t`W and L of ${one} are equal.`]
+        : other === 0
+          ? [t`W and L are equal in all ${String(sized.length)}.`]
+          : [
+              t`W or L differs in ${other === sized.length ? 'all' : `${other} of`} ${String(sized.length)}.`,
+            ]),
     ...(unsized.length === 1
       ? [t`${transistorName(unsized[0].id)} has no ${size} yet, so its sizes are not compared.`]
       : unsized.length

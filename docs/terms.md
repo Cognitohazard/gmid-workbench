@@ -283,6 +283,13 @@ The margin of a check is the signed distance from a side to its bound, positive 
 holds. The relative margin divides it by the bound. The screen shows a signed percentage. See
 [Checks](sheet-format.md#checks-checks).
 
+## Netlist comparison
+
+The app matches the parts of a sheet with the parts of a SPICE netlist by type and connections, and
+lists what differs. The result never changes the verdict of the sheet. The screen calls the action
+`compare with a netlist`. See
+[The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
+
 ## Nominal condition
 
 The nominal condition is the condition that the bench designates as nominal. Sheets size there by

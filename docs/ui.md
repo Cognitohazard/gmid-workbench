@@ -761,6 +761,52 @@ button that declares the simplification on the sheet. The engine never declares 
 itself. After the declaration, an `info` banner says what changed and offers Undo. Undo stays only
 until the next change to the sheet.
 
+### The comparison with a netlist
+
+The line under the checks that says `wiring clean` also has the action `compare with a netlist`
+(`[data-netlist-compare]`). A sheet that is not a circuit has no such line, so it has no action. The
+action opens the file picker at once, and the dialog behind it also takes pasted text
+(`NetlistDialog.svelte`).
+
+After a comparison, its result stands on the line in place of the action, and it opens the dialog
+again:
+
+- `✓ same circuit as ota.spice` uses `--ok`. It shows only when nothing differs, each port is
+  checked, each size could be compared and each line of the file was read.
+- `same circuit as ota.spice, 2 ports not checked` is neutral, and it names what is still open.
+- `differs from ota.spice in 2 places` and `too different from ota.spice to compare` are neutral
+  too. A difference is not a fault of the design, so it is never red and never changes the verdict.
+
+The result is held in memory only. It goes away when a connection of the sheet changes, when the
+panel shows another sheet, and when the page loads again. A new value for a choice keeps it, and the
+sizes are then compared again.
+
+The left column of the dialog lists what differs. Each entry has one sentence, what the sheet has,
+what the netlist has, and the equations to look at again. The sentences come from the core
+(`differenceTexts` in `src/netlist/describe.ts`), so a script gets the same ones. An entry for a
+connection names the node and what shares it. It never says which part is wrong, because several
+wrong connections can look the same. No text says that an equation is right.
+
+Two short lists do not count as differences. They hold the sources, capacitors and resistors that
+only one side has, because these are often in the testbench. A resistor or capacitor of the netlist
+counts when the sheet states such parts of its own.
+
+The right column lists the ports first. Each one says how it was paired: `same name`, `your choice`
+or `from the circuit, not checked`. When only the circuit pairs the two inputs, an exchange of them
+does not show. So the screen asks you to confirm these ports or to choose another node. One choice
+settles an exchange: the other port then gets the free node and says `exchanged with vinp`. Then come
+the transistors that were found, the lines that were not read, and the names without a value. W and
+L of the two sides are listed and do not count, because a schematic can hold older sizes. The ratio
+of a mirror and the equal sizes of a matched pair do count.
+
+When more than a quarter of the transistors have no partner, or when too much differs, each entry
+would be a guess. The dialog then shows no differences. It lists the transistors of the sheet, and
+you pair the ones that you recognize.
+
+When the file does not say the channel type of a model, the unit of a size or the width that `W`
+means, the dialog asks first. A name such as `nch_lvt` selects an answer in advance, with
+`from the name` beside it.
+
 ### Export, empty screens, import and settings
 
 Copy results and the SPICE export share one Export menu in the head row of the sheet panel

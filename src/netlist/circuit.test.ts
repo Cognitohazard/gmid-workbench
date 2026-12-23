@@ -211,6 +211,7 @@ X2 a own m=5`);
     expect(notes(c)).toEqual([
       'The file gives no value for k, l1 and 1 other name. Paste the lines that set them.',
     ]);
+    expect(c.notes[0].missing).toEqual(['k', 'l1', 'w1']);
     expect(c.complete).toBe(true);
     expect(notes(opened('R1 a 0 {r}'))).toEqual([
       'The file gives no value for r. Paste the line that sets it.',

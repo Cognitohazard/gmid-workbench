@@ -122,9 +122,11 @@ export interface PortPair {
   /** Where the circuit puts it. Absent where no part that was found is on it, or where it depends on
    *  parts that are not decided. */
   readonly node?: string;
-  /** What names that node as this port: an equal name, the designer, or only the circuit. */
-  readonly by: 'names' | 'choice' | 'circuit' | 'undecided' | 'none';
-  /** The node that has its name, or that the designer chose, where that is another one. */
+  /** What names that node as this port: an equal name, the designer, or only the circuit. `exchange`
+   *  is a port whose node another port has by name or by choice, so it gets the node of that port. */
+  readonly by: 'names' | 'choice' | 'circuit' | 'exchange' | 'undecided' | 'none';
+  /** The node that has its name, that the designer chose or that an exchange leaves for it, where that
+   *  is another one. */
   readonly named?: string;
   /** False for a supply, which its transistors identify. */
   readonly signal: boolean;
@@ -971,6 +973,22 @@ function misnamedIn(ports: readonly PortPair[]): string[][] {
   });
 }
 
+/** The ports with each exchange completed: where a name or a choice puts one port on the node of
+ *  another, and only the circuit pairs that other one, it gets the node that the first one leaves. */
+function exchanged(ports: readonly PortPair[], misnamed: readonly string[][]): PortPair[] {
+  const left = new Map(
+    misnamed.flatMap((ring) => {
+      const node = ports.find((p) => p.port === ring[0])?.node;
+      const free = node !== undefined && !ports.some((p) => p.named === node);
+      return ring.length > 1 && free ? [[ring[ring.length - 1], node] as const] : [];
+    }),
+  );
+  return ports.map((p) => {
+    const named = p.by === 'circuit' ? left.get(p.port) : undefined;
+    return named === undefined ? p : { ...p, by: 'exchange', named };
+  });
+}
+
 /**
  * Compares a sheet with one circuit of a netlist. `doc` is the sheet with every reference resolved,
  * and `net` its sized netlist. A sheet with open choices can be compared: its circuit is known, and
@@ -1115,6 +1133,7 @@ export function compareNetlist(
       signal,
     };
   });
+  const misnamed = misnamedIn(paired);
   return {
     ...base,
     state: 'compared',
@@ -1130,8 +1149,8 @@ export function compareNetlist(
     nodeDifferences: nodeDifferences.in,
     sizeDifferences: sizeDifferences.in,
     notCompared: all((r) => r.notCompared).in,
-    ports: paired,
-    misnamed: misnamedIn(paired),
+    ports: exchanged(paired, misnamed),
+    misnamed,
   };
 }
 

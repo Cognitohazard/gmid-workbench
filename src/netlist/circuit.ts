@@ -341,7 +341,9 @@ export function spiceCircuit(
         ? `${first} and ${second}`
         : `${first}, ${second} and ${counted(more.length, 'other name')}`;
     const fix = second ? 'Paste the lines that set them.' : 'Paste the line that sets it.';
-    note(reader, `The file gives no value for ${list}. ${fix}`);
+    const { line, text } = reader;
+    const reason = `The file gives no value for ${list}. ${fix}`;
+    out.notes.push({ line, text, reason, missing: [...missing] });
   }
   const names = new Set<string>();
   for (const p of [...out.transistors, ...out.elements, ...out.others]) {

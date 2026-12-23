@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { loadLibrary } from '../sheet/library.fixtures';
-import type { SheetDoc } from '../sheet';
+import type { NetlistElement, SheetDoc } from '../sheet';
 import { spiceText } from '../sheet/spice';
 import {
   compareNetlist,
@@ -229,7 +229,10 @@ describe('one change in the netlist of the two-stage OTA', () => {
   it('a capacitor that only the netlist has: a difference where the sheet states capacitors', () => {
     const line = plus('Cx mir 0 1p');
     expect(change(line).extra).toEqual([{ side: 'netlist', part: 'Cx', difference: true }]);
-    const bare = load('multistage/two-stage-miller-ota.json');
+    const bare = load('multistage/two-stage-miller-ota.json', (d) => {
+      const all = d as { elements?: NetlistElement[] };
+      all.elements = all.elements?.filter((e) => e.kind !== 'C');
+    });
     const r = compare(bare, edited(twoStageText(bare), line));
     expect(r.extra).toEqual([{ side: 'netlist', part: 'Cx', difference: false }]);
     expect(isSameCircuit(r)).toBe(true);
@@ -296,8 +299,25 @@ describe('ports', () => {
     expect(isSameCircuit(compare(c, other, { ports }))).toBe(true);
     const r = compare(c, swapped, { ports });
     expect(r.misnamed).toEqual([['vinp', 'vinn']]);
-    // One choice is enough to see the exchange.
-    expect(compare(c, swapped, { ports: [ports[0]] }).misnamed).toEqual([['vinp', 'vinn']]);
+  });
+
+  it('are both settled by one choice where they are exchanged', () => {
+    const r = compare(c, swapped, { ports: [['vinp', 'plus']] });
+    expect(r.misnamed).toEqual([['vinp', 'vinn']]);
+    expect(r.ports.filter((p) => p.port.startsWith('vin'))).toEqual([
+      { port: 'vinp', node: 'minus', by: 'choice', named: 'plus', signal: true },
+      { port: 'vinn', node: 'plus', by: 'exchange', named: 'minus', signal: true },
+    ]);
+    expect(uncheckedPorts(r)).toEqual([]);
+    // Two ports that the designer puts on one node are not exchanged.
+    const both = compare(c, swapped, {
+      ports: [
+        ['vinp', 'plus'],
+        ['vinn', 'plus'],
+      ],
+    });
+    expect(both.misnamed).toEqual([['vinp']]);
+    expect(both.ports.find((p) => p.port === 'vinn')).toMatchObject({ node: 'plus', by: 'choice' });
   });
 
   it('take a supply from its transistors, whatever its name', () => {
