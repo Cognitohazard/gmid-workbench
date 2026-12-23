@@ -140,6 +140,20 @@ L,VGS,ID,GM
     expect(filledOf('# device: nch\n# corner: ss\n')).toEqual(['temp']);
   });
 
+  it('reads the slope of the flicker noise, and keeps one that is not above zero unread', () => {
+    const of = (ef: string) =>
+      expectOk(
+        parseMostabCsv(
+          `# device: nch\n# EF: ${ef}\nL,VGS,ID,GM\n1e-8,0.3,1e-6,1e-5\n1e-8,0.5,2e-6,2e-5\n`,
+        ),
+      ).tables[0].meta;
+    expect(of('0.86').EF).toBe(0.86);
+    for (const bad of ['0', '-1', 'one']) {
+      expect(of(bad).EF).toBeUndefined();
+      expect(of(bad).extra).toEqual({ EF: bad });
+    }
+  });
+
   it('keeps a recognized header whose value it cannot read, as written, and applies none of it', () => {
     const csv = `# device: nch
 # corner: tt

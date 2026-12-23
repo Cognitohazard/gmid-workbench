@@ -107,7 +107,12 @@ const FUNCTION_NAMES: ReadonlySet<string> = new Set([...UNARY_FNS, ...VARIADIC_F
  */
 const REGISTERED: Record<
   string,
-  { arity: number; impl: (...args: number[]) => number; units: FunctionUnits }
+  {
+    arity: number;
+    impl: (...args: number[]) => number;
+    units: FunctionUnits;
+    arityHelp?: string;
+  }
 > = {};
 
 /** The units a registered function works in: the unit of each argument, absent for one that takes
@@ -125,12 +130,14 @@ export const functionUnits = (name: string): FunctionUnits | undefined =>
 /** Register a named scalar domain function. Collisions with any existing function,
  *  or re-registration with a different shape, throw — a silent override could change
  *  the meaning of saved author expressions. Idempotent for identical re-registration
- *  (module double-loading in tests). */
+ *  (module double-loading in tests). `arityHelp` is a sentence that follows the error of a call with
+ *  another number of arguments. */
 export function registerExprFunction(
   name: string,
   arity: number,
   impl: (...args: number[]) => number,
   units: FunctionUnits,
+  arityHelp?: string,
 ): void {
   const existing = REGISTERED[name];
   if (existing) {
@@ -140,7 +147,7 @@ export function registerExprFunction(
   if (FUNCTION_NAMES.has(name)) {
     throw new ExprError(`registerExprFunction: "${name}" is a built-in function name`);
   }
-  REGISTERED[name] = { arity, impl, units };
+  REGISTERED[name] = { arity, impl, units, arityHelp };
 }
 
 // --- eng-notation literal preprocessing --------------------------------------
@@ -398,7 +405,10 @@ function evalNode(node: Node, scope: Scope, constants: Record<string, number>): 
       const reg = REGISTERED[fn];
       if (reg) {
         if (args.length !== reg.arity) {
-          throw new ExprError(`${fn}() takes exactly ${reg.arity} arguments, got ${args.length}`);
+          const help = reg.arityHelp ? `. ${reg.arityHelp}` : '';
+          throw new ExprError(
+            `${fn}() takes exactly ${reg.arity} arguments, got ${args.length}${help}`,
+          );
         }
         const nums = args.map((a, i) => asScalar(a, `${fn}() argument ${i + 1}`));
         try {

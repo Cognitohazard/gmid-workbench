@@ -59,6 +59,7 @@ const SUBSCRIPTED: Readonly<Record<string, string>> = {
   gmb: 'g<sub>mb</sub>',
   sth: 'S<sub>th</sub>',
   sfl: 'S<sub>fl</sub>',
+  ef: 'EF',
   l: 'L',
   w: 'W',
   gamma: 'γ',

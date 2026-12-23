@@ -353,26 +353,57 @@ describe('integratedNoise (thermal + 1/f over a band)', () => {
   const sth = 1e-17; // V²/Hz white floor
 
   it('thermal-only (fc=0) integrates the white floor: √(Sth·BW)', () => {
-    expect(integratedNoise(sth, 0, 1, 1e6)).toBeCloseTo(Math.sqrt(sth * (1e6 - 1)), 18);
+    expect(integratedNoise(sth, 0, 1, 1e6, 1)).toBeCloseTo(Math.sqrt(sth * (1e6 - 1)), 18);
   });
 
   it('adds the 1/f tail as Sth·fc·ln(fHi/fLo)', () => {
     const fc = 1e3;
     const expected = Math.sqrt(sth * (1e6 - 1 + fc * Math.log(1e6 / 1)));
-    expect(integratedNoise(sth, fc, 1, 1e6)).toBeCloseTo(expected, 18);
+    expect(integratedNoise(sth, fc, 1, 1e6, 1)).toBeCloseTo(expected, 18);
   });
 
   it('grows with the flicker corner and with bandwidth', () => {
-    expect(integratedNoise(sth, 1e5, 1, 1e6)).toBeGreaterThan(integratedNoise(sth, 1e2, 1, 1e6));
-    expect(integratedNoise(sth, 1e3, 1, 1e7)).toBeGreaterThan(integratedNoise(sth, 1e3, 1, 1e6));
+    expect(integratedNoise(sth, 1e5, 1, 1e6, 1)).toBeGreaterThan(
+      integratedNoise(sth, 1e2, 1, 1e6, 1),
+    );
+    expect(integratedNoise(sth, 1e3, 1, 1e7, 1)).toBeGreaterThan(
+      integratedNoise(sth, 1e3, 1, 1e6, 1),
+    );
+  });
+
+  it('integrates a tail that falls as 1/f^ef', () => {
+    // S = Sth·(1 + (fc/f)^ef), summed over a fine logarithmic grid.
+    const [fc, lo, hi] = [1e4, 1, 1e6];
+    for (const ef of [0.8, 1.2]) {
+      const n = 20000;
+      const x = Math.log(hi / lo) / n;
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        const f = lo * Math.exp((i + 0.5) * x);
+        sum += sth * (1 + (fc / f) ** ef) * f * x;
+      }
+      expect(integratedNoise(sth, fc, lo, hi, ef) / Math.sqrt(sum)).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('is continuous through a slope of 1, where the closed form of the tail is 0/0', () => {
+    const at = (ef: number) => integratedNoise(sth, 1e4, 1, 1e6, ef);
+    expect(at(1)).toBeCloseTo(Math.sqrt(sth * (1e6 - 1 + 1e4 * Math.log(1e6))), 18);
+    expect(at(1 + 1e-12) / at(1)).toBeCloseTo(1, 10);
+    // Either side of 1 the noise moves by the same small amount, in opposite directions.
+    const [below, above] = [at(0.999) / at(1) - 1, at(1.001) / at(1) - 1];
+    expect(Math.abs(below)).toBeLessThan(1e-3);
+    expect(below / above).toBeCloseTo(-1, 1);
   });
 
   it('throws on violated preconditions instead of returning NaN/Infinity', () => {
-    expect(() => integratedNoise(sth, 0, 0, 1e6)).toThrow(/fLo/); // fLo=0 diverges
-    expect(() => integratedNoise(sth, 0, 1e6, 1e3)).toThrow(/fLo/); // fHi < fLo
-    expect(() => integratedNoise(sth, -1, 1, 1e6)).toThrow(/fc/);
-    expect(() => integratedNoise(-1e-17, 0, 1, 1e6)).toThrow(/sth/);
-    expect(() => integratedNoise(sth, 0, 1, Infinity)).toThrow(/finite/);
+    for (const ef of [0, -1, NaN, Infinity])
+      expect(() => integratedNoise(sth, 1e3, 1, 1e6, ef)).toThrow(/ef/);
+    expect(() => integratedNoise(sth, 0, 0, 1e6, 1)).toThrow(/fLo/); // fLo=0 diverges
+    expect(() => integratedNoise(sth, 0, 1e6, 1e3, 1)).toThrow(/fLo/); // fHi < fLo
+    expect(() => integratedNoise(sth, -1, 1, 1e6, 1)).toThrow(/fc/);
+    expect(() => integratedNoise(-1e-17, 0, 1, 1e6, 1)).toThrow(/sth/);
+    expect(() => integratedNoise(sth, 0, 1, Infinity, 1)).toThrow(/finite/);
   });
 });
 
@@ -648,9 +679,11 @@ describe('author-callable oracles (registered expression functions)', () => {
           n
         ],
     };
-    expect(compileExpr('noise_rms(sth, fc, flo, fhi)').eval(scope)).toBeCloseTo(
-      integratedNoise(1e-16, 1e4, 1, 1e6),
-      18,
+    expect(compileExpr('noise_rms(sth, fc, flo, fhi, 0.9)').eval(scope)).toBe(
+      integratedNoise(1e-16, 1e4, 1, 1e6, 0.9),
+    );
+    expect(() => compileExpr('noise_rms(sth, fc, flo, fhi)').eval(scope)).toThrow(
+      /takes exactly 5 arguments, got 4\. The fifth is the slope of the flicker noise/,
     );
     expect(compileExpr('pelgrom_vos(avt, ab, W, L, g)').eval(scope)).toBeCloseTo(
       mismatch(1e-5, 1e-6, 12, { avth: 5e-9, abeta: 1e-8 }).sigmaVos,
@@ -664,7 +697,7 @@ describe('author-callable oracles (registered expression functions)', () => {
 
   it('a violated precondition surfaces as an engine error (na chip), not a crash', () => {
     const scope = { resolve: () => undefined };
-    expect(() => compileExpr('noise_rms(0-1e-16, 1e4, 1, 1e6)').eval(scope)).toThrow(ExprError);
+    expect(() => compileExpr('noise_rms(0-1e-16, 1e4, 1, 1e6, 1)').eval(scope)).toThrow(ExprError);
   });
 });
 

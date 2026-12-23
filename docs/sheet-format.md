@@ -303,7 +303,8 @@ Once sized, the operating point is merged into the namespace as flat scalars: `g
 `id`, `W`, `vgs`, `vstar`, `cgg`, the intrinsic gain `av0`, the thermal-noise density `vnth_m`
 (read from the table's own noise where it stores it; see
 [Body effect and noise-model defaults](#body-effect-and-noise-model-defaults)), the stored noise
-PSDs `svth`/`svfl`, the flicker corner `fco`, the gm/ID `ceiling`,
+PSDs `svth`/`svfl`, the flicker corner `fco`, the slope `ef` of the flicker noise (1, with a
+warning, where the table gives none), the gm/ID `ceiling`,
 and so on — every base and derived quantity the table supports, reported at the **sized
 width** (see [The width contract](#the-width-contract)). Equations and checks read these by name.
 
@@ -598,7 +599,7 @@ cannot):
 
 | Call | Returns |
 |-|-|
-| `noise_rms(sth, fc, fLo, fHi)` | Total input-referred RMS noise [V] over the band `[fLo, fHi]`, from a white thermal PSD `sth` [V²/Hz] plus a 1/f tail with corner `fc` [Hz]. |
+| `noise_rms(sth, fc, fLo, fHi, ef)` | Total input-referred RMS noise [V] over the band `[fLo, fHi]`, from a white thermal PSD `sth` [V²/Hz] plus a flicker tail with corner `fc` [Hz]. The tail falls as `1/f^ef`, so `fc` and `ef` come from the same device, for example `M1__fco` and `M1__ef`. For a corner that you type as an estimate, an `ef` of 1 is the usual choice. |
 | `pelgrom_vos(avt, abeta, W, L, gm_id)` | Pelgrom input offset σ(Vos) [V] of a matched pair at the sized geometry. |
 | `pelgrom_irel(avt, abeta, W, L, gm_id)` | Pelgrom current spread σ(ΔI/I) [1] of one device. |
 

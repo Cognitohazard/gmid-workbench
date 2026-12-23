@@ -1,9 +1,9 @@
 # gm/ID dataset — provenance & licensing
 
 These CSV tables are **simulated** transistor gm/ID characterization data (id, gm, gds,
-vth, vdsat, gmbs, gate capacitances, and the drain thermal- and flicker-noise current
-PSDs `sth` and `sfl`, versus a `L · VSB · VDS · VGS` operating grid). They were produced
-by running **ngspice-42** DC operating-point sweeps, and a noise analysis at every grid
+vth, vdsat, gmbs, the gate, drain and source capacitances, and the drain thermal- and
+flicker-noise current PSDs `sth` and `sfl`, versus a `L · VSB · VDS · VGS` operating grid).
+They were produced by running **ngspice-47** DC operating-point sweeps, and a noise analysis at every grid
 point, over the SPICE compact models shipped in two open-source Process Design Kits. They
 are **derived data**, not the original PDK model files — the upstream models are used
 unmodified.
@@ -11,7 +11,8 @@ unmodified.
 Each table is in the `mostab` interchange format (a metadata comment block, then a column
 header, then one row per grid point; SI units; `vsb = -vbs`). Regenerate them from scratch
 with `tools/gen_gmid.py` — a standalone recipe driving plain `ngspice -b` (no extra tooling;
-needs only python + ngspice + a fetched PDK):
+needs only python + ngspice 47 + a fetched PDK). The script stops on any other version of
+ngspice. Give the path of version 47 with `--ngspice` if the one on your path is another:
 
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
     PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
@@ -46,9 +47,24 @@ Each table is a full grid over:
   the edge between two bins. The lengths are placed where the error between stored lengths
   was largest, so they are closest together below 0.6 µm on the sky130 1.8 V devices.
 
-**Noise.** `sth` and `sfl` come from a single-frequency ngspice noise analysis at 1 Hz at
-every grid point: the squares of the device's channel thermal-noise and flicker-noise
-drain-current densities. `sfl` is 0 where no drain current flows (`vds = 0`); at one such point (`nfet_01v8_lvt`,
+**Capacitances.** `cgg`, `cgs`, `cgd`, `cdd` and `css` are totals, as `docs/mostab-format.md`
+defines them: the channel part plus the overlap, plus the junction at the drain and the
+source. The script adds up the operating-point outputs of BSIM4. ngspice prints the overlap
+from version 44. The sums agree with an AC analysis within 0.01 % of `cgg` at the gate, and
+within 0.1 % at the drain and the source. `tools/verify/cap_ac.py` repeats this comparison
+for every device.
+
+`cjd` and `cjs` are the junction part. It depends on the layout, so each run draws one finger
+with the shortest drain and source that hold one row of contacts. That is 0.29 µm for sky130
+and 0.44 µm for gf180mcu, as the layout generators of the PDKs draw them. The header states
+this length (`# drain_length:`) and the width of the finger (`# finger_width:`). The currents,
+the conductances and the noise do not depend on it.
+
+**Noise.** `sth` and `sfl` come from an ngspice noise analysis at every grid point. They are
+the squares of the device's channel thermal-noise and flicker-noise drain-current densities
+at 1 Hz. The analysis also runs at 10 Hz, which gives the slope of the flicker noise. The
+slope is the same at every point of a table, so it is one line of the header (`# EF:`).
+`sfl` is 0 where no drain current flows (`vds = 0`); at one such point (`nfet_01v8_lvt`,
 ss, −40 °C, L = 2 µm, every terminal at 0 V) the simulator returns not-a-number for it, and
 the generator writes 0 there, which it reports when it does. The sky130
 `nfet_g5v0d10v5` tables carry `sfl` but no `sth`: that model's cards declare BSIM4
@@ -88,4 +104,5 @@ noise analyses (rather than being the original files) also satisfies Apache-2.0 
   caveat carries through to data derived from it.
 
 First generated 2026-06-30 with ngspice-42; regenerated with ngspice-42 to add the noise
-columns, the 25 mV drain-voltage steps and more lengths.
+columns, the 25 mV drain-voltage steps and more lengths, and with ngspice-47 to store the
+total capacitances and the slope of the flicker noise.

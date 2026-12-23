@@ -31,6 +31,7 @@
   import type { ErrorMark as Mark } from './errorHost.svelte';
   import { errorText, estimateLine, gapText, reasonHtml, typeset } from './errortext';
   import Help from './Help.svelte';
+  import ReaderMark from './ReaderMark.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
   import { sizingBias, reduceForSizing, LENGTH_AXIS } from './dashboard';
@@ -320,7 +321,7 @@
   });
 
   // The 1/f corner the band integral reads, and where it came from. The table's own comes first:
-  // where it stores both flicker and thermal drain noise (sfl, sth), the corner is sfl/sth at the
+  // where it stores both flicker and thermal drain noise (sfl, sth), the corner is where the two are equal at the
   // sized point, the `fco` every sizing reports — it moves with the operating point, so it is read
   // there rather than seeded once. Next the device's `# FCO:` header, one number for the table;
   // last a generic 1 MHz, said to be one. A typed value replaces all three. Whichever source is
@@ -349,7 +350,7 @@
             note: `the device’s # FCO: header (${formatQuantity(header, 'Hz')}) is not used: the table’s own corner at the sized point is`,
           }
         : { value: v, from: 'point' };
-    return next('the table’s own corner, sfl/sth, is not defined at the sized point');
+    return next('the table gives no noise corner at the sized point');
   };
   const fcoAuto = $derived(fcoAutoAt(sizing.result));
   const inFco = $derived(
@@ -405,6 +406,11 @@
     return fcoAuto.note && `${fcoAuto.note}.`;
   });
 
+  /** What a band RMS carries on a table that gives no slope of the flicker noise. It stands beside
+   *  the noise as a mark, because the figure is an estimate, and not among the warnings. */
+  const slopeNote = $derived(sizing.result?.readerNotes.find((n) => n.about === 'flicker-slope'));
+  const warned = $derived((sizing.result?.warnings ?? []).filter((w) => w !== slopeNote?.note));
+
   const mismatchOf = (r: SizeResult) => {
     // Parse like every sibling field (engineering notation); undefined = not provided → hide.
     const avthUi = parseNum(inAvth, AVTH_UNIT);
@@ -454,7 +460,7 @@
       return { density, rms: null };
     }
     try {
-      return { density, rms: integratedNoise(density ** 2, fc, fLo, fHi) };
+      return { density, rms: integratedNoise(density ** 2, fc, fLo, fHi, r.quantities.ef) };
     } catch {
       return { density, rms: null };
     }
@@ -783,10 +789,16 @@
   </p>
   <!-- Off-table-range L clamps and other engineering caveats from the core surface here,
        next to the L control that selects the geometry. -->
-  {#if sizing.result?.warnings?.length}
+  {#if warned.length}
     <ul class="warns">
-      {#each sizing.result.warnings as w}<li>
-          {@html markNames(w, names.quantities, names.columns)}
+      {#each warned as w}
+        {@const said = sizing.result?.readerNotes.find((n) => n.note === w)}
+        <li>
+          {#if said}<ReaderMark {said} />{:else}{@html markNames(
+              w,
+              names.quantities,
+              names.columns,
+            )}{/if}
         </li>{/each}
     </ul>
   {/if}
@@ -1007,6 +1019,9 @@
           {@render figure('rms', noise.rms, 'v<sub>n,rms</sub>', 'V')}
         {/if}
       </dl>
+      {#if noise.rms !== null && slopeNote}
+        <p class="hint"><ReaderMark said={slopeNote} /></p>
+      {/if}
       {#if noise.rms !== null && fcoNote}
         <ul class="warns" data-fco-note><li>{fcoNote}</li></ul>
       {/if}

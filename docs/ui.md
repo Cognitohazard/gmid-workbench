@@ -809,6 +809,15 @@ A missing column is not a data-quality problem, so a table with fewer columns ca
 The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
 missing column costs.
 
+A table can lack the overlap capacitance. The data-quality line then gives the full sentence with the
+fix. The Sizer, and each chart that reads a gate capacitance or fT, show a short mark. A sheet gives
+one warning for each such table and names what reads it. It gives none where nothing reads it.
+
+A table can give no slope of the flicker noise. Each chart that reads `ef` or `fco`, and the noise of
+the Sizer, then show `≈ flicker slope 1 assumed · none in the table`. The mark is muted and starts with
+≈, because the slope is a stand-in and the data is not wrong. A sheet gives one warning, as it does for
+the overlap. The data-quality line stays silent, because the table is complete for every other figure.
+
 ### Header chips
 
 A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does

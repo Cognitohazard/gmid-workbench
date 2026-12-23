@@ -1,7 +1,8 @@
 # Simulation cross-checks for table-driven sizing
 
-Two kinds of ngspice check live here, both against the shipped sky130 gm/ID tables
-(`data/pdk/sky130/`, characterized at W = 1 µm) and the compact models they were simulated from:
+Three kinds of ngspice check live here. The first two are against the shipped sky130 gm/ID tables
+(`data/pdk/sky130/`, characterized at W = 1 µm) and the compact models they were simulated from.
+The third needs only the models:
 
 - **The library re-verified from its wiring** (below): every library sheet that is a circuit is
   evaluated on the tables, its wiring is written out as an ngspice deck with nothing driven but
@@ -9,6 +10,8 @@ Two kinds of ngspice check live here, both against the shipped sky130 gm/ID tabl
   simulation. Run it after changing a sheet, the sizing or the wiring check.
 - **Reference decks** (further down): a handful of hand-written decks for one device and for the
   five-transistor OTA, which measure what the tables and one sheet can and cannot be trusted for.
+- **Capacitances against AC** (at the end): the sums that the table generator stores, compared with
+  an AC analysis of each device.
 
 A library-wide check run in July 2026 drove every bias gate from an ideal voltage source at the
 value the sheet computed. That checks each transistor against its table at the sheet's own
@@ -445,3 +448,15 @@ tables store for each device, which is the simulator's own:
   density is 1.39 µV/√Hz at 1 kHz, 200 nV/√Hz at 100 kHz and still 30.5 nV/√Hz at
   100 MHz. Alone, the nfet's flicker corner is 14.5 MHz and the pfet's 0.51 MHz at
   these gate areas. Treat table-derived noise as a floor, not a budget.
+
+## Capacitances against AC
+
+The table generator adds up each total capacitance from the operating-point outputs of BSIM4.
+`cap_ac.py` computes the same totals from an AC analysis at 1 MHz. It does so for every device of
+both PDKs, at the shortest and the longest length, at 20 bias points and two body biases:
+
+    PDK_ROOT=/path/to/pdks python3 tools/verify/cap_ac.py --ngspice /path/to/ngspice
+
+It takes a few seconds and prints the largest difference of each column as a part of `cgg`. It
+fails if a gate column differs by more than 0.01 %, or a drain or source column by more than 0.1 %.
+With ngspice-47, the largest differences are 0.006 % and 0.08 %.
