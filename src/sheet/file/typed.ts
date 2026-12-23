@@ -4,19 +4,13 @@
 //
 // Pure; zero DOM.
 
-import { parse, type ExprNode } from '../../expr';
 import { statedUnit, unitSpelling, type UnitRead } from '../../expr/units';
 import { namespaceUnit } from '../../namespace';
-import {
-  asciiMinus,
-  displayConversion,
-  isPureNumberUnit,
-  parseDisplay,
-  spellUnit,
-} from '../../units';
+import { asciiMinus, displayConversion, parseDisplay, spellUnit } from '../../units';
 import { ELEMENT_UNITS, isConstantName, type CheckOp } from '../types';
 import type { FileElement, FileParam } from './form';
-import { nodeOfVoltage, withJoinedNames } from './names';
+import { nodeOfVoltage } from './names';
+import { rescaled, rounded } from './scale';
 
 // ---------------------------------------------------------------------------------------------
 // The names of typed numbers
@@ -69,7 +63,7 @@ export function limitField(limited: string, op: CheckOp, unit: UnitOf = {}): Fie
 }
 
 /** `wanted`, or the first of `wanted_2`, `wanted_3`, … that is not taken. The name of a constant is
- *  taken, because an equation that reads it means the constant. */
+ *  taken, because a value with that name hides the constant from every equation. */
 export function freeName(wanted: string, taken: ReadonlySet<string>): string {
   let name = wanted;
   for (let i = 2; taken.has(name) || isConstantName(name); i++) name = `${wanted}_${i}`;
@@ -105,39 +99,39 @@ export interface TypedNumber {
 export type Typed = TypedNumber | { readonly expression: string } | { readonly refused: string };
 
 const NUMBER_AND_REST = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(\S.*)$/s;
-const WORD = /^[^\d\W]\w*$/;
-
-/** A product without the last digits that the calculation adds, so 150 nm is 1.5e-7 m in the file. */
-const rounded = (x: number): number => Number(x.toPrecision(15));
+const WORD = /^[\p{L}_°%][\p{L}\d_]*$/u;
 
 const samePowers = (a: UnitRead, b: UnitRead): boolean =>
   // The last one is the power of ten of the prefix.
   a.powers.slice(0, -1).every((x, i) => Math.abs(x - b.powers[i]) < 1e-9);
 
+/** The scales that the spelling of a unit names, as in `rad/s`. The powers of a unit don't show them. */
+const scalesIn = (unit: string): string => (unit.match(/\b(?:dB|deg|rad)\b/g) ?? []).join();
+
 /** A number with a unit that is not spelled as the field spells it, such as `45 dB` for a ratio. */
 function withItsUnit(text: string, { unit }: UnitOf): TypedNumber | 'other unit' | undefined {
   const [, digits, stated] = NUMBER_AND_REST.exec(asciiMinus(text)) ?? [];
   if (stated === undefined) return undefined;
-  const number = Number(digits);
   const read = statedUnit(stated, stated);
-  if (read.unstated.length || !Number.isFinite(number)) return undefined;
-  if (stated === 'dB')
-    return isPureNumberUnit(unit)
-      ? {
-          value: 10 ** (number / 20),
-          units: { unit: unit && unit !== '1' ? unit : 'V/V', displayUnit: 'dB' },
-        }
-      : 'other unit';
+  if (read.unstated.length) return undefined;
   const ten = read.powers[read.powers.length - 1];
-  const value = rounded(number * 10 ** ten);
-  if (unit !== undefined && unit !== '1')
-    return samePowers(read, statedUnit(unit, unit)) ? { value } : 'other unit';
+  const value = rounded(Number(digits) * 10 ** ten);
+  if (!Number.isFinite(value)) return 'other unit';
   const base = ten
     ? unitSpelling({ powers: [...read.powers.slice(0, -1), 0], unstated: [] })
     : stated.replace(/[ΩΩ]/g, 'ohm').replace(/°/g, 'deg');
-  // A prefix in front of the whole unit is written with the number, as in `15 m` beside `V`.
-  const shown = ten && !stated.endsWith(base) && displayConversion(base, stated);
-  return { value, units: { unit: base, ...(shown ? { displayUnit: stated } : {}) } };
+
+  if (unit === undefined && base !== 'dB') {
+    // A prefix in front of the whole unit is written with the number, as in `15 m` beside `V`.
+    const shown = ten && !stated.endsWith(base) && displayConversion(base, stated);
+    return { value, units: { unit: base, ...(shown ? { displayUnit: stated } : {}) } };
+  }
+  const to = unit ?? 'V/V';
+  if (scalesIn(base) === scalesIn(to))
+    return samePowers(read, statedUnit(to, to)) ? { value } : 'other unit';
+  const other = rescaled(value, base, to);
+  if (other === undefined || !Number.isFinite(other)) return 'other unit';
+  return { value: other, ...(base === 'dB' ? { units: { unit: to, displayUnit: 'dB' } } : {}) };
 }
 
 /**
@@ -158,7 +152,11 @@ export function readTyped(text: string, field: UnitOf = {}): Typed {
   const [, , rest = ''] = NUMBER_AND_REST.exec(asciiMinus(typed)) ?? [];
   if (read === 'other unit' || (!read && WORD.test(rest.trim()))) {
     const units = [field.displayUnit, field.unit].filter((u) => u && u !== '1') as string[];
-    const as = units.length ? ` in ${units.map(spellUnit).join(' or ')}` : '';
+    const as = units.length
+      ? ` in ${units.map(spellUnit).join(' or ')}`
+      : field.unit
+        ? ' without a unit'
+        : '';
     return { refused: `${typed} is not a number${as}.` };
   }
   return read ?? { expression: typed };
@@ -227,25 +225,4 @@ export function readEquation(line: string): EquationLine | { readonly refused: s
   return found?.[0] === '=' && name && expr
     ? { name, expr }
     : { refused: 'Write a name, = and an expression, such as gain = gm*Rout.' };
-}
-
-/** Whether the result of an expression is in decibels: `dB(x)`, `20*log10(x)`, or a sum of these. */
-export function inDecibels(expr: string): boolean {
-  const calls = (n: ExprNode, name: string): boolean =>
-    n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === name;
-  const isTwenty = (n: ExprNode): boolean =>
-    n.type === 'UnaryExpression' ? isTwenty(n.argument) : n.type === 'Literal' && n.value === 20;
-  const read = (n: ExprNode): boolean => {
-    if (n.type === 'UnaryExpression') return read(n.argument);
-    if (n.type !== 'BinaryExpression') return calls(n, 'dB');
-    const { operator, left, right } = n;
-    if (operator === '*')
-      return (isTwenty(left) && calls(right, 'log10')) || (isTwenty(right) && calls(left, 'log10'));
-    return (operator === '+' || operator === '-') && (read(left) || read(right));
-  };
-  try {
-    return read(parse(withJoinedNames(expr)));
-  } catch {
-    return false;
-  }
 }

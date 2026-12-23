@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import {
   componentField,
   freeName,
-  inDecibels,
   limitField,
   namedValue,
   nodeField,
@@ -91,6 +90,31 @@ describe('the text of a field', () => {
     expect(readTyped(`  ${expression} `, m)).toEqual({ expression });
   });
 
+  it.each([
+    ['45 dB', { unit: '1' }, { value: 177.827941003892, units: { unit: '1', displayUnit: 'dB' } }],
+    ['100 V/V', { unit: 'dB' }, { value: 40 }],
+    ['50 %', { unit: 'V/V' }, { value: 0.5 }],
+    ['10 %', { unit: 'dB' }, { value: -20 }],
+    ['1 rad', { unit: 'deg' }, { value: 57.2957795130823 }],
+    ['180°', { unit: 'rad' }, { value: 3.14159265358979 }],
+    ['6 rad/s', { unit: 'rad/s' }, { value: 6 }],
+  ])('converts %s to the scale of the field', (text, field, typed) => {
+    expect(readTyped(text, field)).toEqual(typed);
+  });
+
+  it.each([
+    ['0 V/V', 'dB', '0 V/V is not a number in dB.'],
+    ['3 dB', 'deg', '3 dB is not a number in °.'],
+    ['60 deg', '1', '60 deg is not a number without a unit.'],
+    ['5 V', '1', '5 V is not a number without a unit.'],
+    ['6 rad/s', 'Hz', '6 rad/s is not a number in Hz.'],
+    ['6 Hz', 'rad/s', '6 Hz is not a number in rad/s.'],
+    ['10 KΩ', 'ohm', '10 KΩ is not a number in Ω.'],
+    ['10K', 'ohm', '10K is not a number in Ω.'],
+  ])('refuses %s in a field in %s', (text, unit, reason) => {
+    expect(readTyped(text, { unit })).toEqual({ refused: reason });
+  });
+
   it('refuses a number with another unit, and names those of the field', () => {
     expect(readTyped('5 V', m)).toEqual({ refused: '5 V is not a number in m.' });
     expect(readTyped('3 dB', V)).toEqual({ refused: '3 dB is not a number in V.' });
@@ -125,12 +149,5 @@ describe('a line', () => {
     expect(readEquation('ok = a >= b')).toEqual({ name: 'ok', expr: 'a >= b' });
     for (const line of ['', 'T0', 'T0 =', '= 5', 'T0 >= 5', 'a == b'])
       expect(readEquation(line)).toHaveProperty('refused');
-  });
-
-  it('finds an expression whose result is in decibels', () => {
-    for (const expr of ['20*log10(M1.gm*R1)', 'log10(a)*20', '-20*log10(a) + 3', 'dB(a) - dB(b)'])
-      expect(inDecibels(expr)).toBe(true);
-    for (const expr of ['a', '10*log10(a)', '10^(20*log10(a)/20)', '20*log10(', 'a + b'])
-      expect(inDecibels(expr)).toBe(false);
   });
 });
