@@ -46,7 +46,7 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
   vdsat: 'Saturation voltage (V).',
   l: 'Channel length (m) — the usual family axis. Longer L = more gain, less speed.',
   w: 'Channel width (m).',
-  cgg: 'Total gate capacitance (F): the channel and the overlap at the edges of the gate. A table that holds only the channel part says so.',
+  cgg: 'Total gate capacitance (F), with the overlap capacitance.',
   cgs: 'Gate-source capacitance (F), with the overlap at the source edge of the gate.',
   cgd: 'Gate-drain capacitance (F), with the overlap at the drain edge of the gate.',
   cdd: 'Total drain capacitance (F): the channel, the overlap and the drain junction. The junction is that of the drain area the table was made with.',

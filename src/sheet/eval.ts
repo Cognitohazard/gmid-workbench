@@ -16,7 +16,14 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import { compileExpr, fallbackMessage, metaScalars, noiseSource, tableFallbacks } from '../derive';
+import {
+  capacitanceNote,
+  compileExpr,
+  fallbackMessage,
+  metaScalars,
+  noiseSource,
+  tableFallbacks,
+} from '../derive';
 import {
   AXIS_DEFAULT_BIAS,
   BASE_QUANTITIES,
@@ -1024,7 +1031,8 @@ function runSizing(
     noise: noiseSource(table.grid),
   };
   if (res.fallbacks.length) report.fallbacks = res.fallbacks;
-  if (res.capacitance) report.capacitance = { table: table.id.device, note: res.capacitance };
+  const capacitance = capacitanceNote(table.meta, `table ${table.id.device}`);
+  if (capacitance) report.capacitance = { table: table.id.device, note: capacitance };
   if (res.perturbed) report.perturbed = res.perturbed;
   if (read.length) report.passthrough = read;
   if (Object.keys(sliced.bias).length) report.bias = sliced.bias;

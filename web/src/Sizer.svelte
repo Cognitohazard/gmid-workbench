@@ -31,6 +31,7 @@
   import type { ErrorMark as Mark } from './errorHost.svelte';
   import { errorText, estimateLine, gapText, reasonHtml, typeset } from './errortext';
   import Help from './Help.svelte';
+  import OverlapNote from './OverlapNote.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
   import { sizingBias, reduceForSizing, LENGTH_AXIS } from './dashboard';
@@ -349,9 +350,7 @@
             note: `the device’s # FCO: header (${formatQuantity(header, 'Hz')}) is not used: the table’s own corner at the sized point is`,
           }
         : { value: v, from: 'point' };
-    return next(
-      'the table’s own corner, where sfl/f^ef equals sth, is not defined at the sized point',
-    );
+    return next('the table gives no noise corner at the sized point');
   };
   const fcoAuto = $derived(fcoAutoAt(sizing.result));
   const inFco = $derived(
@@ -788,7 +787,11 @@
   {#if sizing.result?.warnings?.length}
     <ul class="warns">
       {#each sizing.result.warnings as w}<li>
-          {@html markNames(w, names.quantities, names.columns)}
+          {#if w === sizing.result.capacitance}<OverlapNote note={w} />{:else}{@html markNames(
+              w,
+              names.quantities,
+              names.columns,
+            )}{/if}
         </li>{/each}
     </ul>
   {/if}

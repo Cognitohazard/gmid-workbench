@@ -517,7 +517,7 @@ describe('validate: gds along vds', () => {
     // It stores no cgd, so what its cgg holds is the one thing left open.
     const overlap = [
       'cgd',
-      'not checked: whether cgg, cgs and cgd include the overlap at the edges of the gate — ' +
+      'not checked: whether cgg, cgs and cgd include the overlap capacitance — ' +
         'the table has no cgd column',
     ];
     expect(skipped(swept)).toEqual([overlap]);

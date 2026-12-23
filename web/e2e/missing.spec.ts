@@ -4,7 +4,7 @@ import { confirmImport, pickQuantity } from './helpers';
 
 // A table that lacks a column says, where the reader looks, which quantity it costs and which
 // column it needs: at import, in the quantity picker, in a chart of it, and in the sizer. A table
-// whose gate capacitance columns leave out the overlap says so where a figure is read from them.
+// without the overlap capacitance says so where a figure is read from its gate capacitance.
 
 /** The demo device without its cgg column, as a file the importer reads. */
 function withoutCgg(): Buffer {
@@ -103,16 +103,15 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   await expect(sizer).not.toContainText('undefined');
 });
 
-test('a table whose gate capacitance leaves out the overlap says so where fT is read', async ({
-  page,
-}) => {
+test('a table without the overlap capacitance says so where fT is read', async ({ page }) => {
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
     .setInputFiles('e2e/fixtures/demo-channel-cgg.mostab.csv');
   await page.locator('[data-qa-toggle]').click();
   const finding = page.locator('[data-qa-list] li', { hasText: 'channel-capacitance' });
-  await expect(finding).toContainText('leave out the overlap at the edges of the gate');
+  await expect(finding).toContainText('leave out the overlap capacitance');
+  await expect(finding).toContainText('Load a table that holds the total gate capacitance.');
   await confirmImport(page);
 
   // A chart of fT says it, and one that reads no capacitance does not.
@@ -120,7 +119,8 @@ test('a table whose gate capacitance leaves out the overlap says so where fT is 
   const note = p0.locator('[data-capacitance-note]');
   const ySel = p0.locator('.qpick').first();
   await pickQuantity(ySel, 'ft');
-  await expect(note).toContainText('leave out the overlap at the edges of the gate');
+  await expect(note).toHaveText('no overlap capacitance in the table · Cgg low, fT high');
+  await expect(note).toHaveAttribute('title', /Load a table that holds the total/);
   await page.screenshot({ path: 'e2e/__screens__/channel-capacitance-chart.png' });
   await pickQuantity(ySel, 'gm_gds');
   await expect(note).toHaveCount(0);
@@ -130,6 +130,8 @@ test('a table whose gate capacitance leaves out the overlap says so where fT is 
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.warns').first()).toContainText('fT reads high');
+  await expect(sizer.locator('.warns [data-capacitance-note]')).toHaveText(
+    'no overlap capacitance in the table · Cgg low, fT high',
+  );
   await page.screenshot({ path: 'e2e/__screens__/channel-capacitance-sizer.png' });
 });

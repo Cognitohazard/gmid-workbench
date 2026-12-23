@@ -2,7 +2,7 @@
 // element values and solved relations, each as a message names it. A fact about a table, such as an
 // assumed temperature, is said once with the parts of the sheet that rest on it.
 
-import { isCapacitanceReader } from '../derive';
+import { CAPACITANCE_FIX, isCapacitanceReader } from '../derive';
 import type { QAWarning } from '../types';
 import { belowOf, isLine, membersOf, placeOf, type LinedSheet, type TransistorLine } from './lines';
 import {
@@ -89,9 +89,7 @@ export function channelCapacitanceWarnings(sheet: LinedSheet, res: TreeSizings):
   return [...found].map(([table, { note, readers, location }]) => ({
     rule: 'sheet-channel-capacitance',
     severity: 'warning',
-    message:
-      `table ${table}: ${note}. What reads it here: ${readers.join(', ')}. ` +
-      `Load a table that holds the total gate capacitance.`,
+    message: `${note}. What reads it here: ${readers.join(', ')}. ${CAPACITANCE_FIX}`,
     location,
     symbol: table,
   }));

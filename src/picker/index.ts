@@ -996,7 +996,7 @@ export function runCaveats(res: SheetResult, doc?: SheetDoc): RunCaveats {
   );
   if (channelOnly.length) {
     sentences.push(
-      `gate capacitance without the overlap, so it reads low and fT reads high: table ${channelOnly.join(', ')}`,
+      `no overlap capacitance, so cgg reads low and fT reads high: table ${channelOnly.join(', ')}`,
     );
     items += channelOnly.length;
   }

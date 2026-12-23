@@ -77,7 +77,7 @@ describe('gateCapacitance', () => {
     const marked = withGateCapacitance(channel);
     expect(marked.meta.gateCapacitance).toBe('channel');
     expect(tableContentHash(marked)).toBe(tableContentHash(channel));
-    expect(capacitanceNote(marked.meta)).toMatch(/leave out the overlap/);
+    expect(capacitanceNote(marked.meta)).toMatch(/^the table has no overlap capacitance/);
     // A table that holds the total is returned as it is, and a record that no longer holds goes.
     const total = withCgd(3e-10);
     expect(withGateCapacitance(total)).toBe(total);

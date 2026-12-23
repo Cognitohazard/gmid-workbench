@@ -33,6 +33,7 @@
     type CursorInfo,
     type Marker,
   } from './chart';
+  import OverlapNote from './OverlapNote.svelte';
   import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
@@ -200,7 +201,7 @@
     cfg.render !== 'sheet' && (readsCapacitance(cfg.yExpr) || readsCapacitance(cfg.xExpr))
       ? tablesAll.flatMap((t) => {
           const note = capacitanceNote(t.meta);
-          return note ? [`${deviceKey(t)}: ${note}`] : [];
+          return note ? [{ note, name: tablesAll.length > 1 ? deviceKey(t) : undefined }] : [];
         })
       : [],
   );
@@ -1092,8 +1093,8 @@
   {#if noiseNote}<p class="pnote" title={CONTROL_HELP.noiseSource} data-noise-note>
       {noiseNote}
     </p>{/if}
-  {#each capacitanceNotes as note (note)}<p class="pwarn wrap" data-capacitance-note>
-      ! {note}
+  {#each capacitanceNotes as { note, name } (name)}<p class="pwarn wrap">
+      ! <OverlapNote {note} {name} />
     </p>{/each}
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}

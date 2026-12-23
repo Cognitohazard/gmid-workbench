@@ -189,8 +189,8 @@ where no drain current flows (`vds = 0`).
 #### Capacitances
 
 Each capacitance column holds the total that a small-signal analysis of the device uses. For the
-gate, this is the channel part plus the overlap at the edges of the gate. For the drain and the
-source, the junction to the body is also included.
+gate, this is the channel part plus the overlap capacitance at the edges of the gate. For the drain
+and the source, the junction to the body is also included.
 
 | Column | Meaning | Sum of the outputs of BSIM4 in ngspice |
 | --- | --- | --- |

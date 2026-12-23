@@ -54,9 +54,10 @@ describe('a table with only the channel part of the gate capacitance', () => {
     const warnings = said(runSheet(doc, channel));
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({ severity: 'warning', symbol: channel.id.device });
-    expect(warnings[0].message).toContain(
-      'What reads it here: equation "C_in", check "speed", equation "f_m", ' +
-        'block "load": equation "cgs_est".',
+    expect(warnings[0].message).toBe(
+      `table ${channel.id.device} has no overlap capacitance, so cgg, cgs and cgd read low and fT ` +
+        'reads high. What reads it here: equation "C_in", check "speed", equation "f_m", ' +
+        'block "load": equation "cgs_est". Load a table that holds the total gate capacitance.',
     );
     expect(said(runSheet(doc, total))).toEqual([]);
   });
@@ -81,14 +82,14 @@ describe('a table with only the channel part of the gate capacitance', () => {
       expect.stringContaining('What reads it here: the fT the device is sized for.'),
     ]);
     // Said once: the sizer's own note of it is the same fact.
-    expect(res.warnings.filter((w) => /leave out the overlap/.test(w.message))).toHaveLength(1);
+    expect(res.warnings.filter((w) => /no overlap capacitance/.test(w.message))).toHaveLength(1);
   });
 
   it('is a caveat of a picker candidate', () => {
     const doc = device({ equations: [{ name: 'f', expr: 'ft', unit: 'Hz' }] });
     expect(runCaveats(runSheet(doc, channel), doc)).toEqual({
       sentences: [
-        `gate capacitance without the overlap, so it reads low and fT reads high: table ${channel.id.device}`,
+        `no overlap capacitance, so cgg reads low and fT reads high: table ${channel.id.device}`,
       ],
       items: 1,
     });

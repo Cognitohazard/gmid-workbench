@@ -25,7 +25,7 @@ import {
   DERIVED_FORMS,
   derivedFallbacks,
   derivedForm,
-  capacitanceNote,
+  CAPACITANCE_FIX,
   gateCapacitance,
   metaScalars,
   noiseLabel,
@@ -462,7 +462,7 @@ export function validate(table: DeviceTable): QAWarning[] {
   // judged by their own checks (noise-psd, gamma-range), which already flag a zero.
   out.push(...zeroColumns(table));
 
-  // --- gate capacitance columns that leave out the overlap ---
+  // --- gate capacitance columns that leave out the overlap capacitance ---
   out.push(...gateCapacitanceFindings(table));
 
   // --- magnitude / positivity checks ---
@@ -889,7 +889,7 @@ function gateCapacitanceFindings(table: DeviceTable): QAWarning[] {
   if (found.holds === 'unknown')
     return [
       notChecked(
-        'whether cgg, cgs and cgd include the overlap at the edges of the gate',
+        'whether cgg, cgs and cgd include the overlap capacitance',
         found.column,
         found.why,
       ),
@@ -899,8 +899,8 @@ function gateCapacitanceFindings(table: DeviceTable): QAWarning[] {
       rule: 'channel-capacitance',
       severity: 'warning',
       message:
-        `${capacitanceNote({ gateCapacitance: 'channel' })}. cgd is almost 0 at the smallest ` +
-        `vgs and the largest vds, where the overlap alone keeps a total well above 0`,
+        'cgd is almost 0 at the smallest vgs and the largest vds, so cgg, cgs and cgd leave out ' +
+        `the overlap capacitance. They read low, and fT reads high. ${CAPACITANCE_FIX}`,
       location: 'cgg',
     },
   ];

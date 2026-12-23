@@ -82,12 +82,14 @@ export function withGateCapacitance(table: DeviceTable): DeviceTable {
 }
 
 /** What a figure read from the gate capacitance of a table that holds only the channel part owes
- *  its reader. Undefined where the table owes nothing. */
-export const capacitanceNote = (meta: TableMeta): string | undefined =>
+ *  its reader. `table` names the table in the sentence. Undefined where the table owes nothing. */
+export const capacitanceNote = (meta: TableMeta, table = 'the table'): string | undefined =>
   meta.gateCapacitance === 'channel'
-    ? 'cgg, cgs and cgd leave out the overlap at the edges of the gate, so they read low and fT ' +
-      'reads high'
+    ? `${table} has no overlap capacitance, so cgg, cgs and cgd read low and fT reads high`
     : undefined;
+
+/** The fix that goes with capacitanceNote. */
+export const CAPACITANCE_FIX = 'Load a table that holds the total gate capacitance.';
 
 const throughCapacitance = derivedFrom(GATE_CAPACITANCES);
 
