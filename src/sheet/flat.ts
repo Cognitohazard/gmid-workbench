@@ -131,6 +131,23 @@ export const portsOf = ({ doc, rename }: FlatSheet): string[] =>
     typeof w === 'string' ? [rename(w)] : [],
   );
 
+/** Whether a node that something outside a circuit can hold is a supply: it carries the body of a
+ *  transistor and the drain of none of that type. The transistors on it tell what it is, whatever its
+ *  name. */
+export const isSupply = (
+  wire: string,
+  transistors: readonly {
+    readonly polarity: 'n' | 'p' | undefined;
+    readonly nodes: Pick<DeviceNodes, 'd' | 'b'>;
+  }[],
+): boolean =>
+  wire === GROUND ||
+  (['n', 'p'] as const).some(
+    (k) =>
+      transistors.some((t) => t.polarity === k && t.nodes.b === wire) &&
+      !transistors.some((t) => t.polarity === k && t.nodes.d === wire),
+  );
+
 /** One transistor of the flat circuit. */
 export interface FlatDevice {
   /** `givens` for the top sheet's own transistor; else the block path, dots between blocks. */
@@ -169,6 +186,8 @@ export interface FlatCircuit {
   readonly devices: readonly FlatDevice[];
   /** The transistors of its sheets that name no nodes, by block path. */
   readonly unwired: readonly string[];
+  /** Those that name some of their four nodes and not all, by block path. */
+  readonly halfWired: readonly string[];
   readonly levels: readonly FlatLevel[];
   readonly elements: readonly FlatElement[];
 }
@@ -208,6 +227,7 @@ function read(all: readonly Level[]): FlatCircuit {
   const byInst = new Map(sheets.map((s) => [s.inst, s]));
   const devices: FlatDevice[] = [];
   const unwired: string[] = [];
+  const halfWired: string[] = [];
   for (const { name, line, at, placements, placedIn } of placedDevices(all)) {
     // Placed in a sheet this circuit does not read: one that states no wiring under a parent that
     // does, which composedWiringProblems or wiringRefusal refuses.
@@ -218,7 +238,10 @@ function read(all: readonly Level[]): FlatCircuit {
       continue;
     }
     // One that does not name its four nodes is its own finding.
-    if (!placements.every((n) => TERMINALS.every((t) => typeof n[t] === 'string'))) continue;
+    if (!placements.every((n) => TERMINALS.every((t) => typeof n[t] === 'string'))) {
+      halfWired.push(name);
+      continue;
+    }
     const { rename } = sheet;
     const wires = placements.map((n) => ({
       ...n,
@@ -252,7 +275,7 @@ function read(all: readonly Level[]): FlatCircuit {
       });
     }
   }
-  return { sheets, devices, unwired, levels, elements };
+  return { sheets, devices, unwired, halfWired, levels, elements };
 }
 
 /**

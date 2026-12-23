@@ -1,0 +1,160 @@
+// The grid that the lines of a drawing are laid on, and the search for one line on it. A point holds at
+// most one line across and one line down, so two nodes can only cross straight over each other. Pure;
+// zero DOM.
+
+/** The grid. A point is a number: its row times the width, plus its column. A node is a number from 1
+ *  on, and 0 stands for none. */
+export interface Board {
+  readonly width: number;
+  readonly height: number;
+  /** What it costs to pass over the line of another node. */
+  readonly crossing: number;
+  readonly xOf: Int32Array;
+  readonly yOf: Int32Array;
+  /** The points that no line may use. */
+  readonly blocked: Uint8Array;
+  /** How many names stand over a point. */
+  readonly text: Uint8Array;
+  /** The node of the terminal at a point. */
+  readonly pin: Int16Array;
+  /** The node whose line runs across a point, and the one whose line runs down it. */
+  readonly across: Int16Array;
+  readonly down: Int16Array;
+}
+
+export type Edge = 'left' | 'right';
+export interface Way {
+  readonly path: readonly number[];
+  readonly cost: number;
+}
+
+/** What a line costs to read. Each step along the grid costs 1. */
+export const COST = {
+  corner: 4,
+  /** Right beside the line of another node, for each step. */
+  beside: 2,
+  /** Right beside a part, for each step. */
+  part: 1,
+  /** Through a name, for each step. */
+  text: 6,
+} as const;
+
+/** The directions of a step: right, left, down, up. The two of one axis differ in the last bit. */
+const DX = [1, -1, 0, 0];
+const DY = [0, 0, 1, -1];
+
+export function board(width: number, height: number, crossing: number): Board {
+  const size = width * height;
+  return {
+    width,
+    height,
+    crossing,
+    xOf: Int32Array.from({ length: size }, (_, c) => c % width),
+    yOf: Int32Array.from({ length: size }, (_, c) => Math.floor(c / width)),
+    blocked: new Uint8Array(size),
+    text: new Uint8Array(size),
+    pin: new Int16Array(size),
+    across: new Int16Array(size),
+    down: new Int16Array(size),
+  };
+}
+
+export const inside = (b: Board, x: number, y: number): boolean =>
+  x >= 0 && y >= 0 && x < b.width && y < b.height;
+
+/** Whether the line of a node may use a point. */
+export const open = (b: Board, node: number, c: number): boolean =>
+  !b.blocked[c] && (!b.pin[c] || b.pin[c] === node);
+
+/** Add a name along a row, or take it away with `by` -1. */
+export function write(b: Board, x: number, y: number, length: number, by: 1 | -1): void {
+  for (let i = 0; i < length; i++) if (inside(b, x + i, y)) b.text[y * b.width + x + i] += by;
+}
+
+export function lay(b: Board, node: number, path: readonly number[]): void {
+  for (let i = 1; i < path.length; i++) {
+    const line = Math.abs(path[i] - path[i - 1]) === 1 ? b.across : b.down;
+    line[path[i - 1]] = node;
+    line[path[i]] = node;
+  }
+}
+
+/** What a line of a node pays at a point for what is there and beside it. */
+export function toll(b: Board, node: number, c: number, across: boolean): number {
+  const [same, other] = across ? [b.across, b.down] : [b.down, b.across];
+  let cost = other[c] && other[c] !== node ? b.crossing : 0;
+  if (b.text[c]) cost += COST.text;
+  const [at, end, step] = across ? [b.yOf[c], b.height - 1, b.width] : [b.xOf[c], b.width - 1, 1];
+  for (const n of [at > 0 ? c - step : c, at < end ? c + step : c]) {
+    if (n === c) continue;
+    if (same[n] && same[n] !== node) cost += COST.beside;
+    if (b.blocked[n]) cost += COST.part;
+  }
+  return cost;
+}
+
+/**
+ * The cheapest way for a line of `node` from one of the points `start` to the point `goal`, or to an
+ * edge at a row that `free` accepts. There is none where each way costs more than `limit`.
+ */
+export function search(
+  b: Board,
+  node: number,
+  start: ReadonlySet<number>,
+  goal: number | Edge,
+  limit: number,
+  free: (row: number) => boolean = () => true,
+): Way | undefined {
+  const { width, across, down, xOf, yOf } = b;
+  const [goalX, goalY] =
+    typeof goal === 'number' ? [xOf[goal], yOf[goal]] : [goal === 'left' ? 0 : width - 1, -1];
+  // A state is a point and the direction in which the line came there.
+  const best = new Int32Array(xOf.length * 4).fill(-1);
+  const from = new Int32Array(xOf.length * 4);
+  const queue: number[][] = [];
+  /** The least that the rest of the way can cost: its length, and a corner where the direction does not
+   *  lead there. */
+  const ahead = (state: number): number => {
+    const dx = Math.abs(xOf[state >> 2] - goalX);
+    const dy = goalY < 0 ? 0 : Math.abs(yOf[state >> 2] - goalY);
+    return dx + dy + (((state & 3) < 2 ? dy : dx) ? COST.corner : 0);
+  };
+  const push = (state: number, cost: number, via: number): void => {
+    if (best[state] >= 0 && best[state] <= cost) return;
+    const least = cost + ahead(state);
+    if (least > limit) return;
+    best[state] = cost;
+    from[state] = via;
+    (queue[least] ??= []).push(state, cost);
+  };
+  const crossed = (c: number): boolean =>
+    (across[c] !== 0 && across[c] !== node) || (down[c] !== 0 && down[c] !== node);
+  for (const c of start) if (!crossed(c)) for (let d = 0; d < 4; d++) push(c * 4 + d, 0, -1);
+  for (let k = 0; k < queue.length; k++) {
+    const list = queue[k];
+    if (!list) continue;
+    for (let i = 0; i < list.length; i += 2) {
+      const [state, cost] = [list[i], list[i + 1]];
+      if (best[state] !== cost) continue;
+      const c = state >> 2;
+      if (goalY < 0 ? xOf[c] === goalX && free(yOf[c]) : c === goal) {
+        const path = [c];
+        for (let s = from[state]; s >= 0; s = from[s]) path.push(s >> 2);
+        return { path: path.reverse(), cost };
+      }
+      // A line starts straight, and it stays straight where it crosses another node.
+      const straight = from[state] < 0 || crossed(c);
+      for (let to = 0; to < 4; to++) {
+        const turn = to !== (state & 3);
+        if (turn && (straight || (to ^ 1) === (state & 3))) continue;
+        const [x, y] = [xOf[c] + DX[to], yOf[c] + DY[to]];
+        if (!inside(b, x, y)) continue;
+        const n = y * width + x;
+        const taken = to < 2 ? across[n] : down[n];
+        if (!open(b, node, n) || (taken && taken !== node)) continue;
+        push(n * 4 + to, cost + 1 + (turn ? COST.corner : 0) + toll(b, node, n, to < 2), state);
+      }
+    }
+  }
+  return undefined;
+}

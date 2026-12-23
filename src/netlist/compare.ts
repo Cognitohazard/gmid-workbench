@@ -19,6 +19,7 @@
 
 import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
+import { isSupply } from '../sheet/flat';
 import { unwiredDevices } from '../sheet/nodes';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
@@ -491,20 +492,13 @@ function portsOf(net: SizedNetlist, devices: readonly Device[]): Port[] {
     ...net.ports.map((p) => p.wire),
     ...net.open,
   ]);
-  // A supply carries the body of a transistor and the drain of none of that type: the transistors on
-  // it tell what it is, whatever its name.
-  const supply = (w: string): boolean =>
-    w === GROUND ||
-    (['n', 'p'] as const).some(
-      (k) =>
-        devices.some((d) => d.polarity === k && d.nodes.b === w) &&
-        !devices.some((d) => d.polarity === k && d.nodes.d === w),
-    );
   const touched = new Set([
     ...devices.flatMap((d) => Object.values(d.nodes)),
     ...net.elements.flatMap((e) => e.between),
   ]);
-  return [...wires].filter((w) => touched.has(w)).map((wire) => ({ wire, signal: !supply(wire) }));
+  return [...wires]
+    .filter((w) => touched.has(w))
+    .map((wire) => ({ wire, signal: !isSupply(wire, devices) }));
 }
 
 // ---------------------------------------------------------------------------------------------
