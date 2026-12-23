@@ -31,7 +31,7 @@ import {
   flattened,
   formatOf,
   formatProblems,
-  lengthsSetBy,
+  setBy,
   nodesProblems,
   resistorsWithoutDcCurrent,
   structuralDiode,
@@ -1774,8 +1774,9 @@ export function openRanges(
   const rangeless = params.filter(({ p }) => (engineSolved(p) || holds(p)) && !ranged(p));
   if (!rangeless.length) return undefined;
   const lines = linesOf(doc);
-  const lengths = lengthsSetBy(
+  const lengths = setBy(
     lines,
+    'L',
     rangeless.map((r) => r.atom),
   );
   const wired = flattened(lines);
@@ -2130,8 +2131,9 @@ function findProblems(doc: SheetDoc): QAWarning[] {
       about: { kind: 'entry', field, value, problem },
     });
   const given = doc.params.filter((p) => p.prefer !== undefined);
-  const lengths = lengthsSetBy(
+  const lengths = setBy(
     linesOf(doc),
+    'L',
     given.map((p) => p.name),
   );
   for (const p of given) {

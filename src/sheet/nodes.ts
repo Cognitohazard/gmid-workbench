@@ -3112,12 +3112,16 @@ export function linearValue(
 
 /**
  * Each of `atoms` — a param by its name in the walk, `L_d` on the top sheet or `bias__L_MB5` in the
- * block `bias` — that is a device's length somewhere in the tree: the device's given `L`, read
- * through every override above it, is exactly that param. With the chain of blocks down to each
- * device it sets, so a caller can read the length axis of the table each is sized on. Read from the
- * givens alone; no table is needed to say which params set a length.
+ * block `bias` — that is the length (`L`) or the gm/ID (`gm_id`) of a device somewhere in the tree:
+ * what the device's given of that `quantity` states, read through every override above it, is exactly
+ * that param. With the chain of blocks down to each device it sets, so a caller can read the table
+ * each is sized on. Read from the givens alone; no table is needed to say which params set it.
  */
-export function lengthsSetBy(doc: LinedSheet, atoms: readonly string[]): Map<string, Member[][]> {
+export function setBy(
+  doc: LinedSheet,
+  quantity: 'L' | 'gm_id',
+  atoms: readonly string[],
+): Map<string, Member[][]> {
   const out = new Map<string, Member[][]>();
   if (!atoms.length) return out;
   const want = new Map(atoms.map((a) => [canon(atomPoly(a)), a]));
@@ -3125,9 +3129,9 @@ export function lengthsSetBy(doc: LinedSheet, atoms: readonly string[]): Map<str
   const walk = (here: LinedSheet | TransistorLine, chain: Member[]): void => {
     if (chain.length > MAX_BLOCK_DEPTH) return;
     const { line, members } = placeOf(here);
-    const L = line?.states.L?.written;
-    if (typeof L === 'string') {
-      const atom = want.get(canon(sym.srcIn(L, chain)));
+    const written = line?.states[quantity]?.written;
+    if (typeof written === 'string') {
+      const atom = want.get(canon(sym.srcIn(written, chain)));
       if (atom !== undefined) out.set(atom, [...(out.get(atom) ?? []), chain]);
     }
     for (const b of members) {

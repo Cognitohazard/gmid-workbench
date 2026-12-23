@@ -1,19 +1,19 @@
-// The search that finds a device's length from the requirements of a sheet.
+// The search over the values of one choice of a sheet: a length that the requirements set, and the
+// feasible range of any choice.
 //
-// A designer gives a length to the search by the end of its range that they prefer (SheetVar.prefer).
-// The search tries the lengths that the tables store, one after the other from that end, and sizes
-// the whole design again at each. It stops at the first length where every hard requirement passes at
-// every checked point. Then it closes in between that length and the last one that failed, until the
-// two are one step of the drawing grid apart.
+// The search asks a value one requirement at a time. From a value where a requirement fails, it goes
+// to where that requirement just holds, and there it checks the complete design: every hard
+// requirement at every checked point. What fails there is the next requirement to follow. A length
+// is found in this way from the end of its range that the designer prefers (SheetVar.prefer). The
+// feasible range of a choice is found from its present value, to both sides.
 //
-// It steps through the stored lengths because a requirement does not always move one way with
-// length: on a measured table, the gain can pass, fail and pass again. A search from the two ends of
-// the table would jump over the first stretch that passes. Between two stored lengths the tables are
-// read along a smooth curve, so a stretch that lies completely between two of them can be missed. The
-// result therefore says that a length passes where it was evaluated, and never that it is the
-// shortest possible.
+// It also tries fixed values on the way, because a requirement does not always move one way with a
+// choice: on a measured table, the gain can pass, fail and pass again over length. For a length,
+// they are the lengths that the tables store. Between two values that were tried, a stretch that
+// passes or fails can be missed. The result therefore says that a value passes where it was
+// evaluated, and never that it is the smallest possible.
 //
-// The engine never sees the search. Each trial is one complete design with the length typed.
+// The engine never sees the search. Each trial is one complete design with the choice typed.
 //
 // Pure; zero DOM.
 
@@ -40,13 +40,17 @@ import {
   DEFAULT_SETTINGS,
   type CornerKey,
   type Line,
+  type NodesReport,
   type RunOptions,
+  type SheetBlockReport,
   type SheetDoc,
   type SheetRefIndex,
   type SheetVar,
 } from '../sheet';
 import { linesOf } from '../sheet/lines';
-import { lengthsSetBy } from '../sheet/nodes';
+import { setBy } from '../sheet/nodes';
+import { gmIdRange } from '../lookup';
+import { fixTable } from '../series';
 
 /** The step a length can be drawn in where no table gives one [m]. */
 export const DEFAULT_DRAWING_GRID = 5e-9;
@@ -58,8 +62,8 @@ const METHOD = 1;
 
 // --- the result ----------------------------------------------------------------------------------
 
-/** What stops a length: a requirement at one checked point, or, with no `id`, that the design has
- *  no answer there. */
+/** What stops a choice: a requirement at one checked point, or, with no `id`, that the design has no
+ *  answer there. */
 export interface Limit {
   /** The check, by its tree key: its id, after the path of the block that holds it. */
   readonly id?: string;
@@ -70,18 +74,18 @@ export interface Limit {
   readonly reason?: readonly Line[];
 }
 
-/** The lengths that one requirement allows around the found one, for a reader who asks why. */
+/** The values that one requirement allows around the found one, for a reader who asks why. */
 export interface AllowedBy extends Limit {
-  /** The shortest length of the stretch it allows. Absent where it sets none. */
+  /** The smallest value of the stretch it allows. Absent where it sets none. */
   readonly from?: number;
-  /** The longest length of that stretch. Absent where it sets none. */
+  /** The largest value of that stretch. Absent where it sets none. */
   readonly to?: number;
-  /** The last length it was seen to allow away from the preferred end, where it fails further on and
+  /** The last value it was seen to allow away from the preferred end, where it fails further on and
    *  the search did not look for the limit. */
   readonly seenTo?: number;
-  /** Its relative margin at the shortest and at the longest length of the range. */
+  /** Its relative margin at the lower and at the upper end of the range. */
   readonly ends: readonly [number | undefined, number | undefined];
-  /** Its smallest and its largest relative margin over the lengths it was evaluated at. */
+  /** Its smallest and its largest relative margin over the values it was evaluated at. */
   readonly span: readonly [number, number];
 }
 
@@ -100,25 +104,25 @@ export interface FindRange {
   readonly gridAssumed?: true;
 }
 
-/** Why a search found no length. */
-export type NoLength =
-  /** Two limits leave no length between them: `near` allows only lengths away from the preferred
-   *  end, and `far` only lengths closer to it. `short` is the margin of `near` at the last length
-   *  that `far` allows. */
+/** Why a search found no value. */
+export type NoValue =
+  /** Two limits leave no value between them: `near` allows only values away from the preferred end,
+   *  and `far` only values closer to it. `short` is the margin of `near` at the last value that `far`
+   *  allows. A feasible range is searched from its lower end. */
   | {
       readonly why: 'conflict';
       readonly near: AllowedBy;
       readonly far: AllowedBy;
       readonly short?: number;
     }
-  /** One requirement fails at every length tried: its best margin, and the length it has it at. */
+  /** One requirement fails at every value tried: its best margin, and the value it has it at. */
   | {
       readonly why: 'never';
       readonly by: Limit;
       readonly best: { readonly at: number; readonly marginPct: number };
       readonly span: readonly [number, number];
     }
-  /** The design has no answer at any length tried. */
+  /** The design has no answer at any value tried. */
   | { readonly why: 'no-answer'; readonly by: Limit }
   /** The range holds no length that the tables hold and that can be drawn. */
   | { readonly why: 'no-length'; readonly table?: readonly [number, number] }
@@ -133,11 +137,11 @@ export interface LengthFound {
   readonly range?: FindRange;
   /** The length. Absent where none was found; `none` then says why. */
   readonly value?: number;
-  readonly none?: NoLength;
+  readonly none?: NoValue;
   /** What fails one step of the grid closer to the preferred end. Absent where the found length is
    *  at that end of the range: no requirement limits it. */
   readonly by?: Limit;
-  /** The stored lengths tried, in the order tried, and whether each passed. */
+  /** The stored lengths tried, from the preferred end, and whether each passed. */
   readonly tried: readonly { readonly at: number; readonly passes: boolean }[];
   /** How many lengths were evaluated, the ones between the stored lengths included. */
   readonly count: number;
@@ -157,8 +161,8 @@ export interface LengthReasons {
   readonly far?: {
     readonly at: number;
     readonly by: Limit;
-    /** The first stored length beyond it, which fails. */
-    readonly fails: number;
+    /** The first stored length beyond it that was tried and fails. */
+    readonly fails?: number;
     /** A stored length further on where `by` passes again. The others were not checked there. */
     readonly again?: number;
   };
@@ -200,7 +204,7 @@ export function withFindResult(doc: SheetDoc, result: FindResult): SheetDoc {
 export function findableLengths(doc: SheetDoc): Map<string, readonly string[]> {
   const names = choiceKnobs(doc).flatMap((p) => (holds(p) ? [] : p.name));
   return new Map(
-    [...lengthsSetBy(linesOf(doc), names)].map(([name, chains]) => [
+    [...setBy(linesOf(doc), 'L', names)].map(([name, chains]) => [
       name,
       chains.map((chain) => chain.map((b) => b.name).join('.')),
     ]),
@@ -336,18 +340,20 @@ const typedValueIn = (doc: SheetDoc, p: SheetVar): number | undefined =>
 export const foundIsCurrent = (doc: SheetDoc, inputs: string): boolean =>
   doc.params.filter(finds).every((p) => p.found?.for === inputs);
 
-// --- one length ----------------------------------------------------------------------------------
+// --- one choice ----------------------------------------------------------------------------------
 
-/** What a point gives at one length: whether it has an answer, and the margin of every hard
+/** What a point gives at one value: whether it has an answer, and the margin of every hard
  *  requirement with one limit there, below zero exactly where the requirement fails. */
 interface Reading {
   readonly answered: boolean;
   readonly margins: ReadonlyMap<string, number>;
+  /** The voltage of every node, where the wiring of the sheet gives all of them. */
+  readonly nodes?: readonly number[];
   readonly corner?: CornerKey;
   readonly reason?: readonly Line[];
 }
 
-/** What fails at a length: a requirement at the point of that index, or that the point has no answer
+/** What fails at a value: a requirement at the point of that index, or that the point has no answer
  *  (no `id`). */
 interface Blocker {
   readonly id?: string;
@@ -356,34 +362,104 @@ interface Blocker {
 
 const same = (a: Blocker, b: Blocker): boolean => a.id === b.id && a.point === b.point;
 
-/** The search for one length. A length is a whole number of steps of the drawing grid here, so that
- *  two lengths are the same exactly when their numbers are. */
-class LengthSearch {
-  readonly range: FindRange;
-  /** The lengths of `range.stored` in grid steps, from the preferred end. */
+/** The values that a search can give one choice, each with a whole number as its place, so that two
+ *  values are the same exactly when their places are. A value between two of them, such as one that
+ *  the designer typed, has a place between two whole numbers. */
+interface Scale {
+  readonly at: (value: number) => number;
+  readonly value: (n: number) => number;
+  /** Every value is above zero, so the margins are read along equal ratios of it. */
+  readonly ratios: boolean;
+}
+
+/** The scale of one choice, and the places on it that a search tries. */
+interface Steps extends Scale {
+  /** The two ends of the range and the places between them that are tried, lowest first. A
+   *  requirement can pass, fail and pass again over the range, so its two ends don't say what
+   *  happens between them. */
+  readonly stops: readonly number[];
+  /** The choice is a current. Where no node voltage moves with it, it changes only the scale of the
+   *  design, and the values between two that pass are not tried. */
+  readonly current?: true;
+}
+
+/** A number without the rounding noise of the calculation it comes from. */
+const clean = (x: number): number => Number(x.toPrecision(12));
+
+/** Every whole number of `step`. */
+const evenScale = (step: number, ratios: boolean): Scale => ({
+  ratios,
+  at: (x) => clean(x / step),
+  value: (n) => clean(n * step),
+});
+
+/** The digits of a value that is not a length. */
+const DIGITS = 4;
+const FIRST = 10 ** (DIGITS - 1);
+const PER_DECADE = 9 * FIRST;
+/** The numbers above zero with that many digits. */
+const digitScale: Scale = {
+  ratios: true,
+  at: (x) => {
+    const [digits, decade] = x.toExponential(11).split('e').map(Number);
+    return clean(decade * PER_DECADE + (digits - 1) * FIRST);
+  },
+  value: (n) => {
+    const decade = Math.floor(n / PER_DECADE);
+    return clean((n - decade * PER_DECADE + FIRST) * 10 ** (decade - DIGITS + 1));
+  },
+};
+
+/** Two node voltages closer than this are the same [V]. */
+const SAME_NODE = 1e-4;
+
+/** The voltage of every node at one point, or undefined where the wiring does not give them all. */
+function nodesOf(report: {
+  readonly nodes?: NodesReport;
+  readonly blocks?: readonly SheetBlockReport[];
+}): number[] | undefined {
+  const own = [report.nodes, ...(report.blocks ?? []).map((b) => b.nodes)].flatMap((n) => n ?? []);
+  if (!own.length || own.some((n) => [n.tainted, n.floating, n.unwired].some((l) => l.length)))
+    return undefined;
+  return own.flatMap((n) => Object.values(n.levels).map((l) => l.level));
+}
+
+/** The side of a value that a search goes to: the higher values, or the lower ones. */
+type Way = 1 | -1;
+
+/** A value at which every requirement passes, and what fails one step before it on the way there. */
+interface Passes {
+  readonly at: number;
+  readonly by?: Blocker;
+}
+
+/** How far a choice can move to one side: the last value that passes, and what fails one step beyond
+ *  it, or nothing where that is the end of the range. */
+interface End extends Passes {
+  /** The first value beyond it that was tried and fails. */
+  readonly fails?: number;
+  /** A value further on where `by` passes again. */
+  readonly again?: number;
+}
+
+/** The search over the values of one choice, at the places of `steps` and between them, with the
+ *  choices of `beside` at the values given. */
+class ChoiceSearch {
+  /** The places that are always tried, from the preferred end. */
   readonly #stops: readonly number[];
   readonly #seen = new Map<number, (Reading | undefined)[]>();
   readonly #unmoved: Blocker[] = [];
   readonly #tried = new Map<number, boolean>();
-  #found: { at: number; by?: Blocker; stop: number } | undefined;
-  #none: NoLength | undefined;
 
   constructor(
     private readonly name: string,
     private readonly prefer: 'min' | 'max',
     private readonly probe: PointProbe,
-    range: FindRange,
+    private readonly steps: Steps,
     private readonly beside: Readonly<Record<string, number>>,
-    private readonly onTried: (count: number) => void,
+    private readonly onTried: (count: number) => void = () => {},
   ) {
-    this.range = range;
-    const steps = range.stored.map((l) => Math.round(l / range.grid));
-    this.#stops = prefer === 'min' ? steps : steps.reverse();
-  }
-
-  /** The length of `n` grid steps, without the rounding noise of the product. */
-  #length(n: number): number {
-    return Number((n * this.range.grid).toPrecision(12));
+    this.#stops = prefer === 'min' ? steps.stops : [...steps.stops].reverse();
   }
 
   // -- the readings --
@@ -394,7 +470,7 @@ class LengthSearch {
     const known = at[point];
     if (known) return known;
     const place = this.probe.points[point];
-    const got = this.probe.at({ ...this.beside, [this.name]: this.#length(n) }, place);
+    const got = this.probe.at({ ...this.beside, [this.name]: this.steps.value(n) }, place);
     const margins = new Map<string, number>();
     let answered = got.answered;
     for (const [id, c] of got.checks) {
@@ -405,9 +481,11 @@ class LengthSearch {
     }
     const index = place.rangeEnd === undefined ? 0 : 1;
     const corner = got.run.points[index]?.corner;
+    const nodes = got.report && nodesOf(got.report);
     const reading: Reading = {
       answered,
       margins,
+      ...(nodes ? { nodes } : {}),
       ...(corner ? { corner } : {}),
       ...(answered ? {} : { reason: pointReason({ run: got.run, index }).lines }),
     };
@@ -416,7 +494,7 @@ class LengthSearch {
     return reading;
   }
 
-  /** The margin of `b` at a length; none where its point has no answer or the check none. A point
+  /** The margin of `b` at a value; none where its point has no answer or the check none. A point
    *  that `b` says has no answer has a margin of one side or the other. */
   #margin(n: number, b: Blocker): number | undefined {
     const r = this.#read(n, b.point);
@@ -436,11 +514,8 @@ class LengthSearch {
       .map(([id]) => ({ id, point }));
   }
 
-  /** What fails at a length, `first` before anything else: what failed at the last one often fails
-   *  here too, and one point then rejects the length. Undefined where the length passes. */
-  #blocker(n: number, first?: Blocker): Blocker | undefined {
-    if (first && !this.#passes(n, first))
-      return this.#read(n, first.point).answered ? first : { point: first.point };
+  /** What fails at a value, with everything checked at every point, or undefined where it passes. */
+  #blocker(n: number): Blocker | undefined {
     for (let p = 0; p < this.probe.points.length; p++) {
       const [worst] = this.#blockersAt(n, p);
       if (worst) return worst;
@@ -448,112 +523,205 @@ class LengthSearch {
     return undefined;
   }
 
+  /** The complete check of one of the values that are always tried. */
+  #try(n: number): Blocker | undefined {
+    const b = this.#blocker(n);
+    this.#tried.set(n, !b);
+    return b;
+  }
+
   // -- the search --
 
-  /** Whether the length moves `b` at all: its margin over the lengths that the tables store. That a
-   *  point has no answer always counts as moved, because the length may be the cause. */
+  /** The stops beyond `n` on one side, the nearest first. */
+  #beyond = (n: number, way: Way): number[] =>
+    this.#stops.filter((s) => way * (s - n) > 0).sort((a, b) => way * (a - b));
+
+  /** Whether the choice moves `b` at all: its margin over the stops. That a point has no answer
+   *  always counts as moved, because the choice may be the cause. */
   #moves(b: Blocker): boolean {
     if (b.id === undefined || this.#stops.length < 2) return true;
     const [a, ...rest] = this.#stops.map((n) => this.#margin(n, b));
     return a === undefined || rest.some((m) => m === undefined || !sameMargin(m, a));
   }
 
-  /** The last length that passes on the way from `good` to `bad`, and what fails one step beyond it:
-   *  `b`, which fails at `bad`, or a requirement that fails closer to `good` than `b` does. */
-  #close(bad: number, good: number, b: Blocker): { good: number; by: Blocker } {
-    let by = b;
-    let from = bad;
-    for (;;) {
-      const edge = this.#edge(from, good, by);
-      const other = edge === good ? undefined : this.#blocker(edge);
-      if (!other) return { good: edge, by };
-      [from, by] = [edge, other];
-    }
-  }
-
-  /** The length next to one where `b` fails and where `b` itself passes, between a length where it
+  /** The value next to one where `b` fails and where `b` itself passes, between a value where it
    *  fails and one where it passes. */
   #edge(bad: number, good: number, b: Blocker): number {
     let [lo, hi] = [bad, good];
     // How often in a row one end stayed: a line through the margins can creep up on the limit from
     // one side.
     let [failed, passed] = [0, 0];
-    while (Math.abs(hi - lo) > 1) {
+    for (;;) {
       const n = this.#between(lo, hi, b, Math.max(failed, passed) > 1);
+      if (n === undefined) return hi;
       if (this.#passes(n, b)) [hi, failed, passed] = [n, 0, passed + 1];
       else [lo, failed, passed] = [n, failed + 1, 0];
     }
-    return hi;
   }
 
-  /** The next length to try between one where `b` fails and one where it passes: where a straight
-   *  line in log(L) through the two margins crosses zero, or the middle where a margin is missing or
-   *  `halve` asks for it. */
-  #between(bad: number, good: number, b: Blocker, halve: boolean): number {
+  /** The next value to try between one where `b` fails and one where it passes: where a straight
+   *  line through the two margins crosses zero, or the middle where a margin is missing or `halve`
+   *  asks for it. Undefined where no step lies between the two. */
+  #between(bad: number, good: number, b: Blocker, halve: boolean): number | undefined {
+    const first = Math.floor(Math.min(bad, good)) + 1;
+    const last = Math.ceil(Math.max(bad, good)) - 1;
+    if (first > last) return undefined;
     const [f, g] = [this.#margin(bad, b), this.#margin(good, b)];
     const line = !halve && b.id !== undefined && f !== undefined && g !== undefined && g > f;
     const part = line ? -f / (g - f) : 0.5;
-    const n = Math.round(Math.exp(Math.log(bad) + (Math.log(good) - Math.log(bad)) * part));
-    const s = Math.sign(good - bad);
-    return s * Math.min(Math.max(s * n, s * bad + 1), s * good - 1);
+    const { value, at, ratios } = this.steps;
+    const place = ratios
+      ? at(Math.exp(Math.log(value(bad)) * (1 - part) + Math.log(value(good)) * part))
+      : bad + (good - bad) * part;
+    return Math.min(Math.max(Math.round(place), first), last);
   }
 
-  /** Find the length, or say why there is none. */
-  find(): void {
-    let last: Blocker | undefined;
-    for (const [i, n] of this.#stops.entries()) {
-      const b = this.#blocker(n, last);
-      this.#tried.set(n, !b);
-      if (!b) {
-        const step = last && this.#close(this.#stops[i - 1], n, last);
-        this.#found = { at: step?.good ?? n, stop: i, ...(step ? { by: step.by } : {}) };
-        return;
+  /** The first value from `bad` on to one side at which everything passes. `bad` fails by `b`. It
+   *  goes to where `b` just holds and checks the design there. What fails there is next. The stops on
+   *  the way are asked only for the requirement that fails, because it can pass, fail and pass
+   *  again. Undefined where a requirement fails up to the end of the range. */
+  #next(bad: number, b: Blocker, way: Way): Passes | undefined {
+    for (const stop of this.#beyond(bad, way)) {
+      while (this.#passes(stop, b)) {
+        const at = this.#edge(bad, stop, b);
+        const other = this.#blocker(at);
+        if (!other) return { at, by: b };
+        [bad, b] = [at, other];
+        if (at === stop) break;
       }
-      last = b;
+      this.#tried.set(stop, false);
+      bad = stop;
     }
-    this.#classify(last!);
+    return undefined;
   }
 
-  /** Every stored length failed. Go from the preferred end to where what fails there first passes,
-   *  and ask what fails at that length. What also fails all the way back to the preferred end is a
+  /** The last value that passes on the way from `good` to `bad`, and what fails one step beyond it:
+   *  `b`, which fails at `bad`, or a requirement that fails closer to `good` than `b` does. */
+  #close(bad: number, good: number, b: Blocker): { at: number; by: Blocker } {
+    let by = b;
+    let from = bad;
+    for (;;) {
+      const at = this.#edge(from, good, by);
+      const other = at === good ? undefined : this.#blocker(at);
+      if (!other) return { at, by };
+      [from, by] = [at, other];
+    }
+  }
+
+  /** Whether every node has the same voltage at two values, at every point. */
+  #still(a: number, b: number): boolean {
+    return this.probe.points.every((_, p) => {
+      const [x, y] = [a, b].map((n) => this.#read(n, p).nodes);
+      return x && y?.length === x.length && x.every((v, i) => Math.abs(v - y[i]) < SAME_NODE);
+    });
+  }
+
+  /** How far the choice can move to one side from `good`, where everything passes. The end of the
+   *  range is checked first, and what fails there gives the end that it asks for. Then the stops
+   *  before that end are checked, the nearest first, and one that fails brings the end closer. */
+  #reach(good: number, way: Way): End {
+    const stops = this.#beyond(good, way);
+    if (!stops.length) return { at: good };
+    const last = stops[stops.length - 1];
+    const b = this.#try(last);
+    let end: Passes = b ? this.#close(last, good, b) : { at: last };
+    let passed = good;
+    for (const n of this.steps.current && this.#still(good, end.at) ? [] : stops) {
+      if (way * (end.at - n) <= 0) break;
+      const fails = this.#try(n);
+      if (fails) {
+        end = this.#close(n, passed, fails);
+        break;
+      }
+      passed = n;
+    }
+    const { by } = end;
+    if (!by) return end;
+    // Beyond the end, only what sets it is asked: whether it passes again.
+    let fails: number | undefined;
+    for (const n of stops.filter((s) => way * (s - end.at) > 0)) {
+      if (this.#tried.get(n) !== false && this.#passes(n, by)) return { ...end, fails, again: n };
+      this.#tried.set(n, false);
+      fails ??= n;
+    }
+    return { ...end, fails };
+  }
+
+  /** The value nearest the preferred end at which everything passes, or why there is none. A
+   *  requirement that the choice does not move is left to the verdict (unmoved), and the search goes
+   *  on with the others. */
+  first(): Passes | NoValue {
+    const [start] = this.#stops;
+    for (;;) {
+      const b = this.#try(start);
+      const got = (b ? this.#next(start, b, this.#away) : { at: start }) ?? this.#why();
+      if (!('point' in got)) return got;
+      if (this.#moves(got)) return this.#never(got);
+      this.#unmoved.push(got);
+    }
+  }
+
+  /** The stretch around the value `at` in which everything passes, by its lower and its upper end.
+   *  Where `at` itself fails, the stretch nearest to it, or why there is none. */
+  around(at: number): readonly [End, End] | NoValue {
+    const b = this.#blocker(at);
+    if (!b) return [this.#reach(at, -1), this.#reach(at, 1)];
+    const down = this.#next(at, b, -1);
+    const up = this.#next(at, b, 1);
+    const near =
+      down && up ? (this.#apart(down.at, at) <= this.#apart(up.at, at) ? down : up) : (down ?? up);
+    if (near) {
+      // The side of `at` has its end: what fails one step before it. The design passes again in the
+      // stretch on the other side of `at`.
+      const again = (near === down ? up : down)?.at;
+      const end: End = { ...near, ...(again === undefined ? {} : { again }) };
+      return near === down ? [this.#reach(near.at, -1), end] : [end, this.#reach(near.at, 1)];
+    }
+    const why = this.#why();
+    if ('point' in why) return this.#never(why);
+    if ('why' in why) return why;
+    const far = this.#reach(why.at, this.#away);
+    return this.prefer === 'min' ? [why, far] : [far, why];
+  }
+
+  /** How far apart two values are on the scale that the search uses. */
+  #apart(a: number, b: number): number {
+    const { value, ratios } = this.steps;
+    return Math.abs(ratios ? Math.log(value(a) / value(b)) : value(a) - value(b));
+  }
+
+  /** The side away from the preferred end. */
+  get #away(): Way {
+    return this.prefer === 'min' ? 1 : -1;
+  }
+
+  /** Why no value passes: two limits that leave no value between them, or the one requirement that
+   *  fails at every value tried. Go from the preferred end to where what fails there first passes,
+   *  and ask what fails at that value. What also fails all the way back to the preferred end is a
    *  stricter limit on this side, so go on to where that passes. What passes closer to the preferred
    *  end is the other side of a conflict. */
-  #classify(last: Blocker): void {
-    let near = this.#blocker(this.#stops[0]) ?? last;
+  #why(): Passes | NoValue | Blocker {
+    let near = this.#blocker(this.#stops[0])!;
     let needs = this.#stops[0];
     let from = 1;
     // `needs` moves away from the preferred end in every round, so the rounds end.
     for (;;) {
       const i = this.#stops.findIndex((n, k) => k >= from && this.#passes(n, near));
-      if (i < 0) {
-        // The length does not move what fails: leave it to the verdict, and search with the others.
-        if (!this.#moves(near)) {
-          this.#unmoved.push(near);
-          return this.find();
-        }
-        this.#none = this.#never(near);
-        return;
-      }
+      if (i < 0) return near;
       needs = this.#edge(i === from ? needs : this.#stops[i - 1], this.#stops[i], near);
       const others = this.probe.points.flatMap((_, p) => this.#blockersAt(needs, p));
-      if (!others.length) {
-        // A stretch between two stored lengths passes after all.
-        this.#found = { at: needs, stop: i, by: near };
-        return;
-      }
+      // A stretch between two stops passes after all.
+      if (!others.length) return { at: needs, by: near };
       const closer = this.#stops.slice(0, i).reverse();
       const stricter = others.find((b) => !closer.some((n) => this.#passes(n, b)));
-      if (!stricter) {
-        this.#none = this.#conflict(near, needs, others, closer);
-        return;
-      }
+      if (!stricter) return this.#conflict(near, needs, others, closer);
       [near, from] = [stricter, i];
     }
   }
 
-  /** `near` allows lengths from `needs` on, and each of `others` fails there and passes at one of the
-   *  lengths `closer` to the preferred end: name the one of them that allows the fewest. */
-  #conflict(near: Blocker, needs: number, others: Blocker[], closer: number[]): NoLength {
+  /** `near` allows values from `needs` on, and each of `others` fails there and passes at one of the
+   *  values `closer` to the preferred end: name the one of them that allows the fewest. */
+  #conflict(near: Blocker, needs: number, others: Blocker[], closer: number[]): NoValue {
     let far = needs;
     let by = others[0];
     for (const b of others) {
@@ -570,69 +738,42 @@ class LengthSearch {
     };
   }
 
-  #never(b: Blocker): NoLength {
-    if (b.id === undefined) return { why: 'no-answer', by: this.#limit(b, this.#stops[0]) };
+  #never(b: Blocker): NoValue {
+    if (b.id === undefined) return { why: 'no-answer', by: this.limit(b, this.#stops[0]) };
     const seen = this.#marginsOf(b);
     if (!seen.length)
-      return { why: 'no-answer', by: this.#limit({ point: b.point }, this.#stops[0]) };
+      return { why: 'no-answer', by: this.limit({ point: b.point }, this.#stops[0]) };
     const best = seen.reduce((a, c) => (c.marginPct > a.marginPct ? c : a));
-    return { why: 'never', by: this.#limit(b), best, span: spanOf(seen) };
+    return { why: 'never', by: this.limit(b), best, span: spanOf(seen) };
   }
 
   // -- the reasons --
 
-  /** Look on the other side of the found length, and for what each requirement allows. */
-  reasons(): LengthReasons | undefined {
-    const found = this.#found;
-    if (!found) return undefined;
-    const beyond = this.#stops.slice(found.stop);
-    let far: { good: number; by: Blocker; fails: number; again?: number } | undefined;
-    let good = found.at;
-    for (const n of beyond) {
-      const b = this.#blocker(n);
-      this.#tried.set(n, !b);
-      if (b) {
-        far = { ...this.#close(n, good, b), fails: n };
-        break;
-      }
-      good = n;
-    }
-    if (far) {
-      const { by, fails } = far;
-      for (const n of beyond.slice(beyond.indexOf(fails) + 1)) {
-        if (this.#passes(n, by)) {
-          far.again = n;
-          break;
-        }
-        this.#tried.set(n, false);
-      }
-    }
-    return {
-      ...(far
-        ? {
-            far: {
-              at: this.#length(far.good),
-              by: this.#limit(far.by),
-              fails: this.#length(far.fails),
-              ...(far.again === undefined ? {} : { again: this.#length(far.again) }),
-            },
-          }
-        : {}),
-      allowed: this.#allowedAround(found.at, far),
+  /** What lies on the other side of the value `found`, and what each requirement allows. */
+  reasons(found: Passes): LengthReasons {
+    const { at, by, fails, again } = this.#reach(found.at, this.#away);
+    const { value } = this.steps;
+    const far = by && {
+      at: value(at),
+      by: this.limit(by),
+      ...(fails === undefined ? {} : { fails: value(fails) }),
+      ...(again === undefined ? {} : { again: value(again) }),
     };
+    // Where what limits the choice passes again further on, the search looked no further.
+    const seen = again === undefined ? undefined : (fails ?? at);
+    return { ...(far ? { far } : {}), allowed: this.#allowedAround(found.at, seen) };
   }
 
-  /** What each requirement that fails somewhere allows around the length at `value`, the strictest
-   *  over the checked points. */
-  #allowedAround(value: number, far: { fails: number; again?: number } | undefined): AllowedBy[] {
+  /** What each requirement that fails somewhere allows around the value at `value`, the strictest
+   *  over the checked points. Away from the preferred end, the search looked as far as `seen`, or to
+   *  the end of the range. */
+  #allowedAround(value: number, seen: number | undefined): AllowedBy[] {
     const last = this.#stops[this.#stops.length - 1];
     // Both ends are asked at every point, so each requirement that fails at one of them is known.
     for (const n of [this.#stops[0], last]) this.probe.points.forEach((_, p) => this.#read(n, p));
     const before = this.#stops.filter((n) => this.#before(n, value)).reverse();
-    // Where what limits the length passes again further on, the search looked no further.
-    const open = far?.again !== undefined;
     const beyond = this.#stops.filter(
-      (n) => this.#before(value, n) && !(open && this.#before(far.fails, n)),
+      (n) => this.#before(value, n) && !(seen !== undefined && this.#before(seen, n)),
     );
     const ids = new Set(
       [...this.#seen.values()].flatMap((at) =>
@@ -650,7 +791,7 @@ class LengthSearch {
         seenTo: past && past.at === undefined ? beyond[beyond.length - 1] : undefined,
       });
       const apart = Math.min(
-        ...[near?.at, past?.at].map((n) => (n ? Math.abs(Math.log(n / value)) : Infinity)),
+        ...[near?.at, past?.at].map((n) => (n === undefined ? Infinity : this.#apart(n, value))),
       );
       return [{ row, rank: near ? 0 : 1, apart }];
     });
@@ -701,11 +842,12 @@ class LengthSearch {
   #marginsOf(b: Blocker): { at: number; marginPct: number }[] {
     return [...this.#seen].flatMap(([n, at]) => {
       const m = b.id === undefined ? undefined : at[b.point]?.margins.get(b.id);
-      return m === undefined ? [] : [{ at: this.#length(n), marginPct: m }];
+      return m === undefined ? [] : [{ at: this.steps.value(n), marginPct: m }];
     });
   }
 
-  #limit(b: Blocker, n?: number): Limit {
+  /** `b` for a reader, with its reason at the value `n` where it is that a point has no answer. */
+  limit(b: Blocker, n?: number): Limit {
     const r =
       n === undefined
         ? [...this.#seen.values()].find((at) => at[b.point])?.[b.point]
@@ -723,35 +865,31 @@ class LengthSearch {
     const [from, to] =
       this.prefer === 'min' ? [limits.near, limits.far] : [limits.far, limits.near];
     const { seenTo } = limits;
-    const end = (l: number): number | undefined =>
-      b.id === undefined ? undefined : this.#margin(Math.round(l / this.range.grid), b);
-    const ends = [end(this.range.lo), end(this.range.hi)] as const;
+    const { stops, value } = this.steps;
+    const margin = (n: number): number | undefined =>
+      b.id === undefined ? undefined : this.#margin(n, b);
+    const ends = [margin(stops[0]), margin(stops[stops.length - 1])] as const;
     const seen = this.#marginsOf(b);
     return {
-      ...this.#limit(b),
-      ...(from === undefined ? {} : { from: this.#length(from) }),
-      ...(to === undefined ? {} : { to: this.#length(to) }),
-      ...(seenTo === undefined ? {} : { seenTo: this.#length(seenTo) }),
+      ...this.limit(b),
+      ...(from === undefined ? {} : { from: value(from) }),
+      ...(to === undefined ? {} : { to: value(to) }),
+      ...(seenTo === undefined ? {} : { seenTo: value(seenTo) }),
       ends,
       span: seen.length ? spanOf(seen) : [0, 0],
     };
   }
 
-  /** What the search has so far. */
-  result(reasons?: LengthReasons): LengthFound {
-    const found = this.#found;
+  /** What the search has asked so far. */
+  asked(): Pick<LengthFound, 'tried' | 'count' | 'unmoved'> {
+    const { value } = this.steps;
     return {
-      name: this.name,
-      prefer: this.prefer,
-      range: this.range,
-      ...(found ? { value: this.#length(found.at) } : {}),
-      ...(this.#none ? { none: this.#none } : {}),
-      ...(found?.by ? { by: this.#limit(found.by) } : {}),
-      tried: [...this.#tried].map(([n, passes]) => ({ at: this.#length(n), passes })),
+      tried: this.#stops.flatMap((n) => {
+        const passes = this.#tried.get(n);
+        return passes === undefined ? [] : [{ at: value(n), passes }];
+      }),
       count: this.#seen.size,
-      beside: this.beside,
-      unmoved: this.#unmoved.map((b) => this.#limit(b)),
-      ...(reasons ? { reasons } : {}),
+      unmoved: this.#unmoved.map((b) => this.limit(b)),
     };
   }
 }
@@ -765,20 +903,131 @@ const spanOf = (seen: readonly { marginPct: number }[]): [number, number] => [
 const sameMargin = (a: number, b: number): boolean =>
   Math.abs(a - b) <= MARGIN_SNAP_REL * Math.max(1, Math.abs(a), Math.abs(b));
 
-// --- a sheet -------------------------------------------------------------------------------------
+// --- where a choice is searched ------------------------------------------------------------------
 
-/** The lengths the search for `name` steps through: those every table stores between the ends of what
- *  the sheet accepts, on the drawing grid. */
-function rangeOf(
+/** What gives an end of the range that a choice is searched in: the range that the designer accepts,
+ *  what the tables hold, or the range that a sweep of the choice walks (`min` and `max`). */
+export type EndSource = 'range' | 'table' | 'sweep';
+
+/** Where a choice is searched: the two ends, and what gives each. */
+export interface SearchedRange {
+  readonly lo: number;
+  readonly hi: number;
+  readonly ends: readonly [EndSource, EndSource];
+}
+
+/** The same with the values that are tried. */
+interface Place {
+  readonly steps: Steps;
+  readonly ends: SearchedRange['ends'];
+  /** What a result says of the range, where the choice is a length. */
+  readonly length?: FindRange;
+}
+
+/** The most that gm/ID moves between two values that are tried [1/V]. */
+const GM_ID_STEP = 1.5;
+/** How many equal steps any other range is tried in. */
+const STEPS = 8;
+
+/** `count` equal steps of the range from `lo` to `hi`, on a scale that also holds the value `here`. */
+function equalSteps(lo: number, hi: number, count: number, here: number): Steps {
+  const scale =
+    Math.min(lo, here) > 0
+      ? digitScale
+      : evenScale(10 ** (Math.floor(Math.log10(hi - lo)) - DIGITS + 1), false);
+  const inner = Array.from({ length: count - 1 }, (_, i) =>
+    Math.round(scale.at(lo + ((hi - lo) * (i + 1)) / count)),
+  );
+  const [first, last] = [scale.at(lo), scale.at(hi)];
+  const stops = [first, ...new Set(inner.filter((n) => n > first && n < last)), last];
+  return { ...scale, stops };
+}
+
+/**
+ * Where the choice `p` is searched, or why it can't be. The range that the designer accepts comes
+ * first. Without one, a choice that sets the length or the gm/ID of a transistor is searched over
+ * what the tables hold, and any other choice over the range that a sweep of it walks. Undefined
+ * where nothing gives a range.
+ */
+function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
+  const { min, max } = p.range ?? {};
+  const inside = (
+    [lo, hi]: readonly [number, number],
+    source: EndSource,
+  ): Pick<Place, 'ends'> & { lo: number; hi: number } => ({
+    lo: Math.max(lo, min ?? -Infinity),
+    hi: Math.min(hi, max ?? Infinity),
+    ends: [
+      min !== undefined && min >= lo ? 'range' : source,
+      max !== undefined && max <= hi ? 'range' : source,
+    ],
+  });
+  const devices = (quantity: 'L' | 'gm_id') =>
+    setBy(linesOf(probe.doc), quantity, [p.name]).get(p.name) ?? [];
+
+  const lengths = devices('L');
+  if (lengths.length) {
+    const length = lengthsOf([...new Set(lengths.flatMap((c) => probe.tables(c)))], p.range);
+    if ('why' in length) return length;
+    const scale = evenScale(length.grid, true);
+    return {
+      steps: { ...scale, stops: length.stored.map((l) => Math.round(scale.at(l))) },
+      ends: inside(length.table, 'table').ends,
+      length,
+    };
+  }
+
+  const placed = devices('gm_id').flatMap((c) => {
+    const range = gmIdsOf(probe, c);
+    return range ? [range] : [];
+  });
+  if (placed.length) {
+    const table = [
+      Math.max(...placed.map(([lo]) => lo)),
+      Math.min(...placed.map(([, hi]) => hi)),
+    ] as const;
+    // Rounded inwards, so that the table holds both ends.
+    const { at, value } = digitScale;
+    const held = [value(Math.ceil(at(table[0]))), value(Math.floor(at(table[1])))] as const;
+    const { lo, hi, ends } = inside(held, 'table');
+    if (!(lo < hi)) return undefined;
+    return { steps: equalSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), p.value), ends };
+  }
+
+  const lo = min ?? p.min;
+  const hi = max ?? p.max;
+  if (lo === undefined || hi === undefined || !(lo < hi)) return undefined;
+  return {
+    steps: {
+      ...equalSteps(lo, hi, STEPS, p.value),
+      ...(p.unit === 'A' ? { current: true as const } : {}),
+    },
+    ends: [min === undefined ? 'sweep' : 'range', max === undefined ? 'sweep' : 'range'],
+  };
+}
+
+/** The lowest and the highest gm/ID that the table gives the transistor below `chain`, at its length
+ *  and its voltages in the design as it is. Undefined where it is not sized. */
+function gmIdsOf(
   probe: PointProbe,
-  name: string,
+  chain: readonly { readonly name: string }[],
+): readonly [number, number] | undefined {
+  let at: Pick<SheetBlockReport, 'sizing' | 'blocks'> | undefined = probe.at({}, probe.points[0])
+    .run.result;
+  for (const { name } of chain) at = at?.blocks?.find((b) => b.name === name);
+  const [table] = probe.tables(chain);
+  const sized = at?.sizing;
+  if (!table || !sized?.ok) return undefined;
+  // A diode-connected transistor has its drain at its gate.
+  return gmIdRange(fixTable(table, { vds: sized.vgs, ...sized.bias }), sized.L);
+}
+
+/** The lengths that the search steps through: those every table stores between the ends of what the
+ *  sheet accepts, on the drawing grid. */
+function lengthsOf(
+  tables: readonly DeviceTable[],
   accepts: SheetVar['range'],
-): FindRange | NoLength {
-  const tables = [
-    ...new Set(
-      (lengthsSetBy(linesOf(probe.doc), [name]).get(name) ?? []).flatMap((c) => probe.tables(c)),
-    ),
-  ];
+): FindRange | NoValue {
   const axes = tables.map((t) => [...(t.grid.axes.find((a) => a.name === 'l')?.values ?? [])]);
   if (!axes.length || axes.some((a) => !a.length)) return { why: 'no-length' };
   const table = [
@@ -849,14 +1098,14 @@ export function searchLengths(
     doc.params.filter(finds).map((p) => [p.name, p.value]),
   );
   const inputs = foundFor(doc, primaryDevice, keys, deviceOf, refs, base, opts);
-  const searches: LengthSearch[] = [];
+  const searches: ((reasons: boolean) => LengthFound)[] = [];
   const lengths: LengthFound[] = [];
   let missing: string | undefined;
   for (const name of order) {
     const p = doc.params.find((q) => q.name === name)!;
     const prefer = p.prefer!;
     const { [name]: _own, ...beside } = values;
-    const none = (why: NoLength): LengthFound => ({
+    const none = (why: NoValue): LengthFound => ({
       name,
       prefer,
       none: why,
@@ -869,26 +1118,39 @@ export function searchLengths(
       lengths.push(none({ why: 'waits', on: missing }));
       continue;
     }
-    const range = rangeOf(probe, name, p.range);
-    if ('why' in range) {
-      lengths.push(none(range));
+    const place = placeFor(probe, p) ?? { why: 'no-length' };
+    if ('why' in place) {
+      lengths.push(none(place));
       missing = name;
       continue;
     }
-    const search = new LengthSearch(name, prefer, probe, range, beside, (count) =>
+    const search = new ChoiceSearch(name, prefer, probe, place.steps, beside, (count) =>
       opts.onProgress?.({ name, count }),
     );
-    search.find();
-    searches.push(search);
-    const found = search.result();
-    lengths.push(found);
-    if (found.value === undefined) missing = name;
-    else values[name] = found.value;
+    const got = search.first();
+    const found = 'why' in got ? undefined : got;
+    const result = (reasons: boolean): LengthFound => {
+      const more = found && reasons ? { reasons: search.reasons(found) } : {};
+      return {
+        name,
+        prefer,
+        range: place.length,
+        ...(found ? { value: place.steps.value(found.at) } : { none: got as NoValue }),
+        ...(found?.by ? { by: search.limit(found.by) } : {}),
+        ...search.asked(),
+        beside,
+        ...more,
+      };
+    };
+    searches.push(result);
+    lengths.push(result(false));
+    if (found) values[name] = place.steps.value(found.at);
+    else missing = name;
   }
   return {
     result: { lengths, for: inputs },
     reasons: () => ({
-      lengths: lengths.map((l, i) => (searches[i] ? searches[i].result(searches[i].reasons()) : l)),
+      lengths: lengths.map((l, i) => searches[i]?.(true) ?? l),
       for: inputs,
     }),
   };
@@ -897,3 +1159,83 @@ export function searchLengths(
 /** Every length `doc` gives to the search, with all of its reasons (searchLengths). */
 export const findLengths = (...asked: Parameters<typeof searchLengths>): FindResult =>
   searchLengths(...asked).reasons();
+
+// --- the feasible range of one choice ------------------------------------------------------------
+
+/** A sheet and the points it is checked at, as runConditions takes them. */
+type SheetAsked = [
+  doc: SheetDoc,
+  primaryDevice: CharacterizedDevice,
+  keys: readonly ConditionKey[],
+  deviceOf: DeviceLookup,
+  refs?: SheetRefIndex,
+  base?: ConditionKey,
+  opts?: Pick<RunOptions, 'settings'>,
+];
+
+/** One end of a feasible range. */
+export interface RangeEnd {
+  /** The last value that passes. */
+  readonly at: number;
+  /** What fails one step beyond it. Absent where the range that was searched ends there. */
+  readonly by?: Limit;
+  /** A value further on where `by` passes again. */
+  readonly again?: number;
+}
+
+/** The values of one choice at which every hard requirement passes at every checked point, while the
+ *  other choices stay as they are. */
+export interface FeasibleRange {
+  readonly name: string;
+  /** Where the search looked. Absent where nothing gives a range. */
+  readonly searched?: SearchedRange;
+  /** The lower and the upper end. Absent where no value that was tried passes; `none` then says
+   *  why, unless nothing gives a range. */
+  readonly ends?: readonly [RangeEnd, RangeEnd];
+  readonly none?: NoValue;
+}
+
+const searchedIn = ({ steps: { stops, value }, ends }: Place): SearchedRange => ({
+  lo: value(stops[0]),
+  hi: value(stops[stops.length - 1]),
+  ends,
+});
+
+/** Where feasibleRange searches each choice of `doc`, by name. A choice that nothing gives a range is
+ *  left out. It evaluates one design at most. */
+export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange> {
+  const probe = pointProbe(...asked);
+  return new Map(
+    choiceKnobs(probe.doc).flatMap((p) => {
+      const place = placeFor(probe, p);
+      return place && !('why' in place) ? [[p.name, searchedIn(place)] as const] : [];
+    }),
+  );
+}
+
+/**
+ * The feasible range of the choice `name` of `doc`: the values around its present one at which every
+ * hard requirement passes, at the points runConditions checks. Where the present value fails, it is
+ * the range nearest to it. Each end is where one requirement just holds, with the complete design
+ * checked there. Between the ends some values are tried, so the range passes at every value tried.
+ * Pure; never throws.
+ */
+export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange {
+  const probe = pointProbe(...asked);
+  const p = choiceKnobs(probe.doc).find((q) => q.name === name);
+  const place = p && placeFor(probe, p);
+  if (!p || !place) return { name };
+  if ('why' in place) return { name, none: place };
+  const { steps } = place;
+  const { value } = steps;
+  const searched = searchedIn(place);
+  const search = new ChoiceSearch(name, 'min', probe, steps, {});
+  const got = search.around(steps.at(p.value));
+  if ('why' in got) return { name, searched, none: got };
+  const end = ({ at, by, again }: End): RangeEnd => ({
+    at: value(at),
+    ...(by ? { by: search.limit(by, by.id === undefined ? at : undefined) } : {}),
+    ...(again === undefined ? {} : { again: value(again) }),
+  });
+  return { name, searched, ends: [end(got[0]), end(got[1])] };
+}

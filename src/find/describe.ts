@@ -30,7 +30,7 @@ import {
   type FindRange,
   type LengthFound,
   type Limit,
-  type NoLength,
+  type NoValue,
 } from './index';
 
 /** What the words of a result name their items from. */
@@ -189,7 +189,7 @@ function later(l: LengthFound, w: FindWords): { was: Line[]; start?: Line } {
 }
 
 /** Why a search found nothing, in sentences that end with what to change. */
-function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
+function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   const name = nm(paramLabelOf(w.doc, l.name));
   const { was, start } = later(l, w);
   /** The fix, last: what to change, or where to start a length that is found later. */
