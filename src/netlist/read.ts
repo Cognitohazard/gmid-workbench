@@ -20,7 +20,6 @@ const MOVES = /^\.?(dc|tf|noise|alter)\s/i;
 const definition = (name: string, outer?: Definition): Definition => ({
   name,
   ports: [],
-  header: new Map(),
   params: new Map(),
   models: new Map(),
   parts: [],
@@ -134,6 +133,12 @@ export function readSpice(text: string): SpiceFile {
   let conditions = 0;
   let control = false;
   const all = statements(text);
+  const spectre = all.find((st) => /^simulator\s+lang\s*=\s*spectre\b/i.test(st.text));
+  if (spectre) {
+    const reason = 'This is a Spectre netlist, which is not read yet. Write the netlist as SPICE.';
+    root.unread.push({ ...spectre, reason });
+    return { ...file, unread: root.unread };
+  }
   // The first line of a file is its title, unless a statement stands there, as in a file made to be
   // included in another.
   const firstLine = text.split(/\r\n|\r|\n/, 1)[0].trim();
@@ -162,16 +167,19 @@ export function readSpice(text: string): SpiceFile {
       if (/^\.(include|inc|incl|lib)$/.test(word)) {
         const [, name, section] = wordsOf(st.text) ?? [];
         const path = (name?.text ?? '').replace(/^["']|["']$/g, '');
-        file.files.push({ line: st.line, path });
-        // Inside a subcircuit, a file that is no library of models or cells adds parts to it.
-        if (open.length && !section && !PROCESS_FILES.test(path))
+        const library = section !== undefined || PROCESS_FILES.test(path);
+        file.files.push({ line: st.line, path, ...(library ? { library } : {}) });
+        // Inside a subcircuit, a file that is no library adds parts to it.
+        if (open.length && !library)
           unread('This line reads parts from another file. Paste them in its place.');
       } else if (/^\.(option|options|opt)$/.test(word))
         file.scale = wordsOf(st.text)?.find((w) => w.key === 'scale')?.text ?? file.scale;
       continue;
     }
     if (conditions) {
-      unread('The line stands between .if and .endif, and such conditions are not read.');
+      unread(
+        'The line stands between .if and .endif, which are not read. Keep only the lines that apply.',
+      );
       continue;
     }
     if (!word.startsWith('.')) {
@@ -193,15 +201,16 @@ export function readSpice(text: string): SpiceFile {
         }
         const sub = definition(name.text, def);
         sub.ports = plainOf(rest);
-        for (const w of rest) if (w.key !== undefined) sub.header.set(w.key, w.text);
+        for (const w of rest) if (w.key !== undefined) sub.params.set(w.key, w.text);
         lines.set(sub, []);
         const key = name.text.toLowerCase();
-        if (def.inner.has(key))
-          sub.unread.push({
+        const first = def.inner.get(key);
+        if (first)
+          first.unread.push({
             ...st,
-            reason: `The file defines ${name.text} twice, and the last definition is used.`,
+            reason: `The file defines ${name.text} twice, and the first definition is used.`,
           });
-        def.inner.set(key, sub);
+        else def.inner.set(key, sub);
         open.push({ def: sub, st });
         break;
       }
@@ -215,6 +224,8 @@ export function readSpice(text: string): SpiceFile {
         const stray = words.slice(1).find((w) => w.key === undefined);
         if (stray)
           unread(`The word ${stray.text} is not understood. Put an expression in quotation marks.`);
+        if (words.some((w) => w.key !== undefined && !/^[a-z_]/.test(w.key)))
+          unread('A parameter needs a name.');
         // A value with a word after it may be half of an expression, so it is not read.
         words.forEach((w, i) => {
           if (w.key !== undefined && !(words[i + 1] && words[i + 1].key === undefined))
@@ -231,7 +242,9 @@ export function readSpice(text: string): SpiceFile {
         }
         const p = /^p(mos|soi)/.test(type) || (type === 'vdmos' && /\bpchan\b/i.test(st.text));
         const mos = /^[np](mos|soi)|^vdmos$/.test(type);
-        def.models.set(name, { type, ...(mos ? { polarity: p ? 'p' : 'n' } : {}) });
+        // Of two models with one name, ngspice uses the first.
+        if (!def.models.has(name))
+          def.models.set(name, { type, ...(mos ? { polarity: p ? 'p' : 'n' } : {}) });
         break;
       }
       case '.global':
@@ -242,7 +255,10 @@ export function readSpice(text: string): SpiceFile {
     }
   }
   for (const { def, st } of open)
-    def.unread.push({ ...st, reason: `The subcircuit ${def.name} has no .ends line.` });
+    def.unread.push({
+      ...st,
+      reason: `The subcircuit ${def.name} has no .ends line. Add it after its last part.`,
+    });
   if (title && looksLikePart(title, root))
     root.unread.push({
       ...title,

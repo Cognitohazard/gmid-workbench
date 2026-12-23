@@ -156,8 +156,8 @@ export interface Definition {
   name: string;
   /** As written. */
   ports: string[];
-  /** The parameters of its header and of its `.param` lines, by name in lower case, as written. */
-  header: Map<string, string>;
+  /** Its parameters, by name in lower case, as written: those of its header, and those of its `.param`
+   *  lines, which win over the header. A call can give each of them another value. */
   params: Map<string, string>;
   /** Its `.model` lines: the model by name in lower case, with its type and the channel type. */
   models: Map<string, { type: string; polarity?: 'n' | 'p' }>;
@@ -178,8 +178,9 @@ export interface SpiceFile {
   /** The number of lines that describe no circuit: simulation commands, outputs, options and the
    *  names of other files. Comments and empty lines are not counted. */
   unused: number;
-  /** The other files that this one reads. Their content is not read. */
-  files: { line: number; path: string }[];
+  /** The other files that this one reads. Their content is not read. `library` marks one that holds the
+   *  models or the standard cells of a process, so it sets no parameter of the circuit. */
+  files: { line: number; path: string; library?: true }[];
   /** Every line of the file that may be a part and that the reader cannot use. */
   unread: CircuitRemark[];
   /** What `spiceCircuit` opens a circuit from: the top level, the `.global` nodes in lower case, and

@@ -290,9 +290,9 @@ parallel copies stand beside them.
 
 Each component of the file is in the result, or its line is in `unread` with the reason. When
 `unread` has a line, `complete` is false. A size that depends on a parameter without a value has a
-text and no value, and a note names the parameter. The reader opens no other file, so paste the
-parameters or the subcircuits that an `.include` line names. It does not read `.if` blocks, the
-Spectre and CDL formats, or the digital and behavioural `A` devices of ngspice.
+text and no value, and a note says which parameters are missing. The reader opens no other file, so
+paste the parameters or the subcircuits that an `.include` line names. It does not read `.if`
+blocks, the Spectre and CDL formats, or the digital and behavioural `A` devices of ngspice.
 
 The reader knows the transistors of sky130 and gf180mcu by their model names. A transistor of another
 process can give up to three questions. They ask for the channel type, the unit of `L` and `W`, and

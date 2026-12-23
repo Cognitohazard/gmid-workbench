@@ -80,15 +80,15 @@ export function partOf(st: Statement, def: Definition): PartLine | { reason: str
   const split = wordsOf(/^[vi]/i.test(st.text) ? st.text.replace(TIME_ARGUMENTS, '') : st.text);
   if (!split) return { reason: 'A parenthesis, a brace or a quotation mark is not closed.' };
   const words = openedAt(split, 1);
-  const name = words[0].text;
-  const letter = name[0].toUpperCase();
-  if (words[0].key !== undefined || !/[A-Z]/.test(letter))
+  const name = words[0]?.key === undefined ? (words[0]?.text ?? '') : '';
+  const letter = name.charAt(0).toUpperCase();
+  if (!/[A-Z]/.test(letter))
     return { reason: 'The line does not start with the name of a component.' };
   const rest = words.slice(1).filter((w) => w.key !== undefined || !/^params:$/i.test(w.text));
   const given = new Map(rest.flatMap((w) => (w.key === undefined ? [] : [[w.key, w.text]])));
   const part = { ...st, letter, name, given };
   if (rest.some((w) => w.key === undefined && w.text === '/'))
-    return { reason: 'A slash before the model is CDL syntax, which is not read.' };
+    return { reason: 'A slash before the subcircuit name is CDL syntax. Remove the slash.' };
 
   if (letter === 'V' || letter === 'I') {
     const nodes = rest.slice(0, 2);

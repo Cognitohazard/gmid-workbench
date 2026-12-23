@@ -5,7 +5,7 @@
 import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
 import { definitionOf, modelOf } from './parts';
 import { isTransistor } from './read';
-import { frameOf, lookUp, reading, type Frame } from './values';
+import { calledFrame, frameOf, lookUp, reading, type Frame } from './values';
 import type {
   CircuitElement,
   CircuitQuestion,
@@ -112,20 +112,18 @@ export function spiceCircuit(
       });
   };
 
-  /** The values that read each name without a value, with the line of the first. */
-  const missing = new Map<string, { st: Statement; what: string[] }>();
-  /** The value of `src`; what it lacks is noted as a fact about `what`. */
+  /** The names without a value, and the first line that reads one. */
+  const missing = new Set<string>();
+  let reader: Statement | undefined;
+  /** The value of `src`, which is `what` in a note. */
   const valued = (st: Statement, what: string, src: string, frame: Frame): CircuitValue => {
-    const r = reading(src, frame);
-    for (const m of r.missing) {
-      const at = missing.get(m);
-      if (at) at.what.push(what);
-      else missing.set(m, { st, what: [what] });
-    }
-    if (r.value !== undefined) return { text: r.text, value: r.value };
-    if (!r.missing.length)
+    const { text, value, missing: names, unsure } = reading(src, frame);
+    if (value !== undefined) return { text, value };
+    for (const n of names) missing.add(n);
+    if (names.length) reader ??= st;
+    else if (!unsure)
       note(st, `The app cannot calculate ${what} from its expression. Write it as a number.`);
-    return { text: r.text };
+    return { text };
   };
 
   const rootFrame = frameOf(root);
@@ -235,7 +233,7 @@ export function spiceCircuit(
       const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
       // A subcircuit with a parameter m of its own uses it inside. Otherwise m counts copies.
       const copies =
-        own === undefined || called?.header.has('m')
+        own === undefined || called?.params.has('m')
           ? above
           : times(above, valued(p, `the number of copies of ${full}`, own, frame));
 
@@ -246,12 +244,12 @@ export function spiceCircuit(
           continue;
         }
         if (holders.has(called)) {
-          remark(out.unread, p, `${full} calls a subcircuit that holds it.`);
+          remark(out.unread, p, `${full} calls ${called.name} from inside ${called.name}.`);
           continue;
         }
-        const extra = [...p.given.keys()].find((k) => k !== 'm' && !called.header.has(k));
+        const extra = [...p.given.keys()].find((k) => k !== 'm' && !called.params.has(k));
         if (extra !== undefined)
-          note(p, `${full} gives the parameter ${extra}, and ${called.name} does not have it.`);
+          note(p, `${p.name} gives the parameter ${extra}, and ${called.name} does not have it.`);
         const map = new Map<string, string>();
         called.ports.forEach((port, i) => {
           const outer = nodeOf(p.nodes[i]);
@@ -265,8 +263,13 @@ export function spiceCircuit(
             );
           }
         });
-        const inside = frameOf(called, frame, p.given);
-        open(called, inside, `${full}.`, map, copies, new Set([...holders, called]));
+        const inside = calledFrame(called, frame, p.given, full);
+        for (const name of inside.unsure)
+          note(
+            p,
+            `${p.name} sets ${name} from a name that ${called.name} has too. Use another name in one of them.`,
+          );
+        open(called, inside.frame, `${full}.`, map, copies, new Set([...holders, called]));
         continue;
       }
 
@@ -309,28 +312,36 @@ export function spiceCircuit(
   }
   const ports = new Map(top.ports.map((raw) => [keyOf(raw), node(keyOf(raw), raw)]));
   out.ports = [...ports.values()];
-  open(top, top === root ? rootFrame : frameOf(top, rootFrame), '', ports, ONE, new Set([top]));
+  const topFrame = top === root ? rootFrame : frameOf(top, rootFrame);
+  open(top, topFrame, '', ports, ONE, new Set([top]));
 
   // What a call gives the circuit is not seen when it is opened by itself.
   if (top !== root)
     for (const def of [root, ...root.inner.values()])
       for (const p of def.parts) {
         if (p.letter !== 'X' || definitionOf(p.model!, def) !== top) continue;
-        const own = [...p.given.keys()].find((k) => top.header.has(k));
-        if (own !== undefined)
+        const frame = def === root ? rootFrame : frameOf(def, rootFrame);
+        const other = [...top.params].find(([k, src]) => {
+          const given = p.given.get(k);
+          if (given === undefined || given === src) return false;
+          const value = reading(given, frame).value;
+          return value === undefined || value !== reading(src, topFrame).value;
+        });
+        if (other)
           note(
             p,
-            `${p.name} gives ${top.name} its own ${own}. The sizes here use the one that ${top.name} states.`,
+            `${p.name} calls ${top.name} with another value of ${other[0]}. The sizes here use the value in ${top.name} itself.`,
           );
       }
-  for (const [m, { st, what }] of missing) {
-    const [first, second, ...more] = what;
-    const who = !second
-      ? `${first} reads`
-      : more.length
-        ? `${first} and ${what.length - 1} other values read`
-        : `${first} and ${second} read`;
-    note(st, `${upperFirst(who)} ${m}, and the file gives ${m} no value.`);
+  if (reader) {
+    const [first, second, ...more] = missing;
+    const list = !second
+      ? first
+      : more.length === 0
+        ? `${first} and ${second}`
+        : `${first}, ${second} and ${counted(more.length, 'other name')}`;
+    const fix = second ? 'Paste the lines that set them.' : 'Paste the line that sets it.';
+    note(reader, `The file gives no value for ${list}. ${fix}`);
   }
   const names = new Set<string>();
   for (const p of [...out.transistors, ...out.elements, ...out.others]) {
@@ -347,4 +358,3 @@ export function spiceCircuit(
 }
 
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
-const upperFirst = (s: string): string => s[0].toUpperCase() + s.slice(1);
