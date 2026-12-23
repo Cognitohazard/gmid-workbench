@@ -4,14 +4,16 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables.
 
-Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. So you write each equation in its general form, with quantities such as gm, gds and capacitance, and the tables give their values. The engine then calculates the design forward, from your targets and choices to the sizes and the results. Nothing is sampled at random, so you can trace each number back to a decision of yours. With no simulator in the loop, a new spec or another process gives you a new design in one click.
+Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. So you write each equation in its general form, with quantities such as gm, gds and capacitance. The tables give the values of these quantities at each operating point.
 
-Because the design is made of equations and tables, the tool can do much more than size one circuit. The features marked _planned_ are not built yet, and [What is planned](#what-is-planned) describes them.
+The engine first checks that your design is fully determined. It then calculates the design forward, from your targets and choices to the sizes and the results. Nothing is sampled at random, so you can trace each number back to a decision of yours. No simulator is in the loop, so a new spec or another process gives you a new design in one click. A design can contain smaller designs, so you build a library of analog blocks.
 
-- **See what is possible before you size anything.** State a target and leave your choices open, and the tool shows the range that is left for each one (_planned_). It proves from your equations what the circuit can and cannot reach, so you do not sweep to find out (_planned_). Today, it finds a channel length from your requirements, without a sweep.
-- **Get one design for every corner.** The design comes back sized to meet every spec across process, temperature and supply (_planned_). Today, the app checks the sized design at every corner and shows where the margin is tightest.
-- **Build large circuits from small ones.** A differential pair, a current mirror or a whole amplifier becomes a block that you reuse. Characterize a block once for each process, and you then choose a cascode pair as you choose a transistor (_planned_).
-- **Connect the design to your schematic.** Open its SPICE netlist, and the app lists each place where the circuit that you drew differs from the circuit that you designed. You can also start a design from a netlist (_planned_).
+The same equations and tables make four more features possible. They are [planned](#what-is-planned) and not built yet:
+
+- **Proof of what a circuit can reach.** You give the range of values that you accept for each choice. The tool proves from your equations a limit that no design in those ranges can exceed. If your spec is beyond the limit, the tool gives the smallest change of a spec that makes a design possible.
+- **The range left for each open choice.** You state a target before you make every choice. The tool shows the range that is left for each open choice, and each choice that you make narrows the others. The tool can also pick a value for you, at the end of the range that you prefer.
+- **One design for every corner.** The tool sizes the circuit so that the same W and L meet every spec across process, temperature and supply.
+- **Blocks that you choose like transistors.** The tool characterizes a block, such as a cascode pair, once for each process. You then choose the block for a larger circuit in the same way as you choose a transistor.
 
 ## The design workflow
 
@@ -71,19 +73,17 @@ These minor effects remain only where a circuit has two valid states, such as a 
 
 These features are not built yet.
 
-**Limits and open choices.** You give each choice a range of values that you accept, such as a length from 0.18 µm to 2 µm.
+**Proof of what a circuit can reach.** The proof uses only your equations and your tables. If a spec is beyond the proved limit, the verdict is Infeasible, and the result names the range that sets the limit. The table has an error of its own, so a design can miss a spec by less than that error. The verdict is then Borderline, because the table cannot tell this miss from a pass.
 
-- The tool proves a limit, such as the highest gain, that no design in your ranges can exceed. It uses only your equations and your tables. If your spec is beyond the limit, the verdict is Infeasible, and the result names the range that sets the limit.
-- A sheet with open choices gives an answer before you complete it. You state a target and press a button, and the tool shows the range that is left for each open choice. Each choice that you make then narrows the others.
-- If a target is out of reach, the tool gives the smallest change of a spec that makes a design possible. An example is a lower bandwidth or a higher supply current.
-- You name a goal, such as the smallest total area, and the tool searches several choices together for it. It gives the best design that it found beside the proved limit.
-- A design that misses a spec by less than the table error reads Borderline, because the table cannot tell this miss from a pass.
+You can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
 
-**One design for every corner.** The tool sizes the circuit so that the same W and L meet each spec at every process corner, temperature and supply limit.
+**The range left for each open choice.** You press a button, and the tool calculates the ranges for the target that you stated. The app can already pick the value of one kind of choice, a channel length. The planned version does this for every choice.
 
-**Blocks.** The tool calculates the table of a block from the tables of its transistors, with no new simulation. A larger design then reads a cascode pair as one device, and you see the sizes inside it. The library amplifiers get ports for their outputs and supplies, so each one can be a stage of a larger circuit.
+**One design for every corner.** The app sizes a circuit at one corner today, and it checks the same sizes at the other corners. The planned version uses all the corners when it sizes the circuit.
 
-**Sheets and netlists.** You write a transistor as one line, as in SPICE, and the tool takes its voltages and its current from the wiring. You can start a sheet from the netlist of your schematic, or write it in an editor in the app. The tool also calculates the small-signal result of the netlist beside your own formula, so you see what a term that you left out costs.
+**Blocks that you choose like transistors.** The tool calculates the table of a block from the tables of its transistors, so a block needs no new simulation. A larger design reads the block as one device, and you can still see the sizes inside it. The library amplifiers get ports for their outputs and supplies. Each amplifier can then be a stage of a larger circuit.
+
+**Sheets and netlists.** You write each transistor as one line, as in SPICE. The tool takes the voltages and the current of the transistor from the wiring. You can start a sheet from the netlist of your schematic, or write it in an editor in the app. The tool also calculates the small-signal circuit of the netlist, and it shows the result beside your own formula. A difference shows the effect of a term that the formula leaves out.
 
 **Simulators and devices.** The SPICE export also writes HSPICE and Spectre netlists. A bipolar transistor gets its own simulated table, so a bandgap reference can be a sheet.
 
