@@ -15,9 +15,37 @@ import { ExprError } from '../types';
 import { CONSTANTS } from '../constants';
 import { asciiMinus, parseEng } from '../units';
 
-// Register '^' as a right-handed power operator. jsep is a module singleton;
-// adding the same op twice is idempotent, so this is safe at module load.
-jsep.addBinaryOp('^', 11);
+// Powers read as a designer writes them: `2^3^2` is 2^(3^2), and a sign before a power applies to
+// the whole power, so `-a^2` is -(a^2). jsep has no power operator, and it applies a sign to the one
+// token after it. So '^' is added as an operator that groups from the right, and a hook reads the
+// power after a sign first. jsep is a module singleton that registers a plugin once per name and
+// overwrites an operator with the same one, so this is safe at each load of the module.
+const POWER = '^';
+jsep.addBinaryOp(POWER, 11, true);
+jsep.plugins.register({
+  name: 'signed-power',
+  init() {
+    jsep.hooks.add('gobble-token', function (env) {
+      const operator = this.char;
+      if (operator !== '-' && operator !== '+' && operator !== '!') return;
+      this.index++;
+      const argument = gobblePower(this);
+      if (!argument) this.throwError('missing unaryOp argument');
+      env.node = { type: 'UnaryExpression', operator, argument, prefix: true };
+    });
+  },
+});
+
+/** Reads one token and the powers after it, or nothing where no token follows. */
+function gobblePower(parser: jsep.HookScope): jsep.PossibleExpression {
+  const base = parser.gobbleToken();
+  parser.gobbleSpaces();
+  if (!base || parser.char !== POWER) return base;
+  parser.index++;
+  const exponent = gobblePower(parser);
+  if (!exponent) return parser.throwError(`Expected expression after ${POWER}`);
+  return { type: 'BinaryExpression', operator: POWER, left: base, right: exponent };
+}
 
 // --- minimal jsep AST shapes (we only touch the node kinds we emit) ----------
 

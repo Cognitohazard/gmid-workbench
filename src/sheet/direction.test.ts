@@ -234,12 +234,19 @@ describe('the direction of an expression', () => {
     for (const src of [
       'a - (b - c)',
       '(a + b) * c',
-      'a ^ (b ^ c)',
       'a ^ b ^ c',
+      '(a ^ b) ^ c',
+      'a ^ -b ^ c',
+      '-a ^ b',
+      '(-a) ^ b',
+      'a * -b',
+      '-a * b',
       'f(a, b + 1)',
       '-(a * b)',
+      '(a > b ? c : d) * a',
     ])
       expect(printExpr(parse(src))).toBe(src);
+    expect(printExpr(parse('a ^ (b ^ c)'))).toBe('a ^ b ^ c');
   });
 });
 

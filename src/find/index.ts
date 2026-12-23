@@ -54,7 +54,7 @@ export const DEFAULT_DRAWING_GRID = 5e-9;
 /** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
  *  change to either that can move a found length raises it, so that every stored length is found
  *  again. A change that rewrites the pinned library numbers (library.pin.test.ts) is such a change. */
-const METHOD = 1;
+const METHOD = 2;
 
 // --- the result ----------------------------------------------------------------------------------
 

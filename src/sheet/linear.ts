@@ -38,7 +38,7 @@ const keyOf = (factors: readonly string[]): string => {
 export type Resolver = (name: string) => Poly | undefined;
 
 // Parses by source string. A parse is read-only to every reader here (normalize, selectorRoot and
-// the proposal's sourceOf only walk it), so one per distinct source is shared; the sources are a
+// the proposal's printExpr only walk it), so one per distinct source is shared; the sources are a
 // document's own expressions, a small author-fixed set.
 const PARSE_CACHE = new Map<string, Node | null>();
 
