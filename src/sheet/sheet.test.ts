@@ -1989,6 +1989,13 @@ describe('fail-closed hardening', () => {
         ]),
       ),
     ).toEqual(['error', 'undetermined']);
+    // So is any other expression that reads it, the drain voltage of a simplification among them.
+    // A component that only has its name does not read it.
+    const advised = doc([{ ...g, kind: 'advisory' }]);
+    const vds = { name: 'no-channel-length-modulation', vds: 'bad' } as const;
+    expect(read({ ...advised, simplifications: [vds] })).toEqual(['error', 'undetermined']);
+    const named = { kind: 'R', name: 'bad', value: '1', nodes: ['a', 'b'] } as never;
+    expect(read({ ...advised, elements: [named] })).toEqual(['warning', 'feasible']);
   });
 
   it('an unphysical given (negative gm) fails closed instead of sizing a negative width', () => {

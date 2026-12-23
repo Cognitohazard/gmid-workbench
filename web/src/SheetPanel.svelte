@@ -128,6 +128,8 @@
     millivoltText,
     findingLines,
     tellsFinding,
+    unitsNotCheckedText,
+    DEVICE_NAMES,
     holdWaitsOn,
     parentSaysWhy,
     checkLabelOf,
@@ -171,6 +173,7 @@
     axisUnit,
     escapeHtml,
     declaredWords,
+    markNames,
     qLabel,
     mathText,
     mathPlain,
@@ -463,7 +466,7 @@
   const shownWarnings = $derived(
     foldByBlock(
       allWarn
-        .filter((w) => w.severity !== 'info' && !isRestated(w))
+        .filter((w) => w.severity !== 'info' && !isRestated(w) && w.rule !== 'sheet-units')
         .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) })),
     ),
   );
@@ -518,6 +521,23 @@
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
   const warnLines = $derived.by((): string[] => [...signHints, ...shownWarnings]);
+  // Units that do not agree, in the same list, and one note for what could not be checked. Each
+  // name in them is typeset as its own row is.
+  const unitLines = $derived(allWarn.filter((w) => w.rule === 'sheet-units').map((w) => w.message));
+  const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
+  const namesIn = (d: SheetDoc): string[] => [
+    ...[...d.params, ...d.equations].map((x) => x.name),
+    ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
+  ];
+  const unitNames = $derived.by(() =>
+    unitLines.length || unitsNote
+      ? [
+          ...DEVICE_NAMES,
+          ...namesIn(rr.doc),
+          ...(result?.unitsNotChecked ?? []).flatMap((u) => u.without),
+        ]
+      : [],
+  );
 
   // Onboarding guard: a child bound to a signed-PMOS table while its companion
   // `<child>_sign` param still reads +1 is the most common dead-on-arrival state for
@@ -3024,9 +3044,10 @@
       ...runCaveats(result, rr.doc).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
-      ...[...warnLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
+      ...[...warnLines, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
       ...rangeNotes.map((n) => `# note: ${n}`),
+      ...(unitsNote ? [`# note: ${unitsNote}`] : []),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
       ...errorNotes.map((n) => `# note: ${n}`),
       ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
@@ -3584,7 +3605,11 @@
   let sheetHeight = $state(0);
   let topHeight = $state(0);
   const noteCount = $derived(
-    rangeNotes.length + restatedWarnings.length + boundGroups.length + errorNotes.length,
+    rangeNotes.length +
+      restatedWarnings.length +
+      boundGroups.length +
+      errorNotes.length +
+      (unitsNote ? 1 : 0),
   );
   /** What each tab holds now, after its label: the swept values, whether the sensitivities
    *  were calculated, and the count of notes. */
@@ -4879,11 +4904,14 @@
     {/if}
     <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the
        other polarity, a wiring finding. Each line says what the verdict is read against. -->
-    {#if warnLines.length}
+    {#if warnLines.length || unitLines.length}
       <div class="banner warn swarns" data-warnings>
         <span class="g near" aria-hidden="true">!</span>
         <div class="swarnlist">
           {#each warnLines as w}<p class="pwarn" title={w}>{w}</p>{/each}
+          {#each unitLines as w}<p class="pwarn" title={w} data-units>
+              {@html markNames(w, unitNames, [])}
+            </p>{/each}
         </div>
       </div>
     {/if}
@@ -6197,6 +6225,9 @@
           <summary>notes · {noteCount}</summary>
           {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
           {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
+          {#if unitsNote}<p class="pinfo" data-units-note>
+              {@html markNames(unitsNote, unitNames, [])}
+            </p>{/if}
           {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
               {@html typeset(n)}
             </p>{/each}

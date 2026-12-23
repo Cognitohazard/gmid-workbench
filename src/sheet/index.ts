@@ -124,6 +124,7 @@ export {
   type RootsPolicy,
 } from './validate';
 export { inWordsOfCause, tellsFinding } from './items';
+export { unitsNotCheckedText } from './units';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
 // constants the DC wiring walk reports against. The walk itself runs inside every
 // evaluation (see SheetResult.nodes).

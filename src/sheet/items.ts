@@ -10,6 +10,7 @@ import {
   CHECK_OPS,
   DEVICE_NAMES,
   engineSolved,
+  expressionSites,
   failedParams,
   finds,
   isConstantName,
@@ -34,6 +35,7 @@ import {
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
 import { syntaxAt } from '../expr';
 import { STRUCTURE, type StructureFinding } from './gate';
+import { unitsNotChecked } from './units';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -1273,6 +1275,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
   'sheet-undeclared': 'never-an-error',
+  'sheet-units': 'never-an-error',
 };
 
 /** The cause an error finding gives the item it is about, by its rule (FINDING_CAUSES). */
@@ -1642,6 +1645,7 @@ export function withValidation(
           findings: res.nodes.findings + structural,
         }
       : res.nodes;
+  const notChecked = unitsNotChecked(doc);
   return {
     ...res,
     warnings: [
@@ -1654,6 +1658,7 @@ export function withValidation(
       ...standingFindings(doc, items, res.warnings, pre),
     ],
     ...(nodes ? { nodes } : {}),
+    ...(notChecked.length ? { unitsNotChecked: notChecked } : {}),
   };
 }
 
@@ -1707,16 +1712,6 @@ export function givesValue(
   return res.withheld?.[name] === undefined && res.values[name] !== undefined;
 }
 
-/** Every string a part of an entry holds, at any depth. */
-const stringsIn = (x: unknown): string[] =>
-  typeof x === 'string'
-    ? [x]
-    : Array.isArray(x)
-      ? x.flatMap(stringsIn)
-      : x !== null && typeof x === 'object'
-        ? Object.values(x).flatMap(stringsIn)
-        : [];
-
 /** The names an expression reads, or none where it does not parse. */
 const readsOf = (expr: string): readonly string[] => {
   try {
@@ -1726,36 +1721,19 @@ const readsOf = (expr: string): readonly string[] => {
   }
 };
 
-/** What reads the equations of a sheet: a check, a value it provides, a relation it solves or holds,
- *  a device, a block, a level, an element, an analysis or a range end. Each reads some directly, and
- *  others through equations. `checks` gives the checks to count as readers. */
+/** The equations of a sheet that something reads, directly or through other equations: a value that
+ *  the sheet provides, one of `checks`, or any other expression of the sheet (expressionSites). */
 function readEquations(doc: SheetDoc, checks: readonly SheetCheck[]): ReadonlySet<string> {
-  const list = <T>(x: readonly T[] | undefined): readonly T[] => (Array.isArray(x) ? x : []);
-  const read = new Set<string>(list(doc.provides));
-  const sources: unknown[] = [
-    checks.map((c) => [c?.lhs, c?.rhs]),
-    list(doc.params).map((p) => [p?.designConstraint, p?.solveFor, p?.hold]),
-    doc.givens,
-    list(doc.blocks).map((b) => b?.params),
-    doc.levels,
-    doc.elements,
-    doc.analyses,
-    list(doc.operatingRange).map((e) => e?.set),
-    list(doc.operatingAxes).map((a) => [a?.lo, a?.hi]),
-  ];
-  for (const text of stringsIn(sources)) for (const n of readsOf(text)) read.add(n);
-  // What a read equation reads is read too, as far as the equations go.
-  const byName = new Map(doc.equations.map((e) => [e?.name, e?.expr]));
-  const queue = [...read].filter((n) => byName.has(n));
-  while (queue.length) {
-    const expr = byName.get(queue.pop() as string);
-    for (const n of typeof expr === 'string' ? readsOf(expr) : [])
-      if (!read.has(n)) {
-        read.add(n);
-        if (byName.has(n)) queue.push(n);
-      }
+  const read = new Set<string>(Array.isArray(doc.provides) ? doc.provides : []);
+  const byName = new Map<string, readonly string[]>();
+  for (const { exprs, equation, check } of expressionSites(doc)) {
+    const names = exprs.flatMap(readsOf);
+    if (equation) byName.set(equation.name, names);
+    else if (!check || checks.includes(check)) for (const n of names) read.add(n);
   }
-  return new Set(doc.equations.map((e) => e?.name).filter((n) => read.has(n)));
+  // What a read equation reads is read too. A set also visits what is added to it on the way.
+  for (const n of read) for (const m of byName.get(n) ?? []) read.add(m);
+  return new Set([...byName.keys()].filter((n) => read.has(n)));
 }
 
 const checksOf = (doc: SheetDoc): readonly SheetCheck[] =>

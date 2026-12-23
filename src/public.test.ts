@@ -49,6 +49,7 @@ const CALLS: Record<string, () => unknown> = {
   evaluateSheet: () => core.evaluateSheet(doc, table),
   exprProvenance: () => core.exprProvenance(doc, '', 'VDD'),
   exprRoots: () => core.exprRoots(doc, '', 'VDD', 'provenance'),
+  expressionSites: () => core.expressionSites(doc),
   findLengths: () => core.findLengths(file, device, [key], none, REFS, key),
   findOrderOf: () => core.findOrderOf(doc),
   findableLengths: () => core.findableLengths(doc),

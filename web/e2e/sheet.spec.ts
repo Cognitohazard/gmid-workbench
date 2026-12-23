@@ -3336,3 +3336,51 @@ test('a margin under half a percent keeps its sign and first digit', async ({ pa
     '−<0.0001\u00a0%',
   ]);
 });
+
+test('design sheet: units that do not agree give one line, and missing units one note', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'units.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Units',
+        polarity: 'n',
+        params: [
+          { name: 'g_out', value: 1e-6, unit: 'S' },
+          { name: 'C_L', value: 1e-12, unit: 'F' },
+          { name: 'C_x', value: 1e-12 },
+        ],
+        equations: [
+          { name: 'p_out', expr: 'g_out/(2*pi)', unit: 'Hz' },
+          { name: 'tau', expr: '1/(2*pi*p_out)', unit: 's' },
+          { name: 'p_x', expr: 'g_out/(2*pi*(C_L + C_x))', unit: 'Hz' },
+        ],
+        checks: [{ id: 'pole', kind: 'spec', lhs: 'g_out', op: '>=', rhs: '1e-7' }],
+      }),
+    ),
+  });
+  await expectInLibrary(page, 'units');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Units');
+
+  // The faulty equation has a line, and the one that reads it has none. The verdict stays.
+  await expect(sp.locator('[data-units]')).toHaveText(['pout is in S, declared Hz']);
+  await expect(sp.locator('[data-units] sub')).toHaveText(['out']);
+  await expect(sp.locator('.shead')).toContainText('feasible');
+
+  await sheetTab(sp, 'details');
+  await sp.locator('[data-range-notes] summary').click();
+  await expect(sp.locator('[data-units-note]')).toHaveText('Cx has no unit · px not checked');
+
+  await copyResults(sp);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('# warning: p_out is in S, declared Hz');
+  expect(copied).toContain('# note: C_x has no unit · p_x not checked');
+});
