@@ -62,9 +62,7 @@ export function qaLines(warnings: readonly QAWarning[]): QALine[] {
               .slice(i + 1)
               .split(PLACE)
               .join('');
-      // The checks join a finding to its consequence with a dash; a sentence reads it as a colon.
-      const words = once.replace(' — device ', ': the device ');
-      const [before, after = ''] = words.split(PLACE);
+      const [before, after = ''] = once.split(PLACE);
       const at = lengths.length
         ? `at L = ${lengths.map((l) => formatQuantity(l, 'm')).join(', ')}`
         : '';

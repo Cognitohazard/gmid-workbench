@@ -406,3 +406,9 @@ function trimZeros(v: number, sig: number): string {
   return String(n);
 }
 export * from './display';
+
+/** Names as a sentence lists them: `a`, `a and b`, `a, b and c`. */
+export const andList = (names: readonly string[]): string =>
+  names.length > 1
+    ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+    : (names[0] ?? '');

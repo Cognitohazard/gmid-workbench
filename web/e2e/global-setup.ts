@@ -9,6 +9,7 @@ import {
   toMostabCsv,
 } from '../../src/demo/index';
 import { importMostab, type DeviceTable } from '../../src/index';
+import { foldedDemo } from '../../src/lookup/fold.fixtures';
 
 // The app boots empty, so the e2e suite loads the demo device from a file. We regenerate it here
 // (rather than commit a multi-megabyte blob) so the fixture always tracks the oracle.
@@ -37,11 +38,16 @@ const VSB = { min: 0, max: 0.9, step: 0.05 };
 // flagged by QA, which is not what these tests are about.
 const COARSE = { vds: { min: 0.3, max: 1.2, step: 0.05 }, vsb: { min: 0, max: 0.9, step: 0.3 } };
 
+// The same device with few bias steps, for the tests of the table error: most numbers that it gives
+// between two of its steps are off by more than 1 %, and on the grids above few are.
+const FEW_STEPS = { vds: { min: 0, max: 1.2, step: 0.3 }, vsb: { min: 0, max: 0.9, step: 0.45 } };
+
 export default function globalSetup(): void {
   const demo = generateDemoDevice({ vds: VDS, vsb: VSB });
   writeFixture(demo, 'demo.mostab.csv');
   const coarse = generateDemoDevice(COARSE);
   writeFixture(coarse, 'demo-coarse.mostab.csv');
+  writeFixture(generateDemoDevice(FEW_STEPS), 'demo-few-steps.mostab.csv');
   // The same device characterized body-grounded only: three axes, so the bench shows ONE bias
   // slider. For the chart tests whose subject is that slider row, and for the sheet test about
   // a table that lacks a sweep: a sheet with every source at its body runs on it, and one that
@@ -63,6 +69,13 @@ export default function globalSetup(): void {
     { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 },
   );
   writeFixture({ ...half, id: { ...half.id, device: 'nmos_half' } }, 'demo-half.mostab.csv');
+  // The same device with one gm/ID at several gate voltages, for the tests of what the Sizer and the
+  // charts say there.
+  const folded = foldedDemo(0.3, { vds: { min: 0.3, max: 1.2, step: 0.3 } });
+  writeFixture(
+    { ...folded, id: { ...folded.id, device: 'nmos_folded' } },
+    'demo-folded.mostab.csv',
+  );
   // The same device at six lengths (body-grounded, vds in coarse steps), for the viewer's series
   // rules: four lengths to a chart, so the fifth and sixth open a second chart.
   const six = generateDemoDevice({
@@ -70,6 +83,17 @@ export default function globalSetup(): void {
     vds: { min: 0.3, max: 1.2, step: 0.3 },
   });
   writeFixture({ ...six, id: { ...six.id, device: 'nmos_six' } }, 'demo-six-l.mostab.csv');
+  // The same device at thirteen lengths, spaced as a characterized process has them, at tt and at
+  // ss: too many to draw at once, so each length has a button, and the colour scale shows them all.
+  const many = generateDemoDevice({
+    lengths: [0.15, 0.165, 0.18, 0.22, 0.25, 0.28, 0.4, 0.5, 0.56, 0.7, 1, 1.4, 2].map(
+      (l) => l * 1e-6,
+    ),
+    vds: { min: 0.3, max: 1.2, step: 0.3 },
+  });
+  const manyL = (t: DeviceTable): DeviceTable => ({ ...t, id: { ...t.id, device: 'nmos_many' } });
+  writeFixture(manyL(many), 'demo-many-l.mostab.csv');
+  writeFixture(manyL(cornerCondition(many, 'ss', -40, { gds: 2 })), 'demo-many-l-ss.mostab.csv');
   // The same oracle recast as a signed-convention PMOS table (negative vgs/vds axes),
   // for the cross-polarity overlay test.
   writeFixture(signedMirrorDemo(demo), 'pmos-demo.mostab.csv');

@@ -12,6 +12,7 @@ import {
   SizingQuantityError,
 } from '../types';
 import {
+  foldNote,
   gmIdCeiling,
   lookup,
   lookupByGmId,
@@ -21,7 +22,7 @@ import {
   storedKeys,
 } from '../lookup';
 import { offHull } from '../grid';
-import { UNIT_SPACE } from '../units';
+import { formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
 import { CONSTANTS, thermalScalars } from '../constants';
 import {
@@ -55,10 +56,6 @@ import { unreadHeader } from '../parse';
 export interface SizeQuery {
   table: DeviceTable;
   L: number;
-  /** Every length the table was characterized at, where `table` has been cut down to the ones
-   *  sizing at `L` reads (see bracketGrid): the range a length off the table's hull is judged
-   *  and reported against. Absent, that range is the table's own `l` axis. */
-  lengths?: Float64Array;
   gm?: number;
   gm_id?: number;
   id?: number;
@@ -279,7 +276,9 @@ function atGateVoltage(
   if (offHull(vgsAxis.values, vgs)) {
     outside.push({ device: '', quantity: 'vgs', asked: vgs, held: [lo, hi] });
     warnings.push(
-      `requested vgs ${vgs}${UNIT_SPACE}V is outside the table's vgs range [${lo}, ${hi}]${UNIT_SPACE}V at L=${L}${UNIT_SPACE}m; clamped to the nearest characterized gate voltage`,
+      `vgs = ${formatQuantity(vgs, 'V')} is outside the table, which holds vgs from ` +
+        `${formatQuantity(lo, 'V')} to ${formatQuantity(hi, 'V')}. The operating point is read at ` +
+        `vgs = ${formatQuantity(used, 'V')}.`,
     );
   }
   return lookup(table, { l: L, vgs: used }, keys).values;
@@ -339,19 +338,21 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     );
 
   // Surface — never silently substitute — a length the table cannot represent: the
-  // grid's locate() clamps an off-hull L to the nearest characterized node, so the
+  // read clamps an off-hull L to the nearest characterized node, so the
   // sizing then runs at a different L than requested. This is a warned clamp, NOT an
   // infeasibility (unlike a gm/ID past the ceiling, which the inverse lookup throws on).
   const warnings: string[] = [];
   const outside: OutsideTable[] = [];
-  const lengths = q.lengths ?? q.table.grid.axes.find((a) => a.name === 'l')?.values;
+  const lengths = q.table.grid.axes.find((a) => a.name === 'l')?.values;
   if (lengths && lengths.length > 0) {
     const lLo = lengths[0];
     const lHi = lengths[lengths.length - 1];
     if (offHull(lengths, L)) {
       outside.push({ device: '', quantity: 'l', asked: L, held: [lLo, lHi] });
       warnings.push(
-        `requested L ${L}${UNIT_SPACE}m is outside the table's L range [${lLo}, ${lHi}]${UNIT_SPACE}m; clamped to the nearest characterized length`,
+        `L = ${formatQuantity(L, 'm')} is outside the table, which holds lengths from ` +
+          `${formatQuantity(lLo, 'm')} to ${formatQuantity(lHi, 'm')}. The device is sized at ` +
+          `L = ${formatQuantity(L < lLo ? lLo : lHi, 'm')}.`,
       );
     }
   }
@@ -377,8 +378,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
       selector === 'vgs'
         ? atGateVoltage(q.table, q.vgs as number, L, warnings, outside, keys)
         : lookupByQuantity(q.table, selector, q[selector] as number, L, keys).values;
-    // A bound gm/ID is honoured exactly: interpolating gm and id separately does not
-    // preserve their ratio, so reading it back off the point would return a hair off what
+    // A bound gm/ID is honoured exactly: gm and id each run straight between the
+    // points of the read, so their ratio does not, and reading it back would return a hair off what
     // the designer asked for — and a gm to match. Every other selector has no such closed
     // form; there the solved point IS the answer, to interpolation accuracy.
     gm_id = selector === 'gm_id' ? (q.gm_id as number) : point.gm / point.id;
@@ -426,6 +427,11 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   const ceiling = gmIdCeiling(q.table, L);
   const feasible = gm_id <= ceiling;
   const vgs = point.vgs;
+  // A device where the table gives one gm/ID at several gate voltages is said to be there, however
+  // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.
+  const byGmId = selector === 'gm_id' || selector === 'vstar' || (!selector && q.W === undefined);
+  const fold = foldNote(q.table, L, vgs, gm_id, byGmId);
+  if (fold) warnings.push(fold);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant
 
   // Rescale the operating point from the characterization width to the sized width
@@ -490,8 +496,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // can refer an unknown pass-through column (not rescaled) by hand.
   //
   // That includes a bound SELECTOR, which is recovered by inverting a curve sampled at the
-  // vgs nodes while the point re-evaluates it from separately interpolated bases — for a
-  // ratio the two differ by ~0.1% between nodes, well inside the data's own resolution but
+  // vgs points of the read while the point re-evaluates it from bases read separately — for a
+  // ratio the two differ by up to ~0.05% between them, well inside the data's own resolution but
   // far outside the sheet engine's margin-snap tolerance. Without it, the most natural thing
   // an author writes — bind a gain spec, then require that gain — fails against its own bind.
   //

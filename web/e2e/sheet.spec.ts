@@ -405,7 +405,7 @@ test('design sheet: two loaded devices sharing a label are each individually sel
   );
   // The block's card carries its device's own text, which names the sweep the table lacks.
   await expect(sp.locator('.suse', { hasText: 'cs' }).locator('[data-block-reason]')).toContainText(
-    'vds',
+    'drain-source voltage',
   );
   await expect(sp.locator('.pwarn', { hasText: 'device "' })).toHaveCount(0);
 
@@ -446,7 +446,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('cannot be sized');
   await expect(sp.locator('.sbindrow .bind')).toHaveCount(0);
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('vsb');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText('source-body voltage');
   // The block under it has its source at its body, and still sizes.
   await expect(sp.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
 
@@ -970,13 +970,13 @@ test('design sheet: an imported solveFor survives import and reload (not silentl
   await addSheet(page);
   await pickSheet(page, 'Solved bias loop');
   const sheet = page.locator('.sheet').first();
-  await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
+  await expect(sheet.locator('.srules tr.st-pass[data-check="loop-closed"]')).toHaveCount(1);
   await expect(sheet.locator('.srules tr.st-fail')).toHaveCount(0);
 
   // And again after a reload, which restores the sheet from persisted state.
   await page.reload();
   const after = page.locator('.sheet').first();
-  await expect(after.locator('.srules tr.st-pass')).toHaveCount(1);
+  await expect(after.locator('.srules tr.st-pass[data-check="loop-closed"]')).toHaveCount(1);
   await expect(after.locator('.srules tr.st-fail')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -1185,7 +1185,9 @@ test('design sheet: a sheet written with the earlier key names still imports and
       }),
     ),
   });
-  await expect(page.locator('.qa.error')).toContainText('rows and equations');
+  await expect(page.locator('.qa.error')).toContainText(
+    'The sheet has both rows and equations, which are two names of one key. Keep one of them.',
+  );
 
   expect(errors).toEqual([]);
 });
@@ -1334,7 +1336,7 @@ test('design sheet: a DC-level class survives import and reload, and the assumpt
   // refused by name rather than silently losing the class.
   await load('solved-level.json', 'solved');
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at params[2].class',
+    'cannot read params[2].class. A sheet has no such key, or its value is of the wrong kind.',
   );
 
   expect(errors).toEqual([]);
@@ -1367,9 +1369,11 @@ test('design sheet: a stored sheet from before DC-input classes is kept, and say
     'data-verdict',
     'not-calculated',
   );
-  await expect(sheet.locator('.sissue', { hasText: '"V_d"' }).first()).toContainText(
-    'carries no class',
-  );
+  await expect(
+    sheet.locator('.sissue', {
+      hasText: 'The sheet does not mark V_d as independent or assumed.',
+    }),
+  ).toHaveCount(1);
 
   expect(errors).toEqual([]);
 });
@@ -1407,7 +1411,9 @@ test('design sheet: a stored sheet that fails validation is kept, opens with its
     'data-verdict',
     'not-calculated',
   );
-  await expect(sheet.locator('.sissue').first()).toContainText('duplicate check id "ib-range"');
+  await expect(
+    sheet.locator('.sissue', { hasText: 'Two checks have the scripting name ib-range.' }),
+  ).toHaveCount(1);
 
   await removeFromLibrary(page, 'dup-check');
   const stored = await page.evaluate(() => localStorage.getItem('gmid.sheets.v2'));
@@ -1453,7 +1459,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     mimeType: 'application/json',
     buffer: Buffer.from(`{"title":"x","pad":"${'x'.repeat(2_100_000)}"}`),
   });
-  await expect(page.locator('.qa.error')).toContainText('refusing to import');
+  await expect(page.locator('.qa.error')).toContainText('The file is larger than 2 MB');
   await expectInLibrary(page, 'huge', false);
 
   // A sheet whose check is malformed (mistyped op) is REJECTED, not imported with the
@@ -1467,7 +1473,9 @@ test('design sheet: imported sheets join the library — pickable, referenceable
       checks: [{ id: 'y-max', kind: 'spec', lhs: 'y', op: '=<', rhs: '10' }],
     }),
   );
-  await expect(page.locator('.qa.error')).toContainText('malformed sheet content at checks[0]');
+  await expect(page.locator('.qa.error')).toContainText(
+    'cannot read checks[0]. A sheet has no such key, or its value is of the wrong kind.',
+  );
   await expectInLibrary(page, 'bad-check', false);
 
   // Same for a malformed FIELD inside a kept entry: a non-string device binding
@@ -1483,7 +1491,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     }),
   );
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at blocks[0].device',
+    'cannot read blocks[0].device. A sheet has no such key, or its value is of the wrong kind.',
   );
   await expectInLibrary(page, 'bad-device', false);
 
@@ -1501,7 +1509,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     }),
   );
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at params[0].sweep',
+    'cannot read params[0].sweep. A sheet has no such key, or its value is of the wrong kind.',
   );
   await expectInLibrary(page, 'unknown-key', false);
 
@@ -1791,6 +1799,56 @@ test('design sheet: where no worker can be started, the sheet is evaluated on th
   expect(errors).toEqual([]);
 });
 
+test('design sheet: a sweep that stops on an error is named, and the message goes when it runs', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    // Every sweep of gm/ID stops the worker it is sent to, as running out of memory does.
+    const Real = window.Worker;
+    let asked = 0;
+    Object.assign(window, { sweepsAsked: () => asked });
+    window.Worker = class extends Real {
+      postMessage(m: unknown, ...rest: unknown[]): void {
+        const { job } = m as { job?: { kind?: string; param?: string } };
+        if (job?.kind === 'sweep' && job.param === 'gm_id_in' && ++asked)
+          setTimeout(() =>
+            this.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' })),
+          );
+        else (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
+      }
+    };
+  });
+
+  await page.goto('/');
+  await loadDemo(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', /./);
+  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  await sheetTab(sp, 'sweep');
+  await sp.locator('.swsel select').selectOption('gm_id_in');
+  // A calculation that stopped is an error of its own, apart from the warnings of the sheet.
+  const said = sp.locator('.banner.err[data-stopped]');
+  await expect(said).toHaveText(
+    /The sweep stopped on an error in the app: “out of memory”\. Change a value or reload the page to run it again\.$/,
+  );
+  // The load prompt tells what this sheet waits on, so the sheet can have no warnings at all.
+  await expect(sp.locator('[data-warnings]', { hasText: 'stopped on an error' })).toHaveCount(0);
+  await expect(sp.locator('[data-sweeping]')).toHaveCount(0);
+  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  // It is asked for once: the failure does not start it again.
+  expect(
+    await page.evaluate(() => (window as unknown as { sweepsAsked: () => number }).sweepsAsked()),
+  ).toBe(1);
+  // The verdict is another job's answer, and stands.
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', /./);
+
+  await sp.locator('.swsel select').selectOption('CM_dc');
+  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(said).toHaveCount(0);
+});
+
 test('operating range: a range end that was not run reads as a question nobody asked, not a failure', async ({
   page,
 }) => {
@@ -2040,7 +2098,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
   await expect(
     page.locator('.sheet .pwarn', { hasText: 'The wiring sets a node voltage' }),
   ).toHaveCount(1);
-  const warn = page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' });
+  const warn = page.locator('.sheet .pwarn', { hasText: 'The wiring does not close' });
   await expect(warn).toContainText('does not close');
   // The wiring check's verdict sits beside the feasibility badge: one finding, the loop.
   await expect(page.locator('.sheet [data-wiring]')).toHaveText('1 wiring finding');
@@ -2062,17 +2120,142 @@ test('design sheet: an imported netlist survives import and reload (still checke
     buffer: Buffer.from(wiredSheet('out')),
   });
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at blocks[0].nodes',
+    'cannot read blocks[0].nodes. A sheet has no such key, or its value is of the wrong kind.',
   );
   await expectInLibrary(page, 'empty-wiring', false);
 
+  // A wire on a node that nothing else reaches is an error of the wiring. The import refuses the
+  // sheet with the problem and what to change, in the words that the sheet panel uses.
+  await load.setInputFiles({
+    name: 'misspelt-node.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(wiredSheet({ d: 'out', g: 'g', s: 'gnd', b: 'gnd2' })),
+  });
+  await expect(page.locator('.qa.error')).toContainText(
+    'is not imported. Only one terminal names node gnd2.',
+  );
+  await expect(page.locator('.qa.error')).toContainText(
+    'Correct the name gnd2, or connect a second terminal to the node.',
+  );
+  await expectInLibrary(page, 'misspelt-node', false);
+
   // And again after a reload, which restores the sheet through the same sanitizer.
   await page.reload();
-  await expect(page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' })).toHaveCount(
+  await expect(page.locator('.sheet .pwarn', { hasText: 'The wiring does not close' })).toHaveCount(
     1,
   );
 
   expect(errors).toEqual([]);
+});
+
+test('design sheet: the wiring line says when a comparison is left out, and the banner leaves out what the verdict tells', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+
+  // One device in two placements on a pair, with every node a port or held by the levels given.
+  const pair = (title: string, more: object): string =>
+    JSON.stringify({
+      title,
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        { name: 'V_cm', value: 1, class: 'independent' },
+        { name: 'V_o', value: 1.3, class: 'independent' },
+        { name: 'V_o2', value: 1, class: 'independent' },
+      ],
+      equations: [],
+      checks: [],
+      blocks: [
+        {
+          name: 'm',
+          doc: {
+            title: 'half',
+            polarity: 'n',
+            params: [],
+            givens: { L: '1e-6', id: '1e-5', gm_id: '12', vds: '0.9', vsb: '0.4' },
+            equations: [],
+            checks: [],
+          },
+          nodes: [
+            { d: 'o1', g: 'i1', s: 't', b: 'b' },
+            { d: 'o2', g: 'i2', s: 't', b: 'b' },
+          ],
+        },
+      ],
+      ...more,
+    });
+  const load = page.locator('.load input[type=file]');
+  const file = (name: string, text: string) => ({
+    name,
+    mimeType: 'application/json',
+    buffer: Buffer.from(text),
+  });
+  await load.setInputFiles(
+    file('open-pair.json', pair('Open pair', { ports: ['o1', 'o2', 'i1', 'i2', 't', 'b'] })),
+  );
+  await addSheet(page);
+  await pickSheet(page, 'Open pair');
+  // No node has a voltage, so the two placements are not compared: the line is not green.
+  const sp = page.locator('.grid .panel').last();
+  await expect(sp.locator('[data-wiring]')).toHaveText('wiring partly checked');
+  await expect(sp.locator('[data-wiring]')).toHaveClass(/\bskip\b/);
+  await sp.getByRole('tab', { name: /Details/ }).click();
+  await sp.locator('summary', { hasText: /^notes/ }).click();
+  await expect(sp.getByText(/does not compare the placements of transistor m/)).toBeVisible();
+
+  // With the two drains held apart, the wiring sets a node voltage twice. The verdict's "why" tells
+  // that in full, so the banner holds only what the verdict does not tell.
+  const half = {
+    title: 'half',
+    polarity: 'n',
+    params: [
+      { name: 'vd', value: 0.6 },
+      { name: 'vs', value: 0.4 },
+    ],
+    givens: { L: '1e-6', id: '1e-5', gm_id: '12', vds: 'vd', vsb: 'vs' },
+    equations: [],
+    checks: [],
+    provides: ['vgs'],
+  };
+  const { params } = JSON.parse(pair('', {}));
+  await load.setInputFiles(
+    file(
+      'pair-apart.json',
+      pair('Pair apart', {
+        params: [
+          ...params,
+          { name: 'm_vgs_cm', value: 0.5, solveFor: 'm__vgs', min: 0.2, max: 1.5 },
+        ],
+        blocks: [
+          {
+            name: 'm',
+            doc: half,
+            params: { vd: 'V_o - V_cm + m_vgs_cm', vs: 'V_cm - m_vgs_cm' },
+            nodes: [
+              { d: 'o1', g: 'i1', s: 't', b: 'gnd' },
+              { d: 'o2', g: 'i2', s: 't', b: 'gnd' },
+            ],
+          },
+        ],
+        levels: { i1: 'V_cm', i2: 'V_cm', o1: 'V_o', o2: 'V_o2' },
+      }),
+    ),
+  );
+  await pickSheet(sp, 'Pair apart');
+  const banner = sp.locator('[data-warnings]');
+  await expect(banner).toContainText('The wiring does not close');
+  await expect(banner).not.toContainText('The wiring sets a node voltage');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('do not determine one design');
+
+  // The copied text has no "why", so it lists that finding too.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await copyResults(sp);
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain('# warning: The wiring sets a node voltage');
+  expect(text).toContain('# warning: The wiring does not close');
 });
 
 test('design sheet: a format this app does not read is refused at import, and a stored copy opens with the refusal alone', async ({
@@ -2103,12 +2286,12 @@ test('design sheet: a format this app does not read is refused at import, and a 
     buffer: Buffer.from(JSON.stringify(doc)),
   });
   const sentence =
-    'format version 3 is not one this app reads (it reads documents with no format version, and ' +
-    'format version 2)';
+    'has format version 3. This app reads format version 2 and sheets with no version. Save the ' +
+    'sheet in format version 2, or use a version of the app that reads it.';
   await load.setInputFiles(file('future.json', future));
   const refusal = page.locator('.qa.error');
-  await expect(refusal).toContainText(`${sentence} — nothing was imported`);
-  await expect(refusal).not.toContainText('malformed');
+  await expect(refusal).toContainText(`is not imported. The sheet ${sentence}`);
+  await expect(refusal).not.toContainText('cannot read');
   await expect(refusal).not.toContainText('stored copy');
 
   // A child in that format, embedded in a sheet this app reads, refuses the whole import alike.
@@ -2124,8 +2307,8 @@ test('design sheet: a format this app does not read is refused at import, and a 
       blocks: [{ name: 'a', doc: future }],
     }),
   );
-  await expect(refusal).toContainText(`block "a": ${sentence} — nothing was imported`);
-  await expect(refusal).not.toContainText('malformed');
+  await expect(refusal).toContainText(`is not imported. Block a ${sentence}`);
+  await expect(refusal).not.toContainText('cannot read');
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-import]')).toHaveCount(0);
   await closeSettings(page);
@@ -2141,13 +2324,16 @@ test('design sheet: a format this app does not read is refused at import, and a 
   await expectInLibrary(page, 'future');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.shead select.rm option', { hasText: sentence })).toHaveCount(1);
+  const stored =
+    'format version 3 is not one this app reads (it reads documents with no format version, and ' +
+    'format version 2)';
+  await expect(sp.locator('.shead select.rm option', { hasText: stored })).toHaveCount(1);
   await expect(
     sp.locator('.shead select.rm option', { hasText: 'From a later build' }),
   ).toHaveCount(0);
-  await pickSheet(sp, sentence);
+  await pickSheet(sp, stored);
   const shown = sp.locator('[data-refused]');
-  await expect(shown).toContainText(sentence);
+  await expect(shown).toContainText(stored);
   await expect(shown).toContainText('a stored copy is kept as it was stored');
   await expect(sp.locator('[data-feasibility]')).toHaveCount(0);
   await expect(sp.locator('.sheet strong')).toHaveCount(0);
@@ -2463,9 +2649,10 @@ test('design sheet: a solved param whose search fails shows no number, nor does 
   await addSheet(page);
   await pickSheet(page, 'Failed search');
   const sheet = page.locator('.sheet').first();
-  // The check that reads nothing withheld is evaluated; the one that reads z is neither pass nor
-  // fail.
-  await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
+  // The check that reads nothing withheld is evaluated, and so is the region check that the engine
+  // adds to the device; the one that reads z is neither pass nor fail.
+  await expect(sheet.locator('.srules tr.st-pass[data-check="upos"]')).toHaveCount(1);
+  await expect(sheet.locator('.srules tr.st-pass[data-check="region"]')).toHaveCount(1);
   await expect(sheet.locator('.srules tr.st-fail')).toHaveCount(0);
   await expect(sheet.locator('.srules tr.st-na')).toHaveCount(1);
   // The solved field shows no number, and neither do the equations that read it: they read
@@ -2498,10 +2685,19 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   // Beyond a goal of 3 the search finds no root: those cells have no answer, so they read
   // undetermined, never as a failed requirement; below it every requirement holds.
   await expect(map).toHaveAttribute('data-map-verdicts', /^feasible:\d+ undetermined:\d+$/);
-  // The caption and the legend say the same as the cells: no decided cell fails a requirement,
-  // and an undetermined cell names none.
-  await expect(sp.locator('[data-map-caption]')).toHaveText(
-    'No hard requirement fails where this plane is decided. A cell that reads undetermined names no requirement.',
+  // The caption and the legend say the same as the cells: no cell with a design fails a
+  // requirement, and the others are counted with their reason.
+  const caption = sp.locator('[data-map-caption]');
+  await expect(caption).toHaveText(
+    /^No hard requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
+  );
+  // "why" opens the text of one of those cells, which it names, with the fix.
+  await caption.locator('[data-stop-why] summary').click();
+  await expect(caption.locator('[data-stop-why] p').first()).toHaveText(
+    /^This is the reason at goal\s=\s\S+ and Ib\s=\s.+\.$/,
+  );
+  await expect(caption.locator('[data-stop-why] p').last()).toHaveText(
+    'Widen the search range of x.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
     /margin 0 to \+60\u00a0%, faint to strong$/,
@@ -2510,12 +2706,12 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
     /undetermined$/,
     /the design as set$/,
   ]);
-  // Under the pointer, an undetermined cell says why, in the words the verdict itself gives.
+  // Under the pointer, an undetermined cell says why and what to change.
   const box = (await map.boundingBox())!;
   await map.hover({ position: { x: box.width - 3, y: box.height / 2 } });
   await expect(map).toHaveAttribute(
     'title',
-    /: undetermined\nThe verdict is undetermined, because /,
+    /: undetermined\nx has no solution in its search range\.\nWiden the search range of x\.$/i,
   );
 });
 
@@ -2572,7 +2768,14 @@ test('design sheet: a sweep across the end of the table says where the table end
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('VD');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
-  await expect(sp.locator('[data-sweep-window]')).toContainText('the table ends');
+  const ends = sp.locator('[data-sweep-window]');
+  await expect(ends).toContainText(
+    'Above 1.2\u00a0V, the device of this sheet is outside its table.',
+  );
+  await ends.locator('[data-stop-why] summary').click();
+  await expect(ends).toContainText(
+    'The table holds drain-source voltages from 0\u00a0V to 1.2\u00a0V.',
+  );
 
   // On the map, the cells past the table's end have no answer, and say why under the pointer.
   await sp.locator('.swsel2 select').selectOption('gm_id');
@@ -2581,8 +2784,11 @@ test('design sheet: a sweep across the end of the table says where the table end
   await expect(sp.locator('[data-map-legend]')).toContainText('undetermined');
   const box = (await canvas.boundingBox())!;
   await canvas.hover({ position: { x: box.width - 3, y: box.height / 2 } });
-  // The cell's place and verdict, then its read beyond the table.
-  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\n(?:[^\n]+\n)?vds = /);
+  // The cell's place and verdict, then its reason and what to change.
+  await expect(canvas).toHaveAttribute(
+    'title',
+    /^VD = [^\n]+: undetermined\nThe device of this sheet is outside its table\.\nChange VD, or load a table /,
+  );
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',
@@ -2681,7 +2887,7 @@ test('design sheet: each device’s operating point, the current at each imposed
   // Every wire's voltage and how it was found: an imposed wire, or the devices it was reached through.
   await sheetTab(sp, 'details');
   const wires = sp.locator('[data-wires]');
-  await wires.locator('summary').click();
+  await wires.locator('> summary').click();
   await expect(wires.locator('[data-wire="gnd"]')).toContainText('ground');
   await expect(wires.locator('[data-wire="tail"] .wvia')).toContainText(/^from /);
   await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/\u00a0m?V$/);

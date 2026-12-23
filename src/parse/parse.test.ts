@@ -258,7 +258,62 @@ L,VGS,ID,GM
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.errors[0].kind).toBe('incomplete-grid');
+      expect(res.errors[0].message).toBe(
+        'The file has no line at L = 60\u00a0nm and VGS = 500\u00a0mV. A table needs one line for ' +
+          'each combination of its L and VGS values. Add the missing line.',
+      );
     }
+  });
+
+  it('names the two lines of a repeated point, counting comments and blank lines', () => {
+    const at = (rows: string) => {
+      const res = parseMostabCsv(`# device: n\n\nL,VGS,VBS,ID,GM\n${rows}`);
+      return res.ok ? undefined : res.errors[0];
+    };
+    const twice = at('3e-8,0.3,-0.1,1,1\n# note\n3e-8,0.3,-0.1,2,2\n');
+    expect(twice?.kind).toBe('duplicate-grid-point');
+    expect(twice?.location).toBe('line 6');
+    // A vbs column is read as vsb with its sign turned, and named as the file holds it.
+    expect(twice?.message).toContain(
+      'Lines 4 and 6 are both at L = 30\u00a0nm, VBS = \u2212100\u00a0mV and VGS = 300\u00a0mV.',
+    );
+    // A repeated line can fill the count of a grid with a missing one, and comes first.
+    expect(
+      at('3e-8,0.3,0,1,1\n3e-8,0.5,0,1,1\n6e-8,0.3,0,1,1\n6e-8,0.3,0,1,1\n')?.message,
+    ).toContain('Lines 6 and 7 are both at');
+  });
+
+  it('names an axis value written two ways, rather than the grid point it leaves empty', () => {
+    const res = parseMostabCsv(
+      'L,VGS,ID\n3e-8,0.3,1\n3e-8,0.5,1\n6e-8,0.30000000000000004,1\n6e-8,0.5,1\n',
+    );
+    expect(res.ok).toBe(false);
+    if (!res.ok)
+      expect(res.errors[0].message).toContain(
+        'The column VGS holds 0.3 and 0.30000000000000004, which are almost equal.',
+      );
+  });
+
+  it('tells a value rounded two ways from a fine sweep with a line missing', () => {
+    const message = (rows: string) => {
+      const res = parseMostabCsv(`L,VGS,ID\n${rows}`);
+      return res.ok ? undefined : res.errors[0].message;
+    };
+    // The two values read alike at four digits, and no length holds both.
+    expect(
+      message('3e-8,0,1\n3e-8,0.33333,1\n3e-8,1.8,1\n6e-8,0,1\n6e-8,0.333333,1\n6e-8,1.8,1\n'),
+    ).toContain('The column VGS holds 0.33333 and 0.333333, which are almost equal.');
+    // One length holds both, so they are two points, and the missing one is told apart.
+    expect(message('3e-8,0,1\n3e-8,1.0001,1\n3e-8,1.0002,1\n6e-8,0,1\n6e-8,1.0001,1\n')).toContain(
+      'The file has no line at L = 60\u00a0nm and VGS = 1.0002\u00a0V.',
+    );
+  });
+
+  it('names both headers of a column given twice', () => {
+    const res = parseMostabCsv('L,VGS,VSB,VBS,ID\n1,1,1,1,1\n');
+    expect(res.ok).toBe(false);
+    if (!res.ok)
+      expect(res.errors[0].message).toContain('The columns VSB and VBS are both read as vsb.');
   });
 
   it('fails on a header with no axis columns', () => {
@@ -270,7 +325,10 @@ L,VGS,ID,GM
   it('fails on a ragged data row', () => {
     const res = parseMostabCsv('L,VGS,ID\n1e-8,0.3,1\n1e-8,0.5\n');
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.errors[0].kind).toBe('ragged-row');
+    if (!res.ok) {
+      expect(res.errors[0].kind).toBe('ragged-row');
+      expect(res.errors[0].message).toContain('Line 3 has 2 cells, and the header has 3 columns.');
+    }
   });
 
   it('fails on empty input (no header)', () => {

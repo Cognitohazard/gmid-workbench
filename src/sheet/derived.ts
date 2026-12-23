@@ -143,13 +143,9 @@ export function legacyFeasible(
  *  marks as assumed (the point has no answer, but feasibility is read on the design as sized). */
 const quietToday = (i: Item): boolean =>
   i.status === 'failed' &&
-  // A check whose operator is not known, which today's result judged as an equality that passed.
-  ((i.kind === 'requirement' &&
-    i.cause.kind === 'not-read' &&
-    i.cause.data.classified === 'pass') ||
-    (i.kind === 'value' &&
-      i.cause.kind === 'cannot-evaluate' &&
-      i.cause.data.why === 'not-defined') ||
+  ((i.kind === 'value' &&
+    i.cause.kind === 'cannot-evaluate' &&
+    i.cause.data.why === 'not-defined') ||
     (i.cause.kind === 'not-determined' &&
       i.cause.data.why === 'assumed-level' &&
       i.cause.data.stage === undefined));

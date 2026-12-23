@@ -802,12 +802,12 @@ describe('a node only gates touch', () => {
       checks: [],
     };
     expect(nodesProblems(doc).map((w) => `${w.severity}: ${w.message}`)).toContain(
-      'warning: node vb is touched only by gates (block "a" g, block "b" g), so nothing on the sheet ' +
-        'sets its voltage — hold it in levels, make it a port, or connect the device that drives it',
+      'warning: Only gates connect to node vb, so nothing sets its voltage. Impose a voltage on it, ' +
+        'make it a port, or connect the device that drives it.',
     );
     expect(
       nodesProblems({ ...doc, ports: ['vb'] }).some((w) =>
-        w.message.includes('touched only by gates'),
+        w.message.includes('Only gates connect'),
       ),
     ).toBe(false);
   });
@@ -1374,7 +1374,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
     expect(landed.nodes?.state).toBe('checked-clean');
     // No gate-source voltage in the search range reaches 5 V: the solve finds no solution.
     const failed = runSheet(parent(5), t);
-    expect(failed.warnings.some((w) => /found no solution/.test(w.message))).toBe(true);
+    expect(failed.warnings.some((w) => /^No value of gx /.test(w.message))).toBe(true);
     expect(failed.nodes?.state).toBe('not-evaluated');
     expect(wiring(failed)).toEqual([]);
   });
@@ -1410,7 +1410,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
     expect(r.warnings.filter((w) => w.rule === 'sheet-nodes' && w.severity === 'error')).toEqual(
       [],
     );
-    expect(r.warnings.some((w) => /found no solution/.test(w.message))).toBe(true);
+    expect(r.warnings.some((w) => /^No value of gi /.test(w.message))).toBe(true);
     expect(r.nodes?.state).toBe('not-evaluated');
     expect(wiring(r)).toEqual([]);
   });
@@ -1504,7 +1504,7 @@ describe('a parent that composes a child stating wiring states its own and maps 
         .filter((w) => w.rule === 'sheet-nodes' && w.severity === 'error')
         .map((w) => w.message),
     ).toEqual([
-      expect.stringMatching(/^block "a": the child states wiring and this sheet states none/),
+      expect.stringMatching(/^Block a: the child states wiring and this sheet states none/),
     ]);
     expect(r.feasible).toBe(false);
     const mapped = { ...byRef, blocks: [{ name: 'a', ref: 'lib/cs', ports: { in: null } }] };
@@ -1622,7 +1622,9 @@ describe('a child result read back from its tree is walked as the settled tree h
     // finding against it: said once, on the settled tree, however many probes read the result back.
     expect(r.nodes?.state).toBe('checked-with-findings');
     expect(wiring(r)).toHaveLength(1);
-    expect(wiring(r)[0].message).toMatch(/^the wiring does not close .* disputed by b\.gs\./);
+    expect(wiring(r)[0].message).toMatch(
+      /^The wiring does not close, .* The gate-source voltage of transistor b puts node /,
+    );
     const ref = evaluateSheet(fixedAt(parent, r), t, (id) => (id === 'still' ? t : undefined));
     for (const name of ['a', 'b']) {
       expect(reportOf(r, name)).toBe(reportOf(ref, name));
@@ -1727,7 +1729,7 @@ describe("both seams count the netlist's structural findings in the wiring verdi
       checks: [],
     };
     expect(validateSheet(doc).map((w) => w.message)).toEqual([
-      expect.stringMatching(/^node g is touched only by gates/),
+      expect.stringMatching(/^Only gates connect to node g, so nothing sets its voltage/),
     ]);
     const direct = runSheet(doc, t);
     const tt = { ...t, id: { device: t.id.device, condition: { corner: 'tt', temp: 27 } } };
@@ -1985,7 +1987,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       ),
       block(
         'sink',
-        leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd' }, [
+        // These tests are about where the node is found, which may be too low for the sink to stay
+        // in saturation.
+        leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', region: 'none' }, [
           ['Id', 1e-5],
           ['vd', 0.5],
         ]),
@@ -2112,10 +2116,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         `the wiring for node x — ${why}`,
     ]);
     expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'author', because: 'no-crossing' });
-    expect(errors(r)[0]).toContain(
-      `found no solution in [0.6\u00a0V, 0.8\u00a0V] (the author's range — ${why})`,
+    expect(errors(r)[0]).toMatch(
+      /^No value of V_x from 0\.6\u00a0V to 0\.8\u00a0V makes .* Widen the search range of V_x\.$/,
     );
-    expect(errors(r)[0]).toContain('Move or widen min/max to bracket one');
     expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
   });
 
@@ -2131,14 +2134,13 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       endsRead: true,
     });
     const [message] = errors(r);
+    expect(message).toMatch(/^No value of V_x makes the left side equal to the right side\./);
     expect(message).toContain(
-      'found no solution in [0\u00a0V, 1.8\u00a0V] (the range its node can take, between node gnd ' +
-        "and node vdd, after the author's range [−0.5\u00a0V, 0.8\u00a0V])",
+      'The search range on the sheet, from −0.5\u00a0V to 0.8\u00a0V, holds no solution. The engine ' +
+        'then searched the physical range. The engine searched from 0\u00a0V to 1.8\u00a0V, the whole ' +
+        'range node x can take.',
     );
-    expect(message).toContain(
-      'The circuit allows the node no other voltage. The engine found no solution there, and this ' +
-        'is not a proof that none exists',
-    );
+    expect(message).toContain('This is not a proof.');
     // Finding no crossing is not shown to be no solution: the point has no answer, with the
     // solver's message, and the verdict is undetermined.
     expect(r.point).toEqual({ sized: false, state: 'no-answer', error: message });
@@ -2149,7 +2151,6 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     const runs = runConditions(follower([-0.5, 0.8], { VG: 0.4 }), device, [tt], () => undefined);
     expect(runs[0].points[0]).toEqual({
       state: 'no-answer',
-      error: message,
       verdict: runs[0].result?.verdict,
     });
     expect(runs[0].result?.verdict?.verdict).toBe('undetermined');
@@ -2164,7 +2165,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // Held, the follower is sized from its width and its current, and its table shows the gate
     // voltage rising with the node through both its drain and its body: proved, no operating point.
     expect(sizedVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
-    expect(held.rangeEnds?.[0].error).toContain('found no solution in [0\u00a0V, 1.8\u00a0V]');
+    expect(held.rangeEnds?.[0].error).toContain(
+      'It is above zero at both ends, so no solution exists.',
+    );
   });
 
   it('names the last of two failed searches as the solve outcome, whichever failed first', () => {
@@ -2199,7 +2202,10 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // what is left says nothing about the stretch it could not read.
     const r = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), t);
     expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: false });
-    expect(errors(r)[0]).toContain('an end of the search read a device beyond its table');
+    expect(errors(r)[0]).toContain(
+      'The range node x can take is from 0\u00a0V to 1.8\u00a0V. Above 0.9\u00a0V, transistor m is outside ' +
+        'its table.',
+    );
     expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
     // The other end too: a table whose drain sweep stops at 1.2 V has no `m` at V_x = 0.
     const short = generateDemoDevice({
@@ -2271,13 +2277,25 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   it('bounds a node under a gate only by what holds it there, never by where a moving neighbour sat', () => {
     // Two stacked followers: `u` is the source of `top`, `l` the source of `m`, both solved. The
     // range end lowers both gates, and both nodes fall far below where the design point put them;
-    // each is bounded by where the other can land — its own range — and finds its root.
+    // each is bounded by where the other can land — its own range — and finds its root. That low,
+    // the devices leave saturation, which this test allows.
     const nl = (vsb: boolean) =>
-      leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', ...(vsb ? { vsb: 'vs' } : {}) }, [
-        ['Id', 1e-5],
-        ['vd', 0.5],
-        ['vs', 0.2],
-      ]);
+      leaf(
+        'n',
+        {
+          L: '0.5e-6',
+          id: 'Id',
+          gm_id: '10',
+          vds: 'vd',
+          region: 'none',
+          ...(vsb ? { vsb: 'vs' } : {}),
+        },
+        [
+          ['Id', 1e-5],
+          ['vd', 0.5],
+          ['vs', 0.2],
+        ],
+      );
     const stacked: SheetDoc = {
       title: 'two stacked followers',
       polarity: 'n',

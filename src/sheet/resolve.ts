@@ -6,7 +6,7 @@
 // unresolved, which evaluation refuses to size. Zero DOM; the library map is injected.
 
 import type { QAWarning } from '../types';
-import { MAX_BLOCK_DEPTH, PATH_SEP, type SheetDoc, type SheetBlock } from './types';
+import { MAX_BLOCK_DEPTH, PATH_SEP, withFound, type SheetDoc, type SheetBlock } from './types';
 
 /** One sheet the resolver can hand out: `path` is its library id — `folder/name`, no
  *  extension (curated sheets use their on-disk location; runtime-loaded sheets live
@@ -98,9 +98,11 @@ export function resolveSheetRefs(doc: SheetDoc, refs: SheetRefIndex): ResolveRes
 /** Materialize refs when an index is supplied; otherwise pass the doc through — the shape every
  *  entrypoint that takes an optional `refs` opens with. The resolver's failures are error
  *  warnings, so an unresolved ref rides the same fail-closed channel as a validation error
- *  wherever this is used. */
+ *  wherever this is used. Each choice given to the search is at the value found for it (withFound),
+ *  so the document is one to evaluate and never one to store. */
 export function resolvedSheet(doc: SheetDoc, refs?: SheetRefIndex): ResolveResult {
-  return refs ? resolveSheetRefs(doc, refs) : { doc, warnings: [] };
+  const r = refs ? resolveSheetRefs(doc, refs) : { doc, warnings: [] };
+  return { ...r, doc: withFound(r.doc) };
 }
 
 function resolveDoc(

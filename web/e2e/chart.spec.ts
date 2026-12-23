@@ -245,7 +245,11 @@ test('templates: the menu only offers plots the active device can compute', asyn
   await expect(page.locator('.grid .panel').last().locator('.perr')).toHaveCount(0);
 });
 
-test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({ page }) => {
+test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemo(page);
   await page.locator('[data-view="sizer"]').click();
@@ -280,7 +284,16 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
-  await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
+  await expect(sizer.locator('.bnote')).toHaveText(
+    'VDS = 5\u00a0V is outside the table. The transistor is read at VDS = 1.2\u00a0V, where the ' +
+      'table ends.',
+  );
+  // The copied report says it too.
+  await sizer.getByRole('button', { name: 'copy' }).click();
+  expect((await page.evaluate(() => navigator.clipboard.readText())).split('\n')).toContain(
+    '# warning: vds = 5 V is outside the table. The transistor is read at vds = 1.2 V, where the ' +
+      'table ends.',
+  );
   await sizer.locator('.bax input').first().fill('800m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bnote')).toHaveCount(0);
@@ -564,6 +577,34 @@ test('near-constant X (gm/ID swept over L) draws with a non-fatal warning', asyn
   await page.locator('.viewbar .axis select').selectOption('l'); // gm/ID barely varies along L
   await expect(p0.locator('.pwarn')).toContainText(/nearly constant/i);
   await expect(p0.locator('canvas')).toBeVisible(); // non-fatal — the chart still draws
+});
+
+test('one gm/ID at several gate voltages: the Sizer and the charts say which one they read', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-folded.mostab.csv');
+  await confirmImport(page);
+  const note = page.locator('.grid .panel').first().locator('.pwarn');
+  await expect(note).toContainText('several VGS give the same gm/ID');
+  // A phone has no tooltip, so the note shows all of its text there.
+  await page.setViewportSize({ width: 400, height: 900 });
+  await expect(note).toContainText('so it has a step.');
+  expect(await note.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await page.locator('[data-view="sizer"]').click();
+  const sizer = page.locator('aside.sizer');
+  const gmId = sizer.locator('[data-bind="gm_id"] input');
+  const warns = sizer.locator('.warns').first();
+  await gmId.fill('20');
+  await sizer.locator('[data-bind="id"] input').fill('10u');
+  await expect(warns).toContainText('at 3 gate voltages');
+  await expect(warns).toContainText('the nearest to strong inversion');
+  await gmId.fill('25');
+  await expect(warns).toContainText('times as wide');
+  await gmId.fill('12');
+  await expect(sizer.locator('.warns').filter({ hasText: 'gate voltages' })).toHaveCount(0);
 });
 
 test('a panel that does not fan L exposes an L bias slider (no silent first-L bias)', async ({

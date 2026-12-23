@@ -12,47 +12,55 @@ import type { DeviceTable, ImportError, ImportHints, ImportResult, QAWarning } f
 import { mostabHeaderKeys, parseMostabCsv } from '../parse';
 import { REQUIRED_KEYS } from '../namespace';
 import { canonicalizeTable, validate } from '../qa';
+import { andList } from '../units';
 
-/** The missing-required errors for a set of canonical column keys (empty if none). */
-function missingRequired(keys: readonly string[], location?: string): ImportError[] {
+/** The error of a file whose header lacks a required column; empty when none is missing. */
+function missingRequired(keys: readonly string[]): ImportError[] {
   const missing = REQUIRED_KEYS.filter((k) => !keys.includes(k));
   if (!missing.length) return [];
+  const none = `${missing.slice(0, -1).join(', ')}${missing.length > 1 ? ' or ' : ''}${missing.at(-1)}`;
   return [
     {
       kind: 'missing-required',
-      message: `missing required column(s): ${missing.join(', ')}`,
-      location,
+      message: `The file has no ${none} column. A table needs the columns ${andList(REQUIRED_KEYS)}.`,
     },
   ];
 }
 
+/** What the parser finds in a file with no vgs column because of that alone: no axis to sweep, and
+ *  rows that repeat a point. */
+const WITHOUT_VGS: ReadonlySet<string> = new Set([
+  'no-axes',
+  'incomplete-grid',
+  'duplicate-grid-point',
+]);
+
 /**
  * Import mostab CSV text/bytes into a Dataset: parse, canonicalize every table,
- * reject any table missing a required column, and attach the QA warnings. On a
- * parse failure the parser's ImportError list is returned unchanged. Optional
- * axes (l, vds, vsb) are NOT required here — a consumer that needs a particular
+ * reject any table missing a required column, and attach the QA warnings. A file is refused with
+ * every independent defect it has: the required columns it lacks, then what stopped the parser.
+ * Optional axes (l, vds, vsb) are NOT required here — a consumer that needs a particular
  * axis (e.g. a family chart over l) handles its absence itself.
  */
 export function importMostab(input: string | Uint8Array, hints?: ImportHints): ImportResult {
   const parsed = parseMostabCsv(input, hints);
-  if (!parsed.ok) {
-    // A parse failure (e.g. an incomplete grid) must not mask an independent
-    // header defect: re-scan just the header and report a missing required
-    // column alongside, so the user sees every defect the file actually has.
-    const keys = mostabHeaderKeys(input);
-    const alsoMissing = keys.length ? missingRequired(keys) : [];
-    return alsoMissing.length ? { ok: false, errors: [...parsed.errors, ...alsoMissing] } : parsed;
+  const keys = mostabHeaderKeys(input);
+  const missing = keys.length ? missingRequired(keys) : [];
+  if (!parsed.ok || missing.length) {
+    const others = parsed.ok ? [] : parsed.errors;
+    return {
+      ok: false,
+      errors: [
+        ...missing,
+        ...others.filter((e) => keys.includes('vgs') || !keys.length || !WITHOUT_VGS.has(e.kind)),
+      ],
+    };
   }
   // canonicalizeTable folds the value columns to magnitudes only when the source
   // declared a signed polarity (meta.polarity.signedInput, set by the parser from
   // `# polarity: p`); otherwise it is a no-op and the QA pass below FLAGS a signed
   // PMOS dump rather than silently folding an undeclared one.
   const tables = parsed.dataset.tables.map(canonicalizeTable);
-
-  const errors: ImportError[] = tables.flatMap((t) =>
-    missingRequired([...t.grid.quantities.keys()], t.id.device),
-  );
-  if (errors.length) return { ok: false, errors };
 
   const warnings = [
     ...parsed.dataset.warnings,

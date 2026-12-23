@@ -6,7 +6,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { spiceProcessCard, spiceProcessOf } from './spiceprocess';
+import {
+  sameSpiceTransistor,
+  spiceModelFacts,
+  spiceProcessCard,
+  spiceProcessOf,
+} from './spiceprocess';
 import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
 import { resolveSheetRefs, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
@@ -76,6 +81,73 @@ describe('the process forms match the deck builder', () => {
     expect(spiceProcessOf('ihp-sg13g2')).toBeUndefined();
     expect(spiceProcessOf('')).toBeUndefined();
     expect(spiceProcessOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('what a model name of a netlist stands for', () => {
+  const mos = (polarity: 'n' | 'p', unit: number) => ({
+    kind: 'mos',
+    polarity,
+    unit,
+    width: 'all-fingers',
+  });
+
+  it('is a transistor with its channel type and the unit of its sizes', () => {
+    for (const [name, polarity] of [
+      ['sky130_fd_pr__nfet_01v8', 'n'],
+      ['sky130_fd_pr__nfet_01v8_lvt', 'n'],
+      ['sky130_fd_pr__nfet_03v3_nvt', 'n'],
+      ['SKY130_FD_PR__PFET_01V8_HVT', 'p'],
+      ['sky130_fd_pr__pfet_g5v0d10v5', 'p'],
+      ['sky130_fd_pr__special_nfet_01v8', 'n'],
+    ] as const)
+      expect(spiceModelFacts(name), name).toEqual(mos(polarity, 1e-6));
+    for (const [name, polarity] of [
+      ['nfet_03v3', 'n'],
+      ['pfet_03v3_dss', 'p'],
+      ['nfet_06v0_nvt', 'n'],
+      ['pmos_3p3', 'p'],
+      ['nmos_6p0_nat', 'n'],
+    ] as const)
+      expect(spiceModelFacts(name), name).toEqual(mos(polarity, 1));
+  });
+
+  it('is a capacitor or a resistor, by the names of the process', () => {
+    for (const name of ['sky130_fd_pr__cap_mim_m3_1', 'cap_mim_2f0_m4m5_noshield', 'cap_nmos_03v3'])
+      expect(spiceModelFacts(name), name).toEqual({ kind: 'C' });
+    for (const name of ['sky130_fd_pr__res_high_po_0p35', 'ppolyf_u_1k', 'nplus_u', 'rm1', 'tm6k'])
+      expect(spiceModelFacts(name), name).toEqual({ kind: 'R' });
+  });
+
+  it('is unknown for another process, and for a transistor with other nodes or another unit', () => {
+    for (const name of [
+      'sg13_lv_nmos',
+      'nch',
+      'nmos',
+      'sky130_fd_pr__rf_pfet_01v8_aF02W1p68L0p15',
+      'sky130_fd_pr__nfet_20v0',
+      'sky130_fd_pr__pnp_05v5_W0p68L0p68',
+      'npn_10p00x10p00',
+      'sky130_fd_sc_hd__inv_1',
+    ])
+      expect(spiceModelFacts(name), name).toBeUndefined();
+  });
+});
+
+describe('two names of transistors', () => {
+  it('are one device where they are equal, and two where one process has both', () => {
+    const N = 'sky130_fd_pr__nfet_01v8';
+    expect(sameSpiceTransistor(N, N.toUpperCase())).toBe(true);
+    expect(sameSpiceTransistor('nch_mac', 'NCH_MAC')).toBe(true);
+    expect(sameSpiceTransistor(N, `${N}_lvt`)).toBe(false);
+    expect(sameSpiceTransistor('nfet_03v3', 'nfet_06v0')).toBe(false);
+    expect(sameSpiceTransistor(N, 'nfet_03v3')).toBe(false);
+  });
+
+  it('are not told apart where the process names one device in two ways, or is not known', () => {
+    expect(sameSpiceTransistor('nfet_03v3', 'nmos_3p3')).toBeUndefined();
+    expect(sameSpiceTransistor('nch_lvt', 'nch_lvt_mac')).toBeUndefined();
+    expect(sameSpiceTransistor('my nmos', 'sky130_fd_pr__nfet_01v8')).toBeUndefined();
   });
 });
 

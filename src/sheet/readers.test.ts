@@ -70,18 +70,21 @@ group('an equation that reads a name no entry declares', () => {
     expect(givesValue(res, 'Av')).toBe(true);
   });
 
-  it('gives no point to differentiate around, in both sensitivity views', () => {
+  it('gives no point to differentiate around, in both sensitivity views, and says why', () => {
+    const cause =
+      'The statements of the sheet do not determine one design. Nothing defines undeclared_name, ' +
+      'which ghost reads. Define undeclared_name, or change ghost.';
     const knobs = sheetSensitivities(ghost, table, undefined, { refs: REFS, params: ['gm_id_in'] });
     expect(knobs.map((k) => k.error)).toEqual([
-      'the sheet does not evaluate at its own values, so there is no point to differentiate ' +
-        'around — fix the evaluation first',
+      'The sheet does not evaluate at its own values, so there is no point to differentiate ' +
+        `around. ${cause}`,
     ]);
     expect(
       sheetSensitivities(soft(ota), table, undefined, { refs: REFS, params: ['gm_id_in'] })[0]
         .error,
     ).toBeUndefined();
     expect(devicePropertySensitivities(ghost, table, undefined, { refs: REFS }).error).toBe(
-      'The sheet does not evaluate at its own values.',
+      `The sheet does not evaluate at its own values. ${cause}`,
     );
     expect(
       devicePropertySensitivities(soft(ota), table, undefined, { refs: REFS }).error,

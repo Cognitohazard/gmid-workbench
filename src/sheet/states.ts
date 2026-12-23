@@ -3,10 +3,11 @@
 // read from the list by four rules. Pure data and pure functions: what a reader sees is built from
 // these in one place (describe.ts), never written by the code that produces them.
 
-import type { EntryProblem, NetlistAbout, OutsideTable } from '../types';
+import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SolveRange } from './types';
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
+import type { NoNumber } from './nonumber';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -40,16 +41,6 @@ export type UnresolvedDevice =
   | 'no-type'
   /** The same, where several are: the designer binds it to one (`candidates`). */
   | 'unchosen';
-
-/** How the engine says, in a block's message, why its device gives no table. */
-export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
-  'not-loaded': 'has no table loaded',
-  'not-at-condition': 'has no table loaded at this condition',
-  ambiguous: 'has more than one table that claims this condition',
-  incompatible: 'has tables that do not sweep the same axes',
-  'no-type': 'no device of that type is loaded',
-  unchosen: 'several devices of that type are loaded; bind it to one',
-};
 
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */
@@ -91,20 +82,18 @@ export interface NotReadData {
     readonly problem: EntryProblem;
     readonly relation?: 'designConstraint' | 'solveFor';
   };
-  /** For a check whose operator the engine does not know: how the evaluation classified it all
-   *  the same, judged as an equality, which today's feasibility reads (legacyFeasible). */
-  readonly classified?: 'pass' | 'fail';
   /** Set where the finding came from validating the document before it was evaluated, rather
    *  than from the evaluation. */
   readonly stage?: 'validation';
 }
 
-/** A sheet whose decisions do not determine one design: one missing, one made twice, or a level
- *  it marks as assumed. `names` are the params or wires involved. */
 /** A read beyond a device's table, with the value on the sheet that sets the quantity it asked
  *  for, where that is one value the designer types. */
 export type OutsideTableData = OutsideTable & { readonly setBy?: string };
 
+/** A sheet whose decisions do not determine one design: one missing, one made twice, a level it
+ *  marks as assumed, or a choice given to the search with no value found for it (`not-found`).
+ *  `names` are the params or wires involved. */
 export interface NotDeterminedData {
   readonly why:
     | 'decision-missing'
@@ -115,6 +104,7 @@ export interface NotDeterminedData {
     | 'netlist'
     | 'loop'
     | 'operating-range'
+    | 'not-found'
     | StructureWhy;
   readonly names: readonly string[];
   readonly message: string;
@@ -134,6 +124,9 @@ export interface NotDeterminedData {
     readonly name: string;
     readonly fields: readonly RelationField[];
   }[];
+  /** For a typed voltage that carries no class: the devices whose sizing reads it, by block path
+   *  (`givens` for the sheet's own). */
+  readonly sizes?: readonly string[];
   /** For findings of the netlist check: each finding, in the order raised, with its problem and
    *  the wires and devices it is about (devices by block path, `givens` for the sheet's own); for
    *  a selector, the param. */
@@ -148,7 +141,8 @@ export interface NotDeterminedData {
  *  are not a legal pair, or an expression gives no finite number. `name` is the quantity, column or
  *  expression; `reason` is the evaluation's own words for it. */
 export interface CannotEvaluateData {
-  readonly why: 'no-sweep' | 'no-column' | 'illegal-pair' | 'not-finite' | 'not-defined' | 'syntax';
+  readonly why:
+    'no-sweep' | 'no-bias' | 'no-column' | 'illegal-pair' | 'not-finite' | 'not-defined' | 'syntax';
   readonly name: string;
   readonly reason: string;
   /** For a requirement: which side gave no number. */
@@ -173,15 +167,29 @@ export interface CannotEvaluateData {
    *  beyond its table. */
   readonly by?: ItemRef;
   readonly outside?: OutsideTable;
-  /** For the check a declared region adds: the device it tests, and what gave no number: the
-   *  device, which is not sized, or its drain-source voltage or vdsat. */
-  readonly region?: { readonly device: string; readonly missing: 'device' | 'vds' | 'vdsat' };
+  /** For the check of a region requirement: the device it tests, and what gave no number: the
+   *  device, which is not sized, or its drain-source voltage or vdsat. `byDefault` where the sheet
+   *  states no region, so the requirement is the default one, saturation. */
+  readonly region?: {
+    readonly device: string;
+    readonly missing: 'device' | 'vds' | 'vdsat';
+    readonly byDefault?: true;
+  };
   /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
    *  simplification, not by the device's own connection. */
   readonly bySimplification?: true;
-  /** For an equation that gives no number: the names it reads, among the sheet's values, that
-   *  give no number themselves. Empty where each gives one, so its own arithmetic gives none. */
+  /** For a device whose table does not sweep an axis (`no-sweep`), or whose givens state no value on
+   *  one (`no-bias`): the value asked for and what the table holds, on each. */
+  readonly gaps?: readonly AxisGap[];
+  /** For a device whose given gives no number: the given, and its expression as the sheet writes
+   *  it. */
+  readonly given?: { readonly quantity: string; readonly expression: string };
+  /** For an equation that gives no number: the names it reads that have no number themselves.
+   *  Absent where each has one, so its own arithmetic gives none. */
   readonly notFinite?: readonly string[];
+  /** For an expression that gives no number though every name it reads has one: the operation
+   *  inside it that gives none. */
+  readonly operation?: NoNumber;
   /** For a block that is not evaluated because a value its parent sets for it gives no number:
    *  the block's own params that value is for. */
   readonly inputs?: readonly string[];
@@ -432,9 +440,11 @@ export interface FailsData {
   readonly hard: boolean;
   /** The unit of the two sides, where the sheet declares one for a name either side is. */
   readonly unit?: string;
-  /** For the check a declared region adds: the region. Its left side is the magnitude of the
+  /** For the check of a region requirement: the region. Its left side is the magnitude of the
    *  device's drain-source voltage, its right side the device's vdsat, both in volts. */
   readonly region?: Region;
+  /** The sheet states no region for the device, so `region` is the default one, saturation. */
+  readonly regionByDefault?: true;
 }
 
 /** The closed list of causes, each with its data. */
@@ -553,9 +563,16 @@ export type Status =
 
 export type Item = ItemRef & Status;
 
-/** A failed item a withheld one depends on, with the kind of its cause. */
+/** A failed item a withheld one depends on, with the kind of its cause, and with why its device
+ *  gives no table where that is the cause (NotReadData.device). `unfound` where it is a choice with
+ *  no value found for it. */
 export type WithheldOn =
-  | (ItemRef & { readonly cause: CauseName; readonly frame?: undefined })
+  | (ItemRef & {
+      readonly cause: CauseName;
+      readonly device?: UnresolvedDevice;
+      readonly unfound?: true;
+      readonly frame?: undefined;
+    })
   /** An item of the parent sheet, named as the parent names it: a block that is not evaluated
    *  waits on what its parent did not give it. Its cause is read in the parent's list, which
    *  resolves the reference; the block's own list carries none. */
@@ -571,7 +588,30 @@ export type WithheldOn =
   | (ItemRef & {
       readonly frame: 'design';
       readonly cause: CauseName;
+      readonly device?: UnresolvedDevice;
+      readonly unfound?: true;
     });
+
+/** The pointer that an item waiting on a failed one keeps. */
+export const pointerTo = (
+  f: ItemRef & { readonly cause: Cause },
+): ItemRef & {
+  readonly cause: CauseName;
+  readonly device?: UnresolvedDevice;
+  readonly unfound?: true;
+} => {
+  const device = f.cause.kind === 'not-read' ? f.cause.data.device?.problem : undefined;
+  return {
+    kind: f.kind,
+    path: f.path,
+    name: f.name,
+    cause: f.cause.kind,
+    ...(device ? { device } : {}),
+    ...(f.cause.kind === 'not-determined' && f.cause.data.why === 'not-found'
+      ? { unfound: true as const }
+      : {}),
+  };
+};
 
 // ── Mapping today's search outcomes to causes, in one place ───────────────────────────────────
 
@@ -768,6 +808,26 @@ export interface Verdict<V extends string = DesignVerdict> {
 }
 
 /**
+ * Why one sample of a sweep, or one cell of a map, has no design to measure: the failed items that
+ * its verdict rests on (Verdict.failed), where that verdict is undetermined, infeasible or no
+ * operating point. Its text is stopClause's and stopLines' (./describe.ts).
+ */
+export interface SampleStop {
+  readonly failed: Verdict['failed'];
+  /** In a sweep that sizes the design at one condition and checks it at another: the engine gives
+   *  no design where it sizes it, so it checked nothing. The items are those of that run. */
+  readonly unsized?: true;
+}
+
+/** Why a sample whose verdict is `v` has no design to measure; null where it has one. */
+export const stopOf = (v: Verdict<DesignVerdict | SizedVerdict> | undefined): SampleStop | null =>
+  v?.verdict === 'undetermined' ||
+  v?.verdict === 'infeasible' ||
+  v?.verdict === 'no-operating-point'
+    ? { failed: v.failed }
+    : null;
+
+/**
  * The causes a failed item may carry while its number is still in place, so that a reader may take
  * it: a design that rests on a level the sheet marks as assumed was calculated on that value. One
  * table, read by `hasNumber` alone.
@@ -833,21 +893,41 @@ const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
   );
 
 /** How far ahead a failed item comes in a verdict: anything the engine cannot read, then
- *  an axis-sign selector its table contradicts, then the rest. What else failed may only follow
- *  from those two (a search a contradicted selector put past its table), so a reader starts from
- *  the cause and its fix. */
-const rootRank = (f: { kind: string; cause: Cause }): number =>
-  f.cause.kind === 'not-read'
-    ? 0
-    : f.cause.kind === 'not-determined' &&
-        f.cause.data.why === 'netlist' &&
-        (f.cause.data.netlist ?? []).some((n) => n.problem === 'selector')
-      ? 1
-      : 2;
+ *  an axis-sign selector its table contradicts, then the rest, then a hold that gives no number
+ *  because an item that failed too gives it none. What else failed may only follow from the first
+ *  two (a search a contradicted selector put past its table), and the hold follows from the item it
+ *  reads, so a reader starts from the cause and its fix. */
+const rootRank = (f: { cause: Cause }, failed: readonly ItemRef[]): number => {
+  const c = f.cause;
+  if (c.kind === 'not-read') return 0;
+  if (
+    c.kind === 'not-determined' &&
+    c.data.why === 'netlist' &&
+    (c.data.netlist ?? []).some((n) => n.problem === 'selector')
+  )
+    return 1;
+  return holdWaitsOn(f, failed) ? 3 : 2;
+};
+
+/** The failed item that gives a hold no number, where `f` is such a hold: a reader is told that
+ *  other item, and nothing of the hold. */
+export const holdWaitsOn = (
+  f: { readonly cause: Cause },
+  failed: readonly ItemRef[],
+): ItemRef | undefined => {
+  const c = f.cause;
+  const by = c.kind === 'cannot-evaluate' && c.data.hold ? c.data.by : undefined;
+  return (
+    by &&
+    failed.find(
+      (x) => x.kind === by.kind && x.name === by.name && x.path.join('.') === by.path.join('.'),
+    )
+  );
+};
 
 /** Failed items with the roots first (rootRank), the order kept within each rank. */
-export const rootsFirst = <F extends { kind: string; cause: Cause }>(fs: readonly F[]): F[] =>
-  [0, 1, 2].flatMap((r) => fs.filter((f) => rootRank(f) === r));
+export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[]): F[] =>
+  [0, 1, 2, 3].flatMap((r) => fs.filter((f) => rootRank(f, fs) === r));
 
 /**
  * The verdict of one result, by four rules, the first that applies, after one rule ahead of them:
@@ -1014,12 +1094,14 @@ export const failsCause = (r: {
   marginPct: number;
   unit?: string;
   region?: Region;
+  regionByDefault?: true;
 }): Cause => ({
   kind: 'fails',
   data: {
     text: r.text,
     ...(r.unit !== undefined ? { unit: r.unit } : {}),
     ...(r.region !== undefined ? { region: r.region } : {}),
+    ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
     lhs: r.lhsValue,
     rhs: r.rhsValue,
     margin: r.margin,

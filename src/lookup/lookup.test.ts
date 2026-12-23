@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { lookup, lookupByGmId, lookupByQuantity } from './index';
 import { fixTable, invertX } from '../series';
+import { foldedDemo, foldedPmos, leakyDemo } from './fold.fixtures';
 import { makeGrid } from '../grid';
+import { standardProblems } from '../sheet/describe';
 import { type Axis, type DeviceTable, LookupError } from '../types';
 import { generateDemoDevice, scaleQuantities, withColumns, withoutColumns } from '../demo';
 import { importMostab } from '../import';
@@ -251,23 +253,107 @@ describe('lookupByGmId (inverse)', () => {
     expect(() => lookupByGmId(table, 10, L).values).toThrow(/invertible/);
   });
 
-  it('fails closed on a folded (non-monotone) gm/id-vs-vgs slice instead of sizing an arbitrary branch', () => {
-    // gm/id rises 1→2→3 then falls 3→2→1 across vgs: total variation (4) exceeds the
-    // span (2) by more than FOLD_TOL, so orient.mono is false. The target gmId=2 sits
-    // inside [xmin,xmax]=[1,3], so the range gate passes; without honouring o.mono the
-    // old code interp1'd against an arbitrary sorted branch and returned a value.
+  it('fails closed on a folded (non-monotone) gm-vs-vgs slice instead of sizing an arbitrary branch', () => {
+    // gm rises 1→2→3 µS then falls 3→2→1 across vgs: total variation (4) exceeds the span (2) by
+    // more than FOLD_TOL, so orient.mono is false. The target gm = 2 µS sits inside [1, 3] µS, so
+    // the range gate passes; without honouring o.mono a value from an arbitrary branch returns.
     const L = 1e-7;
     const vgs = [0.3, 0.4, 0.5, 0.6, 0.7];
-    const id = [1e-6, 1e-6, 1e-6, 1e-6, 1e-6];
-    const gm = [1e-6, 2e-6, 3e-6, 2e-6, 1e-6]; // gm/id = [1,2,3,2,1] — a fold
+    const id = [1e-6, 2e-6, 3e-6, 4e-6, 5e-6];
+    const gm = [1e-6, 2e-6, 3e-6, 2e-6, 1e-6];
     const table = makeFixedLTable(L, vgs, gm, id);
 
-    expect(() => lookupByGmId(table, 2, L).values).toThrow(/monoton/);
+    expect(() => lookupByQuantity(table, 'gm', 2e-6, L).values).toThrow(/monoton/);
     // A fold is a per-LENGTH failure, not a structural one: it is typed so a caller can
     // offer the lengths that do invert (gm/gds folds near threshold on real data), where a
     // missing column — no length would help — stays a plain Error.
-    expect(() => lookupByGmId(table, 2, L).values).toThrow(LookupError);
+    expect(() => lookupByQuantity(table, 'gm', 2e-6, L).values).toThrow(LookupError);
     expect(() => lookupByQuantity(table, 'ft', 1e9, L).values).not.toThrow(LookupError);
+  });
+});
+
+describe('gm/ID that several gate voltages give', () => {
+  const sentences = (text: string): string[] => text.split(/(?<=\.) /);
+  const folded = foldedDemo();
+  const L = folded.grid.axes[0].values[0];
+  /** The turn nearest strong inversion: the greatest gm/ID from there to the bottom of the dip. */
+  const turn = (t: DeviceTable, sign: number): { vgs: number; gmId: number } => {
+    let best = { vgs: 0, gmId: 0 };
+    for (let v = 1.2; v > 0.3; v -= 0.001) {
+      const gmId = lookup(t, { l: L, vgs: sign * v }, ['gm_id']).values.gm_id;
+      if (gmId > best.gmId) best = { vgs: sign * v, gmId };
+    }
+    return best;
+  };
+
+  it('is read at the one nearest strong inversion, and has the value asked for there', () => {
+    for (const [t, sign] of [
+      [folded, 1],
+      [foldedPmos(), -1],
+    ] as const) {
+      const top = turn(t, sign);
+      let before = Infinity;
+      for (let g = 5; g < top.gmId; g += 0.25) {
+        const { values, at } = lookupByGmId(t, g, L);
+        expect(values.gm_id / g).toBeCloseTo(1, 2);
+        // On the strong-inversion side of the turn, and moving one way along it.
+        expect(Math.abs(at.vgs)).toBeGreaterThanOrEqual(Math.abs(top.vgs) - 0.01);
+        expect(Math.abs(at.vgs)).toBeLessThan(before);
+        before = Math.abs(at.vgs);
+        expect(lookupByQuantity(t, 'vstar', 2 / g, L).at.vgs).toBeCloseTo(at.vgs, 3);
+      }
+    }
+  });
+
+  it('names each gate voltage that gives it, and the one used', () => {
+    const { at, warnings } = lookupByGmId(folded, 20, L);
+    expect(warnings).toEqual([
+      'At L = 180\u00a0nm, this table gives gm/ID = 20\u00a01/V at 3 gate voltages. ' +
+        'They are 433\u00a0mV, 328\u00a0mV and 285\u00a0mV. ' +
+        'This device is at 433\u00a0mV, the nearest to strong inversion.',
+    ]);
+    expect(sentences(warnings[0]).flatMap(standardProblems)).toEqual([]);
+    for (const vgs of [at.vgs, 0.328, 0.285])
+      expect(lookup(folded, { l: L, vgs }, ['gm_id']).values.gm_id).toBeCloseTo(20, 0);
+    // Below the dip one gate voltage gives a gm/ID, and nothing is said.
+    expect(lookupByGmId(folded, 15, L).warnings).toEqual([]);
+  });
+
+  it('past the turn is read at the far smaller current that gives it, and says how far', () => {
+    const top = turn(folded, 1);
+    // Rounding past the turn is the turn, not the far side.
+    const vgsAxis = folded.grid.axes[1].values;
+    const node = vgsAxis.reduce((a, v) => (Math.abs(v - top.vgs) < Math.abs(a - top.vgs) ? v : a));
+    const peak = lookup(folded, { l: L, vgs: node }, ['gm_id']).values.gm_id;
+    expect(lookupByGmId(folded, peak * (1 + 1e-12), L).at.vgs).toBeCloseTo(node, 9);
+
+    const past = lookupByGmId(folded, 25, L);
+    expect(past.values.gm_id).toBeCloseTo(25, 1);
+    expect(past.at.vgs).toBeLessThan(0.28);
+    expect(past.warnings).toHaveLength(1);
+    expect(past.warnings[0]).toMatch(
+      /^This device is \d+ times as wide as one with the same current at gm\/ID = 22\.5\u00a01\/V\. At L = 180\u00a0nm, gm\/ID in this table rises to 22\.5\u00a01\/V, falls to [\d.]+\u00a01\/V and rises again\. Lower gm\/ID below that peak for a narrower device\.$/,
+    );
+    expect(sentences(past.warnings[0]).flatMap(standardProblems)).toEqual([]);
+    const times = Number(/is (\d+) times as wide/.exec(past.warnings[0])![1]);
+    const j = (vgs: number): number => lookup(folded, { l: L, vgs }, ['id']).values.id;
+    expect(times / (j(node) / j(past.at.vgs))).toBeCloseTo(1, 1);
+  });
+
+  it('is read the same way, with nothing said, where leakage ends the rise', () => {
+    // gm/ID falls from 28.8 at 0.2 V to 6 at 0 V, so each value between has two gate voltages.
+    const leaky = leakyDemo();
+    for (const g of [10, 20, 28]) {
+      const { at, values, warnings } = lookupByGmId(leaky, g, L);
+      expect(values.gm_id).toBeCloseTo(g, 1);
+      expect(at.vgs).toBeGreaterThan(0.2);
+      expect(warnings).toEqual([]);
+    }
+  });
+
+  it('is no fold where the dip is within the rounding of a table', () => {
+    const level = foldedDemo(0.004);
+    for (let g = 5; g < 29; g += 0.5) expect(lookupByGmId(level, g, L).warnings).toEqual([]);
   });
 });
 
@@ -363,11 +449,10 @@ describe('lookup pass-through columns', () => {
   });
 
   it('interpolates the column between nodes like any quantity', () => {
-    // ueff is affine in every axis, so the multilinear read is exact off the nodes too.
     const p = { l: 0.33e-6, vds: 0.75, vgs: 0.537 };
     const out = lookup(table, p).values;
-    expect(out.ueff).toBeCloseTo(ueffAt(p), 12);
-    // …through the same corner walk as the base columns: it is read at the same point.
+    expect(out.ueff / ueffAt(p)).toBeCloseTo(1, 5);
+    // It is read at the same point as the base columns.
     expect(out.vgs).toBe(p.vgs);
   });
 

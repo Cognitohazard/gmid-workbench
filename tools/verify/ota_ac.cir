@@ -4,8 +4,8 @@
 * inputs differentially, so v(out) is the differential gain directly. What the sheet reports,
 * to compare with what this deck prints:
 *
-*   Av 53.04 (gm_pair * Rout)   p_out 160.11 kHz (1 / (2 pi Rout CL))   GBW 8.492 MHz (Av * p_out)
-*   p_mir 819.2 MHz   z_mir 1638 MHz   PM 90.78 deg (the output pole and the mirror doublet at GBW)
+*   Av 53.63 (gm_pair * Rout)   p_out 158.20 kHz (1 / (2 pi Rout CL))   GBW 8.484 MHz (Av * p_out)
+*   p_mir 818.9 MHz   z_mir 1638 MHz   PM 90.77 deg (the output pole and the mirror doublet at GBW)
 *
 * f_3db is the output pole, and pm_deg is 180 deg plus the phase at the unity-gain frequency.
 *
@@ -16,12 +16,12 @@
 
 VDD  vdd  0    1.8
 IB   vdd  nb   20u
-XMB  nb   nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5031
-XMT  tail nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5031
-XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7808
-XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7808
-XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5797
-XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5797
+XMB  nb   nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
+XMT  tail nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
+XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
+XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
+XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
+XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
 CL   out  0    2p
 
 * inputs: v(inp) - v(inn) = VID + v(os), centred on CM_dc

@@ -152,20 +152,21 @@ with its meaning, in the same pull request.
 
 2. **The edge of a box shows who sets the value.** A solid edge with a heavier bottom edge is a
    field that you type into (`.fld`). A value that the engine found sits on the sunk ground with no
-   edge, because you cannot type there (`.fld.solved`). A field has the same edge whoever filled in
+   edge, because you cannot type there (`.fld.solved`). A length that the
+   [search](#a-length-found-from-the-requirements) found looks the same. A field has the same edge whoever filled in
    its value, so a value that the importer filled in never looks like a value that you declared.
    In the light theme, the ground is a pale grey-blue (`--bg`), and a field stays white
    (`--field`), so a field stands out from the ground. This serves motivation 5.
 
 3. **A dashed line means that a thing is open or does not decide.** An undetermined verdict
-   (`.v-open`), a point that the engine did not run, an advisory check and an empty screen with no
-   data all use a dashed line. A dashed line never marks a failure, because an open question is not a
+   (`.v-open`), a point that the engine did not run, a length that the search has not found yet, an
+   advisory check and an empty screen with no data all use a dashed line. A dashed line never marks a failure, because an open question is not a
    warning. Inside a chart of the Viewer, a dash pattern only tells series apart. This serves
    motivation 2.
 
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
-   hatches each span that the engine did not calculate, so a gap never looks like a margin. On a
-   map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
+   hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
+   of a found length hatches the lengths that the search did not try. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
    `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
    limits on the margin chart. This serves motivation 1.
 
@@ -220,6 +221,9 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
   it looks like a unit. A value in `V/V` or `A/A` is a pure number.
 - A pure number uses an exponent only below 0.001 or from one million up, for example `2.5e-6`.
 - A gain with a display unit reads `23.52 dB`.
+- A number in `1/V` reads `9.002 /V` in a sentence or on a chart, and it has no prefix
+  (`valueWithUnit` in `labels.ts`). A unit alone reads `1/V`, for example in an axis title. A field
+  shows `12 1/V`, because you type and copy its text.
 - A field whose label gives the unit shows the number with its prefix only, for example `30 n`. In a
   field, `M` and `meg` mean mega, and `m` means milli.
 - On a linear axis, each tick uses the prefix of the largest tick, for example `0.85`, `0.9` and
@@ -263,12 +267,19 @@ The verdict sentence is the line under the head row of the sheet panel (`.sverdi
 `SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and
 the reason in the words of the engine. It starts with the verdict and never with the label of a
 check. For a feasible design, the sentence names the tightest requirement, with its value, its limit
-and its margin. That requirement tells you how much room the design has left. The sentence does not
-name a physical limit there.
+and its margin. That requirement tells you how much room the design has left. It is the tightest one
+over every point that the panel checked, so the sentence also names its end of the operating range,
+for example `at CM_dc = 1.35 V`. When the design point is feasible and a requirement fails at a
+corner, the sentence names that requirement. The sentence does not name a physical limit there. Over several conditions, the sentence gives the count of the compliant
+corners instead.
 
 If a corner is undetermined, the sentence names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
 controls stay close under the verdict.
+
+A device whose sheet states no region has a check that its author did not write. When that check
+decides the verdict, `why` says that saturation is the default and how the sheet changes it. The note
+of the check row says the same, also when the check passes.
 
 The badge beside the sheet title (`.vbadge`) gets its look from `verdict.ts`. When the panel checks
 several conditions, the badge is `.feasb`. The five looks differ in glyph, border and fill, so you
@@ -281,6 +292,72 @@ can tell them apart without colour:
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
+
+### The table error
+
+A device is usually read between two stored points of its table, so a number can be off by a small
+amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
+(`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
+
+Marks show in the check rows, the verdict sentence, the values, the operating points, the solved
+fields, the cards of the blocks, the corners and the Sizer. There, a number with no mark has an error
+of 1 % or less. These places have no marks:
+
+- The estimate does not cover the node voltages and the delivered currents. Their lines say
+  `table error not calculated`, and `why` gives the reason. A summary can't hold a `why`, so the one
+  for the node voltages is under the open list.
+- The charts, the map, the Sensitivity tab and the simplified circuit never show a table error, so a
+  missing mark says nothing there.
+
+A copied result writes the error as text, for example `± 1.1 % table error`.
+
+The mark follows its value and comes before the limit of a check. Its text obeys these rules
+(`errortext.ts`):
+
+- The error is in percent of the value. A value in dB has its error in dB.
+- An error that is larger than its value is in the unit of the value, for example
+  `1.997 fF ± 11 fF`. A percentage says little there, because even the sign of the value is not
+  certain. A value of zero follows the same rule.
+- It has at most two significant digits, and none past the last digit of the value.
+- No-break spaces join the sign, the number and the unit.
+- `≈` never marks a table error, because it marks a simplified circuit or a lesser form of a
+  definition.
+
+The mark is a button in `--muted` with a dotted underline (`.terr`). It opens its reason in place
+under the row (`ErrorReason.svelte`), and `aria-expanded` gives its state. The reason gives the size of
+the error, where most of it comes from, and what to add to the table. It names a transistor only when
+less than half of the error remains without it. It names none until that calculation ends. The last
+line says what the estimate keeps, because that decides which numbers have an error. A sheet keeps
+every width, so a typed gm/ID has an error. The Sizer keeps the two values that you type, so the width
+has one.
+
+A margin can be smaller than its own table error, so the table can't decide the check. The mark is
+then in `--near`, also where the error is under 1 %. The second line of the row says
+`margin +0.4 % is within its table error of 1.1 %`. When the row shows the worst corner, the margin
+and the error are of that corner, and the line gives the margin once:
+`worst +0.2 % at tt, CM_dc = 1 V, within its table error of 0.3 %`. The worst check and the corner
+table say it the same way. The margin has enough digits to read as the smaller of the two, so 1.6 % is
+not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
+a near miss does. The verdict and the ✗ of a check that fails stay the same.
+
+The marks come after the numbers, because an estimate can take seconds. It runs in a worker of its
+own, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
+
+- A change of any input removes every mark, every open reason and every line about a margin at once.
+  An old mark never stays beside a new number.
+- The headings of the checks, the values and the operating points say `calculating table error`.
+  Without it, a missing mark would read as a small error. Over several conditions the heading of the
+  checks counts them, as in `2 of 5 conditions`.
+- The condition on the screen comes first. During a drag of a slider nothing starts.
+- When the calculation fails, the headings say `table error not calculated`, and `why` gives the
+  reason.
+
+What the estimate leaves out is a line in the notes of the sheet, and an open reason repeats it. It is
+not a data-quality warning, because the table is valid.
+
+The estimate for one transistor takes milliseconds, so the marks of the Sizer come with the result.
+Each field has a column beside it for the control that releases it or for its mark. The operating
+points also keep room for the marks, so every value stays in its column when they arrive.
 
 ### The sheet panel
 
@@ -305,6 +382,84 @@ Four tabs divide the rest of the panel:
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
 
+### A length found from the requirements
+
+You can give a channel length to a search. It finds the length nearest the end that you prefer at
+which every hard requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
+The screen says `find` and `found`, because the app already has a view called Picker.
+
+**One list sets who chooses the length.** Each length has a list beside its value with `typed`,
+`shortest` and `longest` (`.sprefer` in `SheetPanel.svelte`). A choice of `shortest` or `longest`
+starts the search, and the sheet keeps the length that you typed. When you choose `typed` again, the
+number on the screen stays and becomes yours to edit.
+
+**A bar takes the place of the slider** (`LengthBar.svelte`). Its scale is logarithmic, because a
+table stores short lengths closer together. Each mark has one meaning:
+
+- The clear part is what the requirements allow, and the grey part is what they remove.
+- The hatched part was not tried.
+- A bracket is a limit, and its open side is what the requirement allows.
+- The diamond is the found length.
+- The arrow at one end shows the end that you prefer.
+
+**The line under the bar names the requirement that sets the length** (`.sfound`), for example
+`gain sets it`. Over several conditions it also names the condition. After a search that an edit
+started, it gives the earlier length, for example `was 500 nm`. In the checks table, that requirement
+says `sets L of ld` (`.rsets`). Only a requirement of the sheet itself has a row that can say so. The
+saturation of a transistor in a block has none, so only the line under the bar names it. A found length on its limit takes no warning colour, because the
+preferred end puts it there. A found length shows every digit that it has, because the drawing grid
+can need a fourth or fifth one.
+
+When a typed range sets the length, the line reads `your range sets it`. When the table ends first,
+it reads `no requirement limits it`.
+
+**The reasons open from `why`** (`LengthWhy.svelte`). They are a large bar that names each limit, the
+sentences of the result, and a table. The table gives what each requirement allows and its margin at
+both ends of the range. So you can see when a different choice is the cure. The sentences never say
+that a length is the shortest possible, because the search does not try every length. The two fields
+of the range are here. They are empty until you type a limit, and they show the ends of the table in
+grey.
+
+**The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
+It starts when you finish an edit, and when the tables or the checked conditions change. A drag of a
+slider starts it on release. A new edit cancels the running search. A sheet that you open starts no
+search while its stored length belongs to its inputs.
+
+**While the search runs, no number looks like the answer:**
+
+- The numbers at the earlier length stay on the screen in grey, with no pass or fail mark
+  (`.waiting`). The verdict reads `not calculated`.
+- The sentence under the head row says what is being found, and at which length the numbers are.
+- The length stands in a dashed box, with `finding · 6 tried · stop` under it.
+- The SPICE export and Copy results refuse, and give that reason.
+- `stop`, `find again` and `why` are one button whose word changes, so the keyboard focus stays on it.
+- The found length and the verdict come first. The limit on the other side follows, and that part of
+  the bar is hatched until then.
+
+After `stop`, the line reads `out of date · find again`. The verdict is then the one at the length on
+the screen, and the sentence under the head row says that this length is out of date. The SPICE
+export refuses, and tells you to find the length again or to choose `typed`.
+
+**A chart says at which found length it is.** A sweep, a map and the sensitivities keep the found
+length, because a search at each point takes seconds. An edit finds it again, so the design after the
+edit can differ from the chart. A line above the chart gives the length and says so
+(`[data-kept-lengths]`). The first sentence of the result starts with it, for example `With L of ld at
+345 nm, the sheet is feasible for …`. A sweep or a map of the length itself has neither, because it
+keeps no length.
+
+**Two lengths have an order.** Their lines read `1st · gain sets it` and `2nd · gain sets it`. The open
+reasons let you change the order, and the length that a later one has while an earlier one is found.
+When no length is found, the reasons name the typed length of each later one, and the fix offers to
+start it at a different length. They never say that one works, because none was tried.
+While the first search runs, the line of the second says what it waits for.
+
+**When no length passes, the value reads `none` and the verdict is undetermined.** A length that waits
+for one that was not found reads `—`, because no search ran for it. For a conflict, the bar shows the
+two limits with a dashed gap between them, and the verdict sentence names both requirements. Each
+value that needs the length says `Not calculated, because no L of ld was found.`
+
+In a bar narrower than 400 px, the labels give only the lengths, and the table names the requirements.
+
 ### Corners
 
 In the sheet panel, each [corner](terms.md#corner) of the sheet is checked (`help.ts`). The
@@ -316,6 +471,15 @@ The chips of the operating range (`.sedge`) show the [design point](terms.md#des
 end of the operating range. Each chip shows the verdict glyph, the verdict word, a dot and the name
 of the point. The count of compliant points includes the design point. That count is a chip with a
 neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
+
+A chip that does not comply gives its reason after the name and a dot, in one line. For an end of
+the operating range at the condition on screen, where a requirement fails, the reason gives the
+value, the limit and the margin. For every other corner, it is the first line of `pointReason` in
+`src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
+corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
+`SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
+there are unknown. The chips, the count and the corner table all read it so (`pointState` in
+`src/corners/index.ts`).
 
 An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
 after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in
@@ -329,6 +493,10 @@ The corner table (`.scorntab`) has one row for each condition. It scrolls sidewa
 there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (`.caxes`). Each
 table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
 restyled table as a table.
+
+The verdict of a condition has its own cell, so the detail never repeats the verdict word. The detail
+gives the margin of the requirement that binds. Where no margin was read, it gives the reason. The
+detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 
 When you check the design at one condition and it is sized at another, the block cards show that
 sized design. A block card never reads compliant while the corner row does not. A block whose own
@@ -370,6 +538,22 @@ lines. Leader lines run in lanes above the plot. When room is short, requirement
 lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
 the engine did not calculate, so a gap never looks like a margin.
 
+The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
+that the engine builds from the result. The first sentence says where the sheet is feasible, for
+example `The sheet is feasible for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
+range then says what stops the design there. It names the requirements that fail, or the reason for
+no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
+`why` after a reason opens the text of the item that failed, with its fix. That text is set in from
+the sentences, and the next sentence starts on its own line.
+
+An edge is one point, but a hatched span, a gap or a count covers several. The text behind their
+`why` describes one of these points, so it starts with that point, for example `This is the reason
+at VD = 1.225 V.`
+
+If no value is feasible, the sentences name the requirement that fails at the most values, with its
+count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
+caption of a named result gives each gap in its curve that the hatch does not cover.
+
 ### The map
 
 The map in the sheet panel shows one design for each pair of values of two parameters
@@ -380,17 +564,41 @@ the key under the map names that outline (`designCell`). No cell has the outline
 lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
 the map then offers to undo that change.
 
-The caption under the map names each requirement that fails in a decided cell. An undetermined cell
-has no requirement known to fail, so it names none. When the plane has undetermined cells and no
-decided cell fails, the caption says both.
+The caption under the map names each requirement that fails in a cell. It then counts the cells with
+no design for each reason, for example `In 276 of the 441 cells, the engine found no solution for
+V_tail.` The marker `why` after a reason opens the text and the fix for one of those cells, and the
+text starts with the two values of that cell. The caption gives the three most common reasons. It
+then counts the cells of the others, and `why` lists those reasons with their counts. On a map of
+one result, the caption counts the cells where the result has no value. A hover over a cell also
+gives its reason and the fix.
 
 ### Viewer charts
 
 When a chart in the Viewer shows a few series, it holds four at most (`Panel.svelte`). Each of the
 four places has its own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`), so you can
 tell the series apart without colour. A fifth series opens a second chart. A channel length keeps
-its place, and so its look, while it stays on the screen. When a chart shows a dense family of
-curves, it takes their colours from the viridis colormap (`colourOf` in `Panel.svelte`).
+its place, and so its look, while it stays on the screen.
+
+A family is the set of curves that one swept axis gives, for example one curve for each channel
+length. Each value of the family has a button, in order, and a click turns its curve on or off. With
+two charts, the buttons are grouped by chart, then come the values that are off. Each group is in
+order. The buttons wrap onto more rows, and each row starts under the first button. When eight
+curves are on, one line says why you cannot turn on another.
+
+A chart opens with four curves. When the family has more than four values, the four spread evenly
+from the smallest value to the largest (`openingValues` in `familyscale.ts`). They are always values
+that the table stores. Lengths spread by their logarithm, because a table stores short lengths closer
+together. For example, a table with 13 lengths from 0.15 µm to 2 µm opens on 0.15, 0.4, 1 and 2 µm. A
+choice that you make stays with the panel.
+
+A family with 9 to 16 values (`PICK_MAX`) also has a button that says what a click shows. `all curves`
+draws every value in one chart on a colour scale, and `pick curves` goes back to the buttons. A family
+with more than 16 values has no buttons. It opens on the colour scale, and you can change to a sample
+of its curves. Only the table that the bench reads sets the view, so an overlay never changes it.
+
+The colour scale is the viridis colormap (`colourOf` in `Panel.svelte`). For lengths it is
+logarithmic, so the short lengths do not all take one colour. Its title is then `L, log`, and the bar
+also names one stored length near its middle.
 
 The colormap uses only the stretch whose colours hold a contrast of 3:1 against the ground of the
 theme (`viridisSpan` in `colormap.ts`). On a light ground, it stops before its light yellow end. On
@@ -402,9 +610,15 @@ on the margin chart. Where they do not fit, a key under the chart names them.
 Each chart panel has an `overlay…` menu (`Panel.svelte`). It lists each condition of each loaded
 device, and a device with several conditions also has a box for all of them. Each table that you
 tick is drawn dashed on every chart, and the table that the bench reads stays solid. The key and
-the labels then name the condition or the device of each line. With an overlay, a chart whose
-family has more than eight curves (`LARGE_FAMILY`) draws only the table that the bench reads. A
-note on the chart then says why.
+the labels then name the condition or the device of each line. The overlay is drawn for the values
+whose buttons are on. If a table that you tick has no curve at those values, a note names it. The
+colour scale and the sample draw only the table that the bench reads, and a note then says that the
+overlay is hidden.
+
+A chart against gm/ID or V\* draws one value for each X. Where a table gives one gm/ID at several
+gate voltages, the curve shows the one nearest strong inversion, and the cursor reads the same point.
+It is the point that the Sizer uses. The curve then drops steeply past the first peak of gm/ID. A note
+above the curves names the curves where this happens, and it wraps so that a phone shows all of it.
 
 A row of controls above the charts shows only in the Viewer (`.viewbar` in `App.svelte`). It holds
 the device selector, the source details, the bias fields, the sweep and a Charts menu with the tabs
@@ -548,6 +762,13 @@ You can also sort by current. Feasible sheets then come first, and each group is
 quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
 answers a different question. So it goes in a separate table, and it is not ranked.
 
+The column "What limits it" gives its reason in this order: what ended the search, one requirement
+that fails at the point it reached, then one fix. The end of the search comes first, because the
+numbers after it belong to that point and move when the limit moves. Where no requirement fails,
+the reason is the sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most
+220 characters. A longer one is cut to one cause and one fix, and ends with "Open the sheet for the
+full reason." The cell shows three lines until you click it.
+
 ### Banners and prompts
 
 A banner (`.banner`) sits at the top of the panel that it concerns. Choose its kind by what it
@@ -557,7 +778,9 @@ reports:
 - `warn` reports a problem in the sheet for you to fix, for example a reference that does not
   resolve or a finding about the wiring.
 - `err` reports an action that failed, that the app refused, or that cannot be undone. Examples are
-  a failed import, a refused SPICE export and the confirmation before you delete everything.
+  a failed import, a refused SPICE export and the confirmation before you delete everything. A run,
+  a sweep, a map or a readout that stops on an error in the app is such an action. Its banner comes
+  before the warnings of the sheet, and goes when a calculation of that kind gives an answer.
 
 A switch to a different process moves each device to a device of the same polarity in that process
 (`processswitch.ts`). The match uses the polarity, because device names differ between processes.
@@ -589,7 +812,9 @@ processes. Each action appears only when it applies. A switch never changes a ty
 whose value is outside the tables of the new process takes the `--near` colour.
 
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
-`Load` names the device, and a Load tables button follows (`data-load-prompt`).
+`Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a
+block that this line names goes to the notes, because the line already says what to load
+(`isPrompted` in `SheetPanel.svelte`).
 
 A block can declare its channel type and name no device. Where the tables declare a process, the
 bench counts only the devices of the active process. If exactly one loaded device has that type, the
@@ -617,6 +842,95 @@ settle, and the simplification would separate them. The panel then names the gro
 button that declares the simplification on the sheet. The engine never declares a simplification
 itself. After the declaration, an `info` banner says what changed and offers Undo. Undo stays only
 until the next change to the sheet.
+
+### The comparison with a netlist
+
+The line under the checks that says `wiring clean` also has the action `compare with a netlist`
+(`[data-netlist-compare]`). A sheet that is not a circuit has no such line, so it has no action. The
+action opens the file picker at once, and the dialog behind it also takes pasted text
+(`NetlistDialog.svelte`).
+
+After a comparison, its result stands on the line in place of the action, and it opens the dialog
+again:
+
+- `✓ same circuit as ota.spice` uses `--ok`. It shows only when nothing differs, each port and each
+  device type is checked, each size could be compared and each line of the file was read.
+- `same circuit as ota.spice, 2 ports not checked` is neutral, and it names what is still open.
+- `differs from ota.spice in 2 places` and `too different from ota.spice to compare` are neutral
+  too. A difference is not a fault of the design, so it is never red and never changes the verdict.
+
+The result is held in memory only. It goes away when a connection of the sheet changes, when the
+panel shows another sheet, and when the page loads again. A new value for a choice keeps it, and the
+sizes are then compared again.
+
+The dialog is 720 px wide and has one column. The differences come first, then what you must answer,
+then one closed line for each thing that needs nothing from you.
+
+**Differences** are a table with one closed row each. The row has what differs, what the sheet has and
+what the netlist has, for example `gate of ld`, `node mir` and `node ib`. At 400 px the three columns
+stay side by side. A cell has at most two terminals or parts, and it counts the rest, as in
+`gate of in and 3 more`. When equations read the place of a difference, a second line in `--muted`
+names the first two and counts the others. A click anywhere on the row opens it. It then shows the
+names of the parts, the full connections and what to look at again.
+
+The cells and the sentences come from the core (`differenceTexts` in `src/netlist/describe.ts`), so a
+script gets the same ones. A row for a connection says where a terminal is on each side. It never says
+which side is wrong, because several wrong connections can look the same. When as many terminals are
+on both parts of a divided node, the row names the node, and one side says `one node`. It also does so
+when a terminal is at nodes of one name on both sides, because the other terminals moved. No text says
+that an equation is right. When nothing differs, one sentence stands in place of the table.
+
+A device type that differs is a row too, with one row for each pair of types. The sheet is sized on
+the tables of its own device, so its gm/ID, voltages and widths do not hold for another one. The name
+of a table is compared with the name of the model in the netlist.
+
+**Questions** are one sentence each, with `yes` and `no`, and no answer is selected in advance. Parts
+that fit in more than one way come first, with a list for each part.
+
+- A device type is asked about when the names differ and the process does not tell whether they are
+  one device. After the answer the question moves to the line Your answers, where you can change it.
+- The ports are one question, because only the connections pair them, so an exchange of the two inputs
+  does not show. `yes` confirms all of them. `no` opens the list of ports, and the question stays until
+  each port has a node. One choice settles an exchange, because the other port then gets the free
+  node. More than three ports are counted in the question, and their list is open.
+
+When a question goes away, the focus moves to the next one, or to the first closed line.
+
+A line of the netlist that can hold a part and was not read stands in the open under the questions,
+with its reason. When a file has more than three of these lines, the first three stand there and the
+rest are counted.
+
+**Closed lines** have a name and a summary, such as `Transistors` with
+`all 6 found, W or L differs in all 6`. Each opens in place, and a line with nothing to say is left out.
+Whatever was not compared or not read is counted in a summary, so nothing is dropped without a
+number.
+
+- Transistors opens the table that shows which is which, with W and L of both sides. These sizes do
+  not count as differences, because a schematic can hold older ones. The ratio of a mirror and the
+  equal sizes of a matched pair do count.
+- Ports opens the list of ports. Each one says how it was paired: `same name`, `your choice`,
+  `exchanged with vinp` or `from the circuit, not checked`.
+- Sources and loads holds the sources, capacitors and resistors that only one side has. They do not
+  count, because they are often in the testbench. A resistor or capacitor of the netlist counts when
+  the sheet states such parts of its own. A source inside the subcircuit always counts.
+- Lines not read, Names without a value and Notes hold what the reader says about the file.
+- Your answers holds what you said about the models and the device types.
+
+When too much differs, each entry would be a guess. This is so when more than a quarter of the
+transistors of the sheet have no partner. It is also so when one has none, and the transistors left
+over on both sides are more than half of those in the sheet. Extra transistors in the netlist alone
+do not count here, because a sheet can describe a part of a schematic. The dialog then shows no
+differences. It lists the transistors of the sheet, and you pair the ones that you recognize. This
+screen has two columns, with the ports and what was not read on the right.
+
+When the file does not say the channel type of a model, the unit of a size or the width that `W`
+means, the dialog asks first. A name such as `nch_lvt` selects an answer in advance, with
+`from the name` beside it. These answers stand in the line Your answers, because a wrong answer
+changes the sizes. Its action `change` goes back to the questions with the answers selected.
+
+The foot of the dialog says that the sheet does not change and that the netlist stays on the computer.
+It shows where you open a file, answer about models or pair the parts of another circuit. A result has
+no foot.
 
 ### Export, empty screens, import and settings
 
@@ -650,7 +964,9 @@ and it opens again on the tables that the bench holds.
 The rows are grouped by the process that their file declares. Each row shows the file, the
 process, the device, the polarity and the value in each dimension. It ends with a count of the
 data-quality findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`).
-A click on the count lists the findings under the row, each with the code of its rule. A clean
+A click on the count lists the findings under the row, each with the code of its rule. A file that
+is not imported has a line of its own, which names the file, the lines or the column at fault, and
+the fix (`notImported` in `importscreen.ts`). A clean
 table reads ✓ and `no warnings`. The importer names a table after its file when the file gives no
 device name. If you clear the device name of a row, Confirm refuses that row with the reason
 `a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then
@@ -660,6 +976,8 @@ refused.
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
+When the browser refuses to store a change, a line under the header names what it did not store
+(`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.
 Appearance sets the theme to follow the system, or to light or dark.
 
 The Solver section lists the seven settings of the engine and the two bounds of the Picker, each
@@ -668,7 +986,7 @@ default, so a bench at its defaults stores nothing (`solver.svelte.ts`). Each se
 Reset button, and one more button resets them all. The settings of the engine are counts and
 tolerances, never a time, so a sheet gives the same result on every machine. The Picker also stops
 the search of each sheet after a time that you set, so its results can depend on the machine. No
-setting chooses a search strategy.
+setting chooses a search strategy. A value past a limit is refused, and the reason gives the limit.
 
 ## Layout
 
@@ -716,6 +1034,30 @@ The text of an item with a problem has a heading, detail lines and a fix (`descr
 table`, `no solution (proved)` or `did not settle`. An item that depends on a failed item has the
 heading `not calculated`. The fix comes last.
 
+A list of findings holds only the findings that stand on their own. A value that is not calculated
+because another item failed is not a finding. One line for each failed item says how many values,
+requirements and transistors wait on it, and each of these says what it waits on. The verdict
+sentence starts from the item that the others follow from.
+
+The banner of the sheet panel leaves out each finding that the verdict sentence and its `why` tell
+in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by the text of the failed item
+and not by its rule, because one rule can carry several findings (`tellsFinding` in
+`src/sheet/items.ts`). When the panel checks several conditions, the
+verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
+on the card of that block, so its finding stays in the banner. A block with an input that the sheet
+gives no number is told in the verdict, because the reason is an expression of the sheet.
+
+A sheet that is not imported gives its first error. An error of the netlist, of a key or of the
+sizing of a device has its cause and its fix, in the words that the panel uses for the same error
+(`inWordsOfCause` in `src/sheet/items.ts`).
+
+The wiring line says `wiring clean` only when the wiring check made every comparison. If it found
+nothing but could not compare the placements of a device, the line says `wiring partly checked` in
+the neutral style of `wiring not checked`. The notes then name the device and the reason.
+
+A check row names its check. If the check has no number, the reason in the row starts with `Not
+calculated, because` and does not repeat the name.
+
 Each detail line keeps the message standard that `standardProblems` checks. The tests read every
 text of the library through it. A detail line has 20 words or fewer. It has no label with a colon,
 no raw exponent and no number with more than four significant digits. It has no quotation mark, no
@@ -758,8 +1100,10 @@ A message also follows these rules, and the tests do not check them:
 
 The fix is one sentence that starts with a verb and names what to change. An example is
 `Widen the search range of V_x.` A check that fails has no fix, because the designer chooses which
-requirement or decision to change. A proof that no solution exists has no fix, because no change to
-the search finds one.
+requirement or decision to change. The one exception is a region check on a device whose sheet states
+no region. The designer did not write that requirement, so the text says that saturation is the
+default, and the fix names the key that changes it. A proof that no solution exists has no fix,
+because no change to the search finds one.
 
 A fix never proposes a value that the engine has not confirmed. It names the quantity and the
 direction of the change instead, as `Widen` does in the example. A number in a fix comes from the

@@ -25,7 +25,8 @@ const doc = {
     { name: 'L', value: 5e-7, min: 1.8e-7, max: 2e-6 },
     { name: 'gm_id', value: 12, min: 6, max: 18 },
   ],
-  givens: { L: 'L', gm_id: 'gm_id', id: '2e-5', vds: '0.5' },
+  // No region requirement, so the two checks below are all there is to read.
+  givens: { L: 'L', gm_id: 'gm_id', id: '2e-5', vds: '0.5', region: 'none' },
   equations: [{ name: 'A', expr: 'gm_gds' }],
   checks: [
     { id: 'odd', kind: 'spec', lhs: 'A', op: '=>', rhs: '1000' },
@@ -36,8 +37,9 @@ const doc = {
 describe('a check whose margin may not be read', () => {
   const res = runSheet(doc, table);
 
-  it('carries a failing outcome, and an item that is not read', () => {
-    expect(res.checks.find((c) => c.id === 'odd')?.status).toBe('fail');
+  it('carries no outcome, and an item that is not read', () => {
+    // Its operator has no meaning, so there is nothing to judge the two sides by.
+    expect(res.checks.find((c) => c.id === 'odd')?.status).toBe('na');
     const odd = res.items?.find((i) => i.kind === 'requirement' && i.name === 'odd');
     expect(odd?.status === 'failed' && odd.cause.kind).toBe('not-read');
   });

@@ -11,10 +11,14 @@ import {
   subsample,
   plottableQuantities,
   fixTable,
+  foldedText,
 } from './index';
-import { generateDemoDevice, signedMirrorDemo } from '../demo';
-import { lookup } from '../lookup';
+import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
+import { interp1 } from '../grid';
+import { lookup, lookupByGmId } from '../lookup';
+import { foldedDemo } from '../lookup/fold.fixtures';
 import { UT } from '../constants';
+import { andList, formatQuantity } from '../units';
 
 describe('familyCurves', () => {
   const dev = generateDemoDevice();
@@ -149,6 +153,24 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     expect(fc.lines[0][mid]).not.toBeCloseTo(fc.lines[fc.lines.length - 1][mid], 6);
   });
 
+  it('draws a sweep of any axis but vgs through the numbers a lookup reads between table points', () => {
+    const t = generateDemoDevice({
+      vds: { min: 0, max: 1.2, step: 0.2 },
+      vsb: { min: 0, max: 0.9, step: 0.3 },
+    });
+    const at = { l: 5e-7, vds: 0.6, vsb: 0.3, vgs: 0.5 };
+    // Halfway between two table points of each axis, where a straight line is furthest off.
+    for (const [sweep, mid] of [
+      ['vds', 0.3],
+      ['vsb', 0.15],
+      ['l', 1.5e-6],
+    ] as const) {
+      const { x, lines } = familyCurvesXY(t, sweep, 'id', sweep, null, at);
+      const read = lookup(t, { ...at, [sweep]: mid }, ['id']).values.id;
+      expect(Math.abs(interp1([...x], [...lines[0]], mid) / read - 1), sweep).toBeLessThan(1e-3);
+    }
+  });
+
   it('degenerate when X is ~constant along the sweep (gm/ID vs a vds sweep)', () => {
     const dev3 = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.1 } });
     const fc = familyCurvesXY(dev3, 'gm/id', 'id', 'vds', 'l');
@@ -245,6 +267,41 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     expect(subsample(f, 1, [])).toEqual([0]);
     expect(subsample(f, 1, [0.5])).toEqual([50]);
     expect(subsample(f, 1).every(Number.isInteger)).toBe(true);
+  });
+
+  it('draws and inverts one gm/ID at the gate voltage nearest strong inversion', () => {
+    const folded = foldedDemo();
+    const L = lAxis.values[0];
+    for (const [x, y] of [
+      ['gm_id', 'id_w'],
+      ['gm/id', 'id/w'],
+      ['vstar', 'id_w'],
+    ]) {
+      const fc = familyCurvesXY(folded, x, y, 'vgs', 'l');
+      expect(fc.degenerate).toBe(false);
+      expect(fc.warning).toBe(
+        `At L = ${andList([...lAxis.values].map((v) => formatQuantity(v, 'm')))}, several VGS give ` +
+          `the same gm/ID. The curve shows the one nearest strong inversion, so it has a step.`,
+      );
+      // The current density runs one way along X, with no point from the far side of the fold.
+      const line = Array.from(fc.lines[0]).filter(Number.isFinite);
+      const way = x === 'vstar' ? 1 : -1;
+      for (let j = 1; j < line.length; j++)
+        expect(way * (line[j] - line[j - 1])).toBeGreaterThan(0);
+    }
+    // Only the curves that fold are named, and a chart with no family names none.
+    const gm = dev.grid.quantities.get('gm')!.slice();
+    const perL = gm.length / lAxis.values.length;
+    gm.set(folded.grid.quantities.get('gm')!.subarray(0, 2 * perL));
+    expect(familyCurvesXY(withColumns(dev, { gm }), 'gm_id', 'id_w', 'vgs', 'l').warning).toMatch(
+      /^At L = 180\u00a0nm and \S+\u00a0\S+, several VGS/,
+    );
+    expect(foldedText('vds', [0.2, 1])).toMatch(/^At VDS = 200\u00a0mV and 1\u00a0V, several VGS/);
+    expect(familyCurvesXY(folded, 'gm_id', 'id_w', 'vgs', null).warning).toMatch(/^Several VGS/);
+    // The cursor reads the point the sizer sizes at.
+    const at = lookupByGmId(folded, 20, L).at.vgs;
+    expect(invertX(folded, 'gm_id', 20, 'vgs', { l: L })).toBeCloseTo(at, 9);
+    expect(familyCurvesXY(dev, 'gm_id', 'id_w', 'vgs', 'l').warning).toBe('');
   });
 
   it('invertX recovers the sweep coordinate where X hits a value (gm/ID → vgs)', () => {

@@ -15,7 +15,7 @@ import { withColumns } from '../demo';
 import { CONSTANTS } from '../constants';
 import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
-import type { SheetDoc, SheetVar } from './types';
+import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const DEVICES: [string, () => DeviceTable][] = [
   ['the simple device', () => table],
@@ -78,7 +78,9 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
     const lines = expectStandard(c);
     expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
     expect(lines).toContain('It is below zero at both ends, so no solution exists.');
-    expect(causeMessage(c)).toMatch(/so no solution exists$/);
+    expect(causeMessage(c)).toMatch(
+      /so no solution exists\. Transistor in was checked at \d+ source-body voltages by /,
+    );
   });
 
   it('is not a proof on the full circuit of the pair, and names why', () => {
@@ -834,6 +836,28 @@ describe('a proof that reads a value another search landed on', () => {
         direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
       },
     });
+  });
+
+  it('is not a proof where that value was searched in from an end that gives no number', () => {
+    // V_a + V_b is at most 1.8 V, below 3 V, whatever V_b is. sqrt(V_b + 0.05) reads the whole range
+    // that the wiring allows and only rises, so V_b has one root and the proof stands on it.
+    const reads = (l: string, r: string): SheetResult =>
+      runSheet(twoNodes('3', r, 'V_a + V_b', l), table);
+    expect(searchCause(reads('sqrt(V_b + 0.05)', '0.5').items, 'V_a').kind).toBe('no-solution');
+    // Each of these gives no number at 0 V. The first has one root. The second has two, 0.3 V and
+    // 0.6 V, and the search lands on one of them.
+    for (const [l, r, at] of [
+      ['sqrt(V_b - 0.05)', '0.5', 0.3],
+      ['V_b < 0.05 ? sqrt(-1) : (V_b - 0.3)*(V_b - 0.6)', '0', 0.6],
+    ] as [string, string, number][]) {
+      const res = reads(l, r);
+      expect(res.values.V_b, l).toBeCloseTo(at, 5);
+      expect(res.verdict?.verdict, l).not.toBe('infeasible');
+      expect(searchCause(res.items, 'V_a'), l).toMatchObject({
+        kind: 'no-crossing',
+        data: { direction: { shown: false, reason: { kind: 'earlier', name: 'V_b' } } },
+      });
+    }
   });
 
   it('still proves a pair with no root where the inner bracket keeps the sign', () => {

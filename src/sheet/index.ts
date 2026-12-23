@@ -12,7 +12,6 @@ import {
   outsideIn,
   sweepable,
   stands,
-  withValidation,
   treeCheckResults,
   withoutRange,
   rangePoints,
@@ -35,8 +34,7 @@ import type {
   SweepWindow,
 } from './types';
 import { dcInputs, validateSheet } from './validate';
-import { lineText, verdictText } from './describe';
-import { formatOf } from './nodes';
+import { formatOf, structuralDiodes } from './nodes';
 import {
   evaluateSheet,
   inheritedPolarityWarnings,
@@ -48,18 +46,23 @@ import {
   aboutTheSheet,
   blockLists,
   designVerdict,
+  noValueOn,
   givesValue,
   isNotCalculated,
   notCalculated,
   withFindings,
+  withValidation,
 } from './items';
 import {
   isComplete,
   marginReadable,
+  stopOf,
   type DesignVerdict,
   type SizedVerdict,
   type Item,
+  type SampleStop,
   type Verdict,
+  type WithheldOn,
 } from './states';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { namedResults } from './sensitivity';
@@ -88,6 +91,7 @@ export {
   type RootClass,
   type RootsPolicy,
 } from './validate';
+export { inWordsOfCause, tellsFinding } from './items';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
 // constants the DC wiring walk reports against. The walk itself runs inside every
 // evaluation (see SheetResult.nodes).
@@ -106,7 +110,6 @@ export {
   sheetFormat,
   structuralDiodes,
   unreadFormat,
-  unreadFormatIn,
   unwiredDevices,
   wiredDiode,
   wiringRefusal,
@@ -279,7 +282,7 @@ export function runSheet(
   // Each block's own list is the run's list, validation's findings included, under its path.
   const blocks = blockLists(r.doc, items, res.blocks, false);
   return {
-    ...withValidation([...pre, ...bound], res),
+    ...withValidation([...pre, ...bound], res, r.doc, items),
     feasible: res.feasible && !pre.some((w) => w.severity === 'error'),
     assumptions,
     ...(rangeEnds ? { rangeEnds } : {}),
@@ -305,8 +308,8 @@ function collectTreeChecks(doc: SheetDoc, prefix: string, into: SheetSweepCheck[
     if (prefix === '' || isHardCheck(r.kind))
       into.push({ id: prefix + r.id, kind: r.kind, marginPct: [] });
   }
-  // The checks the engine adds (a declared region's) are checks of this doc like the authored
-  // ones, so they ride the sweep beside them.
+  // The checks the engine adds (a device's region requirement) are checks of this doc like the
+  // authored ones, so they ride the sweep beside them.
   for (const c of engineChecks(doc.givens))
     into.push({ id: prefix + c.id, kind: c.kind, marginPct: [] });
   // A docless (unresolved-ref) block has no visible checks; the sweep is all-infeasible
@@ -506,6 +509,8 @@ export interface SweepSample {
    *  sized at the sample, a sized design's in a corner check there. A pass window is where it is
    *  feasible or compliant. A caller that gives none is read by `feasible`. */
   readonly verdict?: DesignVerdict | SizedVerdict;
+  /** Why the sample has no design to measure, where it has none (see SampleStop). */
+  readonly stop?: SampleStop | null;
   /** Whether every number of the sample is there (isComplete), where the caller says; else it is
    *  read from the sample's result. */
   readonly complete?: boolean;
@@ -544,6 +549,8 @@ export function sweepOf(
       complete: [],
       verdicts: [],
       outside: [],
+      stops: [],
+      failing: [],
       values: [],
     };
   }
@@ -569,7 +576,8 @@ export function sweepOf(
       ? (s.verdict === 'feasible' || s.verdict === 'compliant') && completeAt(s)
       : !blocked && s.feasible;
   const checks: SheetSweepCheck[] = [];
-  collectTreeChecks(r.doc, '', checks);
+  // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
+  collectTreeChecks(structuralDiodes(r.doc), '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. It
   // is a compliance curve and never moves `feasible`. Held in a parallel array
@@ -587,13 +595,19 @@ export function sweepOf(
   const complete: boolean[] = [];
   const stood: boolean[] = [];
   const beyond: OutsideTable[][] = [];
+  const stops: (SampleStop | null)[] = [];
   // One curve per named result (namedResults): the sheet's equations and solved values from the
   // start, and each value a block provides from the first sample that holds it, a gap before.
   const curves = new Map<string, SweepCurve>();
   const addNamed = (res: SheetResult, filled: number): void => {
     for (const { name, unit } of namedResults(r.doc, res))
       if (!curves.has(name))
-        curves.set(name, { name, unit: unit ?? '', y: Array<number | null>(filled).fill(null) });
+        curves.set(name, {
+          name,
+          unit: unit ?? '',
+          y: Array<number | null>(filled).fill(null),
+          on: [],
+        });
   };
   addNamed(NO_VALUES, 0);
   /** The hard checks failing in one run's own outcomes, by the ids the sweep's curves carry: each one
@@ -608,8 +622,10 @@ export function sweepOf(
       return rr && isFailing(rr) && readable(c.id) ? [c.id] : [];
     });
   };
-  /** Each sample's failing hard checks, kept where windows are asked for (see windowsOf). */
+  /** Each sample's failing hard checks. */
   const failedAt: string[][] = [];
+  /** Each sample's items. A curve that joins late reads the ones before it for its gap. */
+  const itemsAt: (readonly Item[])[] = [];
 
   for (let i = 0; i < pts; i++) {
     const t = v.min + ((v.max - v.min) * i) / (pts - 1);
@@ -621,11 +637,13 @@ export function sweepOf(
     verdicts.push(s.verdict ?? null);
     complete.push(completeAt(s));
     beyond.push(res ? outsideIn(res) : []);
+    stops.push(s.stop ?? null);
     if (res) addNamed(res, i);
+    itemsAt.push(res?.items ?? []);
     for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
     const byPath = new Map<string, CheckResult>();
     if (res) indexTreeResults(res.checks, res.blocks, '', byPath);
-    if (probe) failedAt.push(failingIn(byPath, res?.items));
+    failedAt.push(failingIn(byPath, res?.items));
     for (const rl of checks) {
       const rr = byPath.get(rl.id);
       rl.marginPct.push(
@@ -640,6 +658,8 @@ export function sweepOf(
     // `runSheet` reports it.
     stood.push(!blocked && done);
   }
+  for (const c of curves.values())
+    c.on = c.y.map((y, i) => (y === null ? (noValueOn(itemsAt[i], c.name) ?? null) : null));
   const out: SheetSweep = {
     param,
     unit: v.unit ?? '',
@@ -651,56 +671,67 @@ export function sweepOf(
     complete,
     verdicts,
     outside: beyond,
+    stops,
+    failing: failedAt,
     values: [...curves.values()],
   };
   if (!probe) return out;
-  const at = (t: number): { ok: boolean; failing: string[]; outside: OutsideTable[] } => {
+  const past = x.map((_, i): PastEdge => ({
+    failing: failedAt[i],
+    outside: beyond[i],
+    stop: stops[i],
+  }));
+  const at = (t: number): PastEdge & { ok: boolean } => {
     const s = probe(withParams(r.doc, { [param]: t }), findings);
-    if (s.verdict === undefined && blocked) return { ok: false, failing: [], outside: [] };
+    if (s.verdict === undefined && blocked)
+      return { ok: false, failing: [], outside: [], stop: null };
     return {
       ok: passes(s),
       failing: s.res ? failingIn(ownChecks(s.res), s.res.items) : [],
       outside: s.res ? outsideIn(s.res) : [],
+      stop: s.stop ?? null,
     };
   };
-  return { ...out, windows: windowsOf(x, passed, failedAt, beyond, at) };
+  return { ...out, windows: windowsOf(x, passed, past, at) };
 }
 
 /** Halvings that pin a window's edge between two samples: 2^-8 of their spacing, about a
  *  ten-thousandth of the range on a sweep of SWEEP_POINTS samples. */
 export const WINDOW_EDGE_STEPS = 8;
 
+/** What stops a stretch of passing samples at one value past its edge: the hard checks that fail
+ *  there, the reads beyond a table, and why there is no design. */
+interface PastEdge {
+  readonly failing: string[];
+  readonly outside: OutsideTable[];
+  readonly stop: SampleStop | null;
+}
+
 /** Every run of passing samples as a window, each edge that lies between two samples located by
  *  halving the gap (see SweepWindow). */
 function windowsOf(
   x: readonly number[],
   ok: readonly boolean[],
-  failedAt: readonly string[][],
-  outsideAt: readonly OutsideTable[][],
-  at: (t: number) => { ok: boolean; failing: string[]; outside: OutsideTable[] },
+  pastAt: readonly PastEdge[],
+  at: (t: number) => PastEdge & { ok: boolean },
 ): SweepWindow[] {
   /** The edge between the passing sample `good` and the failing one `bad`: the passing end of the
-   *  last bracket, and what fails at its other end — the failing sample's own, where no value
-   *  between them failed — or what it read beyond a table, where that is why it does not pass. */
-  const pin = (
-    good: number,
-    bad: number,
-  ): { at: number; closedBy: string[]; outside: OutsideTable[] } => {
+   *  last bracket, and what stops the other end — the failing sample's own, where no value
+   *  between them failed. */
+  const pin = (good: number, bad: number): { at: number; past: PastEdge } => {
     let g = x[good];
     let b = x[bad];
-    let closedBy = failedAt[bad];
-    let outside = outsideAt[bad];
+    let past = pastAt[bad];
     for (let k = 0; k < WINDOW_EDGE_STEPS; k++) {
       const m = (g + b) / 2;
       const s = at(m);
       if (s.ok) g = m;
       else {
         b = m;
-        closedBy = s.failing;
-        outside = s.outside;
+        past = s;
       }
     }
-    return { at: g, closedBy, outside };
+    return { at: g, past };
   };
   const out: SweepWindow[] = [];
   for (let i = 0; i < ok.length; i++) {
@@ -712,10 +743,12 @@ function windowsOf(
     out.push({
       lo: lo?.at ?? x[i],
       hi: hi?.at ?? x[j],
-      ...(lo ? { below: lo.closedBy } : {}),
-      ...(hi ? { above: hi.closedBy } : {}),
-      ...(lo?.outside.length ? { belowOutside: lo.outside } : {}),
-      ...(hi?.outside.length ? { aboveOutside: hi.outside } : {}),
+      ...(lo ? { below: lo.past.failing } : {}),
+      ...(hi ? { above: hi.past.failing } : {}),
+      ...(lo?.past.outside.length ? { belowOutside: lo.past.outside } : {}),
+      ...(hi?.past.outside.length ? { aboveOutside: hi.past.outside } : {}),
+      ...(lo?.past.stop ? { belowStop: lo.past.stop } : {}),
+      ...(hi?.past.stop ? { aboveStop: hi.past.stop } : {}),
     });
     i = j;
   }
@@ -743,11 +776,13 @@ export function sweepSheet(
   const sample = (d: SheetDoc, findings: readonly QAWarning[]): SweepSample => {
     const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
     const items = sampleItems(res, findings, d);
+    const v = designVerdict(d, items, res.rangeEnds, res.simplified?.items);
     return {
       res,
       feasible: res.feasible,
       stands: stands(res),
-      verdict: designVerdict(d, items, res.rangeEnds, res.simplified?.items).verdict,
+      verdict: v.verdict,
+      stop: stopOf(v),
       complete: isComplete({ items }),
     };
   };
@@ -816,7 +851,7 @@ export function sweepSheet2(
     verdicts: [],
     binding: [],
     limiting: [],
-    reasons: [],
+    stops: [],
     outside: [],
   };
   if (paramX === paramY || !sweepable(px) || !sweepable(py)) return empty;
@@ -842,10 +877,11 @@ export function sweepSheet2(
   const verdicts: DesignVerdict[][] = [];
   const binding: (string | null)[][] = [];
   const limiting: ({ id: string; marginPct: number } | null)[][] = [];
-  const reasons: (string | null)[][] = [];
+  const stops: (SampleStop | null)[][] = [];
   const beyond: OutsideTable[][][] = [];
   const asked = opts.value;
   const z: (number | null)[][] = [];
+  const zOn: (WithheldOn | null)[][] = [];
   const ends: RangeEndReport[][][] = [];
   /** The asked name's entry among a cell's named results, from the first cell that names it. */
   let named: { name: string; unit?: string } | undefined;
@@ -855,9 +891,10 @@ export function sweepSheet2(
     const vrow: DesignVerdict[] = [];
     const brow: (string | null)[] = [];
     const lrow: ({ id: string; marginPct: number } | null)[] = [];
-    const rrow: (string | null)[] = [];
+    const srow: (SampleStop | null)[] = [];
     const orow: OutsideTable[][] = [];
     const zrow: (number | null)[] = [];
+    const onrow: (WithheldOn | null)[] = [];
     const erow: RangeEndReport[][] = [];
     for (let xi = 0; xi < pts; xi++) {
       const res = evaluateSheet(overrideTwo(x[xi], y[yi]), table, resolveDevice, {
@@ -866,9 +903,7 @@ export function sweepSheet2(
       const cell = overrideTwo(x[xi], y[yi]);
       const full = sampleVerdict(res, findings, cell);
       const verdict = full.verdict;
-      rrow.push(
-        verdict === 'undetermined' ? verdictText(full).map(lineText).join(' ') || null : null,
-      );
+      srow.push(stopOf(full));
       frow.push(!blocked && res.feasible);
       vrow.push(verdict);
       // Name the binding check — null when the cell is feasible, and also when
@@ -886,16 +921,21 @@ export function sweepSheet2(
       if (checked) erow.push(res.rangeEnds ?? []);
       if (asked !== undefined) {
         named ??= namedResults(r.doc, res).find((n) => n.name === asked);
-        zrow.push(sampleValue(res, asked));
+        const value = sampleValue(res, asked);
+        zrow.push(value);
+        onrow.push(value === null ? (noValueOn(res.items ?? [], asked) ?? null) : null);
       }
     }
     feasible.push(frow);
     verdicts.push(vrow);
     binding.push(brow);
     limiting.push(lrow);
-    reasons.push(rrow);
+    stops.push(srow);
     beyond.push(orow);
-    if (asked !== undefined) z.push(zrow);
+    if (asked !== undefined) {
+      z.push(zrow);
+      zOn.push(onrow);
+    }
     if (checked) ends.push(erow);
   }
   return {
@@ -906,13 +946,13 @@ export function sweepSheet2(
     verdicts,
     binding,
     limiting,
-    reasons,
+    stops,
     outside: beyond,
     ...(checked ? { rangeEnds: ends } : {}),
     ...(asked === undefined
       ? {}
       : named
-        ? { value: { name: asked, unit: named.unit ?? '', z } }
+        ? { value: { name: asked, unit: named.unit ?? '', z, on: zOn } }
         : {
             valueNotNamed: {
               name: asked,

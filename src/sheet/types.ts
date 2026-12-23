@@ -5,14 +5,16 @@
 // identities, which the engine checks for DC consistency after sizing and never solves — no
 // level derived from it is fed back into the design. Pure data; zero DOM imports.
 
-import type { OutsideTable, QAWarning } from '../types';
+import type { AxisGap, OutsideTable, QAWarning } from '../types';
 import type {
   DesignVerdict,
   SizedVerdict,
   Item,
   RelationField,
+  SampleStop,
   UnresolvedDevice,
   Verdict,
+  WithheldOn,
 } from './states';
 import type { StructureFinding } from './gate';
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
@@ -20,7 +22,7 @@ import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
 import { CONSTANTS } from '../constants';
-import { UNIT_SPACE, formatQuantity } from '../units';
+import { UNIT_SPACE, andList, formatQuantity } from '../units';
 
 /** How a name is spelt: a param, an equation, a wire, an element. */
 export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -195,6 +197,22 @@ export interface SheetVar {
    * bias-axis expression. A format-version-2 key (see SheetDoc.formatVersion).
    */
   convention?: 'axis-sign';
+  /**
+   * Gives this choice to the search (see findLengths): the end of its range the designer prefers,
+   * `min` for the shortest length and `max` for the longest. The search finds the value nearest
+   * that end at which every hard requirement passes. Only a choice that is a device's length may
+   * carry it. The sheet is then evaluated at `found`, and without one the value is not determined.
+   */
+  prefer?: 'min' | 'max';
+  /**
+   * The values of this choice the designer accepts, all of them. The search stays inside it; without
+   * it, the lengths of the tables are the limits. `min` and `max` above are only a slider's ends on
+   * a choice, and limit no search.
+   */
+  range?: { min?: number; max?: number };
+  /** The value the search found, and the inputs it was found for (see foundFor). Written by whoever
+   *  ran the search, and stale once an input changes. */
+  found?: { value: number; for: string };
 }
 
 /** One device that reads a declared axis-sign selector: its name as the walk gives it, the table it
@@ -388,9 +406,6 @@ export function unitOfSides(
   return undefined;
 }
 
-export const andList = (q: readonly string[]): string =>
-  q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q[q.length - 1]}` : (q[0] ?? '');
-
 /** The quoted names of `ps`, joined for a message: `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
 const quotedNames = (ps: readonly SheetVar[]): string => andList(ps.map((p) => `"${p.name}"`));
 
@@ -525,7 +540,7 @@ export interface SheetEquation {
  * mid-supply value, so an undeclared bias silently overstates gain). A `vsb` left undeclared
  * takes its namespace default and is reported as ASSUMED (see SizingReport.assumed). `vds` has
  * no honest default, so every sized device states its drain voltage — as `vds`, or as a diode
- * connection — and one that states neither fails the sizing on any table (see drainProblem).
+ * connection — and one that states neither fails the sizing on any table (see statesDrain).
  *
  * A device is sized only on a table that carries what its givens use. A bias declared on an
  * axis the table does not sweep is sized where the table was taken — its one value on that axis,
@@ -580,32 +595,54 @@ export interface SheetGivens {
    */
   diode?: boolean;
   /**
-   * The region the device is meant to operate in. Declaring one adds a physical check with the id
-   * `region` to the device's own check results: `abs(vds) >= vdsat` for `saturation`, and
-   * `abs(vds) <= vdsat` for `triode` (a switch), with `vds` the drain-source voltage the device was
-   * sized at and `vdsat` the sizing's own. It gates like an authored physical check, and reads
-   * `na` on a table with no `vdsat` column. Not allowed beside `diode: true`, where the drain is
-   * the gate and the question does not arise.
+   * The region the device must operate in: `saturation`, `triode` (a switch), or `none` for no
+   * requirement. A device whose givens leave it out must be in saturation. The requirement is a
+   * physical check with the id `region` among the device's own check results: `abs(vds) >= vdsat`
+   * for saturation and `abs(vds) <= vdsat` for triode, with `vds` the drain-source voltage the
+   * device was sized at and `vdsat` the sizing's own. It gates like an authored physical check, and reads
+   * `na` on a table with no `vdsat` column. A diode-connected device has no such check and may not
+   * state saturation or triode, because its drain is its gate (see regionRequirement).
    */
-  region?: Region;
+  region?: Region | 'none';
 }
 
-/** The regions a device may declare (see SheetGivens.region). */
+/** The regions of operation a device may be required to stay in (see SheetGivens.region). */
 export type Region = 'saturation' | 'triode';
-export const REGIONS: ReadonlySet<string> = new Set<Region>(['saturation', 'triode']);
+/** The words `region` may be written as: a region, or `none` for no requirement. */
+export const REGIONS: ReadonlySet<string> = new Set<Region | 'none'>([
+  'saturation',
+  'triode',
+  'none',
+]);
 
-/** The id of the check a declared region adds to its device (see SheetGivens.region). */
+/** The id of the check that a device's region requirement adds to it (see SheetGivens.region). */
 export const REGION_CHECK_ID = 'region';
 
 /**
+ * The region a device must operate in, and whether the sheet left it to the default, which is
+ * saturation. Undefined where nothing is required: no device, `region: "none"`, or a
+ * diode-connected device that states no region. The one reading of `region` that the evaluation,
+ * the sweep, the result's items and validation share. Give it the givens with a diode connection
+ * the wires make already stated (structuralDiodes). A word that validation refuses is returned as
+ * written, so that its check reads `na` and never passes.
+ */
+export function regionRequirement(
+  givens: SheetGivens | undefined,
+): { region: Region; byDefault: boolean } | undefined {
+  if (!givens || givens.region === 'none') return undefined;
+  if (givens.region !== undefined) return { region: givens.region, byDefault: false };
+  return givens.diode === true ? undefined : { region: 'saturation', byDefault: true };
+}
+
+/**
  * The checks the engine adds to a sheet's own beside the authored ones, from its givens: today the
- * region check, where a region is declared. Each is a physical check of that sheet, so it gates,
- * sweeps and complies like an authored one, and its id is reserved — an authored check may not
- * take it, because results are keyed by id. The one list the evaluation, the sweep's check
+ * region check, where the device has a region requirement. Each is a physical check of that sheet,
+ * so it gates, sweeps and complies like an authored one, and its id is reserved — an authored check
+ * may not take it, because results are keyed by id. The one list the evaluation, the sweep's check
  * collection and validation read.
  */
 export function engineChecks(givens: SheetGivens | undefined): { id: string; kind: CheckKind }[] {
-  return givens?.region !== undefined ? [{ id: REGION_CHECK_ID, kind: 'physical' }] : [];
+  return regionRequirement(givens) ? [{ id: REGION_CHECK_ID, kind: 'physical' }] : [];
 }
 
 /** The bias axes the givens may declare — every namespace sweep axis except the inversion
@@ -643,24 +680,16 @@ export const givenIsExpression = (k: string): boolean =>
   !GIVENS_FLAGS.has(k) && !GIVENS_WORDS.has(k);
 
 /**
- * Why givens that leave the drain voltage out size no device, stated ONCE — the sizing fails on
- * the same words validation reports, mirroring bindProblem. Returns null when they state it: as
- * `vds`, or as a diode connection, which fixes the drain at the gate.
- *
- * It holds on every table. A drain voltage is set by the node the drain sits on, so neither the
- * device nor its table has one to supply: a table taken at one drain voltage, or with no `vds`
- * column, would otherwise size the device from whatever point it happens to hold, with nothing
- * beside the result to say which.
+ * Whether givens state the drain voltage: as `vds`, or as a diode connection, which fixes the drain
+ * at the gate. Givens that do not size no device, on any table. A drain voltage is set by the node
+ * the drain sits on, so neither the device nor its table has one to supply: a table taken at one
+ * drain voltage, or with no `vds` column, would otherwise size the device from whatever point it
+ * happens to hold, with nothing beside the result to say which.
  */
-export function drainProblem(givens: SheetGivens): string | null {
+export const statesDrain = (givens: SheetGivens): boolean =>
   // A blank `vds` states nothing, and only a literal `true` is a connection: a document read as
   // plain JSON can carry `"diode": "false"`, which must not pass for one.
-  const vds = String(givens.vds ?? '').trim();
-  return vds === '' && givens.diode !== true
-    ? 'the givens state no drain voltage, so the device is not sized — give vds, or declare a ' +
-        'diode connection (diode: true), which fixes the drain at the gate'
-    : null;
-}
+  String(givens.vds ?? '').trim() !== '' || givens.diode === true;
 
 // physical = a hard physical floor (must hold or the design is unphysical); spec = a
 // hard application spec (must hold or the design misses its purpose) — both gate feasibility.
@@ -811,9 +840,11 @@ export const FORMAT_VERSION = 2;
 /**
  * A passive or ideal source between two wires. `I` drives `value` amperes from `between[0]` to
  * `between[1]`; `V` holds V(between[0]) - V(between[1]) = value; `R` and `C` are symmetric. The
- * value is a number or an expression that reads only configuration (see configEligibility). The
- * wiring walk reads a `V` as a relation like a placement's and an `I` as a current in the balance;
- * a wire an `R` or a `V` touches carries a current the walk cannot read and is not balanced.
+ * value is a number or an expression that reads only configuration (see configEligibility). A `C`, and
+ * an `R` in series with one, carry no DC current, so their values may read any result too (see
+ * noDcCurrentEligibility). The wiring walk reads a `V` as a relation like a placement's and an `I` as
+ * a current in the balance. A wire that a `V` or any other `R` touches carries a current the walk
+ * cannot read and is not balanced.
  */
 export interface SheetElement {
   name: string;
@@ -891,6 +922,70 @@ export function torn(p: SheetVar): p is SheetVar & { solveFor: string } {
  *  reject so constraintProblem can name it.) */
 export function engineSolved(p: SheetVar): boolean {
   return torn(p) || constrained(p);
+}
+
+/** A choice given to the search (see SheetVar.prefer): it is evaluated at the value found for it. */
+export const finds = (p: SheetVar): p is SheetVar & { prefer: 'min' | 'max' } =>
+  p.prefer === 'min' || p.prefer === 'max';
+
+/** `doc` with each param that `values` names typed at its value: whoever sets a choice that is given
+ *  to the search decides it in the search's place, as a sweep's sample or a parent's override does.
+ *  So it leaves the order of the searches too. */
+function typedAt(doc: SheetDoc, values: Readonly<Record<string, number>>): SheetDoc {
+  const typed = (name: string): boolean => Object.prototype.hasOwnProperty.call(values, name);
+  const params = doc.params.map((p) => {
+    if (!typed(p.name)) return p;
+    const value = values[p.name];
+    if (p.prefer === undefined) return { ...p, value };
+    const { prefer: _prefer, range: _range, found: _found, ...rest } = p;
+    return { ...rest, value };
+  });
+  if (!Array.isArray(doc.findOrder)) return { ...doc, params };
+  const { findOrder, ...rest } = doc;
+  const order = findOrder.filter((n) => !typed(n));
+  return { ...rest, params, ...(order.length ? { findOrder: order } : {}) };
+}
+
+/**
+ * The document as it is evaluated: each choice given to the search, on this sheet and in its blocks,
+ * at the value found for it, and at no number where none was found (see `not-found` in states.ts).
+ * A choice a parent sets is the parent's, so nothing is found for it there. Applying it twice changes
+ * nothing. The document is returned as it is where no choice is given to the search.
+ */
+export function withFound(doc: SheetDoc): SheetDoc {
+  const list: unknown = doc.params;
+  if (!Array.isArray(list)) return doc;
+  let changed = false;
+  const params = doc.params.map((p) => {
+    if (!isObject(p) || !finds(p)) return p;
+    const value = Number.isFinite(p.found?.value) ? p.found!.value : NaN;
+    if (Object.is(value, p.value)) return p;
+    changed = true;
+    return { ...p, value };
+  });
+  const blocks = Array.isArray(doc.blocks)
+    ? doc.blocks.map((b) => {
+        if (!isObject(b) || !b.doc) return b;
+        const own = b.doc.params;
+        const set = Array.isArray(own)
+          ? own.filter((p) => isObject(p) && finds(p) && blockOverride(b, p.name) !== undefined)
+          : [];
+        const inner = withFound(
+          set.length
+            ? typedAt(b.doc, Object.fromEntries(set.map((p) => [p.name, p.value])))
+            : b.doc,
+        );
+        if (inner === b.doc) return b;
+        changed = true;
+        sameStructure(inner, b.doc);
+        return { ...b, doc: inner };
+      })
+    : doc.blocks;
+  if (!changed) return doc;
+  const out = { ...doc, params, ...(blocks ? { blocks } : {}) };
+  // Only typed values differ, so the structural analysis is shared.
+  sameStructure(out, doc);
+  return out;
 }
 
 /** Whether a param states a finite range, min below max: what a slider sweeps, and what a solved
@@ -996,12 +1091,7 @@ export const cloneDoc = (doc: SheetDoc): SheetDoc => JSON.parse(JSON.stringify(d
  *  sweeps and the range ends share, so a change to what an override must touch
  *  (e.g. clearing a solver field) has exactly one home. */
 export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
-  const out = {
-    ...doc,
-    params: doc.params.map((p) =>
-      Object.prototype.hasOwnProperty.call(o, p.name) ? { ...p, value: o[p.name] } : p,
-    ),
-  };
+  const out = typedAt(doc, o);
   // Only typed values differ: the structural analysis of `doc` is the new document's too.
   sameStructure(out, doc);
   return out;
@@ -1289,6 +1379,9 @@ export interface SheetDoc {
    * simplified circuit is solved beside it and reported apart. A declaration nearer a device wins.
    */
   simplifications?: SheetSimplification[];
+  /** The order in which the choices given to the search (SheetVar.prefer) are found, by name: each
+   *  one once. Required where there are two or more, because the order changes the result. */
+  findOrder?: string[];
 }
 
 /**
@@ -1314,7 +1407,7 @@ export const WIRING_BLOCK_KEYS: readonly string[] = ['nodes', 'ports'];
 export const WIRING_VAR_KEYS: readonly string[] = ['convention'];
 export const VAR_KEYS: ReadonlySet<string> = new Set<string>([
   'name', 'value', 'min', 'max', 'unit', 'role', 'note', 'label', 'displayUnit', 'solveFor',
-  'designConstraint', 'hold', 'class',
+  'designConstraint', 'hold', 'class', 'prefer', 'range', 'found',
   ...WIRING_VAR_KEYS,
 ]); // prettier-ignore
 export const EQUATION_KEYS: ReadonlySet<string> = new Set<string>(['name', 'expr', 'unit', 'note']);
@@ -1322,6 +1415,7 @@ export const CHECK_KEYS: ReadonlySet<string> = new Set<string>([
   'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note', 'label', 'unit',
   'displayUnit',
 ]); // prettier-ignore
+export const FOUND_KEYS: ReadonlySet<string> = new Set<string>(['value', 'for']);
 export const BLOCK_KEYS: ReadonlySet<string> = new Set<string>([
   'name', 'doc', 'ref', 'device', 'params', 'simplifications', ...WIRING_BLOCK_KEYS,
 ]); // prettier-ignore
@@ -1334,7 +1428,7 @@ export const OPERATING_AXIS_KEYS: ReadonlySet<string> = new Set<string>([
 ]);
 export const DOC_KEYS: ReadonlySet<string> = new Set<string>([
   'title', 'description', 'polarity', 'params', 'givens', 'equations', 'checks', 'blocks',
-  'provides', 'operatingRange', 'operatingAxes', 'formatVersion', 'simplifications',
+  'provides', 'operatingRange', 'operatingAxes', 'formatVersion', 'simplifications', 'findOrder',
   ...WIRING_DOC_KEYS,
 ]); // prettier-ignore
 /** Keys a block no longer carries in any format: the gate `wiring` of documents written before the
@@ -1764,6 +1858,9 @@ export interface CheckResult {
   rawMargin: number;
   status: CheckStatus;
   detail?: string;
+  /** The sheet does not state this requirement: it is the default region of a device, saturation
+   *  (see regionRequirement). A reader is told so wherever the check decides the result. */
+  byDefault?: true;
 }
 
 /**
@@ -1803,6 +1900,8 @@ export interface SizingReport {
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
   unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
+  /** A sizing that failed because the expression of a given gives no number: which given. */
+  given?: string;
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
@@ -1819,6 +1918,9 @@ export interface SizingReport {
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
   unswept?: string[];
+  /** What is missing on each axis of `unswept`, or of `needs` where the table lacks none: the value
+   *  asked for and what the table holds. Present only on a sizing that failed for one of them. */
+  gaps?: AxisGap[];
   /** On a sizing refused for want of a vds sweep (`unswept`): the drain voltage was asked for by a
    *  declared simplification, which reads the device at its own gate voltage, and not by the
    *  device's own connection. */
@@ -1911,7 +2013,7 @@ export interface SheetResult {
   ranges?: SolveRange[];
   /** What this sheet could not compute because a composed block's outputs were withheld, or its
    *  own device did not size for that reason: each name, with the path of the block it traces back
-   *  to (see QAWarning.cause). At the top of a tree, a solve of the sheet's own that failed adds
+   *  to. At the top of a tree, a solve of the sheet's own that failed adds
    *  each solved param it did not find, and everything that reads one, directly or through other
    *  values: each with the name of the solved param it traces back to (a param the failure names
    *  is its own cause). Such a name holds no number in `values`; a device whose givens read one is
@@ -2235,20 +2337,6 @@ export function unfoundIn(res: {
  */
 export type Unsearched = 'not-read' | 'no-range' | 'declaration';
 
-/** What an unsearched param `p` that is read directly says for itself, after `"p" has no value: `. */
-export const UNSEARCHED_OWN: { readonly [W in Unsearched]: (p: string) => string } = {
-  'not-read': (p) => `its relation does not read "${p}", so it was not searched`,
-  'no-range': () => 'it has no range to search — give it a finite min < max',
-  declaration: () => 'its declaration cannot be solved as written, so it was not searched',
-};
-
-/** The clause a name that follows from an unsearched param `p` gives for it, after `"p", `. */
-export const UNSEARCHED_CLAUSE: { readonly [W in Unsearched]: (p: string) => string } = {
-  'not-read': (p) => `whose relation does not read "${p}"`,
-  'no-range': () => 'which has no range to search — give it a finite min < max',
-  declaration: () => 'whose declaration cannot be solved as written',
-};
-
 /** Whether `name` holds no number in this evaluation because it was withheld (see
  *  SheetResult.withheld): a solved param whose search did not land, or a value that reads one or a
  *  composed block's withheld output. Read from the structured result, never from a message — a
@@ -2351,7 +2439,7 @@ export const outsideIn = (
     : devicesIn(res, (s, device) => (s.outside ?? []).map((r) => ({ ...r, device })));
 
 /** One evaluation's tree as the walks over its sizings read it. */
-type TreeSizings = { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] };
+export type TreeSizings = { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] };
 
 /** What `f` reads of every device sized anywhere in one evaluation's tree, in tree order — each
  *  named as findings name it: `givens` for the sheet's own device, the block path below it. */
@@ -2402,17 +2490,6 @@ export function imposedIn(res: Pick<SheetResult, 'imposed' | 'blocks'>): string[
   return out;
 }
 
-/** Every device, anywhere in one evaluation's tree, that was refused because its table lacks a
- *  sweep its givens use (see SizingReport.unswept) — each in the words the run's own error
- *  carries it in, `block "pair": given vsb = 0.3 asks for …`. Empty when every device had the
- *  data it asked for. Consulted before any reading of the run's other failures: with a device
- *  missing, what the rest of the design then did is not a finding about the design. */
-export function refusedIn(res: TreeSizings): string[] {
-  const out = res.sizing?.unswept?.length ? [res.sizing.error ?? 'the device is not sized'] : [];
-  for (const c of res.blocks ?? []) out.push(...refusedIn(c).map((m) => blockMessage(c.name, m)));
-  return out;
-}
-
 /** Every device sized anywhere in one evaluation's tree, with where its thermal-noise figures
  *  come from (SizingReport.noise) and the fallback forms its table forced (SizingReport.fallbacks,
  *  empty when none), named as outsideIn names them (`givens` for the sheet's own device, a block
@@ -2435,154 +2512,6 @@ export function withoutRestated(
   evaluated: readonly QAWarning[],
 ): QAWarning[] {
   return pre.filter((w) => !evaluated.some((e) => e.message === w.message));
-}
-
-/** How the follow-on summary names unsearched params of one kind, and what fixes them: [what,
- *  fix], for one param or several. */
-const UNSEARCHED_SUMMARY: {
-  readonly [W in Unsearched]: (many: boolean) => readonly [string, string];
-} = {
-  'not-read': (many) => [
-    many
-      ? 'solved params whose relations do not read them'
-      : 'a solved param whose relation does not read it',
-    `write ${many ? 'each relation' : 'the relation'} in terms of the param it solves`,
-  ],
-  'no-range': (many) => [
-    many
-      ? 'solved params that have no range to search'
-      : 'a solved param that has no range to search',
-    `give ${many ? 'each' : 'it'} a finite min < max`,
-  ],
-  declaration: (many) => [
-    many
-      ? 'solved params whose declarations cannot be solved as written'
-      : 'a solved param whose declaration cannot be solved as written',
-    `correct ${many ? 'each declaration' : 'the declaration'}`,
-  ],
-};
-
-/**
- * One line over the findings that follow from others (QAWarning.cause): how many, and the blocks
- * they trace back to, so a reader starts from those blocks and a display can fold the rest under
- * the line. A cause in `unfound` is not a block but a solved param of the sheet whose search did
- * not land (see SheetResult.withheld), and is counted apart under its own words; one in
- * `unsearched` was never searched (SheetResult.unsearched), and is counted apart again under the
- * words for why. Undefined where nothing follows from anything.
- */
-export function followOnSummary(
-  warnings: readonly QAWarning[],
-  unfound: ReadonlySet<string> = new Set(),
-  unsearched: Readonly<Record<string, Unsearched>> = {},
-): QAWarning | undefined {
-  const byBlock = new Map<string, number>();
-  const byParam = new Map<string, number>();
-  const byUnsearched = new Map<Unsearched, Map<string, number>>();
-  let own = 0;
-  let structure = 0;
-  for (const w of warnings) {
-    if (w.cause === undefined) continue;
-    // The structure gate's cause: the sheet's own statements (see gate.ts).
-    if (w.cause === '') {
-      structure++;
-      continue;
-    }
-    if (w.cause === OWN_DEVICE && !unfound.has(w.cause)) {
-      own++;
-      continue;
-    }
-    const why = Object.hasOwn(unsearched, w.cause) ? unsearched[w.cause] : undefined;
-    const by =
-      why !== undefined
-        ? (byUnsearched.get(why) ?? byUnsearched.set(why, new Map()).get(why)!)
-        : unfound.has(w.cause)
-          ? byParam
-          : byBlock;
-    by.set(w.cause, (by.get(w.cause) ?? 0) + 1);
-  }
-  if (!byBlock.size && !byParam.size && !byUnsearched.size && !own && !structure) return undefined;
-  const count = (by: ReadonlyMap<string, number>): number => {
-    let n = 0;
-    for (const k of by.values()) n += k;
-    return n;
-  };
-  const list = (by: ReadonlyMap<string, number>): string =>
-    [...by].map(([cause, k]) => `"${cause}" (${k})`).join(', ');
-  const parts: string[] = [];
-  if (byBlock.size) {
-    const n = count(byBlock);
-    parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ${byBlock.size > 1 ? 'blocks' : 'a block'} ` +
-        `whose outputs were withheld — ${list(byBlock)}: fix what ${byBlock.size > 1 ? 'those blocks report' : 'that block reports'} ` +
-        `and ${n > 1 ? 'these clear' : 'this clears'} with it`,
-    );
-  }
-  if (own)
-    parts.push(
-      `${own} ${own > 1 ? 'findings follow' : 'finding follows'} from the sheet's own device, ` +
-        `which is not sized because its givens read it beyond its table: what reads it is ` +
-        `withheld until it is asked for a point the table holds`,
-    );
-  if (structure)
-    parts.push(
-      `${structure} ${structure > 1 ? 'findings follow' : 'finding follows'} from what the ` +
-        `sheet's statements leave undetermined: fix what the structure check reports and ` +
-        `${structure > 1 ? 'these clear' : 'this clears'} with it`,
-    );
-  if (byParam.size) {
-    const n = count(byParam);
-    parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ` +
-        `${byParam.size > 1 ? 'solved params whose searches' : 'a solved param whose search'} ` +
-        `did not land — ${list(byParam)}: what reads ${byParam.size > 1 ? 'them' : 'it'} is withheld ` +
-        `until the search lands`,
-    );
-  }
-  for (const [why, by] of byUnsearched) {
-    const n = count(by);
-    const many = by.size > 1;
-    const [what, fix] = UNSEARCHED_SUMMARY[why](many);
-    parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ${what}, so ` +
-        `${many ? 'they were' : 'it was'} not searched — ${list(by)}: ${fix} and ` +
-        `${n > 1 ? 'these clear' : 'this clears'} with it`,
-    );
-  }
-  return { rule: 'sheet-follow-on', severity: 'info', message: parts.join('; '), location: '' };
-}
-
-/**
- * One evaluation with what resolving and validating its document found, as both seams that run a
- * sheet report it (runSheet, and a condition run): the validation findings first — less those the
- * evaluation repeats — then the evaluation's, and the wiring check's verdict counting the netlist's
- * structural problems (a misspelt wire, a short, a level that may not be held) as findings, since
- * they belong to that verdict as much as what the walk found. A walk that did not run stays
- * not-evaluated, with the structural findings counted.
- */
-export function withValidation(pre: readonly QAWarning[], res: SheetResult): SheetResult {
-  const structural = pre.filter(
-    (w) => w.rule === 'sheet-nodes' || w.rule === 'sheet-format',
-  ).length;
-  const nodes =
-    res.nodes && structural && res.nodes.state !== 'not-applicable'
-      ? {
-          ...res.nodes,
-          state:
-            res.nodes.state === 'not-evaluated'
-              ? ('not-evaluated' as const)
-              : ('checked-with-findings' as const),
-          findings: res.nodes.findings + structural,
-        }
-      : res.nodes;
-  const warnings = [...withoutRestated(pre, res.warnings), ...res.warnings];
-  // Ahead of everything: where most of a long list follows from a few blocks, that is the first
-  // thing to read.
-  const summary = followOnSummary(warnings, unfoundIn(res), res.unsearched);
-  return {
-    ...res,
-    warnings: summary ? [summary, ...warnings] : warnings,
-    ...(nodes ? { nodes } : {}),
-  };
 }
 
 /** Index one evaluation's check outcomes under `prefix`, by the tree-key scheme the sweep's
@@ -2732,6 +2661,10 @@ export interface SweepWindow {
    *  table. */
   belowOutside?: OutsideTable[];
   aboveOutside?: OutsideTable[];
+  /** Where the stretch ends because the next value gives no design: why, just past the lower or the
+   *  upper edge (see SampleStop). */
+  belowStop?: SampleStop;
+  aboveStop?: SampleStop;
 }
 
 /**
@@ -2771,6 +2704,10 @@ export interface SheetSweep {
    *  not answer for — its device is not sized, the margins that read it are null, and it is never
    *  part of a passing stretch. */
   outside: OutsideTable[][];
+  /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
+  stops: (SampleStop | null)[];
+  /** The hard checks that fail at each sample, by tree path, parallel to `x`. */
+  failing: string[][];
   /** Each named result of the sheet across the sweep (namedResults: its equations, its solved
    *  values, then the values its blocks provide), parallel to `x` (see SweepCurve). A value a block
    *  provides joins from the first sample that holds it, a gap at every sample before. */
@@ -2787,6 +2724,9 @@ export interface SweepCurve {
   name: string;
   unit: string;
   y: (number | null)[];
+  /** What leaves each sample without a value, parallel to `y`: the item that the result waits on, or
+   *  its own item. Null where the sample has a value, and where no item says why. */
+  on: (WithheldOn | null)[];
 }
 
 /**
@@ -2821,17 +2761,21 @@ export interface SheetSweep2 {
    *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
    *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
   limiting: ({ id: string; marginPct: number } | null)[][];
-  /** Why each undetermined cell is undetermined, `[yi][xi]`, in the words the verdict of a single
-   *  run gives (verdictText); null for a cell with another verdict, or one whose verdict rests on
-   *  nothing a sentence names (a read beyond a table is in `outside`). */
-  reasons: (string | null)[][];
+  /** Why each cell has no design to measure, `[yi][xi]`; null where it has one. */
+  stops: (SampleStop | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read
    *  on its table. A cell with any is infeasible with no check to name (`binding` null). */
   outside: OutsideTable[][][];
   /** The one named result asked for (Sweep2Options.value), at each cell, `[yi][xi]`, null where
    *  the cell does not determine it (see SweepCurve). Absent where none was asked for, or where
    *  no cell names it (then `valueNotNamed` says so). */
-  value?: { name: string; unit: string; z: (number | null)[][] };
+  value?: {
+    name: string;
+    unit: string;
+    z: (number | null)[][];
+    /** What leaves each cell without a value, `[yi][xi]` (see SweepCurve.on). */
+    on: (WithheldOn | null)[][];
+  };
   /** The name asked for (Sweep2Options.value) where no cell of the map has it among its named
    *  results (namedResults), with a sentence that says so. */
   valueNotNamed?: { name: string; message: string };

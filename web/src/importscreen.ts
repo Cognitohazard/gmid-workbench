@@ -44,6 +44,26 @@ export interface ImportRow {
   warnings: readonly QAWarning[];
 }
 
+/** One line under the header about a file or a table that an import left as it was. */
+export interface ImportNote {
+  readonly name: string;
+  /** What did not happen to it, as in "is not imported". */
+  readonly what: string;
+  /** Why, in full sentences. */
+  readonly why: string;
+}
+
+/** The line of a file that was not imported. */
+export const notImported = (name: string, why: string): ImportNote => ({
+  name,
+  what: 'is not imported',
+  why,
+});
+
+/** A reason written as a clause, as a sentence of its own. */
+export const sentence = (clause: string): string =>
+  `${clause.charAt(0).toUpperCase()}${clause.slice(1)}${/[.!?]$/.test(clause) ? '' : '.'}`;
+
 /** `k` and the noun for it, singular or plural. */
 export const plural = (k: number, one: string, many: string): string =>
   `${k} ${k === 1 ? one : many}`;

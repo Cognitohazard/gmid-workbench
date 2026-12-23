@@ -7,8 +7,10 @@
 
 import {
   buildSheetRefIndex,
+  formatQuantity,
   sheetFormat,
-  unreadFormatIn,
+  sheetRefusal,
+  inWordsOfCause,
   validateSheet,
   type SheetDoc,
   type SheetRefIndex,
@@ -16,6 +18,7 @@ import {
 import { CURATED_ENTRIES, SHEET_MENU, type SheetLibraryGroup } from './library';
 import { sanitizeSheet } from './dashboard';
 import { loadJSON, removeJSON, saveJSON, storedKey } from './storage';
+import { sentence } from './importscreen';
 
 export interface UserSheet {
   name: string; // bare id (filename sans .json); addressable as `user/<name>` or bare
@@ -158,42 +161,52 @@ export function withheldSheet(ref: string): UserSheet | undefined {
  */
 export function importSheetJSON(filename: string, text: string): string | null {
   if (text.length > MAX_SHEET_JSON_BYTES) {
-    return `sheet JSON is ${Math.round(text.length / 1e6)} MB — a sheet document is a few KB; refusing to import`;
+    return `The file is larger than ${formatQuantity(MAX_SHEET_JSON_BYTES, 'B')}, the limit for a sheet. A sheet file holds a few kilobytes.`;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (e) {
-    return `not valid JSON (${e instanceof Error ? e.message : String(e)})`;
+    return `The file is not valid JSON. The browser reports "${e instanceof Error ? e.message : String(e)}". Correct the file there.`;
   }
-  // A document in a format this app does not read — the sheet, or a child embedded in it — is
+  // A document that cannot be read as a sheet at all — the file, or a child embedded in it — is
   // refused for that alone: its JSON is fine, and nothing else in it is read.
-  const unread = unreadFormatIn(parsed);
-  if (unread) return `${unread} — nothing was imported`;
+  const refused = sheetRefusal(parsed);
+  if (refused) return refused;
   const lost: string[] = [];
-  const doc = sanitizeSheet(parsed, lost);
-  // A document refused outright still says why when the loader knows — a key written in two
-  // spellings, most likely.
-  if (!doc) return lost.length ? `not a sheet document: ${lost[0]}` : 'not a sheet document';
+  const doc = sanitizeSheet(parsed, lost)!;
   // Sanitization DROPS malformed pieces — tolerable when rescuing our own persisted
   // state, but at the import door a dropped check would let the sheet validate cleanly
   // and read feasible WITHOUT that check. Fail closed instead.
   if (lost.length) {
-    const more = lost.length > 1 ? ` (+${lost.length - 1} more)` : '';
-    return `malformed sheet content at ${lost[0]}${more} — fix the JSON; nothing was imported`;
+    const others = lost.length - 1;
+    return (
+      `The app cannot read ${lost[0]}. A sheet has no such key, or its value is of the wrong ` +
+      'kind. Correct or remove it.' +
+      (others
+        ? ` The app cannot read ${others} other ${others === 1 ? 'key' : 'keys'} either.`
+        : '')
+    );
   }
   // Shape sanitization says "it is a sheet"; core validation says "it is a COHERENT
   // sheet" (parseable expressions, resolvable names, sane givens). Fail closed on
   // errors at the door — a broken sheet in the library would otherwise resolve into
   // every document that references it.
-  const bad = validateSheet(doc).filter((w) => w.severity === 'error');
+  const bad = validateSheet(doc)
+    .filter((w) => w.severity === 'error')
+    .map((w) => inWordsOfCause(w, doc));
   if (bad.length) {
-    const more = bad.length > 1 ? ` (+${bad.length - 1} more)` : '';
-    return `invalid sheet: ${bad[0].message}${more}`;
+    const others = bad.length - 1;
+    return (
+      (others ? `The sheet has ${bad.length} errors, and this is the first. ` : '') +
+      sentence(bad[0].message)
+    );
   }
   const name = filename.replace(/\.json$/i, '').trim();
   if (!validSheetName(name)) {
-    return name ? 'the sheet id must not contain "/"' : 'the filename gives the sheet an empty id';
+    return name
+      ? 'The file name becomes the name of the sheet, and that name cannot contain "/". Rename the file.'
+      : 'The file name becomes the name of the sheet, and this file has no name. Rename the file.';
   }
   const i = store.sheets.findIndex((s) => s.name === name);
   if (i >= 0) store.sheets[i] = { name, doc };

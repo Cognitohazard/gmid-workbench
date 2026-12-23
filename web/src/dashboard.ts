@@ -20,6 +20,7 @@ import {
   type ConditionKey,
   type CornerSelection,
   sanitizeSheet as loadSheet,
+  tableContentHash,
 } from '@gmid/mostab-core';
 
 // Canonical axis names the core's import seam guarantees (the `axis: true` base
@@ -163,92 +164,33 @@ export function tableConditionText(t: DeviceTable): string {
 const assumed = (t: DeviceTable, field: string, text: string): string =>
   (t.meta.filled ?? []).includes(field) ? `${text} (assumed)` : text;
 
-/** A table's identity as its uid spells it. A condition with a text corner and a numeric
- *  temperature spells them exactly as uids did before conditions were records, so a stored table
- *  keeps its uid; any other dimension is appended, in name order, only when present. A condition
- *  without both spells all its entries, in name order, as JSON. */
-function identityText(t: DeviceTable): { mixed: string; label: string } {
-  const device = t.id.device;
-  const byName = Object.entries(conditionOf(t.id)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const { corner, temp } = conditionOf(t.id);
-  if (typeof corner === 'string' && typeof temp === 'number') {
-    const rest = byName.filter(([n]) => n !== 'corner' && n !== 'temp');
-    return {
-      mixed: `${device}|${corner}|${temp}|${rest.length ? `${JSON.stringify(rest)}|` : ''}`,
-      label: [device, ...byName.map(([n, v]) => conditionPart(n, v))].join(' · '),
-    };
-  }
-  return {
-    mixed: `${device}|${JSON.stringify(byName)}|`,
-    label: [device, ...byName.map(([n, v]) => conditionPart(n, v))].join(' · '),
-  };
-}
-
 /**
  * A content-stable, collision-resistant unique id for a loaded table: the display label plus a
- * short FNV-1a hash of the table's identity, geometry, and the FULL contents of every axis and
- * quantity column (sampling would let two regenerated tables that differ only in the interior
- * collide — and dedupe would then silently swap one for the other). This is the resolver /
+ * hash of the table's identity, metadata and full contents (tableContentHash). This is the resolver /
  * persisted block `device` key (the label is only for display). Two imports of the SAME file get
  * the same uid (so a persisted child→device binding survives a re-import); two DIFFERENT tables
  * that happen to share a label get DISTINCT uids (so each is individually selectable and the
- * resolver targets the right one — fixing the non-unique-label ambiguity). Tables are immutable
- * after import, so the hash is memoized per table object.
+ * resolver targets the right one — fixing the non-unique-label ambiguity). A copy that declares
+ * `# temp: 27` is another uid than a headerless one, and loaded beside it the two claim one
+ * condition, which device QA reports as a duplicate. In one selection the import says which file of
+ * two holding one table it set aside. The label part is the bare identity, never deviceKey's marked
+ * one: a uid is a stored key.
  */
-const uidMemo = new WeakMap<DeviceTable, string>();
 export function tableUid(t: DeviceTable): string {
-  const hit = uidMemo.get(t);
-  if (hit !== undefined) return hit;
-  let h = 0x811c9dc5;
-  const step = (x: number): void => {
-    h ^= x;
-    h = Math.imul(h, 0x01000193);
-  };
-  const mix = (s: string): void => {
-    for (let i = 0; i < s.length; i++) step(s.charCodeAt(i));
-  };
-  const mixData = (a: Float64Array): void => {
-    // byteLength is a multiple of 8, so a u32 view covers every byte; one step per
-    // 32-bit word instead of per byte keeps the megabyte-scale hash cheap at boot.
-    const w = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >>> 2);
-    for (let i = 0; i < w.length; i++) step(w[i]);
-  };
-  // ALL metadata participates: two tables with identical grids but different scalar
-  // metadata (W, AVT, ABETA, fco, polarity, …) size and budget differently, so they
-  // must not dedupe into one uid. Property order is stable for parsed and
-  // structured-clone-restored tables, so the JSON text is deterministic here.
-  // Except the record of which identity fields were filled in: two copies of one file, one that
-  // declares the corner `tt` (or the device name) it is read as and one that leaves it to the
-  // default, hold the same table, so a re-import of the declared one replaces the other in place;
-  // and a table stored before the record existed keeps the uid it was stored under. A declared
-  // temperature is different: it is metadata of its own (`meta.temp`), so a copy that declares
-  // `# temp: 27` is another uid, and loaded beside the headerless one the two claim one condition,
-  // which device QA reports as a duplicate. In one selection the import says which file of two
-  // holding one table it set aside.
-  const { filled: _filled, ...meta } = t.meta;
-  const identity = identityText(t);
-  mix(`${identity.mixed}${JSON.stringify(meta)}`);
-  for (const a of t.grid.axes) {
-    mix(`${a.name}:${a.values.length}`);
-    mixData(a.values);
-  }
-  for (const [k, col] of t.grid.quantities) {
-    mix(`${k}:${col.length}`);
-    mixData(col);
-  }
-  // The label part is the bare identity, never deviceKey's marked one: a uid is a stored key.
-  const uid = `${identity.label}#${(h >>> 0).toString(36)}`;
-  uidMemo.set(t, uid);
-  return uid;
+  const parts = Object.entries(conditionOf(t.id))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([n, v]) => conditionPart(n, v));
+  return `${[t.id.device, ...parts].join(' · ')}#${tableContentHash(t)}`;
 }
 
 /**
- * How a panel renders a MANY-valued family (small families always use the discrete
- * palette + per-curve legend). Absent ⇒ colorbar. `include` is a list of family VALUES
+ * How a panel renders a MANY-valued family (small families always have a button for each value).
+ * Up to PICK_MAX values: picked curves with buttons, unless the mode is 'colorbar'. Above that: the
+ * colour scale, unless the mode is 'sample'. `include` is a list of family VALUES
  * to always keep when sampling (snapped to the nearest node, so it survives device swaps).
  */
 export interface LegendConfig {
-  mode: 'colorbar' | 'sample';
+  mode: 'pick' | 'colorbar' | 'sample';
   count: number; // sample: how many curves to draw
   include: number[]; // sample: family values to always include
 }
@@ -279,10 +221,10 @@ export interface Panel {
   render: 'chart' | 'table' | 'sheet';
   xScale?: Scale; // axis scale; absent ⇒ defaultScale(xExpr)
   yScale?: Scale; // axis scale; absent ⇒ defaultScale(yExpr)
-  legend?: LegendConfig; // dense-family display; absent ⇒ colorbar
+  legend?: LegendConfig; // many-valued family display; absent ⇒ picked curves, or the colour scale above PICK_MAX
   // The family values drawn, by series slot: slot k takes hue, dash and marker k mod 4 and sits
   // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
-  // every value of a small family, in order.
+  // four values spread over the family (openingValues).
   slots?: (number | null)[];
   sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
   sheetSweep?: string; // render === 'sheet': the param the feasibility view sweeps; '' = card only
@@ -530,7 +472,7 @@ const uid = (): string => crypto.randomUUID();
 /** The most family values a panel draws at once: two charts of four series. */
 export const MAX_SLOTS = 8;
 
-/** Coerce untrusted saved series slots, or undefined (⇒ every value, in order). */
+/** Coerce untrusted saved series slots, or undefined (⇒ the opening values). */
 function sanitizeSlots(v: unknown): (number | null)[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const seen = new Set<number>();
@@ -543,7 +485,7 @@ function sanitizeSlots(v: unknown): (number | null)[] | undefined {
   return out.some((x) => x !== null) ? out : undefined;
 }
 
-/** Coerce an untrusted saved legend config, or undefined (⇒ default colorbar). */
+/** Coerce an untrusted saved legend config, or undefined (⇒ the default for its family's size). */
 function sanitizeLegend(v: unknown): LegendConfig | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const o = v as Record<string, unknown>;
@@ -552,7 +494,8 @@ function sanitizeLegend(v: unknown): LegendConfig | undefined {
   const include = Array.isArray(o.include)
     ? o.include.filter((x): x is number => Number.isFinite(x)).slice(0, 32)
     : [];
-  return { mode: o.mode === 'sample' ? 'sample' : 'colorbar', count, include };
+  const mode = o.mode === 'sample' || o.mode === 'pick' ? o.mode : 'colorbar';
+  return { mode, count, include };
 }
 
 /**

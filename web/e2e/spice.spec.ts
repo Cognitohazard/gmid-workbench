@@ -151,7 +151,7 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   // As drawn: no option and no line under the buttons; the banner is their reason.
   await expect(dlg.locator('[data-spice-op]')).toHaveCount(0);
   await dlg.screenshot({ path: `${SCREENS}/spice-refused.png` });
-  await dlg.locator('[data-spice-close]').click();
+  await dlg.locator('[data-dialog-close]').click();
   await expect(dlg).toHaveCount(0);
   expect(errors).toEqual([]);
 });

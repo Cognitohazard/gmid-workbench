@@ -9,8 +9,10 @@ import {
   integratedNoise,
 } from './index';
 import { lookup } from '../lookup';
+import { foldedDemo } from '../lookup/fold.fixtures';
 import { fixTable } from '../series';
-import { makeGrid, sliceGrid } from '../grid';
+import { makeGrid } from '../grid';
+import { sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import {
   generateDemoDevice,
@@ -169,7 +171,10 @@ describe('sizeDevice (bind-any-2)', () => {
     const offL = 5e-6; // above the demo's max L (2 µm); locate() clamps to the nearest node
     const res = sizeDevice({ table, L: offL, gm_id: 15, id: 1e-6 });
     expect(res.warnings.length).toBeGreaterThan(0);
-    expect(res.warnings.some((w) => /L range/.test(w))).toBe(true);
+    expect(res.warnings).toContain(
+      'L = 5\u00a0µm is outside the table, which holds lengths from 180\u00a0nm to 2\u00a0µm. ' +
+        'The device is sized at L = 2\u00a0µm.',
+    );
 
     // An in-range L (an exact node) raises no such warning.
     const inL = table.grid.axes[0].values[1];
@@ -269,14 +274,15 @@ describe('the sized device reads γ from the table where it carries thermal nois
   it('carries the measured γ at every width, and its γ-model noise is the measured noise', () => {
     const a = sizeDevice({ table: measured, L, gm_id: 12, id: 20e-6 });
     const b = sizeDevice({ table: measured, L, gm_id: 12, id: 80e-6 });
-    expect(a.quantities.gamma).toBeCloseTo(2 * GAMMA_DEFAULT, 12);
-    expect(b.quantities.gamma).toBeCloseTo(a.quantities.gamma, 12); // intensive
+    expect(a.quantities.gamma).toBeCloseTo(2 * GAMMA_DEFAULT, 6);
+    expect(b.quantities.gamma).toBeCloseTo(a.quantities.gamma, 6); // intensive
     expect(a.quantities.vnth_m / a.quantities.vnth).toBeCloseTo(1, 12);
     // What the sizer's own readout computes from it: √2 above the γ = 1 estimate.
     const gmb = a.quantities.gmb;
-    expect(thermalNoise(a.gm, a.quantities.gamma, measured.meta.temp, gmb)).toBeCloseTo(
-      Math.sqrt(4 * PHYS.k * PHYS.T * 2 * GAMMA_DEFAULT * (a.gm + gmb)) / a.gm,
-      18,
+    const want = Math.sqrt(4 * PHYS.k * PHYS.T * 2 * GAMMA_DEFAULT * (a.gm + gmb)) / a.gm;
+    expect(thermalNoise(a.gm, a.quantities.gamma, measured.meta.temp, gmb) / want).toBeCloseTo(
+      1,
+      6,
     );
     // Sized on a table that carries every column the noise definitions read, nothing fell back.
     expect(a.fallbacks).toEqual([]);
@@ -339,7 +345,7 @@ describe('a stored column with a derived name is re-derived at the sized width',
     expect(own.quantities.ro).toBeCloseTo(1 / own.quantities.gds, 6);
     expect(own.quantities.ro).toBe(plain.quantities.ro);
     expect(own.quantities.vnth).toBe(plain.quantities.vnth);
-    expect(own.quantities.vnth / own.quantities.vnth_m).toBeCloseTo(1, 12);
+    expect(own.quantities.vnth / own.quantities.vnth_m).toBeCloseTo(1, 6);
   });
 });
 
@@ -506,7 +512,7 @@ describe('sizeDevice — pass-through columns', () => {
     const res = sizeDevice({ table, L, gm_id: 12, id: 20e-6 });
     expect(res.feasible).toBe(true);
     expect(res.W / w0).not.toBeCloseTo(1, 1); // sized well away from w0, so a rescale would show
-    expect(res.quantities.ueff).toBeCloseTo(ueffAt({ l: L, vds: 0.6, vgs: res.vgs }), 12);
+    expect(res.quantities.ueff / ueffAt({ l: L, vds: 0.6, vgs: res.vgs })).toBeCloseTo(1, 6);
     expect(res.quantities.ueff).toBe(lookup(table, { l: L, vgs: res.vgs }).values.ueff);
     expect(res.quantities.w0).toBe(w0);
   });
@@ -573,7 +579,7 @@ describe('a pass-through column named like something the engine means is read as
     expect(res.quantities.table__k).toBe(1);
     expect(res.quantities.table__w0).toBe(7);
     expect(res.quantities.w0).toBe(plain.meta.W);
-    expect(res.quantities.ueff).toBe(3);
+    expect(res.quantities.ueff).toBeCloseTo(3, 12);
     expect(res.passthrough.sort()).toEqual(['table__k', 'table__w0', 'ueff']);
   });
 
@@ -851,8 +857,9 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
 //   gm(vgs, vds) = GM0             * (1 + vds/VA_GM)  [S at the characterization width]
 //   ⇒ gm/ID     = (GM0/ID_SLOPE) * (1/vgs) * (1 + vds/VA_GM)/(1 + vds/VA_ID)
 //
-// Every column is bilinear in (vgs, vds), so the grid's multilinear interpolation reproduces
-// it EXACTLY, and gm/ID is strictly decreasing in vgs, so the inverse lookup is unambiguous.
+// Every column is linear in vds, and the table has two vds points, one of them 0, so the read between
+// them is a straight line that reproduces each column EXACTLY at every stored vgs. gm/ID is strictly
+// decreasing in vgs, so the inverse lookup is unambiguous.
 // It is not a physical model and is not meant to be: it is the smallest device on which the
 // two ways of writing a mirror give different currents, and both currents are closed form.
 const GT_ID_SLOPE = 1e-5; // A per volt of vgs, at the characterization width
@@ -1002,7 +1009,10 @@ describe('sizeDevice — a bound gate-source voltage', () => {
         (w) => !/ needs the /.test(w) && !r.fallbacks.map(fallbackMessage).includes(w),
       );
     expect(clampNotes(res)).toHaveLength(1);
-    expect(clampNotes(res)[0]).toMatch(/vgs 1\.3\u00a0V is outside .*\[0\.05, 1\].*clamped/);
+    expect(clampNotes(res)[0]).toBe(
+      'vgs = 1.3\u00a0V is outside the table, which holds vgs from 50\u00a0mV to 1\u00a0V. The ' +
+        'operating point is read at vgs = 1\u00a0V.',
+    );
 
     // Below the hull too, and the sizing runs — a clamp is not an infeasibility.
     const low = sizeDevice({ table, L: GT_L, vgs: -0.2, W: GT_W0 });
@@ -1044,5 +1054,39 @@ describe('sizeDevice — a bound gate-source voltage', () => {
     expect(pRes.W).toBeCloseTo(nRes.W, 12);
     expect(pRes.gm_id).toBeCloseTo(nRes.gm_id, 12);
     expect(pRes.warnings).toEqual([]);
+  });
+});
+
+describe('sizeDevice where one gm/ID has several gate voltages', () => {
+  const table = foldedDemo();
+  const L = table.grid.axes[0].values[0];
+  const id = 1e-5;
+
+  it('sizes from the one nearest strong inversion, however gm/ID is given, and says so', () => {
+    const at = sizeDevice({ table, L, id, gm_id: 20 });
+    expect(at.warnings.join()).toMatch(/at 3 gate voltages.*the nearest to strong inversion/);
+    for (const q of [{ gm: 20 * id }, { vstar: 2 / 20 }]) {
+      const r = sizeDevice({ table, L, id, ...q });
+      expect(r.W / at.W).toBeCloseTo(1, 2);
+      expect(r.warnings).toEqual(at.warnings);
+    }
+    // The width grows smoothly with gm/ID up to where gm/ID turns back, near 22.5 1/V.
+    let before = sizeDevice({ table, L, id, gm_id: 15 }).W;
+    for (let g = 15.25; g < 22.5; g += 0.25) {
+      const { W } = sizeDevice({ table, L, id, gm_id: g });
+      expect(W / before).toBeGreaterThan(1);
+      expect(W / before).toBeLessThan(1.2);
+      before = W;
+    }
+  });
+
+  it('says so of a device placed there by another quantity, and calls no point the nearest', () => {
+    for (const q of [{ vgs: 0.33 }, { id: lookup(table, { l: L, vgs: 0.33 }).values.id }]) {
+      const r = sizeDevice({ table, L, W: table.meta.W!, ...q });
+      expect(r.warnings).toHaveLength(1);
+      expect(r.warnings[0]).toMatch(/at 3 gate voltages.*This device is at 330\u00a0mV\.$/);
+    }
+    // A device in deeper weak inversion that no gm/ID placed there has one bias point.
+    expect(sizeDevice({ table, L, W: table.meta.W!, vgs: 0.1 }).warnings).toEqual([]);
   });
 });

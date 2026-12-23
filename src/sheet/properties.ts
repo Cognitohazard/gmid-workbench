@@ -13,7 +13,7 @@ import type { DeviceTable } from '../types';
 import { evaluateSheet, operatingPointOf, type DeviceResolver } from './eval';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
-import { outsideMessage } from './describe';
+import { incompleteReason, outsideMessage } from './describe';
 import {
   childPath,
   devicesIn,
@@ -41,7 +41,8 @@ export interface PropertyOptions {
 }
 
 /** One cell: the relative change of a row for a 1 % larger property — 1 meaning 1 % for 1 % — or
- *  the reason there is none. Exactly 0 means the row's formula does not read the property. */
+ *  the reason there is none. Exactly 0 means that the row does not move with the property: its
+ *  formula does not read it, or reads it where it has no effect, as the losing side of a max(). */
 export interface PropertyCell {
   relPerPct?: number;
   why?: string;
@@ -63,6 +64,8 @@ export interface PropertyColumn {
    *  that side moves with the property. */
   checks: ({ id: string; side?: 'right' } & PropertyCell)[];
   error?: string;
+  /** Whether that reason is a table with no column for the property. */
+  notInTable?: true;
 }
 
 /** The device-property view of one sheet. `rows` names the results and requirement left sides
@@ -113,9 +116,10 @@ export function devicePropertySensitivities(
   const baseOutside = outsideIn(base);
   if (baseOutside.length)
     return empty(
-      `The sheet reads a device beyond its table at its own values (${baseOutside.map(outsideMessage).join('; ')}).`,
+      `At its own values the sheet reads a device beyond its table. ${baseOutside.map(outsideMessage).join(' ')}`,
     );
-  if (!isComplete(base)) return empty('The sheet does not evaluate at its own values.');
+  if (!isComplete(base))
+    return empty(`The sheet does not evaluate at its own values. ${incompleteReason(base.items)}`);
   const imposed = solvedValuesIn(r.doc, base);
 
   // Rows. The solved values are held, so they cannot move; a requirement whose two sides no
@@ -147,6 +151,7 @@ export function devicePropertySensitivities(
           results: [],
           checks: [],
           error: `The table of ${deviceWords(device)} holds no ${key} column.`,
+          notInTable: true,
         });
         continue;
       }
@@ -189,6 +194,7 @@ export function devicePropertySensitivities(
       const cell = (v0: number, v1?: number, v2?: number, what = ''): PropertyCell => {
         if (v1 === undefined || v2 === undefined)
           return { why: `${what} has no value with ${key} of ${deviceWords(device)} moved.` };
+        if (v1 === v0 && v2 === v0) return { relPerPct: 0 };
         if (!Number.isFinite(v0) || v0 === 0)
           return { why: `${what} is zero at the design, so it has no relative change.` };
         return { relPerPct: (v2 === v1 ? 0 : (v1 - v2) / v0) / span };
@@ -237,15 +243,17 @@ export function devicePropertySensitivities(
       columns.push(col);
     }
   }
-  // A requirement no property moves, on either side, reads none: a requirement on voltages or
-  // regions. A 0 there would say the hardware does not care, so the row is refused.
+  // A requirement no property moves, on either side, is as a rule one on voltages or regions. A 0
+  // there would say the hardware does not care, so the row is refused.
   const checks: string[] = [];
   for (const id of checkIds) {
     if (moved.has(id)) checks.push(id);
     else
       refused.push({
         name: id,
-        why: `${id} reads no small-signal property; it is a requirement on voltages or regions, and a 0 here would say the hardware does not care.`,
+        why:
+          `${id} does not move with any small-signal property, as is usual for a requirement on ` +
+          `voltages or regions. A 0 in its cells would read as if the devices had no effect on it.`,
       });
   }
   for (const c of columns) c.checks = c.checks.filter((k) => moved.has(k.id));

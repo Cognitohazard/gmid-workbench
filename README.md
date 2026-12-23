@@ -4,11 +4,14 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables.
 
-Much of analog design, especially small-signal design, can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. Here, you write each equation in its most general form, with quantities that a transistor exposes, such as gm, gds and capacitance. Their values come from tables that a simulator makes one time for each process. You decide what each equation includes.
+Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. So you write each equation in its general form, with quantities such as gm, gds and capacitance, and the tables give their values. The engine then calculates the design forward, from your targets and choices to the sizes and the results. Nothing is sampled at random, so you can trace each number back to a decision of yours. With no simulator in the loop, a new spec or another process gives you a new design in one click.
 
-The engine calculates the design forward, from your targets and choices to the sizes and the results. Nothing is sampled at random, so you can trace each number back to a decision of yours. With no simulator in the loop, a new spec, a different gm/ID or another process gives you a new design in one click.
+Because the design is made of equations and tables, the tool can do much more than size one circuit. The features marked _planned_ are not built yet, and [What is planned](#what-is-planned) describes them.
 
-In the [planned version](#what-is-planned), the design comes back sized to meet every spec at every corner, across process, temperature and supply. The planned version also proves from your equations what a circuit can and cannot achieve, so you do not need a sweep to find out.
+- **See what is possible before you size anything.** State a target and leave your choices open, and the tool shows the range that is left for each one (_planned_). It proves from your equations what the circuit can and cannot reach, so you do not sweep to find out (_planned_). Today, it finds a channel length from your requirements, without a sweep.
+- **Get one design for every corner.** The design comes back sized to meet every spec across process, temperature and supply (_planned_). Today, the app checks the sized design at every corner and shows where the margin is tightest.
+- **Build large circuits from small ones.** A differential pair, a current mirror or a whole amplifier becomes a block that you reuse. Characterize a block once for each process, and you then choose a cascode pair as you choose a transistor (_planned_).
+- **Connect the design to your schematic.** Open its SPICE netlist, and the app lists each place where the circuit that you drew differs from the circuit that you designed. You can also start a design from a netlist (_planned_).
 
 ## The design workflow
 
@@ -35,13 +38,13 @@ A guess is not a design decision. It says nothing about the circuit, but it can 
 Two further effects of a guess are minor:
 
 - A different guess, or a start from the previous answer, can give a different operating point. Suppose a tool starts from the previous answer. It can give one point when you raise a bias current to a value, and another when you lower it to that value. A sweep up and a sweep down can then disagree, and so can the app and a script. The engine solves each evaluation and each sweep sample from the sheet alone.
-- A solver can report a wrong operating point with no warning. A check of the operating point catches most wrong points, such as the zero-current state of a self-biased current reference. A sheet can require each device to stay in saturation, and the library sheets require it on nearly every device. A check cannot find the right point after it rejects a wrong one. The engine therefore accepts a node voltage only between its neighbouring nodes, and it searches your typed range first.
+- A solver can report a wrong operating point with no warning. A check of the operating point catches most wrong points, such as the zero-current state of a self-biased current reference. The engine requires each device to stay in saturation, unless the sheet states a different region. A check cannot find the right point after it rejects a wrong one. The engine therefore accepts a node voltage only between its neighbouring nodes, and it searches your typed range first.
 
 These minor effects remain only where a circuit has two valid states, such as a latch.
 
 **Each verdict says exactly what the engine showed.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
 
-**The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs. The [planned version](#what-is-planned) sizes one design for every corner.
+**The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs.
 
 **Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables.
 
@@ -56,18 +59,33 @@ These minor effects remain only where a circuit has two valid states, such as a 
 - The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
 - The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
 - The sheet panel evaluates a design sheet, and a sweep of one choice shows where the design is feasible.
+- The length search finds a channel length that meets your requirements, from the short or the long end, and names the requirement that sets it.
 - The picker searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
+- The netlist comparison lists where a sheet and your schematic differ in connections, device types, mirror ratios or exchanged inputs.
 - The SPICE export writes a sized design as a netlist that ngspice runs as written.
 - The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
+- The table error beside a result estimates how far the number can be off because a device sits between two points of the table.
 - The importer checks the quality of each table, and it shows each problem as a warning.
 
 ## What is planned
 
-These features are not built yet:
+These features are not built yet.
 
-- **A choice given as a range.** You give a range for a choice and say which end you prefer, for example the shortest length. The engine removes each value that a requirement on that quantity rules out, and it picks the value nearest to the preferred end. If no value is left, it names the requirements that conflict.
-- **One design for every corner.** The engine sizes the circuit so that it meets each spec at every process corner, temperature and supply limit.
-- **Proof of what a circuit can achieve.** You leave some choices open and name a target, such as the gain or the power. The tool searches those choices for the best value of the target, and it proves a limit that no choice can pass. A spec beyond that limit has no design.
+**Limits and open choices.** You give each choice a range of values that you accept, such as a length from 0.18 µm to 2 µm.
+
+- The tool proves a limit, such as the highest gain, that no design in your ranges can exceed. It uses only your equations and your tables. If your spec is beyond the limit, the verdict is Infeasible, and the result names the range that sets the limit.
+- A sheet with open choices gives an answer before you complete it. You state a target and press a button, and the tool shows the range that is left for each open choice. Each choice that you make then narrows the others.
+- If a target is out of reach, the tool gives the smallest change of a spec that makes a design possible. An example is a lower bandwidth or a higher supply current.
+- You name a goal, such as the smallest total area, and the tool searches several choices together for it. It gives the best design that it found beside the proved limit.
+- A design that misses a spec by less than the table error reads Borderline, because the table cannot tell this miss from a pass.
+
+**One design for every corner.** The tool sizes the circuit so that the same W and L meet each spec at every process corner, temperature and supply limit.
+
+**Blocks.** The tool calculates the table of a block from the tables of its transistors, with no new simulation. A larger design then reads a cascode pair as one device, and you see the sizes inside it. The library amplifiers get ports for their outputs and supplies, so each one can be a stage of a larger circuit.
+
+**Sheets and netlists.** You write a transistor as one line, as in SPICE, and the tool takes its voltages and its current from the wiring. You can start a sheet from the netlist of your schematic, or write it in an editor in the app. The tool also calculates the small-signal result of the netlist beside your own formula, so you see what a term that you left out costs.
+
+**Simulators and devices.** The SPICE export also writes HSPICE and Spectre netlists. A bipolar transistor gets its own simulated table, so a bandgap reference can be a sheet.
 
 ## Quick start
 
@@ -129,7 +147,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 **A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The sizer and the SPICE export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
-**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.39 nV/√Hz against 28.24 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
+**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.42 nV/√Hz against 28.44 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
 ## SPICE export
 
@@ -242,6 +260,47 @@ for (const L of [0.5e-6, 1e-6, 2e-6]) {
 // The sized design as an ngspice netlist.
 console.log(spiceText(sizedNetlist(ota, base)));
 ```
+
+**Read a SPICE netlist.** `readSpice` reads the SPICE that ngspice runs and xschem writes. `spiceCircuit` then opens one circuit of the file as a list of transistors, elements, nodes and sizes.
+
+```js
+import { readSpice, spiceCircuit } from './dist/index.js';
+
+const file = readSpice(readFileSync('amp.spice', 'utf8'));
+console.log(file.circuits); // each circuit with its ports and its number of transistors
+const amp = spiceCircuit(file, file.proposed); // the circuit that no other circuit calls
+for (const t of amp.transistors) console.log(t.name, t.nodes, t.W?.value, t.L?.value);
+console.log(amp.unread, amp.questions, amp.notes);
+```
+
+`spiceCircuit` opens each subcircuit that the file defines, so a transistor inside a call has a name such as `X1.XM3`. It calculates the parameters, and it gives sizes in metres. `W` and `L` are the sizes of one copy, and `W` is the total of all fingers. The number of fingers and the number of parallel copies stand beside them.
+
+Each component of the file is in the result, or its line is in `unread` with the reason. When `unread` has a line, `complete` is false. A size that depends on a parameter without a value has a text and no value, and a note names the missing parameters. The reader opens no other file, so paste the parameters or the subcircuits that an `.include` line names. It does not read `.if` blocks, the Spectre and CDL formats, or the digital and behavioural `A` devices of ngspice.
+
+The reader knows the transistors of sky130 and gf180mcu by their model names. A transistor of another process can give up to three questions. They ask for the channel type, the unit of `L` and `W`, and whether `W` is the width of one finger. To answer them, pass what is known of a model as the third argument:
+
+```js
+const known = (model) => (model === 'nch' ? { polarity: 'n', unit: 1, width: 'one-finger' } : undefined);
+spiceCircuit(file, file.proposed, known);
+```
+
+**Compare a sheet with a netlist.** `compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and connections. It takes the sheet, the circuit of the evaluated sheet and the circuit of the netlist. This example uses `sheet` and `table` of the first example, `sizedNetlist` of the library example and `amp` of the reader example:
+
+```js
+import { compareNetlist, comparisonOutcome, differenceTexts, lineText } from './dist/index.js';
+
+const net = sizedNetlist(sheet, runSheet(sheet, table));
+// The table of each device, by name, so that another device in the netlist shows as a difference.
+const compared = compareNetlist(sheet, net, amp, { table: () => table.id.device });
+console.log(comparisonOutcome(compared, 'amp.spice').text);
+for (const d of differenceTexts(compared, sheet)) console.log(lineText(d.head)); // one sentence each
+```
+
+Each difference also has `row`, with three short cells for what differs, the sheet and the netlist. An example is `gate of ld`, `node mir` and `node ib`.
+
+For a sheet that includes others by reference, pass `resolvedSheet(sheet, refs).doc` in place of `sheet`. The fourth argument of `compareNetlist` takes the parts and the ports that you pair yourself: `{ parts: [['tail', 'XM1']], ports: [['vinp', 'plus']] }`. A node of the netlist is given by its key, which is its name in lower case.
+
+The comparison also compares each device by name. `table` gives the name of the table that a transistor of the sheet is sized on, and the netlist gives the name of the model. Two transistors of sky130 or gf180mcu are told apart by their names. When the names of another process differ, the pair is in `deviceTypes` without `same`, because a foundry can give one device several names. You answer it with `{ devices: [['nch_lvt', 'nch_lvt_mac', true]] }`.
 
 In a script, a block's `device` is any key that your resolver knows. The app reads only the forms that it writes. A sheet that you open in the app must use those forms. [Naming a block's device](docs/sheet-format.md#naming-a-blocks-device) describes them. A formatted value joins a number to its unit with a no-break space (U+00A0), and the JavaScript regex class `\s` matches it.
 

@@ -43,6 +43,7 @@ export interface TableMeta {
   readonly AVT?: number; // Pelgrom threshold-mismatch constant [V·m]
   readonly ABETA?: number; // Pelgrom current-factor constant [m]
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
+  readonly drawingGrid?: number; // step a length can be drawn in [m]
   /**
    * The identity fields the importer filled in because the file did not declare them: `device`
    * when the table is named after the file (or `dev0`), then each condition dimension given its
@@ -137,12 +138,10 @@ export interface QAWarning {
    *  name in "sheet-undeclared") — structured, so a UI can group related warnings
    *  without parsing message text. */
   readonly symbol?: string;
-  /** For a finding that follows from another rather than standing on its own: the path of the
-   *  composed block (`bias`, `amp.s1`) whose outputs were withheld — it did not settle, or was
-   *  not evaluated — and that this finding traces back to. A reader fixes the block's own
-   *  findings and these go with them. At the top of a sheet tree it may instead name a solved
-   *  param of that sheet whose search did not land, which withholds what reads it (see the sheet
-   *  result's `withheld`). Absent for a finding that stands on its own. */
+  /** Set while a sheet is evaluated, on a finding that follows from another: the path of the
+   *  composed block (`bias`, `amp.s1`) whose outputs were withheld, or the solved param of the
+   *  sheet that its search did not find. A sheet's result lists only the findings that stand on
+   *  their own, so none of them carries it: the items say what each value waits on. */
   readonly cause?: string;
   /** What the finding is about, as data, for the item it is given to (see FindingAbout). Absent
    *  for a finding whose sentence is all that it says. */
@@ -153,7 +152,8 @@ export interface QAWarning {
  * What one error finding is about, by its kind:
  *  - `decision`: the sheet's statements leave values without one decision (`missing`), a solved
  *    or held param without a range to search in (`range`), with two
- *    (`twice`), or in a loop no statement solves (`loop`); the names it is about.
+ *    (`twice`), or in a loop no statement solves (`loop`); the names it is about. `sizes` where the
+ *    value is a typed voltage that carries no class: the devices whose sizing reads it.
  *  - `netlist`: a problem of the netlist check, and the wires and devices it names.
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
  *    writes it (absent where the field is missing), and for a field that maps names (a block's
@@ -164,6 +164,7 @@ export type FindingAbout =
       readonly kind: 'decision';
       readonly decision: 'missing' | 'range' | 'twice' | 'loop';
       readonly names: readonly string[];
+      readonly sizes?: readonly string[];
     }
   | ({ readonly kind: 'netlist' } & NetlistAbout)
   | EntryAbout;
@@ -185,8 +186,16 @@ export interface EntryAbout {
  *  the engine solves, so the field cannot set it; an expression that does not parse; a sign that is
  *  not +1 or -1; a convention not known; a reference to no sheet; an operator not known; a
  *  simplification the engine does not evaluate yet; an expression that reads a value that is not
- *  typed; a simplification that would read a device declared in triode at its own gate voltage. */
+ *  typed; a simplification that would read a device declared in triode at its own gate voltage; a
+ *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
+ *  is not true or false; a region that is not saturation, triode or none; a region on a device that
+ *  is diode-connected; a name that belongs to a check the engine adds; a name that two entries
+ *  have; a key that no sheet format reads; a key that only a later format than the sheet's reads; a
+ *  preferred end that is neither end; a value given to the search that is not a choice, or not a
+ *  device's length; a range that holds no value; an order of searches that does not name each value
+ *  given to the search once. */
 export type EntryProblem =
+  | 'duplicate'
   | 'not-a-number'
   | 'unknown-name'
   | 'solved'
@@ -197,7 +206,20 @@ export type EntryProblem =
   | 'operator'
   | 'not-evaluated'
   | 'not-typed'
-  | 'triode';
+  | 'triode'
+  | 'pair'
+  | 'no-drain'
+  | 'flag'
+  | 'region'
+  | 'diode'
+  | 'reserved'
+  | 'earlier-key'
+  | 'later-key'
+  | 'preferred-end'
+  | 'not-a-choice'
+  | 'not-a-length'
+  | 'empty-range'
+  | 'find-order';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
 export type NetlistProblem =
@@ -231,8 +253,10 @@ export interface NetlistAbout {
   readonly diodeFlag?: boolean;
   /** For a level the sheet gives a wire that cannot hold it: the level, as written. */
   readonly level?: string;
-  /** For a problem that names no wire or device (`other`): where its finding is located. */
+  /** For a problem that names no wire or device (`other`): where its finding is located, and what
+   *  the finding says. */
   readonly where?: string;
+  readonly said?: string;
   /** For a placement that is not well formed: which fault it is (PlacementFault). */
   readonly placement?: PlacementFault;
   /** For a level the sheet gives a wire that cannot hold it: why, one entry for each reason. */
@@ -470,6 +494,23 @@ export class LookupRangeError extends LookupError {
  *  behind would silently stop matching. Anyone holding the error itself should read its fields
  *  instead. */
 export const LOOKUP_RANGE_MESSAGE = /inverse lookup: (id|gm) (\S+) out of range \[(\S+), (\S+)\]/;
+
+/**
+ * A bias axis, or the length, that a device was not sized at. Either its table does not sweep the
+ * axis and was not taken at the value the device asks for, or the sheet states no value and the
+ * table does not hold the default.
+ */
+export interface AxisGap {
+  readonly axis: string;
+  /** The value the sheet states; absent where it states none. */
+  readonly asked?: number;
+  /** The device asks for a drain voltage equal to its gate voltage, as a diode connection gives. */
+  readonly diode?: true;
+  /** The values the table holds on the axis: both ends, equal for a table taken at one value. */
+  readonly held?: readonly [number, number];
+  /** The table has no column for the axis, so `held` is the default it is read at. */
+  readonly noColumn?: true;
+}
 
 /**
  * A read a design asked of a device's table that lies beyond the data: the device it is for, what

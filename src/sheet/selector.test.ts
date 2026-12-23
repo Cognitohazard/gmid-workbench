@@ -33,7 +33,7 @@ describe('an axis-sign selector read from its table', () => {
       expect(res.verdict?.verdict, `typed ${typed}`).toBe('non-compliant');
       expect(res.values.ld_sign).toBe(-1);
       // The systematic offset, against the 10 mV the sheet asks for.
-      expect(res.values.vos).toBeCloseTo(16.17e-3, 4);
+      expect(res.values.vos).toBeCloseTo(16.16e-3, 4);
       expect(res.verdict?.failed.map((f) => f.name)).toEqual(['offset-spec']);
       expect(res.selectors).toEqual([
         {

@@ -123,6 +123,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
 | `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#voltages-the-sheet-imposes-levels)). |
 | `elements`, `ports`, `analyses` | optional | Components other than transistors (resistors, capacitors, ideal sources), the nodes a parent may connect, and small-signal analyses: accepted and shape-checked, not yet read (see [Components, ports and analyses](#components-ports-and-analyses)). |
+| `findOrder` | array of string, optional | The lengths that the search finds, by name, in the order it finds them. It names each parameter with `prefer` once. Required when two or more parameters carry `prefer` (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
 | `feedback` | object, optional | The nodes with an imposed voltage that a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
 
 Evaluation runs in one pass: seed the params, compose any children, size the device, evaluate
@@ -160,6 +161,9 @@ Each entry in `params` is a named scalar input:
 | `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
+| `prefer` | `"min"` \| `"max"`, optional | Gives this choice to the search: the app finds the length nearest that end at which every hard requirement passes. Only a choice that is the length of a device may carry it (see [A length found from the requirements](#a-length-found-from-the-requirements-prefer)). |
+| `range` | object, optional | `{ "min": …, "max": … }`, one end or both: the values of this choice that the designer accepts, all of them. The search stays inside it. Absent: the lengths that the tables hold. |
+| `found` | object, optional | `{ "value": …, "for": … }`: the length that the search found, and a fingerprint of the inputs it was found for. The app writes it. |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
 | `hold` | string, optional | Names the quantity that stays fixed in a corner check, and makes this parameter the one re-solved to keep it there. For a node voltage that hangs under a transistor's gate it is the gate voltage, written as the node plus the device's gate-source voltage (see [A node under a gate](#a-node-under-a-gate-hold)); for a current the design point types, it is the balance of the currents that current sets (see [A current the design point chooses](#a-current-the-design-point-chooses)). The parameter stays an ordinary, sweepable input at the design point. |
@@ -245,6 +249,21 @@ A gate voltage outside the table's swept range is **a read beyond the table**, t
 out-of-range `L`, and so is an `ft` or `gm/ID` the inversion cannot reach on the slice: the device
 is not sized (see [A read beyond the table](#a-read-beyond-the-table)).
 
+Some tables give one `gm/ID` at several gate voltages. From strong inversion, `gm/ID` rises, falls a
+little, and then rises again toward weak inversion. The sky130 `pfet_01v8` does this at short
+lengths. A device sized by `gm_id`, by `vstar`, or by `gm` and `id` then sits at the gate voltage
+nearest strong inversion. That point carries the most current, so it gives the smallest width.
+
+The device carries a warning in two cases:
+
+- Its `gm/ID` is one that several gate voltages give. The warning lists them and names the one that
+  the device sits at. A device sized by any other pair gets this warning too.
+- Its `gm/ID` is above the first peak. Only a far smaller current gives that `gm/ID`, so the warning
+  says how many times wider the device is than one at the peak.
+
+A fall of 0.5 % or less gives no warning. A `gm/ID` that falls toward the end of the sweep and never
+passes its peak again gives none either, because leakage does that in a valid table.
+
 So legal givens are:
 
 - one operating-point quantity + one size quantity — e.g. `ft` + `id`, the classic
@@ -325,14 +344,15 @@ wherever the device is read:
 - **In a sweep**, a sample with a read beyond the table carries its records (`outside[i]`); the
   margins that read the device are `null` there, the sample is never part of a passing window, and a
   window that ends at such a sample says so (`belowOutside` / `aboveOutside`) instead of naming a
-  failing check. A 2-D sweep marks each cell the same way.
+  failing check. A 2-D sweep marks each cell the same way. The sample's `stops` entry names the
+  device as the cause.
 - **In a sensitivity**, a probe that reads beyond the table is not used; the entry says so in
   `error` and carries the records in `outside`. Where one side of a central difference is beyond
   the table, the choice is differenced on the other side if both of its probes stay on the table. A
   slope is never computed from a probe read at the table's edge.
 - **In a search**, a probe that reads beyond the table has no value. An end of the range that
-  does is stepped inward to the nearest point that evaluates, halving until that point is placed
-  to within the search's tolerance there (see [Solver settings](#solver-settings); `inwardSteps` caps the count). A root found
+  does is stepped inward to a point that evaluates (see
+  [An end that gives no number](#an-end-that-gives-no-number)). A root found
   on the table is a valid answer; finding no crossing in what is left proves nothing about the
   stretch stepped past, so the search is no answer (`endsRead: false`), never a failure of the
   design.
@@ -387,26 +407,46 @@ loop, so close it with a solved parameter (see [Closing a bias loop](#closing-a-
 
 ### The region (`region`)
 
-A device that must stay in saturation — or a switch that must stay in triode — can say so:
+A device must operate in saturation, unless its givens say otherwise. A switch, for example, must
+stay in triode:
 
 ```json
-{ "L": "L", "id": "I_bias", "gm_id": "gm_id", "vds": "V_out - V_x", "region": "saturation" }
+{ "L": "L", "id": "I_on", "gm_id": "gm_id", "vds": "V_out - V_in", "region": "triode" }
 ```
 
-`region` is `"saturation"` or `"triode"`, a word rather than an expression. It adds one check to
-the device's own results, with the id `region` and the kind `physical`: `abs(vds) >= vdsat` in
-saturation and `abs(vds) <= vdsat` in triode, where `vds` is the drain-source voltage the givens
-state — a value the table holds, since a device asked beyond its table is not sized and the check
-reads `na` — and `vdsat` is the sizing's own. It gates feasibility, has a margin, can be the binding or limiting
-check, rides sweeps, and is asked again at every range end and process condition, exactly as an
-authored physical check would. A stated voltage that points against the table's own `vds` axis —
-a negative `vds` on a table whose axis holds no negative value, or a positive one on a signed-PMOS
-export — is the device with drain and source the other way round, which the table does not
-characterize: it is a read beyond the table, the device is not sized, and the check reads `na`
-with the point unanswered. On a table with no `vdsat` column it reads `na`, which a hard check
-fails closed on: the design reads infeasible until the table carries the column. Validation
-refuses any other word, a `region` beside `diode: true` (the drain is the gate, so the question
-does not arise), and an authored check with the id `region` on a device that declares one.
+`region` is a word, not an expression:
+
+| `region` | What the engine checks |
+|-|-|
+| absent, or `"saturation"` | `abs(vds) >= vdsat` |
+| `"triode"` | `abs(vds) <= vdsat` |
+| `"none"` | nothing, because the design works in either region |
+
+The check is one of the device's own results, with the id `region` and the kind `physical`. It is in
+the result also when the sheet does not write `region`. Here `vds` is the drain-source voltage that
+the givens state, and `vdsat` comes from the table at the operating point of the device. The check
+decides feasibility and has a margin, exactly as an authored physical check does. It can be the
+binding or the limiting check. A sweep traces it, and the engine tests it again at every range end
+and at every condition.
+
+Sometimes the check fails, or gives no number, on a sheet that states no region. The result then says
+that saturation is the default, and names the key that changes it. So a sheet that omits `region`
+never gets a different verdict without the reason.
+
+The check gives no number, and reads `na`, in these cases:
+
+- The table has no `vdsat` column. The verdict is then undetermined, unless a different requirement
+  fails. Load a table that has the column, or write `"region": "none"`.
+- The device is not sized. This includes a stated `vds` that the table does not hold. It also includes
+  a `vds` that points against the table's own `vds` axis. Examples are a negative `vds` on a table
+  whose axis holds no negative value, and a positive one on a signed PMOS export. The drain and the
+  source are then the other way round, and the table does not characterize that device.
+
+A diode-connected device has no region check, because its drain is its gate. This holds for
+`diode: true` and for nodes that put the gate on the drain. Validation refuses `"saturation"` and
+`"triode"` on such a device. It also refuses any word that is not in the table above. The id `region`
+belongs to the engine wherever it adds the check, so validation refuses an authored check with that
+id on the same sheet.
 
 ## Equations (`equations`)
 
@@ -596,14 +636,14 @@ evaluated AT a claimed range end: the design constraint's solve lands `CM_in` wi
 tolerance (at most 10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
 volt-scale node) of the very value `cm-not-below` compares it against. Without the snap either verdict would
 coin-flip; with it, both read as a deterministic `amber`. The threshold sits two orders below the
-~0.1% the sizer resolves between grid nodes, so a check "failing" by less than the data can
+~0.05% the sizer resolves between table points, so a check "failing" by less than the data can
 distinguish is read for what it is: sitting on the boundary.
 
 A bound **operating-point** quantity (`gm_id`, `ft`, `gm_gds`, `av0`, `vstar`) reads back as
 exactly the value you asked for, so a check restating it behaves the same way. Be aware of what
-that number means: the operating point is recovered by inverting a curve sampled at the `VGS`
-grid nodes, while the rest of the point is interpolated from the raw columns and re-derived.
-Between nodes those two routes differ — by around 0.1% for a ratio on a 10 mV grid — so the
+that number means: the operating point is recovered by inverting a curve sampled at a few points
+in each `VGS` step, while the rest of the point is read from the raw columns and re-derived.
+Between those points the two routes differ — by up to 0.05% for a ratio on a 10 mV grid — so the
 sized device sits that far from the target, well inside the data's own resolution but not at
 it exactly. If that margin matters for your design, characterize on a finer `VGS` step.
 
@@ -751,7 +791,7 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | Key | Heading | Items | Meaning |
 |-|-|-|-|
 | `not-read` | sheet not read | any | The engine cannot read the sheet or one entry. Examples are a format that it does not read, a reference that the library does not hold, a field that is not valid and a device with no table. |
-| `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. |
+| `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. So does a length with `prefer` for which no value was found. |
 | `outside-table` | outside the table | device | The device is asked for a point that its table does not hold. |
 | `cannot-evaluate` | cannot be calculated | any | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
 | `no-solution` | no solution (proved) | search | The search read the whole physical range of a node voltage, found no sign change, and showed that the relation moves one way there. |
@@ -1135,7 +1175,7 @@ written once. One sizing is one operating point, so a list may not mix diode-con
 placements, and after the check every placement must sit at the same gate, drain and body voltage
 within 10 mV. A list whose placements sit at different voltages is raised; one with a placement on
 a node that has no trusted voltage is recorded as not shown to share a point — the loop that left the
-node untrusted is what is raised. A mirror's
+node untrusted is what is raised, and an `info` line says that the placements were not compared. A mirror's
 reference and output differ in drain voltage: they are two blocks, tied by `W: "K*ref__W"` and
 `vgs: "ref__vgs"`.
 
@@ -1205,7 +1245,7 @@ propagates what they determine in one pass; it never solves for a value that wou
   source, a p device the other way, and a resistor or source as below — and reports the signed
   sum. One terminal alone on a node is its whole current: a device whose current has nowhere to go.
   At a node nothing holds, a sum past 0.1 % of the largest current there (the current-balance
-  tolerance; below it is what interpolation between table nodes cannot resolve) is raised: a
+  tolerance; below it is what a read between table points cannot resolve) is raised: a
   current with nowhere to go, or one current given to two
   devices, as when one drawn input transistor carries half a tail current whose other half no device
   draws. At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
@@ -1239,8 +1279,9 @@ propagates what they determine in one pass; it never solves for a value that wou
 
 Each loop that does not close, each floating group (one that reaches a port is connected outside
 and is not raised), each relation the check could not form (a device that did not size), each
-current imbalance and each placement list at different voltages is a `sheet-nodes` **warning**, giving both claims of a failing loop with what each was read
-along. Voltages are quoted in volts and currents with an SI prefix (`10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
+current imbalance and each placement list at different voltages is a `sheet-nodes` **warning**. For a
+failing loop, the warning gives both voltages that the loop states, the statements that each one was
+read along, the difference and the limit. Voltages and currents are quoted with an SI prefix (`397.4 mV`, `10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
 is not the circuit is the author's to say. The problems with the netlist itself — a misspelt node,
 a short, a node voltage that may not be imposed, a flag the nodes contradict, a selector the table
 contradicts — are errors.
@@ -1294,11 +1335,29 @@ How each kind is counted:
 |-|-|
 | `I` | an ideal current source: its value, signed by the convention above — taken out of the `from` node's sum and added to the `to` node's |
 | `V` | a relation like a placement's, V(from) − V(to) = value, in the loops; a loop through it that does not close is reported like any other. Its current is whatever the circuit needs, so the sums at its two nodes are what it supplies: reported, and never raised as an imbalance |
-| `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. R > 0 |
+| `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. In series with a capacitor, it carries no current and its two ends have one voltage. R > 0 |
 | `C` | nothing at DC. C ≥ 0 |
 
-A component's value written as an expression may read params classed `independent` or `assumed`
-and equations of them, never a device quantity, a solved relation or an analysis.
+The value of a resistor or a source, written as an expression, may read params classed `independent`
+or `assumed` and equations of them, never a device quantity, a solved relation or an analysis. A
+capacitor carries no DC current, so its value changes no node voltage and no current. Its value may
+read any param, equation or device quantity of the sheet, such as `CL + in__cgg`. It is refused where
+it reads a name that nothing on the sheet defines, or an analysis.
+
+A resistor in series with a capacitor carries no DC current either, so its value may read the same
+results as the value of a capacitor. A nulling resistor `1/gm2` in series with a compensation
+capacitor is an example:
+
+```json
+"elements": [
+  { "name": "Rz", "kind": "R", "between": ["o1", "z"], "value": "Rz" },
+  { "name": "Cc", "kind": "C", "between": ["z", "out"], "value": "Cc" }
+]
+```
+
+The check reads this from the wiring. One end of the resistor, here `z`, is on a node where every
+other component is a capacitor. That node is not a port, has no imposed voltage, and touches no
+transistor and no block. Every other resistor follows the rule for resistors and sources.
 
 `ports` are the nodes a parent may connect (see [Naming the nodes](#naming-the-nodes-nodes)): a port
 is never reported as floating, and a port of the sheet the check runs on is not summed. `analyses`
@@ -1459,9 +1518,9 @@ Each device's operating point can be added as comments. The app's export dialog 
 the engine found and refuses it, quoting the engine's reason, for one it did not. The tools
 in `tools/verify` turn the netlist of every library sheet into an ngspice deck that drives nothing
 but the supplies, the inputs and the nodes the sheet leaves to the application, run it, and
-compare the sheet's figures with the simulation. Most load and compensation capacitors a sheet's
-bandwidth figures read are params rather than drawn capacitors, so the deck writer adds those from
-the params; the 5T OTA draws its load as a capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
+compare the sheet's figures with the simulation. The library sheets draw their load and compensation
+capacitors and their nulling resistors. The deck writer adds the load resistances that a sheet's
+figures assume and its wiring does not draw. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
 states the deck conventions, the bands and the last results.
 
 ## Closing a bias loop (`solveFor`)
@@ -1546,10 +1605,10 @@ its own:
 
 | situation | result |
 |-|-|
-| the named target does not resolve to a finite number at either end of the range or at its middle | infeasible, `sheet-solve` error: the solve did not settle, because nothing of the range could be evaluated, and why |
+| the named target does not resolve to a finite number at either end of the range or at its middle | infeasible, `sheet-solve` error: the relation gives no number at any point the engine tried, and what gives none there |
 | `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)), and evaluation fails closed in the same words |
 | a param solves for itself by name | validation error (the relation reads zero everywhere, and hides the loop) |
-| a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the same value at both ends of the range and at its middle — the relation does not depend on the param, so no value of it is singled out |
+| a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the difference between the two sides is the same at both ends of the range and at its middle, so no value of the param is singled out |
 | the parameter also carries `designConstraint` | validation error — one relation per parameter |
 
 The search's tolerance has no absolute floor, because the core is SI throughout. A solved
@@ -1596,7 +1655,7 @@ sheet panel marks its header whenever any differs from its default.
 | `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of the root's value. It is never more than this fraction of the span of the range. Where the range reaches zero, it is this fraction of the span wherever the root lies. |
 | `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
-| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
+| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner where the relation changes sign, usually after one or two halvings. Otherwise it stops once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
 | `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
 | `closureTol` | `0.01` V | `0`–`1` V | How far apart two statements of one voltage may be — around a loop, or between two placements of one sizing — before the wiring check says they disagree. |
 | `nearMiss` | `0.05` | `0`–`1` | The relative margin below which a passing check reads `amber`. |
@@ -1649,24 +1708,44 @@ starting guess. Its honesty conditions are stated instead: `lhs − rhs` must ch
 range — or read within its tolerance of zero at an end, which is then the root — and must actually
 reach zero at the root.
 
-An end of the range where the relation does not evaluate — a device with no headroom there, a
-lookup out of range, a device its table cannot answer for — says the design has no operating point
-at that end, not that the search failed. The search halves its way in from that end toward the
-other, eight times, to the nearest point that evaluates (within 1/256 of the range of the edge),
-and searches what is left. This is silent: a search that then lands says nothing about it. Only a
-search that fails reports the range it actually searched and, where an end moved, why: `the
-searched range [0.23, 0.8] V (the relation does not evaluate below V_tail = 0.23 V: block "in":
-…)`.
+#### An end that gives no number
 
-A point inside the bracket where the relation does not evaluate — a band where a child's own solve
-finds nothing, say — is stepped round the same way. A sign change across the bracket is evidence of
-a root, so the search halves from that point toward each end of the bracket to the nearest point
-that evaluates, and goes on in a half that still changes sign. When neither half does, the two
-points it found still bracket the crossing, and halving may have stepped over a stretch that
-evaluates, so it searches between them once more. Only when a later probe falls back inside a
-stretch already stepped round, and neither half changes sign again, is the crossing taken to be
-out of reach; that is reported as the solve not settling, naming the stretch where the points tried
-do not evaluate, never as no solution.
+The relation can give no number at an end of the range. For example, a device has no headroom there,
+or its table holds no value for it. The design then has no operating point at that end, but the
+search has not failed. The search halves its way in from that end toward a point that evaluates.
+Where both ends give no number, it starts from the middle of the range and halves toward each end in
+turn.
+
+The search stops halving as soon as the relation changes sign between two points that evaluate. A
+root lies between those two points, so the search closes in on it from there. In a tail node's range,
+for example, this usually takes one or two halvings.
+
+If the relation does not change sign, the halving goes on to the edge of what evaluates. It places
+that edge to within the search's tolerance (see [Solver settings](#solver-settings); `inwardSteps`
+caps the count). The search then reads what is left of the range.
+
+The first sign change can also be a jump, or a gap where the relation gives no number. The search
+then runs again from the exact edges, so a jump or a gap near one end does not decide the result for
+the whole range.
+
+This is silent when the search finds a root. Only a search that fails reports the range that it read
+and, where an end moved, why. For example, it says "Below 0.23 V, the constraint of V_tail gives no
+number."
+
+A sign change shows that an odd number of roots lie between two points, and never shows how many. The
+search returns one of them, and no result says that it is the only one. With an even number of roots
+in the range, the relation has the same sign at both ends of what evaluates. The search then finds a
+root only if a halving lands between two of them. The root that it returns depends only on the range
+and the relation. To choose between several roots, type a range that holds only the one you want.
+
+A point inside the bracket can also give no number. For example, a child's own solve finds nothing
+in a band of values. A sign change across the bracket is evidence of a root, so the search steps
+round that point. It halves from the point toward each end of the bracket in turn, and goes on in a
+half that still changes sign. When neither half does, the two points that it found still bracket the
+crossing, and halving can have stepped over a stretch that evaluates. The search then looks between
+them once more. If a later probe falls inside the same stretch and neither half changes sign again,
+the crossing is out of reach. The result is then that the solve did not settle, never that no
+solution exists. It names the stretch where the points that the search tried give no number.
 
 ### Holding a width, solving the length
 
@@ -1685,12 +1764,75 @@ with the diode's block sized from its current and drop — `"params": { "L": "L_
 "V": "V_B3_set" }` into givens `{ "L": "L", "id": "I", "vgs": "V", "diode": true }` — and `W` among
 its `provides`. On the sheet that sizes the diode itself the relation reads its own `W`. At a fixed
 current and drop the width the table asks for grows with the length, so the search has one crossing
-to find; a length between two characterized lengths is read by interpolation along the length axis.
+to find; a length between two characterized lengths is read on a smooth curve through the characterized lengths.
 Change `V_B3_set` and the length is found again, with the width where the layout put it. `min` and
 `max` may be left out: a length is searched over the lengths its table holds (see
 [A solved parameter with no range](#a-solved-parameter-with-no-range)). Either way, a drop that needs
 a length past the longest finds no solution, and says so with the relation read at both ends — not a
 width that has quietly drifted from `W_diode`.
+
+### A length found from the requirements (`prefer`)
+
+The requirements of a sheet often limit a length on both sides. In the 5T OTA, the gain needs a load
+length that is long enough, and the saturation of the input pair needs one that is short enough. You
+can give such a length to the search. State which end you prefer, and the search finds the length:
+
+```json
+{ "name": "L_ld", "value": 500e-9, "min": 180e-9, "max": 2e-6, "unit": "m", "role": "choice",
+  "prefer": "min" }
+```
+
+`min` prefers the shortest length, and `max` the longest. The parameter must have the role `choice`
+and be the length of one or more devices of the sheet or of its blocks. `value` stays the length
+that you typed, and `min` and `max` stay the ends of the slider. They do not limit the search.
+
+The search is outside the engine (`src/find/`). It types a trial length, and the engine evaluates one
+complete design with it. These rules hold:
+
+- **The lengths.** The search tries the lengths that the tables store, one after the other from the
+  preferred end. It stops at the first one that passes. Then it closes in between that length and the
+  last one that failed, until the two are one step of the drawing grid apart. The tables give the
+  grid (`drawing_grid`). Where none does, the step is 5 nm, and the result says so.
+- **What passes.** Each hard requirement with one limit must pass at each checked point. The points
+  are the design point and the ends of the operating range, at each selected condition. The design is
+  sized at the base condition and held at the others. An advisory check and an equality (`==`) do
+  not limit the length. A length at which the design has no answer does not pass, and the search
+  goes on.
+- **A requirement that the length cannot move.** A requirement that fails with the same margin at
+  each length does not stop the search. The verdict reports it.
+- **Two lengths or more.** The search finds each length once, in the order of `findOrder`. While it
+  finds one, each later length is at its typed `value`, and each earlier one is at the length found
+  for it. It does not go back to an earlier length.
+
+The search steps through the stored lengths because a requirement does not always move one way with
+the length. On a measured table, the gain can pass, fail and pass again. A stretch that passes can
+also lie completely between two stored lengths, and the search can miss it. So the result says that
+the length passes, and that a requirement fails one grid step before it. It never says that the length
+is the shortest or the longest possible.
+
+If no length passes, the parameter has no value. Everything that reads it is withheld, and the verdict
+is undetermined. The item of the parameter has the cause `not-determined`. The result of the search
+names the two requirements that conflict, or the one that fails at every length tried.
+
+The found length is stored as `found`, and every evaluation reads it: a sweep, the Picker, the
+sensitivity readout and a parent sheet. None of them runs the search again, so each keeps the length
+that was found for the sheet as it is. A sweep of the length itself, an override, or a parent that sets
+it types a value in its place. In `found`,
+`for` stands for all the inputs of the search: the sheet without its words, the content of the tables,
+the conditions and the solver settings. When an input changes, the stored length is out of date, and
+the app finds it again. The engine does not compare the two, so a script does that itself.
+
+A script calls the search and stores what it found:
+
+```js
+const result = findLengths(doc, device, keys, deviceOf, refs, base);
+const next = withFindResult(doc, result);
+```
+
+`result.lengths` has one entry for each length, with the length, what limits it, and the lengths that
+were tried. `searchLengths` gives the same result and can then calculate what each requirement allows
+on the other side (`reasons`), which takes about as long again. `foundIsCurrent(doc, foundFor(…))`
+says whether the stored lengths belong to their inputs. `foundLines` writes the result in sentences.
 
 ### Three ranges
 
@@ -1801,13 +1943,13 @@ hair from its root, so a fraction of its spread across the range lets the parame
 level off.
 
 Every solve ends in one of **three outcomes**, and each of the two failures is a `sheet-solve`
-error that names the parameter and the range:
+error that names the parameter:
 
 | outcome | when | the message |
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
-| no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `solved param "V_tail" found no solution in [0.1, 0.55] V (the author's range inside the wiring's [0, 1.191] V between "gnd" and "mirp"): …` |
-| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `solved params "V_tail" in [0.1 V, 0.5 V], "out_share" in [0.01, 0.99] and "V_casco" in [0.1 V, 0.7 V] did not settle in 6 sweeps: …` |
+| no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
+| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 6 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
 on each block's report, for that sheet's own solved parameters — `{ kind: "settled" }`,
@@ -1829,8 +1971,9 @@ and everything that reads one of them — directly or through other values — i
 and listed in `withheld`, the same record that carries a composed block's withheld outputs: a
 parameter a failure names is its own cause, and everything else names the parameter it traces back
 to. A device whose givens read one is not sized, a block whose override reads one is not evaluated,
-and a check that reads one is `na`, neither pass nor fail. A finding that follows from one carries
-it as `cause`, and the `sheet-follow-on` line counts those findings under it. The same holds inside
+and a check that reads one is `na`, neither pass nor fail. None of these is a finding of its own: a
+`sheet-follow-on` line says how many values, requirements and transistors wait on each parameter
+that was not found, and the item of each names what it waits on. The same holds inside
 a composed block: its report withholds what its own failed search did not find, and its parent
 withholds what it reads from the block, as following from the block.
 
@@ -1993,7 +2136,12 @@ its finding says that the engine found the two by a search inside a search. A pa
 fails on its outer member, and the inner member waits on it. On the 5T OTA with its common mode
 set above what the pair can reach, the message is:
 
-`solved param "V_tail" found no solution in [0 V, 0.9 V] (the range its node can take, between node gnd and node out, after the author's range [0.15 V, 0.8 V]): CM_in - (CM_dc) does not change sign across it (−1.19 V at 0 V, −0.109 V at 0.9 V) — none, or an even number, of roots there. The circuit allows the node no other voltage. The engine found no solution there, and this is not a proof that none exists. mir_err is not the voltage of a node, so the engine has no physical range for it. The engine cannot show that no value of mir_err outside its search range solves the pair.`
+> No value of V_tail makes CM_in equal to CM_dc. The search range on the sheet, from 0.15 V to
+> 0.8 V, holds no solution. The engine then searched the physical range. The engine searched from
+> 0 V to 0.9 V, the whole range node tail can take. CM_in is 0.562 V at the low end and 1.64 V at
+> the high end. CM_dc is 1.75 V. This is not a proof. mir_err is not the voltage of a node, so the
+> engine has no physical range for it. The engine cannot show that no value of mir_err outside its
+> search range solves the pair.
 
 The finding also says that the engine searched for `mir_err` at each value of `V_tail` it tried,
 and that the swapped order, with `mir_err` outside, found nothing either.
@@ -2395,7 +2543,7 @@ exactly — an author reading a green chip should know what it is and is not a s
 - **The geometry is exact; the small-signal numbers read off it are not.** Rewritten givens
   re-read `gm` from the table at the sized width instead of honouring the ratio the author
   wrote, so a range-end `gm` — and every quantity derived from it — sits an interpolation
-  residual below the base's, about 0.1% on the demo model, even where nothing about the condition
+  residual away from the base's, up to about 0.05% on the demo model, even where nothing about the condition
   changed. Read a base-against-end comparison with that floor already under it.
 - **The authored current expression IS the hardware model.** `I_f = pcs__id - in__id`
   re-evaluates at the range end, and that difference is the folding node's current law. The one
@@ -2449,6 +2597,101 @@ exactly — an author reading a green chip should know what it is and is not a s
   device, so the check reports the base value unchanged and passes. A green ceiling chip on a
   range end says the ceiling held at the centre, not that it was re-checked there.
 
+## Table error
+
+A device is usually read between the stored points of its table, along a smooth curve through them.
+The curve is not exact there, so each result of a sheet can be off by a small amount. The table error
+is an estimate of that amount, made from the table alone. The real error can be smaller or larger.
+The table error only adds to a result. It never changes a number, the status of a check or a verdict.
+
+### How it is estimated
+
+Take one stored point out of the table and read it back from the points around it. The difference
+from the stored value is the miss of that point. The read of a device spans a smaller gap than the
+one the missing point leaves, so only a share of the miss counts. The engine then evaluates the sized
+design on a table whose curves are all moved by their share. The change of a result is its table
+error. The widths and the lengths are held, as in a corner check, so they have no table error.
+
+For a read between two stored points that are `h` apart, at the fraction `t` of the way:
+
+- Each of the two points gives one shift, `miss * (h/w)^q * 4*t*(1 - t)`. Here `w` is the distance
+  between the two neighbours of the point that is left out. At a stored point the shift is zero.
+- `q` is 2 along `vds`, `vsb` and `vgs`. It is 1 along the length, and in the first and the last
+  interval of every axis. The first and the last point of an axis can't be left out.
+- Along the length there is a third shift, which replaces the curve with a straight line between the
+  two points.
+- A curve is drawn on the logarithm of a quantity, and its miss is taken there too. Where the column
+  changes sign, both are on the value. `gm` and `gds` are drawn through `gm/id` and `gds/gm`, so
+  each of these ratios has a miss of its own.
+- One shift moves every quantity of every device at once, so errors that cancel in the circuit
+  cancel in the estimate.
+
+The table error of a result along one axis is its largest change over the shifts of that axis. The
+axes then add. The axis `vgs` counts only where its steps are wider than 40 mV.
+
+### What a script gets (`tableErrors`)
+
+`tableErrors` takes what `runConditions` takes, for one condition. The design is sized at the base
+condition and held at the condition asked about:
+
+```js
+const [device] = groupDevices([table]);
+const [centre] = tableErrors(sheet, device, conditionKeyOf(table.id), () => undefined);
+centre.values.GBW; // { error, most }: the error in Hz, and the axis that gives most of it
+```
+
+It gives one entry for each point of the run at that condition, in the same order: the centre, then
+each range end. The option `points` asks for the `'centre'` or for the `'ends'` alone. The estimate
+can take up to eight evaluations of the sheet for each point. On the open sky130 tables a library
+sheet takes between a few milliseconds and 7 seconds at one condition.
+
+| Field | Meaning |
+|-|-|
+| `rangeEnd` | The name of the range end. The centre has none. |
+| `values` | The table error of each value of the sheet, by name. A value of a block has the path of the block before it, for example `tail.id`. |
+| `checks` | The table error of each check: of the left side (`lhs`), of the right side (`rhs`) and of the `margin`. The errors of the two sides can cancel or add, so the margin has its own. |
+| `reads` | Each device that is read between two stored points of an axis: `{ device, axis, at, points }`. |
+| `gaps` | What the errors at this point leave out, and why (see [No estimate](#no-estimate)). |
+
+One table error is `{ error, most }`. `error` is in the unit of the value. `most` names the axis that
+gives most of it, and the shift of that axis. A change within the [zero-margin
+snap](#zero-margin-snap-and-the-fix-then-test-pitfall) is rounding noise, and it gives `error: 0`.
+
+`tableErrorDevice` finds the device that causes most of one error. It shifts one device at a time,
+and it names the device without which the least of the error remains. That remainder must be less
+than half of the error. In a matched pair two large errors can cancel, and it then names none.
+
+`sizingTableErrors` does the same for one transistor that `sizeDevice` sizes, without a sheet. It
+holds the two quantities that size the transistor, so the width `W` has a table error there. It takes
+the whole table and the voltages of the sizing:
+
+```js
+const errors = sizingTableErrors({ table, L: 5e-7, gm_id: 15, id: 20e-6 }, { vds: 0.55, vsb: 0.1 });
+errors.values.W; // { error, most }: the error in metres
+```
+
+### Which numbers are marked
+
+`tableErrorMarked` and `tableErrorMarks` say which numbers deserve a mark, by two rules:
+
+- A number is marked when its table error is over 1 % of it. For a number in dB, the error is
+  compared as the ratio it stands for, and 1 % is 0.086 dB.
+- A check is also marked when its margin is smaller than the table error of that margin
+  (`within: true`), however small the error is. The table can't decide such a check. Example: a gain
+  margin misses its limit by 0.29 % with a table error of 0.38 %.
+
+### No estimate
+
+An error that is left out is never written as zero. `gaps` names each case, with its reason in `why`:
+
+| `why` | Meaning |
+|-|-|
+| `two-points` | The `axis` of this `table` has two stored points, and the estimate needs three. The errors leave out that axis for these `devices`. |
+| `first-step` | These `devices` have a drain-source voltage between 0 and the first stored point (`step`). The estimate was not tested there, so the errors leave out `vds` for them. |
+| `no-result` | The sized design gives no result on a table shifted along this `axis`. The errors leave out that axis. |
+| `no-answer` | The point has no answer, so there is no number to estimate the error of. |
+| `no-design` | The sheet has no sized design. |
+
 ## Sweeps
 
 Two views trace a sheet across parameter ranges (both need finitely-bounded slider params):
@@ -2480,14 +2723,23 @@ check holds (on a corner-check sweep, where the sized design complies). An edge 
 samples is located by halving the gap between them eight times — a ten-thousandth of the range at
 the default 41 samples — and is the last passing value found, so a window never claims a value
 that fails. Each edge inside the range names the hard checks that fail just past it (`below`,
-`above`); an empty list there means the design stops standing rather than failing a check — a
-device that will not size, a solve that does not land. A spec written as an inequality is the
+`above`). An empty list there means that the engine has no design just past the edge, and
+`belowStop` or `aboveStop` holds the cause, for example a device outside its table or a search
+that found no solution. A spec written as an inequality is the
 author's to place inside its window: `p_2X >= floor` leaves `I_REF` a window whose lower edge is the
 current that puts the pole on its floor, and the parameter is set inside it, rounded the way the design
 needs. Pinning costs a few evaluations per edge, feasibility only, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
 charts. A
 stretch narrower than the sample spacing between two failing samples is not seen.
+
+**Why a sample has no design.** For each sample of a sweep and each cell of a map, `stops` holds the
+failed items that leave it with no design. It is null where the sample has one. `stopClause`,
+`stopLines` and `stopFix` write an entry as text, for example "the engine found no solution for
+V_tail". In a corner check, `unsized` marks a sample whose design has no size at `base`, so the
+engine checked nothing at `key`. `failing` lists the hard checks that fail at each sample of a
+one-parameter sweep. The curve of a named result holds the item that each of its gaps waits on in
+`on`, and so does the value of a map. `gapGroups` counts the samples of each reason.
 
 A margin says how much room a check has but not which choice moves it, so the core also exports
 `sheetSensitivities(doc, table?, resolveDevice?, opts?)`: it re-evaluates the whole sheet a
@@ -2508,7 +2760,8 @@ voltage and current, and every solved value, imposed so nothing is searched agai
 each named result and each requirement's left side. It reads the sheet's formulas. It does not
 size or solve the circuit again, so it is not what the hardware does when a property changes: a
 real change of gds moves the operating point, and that is not in these numbers. A cell that is
-exactly 0 means the formula does not read the property. Solved values, and requirements that no
+exactly 0 means that the row does not move with the property. Its formula does not read the property,
+or reads it where it has no effect, as the smaller side of a `max()`. Solved values, and requirements that no
 property moves (requirements on voltages and regions), are refused as rows, with the reason. A
 property the table does not hold is refused as a column, by name. `solvedReads` lists each solved
 value whose own relation reads a small-signal property: held here, it would move with that
@@ -2543,9 +2796,9 @@ silently repairs one.
    silently adopted. Backstop: a bias is read where it was declared, or where its default puts
    it, or not at all — on a table that does not sweep that axis and was not taken at that
    value, a declared bias refuses the device with the reason and an undeclared `vsb` fails the
-   sizing until it is declared, never sized on the table as it stands. Where a device must stay
-   in saturation — or, as a switch, in triode — say so with `region` in its givens, and the engine
-   adds the `vds`-against-`vdsat` physical check to that device (see *The region*).
+   sizing until it is declared, never sized on the table as it stands. The engine checks that each
+   device stays in saturation. Where a device is a switch, or can work in either region, say so with
+   `region` in its givens (see *The region*).
 2. **Name internal nodes as parameters and write every `vds` as a subtraction of nodes.**
    Node form makes branch sums checkable and inconsistencies expressible. A source sitting
    above the bulk means `vsb` is declared from the same node that sets the source — body
@@ -2689,7 +2942,8 @@ voltage; `vsb = 0` is also what a table with no `vsb` column is read as. The net
 drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the source and body
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
-enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The spec check holds the
+enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The engine adds a third, `region`,
+which checks that the device is in saturation at `V_ds`. The spec check holds the
 input noise under target. The advisory check compares the *actual* GBW — which includes the sized
 `cgg` loading — against the target, so it reports how much the gate capacitance eats the
 bandwidth without ever blocking feasibility. Sweeping `gm_id` traces every check's margin and

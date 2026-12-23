@@ -4,7 +4,7 @@
 // arithmetic, so the tests pin what it reads and how it names it.
 
 import { describe, it, expect } from 'vitest';
-import { resolveSheetRefs, runSheet } from './index';
+import { resolveSheetRefs, runSheet, validateSheet } from './index';
 import {
   sizedNetlist,
   spiceElement,
@@ -117,6 +117,10 @@ describe('sizedNetlist', () => {
     const { doc, res } = run('applications/gm-c-filter-pole.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(false);
+    expect(net.noCircuit).toBe(
+      'The sheet is declared as not a circuit (nodes: none). Give its nodes to ' +
+        'write a netlist.',
+    );
     expect(net.devices).toEqual([]);
     expect(net.figures.length).toBe(doc.equations.length);
   });
@@ -181,6 +185,118 @@ describe('spiceModelName', () => {
     expect(spiceModelName('family:["demo_c","pmos_demo","p"]')).toBe('family_demo_c_pmos_demo_p');
     expect(spiceModelName('3v3 nch')).toBe('m_3v3_nch');
     expect(spiceModelName(' · ')).toBe('model');
+  });
+});
+
+// A capacitor carries no DC current, so what its value reads cannot move the operating point: it may
+// read any result of the sheet, where a resistor or a source reads only what the designer states.
+describe('the value of a capacitor', () => {
+  const errors = (doc: SheetDoc) =>
+    validateSheet(doc)
+      .filter((w) => w.severity === 'error')
+      .map((w) => w.message);
+  /** `doc`, resolved, with the value of its load capacitor written as `value`. */
+  const loaded = (path: string, value: string, kind: 'C' | 'R' = 'C'): SheetDoc => {
+    const doc = resolveSheetRefs(sheet(path), REFS).doc;
+    return {
+      ...doc,
+      elements: doc.elements!.map((e) => (e.name === 'CL' ? { ...e, kind, value } : e)),
+    };
+  };
+  const drawn = (doc: SheetDoc, name: string) => {
+    const res = runSheet(doc, table);
+    return { res, value: sizedNetlist(doc, res).elements.find((e) => e.name === name)!.value };
+  };
+
+  it('reads a quantity of a device, a solved param and a param with no class', () => {
+    const ota = 'otas/five-transistor-ota.json';
+    const sum = loaded(ota, 'CL + in__cgg');
+    expect(errors(sum)).toEqual([]);
+    const { res, value } = drawn(sum, 'CL');
+    expect(value).toBe(res.values.CL + res.values.in__cgg);
+    // Nothing else moves: the run is the one with the capacitor at its typed value.
+    expect(res.values).toEqual(run(ota).res.values);
+    expect(errors(loaded(ota, 'CL*V_tail'))).toEqual([]);
+    // The device of the sheet itself.
+    const cg = loaded('stages/common-gate.json', 'CL + cgg');
+    expect(errors(cg)).toEqual([]);
+    const own = drawn(cg, 'CL');
+    expect(own.value).toBe(own.res.values.CL + own.res.values.cgg);
+  });
+
+  it('follows what a parent passes to a block: its own value, or a quantity of another block', () => {
+    const next: SheetDoc = {
+      title: 'next stage',
+      polarity: 'n',
+      params: [],
+      givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: '0.9' },
+      equations: [],
+      checks: [],
+      provides: ['cgg'],
+    };
+    for (const child of ['otas/five-transistor-ota', 'multistage/two-stage-miller-ota'])
+      for (const CL of ['C_load', 'nxt__cgg', 'C_load + nxt__cgg']) {
+        const doc = resolveSheetRefs(
+          {
+            title: 'an amplifier and the stage it drives',
+            formatVersion: 2,
+            params: [{ name: 'C_load', value: 1e-12, unit: 'F', role: 'spec' }],
+            blocks: [
+              { name: 'nxt', doc: next, nodes: { d: 'nd', g: 'ng', s: 'gnd', b: 'gnd' } },
+              { name: 'amp', ref: child, params: { CL }, ports: { vinp: 'vinp', vinn: 'vinn' } },
+            ],
+            levels: { nd: '0.9', ng: '0.6' },
+            ports: ['vinp', 'vinn'],
+            equations: [],
+            checks: [],
+          },
+          REFS,
+        ).doc;
+        expect([child, CL, errors(doc)]).toEqual([child, CL, []]);
+        const { res, value } = drawn(doc, 'amp__CL');
+        const cgg = res.values.nxt__cgg;
+        expect(value).toBe({ C_load: 1e-12, nxt__cgg: cgg }[CL] ?? 1e-12 + cgg);
+      }
+  });
+
+  it('is refused for a name nothing defines and for an analysis, and a resistor keeps the full rule', () => {
+    const ota = 'otas/five-transistor-ota.json';
+    expect(errors(loaded(ota, 'CL + C_wire'))).toEqual([
+      expect.stringContaining('it reads "C_wire", which names nothing on the sheet'),
+    ]);
+    const analysis: SheetDoc = {
+      ...loaded(ota, 'CL*G'),
+      analyses: [{ name: 'G', kind: 'gain', in: { vinp: 1 }, out: { out: 1 }, at: 1 }],
+    };
+    expect(errors(analysis)).toEqual([expect.stringContaining('it reads analysis "G"')]);
+    expect(errors(loaded(ota, '1e6*in__cgg/CL', 'R')).join()).toContain(
+      'it reads a quantity of "in"',
+    );
+  });
+
+  it('holds for a resistor in series with a capacitor: the nulling resistor is written at 1/gm2', () => {
+    for (const [path, pairs] of [
+      ['multistage/two-stage-miller-ota.json', [['Rz', 'Cc', 'o1', 'out']]],
+      [
+        'multistage/fd-two-stage-ota.json',
+        [
+          ['Rz_p', 'Cc_p', 'o1n', 'outp'],
+          ['Rz_n', 'Cc_n', 'o1p', 'outn'],
+        ],
+      ],
+    ] as const) {
+      const { doc, res } = run(path);
+      const net = sizedNetlist(doc, res);
+      const at = (name: string) => net.elements.find((e) => e.name === name)!;
+      for (const [r, c, from, to] of pairs) {
+        expect(at(r).value).toBe(1 / res.values.gm2);
+        expect(at(r).between[0]).toBe(from);
+        // The only other component on the middle node is the capacitor.
+        expect(at(c).between).toEqual([at(r).between[1], to]);
+      }
+      const text = spiceText(net);
+      expect(text.split('\n').filter((l) => /^RRz/.test(l))).toHaveLength(pairs.length);
+    }
   });
 });
 

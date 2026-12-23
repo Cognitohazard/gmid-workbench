@@ -9,6 +9,7 @@ import {
   jobReply,
   runJob,
   type DeviceOutline,
+  type JobProgress,
   type JobReply,
   type JobRequest,
   type WorkerReady,
@@ -38,8 +39,7 @@ self.onmessage = (e: MessageEvent<JobRequest>): void => {
   const m = e.data;
   const reply: JobReply = jobReply(m.id, () => {
     for (const [uid, t] of m.tables) tables.set(uid, t);
-    // Only the tables of the devices this request reads are kept.
-    const keep = new Set(m.devices.flatMap((o) => o.conditions));
+    const keep = new Set(m.keep);
     for (const uid of [...tables.keys()]) if (!keep.has(uid)) tables.delete(uid);
     if (m.refs) refs = new Map(m.refs);
     const outlines = new Map(m.outlines);
@@ -63,7 +63,9 @@ self.onmessage = (e: MessageEvent<JobRequest>): void => {
           : {}),
       },
     );
-    return runJob(m.job, { primary, deviceOf, refs });
+    return runJob(m.job, { primary, deviceOf, refs, runs: m.runs }, (progress) =>
+      self.postMessage({ id: m.id, progress } satisfies JobProgress),
+    );
   });
   self.postMessage(reply);
 };

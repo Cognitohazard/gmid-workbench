@@ -16,10 +16,11 @@ import type {
   TableId,
   TableMeta,
 } from '../types';
-import { ALIASES, passthroughKeys } from '../namespace';
+import { ALIASES, BASE_QUANTITIES, passthroughKeys } from '../namespace';
 import { makeGrid, strides } from '../grid';
 import { DEFAULT_DIMENSIONS, asDimensionValue, dimensionName } from '../condition';
 import { DEFAULT_TEMP_C } from '../constants';
+import { andList, formatQuantity } from '../units';
 
 // The canonical sweep-axis keys, in their conventional grid order
 // (first axis varies slowest in row-major storage).
@@ -75,6 +76,7 @@ interface ParsedMeta {
   AVT?: number;
   ABETA?: number;
   FCO?: number;
+  drawingGrid?: number;
   /** Declared device type from a `# polarity:`/`# type:` line, NOT sniffed from
    *  data signs or the device NAME — only an explicit, authoritative declaration. */
   polarity?: 'n' | 'p';
@@ -113,6 +115,7 @@ export const HEADER_NAMES = {
   AVT: ['avt'],
   ABETA: ['abeta'],
   FCO: ['fco'],
+  drawingGrid: ['drawing_grid'],
   polarity: ['polarity', 'type'],
 } as const;
 
@@ -205,6 +208,12 @@ function applyMetaLine(line: string, meta: ParsedMeta): void {
       if (v !== undefined) meta.FCO = v;
       break;
     }
+    case 'drawingGrid': {
+      const v = num();
+      if (v !== undefined && v > 0) meta.drawingGrid = v;
+      else if (v !== undefined) unread();
+      break;
+    }
     case 'polarity': {
       // Authoritative declared device type only — never inferred from the device
       // NAME field. An unrecognized value declares no polarity, and is kept as written.
@@ -240,6 +249,96 @@ function err(kind: string, message: string, location?: string): ImportError {
 
 function fail(...errors: ImportError[]): ImportResult {
   return { ok: false, errors };
+}
+
+/** Two axis values closer than this part of the axis's range are close enough to be one value
+ *  written two ways: no sweep steps so finely. */
+const SAME_VALUE = 1e-6;
+
+/** The rows of a file against the grid their axis values span. */
+interface GridRows {
+  readonly keys: readonly AxisKey[];
+  /** Each axis column as the file's header names it. */
+  readonly names: readonly string[];
+  /** Whether the file holds the axis with the opposite sign (a vbs column, read as vsb). */
+  readonly turned: readonly boolean[];
+  /** Each axis's distinct values, ascending. */
+  readonly values: readonly (readonly number[])[];
+  /** The grid point of each row, as its index in row-major order. */
+  readonly points: readonly number[];
+  readonly lineOf: (row: number) => number;
+}
+
+/**
+ * Why the rows of a file are not one row for each point of a grid, for a file where they are not.
+ * Two rows at one point come first: they also throw off the count of rows, and only their own
+ * lines lead to the fault. Then a value written two ways, which makes a grid point no row is at;
+ * then the points without a row.
+ */
+function gridDefect(g: GridRows): ImportError {
+  const { points, values } = g;
+  const st = strides(values.map((v) => v.length));
+  const total = values.reduce((n, v) => n * v.length, 1);
+  const order = Array.from(points, (_, r) => r).sort((a, b) => points[a] - points[b] || a - b);
+  const repeats = order.flatMap((r, k) =>
+    k > 0 && points[r] === points[order[k - 1]] ? [[order[k - 1], r]] : [],
+  );
+
+  /** The position of a grid point along axis `d`. */
+  const along = (point: number, d: number): number => Math.floor(point / st[d]) % values[d].length;
+  /** A value of axis `d` with the sign it has in the file. */
+  const inFile = (d: number, i: number): number => (g.turned[d] ? 0 - values[d][i] : values[d][i]);
+  const text = (d: number, i: number, digits: number): string =>
+    formatQuantity(inFile(d, i), BASE_QUANTITIES.find((q) => q.key === g.keys[d])?.unit, digits);
+  /** The same with enough digits to tell it from the values beside it. */
+  const distinct = (d: number, i: number): string => {
+    const beside = [i - 1, i + 1].filter((k) => k in values[d]);
+    let digits = 4;
+    while (digits < 17 && beside.some((k) => text(d, k, digits) === text(d, i, digits))) digits++;
+    return text(d, i, digits);
+  };
+  /** A grid point as the file names it: "L = 30 nm and VGS = 0.3 V". */
+  const at = (point: number): string =>
+    andList(g.names.map((name, d) => `${name} = ${distinct(d, along(point, d))}`));
+  if (repeats.length) {
+    const [[a, b]] = repeats;
+    const more = repeats.length - 1;
+    return err(
+      'duplicate-grid-point',
+      `Lines ${g.lineOf(a)} and ${g.lineOf(b)} are both at ${at(points[a])}. ` +
+        (more ? `${more} more ${more === 1 ? 'line repeats' : 'lines repeat'} a point. ` : '') +
+        'Keep one line for each point. If the file sweeps another quantity, such as the ' +
+        'temperature, write one file for each of its values.',
+      `line ${g.lineOf(b)}`,
+    );
+  }
+  // Two close values are one value written two ways where no sweep holds both of them. A fine sweep
+  // with a line missing holds both in its other lines.
+  const filled = new Set(points);
+  for (const [d, vals] of values.entries()) {
+    const near = (vals[vals.length - 1] - vals[0]) * SAME_VALUE;
+    const k = vals.findIndex(
+      (v, i) =>
+        i > 0 &&
+        (v - vals[i - 1] < near || text(d, i, 4) === text(d, i - 1, 4)) &&
+        !points.some((p) => along(p, d) === i && filled.has(p - st[d])),
+    );
+    if (k > 0)
+      return err(
+        'incomplete-grid',
+        `The column ${g.names[d]} holds ${inFile(d, k - 1)} and ${inFile(d, k)}, which are almost ` +
+          'equal. They are read as two values. Write the same number in both places.',
+      );
+  }
+  const gap = order.findIndex((r, k) => points[r] !== k);
+  const missing = total - points.length;
+  return err(
+    'incomplete-grid',
+    `The file has no line at ${at(gap < 0 ? points.length : gap)}. ` +
+      (missing > 1 ? `${missing} points have no line. ` : '') +
+      `A table needs one line for each combination of its ${andList(g.names)} values. Add the ` +
+      `${missing > 1 ? 'missing lines' : 'missing line'}.`,
+  );
 }
 
 /**
@@ -444,7 +543,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   }
 
   if (headerLine === undefined) {
-    return fail(err('empty', 'No header row found in mostab CSV.'));
+    return fail(err('empty', 'The file has no header row, which names its columns. Add it.'));
   }
 
   const delim = detectDelimiter(headerLine);
@@ -453,9 +552,18 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
 
   // Detect duplicate canonical keys (ambiguous; cannot decide which column wins).
   const seen = new Set<string>();
-  for (const h of headers) {
+  for (const [i, h] of headers.entries()) {
     if (seen.has(h.key)) {
-      return fail(err('duplicate-column', `Duplicate column key "${h.key}" in header.`));
+      const first = headers.findIndex((g) => g.key === h.key);
+      const [a, b] = [first, i].map((k) => rawHeaders[k].trim());
+      return fail(
+        err(
+          'duplicate-column',
+          a === b
+            ? `The header names the column ${a} two times. Remove or rename one of the two columns.`
+            : `The columns ${a} and ${b} are both read as ${h.key}. Remove or rename one of them.`,
+        ),
+      );
     }
     seen.add(h.key);
   }
@@ -463,7 +571,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   // Which columns are axes, in canonical AXIS_KEYS order.
   const presentAxisKeys: AxisKey[] = AXIS_KEYS.filter((k) => seen.has(k));
   if (presentAxisKeys.length === 0) {
-    return fail(err('no-axes', 'No sweep-axis columns (l, vgs, vds, vsb) found.'));
+    return fail(err('no-axes', 'The file has none of the columns l, vgs, vds and vsb.'));
   }
 
   const colIndexByKey = new Map<string, number>();
@@ -478,6 +586,11 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
 
   // Parse data rows into numeric tuples.
   const ncol = rawHeaders.length;
+  /** The line of the file that holds data row `r`, as a text editor counts it. */
+  const lineOf = (r: number): number => {
+    let k = -1; // the header is the first line that is not a comment
+    return 1 + rawLines.findIndex((l) => l.trim() !== '' && !l.trim().startsWith('#') && k++ === r);
+  };
   const rows: number[][] = [];
   for (let r = 0; r < dataLines.length; r++) {
     const cells = dataLines[r].split(delim);
@@ -485,8 +598,9 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
       return fail(
         err(
           'ragged-row',
-          `Row ${r + 1} has ${cells.length} cells, expected ${ncol}.`,
-          `row ${r + 1}`,
+          `Line ${lineOf(r)} has ${cells.length} ${cells.length === 1 ? 'cell' : 'cells'}, and the ` +
+            `header has ${ncol} columns. Correct that line.`,
+          `line ${lineOf(r)}`,
         ),
       );
     }
@@ -500,8 +614,9 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
         return fail(
           err(
             'bad-cell',
-            `Row ${r + 1}, column "${rawHeaders[c].trim()}": non-numeric or empty value "${cells[c]}".`,
-            `row ${r + 1}`,
+            `Line ${lineOf(r)} has ${cell === '' ? 'nothing' : `"${cell}"`} in the column ` +
+              `${rawHeaders[c].trim()}. Write a number there.`,
+            `line ${lineOf(r)}`,
           ),
         );
       }
@@ -511,7 +626,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   }
 
   if (rows.length === 0) {
-    return fail(err('no-data', 'mostab CSV has a header but no data rows.'));
+    return fail(err('no-data', 'The file has a header row and no data below it.'));
   }
 
   // Build sorted-unique axis values.
@@ -520,25 +635,14 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
     const idx = colIndexByKey.get(k)!;
     const uniq = new Set<number>();
     for (const row of rows) uniq.add(row[idx]);
-    const vals = [...uniq].sort((a, b) => a - b);
-    if (vals.some((v) => !Number.isFinite(v))) {
-      return fail(err('bad-axis', `Axis column "${k}" contains a non-finite value.`));
-    }
-    axisValues.set(k, vals);
+    axisValues.set(
+      k,
+      [...uniq].sort((a, b) => a - b),
+    );
   }
 
   const shape = presentAxisKeys.map((k) => axisValues.get(k)!.length);
   const total = shape.reduce((a, b) => a * b, 1);
-
-  // The rows must form a complete rectangular grid.
-  if (rows.length !== total) {
-    return fail(
-      err(
-        'incomplete-grid',
-        `Rows (${rows.length}) do not fill the rectangular grid ${shape.join('x')} (=${total}).`,
-      ),
-    );
-  }
 
   // Index lookup per axis: value -> position.
   const axisPos = presentAxisKeys.map((k) => {
@@ -549,33 +653,32 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
 
   // Strides for row-major flat indexing (first axis slowest).
   const st = strides(shape);
+  const axisCol = presentAxisKeys.map((k) => colIndexByKey.get(k)!);
+  /** The grid point a row is at, as its index in row-major order. */
+  const flatOf = (row: readonly number[]): number =>
+    axisCol.reduce((flat, c, d) => flat + axisPos[d].get(row[c])! * st[d], 0);
+
+  // The rows must form a complete rectangular grid, with one row at each point.
+  const points = rows.map(flatOf);
+  if (rows.length !== total || new Set(points).size !== total)
+    return fail(
+      gridDefect({
+        keys: presentAxisKeys,
+        names: axisCol.map((c) => rawHeaders[c].trim()),
+        turned: axisCol.map((c) => headers[c].negate),
+        values: presentAxisKeys.map((k) => axisValues.get(k)!),
+        points,
+        lineOf,
+      }),
+    );
 
   // Allocate flat columns for every value quantity.
   const quantities = new Map<string, Float64Array>();
   for (const vc of valueCols) quantities.set(vc.key, new Float64Array(total));
 
-  const filled = new Uint8Array(total);
-  const axisCol = presentAxisKeys.map((k) => colIndexByKey.get(k)!);
-
-  for (const row of rows) {
-    let flat = 0;
-    for (let d = 0; d < presentAxisKeys.length; d++) {
-      const p = axisPos[d].get(row[axisCol[d]]);
-      if (p === undefined) {
-        return fail(
-          err('grid-coord', `Row has off-grid coordinate on axis "${presentAxisKeys[d]}".`),
-        );
-      }
-      flat += p * st[d];
-    }
-    if (filled[flat]) {
-      return fail(err('duplicate-grid-point', 'Two rows map to the same grid coordinate.'));
-    }
-    filled[flat] = 1;
-    for (const vc of valueCols) {
-      quantities.get(vc.key)![flat] = row[vc.index];
-    }
-  }
+  rows.forEach((row, r) => {
+    for (const vc of valueCols) quantities.get(vc.key)![points[r]] = row[vc.index];
+  });
 
   const axes: Axis[] = presentAxisKeys.map((k) => ({
     name: k,
@@ -612,6 +715,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   if (meta.AVT !== undefined) mutMeta.AVT = meta.AVT;
   if (meta.ABETA !== undefined) mutMeta.ABETA = meta.ABETA;
   if (meta.FCO !== undefined) mutMeta.FCO = meta.FCO;
+  if (meta.drawingGrid !== undefined) mutMeta.drawingGrid = meta.drawingGrid;
   // A declared P device is in the raw signed convention, so flag it for the
   // magnitude fold; a declared N device is recorded with nothing to fold.
   if (meta.polarity !== undefined) {

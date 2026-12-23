@@ -237,7 +237,7 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   // The engine's message names that device the way the app names a device, never by its stored
   // key.
   await expect(
-    sp.getByText(/block "ldr": device "pmos_demo · demo_c" has no table loaded/).first(),
+    sp.getByText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.').first(),
   ).toBeVisible();
   expect(await sp.innerText()).not.toContain('family:');
   // A block's device label is read whole: the box is at least as wide as the name it shows, at
@@ -612,9 +612,7 @@ test('a corner the new process names differently is matched by the pick, remembe
   // demo_d holds pmos_demo at typical only: at slow the loads read no table, so that condition is
   // not evaluated, and the panel names the block whose device lacks it.
   const sp = page.locator('.grid .panel').last();
-  await expect(
-    sp.getByText(/block "ldr": "pmos_demo" is not characterized at slow/).first(),
-  ).toBeAttached();
+  await expect(sp.getByText('Blocks ldr and ld are sized on pmos_demo.').first()).toBeAttached();
 
   // The pick is stored data, and the next switch takes it without a question.
   await openSettings(page, 'stored');

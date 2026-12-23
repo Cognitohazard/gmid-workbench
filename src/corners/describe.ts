@@ -18,6 +18,8 @@ import {
   describe,
   designLine,
   designReason,
+  entryReason,
+  failedItem,
   incompleteText,
   lineText,
   nm,
@@ -28,6 +30,7 @@ import {
   quantityText,
   standardProblems,
   t,
+  verdictReason,
   verdictText,
   withheldClause,
   VERDICT_WORDS,
@@ -36,7 +39,14 @@ import {
   findingLines,
   marginText,
 } from '../sheet/describe';
-import type { DesignVerdict, SizedVerdict, Item, ItemRef, Verdict } from '../sheet/states';
+import {
+  pointerTo,
+  type DesignVerdict,
+  type SizedVerdict,
+  type Item,
+  type ItemRef,
+  type Verdict,
+} from '../sheet/states';
 import {
   conditionKeyId,
   conditionKeyOf,
@@ -274,22 +284,7 @@ function failsClause(failed: Verdict<string>['failed']): Line {
 /** The clause each failed item gives its verdict ("the engine found no solution for V_tail"),
  *  distinct, joined as a list. */
 const failedClauses = (failed: Verdict<string>['failed']): Line =>
-  andLines(
-    distinct(
-      failed.map((f) =>
-        withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }),
-      ),
-    ),
-  );
-
-/** A failed item of a verdict as the item it is, for its own text. */
-const asItem = (f: Verdict<string>['failed'][number]): Item => ({
-  kind: f.kind,
-  path: f.path,
-  name: f.name,
-  status: 'failed',
-  cause: f.cause,
-});
+  andLines(distinct(failed.map((f) => withheldClause(pointerTo(f)))));
 
 /** What a range end sets, in words: "sets CM_dc to 1 V", with the unit the sheet gives the param. */
 function setsText(set: Readonly<Record<string, number>>, doc?: SheetDoc): Line {
@@ -321,7 +316,7 @@ function verdictLines(
     case 'no-operating-point':
     case 'infeasible': {
       const first = v.failed[0];
-      const line = first ? findingLines(describe(asItem(first)))[0] : undefined;
+      const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;
       return line ? [t`${head}.`, line] : [t`${head}.`];
     }
     case 'undetermined':
@@ -396,9 +391,25 @@ export function pointText(place: PointPlace): Said {
       t`At ${where}, range end ${nm(name)} ${setsText(end?.set ?? {}, doc)}.`,
       ...verdictLines('The sized design', v as Verdict<SizedVerdict>, t`there`),
     ]);
-  // Not calculated: the reason is the end's own item's (designReason), or its list's text.
+  // Not calculated: the reason is the end's own item's (endClause), or its list's text.
   const head = t`The engine did not calculate range end ${nm(name)} at ${where}`;
-  const own = end?.items;
+  const clause = endClause(run, index);
+  if (clause) return said([t`${head}, because ${clause}.`]);
+  if (end?.items?.length) return said([t`${head}.`, ...endLines(run, index)]);
+  // A condition declined before anything ran: its range ends were never run.
+  const ran = t`The engine did not run range end ${nm(name)} at ${where}`;
+  return said(
+    noDesignToCheck(run)
+      ? [t`${ran}, because ${noDesignClause(base)}.`]
+      : [t`${ran}.`, ...issueLines(run, device, nameBinding)],
+  );
+}
+
+/** Why a range end that waits on another point is not calculated, as a clause: what the sized
+ *  design is at the centre of a checked condition, else why the design point gives none. Undefined
+ *  where the end's own list says it. */
+function endClause(run: ConditionRun, index: number): Line | undefined {
+  const own = run.result?.rangeEnds?.[index - 1]?.items;
   const design = run.result?.items;
   const [only] = own ?? [];
   const reason =
@@ -407,20 +418,48 @@ export function pointText(place: PointPlace): Said {
       : undefined;
   // At a checked condition the end's list points at the held centre's, not the design point's: the
   // reason is what the sized design is there.
-  const centre = run.points[0]?.verdict;
-  if (reason && run.design === 'checked' && centre?.verdict === 'undetermined')
-    return said([t`${head}, because the sized design is undetermined there.`]);
-  if (reason && run.design === 'checked' && centre?.verdict === 'no-operating-point')
-    return said([t`${head}, because the sized design has no operating point there.`]);
-  if (reason) return said([t`${head}, because ${reason}.`]);
-  if (own?.length)
-    return said([
-      t`${head}.`,
-      ...incompleteText(own, { end: name, ...(design ? { design } : {}) }).flatMap(findingLines),
-    ]);
-  // A condition declined before anything ran: its range ends were never run.
-  const ran = t`The engine did not run range end ${nm(name)} at ${where}`;
-  return said(noDesignToCheck(run) ? [t`${ran}, because ${noDesignClause(base)}.`] : [t`${ran}.`]);
+  const centre = run.points[0]?.verdict?.verdict;
+  if (reason && run.design === 'checked' && centre === 'undetermined')
+    return t`the sized design is undetermined there`;
+  if (reason && run.design === 'checked' && centre === 'no-operating-point')
+    return t`the sized design has no operating point there`;
+  return reason;
+}
+
+/** The text of the items a range end's own list says are not there. */
+const endLines = (run: ConditionRun, index: number): Line[] => {
+  const end = run.result?.rangeEnds?.[index - 1];
+  const design = run.result?.items;
+  return incompleteText(end?.items ?? [], {
+    end: end?.name,
+    ...(design ? { design } : {}),
+  }).flatMap(findingLines);
+};
+
+/**
+ * Why the design does not comply, or gives no answer, at one point, for a reader that shows the
+ * place and the verdict beside it: the text of each failed item its verdict rests on, or what
+ * stopped the engine before it reached a verdict. The first line says what happened, and the lines
+ * after it are its detail and its fix. Empty at a point that complies.
+ */
+export function pointReason(place: PointPlace): Said {
+  const { run, index, device, nameBinding, base } = place;
+  const v = run.points[index]?.verdict;
+  const said = (lines: readonly Line[]): Said => ({
+    lines: distinct(lines),
+    notes: notesOf(device, [run.key]),
+  });
+  if (v?.verdict === 'compliant' || v?.verdict === 'feasible') return said([]);
+  if (v) {
+    const at = index === 0 ? run.result : run.result?.rangeEnds?.[index - 1];
+    return said(verdictReason(v, at?.items));
+  }
+  if (noDesignToCheck(run)) return said([upperFirst(t`${noDesignClause(base)}.`)]);
+  if (index > 0 && run.result) {
+    const clause = endClause(run, index);
+    return said(clause ? [upperFirst(t`${clause}.`)] : endLines(run, index));
+  }
+  return said(issueLines(run, device, nameBinding));
 }
 
 /** Whether a condition was declined because the design was not evaluated where it is sized. */
@@ -589,14 +628,25 @@ export function conditionIssueText(
   // how a reader meets it. Every other device field is the device's own name already.
   const bound = (binding: string): string => (nameBinding ? nameBinding(binding) : binding);
   const said = (lines: Line[]): Said => ({ lines, notes: notesOf(device, [key]) });
-  // A device problem in the words the verdict gives it too (deviceProblemText), then what it did.
+  // A device problem in the words the verdict gives it too (deviceProblemText), then what it did,
+  // and the blocks that are sized on the device where the sheet's own device is another.
+  const sizedOn = (name: string): Line[] => {
+    const blocks = 'blocks' in issue ? (issue.blocks ?? []) : [];
+    if (!blocks.length) return [];
+    const names = andLines(blocks.map((b) => [nm(b)]));
+    return [
+      blocks.length > 1
+        ? t`Blocks ${names} are sized on ${nm(name)}.`
+        : t`Block ${names} is sized on ${nm(name)}.`,
+    ];
+  };
   const problemSaid = (
     problem: 'not-at-condition' | 'ambiguous' | 'incompatible',
     name: string,
     so: Line,
   ): Said => {
     const [what, fix] = deviceProblemText(problem, nm(name), where);
-    return said([upperFirst(t`${what}, ${so}.`), fix]);
+    return said([upperFirst(t`${what}, ${so}.`), ...sizedOn(name), fix]);
   };
   switch (issue.kind) {
     case 'absent-condition':
@@ -629,13 +679,22 @@ export function conditionIssueText(
             }),
           ])
         : said([
-            t`The sheet names no condition to size the design at, so the engine did not run ${where}.`,
+            t`No condition is chosen for sizing the design, so the engine did not run ${where}.`,
             t`Choose the condition at which the engine sizes the design.`,
           ]);
     case 'assumed-level': {
+      const many = issue.names.length > 1;
       const names = andLines(issue.names.map(requirementName));
       return said([
-        t`The engine does not hold the design at ${where}, because ${names} ${issue.names.length > 1 ? 'are' : 'is'} marked assumed.`,
+        t`The engine does not check the sized design at ${where}, because ${names} ${many ? 'are' : 'is'} marked assumed.`,
+        t`Write the ${many ? 'relations' : 'relation'} that ${many ? 'set' : 'sets'} ${names}, or mark ${many ? 'them' : 'it'} independent where nothing on the sheet sets ${many ? 'them' : 'it'}.`,
+      ]);
+    }
+    case 'unrecorded-hold': {
+      const names = andLines(issue.names.map(requirementName));
+      return said([
+        t`The check at ${where} holds ${names} at the gate voltage of the design run.`,
+        t`The design run recorded no gate voltage for ${issue.names.length > 1 ? 'them' : 'it'}.`,
       ]);
     }
     case 'runtime-evaluation':
@@ -644,21 +703,24 @@ export function conditionIssueText(
   }
 }
 
+/** The items that validation refused, from the list the declined run carries. */
+function refusedItems(run: ConditionRun): Item[] {
+  if (run.state !== 'not-evaluated') return [];
+  const on = run.issues.flatMap((i) => (i.kind === 'invalid-sheet-or-ref' ? i.on : []));
+  return (run.items ?? []).filter((it) =>
+    on.some(
+      (r) => r.kind === it.kind && r.name === it.name && r.path.join('.') === it.path.join('.'),
+    ),
+  );
+}
+
 /** The text of a run's issues whose text is the items' own: a run that did not complete reads its
  *  incomplete items (incompleteText); a sheet that does not validate reads each item its findings
  *  are on, from the list the declined run carries (describe). Empty for the other issues. */
 export function issueFindings(run: ConditionRun): FindingText[] {
   if (run.state !== 'not-evaluated') return [];
-  if (run.issues.some((i) => i.kind === 'invalid-sheet-or-ref')) {
-    const on = run.issues.flatMap((i) => (i.kind === 'invalid-sheet-or-ref' ? i.on : []));
-    return (run.items ?? [])
-      .filter((it) =>
-        on.some(
-          (r) => r.kind === it.kind && r.name === it.name && r.path.join('.') === it.path.join('.'),
-        ),
-      )
-      .map((it) => describe(it));
-  }
+  if (run.issues.some((i) => i.kind === 'invalid-sheet-or-ref'))
+    return refusedItems(run).map((it) => describe(it));
   if (run.issues.some((i) => i.kind === 'runtime-evaluation') && run.result?.items)
     return incompleteText(run.result.items);
   return [];
@@ -675,6 +737,12 @@ function issueLines(
   const own = run.issues.flatMap(
     (i) => conditionIssueText(i, run.key, device, run.items, nameBinding).lines,
   );
-  const items = issueFindings(run).flatMap(findingLines);
+  const refused = refusedItems(run);
+  const items = refused.length
+    ? refused.flatMap((i) => {
+        const why = i.status === 'failed' ? entryReason(i.cause) : undefined;
+        return why ? [why] : findingLines(describe(i));
+      })
+    : issueFindings(run).flatMap(findingLines);
   return distinct([...own, ...items]);
 }

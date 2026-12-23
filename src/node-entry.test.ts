@@ -38,6 +38,11 @@ describe('the core runs under plain Node, as the README says', () => {
     // The composed example's PMOS table, and the library it reads from `sheets/`.
     writeFileSync(join(dir, 'pch_1v8__tt__27C.mostab.csv'), toMostabCsv(signedMirrorDemo(table)));
     symlinkSync(join(ROOT, 'sheets'), join(dir, 'sheets'), 'dir');
+    // The netlist that the reader example opens, and that the comparison example compares.
+    writeFileSync(
+      join(dir, 'amp.spice'),
+      'amplifier\n.subckt amp in out vss\nXM1 out in vss vss sky130_fd_pr__nfet_01v8 L=0.5 W=2\n.ends\n',
+    );
     return () => rmSync(dir, { recursive: true, force: true });
   }, 120_000);
 
@@ -58,7 +63,7 @@ describe('the core runs under plain Node, as the README says', () => {
     const blocks = scriptingExamples();
     // Each block continues from the ones before it, as the README says: the later ones read the
     // `table` and the imports of the first.
-    expect(blocks.length).toBe(3);
+    expect(blocks.length).toBe(6);
     expect(blocks[0]).toContain("from './dist/index.js'");
     const script = [...blocks, "console.log('example finished');"]
       .join('\n')
@@ -72,5 +77,10 @@ describe('the core runs under plain Node, as the README says', () => {
     expect(out).toContain('[] []');
     // The composed example's netlist, with the verdict in its header.
     expect(out).toMatch(/^\* verdict: /m);
+    // The transistor of the netlist, with every line read and nothing to ask.
+    expect(out).toContain("XM1 { d: 'out', g: 'in', s: 'vss', b: 'vss' } 0.000002 5e-7");
+    expect(out).toContain('[] [] []');
+    // The first example's sheet is the circuit of that netlist.
+    expect(out).toContain('same circuit as amp.spice');
   });
 });

@@ -17,6 +17,7 @@ import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
 import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
+import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
 import { marginText } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
@@ -26,6 +27,7 @@ import {
   clampMargin,
   childPath,
   cloneDoc,
+  finds,
   deviceName,
   devicesIn,
   engineSolved,
@@ -43,8 +45,10 @@ import {
   sheetSensitivities,
   sweepSheet,
   sweepable,
+  treeCheckResults,
   validateSheet,
   withoutRange,
+  withFound,
   withParams,
 } from '../sheet';
 import type {
@@ -216,10 +220,10 @@ export interface PickerCandidate {
   /** The worst FAILING hard check at the reported point. Undefined on a closed candidate, and
    *  also on an infeasible one whose failure is not a check — which is why `cause` exists. */
   bindingCheck?: { id: string; marginPct: number };
-  /** Why this candidate is not closed, in words, always present when it is not. It carries
-   *  every fact that applies, joined by `; `: the binding check, any error-severity
-   *  warning, and — when the search stopped rather than the design failing — what stopped it.
-   *  Never left blank next to a red verdict. */
+  /** Why this candidate is not closed, in sentences, always present when it is not. It carries
+   *  every fact that applies: what stopped the search, where the search ran, then the binding
+   *  check, any error-severity warning, and what to change. Never left blank next to a red
+   *  verdict. */
   cause?: string;
   /** Quiescent supply current at the reported point, resolved by name from the evaluation —
    *  the sheet's `I_q` interface equation, or its `I_q` param on the one topology that publishes
@@ -328,6 +332,8 @@ export interface PickerOptions {
 interface Meter {
   evals: number;
   exhausted: boolean;
+  /** Which of the two limits ended the search, once one did. */
+  limit?: 'evaluations' | 'time';
   readonly evalBudget: number;
   readonly msBudget: number;
   readonly started: number;
@@ -346,6 +352,7 @@ function fits(m: Meter, n: number): boolean {
 function afford(m: Meter, n: number): boolean {
   if (fits(m, n)) return true;
   m.exhausted = true;
+  m.limit = m.evals + n > m.evalBudget ? 'evaluations' : 'time';
   return false;
 }
 
@@ -429,29 +436,75 @@ function beats(f: boolean, s: number, bf: boolean, bs: number): boolean {
 // Naming the cause
 // ---------------------------------------------------------------------------------------
 
+/** The room that a reason has beside its result, in characters: one cause and one fix. */
+const REASON_CHARS = 220;
+
+const FULL_REASON = 'Open the sheet for the full reason.';
+
 /**
- * Why this evaluation is not feasible, in words — EVERY reason that applies, not the first one
- * found. A failing check names itself; so does an error-severity warning; and when neither
- * applies the last resort states the situation rather than inventing a cause. Never returns a
- * blank — an empty cause beside a red verdict reads as a defect in the tool.
+ * Why a sheet has no feasible design, for a table cell: what ended the search, one cause, one fix.
+ * The end of the search comes first, because a margin at the point where a search was cut off
+ * moves with the cut: one sheet at one spec read from -42 % to -166 % as the limit changed. The
+ * cause is the failing requirement with the worst margin, at a point that the text names. Where no
+ * requirement fails, it is the sheet's own account of its verdict, for example a block whose
+ * device is not loaded. Where the sheet says more, the text ends by saying where to read it. Never
+ * blank, because an empty reason beside a red verdict reads as a defect in the tool.
  */
-function causeOf(res: SheetResult, doc: SheetDoc): string {
-  const parts: string[] = [];
+function causeOf(
+  res: SheetResult,
+  doc: SheetDoc,
+  refs: SheetRefIndex | undefined,
+  { stop, moved }: { stop?: Stopped; moved: boolean },
+): string {
   const b = bindingCheck(res);
-  // The check in the sheet's words, with both sides in the unit the sheet shows them in where
-  // the run reports them (a check at the design point; a range end's is named by its words).
-  if (b) {
-    const r = res.checks.find((c) => c.id === b.id);
-    const side = (v: number) => checkSideText(doc, b.id, v);
-    const bound = r?.op === '>=' ? 'at least ' : r?.op === '<=' ? 'at most ' : '';
-    parts.push(
-      `${checkLabelOf(doc, b.id)} fails by ${marginText(b.marginPct)}` +
-        (r ? `: ${side(r.lhsValue)} against ${bound}${side(r.rhsValue)}` : ''),
-    );
-  }
-  const w = res.warnings.find((x) => x.severity === 'error');
-  if (w) parts.push(w.message);
-  return parts.length > 0 ? parts.join('; ') : 'infeasible with no failing check';
+  const said = b
+    ? {
+        text: `${moved ? 'There' : "With the sheet's own choices"}, ${failText(res, doc, b.id, refs)}`,
+        fix: false,
+        // A run that is not complete has its own reason beside the requirement.
+        cut: !isComplete(res),
+      }
+    : res.verdict
+      ? verdictBrief(res.verdict, res.items, REASON_CHARS)
+      : { text: '', fix: false, cut: false };
+  const cause =
+    said.text ||
+    (res.warnings.find((x) => x.severity === 'error')?.message ??
+      `The verdict is ${VERDICT_WORDS[res.verdict?.verdict ?? 'not-calculated']}.`);
+  const fix = said.fix ? undefined : stop?.fix;
+  return [
+    stop?.why,
+    cause,
+    fix,
+    said.cut && !fix?.startsWith('Open the sheet') ? FULL_REASON : undefined,
+  ]
+    .filter((x) => x !== undefined)
+    .join(' ');
+}
+
+/** A requirement that fails, in the sheet's words: its label with the block it is in, and both
+ *  sides in the unit that the sheet shows them in. */
+function failText(
+  res: SheetResult,
+  doc: SheetDoc,
+  id: string,
+  refs: SheetRefIndex | undefined,
+): string {
+  const whole = resolvedSheet(doc, refs).doc;
+  const label = checkLabelOf(whole, id);
+  const r = treeCheckResults({ checks: res.checks, blocks: res.blocks }).get(id);
+  if (!r || !Number.isFinite(r.lhsValue) || !Number.isFinite(r.rhsValue)) return `${label} fails.`;
+  const path = id.split(PATH_SEP);
+  const own = path.pop() ?? id;
+  const at = path.reduce<SheetDoc | undefined>(
+    (d, name) => d?.blocks?.find((q) => q.name === name)?.doc,
+    whole,
+  );
+  const side = (v: number): string => checkSideText(at, own, v);
+  const [is, limit] = [side(r.lhsValue), side(r.rhsValue)];
+  // A miss smaller than the digits shown reads as two equal numbers, so the margin tells it.
+  const margin = is === limit ? ` The margin is ${marginText(r.marginPct)}.` : '';
+  return `${label} fails: it is ${is}, and ${lineText(requires(r.op))} ${limit} is required.${margin}`;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -526,9 +579,10 @@ function applySpec(
 
 /** The knobs the search may move: the author's implementation choices (`choiceKnobs`, the same
  *  set the sensitivity readout ranks — so the ranking and the scan can never disagree about
- *  what is in play) narrowed to those with a finite slider range to scan across. */
+ *  what is in play) narrowed to those with a finite slider range to scan across. A length the sheet
+ *  gives to its own search is not moved: it is read at the value found for it. */
 function knobsOf(doc: SheetDoc): Knob[] {
-  return choiceKnobs(doc).filter((p): p is Knob => sweepable(p));
+  return choiceKnobs(doc).filter((p): p is Knob => sweepable(p) && !finds(p));
 }
 
 /** A knob is a param with a finite authored range — the guarantee `sweepable` states, carried
@@ -621,7 +675,14 @@ interface RepairOutcome {
   /** Set whenever the search stopped without closing — the budget, the round cap, or nothing
    *  left to try — so a "did not close" is never a bare margin the reader could mistake for a
    *  property of the design. Absent only when the search closed. */
-  stopped?: string;
+  stopped?: Stopped;
+}
+
+/** What ended a search that did not close, and what the designer can do about it: a sentence
+ *  each. */
+interface Stopped {
+  why: string;
+  fix: string;
 }
 
 /**
@@ -660,21 +721,19 @@ function repair(
    *  budget for depth instead of spending it on numbers already in hand. Dropped the moment a
    *  move lands, because the ranking is a statement about the point it was taken at. */
   let ranked: Knob[] | undefined;
-  /** Whether any knob was actually scanned — i.e. whether any alternative design point was
-   *  ever evaluated. A ranking pass on its own does not count: it measures the point the sheet
-   *  already sits on, so a budget that bought only that has looked at nothing new. */
-  let scanned = false;
-  /** The budget stop, phrased for what it interrupted. Set only on a budget exit, so a caller
-   *  can tell "the budget stopped this" from "the search ran out of ideas". */
+  /** The stop at a limit of the search, with the limit that ended it. */
   const starved = (): RepairOutcome => {
-    const limits = `the limits were ${meter.evalBudget} evaluations and ${meter.msBudget}${UNIT_SPACE}ms`;
+    const limit =
+      meter.limit === 'time'
+        ? `time limit of ${meter.msBudget}${UNIT_SPACE}ms`
+        : `limit of ${meter.evalBudget} evaluations`;
     return {
       doc,
       res,
-      stopped: scanned
-        ? `the search stopped when its budget ran out, after ${meter.evals} evaluations (${limits})`
-        : `the budget admitted no search round — no choice was ever scanned, so no design point ` +
-          `other than the sheet's own was tried (${limits})`,
+      stopped: {
+        why: `The search stopped at its ${limit}.`,
+        fix: 'Raise its limit in the solver settings.',
+      },
     };
   };
 
@@ -684,7 +743,10 @@ function repair(
       return {
         doc,
         res,
-        stopped: 'the search ran out of choices — every one was scanned without gain',
+        stopped: {
+          why: 'The search tried every design choice across its range and found no better point.',
+          fix: 'Widen the range of a choice.',
+        },
       };
     }
     let candidates: readonly Knob[] = knobs;
@@ -727,7 +789,6 @@ function repair(
         settings,
       });
       meter.evals += sw.x.length; // what the sweep actually evaluated, not what it was asked for
-      scanned = scanned || sw.x.length > 0;
       tried.add(k.name);
       const b = bestSample(sw);
       // A "move" back onto the value we are already at is not a move: accepting one would
@@ -756,7 +817,10 @@ function repair(
   return {
     doc,
     res,
-    stopped: `the search reached its cap of ${PICKER_ROUND_CAP} rounds without closing`,
+    stopped: {
+      why: `The search stopped at its limit of ${PICKER_ROUND_CAP} rounds.`,
+      fix: 'Open the sheet to continue from this point.',
+    },
   };
 }
 
@@ -973,7 +1037,7 @@ export function pickTopology(
   // search, whole range included: a defect IN the range still stops the candidate the way it
   // stops the sheet everywhere else, instead of vanishing with the part that carried it, and an
   // entry the spec replaces is not one the search would meet.
-  const whole = cloneDoc(sheet.doc);
+  const whole = withFound(cloneDoc(sheet.doc));
   const { ignored, over } = applySpec(whole, spec);
   const applied = Object.keys(over);
   const supplied = SPEC_FIELDS.filter((f) => {
@@ -993,9 +1057,8 @@ export function pickTopology(
   let doc = start;
   let res = res0;
   let verdict: PickerVerdict;
-  /** Why the search stopped, when that is a fact in its own right — the whole answer for a
-   *  sheet that could not be searched, an addendum to the binding check for one that was. */
-  let stopNote: string | undefined;
+  /** What ended the search, or kept it from starting, when that is a fact in its own right. */
+  let stopped: Stopped | undefined;
 
   // A device the table cannot answer for (see SizingReport.unswept). No knob sizes it, and the
   // checks that fail beside it were evaluated on a design with that device missing — so there
@@ -1004,25 +1067,26 @@ export function pickTopology(
 
   if (invalid.length) {
     verdict = 'could-not-be-searched';
-    stopNote = invalid.join('; ');
   } else if (closes(res0)) {
     verdict = 'closed';
   } else if (refused.length) {
     verdict = 'could-not-be-searched';
-    stopNote = refused.join('; ');
   } else if (bindingCheck(res0) === undefined) {
     // Nothing failing to descend on. The interior checks that DO evaluate are all passing here,
     // so a search would improve a number that was never the problem and report progress.
-    // No stop note: `causeOf` already carries the whole answer for this one.
+    // Nothing ended a search here: `causeOf` already carries the whole answer for this one.
     verdict = 'could-not-be-searched';
   } else if (knobsOf(start).length === 0) {
     verdict = 'could-not-be-searched';
-    stopNote = 'this sheet has no adjustable design choices with a finite range';
+    stopped = {
+      why: 'The sheet has no design choice with a range to search.',
+      fix: 'Give a choice a range.',
+    };
   } else {
     const out = repair(start, res0, table, resolveDevice, refs, settings, meter);
     doc = out.doc;
     res = out.res;
-    stopNote = out.stopped;
+    stopped = out.stopped;
     verdict = closes(res) ? 'closed' : 'did-not-close';
   }
 
@@ -1053,22 +1117,17 @@ export function pickTopology(
   // today, so this is a case kept honest rather than one anyone can currently see.
   const currentAtRangeFloor = knobsOf(doc).some((k) => k.unit === CURRENT_UNIT && onFloor(k));
 
-  // Why this is not closed, in an order that cannot be misread. The STOP comes first, because
-  // a margin quoted at the point a search was cut off is an artifact of the cut, not a property
-  // of the design: the same sheet and the same spec were measured swinging from -42% to -166%
-  // purely by moving the budget. Leading with the number invites a designer to go and buy it.
-  // The margin follows, explicitly labelled as belonging to the last point the search reached.
-  //
-  // Nothing is ever dropped in any branch — only the framing differs, and it differs because a
-  // sheet that was never searched has no "last point searched" to speak of.
+  // Why this is not closed. A refusal before any point is the whole answer: the device that the
+  // table cannot answer for, or the first of the errors of a sheet that does not validate.
   let cause: string | undefined;
-  if (refused.length) cause = stopNote;
-  else if (!closes(res)) {
-    const found = causeOf(res, doc);
-    if (stopNote === undefined) cause = found;
-    else if (verdict === 'did-not-close')
-      cause = `${stopNote}; at the last point searched, ${found}`;
-    else cause = `${stopNote}; ${found}`;
+  if (refused.length) {
+    const [first, ...rest] = refused;
+    cause = rest.length ? `${first} ${FULL_REASON}` : first;
+  } else if (!closes(res)) {
+    cause = causeOf(res, doc, refs, {
+      moved: doc !== start,
+      ...(stopped ? { stop: stopped } : {}),
+    });
   }
 
   const sheetVerdict = refused.length ? undefined : res.verdict?.verdict;

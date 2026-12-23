@@ -129,7 +129,11 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The notes name columns as the table does, and one line names every table that lacks the
   // same columns.
   await expect(
-    props.locator('p[data-note]', { hasText: 'No formula reads' }).first().locator('sub').first(),
+    props
+      .locator('p[data-note]', { hasText: 'Nothing here moves with' })
+      .first()
+      .locator('sub')
+      .first(),
   ).toBeVisible();
   await expect(props.locator('p[data-note]', { hasText: /^The tables of / })).toHaveCount(1);
   await expect(props.locator('p[data-note]', { hasText: /^The table of / })).toHaveCount(0);
@@ -144,7 +148,11 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await props.locator('[data-show-names]').click();
   await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain-spec');
   await expect(
-    props.locator('p[data-note]', { hasText: 'No formula reads' }).first().locator('code').first(),
+    props
+      .locator('p[data-note]', { hasText: 'Nothing here moves with' })
+      .first()
+      .locator('code')
+      .first(),
   ).toBeVisible();
   await expect(props.locator('th[data-column="cgg"]').first()).toHaveText('cgg');
 });
@@ -172,6 +180,41 @@ test('corners: over several conditions the list names every corner the count cou
   await expect(sp.locator('[data-corners-at]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-design-point]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-range-end]')).toHaveCount(2);
+  // The count wraps in a narrow panel, and the badge beside it that passes keeps its green.
+  const colour = (selector: string) =>
+    sp
+      .locator(selector)
+      .first()
+      .evaluate((e) => getComputedStyle(e).color);
+  const ok = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--ok)';
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  await expect(sp.locator('.wireb')).toHaveText('wiring clean');
+  expect(await colour('.wireb')).toBe(ok);
+});
+
+test('corners: a condition with no table for a device gives its reason once', async ({ page }) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([
+      'e2e/fixtures/demo.mostab.csv',
+      'e2e/fixtures/demo-ss.mostab.csv',
+      'e2e/fixtures/pmos-twin.mostab.csv',
+    ]);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const sp = await fiveT(page);
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  // The engine ran no corner at ss, so the group gives the one reason, and its chips do not.
+  const ss = sp.locator('[data-corners-at="ss@-40"]');
+  await expect(ss.locator('[data-shared-reason]')).toContainText('has no table at ss');
+  await expect(ss.locator('.sedge')).toHaveCount(3);
+  await expect(ss.locator('.sedge', { hasText: 'has no table' })).toHaveCount(0);
 });
 
 test('a feasible headline names each corner that gave no answer, and why', async ({ page }) => {
@@ -196,7 +239,7 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // The clause names the tightest of the Requirements group — the offset, though a physical limit
   // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
   await expect(lead).toContainText(
-    /^Feasible at tt: every requirement holds at the design point; the tightest is offset, 16\.17\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
+    /^Feasible at tt: every requirement holds at the design point; the tightest is offset, 16\.16\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
   );
   const tight = lead.locator('[data-tightest]');
   await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');

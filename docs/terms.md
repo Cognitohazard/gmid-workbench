@@ -177,6 +177,12 @@ A diode connection puts the gate of a device on its drain node. The engine reads
 device where `vds` equals `vgs`. The sheet file writes `diode: true` or puts `g` and `d` on one
 node. See [Naming the nodes](sheet-format.md#naming-the-nodes-nodes).
 
+## Drawing grid
+
+The drawing grid is the step that a channel length can be drawn in, for example 5 nm. A
+[found length](#found-length) is a whole number of these steps. The table file writes it as
+`drawing_grid`. See [Metadata](mostab-format.md#metadata-lines).
+
 ## Equation-only sheet
 
 An equation-only sheet is a sheet with no netlist. Its givens alone state the voltages of each
@@ -206,6 +212,13 @@ A floating group is a group of nodes that no imposed voltage and no port reaches
 netlist. Each such group shows one missing statement. The screen lists its nodes as not determined.
 See
 [What the check reports](sheet-format.md#what-the-check-reports).
+
+## Found length
+
+A found length is a channel length that the app searches from the requirements of the sheet, at the end
+that the designer prefers. The screen offers `shortest` and `longest` beside each length, and the sheet
+file writes `"prefer": "min"` or `"prefer": "max"` on the parameter. See
+[A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer).
 
 ## Full circuit
 
@@ -282,6 +295,13 @@ See [References](sheet-format.md#references).
 The margin of a check is the signed distance from a side to its bound, positive when the check
 holds. The relative margin divides it by the bound. The screen shows a signed percentage. See
 [Checks](sheet-format.md#checks-checks).
+
+## Netlist comparison
+
+The app matches the parts of a sheet with the parts of a SPICE netlist by type and connections, and
+lists what differs. The result never changes the verdict of the sheet. The screen calls the action
+`compare with a netlist`. See
+[The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
 
 ## Nominal condition
 
@@ -382,8 +402,9 @@ resolves again before each evaluation. The sheet file writes `ref`. See
 
 ## Region
 
-The region of a device is the region of operation that it must stay in, saturation or triode. The
-sheet file writes `region` in the givens, and the engine adds a physical check with the id `region`.
+The region of a device is the region of operation that it must stay in, saturation or triode.
+Saturation is the default. The sheet file writes `region` in the givens for triode, or for no
+requirement. The engine tests the region with a physical check whose id is `region`.
 See [The region](sheet-format.md#the-region-region).
 
 ## Requirement
@@ -475,6 +496,14 @@ located by bisection. The map is the sweep of two parameters. See
 A table is one characterization of one device at one condition, from one mostab file. It holds only
 the raw outputs of the simulator on a complete grid. See
 [Scope: one file, one table](mostab-format.md#scope-one-file-one-table).
+
+## Table error
+
+The table error of a number is an estimate of how far the number can be off because a device is read
+between the stored points of its table. The real error can be smaller or larger. A number has a mark
+when its table error is over 1 %, and a check also when its margin is smaller than the table error of
+that margin. On the screen the mark follows the number, for example `58.49 dB ± 0.1 dB`. The function
+is `tableErrors`. See [Table error](sheet-format.md#table-error).
 
 ## Table range
 

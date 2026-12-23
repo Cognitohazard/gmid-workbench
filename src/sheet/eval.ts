@@ -8,7 +8,7 @@
 // deterministic, never throws. Zero DOM.
 
 import { LookupRangeError, SizingQuantityError } from '../types';
-import type { DeviceTable, OutsideTable, QAWarning, Scope, Value } from '../types';
+import type { AxisGap, DeviceTable, OutsideTable, QAWarning, Scope, Value } from '../types';
 import {
   bindDeclaredPolarity,
   polarityBindingNote,
@@ -29,8 +29,10 @@ import {
 import { additiveCoefficient, createEngine, scalarScope, syntaxAt } from '../expr';
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
-import { bracketGrid, diodeGrid, offHull } from '../grid';
+import { offHull } from '../grid';
+import { diodeGrid } from '../read';
 import {
+  CHECK_OPS,
   BIAS_AXES,
   MAX_BLOCK_DEPTH,
   balancedBy,
@@ -42,6 +44,7 @@ import {
   solvedValuesIn,
   causeInParent,
   engineSolved,
+  finds,
   holds,
   isHardCheck,
   joinProvide,
@@ -51,20 +54,18 @@ import {
   selectorText,
   signText,
   type SelectorSource,
-  drainProblem,
+  statesDrain,
   engineChecks,
   prefixBlockPath,
   prefixBlockWarning,
   REGION_CHECK_ID,
+  regionRequirement,
   lastSolveFailure,
   isConstantName,
   namesOf,
   DEVICE_NAMES,
   ranged,
-  refusedIn,
   failedParams,
-  UNSEARCHED_CLAUSE,
-  UNSEARCHED_OWN,
   type Unsearched,
   solveFailedIn,
   unfoundIn,
@@ -73,7 +74,9 @@ import {
   unitOfSides,
   stands,
   providedNames,
+  splitProvide,
   unfinishedBecause,
+  withFound,
   withParams,
   rangePoints,
   SIMPLIFICATION_NAMES,
@@ -116,6 +119,7 @@ import {
   notReadByItsRelation,
   notReadMessage,
   paramsOfTree,
+  devicesReadBy,
   solvedRelation,
   spelled,
   type OpenRanges,
@@ -124,7 +128,6 @@ import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   hasDesign,
   noSolutionCause,
-  UNRESOLVED_WORDS,
   type Cause,
   type SizedVerdict,
   type Item,
@@ -142,8 +145,10 @@ import {
 } from './states';
 import {
   causeMessage,
+  gapsMessage,
+  noTableMessage,
   outsideMessage,
-  outsideTableMessage,
+  refusedIn,
   stepsOf,
   structureMessage,
 } from './describe';
@@ -156,12 +161,15 @@ import {
   itemsOf,
   notCalculated,
   resolveWithheld,
+  standingFindings,
+  withReasons,
   searchItems,
   structureCause,
   under,
   withFindings,
   withStatements,
 } from './items';
+import { noNumberIn, type NoNumber } from './nonumber';
 import {
   blockWires,
   flattened,
@@ -258,7 +266,7 @@ const NO_WARN = (): void => {};
  * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
  * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
  * either verdict is a coin flip. 1e-5 covers the constraint case with margin while staying two
- * orders below the ~0.1% the sizer resolves between grid nodes — a check "failing" by
+ * orders below the ~0.05% the sizer resolves between table points — a check "failing" by
  * less than the data can distinguish is not failing, it is sitting on the boundary,
  * and the snap reads it as the deterministic near-miss (amber) that it is.
  */
@@ -273,6 +281,18 @@ const HULL_SNAP = 1e-6;
 const HULL_SNAP_V = 1e-9;
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The scope one sheet's expressions read. `named` holds the names the sheet declares that are also
+ *  a constant's: such a name is the sheet's, so where it has no number, what reads it has none
+ *  either, and never reads the constant in its place. */
+interface SheetScope extends Scope {
+  readonly named?: readonly string[];
+}
+
+const sheetScope = (doc: SheetDoc, values: Record<string, number>): SheetScope => {
+  const named = [...doc.params, ...doc.equations].map((x) => x.name).filter(isConstantName);
+  return Object.assign(scalarScope(values), named.length ? { named } : {});
+};
 
 /** An expression that is nothing but a decimal number — exactly the spellings `String` emits
  *  for a finite value, plus a leading sign. Deliberately narrower than `Number`, which also
@@ -315,10 +335,11 @@ function evalScalar(
     });
     return undefined;
   }
-  for (const n of compiled.names) {
+  const { named } = scope as SheetScope;
+  for (const n of named ? namesOf(src) : compiled.names) {
     if (
       !Object.prototype.hasOwnProperty.call(values, n) &&
-      !Object.prototype.hasOwnProperty.call(CONSTANTS, n)
+      (!isConstantName(n) || named?.includes(n))
     ) {
       warn({
         rule: 'sheet-undeclared',
@@ -370,32 +391,16 @@ function evalFinite(
 }
 
 /**
- * The table a device is sized on, cut down in three cached steps. Sizing reads a table at one
- * length and one bias point, and a solver probe sizes every device again at a drain voltage that is
- * new almost every time, so what each step costs, and what it can reuse, decides how long an
- * evaluation takes:
+ * The table a device is sized on, as slices kept for the next sizing that reads the same ones: along
+ * the diode diagonal (diodeFolded) for a device that is diode-connected, then at the bias point
+ * (atBias). A slice computes a column when it is asked for, from points kept with the stored table
+ * (see read/), so a solver probe at a new drain voltage computes only what it reads.
  *
- *  1. at the device's length (atLength): the table cut to the one or two length nodes that length
- *     reads (bracketGrid). A document states its lengths, so a whole evaluation reads a table at
- *     a handful of them, and on a table whose first axis is the length the cut is a view into it
- *     rather than a copy;
- *  2. along the diode diagonal (diodeFolded), for a device that is diode-connected: once per cut;
- *  3. at the bias point (atBias): every bias axis the givens fix, sliced in turn, on the table
- *     from step 1 or 2. Only the finished slice is kept — the intermediate one after the first
- *     axis would only be read again at the same drain voltage, which is exactly what does not
- *     recur.
- *
- * Every step is pure, so a hit is the same table the step would build. Cutting to the length
- * first changes no number: the nodes it leaves out are exactly those the length interpolation
- * weights by zero, so each later slice computes every cell from the same values in the same order
- * (see bracketGrid). Each cache is held weakly by the table it was cut from, so it goes with that
- * table. The length and bias caches are also bounded, least recently used first out, because a
- * sweep asks for a new length or bias point with every sample, as a solver probe asks for a new
- * drain voltage. The bias cache's hits are mostly devices sized one after another at the same
- * point (the two sides of a pair), so a short memory keeps nearly all of them.
+ * Each cache is held weakly by the table it was cut from, so it goes with that table. The bias cache
+ * is also bounded, least recently used first out, because a solver probe asks for a new drain
+ * voltage each time. Its hits are mostly devices sized one after another at the same point (the two
+ * sides of a pair), so a short memory keeps nearly all of them.
  */
-const AT_LENGTH = new WeakMap<DeviceTable, Map<number, DeviceTable>>();
-const AT_LENGTH_CAP = 8;
 const AT_BIAS = new WeakMap<DeviceTable, Map<string, DeviceTable>>();
 const AT_BIAS_CAP = 16;
 
@@ -423,22 +428,15 @@ function remembered<K, T>(
   return out;
 }
 
-/** The table cut to the length nodes sizing at `L` reads (step 1 above). */
-const atLength = (t: DeviceTable, L: number): DeviceTable =>
-  remembered(AT_LENGTH, t, L, AT_LENGTH_CAP, () => {
-    const grid = bracketGrid(t.grid, 'l', L);
-    return grid === t.grid ? t : { ...t, grid };
-  });
-
-/** The table sliced at each `[axis, value]` in turn (step 3 above). */
+/** The table sliced at each `[axis, value]`. */
 const atBias = (t: DeviceTable, steps: readonly (readonly [string, number])[]): DeviceTable =>
   steps.length === 0
     ? t
     : remembered(AT_BIAS, t, steps.map(([a, v]) => `${a}=${v}`).join('|'), AT_BIAS_CAP, () =>
-        steps.reduce((out, [axis, v]) => fixTable(out, { [axis]: v }), t),
+        fixTable(t, Object.fromEntries(steps)),
       );
 
-/** The diode diagonal (step 2 above). Carries the fold's own clamp report along with the table,
+/** The table along the diode diagonal. Carries the fold's own clamp report along with the table,
  *  so a caller cannot hold one without the other. */
 const DIODE_FOLD = new WeakMap<DeviceTable, { table: DeviceTable; clamped: boolean }>();
 function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
@@ -465,34 +463,13 @@ function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
  * to a different operating point than the one written down, and a warning beside them does not
  * make them right.
  */
-interface Unswept {
-  axis: string;
-  reason: string;
-  sweep: string;
-}
-
-/** The unit of each table axis a message quotes a value on, from the namespace. */
-const AXIS_UNIT: Readonly<Record<string, string>> = Object.fromEntries(
-  BASE_QUANTITIES.filter((q) => q.axis).map((q) => [q.key, q.unit]),
-);
-
-/** What each axis the givens can state is called in a refusal: the quantity it asks for, and
- *  the sweep that would answer it. */
-const AXIS_WORDS: Readonly<Record<string, { asks: string; sweep: string }>> = {
-  vds: { asks: 'a drain voltage', sweep: 'vds sweep' },
-  vsb: { asks: 'a body bias', sweep: 'vsb sweep' },
-  l: { asks: 'a length', sweep: 'length sweep' },
-};
-
-/** What a table has in place of a sweep of `axis`, in the words a refusal quotes. `given` is
- *  the axis as the givens name it, so one message does not call the length both `L` and `l`. */
-function inPlaceOfSweep(table: DeviceTable, axis: string, given = axis): string {
+/** What a table that does not sweep `axis` holds on it: the one value it was taken at, or, with no
+ *  column, the default the importer reads it at, where the axis has one. */
+function heldOn(table: DeviceTable, axis: string): Pick<AxisGap, 'held' | 'noColumn'> {
   const own = table.grid.axes.find((a) => a.name === axis);
-  if (own) return `a single value, ${given} = ${quantityText(own.values[0], AXIS_UNIT[axis])}`;
+  if (own) return { held: [own.values[0], own.values[0]] };
   const def = AXIS_DEFAULT_BIAS.get(axis);
-  return def === undefined
-    ? `no ${axis} column`
-    : `no ${axis} column, so it is taken as characterized at ${given} = ${quantityText(def, AXIS_UNIT[axis])}`;
+  return { noColumn: true, ...(def === undefined ? {} : { held: [def, def] as const }) };
 }
 
 /**
@@ -507,63 +484,13 @@ const takenAt = (axis: string, at: number, v: number): boolean =>
 
 /**
  * A given that states `v` on an axis its table does NOT sweep: undefined — the device is sized
- * there, silently — when `v` is the point the table was taken at, else why it is refused.
- * `given` is the givens key as the author wrote it (`L`, where the axis is `l`).
+ * there, silently — when `v` is the point the table was taken at, else what is missing.
  */
-function unsweptGiven(
-  table: DeviceTable,
-  given: string,
-  axis: string,
-  v: number,
-): Unswept | undefined {
+function unsweptGiven(table: DeviceTable, axis: string, v: number): AxisGap | undefined {
   const own = table.grid.axes.find((a) => a.name === axis);
   const at = own ? own.values[0] : AXIS_DEFAULT_BIAS.get(axis);
   if (at !== undefined && takenAt(axis, at, v)) return undefined;
-  const { asks, sweep } = AXIS_WORDS[axis] ?? {
-    asks: `a value of ${axis}`,
-    sweep: `${axis} sweep`,
-  };
-  return {
-    axis,
-    reason:
-      `given ${given} = ${quantityText(v, AXIS_UNIT[axis])} asks for ${asks} the table cannot give: it has no ${sweep} ` +
-      `(${inPlaceOfSweep(table, axis, given)})`,
-    sweep: `a ${sweep} that covers ${quantityText(v, AXIS_UNIT[axis])}`,
-  };
-}
-
-/** A diode connection on a table with no vds sweep. The connection is read along the whole
- *  vds = vgs diagonal, which only a sweep holds: one characterized drain voltage meets it at a
- *  single gate voltage, so a table taken at one vds is refused like a table with none. */
-function unsweptDiode(table: DeviceTable, bySimplification = false): Unswept {
-  // A declared simplification asks for the same diagonal on a device that is not
-  // diode-connected: the cause is the simplification, and a typed drain voltage is the fix.
-  return bySimplification
-    ? {
-        axis: 'vds',
-        reason:
-          `the declared simplification reads the device at a drain voltage equal to its gate ` +
-          `voltage, and the table cannot give that: it has no vds sweep ` +
-          `(${inPlaceOfSweep(table, 'vds')}). Type the drain voltage in the simplification`,
-        sweep: 'a vds sweep',
-      }
-    : {
-        axis: 'vds',
-        reason:
-          `the givens declare a diode connection, which is read where vds = vgs, and the table ` +
-          `cannot give that: it has no vds sweep (${inPlaceOfSweep(table, 'vds')})`,
-        sweep: 'a vds sweep',
-      };
-}
-
-/** The refusal of one device, said once for everything its table lacks — so its author learns
- *  what to re-export in one message rather than one re-export at a time. */
-function sweepRefusal(lacking: readonly Unswept[]): string {
-  return (
-    `${lacking.map((u) => u.reason).join('; ')}. The device is not sized — re-export the ` +
-    `table with ${lacking.map((u) => u.sweep).join(' and ')}, or evaluate on a table that has ` +
-    (lacking.length > 1 ? 'them' : 'one')
-  );
+  return { axis, asked: v, ...heldOn(table, axis) };
 }
 
 /**
@@ -572,9 +499,9 @@ function sweepRefusal(lacking: readonly Unswept[]): string {
  * default when the table characterizes that point, and is reported as ASSUMED so the
  * coordinate is never silently invented; with neither, the axis stays live and sizing fails
  * with guidance. The drain voltage has no default and is never left out: givens that state
- * neither a `vds` nor a diode connection fail the sizing on any table (see drainProblem).
+ * neither a `vds` nor a diode connection fail the sizing on any table (see statesDrain).
  * A value declared on an axis the table does not sweep is held against the one
- * point the table was taken at, and sized there or refused (see Unswept); `lacking` arrives
+ * point the table was taken at, and sized there or refused (see AxisGap); `lacking` arrives
  * holding what the caller already found missing, so one device is refused in one message. An
  * undeclared axis's default is held against that point too, and has to be declared where the
  * table was taken somewhere else.
@@ -587,7 +514,7 @@ function applyGivensBias(
   values: Record<string, number>,
   scope: Scope,
   warn: (w: QAWarning) => void,
-  lacking: Unswept[],
+  lacking: AxisGap[],
   bySimplification = false,
 ):
   | {
@@ -603,13 +530,15 @@ function applyGivensBias(
        *  `range` that vds range. */
       diode?: { clamped: boolean; range: [number, number] };
     }
-  | { error: string; needs?: string[]; unswept?: string[]; from?: unknown } {
+  | ({ error: string; from?: unknown } & Pick<
+      SizingReport,
+      'given' | 'needs' | 'unswept' | 'gaps'
+    >) {
   let t = table;
   const bias: Record<string, number> = {};
   const stated: Record<string, number> = {};
-  const needs: string[] = [];
-  /** Of `needs`, the axes the table holds at one value away from the default — in words. */
-  const taken: string[] = [];
+  /** The axes the givens must state, with what the table holds on each. */
+  const needs: AxisGap[] = [];
   const assumed: string[] = [];
   const outside: OutsideTable[] = [];
   let diode: { clamped: boolean; range: [number, number] } | undefined;
@@ -640,14 +569,14 @@ function applyGivensBias(
         range: [live.values[0], live.values[live.values.length - 1]],
       };
       t = fold.table;
-    } else lacking.push(unsweptDiode(t, bySimplification));
+    } else lacking.push({ axis: 'vds', diode: true, ...heldOn(t, 'vds') });
   }
 
   // Every sized device states its drain voltage, whatever its table holds: a table that sweeps
   // vds cannot be collapsed without one, and a table taken at one drain voltage, or with no vds
   // column, would size the device from whatever point it happens to hold. So the omission is the
   // author's to fix on all three, and `vds` is asked for like any other axis left to declare.
-  const drain = drainProblem(b);
+  const drain = !statesDrain(b);
 
   for (const axis of BIAS_AXES) {
     // The connection already fixed it — or nothing states it, which is said below.
@@ -659,13 +588,17 @@ function applyGivensBias(
     if (declared !== undefined) {
       const v = evalFinite(declared, values, scope, warn, `given ${axis}`);
       if (v === undefined)
-        return { error: `given ${axis} did not resolve to a finite number`, from: declared };
+        return {
+          error: `given ${axis} did not resolve to a finite number`,
+          given: axis,
+          from: declared,
+        };
       stated[axis] = v;
       if (!live) {
         // Nothing to slice: the table was taken at one point on this axis. Where the given
         // states that point there is nothing to do and nothing to say; anywhere else the device
         // is refused, because the table as it stands would answer for a different bias.
-        const refused = unsweptGiven(t, axis, axis, v);
+        const refused = unsweptGiven(t, axis, v);
         if (refused) lacking.push(refused);
         continue;
       }
@@ -693,7 +626,7 @@ function applyGivensBias(
         slice(axis, live, def);
         // Assumed, not authored — reported rather than warned; see SizingReport.assumed.
         assumed.push(axis);
-      } else needs.push(axis);
+      } else needs.push({ axis, held: [lo, hi] });
     } else {
       // Undeclared, and nothing to slice. The default an undeclared axis takes is a claim about
       // the operating point like any other, so it is held against the one value the table was
@@ -709,10 +642,7 @@ function applyGivensBias(
       const def = AXIS_DEFAULT_BIAS.get(axis);
       if (def === undefined) continue;
       if (own && !takenAt(axis, own.values[0], def)) {
-        needs.push(axis);
-        taken.push(
-          `${axis} = ${quantityText(own.values[0], AXIS_UNIT[axis])}, not at the default ${axis} = ${quantityText(def, AXIS_UNIT[axis])}`,
-        );
+        needs.push({ axis, ...heldOn(t, axis) });
       } else {
         bias[axis] = own ? own.values[0] : def;
         assumed.push(axis);
@@ -720,7 +650,7 @@ function applyGivensBias(
     }
   }
   return (
-    biasRefusal(lacking, drain, needs, taken) ?? {
+    biasRefusal(lacking, drain ? [{ axis: 'vds' }, ...needs] : needs, bySimplification) ?? {
       table: atBias(t, steps),
       bias,
       stated,
@@ -733,46 +663,25 @@ function applyGivensBias(
 
 /**
  * Why a device's operating point cannot be placed on its table, once every axis has been read:
- * what the table lacks (`lacking`), the drain voltage the givens leave out (`drain`, see
- * drainProblem), and the axes left to declare (`needs`; of them, `taken` says in words where a
- * table holding one at a single value was taken). Undefined when nothing stands in the way.
+ * what the table lacks (`lacking`), and what the givens must state (`needs`): the drain voltage they
+ * leave out (see statesDrain), and any other axis left to declare. Undefined when nothing stands
+ * in the way.
  */
 function biasRefusal(
-  lacking: readonly Unswept[],
-  drain: string | null,
-  needs: readonly string[],
-  taken: readonly string[],
-): { error: string; needs?: string[]; unswept?: string[] } | undefined {
+  lacking: readonly AxisGap[],
+  needs: readonly AxisGap[],
+  bySimplification: boolean,
+): { error: string; needs?: string[]; unswept?: string[]; gaps: AxisGap[] } | undefined {
   // What the table lacks comes first: no declaration the author could add would make it answer.
   // An axis that still needs declaring rides along as data, so the fix for it stays on offer.
-  const toDeclare = drain ? ['vds', ...needs] : [...needs];
-  if (lacking.length)
-    return {
-      error: sweepRefusal(lacking),
-      unswept: lacking.map((u) => u.axis),
-      ...(toDeclare.length ? { needs: toDeclare } : {}),
-    };
-  if (needs.length) {
-    const list = needs.join(', ');
-    const swept = needs.length - taken.length;
-    return {
-      error:
-        (drain ? `${drain}; ` : '') +
-        `declare the operating point (${list}) in the givens — ` +
-        [
-          ...(swept
-            ? [
-                `the table has ${swept > 1 ? 'those axes' : 'that axis'} and sizing must fix ` +
-                  `${swept > 1 ? 'them' : 'it'} at a value`,
-              ]
-            : []),
-          ...taken.map((at) => `the table was taken at ${at}`),
-        ].join('; '),
-      needs: toDeclare,
-    };
-  }
-  if (drain) return { error: drain, needs: toDeclare };
-  return undefined;
+  const gaps = [...(lacking.length ? lacking : needs)];
+  if (!gaps.length) return undefined;
+  return {
+    error: gapsMessage(gaps, lacking.length > 0, bySimplification),
+    gaps,
+    ...(lacking.length ? { unswept: lacking.map((g) => g.axis) } : {}),
+    ...(needs.length ? { needs: needs.map((g) => g.axis) } : {}),
+  };
 }
 
 /** Where a sized device sits relative to its saturation edge: the drain-source voltage its givens
@@ -892,7 +801,10 @@ function runSizing(
   // and says so (`from`, the given's source).
   const fail = (
     error: string,
-    why: Pick<SizingReport, 'needs' | 'outside' | 'unswept' | 'notPositive' | 'unresolved'> = {},
+    why: Pick<
+      SizingReport,
+      'needs' | 'outside' | 'unswept' | 'gaps' | 'notPositive' | 'unresolved' | 'given'
+    > = {},
     from?: unknown,
   ): { report: SizingReport; point: RegionPoint } => {
     const cause = from === undefined ? undefined : causeOf(from);
@@ -913,8 +825,10 @@ function runSizing(
       ...(why.needs?.length ? { needs: why.needs } : {}),
       ...(why.outside?.length ? { outside: why.outside } : {}),
       ...(why.unswept?.length ? { unswept: why.unswept } : {}),
+      ...(why.gaps?.length ? { gaps: why.gaps } : {}),
       ...(why.notPositive ? { notPositive: why.notPositive } : {}),
       ...(why.unresolved ? { unresolved: why.unresolved } : {}),
+      ...(why.given ? { given: why.given } : {}),
     };
     return { report, point: {} };
   };
@@ -923,7 +837,7 @@ function runSizing(
   const beyond = (
     outside: readonly OutsideTable[],
   ): { report: SizingReport; point: RegionPoint } => {
-    const refused = fail(outside.map(outsideTableMessage).join('; '), {
+    const refused = fail(outside.map(outsideMessage).join(' '), {
       outside: outside.map((r) => ({ ...r, device: OWN_DEVICE })),
     });
     return refused;
@@ -931,7 +845,7 @@ function runSizing(
 
   if (!table)
     return unresolved
-      ? fail(`device "${unresolved.name}" ${UNRESOLVED_WORDS[unresolved.problem]}`, { unresolved })
+      ? fail(noTableMessage(undefined, unresolved), { unresolved })
       : fail('no device to size against');
 
   const supplied = BINDABLE.filter((k) => b[k] !== undefined);
@@ -939,28 +853,21 @@ function runSizing(
   if (problem) return fail(`givens ${problem}`);
 
   const L = evalFinite(b.L, values, scope, warn, 'given L');
-  if (L === undefined) return fail('given L did not resolve to a finite number', {}, b.L);
+  if (L === undefined)
+    return fail('given L did not resolve to a finite number', { given: 'L' }, b.L);
 
   // A table taken at ONE length says which: a device is sized on it at that length and refused
-  // at any other, like a bias on an axis the table does not sweep (see Unswept). A table with no
+  // at any other, like a bias on an axis the table does not sweep (see AxisGap). A table with no
   // length axis at all records no length anywhere, so there is nothing to hold the given against;
   // the lookup refuses that table in its own words below.
-  const lacking: Unswept[] = [];
+  const lacking: AxisGap[] = [];
   const lAxis = table.grid.axes.find((a) => a.name === 'l');
   if (lAxis?.values.length === 1) {
-    const refused = unsweptGiven(table, 'L', 'l', L);
+    const refused = unsweptGiven(table, 'l', L);
     if (refused) lacking.push(refused);
   }
 
-  const sliced = applyGivensBias(
-    b,
-    atLength(table, L),
-    values,
-    scope,
-    warn,
-    lacking,
-    bySimplification,
-  );
+  const sliced = applyGivensBias(b, table, values, scope, warn, lacking, bySimplification);
   if ('error' in sliced) {
     const refused = fail(sliced.error, sliced, sliced.from);
     if (bySimplification && sliced.unswept?.includes('vds')) refused.report.bySimplification = true;
@@ -980,17 +887,15 @@ function runSizing(
   outside.push(...sliced.outside);
   if (outside.length) return beyond(outside);
 
-  // The sized table holds only the lengths L reads; the table's own range is the one an off-hull
-  // length is judged and reported against.
   const q: SizeQuery = {
     table: sliced.table,
     L,
-    ...(lAxis ? { lengths: lAxis.values } : {}),
     ...(perturb ? { perturb } : {}),
   };
   for (const k of supplied) {
     const v = evalFinite(b[k] as string, values, scope, warn, `given ${k}`);
-    if (v === undefined) return fail(`given ${k} did not resolve to a finite number`, {}, b[k]);
+    if (v === undefined)
+      return fail(`given ${k} did not resolve to a finite number`, { given: k }, b[k]);
     q[k] = v;
   }
 
@@ -1081,52 +986,26 @@ function evalCheck(
   scope: Scope,
   warn: (w: QAWarning) => void,
   nearMiss: number,
-  why?: (src: string) => string | undefined,
 ): CheckResult {
   const text = `${check.lhs} ${check.op} ${check.rhs}`;
   const lhs = evalScalar(check.lhs, values, scope, warn, `check "${check.id}" lhs`);
   const rhs = evalScalar(check.rhs, values, scope, warn, `check "${check.id}" rhs`);
-  const res = classify(
-    { id: check.id, kind: check.kind, op: check.op, text },
-    lhs,
-    rhs,
-    nearMiss,
-    check.tolPct,
-  );
-  if (res.status !== 'na' || !why) return res;
-  // A side that gives no number, by the first name it reads that has none, and what that follows
-  // from: one reason for each side that gave none.
-  const sides = [
-    ...(lhs === undefined || !Number.isFinite(lhs)
-      ? [`the left side: ${why(check.lhs) ?? 'it gives no number'}`]
-      : []),
-    ...(rhs === undefined || !Number.isFinite(rhs)
-      ? [`the right side: ${why(check.rhs) ?? 'it gives no number'}`]
-      : []),
-  ];
-  return sides.length ? { ...res, detail: sides.join('; ') } : res;
-}
-
-/** Why an expression gives no number, by the first name it reads that has none: a declared name
- *  as `noValue` says it, any other as not defined. Undefined where every name it reads has a
- *  number. */
-function sideWhy(
-  src: string,
-  values: Readonly<Record<string, number>>,
-  noValue: (n: string) => string | undefined,
-): string | undefined {
-  for (const n of namesOf(src)) {
-    if (Object.prototype.hasOwnProperty.call(values, n) || isConstantName(n)) continue;
-    return noValue(n) ?? `"${n}" is not defined`;
-  }
-  return undefined;
+  const said = { id: check.id, kind: check.kind, op: check.op, text };
+  // A comparison the engine does not know has no meaning to judge the two sides by.
+  if (!CHECK_OPS.has(check.op))
+    return {
+      ...classify(said, undefined, undefined, nearMiss),
+      lhsValue: lhs ?? NaN,
+      rhsValue: rhs ?? NaN,
+    };
+  return classify(said, lhs, rhs, nearMiss, check.tolPct);
 }
 
 /** A check's two sides, already evaluated, as a signed-margin CheckResult — the one reading of a
  *  comparison that authored checks and the engine's own region check share. A pass by a relative
  *  margin under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -1192,7 +1071,7 @@ function classify(
 }
 
 /**
- * The check a declared region adds to its device (see SheetGivens.region): `abs(vds) >= vdsat` in
+ * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
  * saturation, `abs(vds) <= vdsat` in triode, with the stated drain voltage and the sizing's vdsat.
  * A physical check like any authored one, so it gates feasibility, sweeps and compliance the same
  * way. Everything that leaves it without two numbers — no vdsat column, a device that did not
@@ -1210,25 +1089,30 @@ function regionCheck(
   point: RegionPoint,
   nearMiss: number,
 ): CheckResult {
-  const op: CheckOp = b.region === 'triode' ? '<=' : '>=';
+  const required = regionRequirement(b);
+  const region = required?.region;
+  const op: CheckOp = region === 'triode' ? '<=' : '>=';
   const check = {
     id: REGION_CHECK_ID,
     kind: 'physical' as const,
     op,
     text: `abs(vds) ${op} vdsat`,
+    ...(required?.byDefault ? { byDefault: true as const } : {}),
   };
-  const na = (detail: string): CheckResult => ({
-    ...classify(check, undefined, undefined, nearMiss),
+  // `vds` is the drain-source voltage where the check has one, so that the result shows which of
+  // its two sides is missing.
+  const na = (detail: string, vds?: number): CheckResult => ({
+    ...classify(check, vds, undefined, nearMiss),
     detail,
   });
-  if (b.region !== 'saturation' && b.region !== 'triode')
-    return na(`region "${String(b.region)}" is neither saturation nor triode`);
+  if (region !== 'saturation' && region !== 'triode')
+    return na(`region "${String(region)}" is neither saturation nor triode`);
   if (b.diode === true) return na('a diode connection ties vds to vgs, so it declares no region');
   if (!sizing?.ok) return na('the device was not sized');
   if (point.vds === undefined || !Number.isFinite(point.vds))
     return na('the drain-source voltage the givens state is not known');
   if (point.vdsat === undefined || !Number.isFinite(point.vdsat))
-    return na('the table has no vdsat column');
+    return na('the table has no vdsat column', Math.abs(point.vds));
   // A stated drain voltage the table does not hold — beyond its sweep, or pointing against its vds
   // axis (a reversed device, drain and source the other way round) — never gets here: the device
   // is not sized on it (SizingReport.outside).
@@ -1348,6 +1232,7 @@ function applyBlockParams(
       ok = false;
       unresolved.push(k);
       readOverride(read, expr, parentValues, withheld, parent);
+      read.operation ??= noNumberIn(expr, parentValues);
       const from = causeIn(withheld, expr, parentValues);
       cause = from === undefined || cause === null ? null : (cause ?? from);
       warn({
@@ -1416,19 +1301,30 @@ function overrideItem(name: string, r: OverrideRead): Item {
   return {
     ...sheet,
     status: 'failed',
-    cause: { kind: 'cannot-evaluate', data: { why: 'not-finite', name, reason: '', ...inputs } },
+    cause: {
+      kind: 'cannot-evaluate',
+      data: {
+        why: 'not-finite',
+        name,
+        reason: '',
+        ...inputs,
+        ...(r.operation ? { operation: r.operation } : {}),
+      },
+    },
   };
 }
 
 /** What the expressions a parent sets for a block read, where they give no number, by the
  *  withholding rule: the child's params they are for; the keys that name no child param; the names
- *  they read that no entry of the parent declares; and the items of the parent they read that
- *  have no value (a block, a search, a value). */
+ *  they read that no entry of the parent declares; the items of the parent they read that have no
+ *  value (a block, a search, a value); and, where each name they read has one, the operation that
+ *  gives none in the first of them. */
 interface OverrideRead {
   unresolved: string[];
   unknownKeys: string[];
   undeclared: string[];
   sources: ItemRef[];
+  operation?: NoNumber;
 }
 
 /** Adds to `read` the names `expr` reads that have no value, as the withholding rule sorts them. */
@@ -1803,11 +1699,13 @@ function evalBlocks(
       // "of this process" only where the tables declare one: else the bench is the whole scope.
       const name = `${polarity}-channel device${process ? ' of this process' : ''}`;
       const problem = candidates.length ? 'unchosen' : 'no-type';
-      notEvaluated(
-        `block "${block.name}" declares polarity ${polarity} and names no device: ${UNRESOLVED_WORDS[problem]}`,
-        { binding: '', name, problem, ...(candidates.length ? { candidates } : {}) },
-        true,
-      );
+      const device = {
+        binding: '',
+        name,
+        problem,
+        ...(candidates.length ? { candidates } : {}),
+      } as const;
+      notEvaluated(noTableMessage(block.name, device), device, true);
       continue;
     }
     let childTable = table;
@@ -1816,11 +1714,8 @@ function evalBlocks(
       if (childTable === undefined) {
         const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
         const problem = resolveDevice?.whyNot?.(block.device) ?? 'not-loaded';
-        notEvaluated(
-          `block "${block.name}": device "${named}" ${UNRESOLVED_WORDS[problem]}`,
-          { binding: block.device, name: named, problem },
-          true,
-        );
+        const device = { binding: block.device, name: named, problem };
+        notEvaluated(noTableMessage(block.name, device), device, true);
         continue;
       }
     }
@@ -1833,6 +1728,7 @@ function evalBlocks(
       unknownKeys,
       undeclared,
       sources,
+      operation,
     } = applyBlockParams(block, srcDoc, values, scope, warn, withheld, parent);
     /** Withhold `key` of this block's outputs, as following from `from`. */
     const withhold = (key: string, from: string): void =>
@@ -1862,7 +1758,9 @@ function evalBlocks(
         // names no param of the child is an entry not well formed; a name no entry declares is not
         // defined; items of the parent that have no value withhold it; else the value its parent
         // sets gives no number.
-        items: [overrideItem(block.name, { unresolved, unknownKeys, undeclared, sources })],
+        items: [
+          overrideItem(block.name, { unresolved, unknownKeys, undeclared, sources, operation }),
+        ],
       };
       for (const key of srcDoc.provides ?? []) withhold(key, cause ?? block.name);
       PENDING_WIRING.set(report, { doc: childDoc, res: NOT_EVALUATED, table: childTable, mode });
@@ -2755,12 +2653,9 @@ function evaluateOnce(
   budget.counted++;
   const warnings: QAWarning[] = [];
   const withheld: Withheld = new Map(unfound);
-  // A name this node could not compute because a block withheld it makes the warning about it a
-  // consequence: it carries that block as its cause. Only this node's own names are read so — a
-  // child's warnings arrive already attributed (rollUp), in the child's own namespace.
-  //
-  // A name the sheet declares but has no number for says so, and where that follows from; only a
-  // name nothing declares is "not defined".
+  // A name with no number because another item failed makes the warning about it a consequence: it
+  // carries that item as its cause. Only this node's own names are read so — a child's warnings
+  // arrive already attributed (rollUp), in the child's own namespace.
   const warn = (w: QAWarning): void => {
     const cause =
       w.cause === undefined && w.rule === 'sheet-undeclared' && w.symbol !== undefined
@@ -2771,43 +2666,7 @@ function evaluateOnce(
     if (cause !== undefined && doc.params.some((p) => p.name === w.symbol)) return;
     // A name the structure gate withheld: the gate's own finding says why it has no value.
     if (cause === STRUCTURE) return;
-    const missing =
-      w.rule === 'sheet-undeclared' && w.symbol !== undefined ? noValue(w.symbol) : undefined;
-    const said = missing ? { ...w, message: `${w.location}: ${missing}` } : w;
-    warnings.push(cause === undefined ? said : { ...said, cause });
-  };
-  /** Whether the sheet declares `n`: a param, an equation, a quantity of its own device, or an
-   *  output of one of its blocks. */
-  const declared = (n: string): boolean =>
-    doc.params.some((p) => p.name === n) ||
-    doc.equations.some((e) => e.name === n) ||
-    (doc.givens !== undefined && DEVICE_NAMES.has(n)) ||
-    (doc.blocks ?? []).some((b) => n.startsWith(joinProvide(b.name, '')));
-  /** What a declared name with no number says: that it has none, and what it follows from where
-   *  that is known (what the structure gate withheld says so on its own item). Undefined for a name
-   *  the sheet does not declare. */
-  const noValue = (n: string): string | undefined => {
-    if (!declared(n)) return undefined;
-    const from = withheld.get(n);
-    // A param that was never searched says why, not that a search did not find it.
-    const why = from === undefined ? undefined : node.unsearched?.get(from);
-    if (from === n && doc.params.some((p) => p.name === n))
-      return why !== undefined
-        ? `"${n}" has no value: ${UNSEARCHED_OWN[why](n)}`
-        : `"${n}" has no value: the engine did not find it`;
-    const origin =
-      from === OWN_DEVICE || (from === undefined && doc.givens && DEVICE_NAMES.has(n))
-        ? 'the device of this sheet, which did not size'
-        : from === undefined || from === STRUCTURE
-          ? undefined
-          : why !== undefined
-            ? `"${from}", ${UNSEARCHED_CLAUSE[why](from)}`
-            : selectors.some((x) => x.name === from && x.from === 'conflict')
-              ? `"${from}", an axis-sign selector whose tables run opposite ways`
-              : doc.params.some((p) => p.name === from)
-                ? `"${from}", which the engine did not find`
-                : `block "${from}"`;
-    return origin ? `"${n}" has no value: it follows from ${origin}` : `"${n}" has no value`;
+    warnings.push(cause === undefined ? w : { ...w, cause });
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
   const causeOf = (src: unknown): string | undefined => causeIn(withheld, src, values);
@@ -2815,9 +2674,12 @@ function evaluateOnce(
 
   // 0. Device-metadata scalars — the same scope derive/tableScope uses: T/UT (so
   //    temperature-aware author math and the γ-model noise evaluate at the table's
-  //    characterization temperature) and the characterization width `w`. Seeded
-  //    before params, so a same-named param deliberately wins.
-  if (table) Object.assign(values, metaScalars(table.meta));
+  //    characterization temperature) and the characterization width `w`. A name the sheet
+  //    declares is the sheet's: where it has no number, the table's is not read in its place.
+  const declares = (n: string): boolean =>
+    doc.params.some((p) => p.name === n) || doc.equations.some((e) => e.name === n);
+  if (table)
+    for (const [n, v] of Object.entries(metaScalars(table.meta))) if (!declares(n)) values[n] = v;
 
   // 1. Seed top-level scalar params (a parent supplies a child's via its block's params). A solved
   //    param takes the value the search is probing in place of its stored one.
@@ -2825,6 +2687,17 @@ function evaluateOnce(
     if (unfound?.has(p.name)) continue;
     const v = ownOf(solved, p.name) ?? ownOf(node.imposed, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
+    // A choice given to the search with nothing found for it (withFound): what reads it is withheld
+    // on its own item, which says so.
+    else if (finds(p)) {
+      withheld.set(p.name, p.name);
+      warn({
+        rule: 'sheet-find',
+        severity: 'error',
+        message: `no value was found for "${p.name}", so what reads it is not calculated`,
+        location: p.name,
+      });
+    }
   }
   // 1b. A declared axis-sign selector is a fact about a table, not a decision: it takes the axis
   //     direction of the tables its devices read, as T, UT and w are read from the table, and the
@@ -2840,7 +2713,7 @@ function evaluateOnce(
     }
   }
   for (const w of selectorWarnings(selectors)) warn(w);
-  const scope = scalarScope(values); // closes over the mutated `values`
+  const scope = sheetScope(doc, values); // closes over the mutated `values`
 
   // 2. Compose children FIRST, so the parent can reference their provided scalars
   //    (name__key) in its own givens/equations/checks.
@@ -2873,6 +2746,9 @@ function evaluateOnce(
         )
       : undefined;
   const sizing = sized?.report;
+  // The sizing writes its quantities under their own names. A param of that name with no value
+  // keeps none.
+  for (const n of withheld.keys()) delete values[n];
   // A device that did not size because a given read a withheld name publishes nothing, and what
   // reads its quantities follows from the same block. Only the sizing's own failure is read: the
   // children's warnings, rolled up before it, carry causes of their own.
@@ -2890,13 +2766,26 @@ function evaluateOnce(
   // 3b. A structural problem confined to equations leaves the design standing: it is said here, and
   //     each equation it is about fails with it (itemsOf). One that reaches the design is the
   //     solve's failure instead.
-  if (node.gated && !node.gated.device && !node.gated.design)
-    warn({
-      rule: 'sheet-structure',
-      severity: 'warning',
-      message: structureMessage(node.gated.problems),
-      location: node.gated.problems[0]?.relations[0] ?? '',
-    });
+  //     A value that a block does not provide has a finding of its own, by its name, because the
+  //     sheet's validation finds the same (standingFindings).
+  if (node.gated && !node.gated.device && !node.gated.design) {
+    const raise = (problems: readonly StructureFinding[], symbol?: string): void => {
+      if (problems.length)
+        warn({
+          rule: 'sheet-structure',
+          severity: 'warning',
+          message: structureMessage(problems),
+          location: problems[0].relations[0] ?? '',
+          ...(symbol !== undefined ? { symbol } : {}),
+        });
+    };
+    const provided = (f: StructureFinding): string | undefined =>
+      f.why === 'unresolved' && f.names.length === 1 && splitProvide(f.names[0])
+        ? f.names[0]
+        : undefined;
+    raise(node.gated.problems.filter((f) => provided(f) === undefined));
+    for (const f of node.gated.problems) if (provided(f) !== undefined) raise([f], provided(f));
+  }
 
   // 4. Author equations, in document order. An equation that cannot RESOLVE (missing quantity,
   //    parse error) is skipped with a plain warning — graceful degradation for optional
@@ -2909,9 +2798,12 @@ function evaluateOnce(
     // An equation the structure gate withholds is not evaluated.
     if (node.gated?.equations.has(equation.name)) {
       withheld.set(equation.name, STRUCTURE);
+      delete values[equation.name];
       continue;
     }
     const r = evalScalar(equation.expr, values, scope, warn, `equation "${equation.name}"`);
+    // An equation takes the place of a device quantity of its name, also where it has no number.
+    delete values[equation.name];
     if (r === undefined) {
       // Undefined because it read a withheld name: whatever reads it next follows from the same
       // block.
@@ -2931,12 +2823,10 @@ function evaluateOnce(
     values[equation.name] = r;
   }
 
-  // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region the
-  //    givens declare, which is this device's own.
+  // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region this
+  //    device must operate in.
   const { nearMiss } = node.settings;
-  const checks = doc.checks.map((check) =>
-    evalCheck(check, values, scope, warn, nearMiss, (src) => sideWhy(src, values, noValue)),
-  );
+  const checks = doc.checks.map((check) => evalCheck(check, values, scope, warn, nearMiss));
   if (doc.givens && engineChecks(doc.givens).length)
     checks.push(regionCheck(doc.givens, sizing, sized?.point ?? {}, nearMiss));
 
@@ -3129,7 +3019,9 @@ function readersOfUnfound(
   return out;
 }
 
-/** solveFailed, with the block the failure traces back to, where it has one, as its cause. */
+/** An evaluation whose solve failed. Its finding names the first param the failure is about, unless
+ *  no search ran because the statements could not be solved as written, and carries the block the
+ *  failure traces back to, where it has one, as its cause. */
 function failedWith(res: SheetResult, failure: SolveFailure, cause?: string): SheetResult {
   return {
     ...res,
@@ -3141,6 +3033,9 @@ function failedWith(res: SheetResult, failure: SolveFailure, cause?: string): Sh
         rule: 'sheet-solve',
         severity: 'error',
         message: failure.message,
+        ...(failure.kind === 'not-settled' && failure.why === 'malformed'
+          ? {}
+          : { location: failedParams(failure)[0] }),
         ...(cause !== undefined ? { cause } : {}),
       },
     ],
@@ -3212,6 +3107,7 @@ export function evaluateSheet(
       verdict: designVerdict(undefined, items),
     };
   }
+  // A choice given to the search is evaluated at the value found for it (withFound).
   // A device whose wires put its gate on its drain is diode-connected, and is sized on the
   // diode diagonal like one that says so (see structuralDiodes) — stated before anything sizes.
   // A block that declares its channel type and would inherit a table of the other type is bound
@@ -3219,7 +3115,7 @@ export function evaluateSheet(
   // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
   // here, so the design point, a checked condition, a sweep and a sensitivity read the same binding.
   const polar = bindDeclaredPolarity(
-    structuralDiodes(authored),
+    structuralDiodes(withFound(authored)),
     table?.meta.polarity?.device,
     channelLookup(resolveDevice, table),
   );
@@ -3275,6 +3171,9 @@ export interface EvaluateOptions {
    *  named end's name): a probe that reads one check living on one point need not run the others.
    *  Absent: every point is asked. */
   rangePoint?: string;
+  /** What this same call returned for the document's own operating point, where the caller has it:
+   *  the ends of the range are then asked of that result, and the point is not evaluated again. */
+  centre?: SheetResult;
 }
 
 /** How one node of a tree is evaluated (see evaluateNode): the tree's evaluation budget, and, at
@@ -3381,7 +3280,11 @@ function evaluateNode(
       blockLists(doc, r.items, r.blocks, opts.cornerCheck === true),
       simplified?.declared,
     );
-    const listed = blocks ? { ...r, blocks } : r;
+    const listed = {
+      ...r,
+      warnings: standingFindings(doc, r.items ?? [], r.warnings),
+      ...(blocks ? { blocks } : {}),
+    };
     const withBlocks = simplified
       ? {
           ...listed,
@@ -3460,7 +3363,12 @@ const withItems = (
     else if (items[at].status === 'ok') items[at] = failed;
   }
   const resolved = resolveWithheld(items);
-  return { ...res, items: resolved, verdict: designVerdict(doc, resolved) };
+  return {
+    ...res,
+    checks: withReasons(res.checks, resolved),
+    items: resolved,
+    verdict: designVerdict(doc, resolved),
+  };
 };
 
 /** The items of a run with each solved param it imposed at a given value marked so: the value it
@@ -4864,7 +4772,7 @@ function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): 
  *  first error the evaluation raised — a device that did not size there, typically. */
 function whyNot(u: Unknown, res: SheetResult): string {
   const refused = refusedIn(res);
-  if (refused.length) return refused.join('; ');
+  if (refused.length) return refused.join(' ');
   const error = res.warnings.find((w) => w.severity === 'error');
   if (error) return error.message;
   // Nothing in the evaluation failed, so the relation itself reads something that is not there.
@@ -4937,16 +4845,31 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  *  - not settled: nothing of the range could be evaluated, the sign changes across a stretch
  *    inside the bracket that does not evaluate, the shared budget ran out (here or in a child a
  *    probe evaluated), or the probe backstop was hit.
- * An end where the relation does not evaluate is stepped inward, to within the search's tolerance
- * (at most Settings.inwardSteps halvings), before any
- * of that, and a point inside the bracket that does not evaluate is stepped round the same way,
- * silently; a failure's message quotes the range actually searched. `also` are the other members
- * of a set searched together; a message says where they stood, because an answer about this
- * unknown is an answer at those values.
+ * An end where the relation does not evaluate is stepped inward by halving before any of that, and a
+ * point inside the bracket that does not evaluate is stepped round the same way, silently. The
+ * halving stops at the first point where the relation has changed sign, because the root then lies
+ * between that point and the one before it. A search that fails after such a stop, for example at a
+ * step or a gap, runs again with each halving taken to the edge of what evaluates, to within the
+ * search's tolerance (at most Settings.inwardSteps halvings). Its outcome is then that of the whole
+ * range, which its message quotes.
+ * `also` are the other members of a set searched together; a message says where they stood, because
+ * an answer about this unknown is an answer at those values.
  */
 function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: Unknown): Found {
   const s = searcher(ctx, u, also, nest);
-  const { tol } = s;
+  const found = searchWith(ctx, s, also, nest);
+  if (found.ok || !s.stoppedShort() || outOfBudget(found.failure)) return found;
+  return searchWith(ctx, searcher(ctx, u, also, nest, true), also, nest);
+}
+
+/** One run of a search (see search), with the halvings inward that `s` takes. */
+function searchWith(
+  ctx: SolveContext,
+  s: Searcher,
+  also: readonly Unknown[],
+  nest?: Unknown,
+): Found {
+  const { u, tol } = s;
 
   const found = ends(s);
   if ('ok' in found) return found;
@@ -4968,7 +4891,12 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: 
       : s.fail(
           unevaluableCause(
             s.data(),
-            { where: 'one-point', end: stretch[0], stepped: stepsOf(stretch) },
+            {
+              where: 'one-point',
+              // The two ends met, so either gives the point: the one stepped in holds the reason.
+              end: stretch.find((e) => e.stepped !== undefined) ?? stretch[0],
+              stepped: stepsOf(stretch),
+            },
             '',
             undefined,
           ),
@@ -5129,9 +5057,12 @@ interface Searcher {
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
   probes(): number;
-  /** Halve from `bad`, where the relation does not evaluate, toward `good`, where it does: the
-   *  evaluating point nearest the edge, and why the nearest failing one failed. */
-  inward(bad: Probe, good: Probe): { at: Probe; why: string; bad: Probe } | undefined;
+  /** Halve each of `from` between its `bad` point and its `at` point, a halving of each in turn, to
+   *  the edge of what evaluates. All of them stop at the first sign change that one of them crosses
+   *  (see Inward). Undefined when the budget ran out. */
+  inward(...from: readonly Inward[]): Inward[] | undefined;
+  /** Whether a halving inward stopped at a sign change, before the edge. */
+  stoppedShort(): boolean;
   /** The relation's slope at `p`, read from one more probe a tolerance away toward `toward`.
    *  Undefined when that point does not evaluate; null when the budget ran out. */
   slopeAt(p: Probe, toward: number): number | undefined | null;
@@ -5144,6 +5075,19 @@ interface Searcher {
   /** The shared budget ran out. */
   exhausted(): Found;
 }
+
+/** A halving toward the edge of what evaluates: the nearest point to the edge that does (`at`) and
+ *  the nearest that does not (`bad`). Where the last halving crossed a sign change, `before` is the
+ *  point it left, so `before` and `at` bracket a root. */
+interface Inward {
+  at: Probe;
+  bad: Probe;
+  before?: Probe;
+}
+
+/** Whether the relation changes sign between two points that evaluate, or is zero at the first. */
+const crosses = (p: Probe, q: Probe): boolean =>
+  p.g === 0 || (p.g as number) > 0 !== (q.g as number) > 0;
 
 /** Why an end of a search was stepped in from the end of its range: the evaluation's own words,
  *  and the read beyond a table that stopped it, where one did. */
@@ -5159,11 +5103,14 @@ function searcher(
   u: Unknown,
   also: readonly Unknown[],
   nest?: Unknown,
+  /** Take each halving inward to the edge, past any sign change. */
+  toEdge = false,
 ): Searcher {
   const name = u.p.name;
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
   const tol = (x: number): number => tolAt(u, x, solveTolRel);
   let probes = 0;
+  let stopped = false;
   let last: SheetResult | undefined;
   /** A failed search, carrying `at` — the evaluation that shows why — or else the last one. */
   const fail = (cause: Cause, at?: Probe): Found => {
@@ -5221,18 +5168,30 @@ function searcher(
     tol,
     probe,
     probes: () => probes,
-    inward(bad, good) {
-      // Each midpoint becomes the new `good` when it evaluates and the new `bad` when it does not,
+    stoppedShort: () => stopped,
+    inward(...from) {
+      // Each midpoint becomes the new `at` when it evaluates and the new `bad` when it does not,
       // until the two are no further apart than the search's own tolerance there: the edge of
       // what evaluates is then placed as finely as a root would be. `inwardSteps` only caps the
-      // count.
-      for (let k = 0; k < inwardSteps && Math.abs(bad.x - good.x) > tol(good.x); k++) {
-        const m = probe((bad.x + good.x) / 2);
-        if (!m) return undefined;
-        if (m.g === undefined) bad = m;
-        else good = m;
-      }
-      return { at: good, why: bad.why as string, bad };
+      // count. The halvings take turns because a root can lie toward either end of the range.
+      const near = from.map((f) => ({ ...f }));
+      const open = (n: Inward): boolean => Math.abs(n.bad.x - n.at.x) > tol(n.at.x);
+      for (let k = 0; k < inwardSteps && near.some(open); k++)
+        for (const n of near.filter(open)) {
+          const m = probe((n.bad.x + n.at.x) / 2);
+          if (!m) return undefined;
+          if (m.g === undefined) n.bad = m;
+          else {
+            const before = n.at;
+            n.at = m;
+            if (!toEdge && crosses(m, before)) {
+              n.before = before;
+              stopped = true;
+              return near;
+            }
+          }
+        }
+      return near;
     },
     slopeAt(p, toward) {
       // The local slope a tolerance in the param's terms is converted with.
@@ -5279,19 +5238,28 @@ function failedAt(doc: SheetDoc, res: SheetResult): { ref: ItemRef; cause: Cause
 }
 
 /** A point a search tried that gave no number, as UnevaluableAt holds it. */
-const unevaluablePoint = (doc: SheetDoc, p: Probe): UnevaluablePoint => ({
+const unevaluablePoint = (s: Searcher, p: Probe): UnevaluablePoint => ({
   x: p.x,
   reason: p.why ?? '',
-  failed: stoppedAt(doc, p),
+  failed: stoppedAt(s, p),
 });
 
 /** What stopped a probe that gave no number (failedAt). For the outer search of a pair whose inner
  *  search found nothing at the probe: the inner member's search item, with that search's cause. The
  *  probe's evaluation is the inner search's last trial, so an item that failed there says nothing
  *  about the outer relation. The exception is an inner search whose relation gave no number, which
- *  the items of its evaluation explain. */
-function stoppedAt(doc: SheetDoc, p: Probe): { ref: ItemRef; cause: Cause }[] {
-  return innerStopped(p) ?? failedAt(doc, p.res);
+ *  the items of its evaluation explain. A block with no table fails in every evaluation of the
+ *  sheet, so it is one of them only where the relation reads it. */
+function stoppedAt(s: Searcher, p: Probe): { ref: ItemRef; cause: Cause }[] {
+  const inner = innerStopped(p);
+  if (inner) return inner;
+  const failed = failedAt(s.doc, p.res);
+  const noTable = (c: Cause): boolean => c.kind === 'not-read' && c.data.device !== undefined;
+  if (!failed.some((f) => noTable(f.cause))) return failed;
+  const read = devicesReadBy(s.doc, s.u.p.name);
+  return failed.filter(
+    (f) => !noTable(f.cause) || read.has(f.ref.path.join(PATH_SEP) || OWN_DEVICE),
+  );
 }
 
 /** The inner search's failure at a probe of a pair's outer search (see stoppedAt), as the item
@@ -5303,7 +5271,8 @@ const innerStopped = (p: Probe): { ref: ItemRef; cause: Cause }[] | undefined =>
 
 /** The two ends a search brackets between: the ends of the stated range, each stepped inward to
  *  the nearest point that evaluates where the relation does not evaluate there, with what each
- *  inward step found (`moved`). A failure when nothing of the range evaluates, or the budget runs
+ *  inward step found. Where a step inward stops at a sign change instead, the two ends are the two
+ *  points on either side of it. A failure when nothing of the range evaluates, or the budget runs
  *  out. A stretch stepped past was not read — a device there was read beyond its table, refused,
  *  or its block's own solve found nothing — so a search whose end moved has not read the range
  *  the circuit allows, and finding no crossing in what is left proves nothing about it. */
@@ -5319,12 +5288,13 @@ function ends(
   let hiStep: Step | undefined;
   /** Why an end was stepped in: the words of the point that failed, and the read beyond a table
    *  there, where there was one. */
-  const stepOf = (why: string, bad: Probe): Step => {
+  const stepOf = (bad: Probe): Step => {
+    const why = bad.why as string;
     const [inner] = innerStopped(bad) ?? [];
     if (inner) return { reason: why, failed: inner };
     const outside = outsideIn(bad.res)[0];
     if (outside) return { reason: why, outside };
-    const [failed] = stoppedAt(s.doc, bad);
+    const [failed] = stoppedAt(s, bad);
     return { reason: why, ...(failed ? { failed } : {}) };
   };
   if (lo.g === undefined || hi.g === undefined) {
@@ -5339,7 +5309,7 @@ function ends(
         return s.fail(
           unevaluableCause(
             s.data(),
-            { where: 'nowhere', points: [lo, mid, hi].map((p) => unevaluablePoint(s.doc, p)) },
+            { where: 'nowhere', points: [lo, mid, hi].map((p) => unevaluablePoint(s, p)) },
             lo.why as string,
             outside,
           ),
@@ -5347,18 +5317,21 @@ function ends(
         );
       }
     }
-    if (lo.g === undefined) {
-      const step = s.inward(lo, mid ?? hi);
-      if (!step) return s.exhausted();
-      lo = step.at;
-      loStep = stepOf(step.why, step.bad);
+    const at = mid ?? (lo.g === undefined ? hi : lo);
+    const near = s.inward(...[lo, hi].filter((e) => e.g === undefined).map((bad) => ({ at, bad })));
+    if (!near) return s.exhausted();
+    const nearLo = lo.g === undefined ? near[0] : undefined;
+    const nearHi = hi.g === undefined ? near[near.length - 1] : undefined;
+    if (nearLo) {
+      lo = nearLo.at;
+      loStep = stepOf(nearLo.bad);
     }
-    if (hi.g === undefined) {
-      const step = s.inward(hi, mid ?? lo);
-      if (!step) return s.exhausted();
-      hi = step.at;
-      hiStep = stepOf(step.why, step.bad);
+    if (nearHi) {
+      hi = nearHi.at;
+      hiStep = stepOf(nearHi.bad);
     }
+    if (nearLo?.before) hi = nearLo.before;
+    if (nearHi?.before) lo = nearHi.before;
   }
   return { lo, hi, stretch: [s.endOf(lo, loStep), s.endOf(hi, hiStep)] };
 }
@@ -5494,12 +5467,13 @@ function acceptClosed(
  *
  * A sign change across the bracket is evidence of a root, so a point inside it that does not
  * evaluate is a hole to step around, never a verdict. Halve from it toward each end of the bracket
- * to the nearest point that evaluates (to within the search's tolerance, each way), and go on in a half that
- * still changes sign — b's first. When neither does, the sign changes somewhere between the two
- * points found, and halving may have stepped over a stretch that evaluates (one stretch that does
- * not, then another): search between them once more, narrower than before. Only when a later probe
- * falls back inside a stretch already stepped round, with neither half changing sign again, is the
- * crossing taken to be out of reach — and that is not shown to be no solution.
+ * to the nearest point that evaluates (to within the search's tolerance), or to the first one
+ * across a sign change, and go on in a half that still changes sign — b's first. When neither
+ * does, the sign changes somewhere between the two points found, and halving may have stepped over
+ * a stretch that evaluates (one stretch that does not, then another): search between them once
+ * more, narrower than before. Only when a later probe falls back inside a stretch already stepped
+ * round, with neither half changing sign again, is the crossing taken to be out of reach — and
+ * that is not shown to be no solution.
  */
 function stepAround(
   s: Searcher,
@@ -5509,15 +5483,13 @@ function stepAround(
   c: Probe,
   stuck: [number, number] | undefined,
 ): Found | { half: [Probe, Probe]; stuck: [number, number] | undefined } {
-  const nearB = s.inward(next, b);
-  if (!nearB) return s.exhausted();
-  const nearC = s.inward(next, c);
-  if (!nearC) return s.exhausted();
+  const near = s.inward({ at: b, bad: next }, { at: c, bad: next });
+  if (!near) return s.exhausted();
+  const [nearB, nearC] = near;
   const [pb, pc] = [nearB.at, nearC.at];
-  const flips = (p: Probe, q: Probe): boolean =>
-    (p.g as number) === 0 || (p.g as number) > 0 !== (q.g as number) > 0;
-  if (pb !== b && flips(pb, b)) return { half: [b, pb], stuck };
-  if (pc !== c && flips(pc, c)) return { half: [pc, c], stuck };
+  const [beforeB, beforeC] = [nearB.before ?? b, nearC.before ?? c];
+  if (pb !== b && crosses(pb, beforeB)) return { half: [beforeB, pb], stuck };
+  if (pc !== c && crosses(pc, beforeC)) return { half: [pc, beforeC], stuck };
   if (!(stuck && next.x > stuck[0] && next.x < stuck[1]) && (pb !== b || pc !== c))
     // pb keeps b's sign and pc keeps c's, so they still bracket the crossing.
     return { half: [pb, pc], stuck: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)] };
@@ -5529,10 +5501,10 @@ function stepAround(
         where: 'crossing',
         ends: stretch,
         between: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)],
-        reason: nearB.why,
-        points: [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s.doc, p)),
+        reason: nearB.bad.why as string,
+        points: [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s, p)),
       },
-      nearB.why,
+      nearB.bad.why as string,
       outside,
     ),
     next,
@@ -6448,7 +6420,7 @@ function evaluateWithRange(
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions,
 ): SheetResult {
-  const base = evaluateNode(doc, table, resolveDevice, 0, opts);
+  const base = opts.centre ?? evaluateNode(doc, table, resolveDevice, 0, opts);
   const rangeEnds = rangePoints(doc).filter(
     (e) => opts.rangePoint === undefined || e.name === opts.rangePoint,
   );
@@ -6554,7 +6526,7 @@ export function cornerCheckOutcome(res: SheetResult): {
   // a solve that could not land, another device running out of table — is a consequence, and
   // which of them happens to be reported last depends on the order the blocks are written in.
   const refused = refusedIn(res);
-  if (refused.length) return { state: 'no-answer', error: refused.join('; ') };
+  if (refused.length) return { state: 'no-answer', error: refused.join(' ') };
 
   // Then: was every device read on its table? A device asked for a point its table does not
   // hold is not sized (SizingReport.outside), so whatever the run did next rests on a device that
@@ -6564,7 +6536,7 @@ export function cornerCheckOutcome(res: SheetResult): {
   // all the wiring permits, and whether the current rises with gate voltage along the slice, are
   // not checked — so it is no answer, like any other read beyond the data.
   const outside = outsideIn(res);
-  if (outside.length) return { state: 'no-answer', error: outside.map(outsideMessage).join('; ') };
+  if (outside.length) return { state: 'no-answer', error: outside.map(outsideMessage).join(' ') };
   // Any other solve that found no solution in its range, or did not settle, is no answer. Its
   // message may quote the device failure that bounded the search (the relation not evaluating
   // past some point), and that quote is the reason for the range searched, not this point's
@@ -6601,7 +6573,7 @@ export function pointOutcome(
     const outside = outsideIn(res);
     sized = stands(res) && !outside.length;
     answer = outside.length
-      ? { state: 'no-answer', error: outside.map(outsideMessage).join('; ') }
+      ? { state: 'no-answer', error: outside.map(outsideMessage).join(' ') }
       : sized
         ? { state: res.feasible ? 'complies' : 'does-not-comply' }
         : { state: 'no-answer', error: unfinishedBecause(res)[0] };

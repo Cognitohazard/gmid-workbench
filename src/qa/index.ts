@@ -366,32 +366,26 @@ export function validate(table: DeviceTable): QAWarning[] {
     }
   }
 
-  // --- saturation: gds should fall as the device saturates ---
+  // --- gds along vds: it falls in a real transistor ---
   // Walk gds along vds within each L-slice, in order of increasing |vds|: ascending on a
   // non-negative axis, descending on a non-positive one (a signed PMOS export, whose vds runs from
   // -VDD up to 0, would otherwise be walked toward triode). On an axis that crosses zero the
   // magnitude does not order the sweep, and the declared polarity does: an n-channel device
-  // saturates toward positive vds, a p-channel one toward negative. If gds never decreases
-  // anywhere in a slice the device may not reach saturation.
+  // saturates toward positive vds, a p-channel one toward negative. In a real transistor gds falls
+  // along vds in triode and in saturation alike, so a slice where it never falls says nothing about
+  // the region: its gds column is constant or rises, and is probably not the output conductance.
   //
   // The question is not asked — and the import says so — without a gds column, without a vds
   // axis, along a vds sweep of one value, or along one that crosses zero on a table that declares
   // no polarity. Without a vds axis there is nothing to judge from: at a fixed vds, gds rises
   // with |vgs| in every region, so a sweep of vgs never shows gds falling, saturated or not.
   const gds = q.get('gds');
-  const SATURATION = 'whether the device reaches saturation (gds falling along its sweep)';
+  const GDS_FALLS = 'whether gds falls along vds';
   const vdsAxis = grid.axes[axisIndex(grid, 'vds')];
-  if (!gds) out.push(notChecked(SATURATION, 'gds', 'the table has no gds column'));
-  else if (!vdsAxis)
-    out.push(
-      notChecked(
-        SATURATION,
-        'vds',
-        'the table has no vds axis, so saturation cannot be judged from gds',
-      ),
-    );
+  if (!gds) out.push(notChecked(GDS_FALLS, 'gds', 'the table has no gds column'));
+  else if (!vdsAxis) out.push(notChecked(GDS_FALLS, 'vds', 'the table has no vds axis'));
   else if (vdsAxis.values.length < 2)
-    out.push(notChecked(SATURATION, 'vds', 'the table holds vds at a single value'));
+    out.push(notChecked(GDS_FALLS, 'vds', 'the table holds vds at a single value'));
   else {
     const first = vdsAxis.values[0];
     const last = vdsAxis.values[vdsAxis.values.length - 1];
@@ -402,7 +396,7 @@ export function validate(table: DeviceTable): QAWarning[] {
     if (first < 0 && last > 0 && !declared)
       out.push(
         notChecked(
-          SATURATION,
+          GDS_FALLS,
           'vds',
           `vds runs from ${first}${UNIT_SPACE}V to ${last}${UNIT_SPACE}V, through zero, and the table declares no ` +
             `polarity, so the direction in which the device saturates is not known`,
@@ -425,9 +419,12 @@ export function validate(table: DeviceTable): QAWarning[] {
         }
         if (!anyFall) {
           out.push({
-            rule: 'no-saturation',
+            rule: 'gds-never-falls',
             severity: 'info',
-            message: `gds never falls along vds in ${fmtL(lValue)} — device may not reach saturation`,
+            message:
+              `gds does not fall at any step of vds at ${fmtL(lValue)}. In a real transistor it ` +
+              `falls, so the gds column is probably wrong. A simple model with a constant gds ` +
+              `also gives this result. Check that the gds column holds the output conductance.`,
             location: `gds @ ${fmtL(lValue)}`,
           });
         }
@@ -994,6 +991,11 @@ const HEADER_READING: Readonly<
   FCO: {
     expected: 'a number in Hz (2e6, not 2meg)',
     unread: 'the sizer does not read it as the 1/f corner',
+    severity: 'info',
+  },
+  drawingGrid: {
+    expected: 'a number of metres above zero (5e-9, not 5n)',
+    unread: 'a found length is a multiple of 5\u00a0nm instead',
     severity: 'info',
   },
 };

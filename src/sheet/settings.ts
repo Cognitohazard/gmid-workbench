@@ -52,7 +52,7 @@ export interface Settings {
    * evaluations, a set that depends on each other a few searches per sweep, and a child solves
    * inside every evaluation of its parent, so nesting multiplies: the ceiling is there so a deep
    * tree of solved params stops with a reason instead of running for minutes. The library's
-   * costliest tree (the folded-cascode OTA, at the sky130 process conditions) spends about 1,500.
+   * costliest tree (the folded-cascode OTA, at the sky130 process conditions) spends about 850.
    */
   readonly solveEvaluations: number;
   /**
@@ -60,9 +60,11 @@ export interface Settings {
    * does not evaluate — a device with no headroom there, a lookup out of range, a refused device —
    * toward a point where it does. Such an end says the circuit has no operating point there, not
    * that the search failed, so the search moves to the nearest point that evaluates and searches
-   * what is left. It halves until that point is placed to within the search's own tolerance
-   * there (see `solveTolRel`), as finely as a root would be. That is about twenty halvings at the
-   * default tolerance, and about forty for a point near the low end of a range of six decades.
+   * what is left. It halves until the relation changes sign, which brackets the root and usually
+   * takes one or two halvings. Where it does not, or where that bracket holds no root, it halves
+   * until the point is placed to within the search's own tolerance there (see `solveTolRel`), as
+   * finely as a root would be. That is about twenty halvings at the default tolerance, and about
+   * forty for a point near the low end of a range of six decades.
    * This is only a cap on that count. At the default tolerance it binds only for a point more
    * than about nine decades below the span of its range, and fewer at a finer tolerance. Where it
    * binds, the point is placed less finely, and the search goes on from there.
@@ -71,7 +73,7 @@ export interface Settings {
   /**
    * How large a wire's current residual may be, as a fraction of the largest current meeting
    * there, before the wiring check raises it as a warning. Below about 0.1 % the sizer cannot tell
-   * two currents apart — it interpolates between table nodes to roughly that resolution — so a
+   * two currents apart — it reads between table points to roughly that resolution — so a
    * smaller residual says nothing a table can resolve. Every residual is reported in the check's
    * data whatever its size; this decides only which ones are raised.
    */

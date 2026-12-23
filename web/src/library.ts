@@ -4,7 +4,13 @@
 // (src/sheet/library.test.ts) — trusted the same way the EXAMPLES literal is, so no
 // sanitize pass here.
 
-import { EXAMPLES, searchable, type SheetDoc, type SheetRefEntry } from '@gmid/mostab-core';
+import {
+  EXAMPLES,
+  NOT_SEARCHABLE,
+  searchable,
+  type SheetDoc,
+  type SheetRefEntry,
+} from '@gmid/mostab-core';
 
 export interface SheetLibraryGroup {
   label: string;
@@ -41,6 +47,11 @@ export const CURATED_ENTRIES: readonly SheetRefEntry[] = Object.entries(modules)
 export const SEARCHABLE_SHEETS: readonly SheetRefEntry[] = CURATED_ENTRIES.filter((e) =>
   searchable(e.path),
 ).sort((a, b) => a.doc.title.localeCompare(b.doc.title));
+
+/** The titles of the amplifier and buffer sheets that the picker leaves out (NOT_SEARCHABLE). */
+export const NOT_SEARCHED_TITLES: readonly string[] = CURATED_ENTRIES.filter((e) =>
+  NOT_SEARCHABLE.includes(e.path),
+).map((e) => e.doc.title);
 
 // One uniform menu for the sheet picker: the shipped examples are just the first
 // group, so the panel needs a single render loop and a single group:index decode.

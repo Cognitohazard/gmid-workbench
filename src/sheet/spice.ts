@@ -117,6 +117,8 @@ export interface SizedNetlist {
   /** False for a sheet that is not a circuit (`nodes: "none"`) or names no wiring; such a
    *  netlist carries figures and nothing else. */
   circuit: boolean;
+  /** Why there is no circuit, as sentences; present exactly where `circuit` is false. */
+  noCircuit?: string;
   /** The verdict of the run the netlist is written from (SheetResult.verdict). */
   verdict: DesignVerdict;
   /** The run's feasibility flag (SheetResult.feasible), still written beside the verdict. */
@@ -128,6 +130,9 @@ export interface SizedNetlist {
   /** The top sheet's ports: wires something outside the sheet drives, with the level the sheet's
    *  wiring derives for each (absent where the walk gives it none). */
   ports: { wire: string; level?: number }[];
+  /** The ports of blocks that the sheet leaves open (`null` in the block's port map), by the wire
+   *  name each has here. */
+  open: string[];
   /** Every wire a device, element, level or port names, with the level the walk reports. */
   wires: Record<string, { level?: number; imposed: boolean }>;
   /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
@@ -172,6 +177,16 @@ interface Level {
   device?: string;
 }
 
+/** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
+ *  no wiring, or its wiring gave the run nothing to write. */
+function whyNoCircuit(doc: SheetDoc): string {
+  if (formatOf(doc) !== 2)
+    return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
+  return doc.nodes === 'none'
+    ? 'The sheet is declared as not a circuit (nodes: none). Give its nodes to write a netlist.'
+    : 'The run gives no wiring for this sheet. Correct the errors of the run, or give the nodes of the sheet.';
+}
+
 /**
  * The sized netlist of `doc` — the document the run evaluated, with every `ref` resolved (pass
  * what `resolveSheetRefs` returns, bound the way the run was) — read from its result `res`.
@@ -201,10 +216,12 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     return {
       ...base,
       circuit: false,
+      noCircuit: whyNoCircuit(doc),
       devices: [],
       elements: [],
       levels: [],
       ports: [],
+      open: [],
       wires: {},
       feedback: [],
     };
@@ -212,6 +229,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
   const devices: NetlistDevice[] = [];
   const elements: NetlistElement[] = [];
   const levels: NetlistLevel[] = [];
+  const open: string[] = [];
 
   const deviceOf = (
     d: SheetDoc,
@@ -321,6 +339,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
         const to = declared.has(w) ? map[w] : undefined;
         return typeof to === 'string' ? lv.rename(to) : `${prefix}${w}`;
       };
+      open.push(...[...declared].filter((w) => typeof map[w] !== 'string').map(rename));
       visit({ doc: kid, chain, inst, report: kidReport, rename, device }, depth + 1);
     });
   };
@@ -368,6 +387,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     elements,
     levels,
     ports,
+    open,
     feedback,
     wires: Object.fromEntries(Object.entries(wires).sort(([x], [y]) => (x < y ? -1 : 1))),
     wiring: {
@@ -680,7 +700,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     return (
       [
         ...head,
-        ...comment('this sheet is not a circuit: it names no wiring, so no cards follow'),
+        ...comment(`${net.noCircuit ?? 'The sheet is not a circuit.'} No cards follow.`),
       ].join('\n') + '\n'
     );
 

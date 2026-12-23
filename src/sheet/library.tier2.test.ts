@@ -401,9 +401,9 @@ describe('tier-2 goldens: wide-swing cascode mirror', () => {
     // reference at the reference node, the output mirror device at the solved node. In the demo
     // model their currents are then in the ratio (VA + node)/(VA + lo), and both drain voltages
     // are read on slices of the table along which its current is exactly linear, so the error is
-    // that ratio less one to rounding.
-    expect(Math.abs(res.values.sys_err - (node - lo) / (VA + lo))).toBeLessThan(1e-12);
-    expect(relErr(res.values.I_out, (K * I_IN * (VA + node)) / (VA + lo))).toBeLessThan(1e-12);
+    // that ratio less one to about 1e-10, how far the read's extra points lie from the line.
+    expect(Math.abs(res.values.sys_err - (node - lo) / (VA + lo))).toBeLessThan(1e-9);
+    expect(relErr(res.values.I_out, (K * I_IN * (VA + node)) / (VA + lo))).toBeLessThan(1e-9);
     // The output sits under the level, so the output branch delivers a little under K*I_in.
     expect(res.values.sys_err).toBeLessThan(0);
   });

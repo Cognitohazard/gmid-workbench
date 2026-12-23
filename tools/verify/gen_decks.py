@@ -40,10 +40,9 @@ Conventions (README "Re-verifying the library from its wiring" says why):
   (``out``, ``outp``, ``outn``). A held wire other than an output that a current hold keeps is
   reported as held inside: the sheet's levels say the application holds it, by a circuit the sheet
   does not draw.
-* The ac loads a figure reads and the wiring does not draw (``CL``, a Miller ``Cc``, an assumed load
-  resistance) are added from the sheet's params, as listed in ``AC_LOADS``; a capacitor is DC-free,
-  and a resistor is put in series with 1 F so it is ac-only, and is noiseless (``noisy=0``) so it
-  adds nothing the sheet's noise figure leaves out.
+* The load resistances a figure assumes and the wiring does not draw are added as ``UNDRAWN`` lists
+  them, noiseless (``noisy=0``) so they add nothing the sheet's noise figure leaves out, and in
+  series with 1 F so they are ac-only.
 """
 
 from __future__ import annotations
@@ -65,44 +64,20 @@ INPUT = re.compile(r"^(in|vin|vinp|vinn|inp|inn)$")
 OUTPUTS = {"out", "outp", "outn"}
 NOISE_AT = 1e3  # Hz: where the thermal part of the input-referred density is read
 
-# The ac loads each sheet's figures read and its wiring does not draw: (kind, value, a, b), where
-# value is a param name or a figure name of the sheet, and kind is "C" (a capacitor), "Rac" (an
-# ac-only, noiseless resistor to node b), or "RCser" (value "Rz/Cc": a noiseless resistor then a
-# capacitor in series from a to b). Node "0" is ground.
-AC_LOADS: dict[str, list[tuple[str, str, str, str]]] = {
-    "otas/current-mirror-ota": [("C", "CL", "out", "0")],
-    "otas/folded-cascode-ota": [("C", "CL", "out", "0")],
-    "otas/telescopic-cascode-ota": [("C", "CL", "out", "0")],
-    "otas/gain-boosted-cascode-ota": [("C", "CL", "out", "0")],
-    "otas/inverter-based-ota": [("C", "CL", "out", "0")],
+# The load resistances each sheet's figures assume and its wiring does not draw: (value, a, b), where
+# value is a param name or a figure name of the sheet. Each is an ac-only, noiseless resistor from
+# node a to node b. Node "0" is ground.
+UNDRAWN: dict[str, list[tuple[str, str, str]]] = {
     "otas/differential-pair-tail": [
-        ("C", "CL", "outp", "0"),
-        ("C", "CL", "outn", "0"),
-        ("Rac", "1/gds_load_est", "outp", "0"),
-        ("Rac", "1/gds_load_est", "outn", "0"),
+        ("1/gds_load_est", "outp", "0"),
+        ("1/gds_load_est", "outn", "0"),
     ],
     "otas/degenerated-differential-pair": [
-        ("C", "CL", "outp", "0"),
-        ("C", "CL", "outn", "0"),
-        ("Rac", "1/gds_load_est", "outp", "0"),
-        ("Rac", "1/gds_load_est", "outn", "0"),
+        ("1/gds_load_est", "outp", "0"),
+        ("1/gds_load_est", "outn", "0"),
     ],
-    "multistage/two-stage-miller-ota": [("C", "CL", "out", "0"), ("RCser", "Rz/Cc", "o1", "out")],
-    "multistage/two-stage-cascode-comp-ota": [("C", "CL", "out", "0"), ("C", "Cc", "out", "xo")],
-    "multistage/fd-two-stage-ota": [
-        ("C", "CL", "outp", "0"),
-        ("C", "CL", "outn", "0"),
-        ("RCser", "Rz/Cc", "o1n", "outp"),
-        ("RCser", "Rz/Cc", "o1p", "outn"),
-    ],
-    "stages/cs-amp-current-source-load": [("C", "CL", "out", "0")],
-    "stages/cs-amp-diode-load": [("C", "CL", "out", "0")],
-    "stages/cs-amp-resistive-load": [("C", "CL", "out", "0")],
-    "stages/cascode-cs-amp": [("C", "CL", "out", "0")],
-    "stages/cmos-inverter-amp": [("C", "CL", "out", "0")],
-    "stages/common-gate": [("C", "CL", "out", "0")],
-    "stages/source-degenerated-cs-amp": [("Rac", "R_load", "out", "0")],
-    "stages/source-follower": [("Rac", "R_L", "out", "0")],
+    "stages/source-degenerated-cs-amp": [("R_load", "out", "0")],
+    "stages/source-follower": [("R_L", "out", "0")],
 }
 
 
@@ -149,7 +124,7 @@ def value_of(net: dict, name: str) -> float:
     for f in net["figures"]:
         if f["name"] == name and "value" in f:
             return f["value"]
-    raise KeyError(f"{net['sheet']}: no param or figure {name!r} for an ac load")
+    raise KeyError(f"{net['sheet']}: no param or figure {name!r} for a load")
 
 
 def physical(dev: dict, key: str) -> float | None:
@@ -346,6 +321,7 @@ def deck(net: dict, pl: dict) -> str:
                 f"{inst(dev, i)} {nodes} {model_of(net, dev)} "
                 f"L={num(dev['L'] * 1e6)} W=1 nf=1 m={num(dev['W'] / W_CHAR)}"
             )
+    loads = UNDRAWN.get(net["sheet"], [])
     if net["elements"]:
         lines += ["", "* elements as drawn"]
     for el in net["elements"]:
@@ -371,6 +347,9 @@ def deck(net: dict, pl: dict) -> str:
                 f"rcm_{w} cmi_{w} 0 1e15",
                 f"v0_{w} g0_{w} 0 dc {num(d['level'])}",
                 f"e_{w} {node(w)} g0_{w} cmi_{w} 0 1",
+                # The operating point is searched from the sheet's own level. From 0 V the search can
+                # end where the integrator is far outside the supplies and the load carries nothing.
+                f".nodeset v(cmi_{w})=0",
             ]
         elif d["kind"] == "boost":
             lines += [
@@ -417,23 +396,13 @@ def deck(net: dict, pl: dict) -> str:
         lines += ["", "* output impedance probe (ac 0 until the impedance run)", f"izp 0 {a} dc 0 ac 0"]
         if "pair" in out:
             lines.append(f"izn {out['pair'][1]} 0 dc 0 ac 0")
-    loads = AC_LOADS.get(sheet, [])
     if loads:
-        lines += ["", "* ac loads the figures read and the wiring does not draw"]
-    for k, (kind, val, a, b) in enumerate(loads):
-        if kind == "C":
-            lines.append(f"cload{k} {node(a)} {node(b)} {num(value_of(net, val))}")
-        elif kind == "Rac":
-            lines += [
-                f"rload{k} {node(a)} rl{k} {num(value_of(net, val))} noisy=0",
-                f"cblk{k} rl{k} {node(b)} 1",
-            ]
-        elif kind == "RCser":
-            rname, cname = val.split("/")
-            lines += [
-                f"rz{k} {node(a)} rz{k} {num(value_of(net, rname))} noisy=0",
-                f"cc{k} rz{k} {node(b)} {num(value_of(net, cname))}",
-            ]
+        lines += ["", "* load resistances the figures assume and the wiring does not draw"]
+    for k, (val, a, b) in enumerate(loads):
+        lines += [
+            f"rload{k} {node(a)} rl{k} {num(value_of(net, val))} noisy=0",
+            f"cblk{k} rl{k} {node(b)} 1",
+        ]
 
     lines += ["", ".control", "op"]
     res: list[str] = []
@@ -522,7 +491,7 @@ def main(argv: list[str]) -> int:
         for vname, variant in [("", None), *VARIANTS.get(net["sheet"], {}).items()]:
             stem = f"{f.stem}__{vname}" if vname else f.stem
             pl = plan(net, variant)
-            meta = {"sheet": net["sheet"], "netlist": f.stem, "variant": vname, "plan": pl, "ac_loads": AC_LOADS.get(net["sheet"], [])}
+            meta = {"sheet": net["sheet"], "netlist": f.stem, "variant": vname, "plan": pl, "undrawn": UNDRAWN.get(net["sheet"], [])}
             if unsized:
                 pl["problems"].append(f"devices that did not size: {', '.join(unsized)}")
             text = None

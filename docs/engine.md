@@ -4,7 +4,7 @@ This page follows one evaluation of a design sheet from start to end. It is for 
 
 ## What goes in
 
-An evaluation reads two kinds of input. The first kind is the device tables. A simulator writes them once for each process, corner and temperature. Each table holds the DC behaviour of one transistor across a grid of L, `vgs`, `vds` and `vsb`. It always holds `id` and `gm`, and it usually holds `gds`, the capacitances and the noise too. The engine reads device behaviour from these tables and from no other source.
+An evaluation reads two kinds of input. The first kind is the device tables. A simulator writes them once for each process, corner and temperature. Each table holds the DC behaviour of one transistor across a grid of L, `vgs`, `vds` and `vsb`. It always holds `id` and `gm`, and it usually holds `gds`, the capacitances and the noise too. Between two stored points, the engine reads a table along a smooth curve. The engine reads device behaviour from these tables and from no other source.
 
 The second kind is the sheet. The OTA sheet holds these parts:
 
@@ -12,9 +12,9 @@ The second kind is the sheet. The OTA sheet holds these parts:
 - Blocks. A [block](terms.md#block) is a building block, a smaller sheet inside this one. On the OTA, each transistor is a block. The tail device is `tail`, the input pair is `in` and `inr`, and the mirror load is `ldr` and `ld`. The bias reference `bias` comes from the library. It is a diode-connected transistor that carries `I_tail`, and `tail` copies its width and its gate voltage, so the two form a current mirror.
 - Device sizing inputs. Each transistor block states its length and two more quantities that size it. For example, `in` states its current and its gm/ID, and its width then follows from the table.
 - Equations, such as `CM_in = V_tail + (in__vgs + inr__vgs)/2`, `Av = gm_pair*Rout` and `GBW = Av*p_out`. A name such as `in__vgs` is the `vgs` of block `in`, read from its table.
-- Checks, such as `Av >= Av_target` and `vos <= vos_target`. A [requirement](terms.md#requirement) or a [physical check](terms.md#physical-check) is a [hard check](terms.md#hard-check), so the design must satisfy it. An [advisory check](terms.md#advisory-check) is reported, but it does not change the verdict.
+- Checks, such as `Av >= Av_target` and `vos <= vos_target`. A [requirement](terms.md#requirement) or a [physical check](terms.md#physical-check) is a [hard check](terms.md#hard-check), so the design must satisfy it. An [advisory check](terms.md#advisory-check) is reported, but it does not change the verdict. The engine adds one physical check for each transistor, which must operate in saturation. A sheet can state triode for a transistor, or no region at all.
 - The netlist, which is also called the [wiring](terms.md#wiring). The sheet names the nodes of each transistor. It states two [imposed voltages](terms.md#imposed-voltage), `VDD` at the node `vdd` and `V_out_dc` at the node `out`. It has one component, the load capacitor between `out` and ground.
-- The [operating range](terms.md#operating-range). The OTA claims an input common-mode range from `CM_lo` to `CM_hi`, so the design is also checked at those two ends.
+- The operating range, which the sheet gives as [operating axes](terms.md#operating-axes). The OTA has one axis, its input common mode from `CM_lo` to `CM_hi`, so the design is also checked at those two ends.
 
 The process corners and temperatures are not in the sheet. They come from the tables that you load, so one sheet file works on any set of corners. A sheet can also declare a [simplification](terms.md#simplification), such as no channel-length modulation. The OTA declares none.
 
@@ -43,6 +43,8 @@ The engine finds each solved value with a bracketed search around this evaluatio
 The range comes from one of two places. If the solved value is a node voltage, the netlist gives it a [physical range](terms.md#physical-range). The tail node lies between ground and the nodes above it. When a neighbour is itself a solved node, its range bounds this one, so the engine reads the ranges again until none widens. It does this at most 2n + 3 times for the n solved values of the top sheet. For any other solved value, such as a current, a ratio or a resistance, you give the [search range](terms.md#search-range). It is the `min` and `max` of the parameter. A length can leave out its range, because its table gives one.
 
 If you type a range for a node voltage, the engine searches your range first. This picks the root that you intend when there are several. The OTA types 0.15 V to 0.8 V for `V_tail`. If your range holds no root, the search continues across the whole range that the netlist allows. A root found outside your range is used, and the result says where it landed. [The range a node voltage is searched in](sheet-format.md#the-range-a-node-voltage-is-searched-in) gives the rules.
+
+At an end of the range, the relation can give no number, for example because a transistor has no headroom there. The engine then halves its way in from that end, and it stops as soon as the relation changes sign between two points. [An end that gives no number](sheet-format.md#an-end-that-gives-no-number) gives the rules.
 
 A search can end in three ways, and each one says something different:
 
@@ -84,8 +86,16 @@ Each corner check gives its own verdict by the same rules. The four verdicts of 
 
 After the netlist and the tables, each transistor has two [degrees of freedom](terms.md#degrees-of-freedom). On the OTA, these are the two sizing quantities of each block. You set each degree of freedom with a typed value, a tie to another device or an equation. For example, `inr` takes the width of `in`, so the pair matches.
 
-The engine never solves for a design choice. A routine outside the engine can explore one, but only when you ask for it. A [sweep](terms.md#sweep) gives the choice a trial value, and the engine evaluates one complete design at each value. The topology picker, which searches the library for an amplifier that meets a spec that you type, varies choices in the same way. Each sample is solved from its stated ranges alone, and never from the answer at the sample next to it. So a root that one sample found cannot steer the next one. [Sweeps](sheet-format.md#sweeps) describes the sweeps. [What is planned](../README.md#what-is-planned) describes the choices that you will give as a range.
+The engine never solves for a design choice. A routine outside the engine can explore one, but only when you ask for it. A [sweep](terms.md#sweep) gives the choice a trial value, and the engine evaluates one complete design at each value. The topology picker, which searches the library for an amplifier that meets a spec that you type, varies choices in the same way. Each sample is solved from its stated ranges alone, and never from the answer at the sample next to it. So a root that one sample found cannot steer the next one. [Sweeps](sheet-format.md#sweeps) describes the sweeps.
+
+The requirements of a sheet often limit a channel length on both sides. On the OTA, the gain needs a long enough load, and the saturation of the input pair needs a short enough one. You can give such a length to a search outside the engine, and say if you prefer the shortest or the longest. The search tries the lengths that the tables store, one after the other from the end that you prefer. It stops at the first length at which every hard check passes at every selected corner. Then it closes in between that length and the last one that failed. The result names the requirement that sets the length. It never claims that no shorter length passes, because a requirement can pass, fail and pass again along the length. If you give several lengths to the search, it finds them one after the other, in your order. [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer) gives the rules.
 
 ## Warnings when a table lacks a column
 
 Each derived quantity has one definition, in `src/namespace.ts`. Some definitions read a column that a table may not have. The definition then names the next-best form, called a [fallback](terms.md#fallback), and the result says that the engine used it. For example, the input-referred thermal noise reads the stored drain noise `sth` when the table has it. Without `sth`, the engine uses γ = 1.0. Without `gmb`, it leaves out the body-effect term. If a table states no temperature, the engine reads it at 27 °C. The sizing report of the device and the warnings of the sheet name the quantity, the missing column and the form used.
+
+## Error of a table read
+
+A transistor usually sits between the stored points of its table, so each number can be off by a small amount. The engine estimates this amount from the table alone, and it is called the [table error](terms.md#table-error). The result shows it beside each number where it is above 1 %. A check also has the mark when its margin is smaller than its error, because the table cannot decide such a check. The estimate never changes a number or a verdict. [Table error](sheet-format.md#table-error) gives the method.
+
+Some tables give one gm/ID at several gate voltages. The engine then takes the gate voltage nearest strong inversion, and the transistor carries a warning.

@@ -8,6 +8,11 @@
   // the sheet. Painted by hand on a canvas, reading the colour tokens at draw time.
   import {
     VERDICT_WORDS,
+    gapGroups,
+    lineText,
+    outsideMessage,
+    stopFix,
+    upperFirst,
     formatQuantity,
     formatAxisTicks,
     formatPlainTicks,
@@ -17,13 +22,14 @@
     formatDisplay,
     type DisplayConversion,
     type DesignVerdict,
-    type OutsideTable,
     type SheetSweep2,
   } from '@gmid/mostab-core';
   import { drawPattern, LOOK } from './verdict';
   import { viridis, viridisSpan, rgbOf } from './colormap';
   import { valueWithUnit } from './labels';
   import { pct } from './eng';
+  import type { Snippet } from 'svelte';
+  import { mapSentences, withKept, type KeptLength, type Sentence } from './sweepwords';
 
   let {
     map,
@@ -31,11 +37,12 @@
     yName,
     design,
     styleVersion,
-    beyond,
     checkText,
     onSet,
     xParam = {},
     yParam = {},
+    kept = [],
+    sentences,
   }: {
     map: SheetSweep2;
     /** Each swept param's unit and the display unit its field shows, if any: the axis, the cell
@@ -48,12 +55,14 @@
     /** The design as set: where the cell outlined in ink sits. */
     design: { x?: number; y?: number };
     styleVersion: number;
-    /** A read beyond a device's table, in words. */
-    beyond: (r: OutsideTable) => string;
     /** A check id in words. */
     checkText: (id: string) => string;
+    /** The found lengths that every cell keeps. */
+    kept?: readonly KeptLength[];
     /** Writes a cell's two values into the sheet. */
     onSet: (x: number, y: number) => void;
+    /** Writes sentences with their "why", as under the sweep. */
+    sentences: Snippet<[readonly Sentence[]]>;
   } = $props();
 
   /** The margin at which the fill reaches its darkest: more room than this reads alike. */
@@ -132,6 +141,9 @@
   const failing = $derived(
     [...new Set(map.binding.flat().filter((b): b is string => !!b))].map((b) => checkText(b)),
   );
+
+  /** Why cells have no value or no design, and in how many. */
+  const openCells = $derived(mapSentences(map, { x: xName, y: yName, valueX: fmtX, valueY: fmtY }));
 
   /** How many cells read each verdict, as "verdict:count" pairs, for a test to read what the
    *  canvas paints. */
@@ -285,17 +297,24 @@
       ny - 1 - Math.min(ny - 1, Math.max(0, Math.floor((e.offsetY / c.clientHeight) * ny)));
     return { xi, yi };
   }
+  /** Why a cell has no value or no design, then what to change. A cell with a verdict of its own
+   *  that reads a device beyond its table says that read. */
+  function openWhy(xi: number, yi: number): string[] {
+    const stop = map.stops[yi]?.[xi];
+    const on = map.value?.on[yi]?.[xi];
+    const [why] = gapGroups([{ on, stop }]);
+    if (!why) return (map.outside[yi]?.[xi] ?? []).map(outsideMessage);
+    const fix = stop && stopFix(stop);
+    return [`${lineText(upperFirst(why.clause))}.`, ...(fix ? [lineText(fix)] : [])];
+  }
   /** A cell in words: where it is, its verdict, and what limits it or why it has no answer. */
   function describe(xi: number, yi: number): string {
     const where = `${xName} = ${fmtX(map.x[xi])}, ${yName} = ${fmtY(map.y[yi])}`;
-    const reads = (map.outside[yi]?.[xi] ?? []).map(beyond);
     if (map.value) {
       const v = map.value.z[yi]?.[xi];
-      const what =
-        v == null
-          ? `${map.value.name} is not determined`
-          : `${map.value.name} = ${formatQuantity(v, map.value.unit)}`;
-      return [`${where}: ${what}`, ...reads].join('\n');
+      return v == null
+        ? [`${where}: ${map.value.name} has no value`, ...openWhy(xi, yi)].join('\n')
+        : `${where}: ${map.value.name} = ${formatQuantity(v, map.value.unit)}`;
     }
     const verdict = map.verdicts[yi]?.[xi] ?? 'undetermined';
     const lim = map.limiting[yi]?.[xi];
@@ -310,14 +329,7 @@
           : bind
             ? `, ${checkText(bind)} fails`
             : '';
-    // An undetermined cell says why in the verdict's own words, where they name a cause.
-    const reason = verdict === 'undetermined' ? map.reasons[yi]?.[xi] : null;
-    const told =
-      reason ??
-      (verdict === 'undetermined' && !reads.length ? 'The run did not determine it.' : '');
-    return [`${where}: ${VERDICT_WORDS[verdict]}${why}`, ...(told ? [told] : []), ...reads].join(
-      '\n',
-    );
+    return [`${where}: ${VERDICT_WORDS[verdict]}${why}`, ...openWhy(xi, yi)].join('\n');
   }
 
   /**
@@ -457,11 +469,11 @@
       {#if valueSpan}
         Each cell is coloured by <b>{map.value.name}</b>, from
         {formatQuantity(valueSpan[0], map.value.unit)} (dark) to
-        {formatQuantity(valueSpan[1], map.value.unit)} (bright). A cell is grey where the result reads
-        a device beyond its table there, or a value the solve did not find. Click a cell to set the design
-        to it.
+        {formatQuantity(valueSpan[1], map.value.unit)} (bright).{openCells.length
+          ? ' A grey cell has no value.'
+          : ''} Click a cell to set the design to it.
       {:else}
-        No cell of this plane determines <b>{map.value.name}</b>.
+        No cell of this plane has a value of <b>{map.value.name}</b>.
       {/if}
     </p>
   {:else}
@@ -512,6 +524,9 @@
       {xName}{#if xAxis.unit}&nbsp;({xAxis.unit}){/if}
     </div>
   </div>
+  {#if map.value && openCells.length}
+    <div class="cap" data-map-caption>{@render sentences(openCells)}</div>
+  {/if}
   {#if !map.value}
     <div class="legend" data-map-legend>
       <span data-legend="margin"
@@ -527,18 +542,19 @@
       {/each}
       <span data-legend="design"><i class="outline"></i>the design as set</span>
     </div>
-    <p class="cap" data-map-caption>
-      {#if failing.length === 1}
-        The requirement that fails on this plane is {failing[0]}.
-      {:else if failing.length}
-        The requirements that fail on this plane are {failing.join(' and ')}.
-      {:else if map.verdicts.some((row) => row.includes('undetermined'))}
-        No hard requirement fails where this plane is decided. A cell that reads {VERDICT_WORDS.undetermined}
-        names no requirement.
-      {:else}
-        No hard requirement fails on this plane.
-      {/if}
-    </p>
+    <div class="cap" data-map-caption>
+      {withKept(
+        kept,
+        failing.length === 1
+          ? `the requirement that fails on this plane is ${failing[0]}.`
+          : failing.length
+            ? `the requirements that fail on this plane are ${failing.join(' and ')}.`
+            : openCells.length
+              ? 'no hard requirement fails in a cell that has a design.'
+              : 'no hard requirement fails on this plane.',
+      )}
+      {@render sentences(openCells)}
+    </div>
   {/if}
 </div>
 

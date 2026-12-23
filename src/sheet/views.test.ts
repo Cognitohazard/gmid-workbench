@@ -108,7 +108,7 @@ describe('the decisions view: how each result moves with each choice', () => {
       undefined,
       { params: ['VD'] },
     );
-    expect(r.error).toMatch(/differenced on the other side/);
+    expect(r.error).toMatch(/The slope is taken on the other side instead\.$/);
     const gain = r.results.find((x) => x.name === 'gain')!;
     expect(Number.isFinite(gain.relPerPct)).toBe(true);
     expect(gain.deltaPlus).toBeNaN();
@@ -193,10 +193,24 @@ describe('the device-property view: which property each formula leans on', () =>
       for (const name of ['width', 'gate', 'current']) expect(cell(key, name).relPerPct).toBe(0);
   });
 
+  // A 0 says that the row does not move, whatever its formula reads. A result that is zero at the
+  // design and stays zero has that answer too, not a missing relative change.
+  it('gives 0 where a property has no effect on a row that reads it, and on a row that stays zero', () => {
+    const doc = reader();
+    doc.equations = [
+      ...(doc.equations ?? []),
+      { name: 'larger', expr: 'max(VD, gm)' },
+      { name: 'nothing', expr: 'VD - VD' },
+    ];
+    const at = devicePropertySensitivities(doc, dev).columns.find((c) => c.key === 'gm')!;
+    for (const name of ['larger', 'nothing'])
+      expect(at.results.find((r) => r.name === name)).toEqual({ name, relPerPct: 0 });
+  });
+
   it('refuses a requirement on voltages or regions, and keeps one that reads a property', () => {
     expect(view.rows.checks).toEqual(['gain-spec']);
-    expect(view.refused.map((x) => x.name)).toEqual(['headroom']);
-    expect(view.refused[0].why).toMatch(/^headroom reads no small-signal property/);
+    expect(view.refused.map((x) => x.name)).toEqual(['headroom', 'region']);
+    expect(view.refused[0].why).toMatch(/^headroom does not move with any small-signal property/);
     expect(col('gds').checks).toEqual([{ id: 'gain-spec', relPerPct: expect.closeTo(-1, 9) }]);
   });
 
@@ -205,6 +219,7 @@ describe('the device-property view: which property each formula leans on', () =>
     expect(missing?.error).toBe(
       `The table of the sheet’s own device holds no ${missing?.key} column.`,
     );
+    expect(missing?.notInTable).toBe(true);
     expect(view.columns.filter((c) => !c.error).map((c) => c.key)).toEqual(
       expect.arrayContaining(['gm', 'gds', 'cgg']),
     );

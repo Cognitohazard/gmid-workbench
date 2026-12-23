@@ -373,7 +373,9 @@ test('staged import: one selection is one transaction — superseded, duplicated
   await load(page, 'not-mostab.csv', 'sample.mostab.csv', 'single-l.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('.qa.error')).toContainText('not-mostab.csv');
-  await expect(page.locator('.qa.error')).toContainText('missing required column');
+  await expect(page.locator('.qa.error')).toContainText(
+    'is not imported. The file has no vgs, id or gm column.',
+  );
   // Order is the selection's, not whichever read finished first.
   const names = await deviceOptions(page).allInnerTexts();
   expect(names[0]).toContain('nch_lvt');
@@ -484,8 +486,12 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // its row says so — so the badge says no answer, with no check beside it, since nothing was
   // measured, and the count keeps the point that could not be answered apart from the one that
   // was never asked.
-  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText('block "cs": given vds');
-  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText('no vds sweep');
+  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
+    'Transistor cs cannot be sized.',
+  );
+  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
+    'The table has no column for the drain-source voltage',
+  );
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
@@ -776,7 +782,7 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
   // block nothing evaluated, and the menu shows the device it names instead of "not loaded".
   await expect(child.locator('.susebind')).toBeVisible(); // it sized against that table
   await expect(sp2.locator('[data-not-evaluated]')).toHaveCount(0);
-  await expect(sp2.locator('.pwarn', { hasText: 'did not resolve' })).toHaveCount(0);
+  await expect(sp2.locator('.pwarn', { hasText: /not loaded|not calculated/ })).toHaveCount(0);
   await expect(child.locator('.dsel')).not.toContainText('not loaded');
   await expect(child.locator('.dsel')).toContainText('family:demo');
 
@@ -1010,11 +1016,17 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
     'title',
     /near-miss margin: 0\.5 \(default 0\.05\)/,
   );
-  // A value outside its limits is held to the nearest one it can take.
+  // A value past its limit is refused with the limit, and the setting stays as it was.
   const sweeps = pop.locator('[data-setting="solveSweeps"] input');
   await sweeps.fill('99');
   await sweeps.press('Enter');
-  await expect(sweeps).toHaveValue('20');
+  await expect(sweeps).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('.field-reason')).toContainText('the highest value is 20');
+  await expect(pop.locator('[data-changed]')).toHaveCount(1);
+  await sweeps.fill('20');
+  await sweeps.press('Enter');
+  await expect(sweeps).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(pop.locator('[data-changed]')).toHaveCount(2);
 
   // Kept across a reload, and still marked.
   await page.reload();

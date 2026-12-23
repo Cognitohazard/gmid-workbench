@@ -4,12 +4,12 @@
 * noise row is thermal only, read from the thermal noise the tables store for each device
 * (sth, the simulator's own channel noise at each table point):
 *
-*   vn_in 28.39 nV/rtHz = sqrt(17.27^2 + 17.31^2 + 10.16^2 + 10.23^2)
-*     17.27  pair, diode side (inr__vnth_m)
-*     17.31  pair, output side (in__vnth_m)
-*     10.16  load diode side, its noise current through the mirror's gain, referred by the pair's gm
+*   vn_in 28.42 nV/rtHz = sqrt(17.30^2 + 17.32^2 + 10.17^2 + 10.24^2)
+*     17.30  pair, diode side (inr__vnth_m)
+*     17.32  pair, output side (in__vnth_m)
+*     10.17  load diode side, its noise current through the mirror's gain, referred by the pair's gm
 *            (ldr__vnth_m * ld__gm / gm_pair)
-*     10.23  load output side, referred the same way
+*     10.24  load output side, referred the same way
 *
 * The simulated total also carries flicker noise, which the sheet does not model. ngspice
 * reports each device's flicker part separately, so this deck splits the total into a flicker
@@ -24,12 +24,12 @@
 
 VDD  vdd  0    1.8
 IB   vdd  nb   20u
-XMB  nb   nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5031
-XMT  tail nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5031
-XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7808
-XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7808
-XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5797
-XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5797
+XMB  nb   nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
+XMT  tail nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
+XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
+XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
+XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
+XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
 CL   out  0    2p
 
 * inputs: v(inp) - v(inn) = VID + v(os), centred on CM_dc

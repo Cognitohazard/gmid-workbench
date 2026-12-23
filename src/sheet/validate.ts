@@ -7,10 +7,12 @@
 // answers need no device table, so they are structural. Resolving identifiers against
 // the live value set stays evaluateSheet's job. DOM-free.
 
-import type { LevelRefusal, QAWarning } from '../types';
+import type { EntryAbout, LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
+import { andList } from '../units';
 import { displayConversion } from '../units/display';
 import { checkUnit } from './labels';
+import { quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
@@ -18,6 +20,7 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
+import { gapsMessage } from './describe';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
@@ -28,6 +31,7 @@ import {
   formatProblems,
   lengthsSetBy,
   nodesProblems,
+  resistorsWithoutDcCurrent,
   structuralDiode,
   wiringRefusal,
 } from './nodes';
@@ -44,16 +48,18 @@ import {
   MAX_BLOCK_DEPTH,
   docExpressions,
   engineSolved,
+  finds,
   holds,
   constrained,
   torn,
   constraintIssue,
   declarationWhy,
-  drainProblem,
+  statesDrain,
   PARAM_CLASSES,
   PROVIDE_SEP,
   REGIONS,
   REGION_CHECK_ID,
+  engineChecks,
   CHECK_KINDS,
   CHECK_OPS,
   joinProvide,
@@ -384,14 +390,25 @@ function provideCoverage(doc: SheetDoc): QAWarning[] {
       const block = blocks.get(blockName);
       if (block && !block.doc) continue; // ref-only: its provides are unknown until resolution
       reported.add(name);
+      const reads = (x: unknown): boolean => typeof x === 'string' && namesOf(x).includes(name);
+      const readers = [
+        ...doc.equations.filter((e) => reads(e.expr)).map((e) => e.name),
+        ...doc.checks.filter((c) => reads(c.lhs) || reads(c.rhs)).map((c) => c.id),
+        ...doc.params
+          .filter((p) => solvedDeps(p).includes(name) || (holds(p) && reads(p.hold)))
+          .map((p) => p.name),
+      ];
+      const who = readers.length ? andList(readers) : 'The sheet';
+      const read = `${who} ${readers.length > 1 ? 'read' : 'reads'} ${name}`;
+      const change = readers.length ? `change ${andList(readers)}` : `change what reads ${name}`;
       out.push({
         rule: 'sheet-provide-coverage',
         severity: 'warning',
         message: block
-          ? `an expression reads "${name}", which block "${blockName}" does not provide — a block ` +
-            `exposes only the scalars its provides name, so this resolves to no value`
-          : `an expression reads "${name}", but no block is named "${blockName}" — the name ` +
-            `resolves to no value`,
+          ? `${read}, and block ${blockName} does not provide ${split[1]}. ` +
+            `Add ${split[1]} to the values that ${blockName} provides, or ${change}.`
+          : `${read}, and the sheet has no block named ${blockName}. ` +
+            `Correct the name of the block, or ${change}.`,
         location: blockName,
         symbol: name,
       });
@@ -975,6 +992,23 @@ export function exprRoots(
   return out;
 }
 
+/** The blocks and devices that the relation of the solved param `name` of the top level reads, by
+ *  their paths: directly, or through the other solved params that it reads. */
+export function devicesReadBy(doc: SheetDoc, name: string): ReadonlySet<string> {
+  const devices = new Set<string>();
+  const params = [name];
+  // Each solved param that a relation reads joins the list that this loop goes through.
+  for (const residual of params) {
+    const p = doc.params.find((x) => x.name === residual);
+    const relation = p && solvedRelation(p);
+    if (!relation) continue;
+    const reads = exprRoots(doc, '', `(${relation.lhs}) - (${relation.rhs})`, { residual });
+    for (const d of reads.crossings.device) devices.add(d);
+    for (const q of reads.constraints) if (!params.includes(q)) params.push(q);
+  }
+  return devices;
+}
+
 /** What one expression rests on, for deciding where it may be written (see exprProvenance). Every
  *  name is qualified by block path; devices are named as warnings name them. */
 export interface ExprProvenance {
@@ -1195,12 +1229,13 @@ function levelReasons(doc: SheetDoc, level: string, expr: string): LevelRefusal[
 }
 
 /**
- * Whether `expr` may configure an analysis or an element at `level` — its frequency, a component
- * value. Its roots are independent or assumed params (unclassified refused by name), it names
- * nothing unresolved, reaches no cycle, and crosses no device, solved relation or analysis
- * anywhere in its transitive reach; equations are allowed, taken once over the whole reach. So
- * neither a configuration nor an element value can read an analysis, directly or through an
- * equation. Returns the reasons it may not; none when it may.
+ * Whether `expr` may configure an analysis or an element at `level` — its frequency, or the value
+ * of a component that can carry DC current (see noDcCurrentEligibility). Its roots are independent or
+ * assumed params (unclassified refused by name), it names nothing unresolved, reaches no cycle, and
+ * crosses no device, solved relation or analysis anywhere in its transitive reach; equations are
+ * allowed, taken once over the whole reach. So neither a configuration nor an element value can
+ * read an analysis, directly or through an equation. Returns the reasons it may not; none when it
+ * may.
  */
 export function configEligibility(doc: SheetDoc, level: string, expr: string): string[] {
   return provenanceProblems(
@@ -1208,6 +1243,21 @@ export function configEligibility(doc: SheetDoc, level: string, expr: string): s
     ['independent', 'assumed'],
     ['equation'],
   );
+}
+
+/**
+ * Whether `expr` may give the value of a component that carries no DC current at `level`: a capacitor,
+ * or a resistor in series with one (see resistorsWithoutDcCurrent). Its value moves no node voltage
+ * and no current, so it may read what the sizing produces: a quantity of a device, a solved param, a
+ * param of any class. It is refused for a name that nothing
+ * on the sheet defines, and for an analysis. Returns the reasons it may not; none when it may.
+ */
+function noDcCurrentEligibility(doc: SheetDoc, level: string, expr: string): string[] {
+  const p = exprProvenance(doc, level, expr);
+  return [
+    ...p.unresolved.map((name) => refusalText({ reason: 'unresolved', name })),
+    ...p.crossings.analysis.map((name) => refusalText({ reason: 'analysis', name })),
+  ];
 }
 
 /**
@@ -1289,21 +1339,28 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
             });
         }
       }
-    const config = (expr: unknown, where: string): void => {
+    const config = (expr: unknown, where: string, noDcCurrent = false): void => {
       if (typeof expr !== 'string') return;
-      const problems = configEligibility(doc, level, expr);
+      const problems = (noDcCurrent ? noDcCurrentEligibility : configEligibility)(doc, level, expr);
       if (problems.length)
         found.push({
           rule: 'sheet-nodes',
           severity: 'error',
           message:
-            `${where}: "${expr}" cannot configure it — ${problems.join('; ')}. A configuration reads ` +
-            `params classed independent or assumed, and equations of them`,
+            `${where}: "${expr}" cannot configure it — ${problems.join('; ')}. ` +
+            (noDcCurrent
+              ? 'The value of a component with no DC current reads params, equations and device quantities of the sheet'
+              : 'A configuration reads params classed independent or assumed, and equations of them'),
           location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
+    const idle = resistorsWithoutDcCurrent(lv.doc);
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : [])
-      config(e?.value, `component "${String(e?.name)}" value`);
+      config(
+        e?.value,
+        `component "${String(e?.name)}" value`,
+        e?.kind === 'C' || idle.has(e?.name),
+      );
     for (const a of Array.isArray(lv.doc.analyses) ? lv.doc.analyses : [])
       config(a?.at, `analysis "${String(a?.name)}" at`);
     const segments = level === '' ? [] : level.split(PATH_SEP);
@@ -1363,7 +1420,7 @@ function dcInputProblems(doc: SheetDoc): QAWarning[] {
         `sheet's own components determine it, but it types a value for now instead of deriving it)`,
       location: param,
       symbol: param,
-      about: { kind: 'decision', decision: 'missing', names: [param] },
+      about: { kind: 'decision', decision: 'missing', names: [param], sizes: devices },
     })),
     ...cycles.map(({ device, via }): QAWarning => ({
       rule: 'sheet-dc-inputs',
@@ -1894,7 +1951,8 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
 function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[] {
   const out: QAWarning[] = [];
   for (const p of doc.params) {
-    if (!Number.isFinite(p.value)) {
+    // A choice with no value found for it is not a number (withFound): evaluation says so.
+    if (!Number.isFinite(p.value) && !(finds(p) && Number.isNaN(p.value))) {
       out.push({
         rule: 'sheet-param',
         severity: 'error',
@@ -1982,6 +2040,8 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
       });
   }
 
+  out.push(...findProblems(doc));
+
   // Constrained params: one home for the structural checks (constraintProblem), so evaluation fails
   // closed on the SAME words this raises as an error — the bindProblem discipline. This also
   // catches a half-written constraint ({lhs} only), which the constrained() shape guard rejects and
@@ -2011,27 +2071,102 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
   return out;
 }
 
+/** What is wrong with the values this sheet gives to the search (SheetVar.prefer), with a choice's
+ *  range, and with the order of the searches. */
+function findProblems(doc: SheetDoc): QAWarning[] {
+  const out: QAWarning[] = [];
+  const report = (
+    location: string,
+    field: string,
+    value: unknown,
+    problem: EntryAbout['problem'],
+    message: string,
+  ): void =>
+    void out.push({
+      rule: 'sheet-param',
+      severity: 'error',
+      message,
+      location,
+      about: { kind: 'entry', field, value, problem },
+    });
+  const given = doc.params.filter((p) => p.prefer !== undefined);
+  const lengths = lengthsSetBy(
+    doc,
+    given.map((p) => p.name),
+  );
+  for (const p of given) {
+    const say = (problem: EntryAbout['problem'], message: string): void =>
+      report(p.name, 'prefer', p.prefer, problem, `param "${p.name}" ${message}`);
+    if (!finds(p))
+      say('preferred-end', `prefers "${String(p.prefer)}" — it must be "min" or "max"`);
+    else if (engineSolved(p) || holds(p))
+      say('solved', 'is solved by the engine, so the search cannot set it — drop "prefer"');
+    else if (p.role !== 'choice')
+      say('not-a-choice', 'is given to the search and is not a choice — mark it "role": "choice"');
+    else if (!lengths.has(p.name))
+      say('not-a-length', "is given to the search and is no device's length — type its value");
+  }
+  for (const p of doc.params) {
+    const r: unknown = p.range;
+    if (r === undefined) continue;
+    const { min = -Infinity, max = Infinity } = isObject(r)
+      ? (r as { min?: number; max?: number })
+      : {};
+    if (!isObject(r) || !(min <= max))
+      report(p.name, 'range', r, 'empty-range', `param "${p.name}": its range holds no value`);
+    // The range is every value the designer accepts, so a typed value outside it contradicts it.
+    else if (!finds(p) && !engineSolved(p) && !holds(p) && (p.value < min || p.value > max))
+      out.push({
+        rule: 'sheet-param',
+        severity: 'warning',
+        message: `${p.name} is typed at ${quantityText(p.value, p.unit)}, outside the range that the sheet accepts for it`,
+        location: p.name,
+      });
+  }
+  const names = doc.params.filter(finds).map((p) => p.name);
+  const order: unknown = doc.findOrder;
+  const complete =
+    Array.isArray(order) && order.length === names.length && names.every((n) => order.includes(n));
+  if (order === undefined ? names.length > 1 : !complete)
+    report(
+      'findOrder',
+      'findOrder',
+      order,
+      'find-order',
+      `"findOrder" must name each value given to the search once: ${names.length ? quoted(names) : 'none is'}`,
+    );
+  return out;
+}
+
 /** The givens' problems, and the params and equations the sizing publishes over. `wiredAsDiode`:
  *  the wires put the device's gate on its drain (see structuralDiode). */
 function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
   const out: QAWarning[] = [];
   if (doc.givens) {
-    const problem = bindProblem(BINDABLE.filter((k) => doc.givens?.[k] !== undefined));
+    const bound = BINDABLE.filter((k) => doc.givens?.[k] !== undefined);
+    const problem = bindProblem(bound);
     if (problem) {
       out.push({
         rule: 'sheet-givens',
         severity: 'error',
         message: `givens ${problem}`,
         location: 'givens',
+        about: { kind: 'entry', field: 'givens', value: bound, problem: 'pair' },
       });
     }
     // Every sized device states its drain voltage. That holds whatever table the sheet is later
     // run on, so it is said here with no table in hand, in the words the sizing fails on. A
     // warning, not an error: the sizing is what refuses the device, and a sheet that is still
     // run reaches it — where the report names the axis to state, so the fix is offered in place.
-    const drain = drainProblem(wiredAsDiode ? { ...doc.givens, diode: true } : doc.givens);
-    if (drain) {
-      out.push({ rule: 'sheet-givens', severity: 'warning', message: drain, location: 'givens' });
+    const asWired = wiredAsDiode ? { ...doc.givens, diode: true } : doc.givens;
+    if (!wiredAsDiode && !statesDrain(doc.givens)) {
+      out.push({
+        rule: 'sheet-givens',
+        severity: 'warning',
+        message: gapsMessage([{ axis: 'vds' }], false, false),
+        location: 'givens',
+        about: { kind: 'entry', field: 'vds', problem: 'no-drain' },
+      });
     }
     // A flag that is not a boolean is not a connection either way; the sizing reads only `true`.
     if (doc.givens.diode !== undefined && typeof doc.givens.diode !== 'boolean') {
@@ -2040,43 +2175,47 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
         severity: 'error',
         message: 'given diode must be true or false',
         location: 'givens',
+        about: { kind: 'entry', field: 'diode', value: doc.givens.diode, problem: 'flag' },
       });
     }
-    // A region names the check the engine adds; any other word would add none, silently.
+    // A region sets the check the engine adds, and `none` leaves it out; any other word would be a
+    // requirement that nothing tests.
     const region: unknown = doc.givens.region;
-    if (region !== undefined) {
-      if (typeof region !== 'string' || !REGIONS.has(region))
-        out.push({
-          rule: 'sheet-givens',
-          severity: 'error',
-          message: 'given region must be "saturation" or "triode"',
-          location: 'givens',
-        });
-      else if (doc.givens.diode === true || wiredAsDiode)
-        out.push({
-          rule: 'sheet-givens',
-          severity: 'error',
-          message:
-            (doc.givens.diode === true
-              ? 'the givens declare a region beside a diode connection'
-              : 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
-                'connection') +
-            ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
-            'leaves open. Drop region',
-          location: 'givens',
-        });
-      // The region check is reported under its own id beside the authored ones, and results are
-      // keyed by id (see engineChecks).
-      if (doc.checks.some((r) => r.id === REGION_CHECK_ID))
-        out.push({
-          rule: 'sheet-check',
-          severity: 'error',
-          message:
-            `check id "${REGION_CHECK_ID}" is the id of the check the givens' region adds — ` +
-            'rename the authored check, or drop it in favour of the region',
-          location: REGION_CHECK_ID,
-        });
-    }
+    if (region !== undefined && (typeof region !== 'string' || !REGIONS.has(region)))
+      out.push({
+        rule: 'sheet-givens',
+        severity: 'error',
+        message: 'given region must be "saturation", "triode" or "none"',
+        location: 'givens',
+        about: { kind: 'entry', field: 'region', value: region, problem: 'region' },
+      });
+    else if (region !== undefined && region !== 'none' && asWired.diode === true)
+      out.push({
+        rule: 'sheet-givens',
+        severity: 'error',
+        message:
+          (doc.givens.diode === true
+            ? 'the givens declare a region beside a diode connection'
+            : 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
+              'connection') +
+          ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
+          'leaves open. Drop region',
+        location: 'givens',
+        about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
+      });
+    // The region check is reported under its own id beside the authored ones, and results are
+    // keyed by id (see engineChecks).
+    if (engineChecks(asWired).length && doc.checks.some((r) => r.id === REGION_CHECK_ID))
+      out.push({
+        rule: 'sheet-check',
+        severity: 'error',
+        message:
+          `check id "${REGION_CHECK_ID}" is the id of the check the engine adds for the region ` +
+          'the device must operate in — rename the authored check, or drop it in favour of the ' +
+          'region',
+        location: REGION_CHECK_ID,
+        about: { kind: 'entry', field: 'id', value: REGION_CHECK_ID, problem: 'reserved' },
+      });
   }
 
   // A param or equation named like a constant shadows it: every expression of the sheet that
@@ -2135,6 +2274,7 @@ function checkProblems(doc: SheetDoc): QAWarning[] {
         severity: 'error',
         message: `duplicate check id "${r.id}" — results are keyed by id, so one of them would silently shadow the other in sweeps and the binding-check badge`,
         location: r.id,
+        about: { kind: 'entry', field: 'id', value: r.id, problem: 'duplicate' },
       });
     }
     checkIds.add(r.id);
@@ -2165,9 +2305,10 @@ function checkProblems(doc: SheetDoc): QAWarning[] {
     if (!CHECK_OPS.has(r.op)) {
       out.push({
         rule: 'sheet-check',
-        severity: 'warning',
+        severity: 'error',
         message: `check "${r.id}" has unknown operator "${r.op}"`,
         location: r.id,
+        about: { kind: 'entry', field: 'op', value: r.op, problem: 'operator' },
       });
     }
     if (r.op === '==' && r.tolPct === undefined) {

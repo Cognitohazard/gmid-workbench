@@ -6,8 +6,9 @@
 
 import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
-import { sliceGrid, orient, interp1, offHull } from '../grid';
-import type { Oriented } from '../grid';
+import { orient, interp1, offHull } from '../grid';
+import { type BiasCurve, isFold, orientBias } from '../lookup';
+import { fineGrid, sliceGrid } from '../read';
 import {
   DERIVED_FORMS,
   compileExpr,
@@ -17,7 +18,7 @@ import {
   metaScalars,
 } from '../derive';
 import { BASE_QUANTITIES } from '../namespace';
-import { formatQuantity } from '../units';
+import { formatQuantity, andList } from '../units';
 
 /** Why a chart draws no curve where X does not move along the sweep, and what to do instead. */
 export const constantXText = (xExpr: string, sweepName: string): string =>
@@ -27,6 +28,18 @@ export const constantXText = (xExpr: string, sweepName: string): string =>
  *  there that is zero, where one is. */
 export const notDrawnText = (n: number, of: number, yExpr: string, zero?: string): string =>
   `${n} of ${of} points are not drawn: ${yExpr} has no value there${zero ? ` (${zero} is 0)` : ''}`;
+
+/** What a chart against gm/ID or V* draws where the table's gm/ID turns back toward weak inversion.
+ *  `at` holds the family values of the curves that do, and is empty on a chart with no family. The
+ *  values are written as the buttons that pick the curves write them. */
+export const foldedText = (famName: string, at: readonly number[]): string => {
+  const base = BASE_QUANTITIES.find((q) => q.key === famName);
+  const where = andList(at.map((v) => formatQuantity(v, base?.unit)));
+  return (
+    `${where ? `At ${base ? famName.toUpperCase() : famName} = ${where}, several` : 'Several'} VGS ` +
+    `give the same gm/ID. The curve shows the one nearest strong inversion, so it has a step.`
+  );
+};
 
 /** Why a chart is drawn on a linear scale where a logarithmic one was asked: how many values are
  *  zero or negative. */
@@ -56,7 +69,7 @@ const percentOf = (pct: number): string =>
   pct > 0 && pct < 1e-3 ? 'under 0.001%' : `${Number(pct.toPrecision(2))}%`;
 
 /**
- * Collapse the named axes of a table — fixing each at a coordinate (interpolated
+ * Collapse the named axes of a table — fixing each at a coordinate (read
  * by sliceGrid, clamped at the edges) — into a lower-dimensional table, keeping
  * identity and metadata. Lets a consumer reduce an N-D table to the shape a tool
  * needs (e.g. an [l × vgs] table for sizeDevice) without hand-rebuilding the type.
@@ -85,7 +98,7 @@ export interface FamilyCurves {
  *
  * `expr` is any expression over the base namespace + constants (e.g. "gm/id",
  * "gm*gds", "2*id/gm"). `fixed` carries the coordinate for each extra axis (vds,
- * vsb, …) — a slider value; coordinates between nodes are interpolated by
+ * vsb, …) — a slider value; coordinates between table points are read by
  * sliceGrid. Throws on a missing axis or an invalid expression. Non-finite
  * expression points pass through as NaN — the consumer decides how to render gaps.
  */
@@ -199,16 +212,21 @@ export function familyCurvesXY(
   // makes a ratio such as gm/gds give none.
   let total = 0;
   let dropped = 0;
+  let points = 0;
   // The side that gave no number first, and a column it reads that is zero there.
   let missingSide: string | undefined;
   let zeroAt: string | undefined;
   const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
   const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
   const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
-  const curveAt = (at: Record<string, number>): Oriented => {
-    const g = sliceGrid(grid, at);
+  // Table points along vgs are close enough together for straight lines. Along any other axis the
+  // read bends visibly between them, so a curve there takes every point of the read.
+  const curveAt = (at: Record<string, number>): BiasCurve => {
+    const slice = sliceGrid(grid, at);
+    const g = sweepName === 'vgs' ? slice : fineGrid(slice);
     const xs = evalColumn(g, cx, scalars);
     const ys = evalColumn(g, cy, scalars);
+    points = Math.max(points, xs.length);
     for (let i = 0; i < xs.length; i++) {
       total++;
       const yOk = Number.isFinite(ys[i]);
@@ -224,11 +242,12 @@ export function familyCurvesXY(
           : (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
       }
     }
-    return orient(xs, ys);
+    if (sweepName !== 'vgs') return orient(xs, ys);
+    return orientBias(g, xExpr, xs, ys);
   };
 
   let famValues: Float64Array;
-  const curves: Oriented[] = [];
+  const curves: BiasCurve[] = [];
   if (famName === null) {
     const at: Record<string, number> = {};
     fixOthers(at, sweepName); // every non-sweep axis fixed (no family held out)
@@ -269,7 +288,7 @@ export function familyCurvesXY(
     if (c.xmin < lo) lo = c.xmin;
     if (c.xmax > hi) hi = c.xmax;
   }
-  const M = lattice > 0 ? lattice : sweepAxis.values.length;
+  const M = lattice > 0 ? lattice : points;
   const span = hi - lo;
   const x = new Float64Array(M);
   for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;
@@ -277,11 +296,18 @@ export function familyCurvesXY(
   // Non-fatal hint: X varies, but so little that the curves squash into a sliver (e.g.
   // gm/ID against an L sweep — gm/ID barely depends on length at a fixed bias).
   const relSpan = span / (Math.abs(hi) + Math.abs(lo) + Number.EPSILON);
+  const folded = curves.map((c) => c.folds?.some(isFold) ?? false);
   const warning = [
     !degenerate && relSpan < NEAR_TOL
       ? `X (${xExpr}) varies only ${percentOf(relSpan * 100)} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
       : '',
     dropped ? notDrawnText(dropped, total, missingSide ?? yExpr, zeroAt) : '',
+    folded.includes(true)
+      ? foldedText(
+          famName ?? '',
+          [...famValues].filter((_, k) => folded[k]),
+        )
+      : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -550,7 +576,7 @@ export function overlayCurvesXY(
   for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;
 
   // double-resample (familyCurvesXY's own lattice → union x) — second-order error on
-  // already-piecewise-linear curves, fine for an overlay; resample from native orient() if exactness ever matters.
+  // piecewise-linear curves, fine for an overlay; resample from native orient() if exactness ever matters.
   const lines: Float64Array[] = [];
   const meta: OverlayLine[] = [];
   const famSet = new Set<number>();
@@ -629,10 +655,11 @@ export function invertX(
   for (const a of grid.axes) {
     if (a.name !== sweepName) at[a.name] = fixed[a.name] ?? a.values[0];
   }
-  const slice = sliceGrid(grid, at);
+  const slice = fineGrid(sliceGrid(grid, at));
   const sweepVals = slice.axes.find((a) => a.name === sweepName)?.values ?? sweepAxis.values;
   const xs = evalColumn(slice, compileExpr(xExpr), metaScalars(table.meta));
-  const o = orient(xs, sweepVals); // ascending by X; ny = matching sweep coordinate
+  // Ascending by X; ny = matching sweep coordinate.
+  const o = sweepName === 'vgs' ? orientBias(slice, xExpr, xs, sweepVals) : orient(xs, sweepVals);
   const v = interp1(o.nx, o.ny, xValue);
   return Number.isFinite(v) ? v : null;
 }
