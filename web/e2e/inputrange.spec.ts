@@ -33,6 +33,11 @@ test('the input range: its ends, what sets them, and what a click opens', async 
   await expect(spoken(sp)).toHaveAccessibleName(
     /^input range from 0\sV to 1\.8\sV, transistor tail leaves saturation below 0\.\d+\sV, transistor in leaves saturation above 1\.\d+\sV, asked for 1 to 1\.35\sV, typed 1\.1\sV$/,
   );
+  // The row stands directly below the saturation of the transistors.
+  const names = sp.locator('.srules tr:not(.rsubrow) > td.name .rid');
+  const texts = await names.allInnerTexts();
+  expect(texts[texts.indexOf('input range') - 1]).toMatch(/^saturation of /);
+
   // The bar shows these two comparisons, so they take no row while they hold.
   await expect(rowsOf(sp, 'cm-not-below')).toHaveCount(0);
   await expect(rowsOf(sp, 'cm-not-above')).toHaveCount(0);
