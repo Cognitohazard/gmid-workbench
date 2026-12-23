@@ -39,12 +39,11 @@
   /* The simplified circuit: a step toward the design, never the design */
   --sim: #4a4f86;
   --sim-tint: #f1f1f8;
-  /* Series: four requirement hues in sheet order, and the advisory line */
+  /* Series: four requirement hues in sheet order */
   --s1: #2a5fc0;
   --s2: #e0662a;
   --s3: #0a9a7c;
   --s4: #a3307a;
-  --advisory: #7a818b;
   /* The soft shadow under a popover */
   --shadow: rgb(0 0 0 / 0.12);
 
@@ -133,7 +132,6 @@
     --s2: #e8743a;
     --s3: #13a886;
     --s4: #c65fd0;
-    --advisory: #7d8590;
     --shadow: rgb(0 0 0 / 0.5);
   }
 }
@@ -167,7 +165,6 @@
   --s2: #e8743a;
   --s3: #13a886;
   --s4: #c65fd0;
-  --advisory: #7d8590;
   --shadow: rgb(0 0 0 / 0.5);
 }
 
@@ -640,8 +637,8 @@ select.sel {
   margin: 0;
 }
 
-/* ---------- Checks table: rows grouped by kind; the kind is the left edge (ink for requirements,
-   grey dashed for advisory, a hairline for physical limits) */
+/* ---------- Checks table: rows in two groups; the left edge tells the group (ink for
+   requirements, a hairline for physical limits) */
 table.ct {
   border-collapse: collapse;
   width: 100%;
@@ -667,13 +664,6 @@ table.ct tr.grp td {
   color: var(--muted);
   padding-top: 0.625rem;
   border-bottom: 1px solid var(--ink);
-}
-table.ct tr.adv td {
-  color: var(--muted);
-}
-table.ct tr.adv td.name {
-  border-left: 2px dashed var(--advisory);
-  padding-left: 0.375rem;
 }
 table.ct tr.req td.name {
   border-left: 2px solid var(--ink);

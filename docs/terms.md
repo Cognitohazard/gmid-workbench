@@ -9,11 +9,12 @@ screen and the key in the sheet file. The last sentence links to the section tha
 in depth. Some terms are architecture rules, so `CLAUDE.md` defines them. Their entries link to
 that definition and do not repeat it.
 
-## Advisory check
+## Advisory requirement
 
-An advisory check is a check that warns of a near miss. It never decides the verdict of a design or
-of a corner. The screen shows it in the group Advisory, and the sheet file writes the check kind
-`advisory`. See [Check kinds](sheet-format.md#check-kinds).
+An advisory requirement is a [requirement](#requirement) that decides nothing. If it fails, the
+verdict of the design stays as it is, and the result names the missed target beside it. On the
+screen, its box under `critical` has no tick. The sheet file writes the check kind `advisory`. See
+[Check kinds](sheet-format.md#check-kinds).
 
 ## Amber
 
@@ -68,8 +69,8 @@ each extensive quantity from this width to the sized width. Sheet expressions re
 
 ## Check
 
-A check is a comparison that a design must satisfy, with a signed margin. Its kind is a requirement,
-a physical limit or an advisory check. The sheet file writes it as one entry of `checks`. See
+A check is a comparison that a design must satisfy, with a signed margin. Its kind is a critical
+requirement, an advisory requirement or a physical limit. The sheet file writes it as one entry of `checks`. See
 [Checks](sheet-format.md#checks-checks).
 
 ## Choice
@@ -128,6 +129,14 @@ a bench. It also names the base condition. The corner run, the sweep, the map an
 view read the same selection. The screen control is `Check at`, and the code type is
 `CornerSelection`. See [Two questions: feasibility, and
 compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Critical check
+
+A critical check decides the verdict. If it fails, the design is non-compliant. If it gives no
+number, the design is undetermined, unless a different critical check fails. A
+[requirement](#requirement) is critical when the designer marks it so. A
+[physical check](#physical-check) is always critical. The code names the two together in
+`isHardCheck`. See [Check kinds](sheet-format.md#check-kinds).
 
 ## Decision
 
@@ -233,11 +242,6 @@ state the drain voltage, and the engine reads the rest from the table. The scree
 device of this sheet. The sheet file writes `givens`. See
 [The givens](sheet-format.md#the-givens-givens).
 
-## Hard check
-
-A hard check is a requirement or a physical limit. A hard check that fails decides the verdict, and
-one that reads `na` fails closed. See [Check kinds](sheet-format.md#check-kinds).
-
 ## Hold
 
 A hold keeps a quantity fixed in a corner check, and re-solves one parameter to keep it there. At
@@ -314,7 +318,7 @@ two are equally near. The screen marks the nominal condition with a star. See
 
 Non-compliant is a verdict of a design and of a sized design. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only a
-hard check that fails makes a design non-compliant.
+critical check that fails makes a design non-compliant.
 
 ## Operating axes
 
@@ -344,7 +348,7 @@ quantity with a lower-case name and is not scaled to the sized width. A name tha
 
 ## Physical check
 
-A physical check is a hard check that must hold for the design to be physically possible, for
+A physical check is a critical check that must hold for the design to be physically possible, for
 example a saturation margin. The screen shows it in the group Physical limits. The sheet file writes
 the check kind `physical`. See [Check kinds](sheet-format.md#check-kinds).
 
@@ -409,9 +413,10 @@ See [The region](sheet-format.md#the-region-region).
 
 ## Requirement
 
-A requirement is a hard check that states the specification of the application, for example a noise
-target. The screen shows it in the group Requirements. The sheet file writes the check kind `spec`.
-As an item kind, a requirement is any check (see [Item](#item)). See [Check
+A requirement is a check that states a target of the application, for example a limit on the noise.
+The number is its target. The designer marks each requirement as critical or advisory, with a box in
+its row of the group Requirements. The sheet file writes the check kind `spec` for a critical
+requirement and `advisory` for an advisory one. As an item kind, a requirement is any check (see [Item](#item)). See [Check
 kinds](sheet-format.md#check-kinds).
 
 ## Residual

@@ -126,6 +126,7 @@ import {
   marginReadable,
   type Item,
   type ItemRef,
+  type MissedRequirement,
   type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
@@ -1853,6 +1854,13 @@ function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
   return [...byKey.values()];
 }
 
+/** The verdicts that say what the design is at a point, so that its numbers may be read there. */
+const MEASURED: ReadonlySet<DesignVerdict | SizedVerdict> = new Set([
+  'feasible',
+  'compliant',
+  'non-compliant',
+]);
+
 /** Every point of `runs` whose checks were measured, in run order, the centre before the range
  *  ends, with the evaluation that measured it — the one walk every margin fold reads. A point
  *  counts where its verdict says what the design is there (feasible, compliant or non-compliant)
@@ -1866,8 +1874,7 @@ function measuredPoints(runs: readonly ConditionRun[]): {
   const out: ReturnType<typeof measuredPoints> = [];
   for (const run of runs)
     run.points.forEach((point, i) => {
-      const v = point.verdict?.verdict;
-      if (v !== 'feasible' && v !== 'compliant' && v !== 'non-compliant') return;
+      if (!point.verdict || !MEASURED.has(point.verdict.verdict)) return;
       // points[0] is the run's own tree; points[i] mirrors result.rangeEnds[i - 1].
       const at = i === 0 ? run.result : run.result?.rangeEnds?.[i - 1];
       if (!at?.items || !isComplete(at)) return;
@@ -1927,6 +1934,62 @@ export function pointBinding(
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
   const c = m && bindingCheck(m.at);
   return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
+}
+
+/** An advisory requirement that decides nothing at a point: it fails there, with its numbers in
+ *  `fails`, or it gives no number. */
+export interface AdvisoryPoint {
+  readonly ref: ItemRef;
+  readonly fails?: MissedRequirement['cause']['data'];
+  /** The condition of that point. */
+  readonly key: ConditionKey;
+  /** The range end of that point; absent at the design's own operating point (the centre). */
+  readonly rangeEnd?: string;
+  /** Whether the point is the one a headline is about: the centre of the run that sized the design,
+   *  or of the first run where none of them did. */
+  readonly atDesign: boolean;
+}
+
+/**
+ * The advisory requirements that a design misses, and those that give no number, over every point
+ * of `runs` whose verdict says what the design is there. Each requirement is listed once: at the
+ * design point where it is missed there, else at the point where it fails worst. A miss at the
+ * design point comes before a miss at a corner, and the largest relative miss comes first.
+ */
+export function advisoryPoints(runs: readonly ConditionRun[]): {
+  readonly missed: readonly AdvisoryPoint[];
+  readonly notCalculated: readonly AdvisoryPoint[];
+} {
+  const unique = uniqueRuns(runs);
+  const home = unique.find((r) => r.design === 'sized') ?? unique[0];
+  const margin = (p: AdvisoryPoint): number => clampMargin(p.fails?.marginPct ?? 0);
+  const sooner = (a: AdvisoryPoint, b: AdvisoryPoint): number =>
+    Number(b.atDesign) - Number(a.atDesign) || margin(a) - margin(b);
+  const missed = new Map<string, AdvisoryPoint>();
+  const notCalculated = new Map<string, AdvisoryPoint>();
+  const keep = (into: Map<string, AdvisoryPoint>, p: AdvisoryPoint): void => {
+    const id = [...p.ref.path, p.ref.name].join('.');
+    const seen = into.get(id);
+    if (!seen || sooner(p, seen) < 0) into.set(id, p);
+  };
+  for (const run of unique)
+    for (const point of run.points) {
+      const v = point.verdict;
+      if (!v || !MEASURED.has(v.verdict)) continue;
+      const at = {
+        key: run.key,
+        ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
+        atDesign: run === home && point.rangeEnd === undefined,
+      };
+      const refOf = ({ kind, path, name }: ItemRef): ItemRef => ({ kind, path, name });
+      for (const m of v.missed ?? []) keep(missed, { ref: refOf(m), fails: m.cause.data, ...at });
+      for (const n of v.notCalculated ?? []) keep(notCalculated, { ref: refOf(n), ...at });
+    }
+  for (const id of missed.keys()) notCalculated.delete(id);
+  return {
+    missed: [...missed.values()].sort(sooner),
+    notCalculated: [...notCalculated.values()].sort(sooner),
+  };
 }
 
 /** Where one check comes closest to failing, or fails worst, over every measured point. */

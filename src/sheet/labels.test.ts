@@ -53,6 +53,16 @@ describe('labels and units of a sheet', () => {
     expect(checkSideText(doc, 'gain-spec', 15)).toBe('23.52\u00a0dB');
     expect(checkSideText(doc, 'margin', 0.1)).toBe('100\u00a0mV');
     expect(checkSideText(doc, 'region', 0.1)).toBe('0.1');
+    // A check inside a block is named by its path, and reads in the units of the block's sheet.
+    const parent: SheetDoc = {
+      title: 'parent',
+      params: [],
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'amp', doc }],
+    };
+    expect(checkSideText(parent, 'amp.gain-spec', 15)).toBe('23.52\u00a0dB');
+    expect(checkSideText(parent, 'gain-spec', 15)).toBe('15');
   });
 
   it('warns of a display unit its quantity does not convert to', () => {

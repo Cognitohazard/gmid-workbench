@@ -555,11 +555,14 @@ export type Attributes =
       readonly hard: boolean;
     };
 
-/** One item's status. A withheld item names the failed items it depends on, nearest first. */
+/** One item's status. A withheld item names the failed items it depends on, nearest first.
+ *  `advisory` marks an item that is not ok and decides nothing: an advisory requirement, an
+ *  equation that only advisory requirements read, or an equation withheld only on such equations
+ *  (markAdvisory in items.ts). */
 export type Status =
   | { readonly status: 'ok'; readonly attributes?: Attributes }
-  | { readonly status: 'failed'; readonly cause: Cause }
-  | { readonly status: 'withheld'; readonly on: readonly WithheldOn[] };
+  | { readonly status: 'failed'; readonly cause: Cause; readonly advisory?: true }
+  | { readonly status: 'withheld'; readonly on: readonly WithheldOn[]; readonly advisory?: true };
 
 export type Item = ItemRef & Status;
 
@@ -805,7 +808,17 @@ export interface Verdict<V extends string = DesignVerdict> {
   /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
    *  undetermined. */
   readonly imposed?: readonly ItemRef[];
+  /** The advisory requirements that fail, with their numbers, where any does. They decide nothing,
+   *  so a feasible design can carry them. */
+  readonly missed?: readonly MissedRequirement[];
+  /** The advisory requirements that give no number, where any does. They decide nothing either. */
+  readonly notCalculated?: readonly ItemRef[];
 }
+
+/** An advisory requirement that fails, with its two sides and its margin. */
+export type MissedRequirement = ItemRef & {
+  readonly cause: Extract<Cause, { kind: 'fails' }>;
+};
 
 /**
  * Why one sample of a sweep, or one cell of a map, has no design to measure: the failed items that
@@ -851,11 +864,18 @@ export const hasNumber = (i: Item): boolean =>
         (c.why === undefined || (i.cause.data as { why?: string }).why === c.why),
     ));
 
+/** Whether an item is not ok and decides nothing: an advisory requirement, or an equation that has
+ *  no number only because of what advisory requirements read (Status.advisory). */
+export const decidesNothing = (i: Item): boolean =>
+  (i.status !== 'ok' && i.advisory === true) ||
+  (i.status === 'failed' && i.cause.kind === 'fails' && !i.cause.data.hard);
+
 /** The items whose number a run does not have: each value, device, search or sheet item that is
  *  withheld, or failed with a cause that leaves no number (hasNumber). Empty where the run is
- *  complete. */
+ *  complete. An equation that only advisory requirements read is left out: the rest of the design
+ *  is calculated without it. */
 export const incompleteOn = (items: readonly Item[]): Item[] =>
-  items.filter((i) => HOLDS_NUMBER.has(i.kind) && !hasNumber(i));
+  items.filter((i) => HOLDS_NUMBER.has(i.kind) && !hasNumber(i) && !decidesNothing(i));
 
 /** Whether a requirement's own margin may be read: it holds, or it fails on the numbers it has. A
  *  requirement that gives no number, is not read or is withheld has no margin to show. The one rule
@@ -934,24 +954,44 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * an item the run imposed at a given value instead of solving gives undetermined, and the verdict
  * names it in `held`, since the point evaluated is not a solution of the sheet:
  *  1. a search failed with "no solution (proved)": infeasible (at a checked point, no operating point);
- *  2. a hard requirement failed with "fails": non-compliant;
- *  3. every item is ok: feasible (at a checked point, compliant) — an advisory requirement that does
- *     not hold is failed, and does not stop this rule, as it gates nothing today; a sheet with no
- *     device and no search reads OPEN_RULINGS.equationOnly;
+ *  2. a critical requirement or a physical limit failed with "fails": non-compliant;
+ *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
+ *     search reads OPEN_RULINGS.equationOnly;
  *  4. otherwise: undetermined, with each failed item and its cause.
+ * No rule reads an item that decides nothing (decidesNothing): an advisory requirement that fails or
+ * gives no number, or an equation that only such requirements read. The verdict lists those
+ * requirements in `missed` and `notCalculated`.
  * Rule 2 before rule 3 is three-valued logic: one requirement that fails decides, whatever else is
  * not known. The sheet is an item, so a sheet that was not read cannot reach rule 3. Withheld items
  * follow from failed ones, which the list already holds.
  */
 export function verdictOf(items: readonly Item[], unread: ReadonlySet<string> = NONE): Verdict {
-  const counted = items.filter((i) => !onlyNotCalculated(i, unread));
+  const counted = items.filter((i) => !decidesNothing(i) && !onlyNotCalculated(i, unread));
   const failed = failedItems(counted);
+  let v: Verdict = { verdict: 'undetermined', failed };
   for (const rule of VERDICT_RULES) {
-    const v = rule(counted, failed);
-    if (v) return v;
+    const by = rule(counted, failed);
+    if (!by) continue;
+    v = by;
+    break;
   }
-  // An advisory requirement that does not hold decides nothing (see failsCause).
-  return { verdict: 'undetermined', failed: blocking(failed) };
+  return { ...v, ...advisoryOf(items) };
+}
+
+/** The advisory requirements of a list that fail, and those that give no number (Verdict). */
+function advisoryOf(items: readonly Item[]): Pick<Verdict, 'missed' | 'notCalculated'> {
+  const missed: MissedRequirement[] = [];
+  const notCalculated: ItemRef[] = [];
+  for (const i of items) {
+    if (i.kind !== 'requirement' || !decidesNothing(i)) continue;
+    const ref = { kind: i.kind, path: i.path, name: i.name };
+    if (i.status === 'failed' && i.cause.kind === 'fails') missed.push({ ...ref, cause: i.cause });
+    else notCalculated.push(ref);
+  }
+  return {
+    ...(missed.length ? { missed } : {}),
+    ...(notCalculated.length ? { notCalculated } : {}),
+  };
 }
 
 const NONE: ReadonlySet<string> = new Set();
@@ -969,15 +1009,10 @@ const onlyNotCalculated = (i: Item, unread: ReadonlySet<string>): boolean =>
 type Failed = (ItemRef & { cause: Cause })[];
 type VerdictRule = (items: readonly Item[], failed: Failed) => Verdict | undefined;
 
-const blocking = (failed: Failed): Failed =>
-  failed.filter((f) => !(f.cause.kind === 'fails' && !f.cause.data.hard));
-
 /** A solved param imposed instead of solved: the point evaluated is not a solution of the sheet. */
 const imposedRule: VerdictRule = (items, failed) => {
   const held = items.filter(isImposed).map((i) => ({ kind: i.kind, path: i.path, name: i.name }));
-  return held.length
-    ? { verdict: 'undetermined', failed: blocking(failed), imposed: held }
-    : undefined;
+  return held.length ? { verdict: 'undetermined', failed, imposed: held } : undefined;
 };
 
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
@@ -993,13 +1028,13 @@ const provedRule: VerdictRule = (_items, failed) => {
 
 /** Rule 2. */
 const failsRule: VerdictRule = (_items, failed) => {
-  const fails = failed.filter((f) => f.cause.kind === 'fails' && f.cause.data.hard);
+  const fails = failed.filter((f) => f.cause.kind === 'fails');
   return fails.length ? { verdict: 'non-compliant', failed: fails } : undefined;
 };
 
 /** Rule 3. */
 const okRule: VerdictRule = (items, failed) =>
-  blocking(failed).length === 0 && items.every((i) => i.status !== 'withheld')
+  failed.length === 0 && items.every((i) => i.status !== 'withheld')
     ? {
         verdict: items.some((i) => i.kind === 'device' || i.kind === 'search')
           ? 'feasible'
@@ -1076,15 +1111,11 @@ export function sizedVerdictOf(
     feasible: 'compliant',
     undetermined: 'undetermined',
   };
-  return {
-    verdict: word[v.verdict],
-    failed: v.failed,
-    ...(v.imposed ? { imposed: v.imposed } : {}),
-  };
+  return { ...v, verdict: word[v.verdict] };
 }
 
-/** A hard requirement's cause, where it does not hold. A requirement that is advisory and does not
- *  hold is failed all the same, with `hard: false`, and decides nothing (verdictOf rule 2). */
+/** The cause of a requirement that does not hold. An advisory one is failed all the same, with
+ *  `hard: false`, and decides nothing (decidesNothing). */
 export const failsCause = (r: {
   kind: CheckKind;
   text: { lhs: string; op: CheckOp; rhs: string };

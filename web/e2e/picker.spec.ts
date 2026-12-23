@@ -332,10 +332,10 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await expect(marked.first()).toContainText(/≈ \d+ caveats?/);
   await expect(marked.first()).toHaveAttribute('title', /at 27\u00a0°C \(assumed\)/);
 
-  // The coarse grid leaves a node of some sheets unsolved. No requirement fails there, so
+  // The coarse grid leaves a node of some sheets unsolved. No critical requirement fails there, so
   // the margin cell shows a dash, and its tooltip gives the smallest margin and its requirement.
   await expect(
-    pk.locator('tr.row td.mar[title^="No requirement fails at this point."]').first(),
+    pk.locator('tr.row td.mar[title^="No critical requirement fails at this point."]').first(),
   ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, at .+\.$/);
 
   expect(errors).toEqual([]);

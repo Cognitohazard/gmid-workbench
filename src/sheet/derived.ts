@@ -4,6 +4,7 @@
 
 import { causeMessage } from './describe';
 import {
+  decidesNothing,
   endEntryNotWellFormed,
   setOf,
   withoutSet,
@@ -137,18 +138,20 @@ export function legacyFeasible(
   );
 }
 
-/** What gates nothing in today's fields though its item is not ok: an equation that gives no
- *  number because it reads a name that is not defined (a warning today, so a sheet can carry an
- *  equation for a column only some tables have), and a design that rests on a level the sheet
- *  marks as assumed (the point has no answer, but feasibility is read on the design as sized). */
+/** What gates nothing in today's fields though its item is not ok: an equation that only advisory
+ *  requirements read (decidesNothing), an equation that gives no number because it reads a name that
+ *  is not defined (a warning today, so a sheet can carry an equation for a column only some tables
+ *  have), and a design that rests on a level the sheet marks as assumed (the point has no answer,
+ *  but feasibility is read on the design as sized). */
 const quietToday = (i: Item): boolean =>
-  i.status === 'failed' &&
-  ((i.kind === 'value' &&
-    i.cause.kind === 'cannot-evaluate' &&
-    i.cause.data.why === 'not-defined') ||
-    (i.cause.kind === 'not-determined' &&
-      i.cause.data.why === 'assumed-level' &&
-      i.cause.data.stage === undefined));
+  (i.kind === 'value' && decidesNothing(i)) ||
+  (i.status === 'failed' &&
+    ((i.kind === 'value' &&
+      i.cause.kind === 'cannot-evaluate' &&
+      i.cause.data.why === 'not-defined') ||
+      (i.cause.kind === 'not-determined' &&
+        i.cause.data.why === 'assumed-level' &&
+        i.cause.data.stage === undefined)));
 
 /** quietToday over a list: also a value withheld only on items that are quiet, as an equation
  *  that reads another whose name is not defined gave no number today without failing anything. */

@@ -357,7 +357,7 @@
     if (c.cause) return c.cause;
     return c.worstMargin
       ? `tightest check: ${checkName(c.path, c.worstMargin.id)}`
-      : 'no hard check could be measured at this point';
+      : 'no critical requirement could be measured at this point';
   }
 
   /** The margin column, and the one case where it must refuse to print a number: when the core
@@ -368,11 +368,11 @@
   }
 
   function marginTitle(c: PickerCandidate): string {
-    if (!c.worstMargin) return 'no hard check could be measured at this point';
+    if (!c.worstMargin) return 'no critical requirement could be measured at this point';
     const at = checkName(c.path, c.worstMargin.id);
-    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${at}`;
+    if (marginSpeaksFor(c)) return `worst critical margin at this point: ${at}`;
     // No requirement fails here, so the margin of one that passes says nothing about the reason.
-    return `No requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
+    return `No critical requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
