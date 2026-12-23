@@ -1604,7 +1604,7 @@ test('discoverability: device bar counts from the first import, child picker lab
   await expect(details).toContainText('nmos_demo');
 });
 
-test('operating range: chips report each range end; an end the solve cannot reach is no answer, with the reason', async ({
+test('operating range: chips report each range end; an end the solve cannot reach is undetermined, with the reason', async ({
   page,
 }) => {
   // The sweep below evaluates the sheet and both range ends at every sample, and the 5T now

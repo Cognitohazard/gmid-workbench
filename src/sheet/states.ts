@@ -133,6 +133,14 @@ export interface NotDeterminedData {
   readonly netlist?: readonly NetlistAbout[];
   /** For a range end that holds a value the design run did not record: the values. */
   readonly unrecorded?: readonly string[];
+  /** For a corner of an operating axis whose high end lies below its low end there: the axis's
+   *  param, and each end as the sheet writes it, with its value at that corner. */
+  readonly reversed?: {
+    readonly param: string;
+    readonly unit?: string;
+    readonly lo: { readonly expression: string; readonly value: number };
+    readonly hi: { readonly expression: string; readonly value: number };
+  };
   /** As NotReadData.stage. */
   readonly stage?: 'validation';
 }
@@ -1060,7 +1068,7 @@ export interface EndList {
  * with a `set` expression that does not parse (cannot-evaluate, `syntax`, with `rangeEnd`), the one
  * case where the evaluation's more specific cause replaces validation's. Undefined where the entry
  * is well formed: a `set` that gives no number at this design is the end's own business, as when it
- * reads a device beyond its table. The one rule the sheet's verdict and its feasibility both read.
+ * reads a device beyond its table.
  */
 export function endEntryNotWellFormed(
   items: readonly Item[] | undefined,

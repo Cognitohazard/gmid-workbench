@@ -278,7 +278,7 @@ def main(argv: list[str]) -> int:
             "sheet": meta["sheet"],
             "variant": meta["variant"],
             "title": net["title"],
-            "feasible": net["feasible"],
+            "verdict": net["verdict"],
             "pinned": meta["plan"]["pinned"],
             "inside": meta["plan"].get("inside", []),
             "problems": meta["plan"]["problems"],

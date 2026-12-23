@@ -154,14 +154,12 @@ describe('the header of a sized netlist', () => {
       ...soft,
       equations: [...soft.equations, { name: 'ghost', expr: 'undeclared_name * 2' }],
     };
-    const header = (d: SheetDoc): [boolean, string] => {
-      const res = runSheet(d, table, undefined, REFS);
-      return [res.feasible, sizedNetlist(d, res).verdict];
-    };
-    expect(header(doc)).toEqual([false, 'non-compliant']);
-    expect(header(soft)).toEqual([true, 'feasible']);
-    // Feasible today, undetermined by its verdict: an equation reads a name no entry declares.
-    expect(header(ghost)).toEqual([true, 'undetermined']);
+    const header = (d: SheetDoc): string =>
+      sizedNetlist(d, runSheet(d, table, undefined, REFS)).verdict;
+    expect(header(doc)).toBe('non-compliant');
+    expect(header(soft)).toBe('feasible');
+    // An equation reads a name no entry declares, and every requirement holds.
+    expect(header(ghost)).toBe('undetermined');
   });
 });
 

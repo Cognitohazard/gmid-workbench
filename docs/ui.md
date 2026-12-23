@@ -566,8 +566,13 @@ check fails, the reason has the form of the line under the title, for example
 in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
 `SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
-there are unknown. The chips, the count and the corner table all read it so (`pointState` in
-`src/corners/index.ts`).
+there are unknown. The chips, the count and the corner table all read the verdict of the point
+(`verdictOf` in `SheetPanel.svelte`).
+
+A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
+of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
+range is not calculated. The count then reads `1 undetermined · 4 not calculated`, so the one place
+that needs a fix stands out.
 
 An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
 says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
