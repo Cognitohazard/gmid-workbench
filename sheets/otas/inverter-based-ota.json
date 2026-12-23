@@ -338,5 +338,6 @@
   "provides": ["Rout", "cgg_in", "I_q"],
   "formatVersion": 2,
   "levels": { "vdd": "VDD", "out": "V_out_dc" },
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "ports": ["in"]
 }

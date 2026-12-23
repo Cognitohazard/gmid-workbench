@@ -1334,8 +1334,11 @@ How each kind is counted:
 | `R` | its current, (V(from) − V(to)) / R from `from` to `to`, where the check gives both ends a trusted voltage (one derived through blocks that close); otherwise its current is unknown, its nodes are not summed, and a note says so. R > 0 |
 | `C` | nothing at DC. C ≥ 0 |
 
-A component's value written as an expression may read params classed `independent` or `assumed`
-and equations of them, never a device quantity, a solved relation or an analysis.
+The value of a resistor or a source, written as an expression, may read params classed `independent`
+or `assumed` and equations of them, never a device quantity, a solved relation or an analysis. A
+capacitor carries no DC current, so its value changes no node voltage and no current. Its value may
+read any param, equation or device quantity of the sheet, such as `CL + in__cgg`. It is refused where
+it reads a name that nothing on the sheet defines, or an analysis.
 
 `ports` are the nodes a parent may connect (see [Naming the nodes](#naming-the-nodes-nodes)): a port
 is never reported as floating, and a port of the sheet the check runs on is not summed. `analyses`
@@ -1496,9 +1499,9 @@ Each device's operating point can be added as comments. The app's export dialog 
 the engine found and refuses it, quoting the engine's reason, for one it did not. The tools
 in `tools/verify` turn the netlist of every library sheet into an ngspice deck that drives nothing
 but the supplies, the inputs and the nodes the sheet leaves to the application, run it, and
-compare the sheet's figures with the simulation. Most load and compensation capacitors a sheet's
-bandwidth figures read are params rather than drawn capacitors, so the deck writer adds those from
-the params; the 5T OTA draws its load as a capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
+compare the sheet's figures with the simulation. The library sheets draw their load and compensation
+capacitors. The deck writer adds the resistors that a sheet's figures read and its wiring does not
+draw, such as a nulling resistor in series with a compensation capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
 states the deck conventions, the bands and the last results.
 
 ## Closing a bias loop (`solveFor`)

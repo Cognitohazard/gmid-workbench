@@ -77,12 +77,13 @@ package beyond the standard library):
   sheet is reported as partly pinned on that wire. So is a port kept by a current hold, other than
   an output. A held wire other than an output that a current hold keeps is reported as held
   inside: the sheet's levels say the application holds it, by a circuit the sheet does not draw.
-- **Loads the figures read and the wiring does not draw.** No library sheet draws a capacitor: the
-  load and compensation capacitors the bandwidth and phase-margin figures read (`CL`, a Miller
-  `Cc` with its `Rz`), and the assumed load resistances some figures read (`gds_load_est`,
-  `R_load`, `R_L`), are params. `gen_decks.py` adds them per sheet from its `AC_LOADS` table: a
-  capacitor carries no DC current, and a resistor is put in series with 1 F, so it is ac-only, and
-  is noiseless (`noisy=0`), so it adds nothing the sheet's noise figure leaves out.
+- **Loads the figures read and the wiring does not draw.** The load and compensation capacitors are
+  elements of the sheets. Two kinds of resistor are not. One is the nulling resistor `Rz` that the
+  two-stage Miller sheets calculate from the transconductance of the second stage. The other is the
+  assumed load resistance that some figures read (`gds_load_est`, `R_load`, `R_L`). `gen_decks.py`
+  adds them from its `UNDRAWN` table. It puts `Rz` in series with the drawn `Cc`, and an assumed
+  load resistance in series with 1 F, so that it is ac-only. Each is noiseless (`noisy=0`), so it
+  adds nothing the sheet's noise figure leaves out.
 - **Analyses.** `.op`; `.ac` from the input (differential for a pair) to the output (differential
   for a pair) with the servo and holds open; `.noise` to the same output, referred to the same
   source; a second `.ac` that injects 1 A at the output (differentially for a pair) with the input

@@ -824,7 +824,8 @@ export const FORMAT_VERSION = 2;
 /**
  * A passive or ideal source between two wires. `I` drives `value` amperes from `between[0]` to
  * `between[1]`; `V` holds V(between[0]) - V(between[1]) = value; `R` and `C` are symmetric. The
- * value is a number or an expression that reads only configuration (see configEligibility). The
+ * value is a number or an expression that reads only configuration (see configEligibility); a `C`
+ * carries no DC current, so its value may read any result too (see capacitorEligibility). The
  * wiring walk reads a `V` as a relation like a placement's and an `I` as a current in the balance;
  * a wire an `R` or a `V` touches carries a current the walk cannot read and is not balanced.
  */

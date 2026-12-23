@@ -200,6 +200,9 @@
   "formatVersion": 2,
   "nodes": { "d": "out", "g": "vg", "s": "in", "b": "gnd" },
   "levels": { "vdd": "VDD", "in": "V_in" },
-  "elements": [{ "name": "rload", "kind": "R", "between": ["vdd", "out"], "value": "R_load" }],
+  "elements": [
+    { "name": "rload", "kind": "R", "between": ["vdd", "out"], "value": "R_load" },
+    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }
+  ],
   "ports": ["vg"]
 }

@@ -939,5 +939,6 @@
     "b": "V_b",
     "bo": "vds_bo"
   },
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "ports": ["vgn", "vgp", "bi"]
 }
