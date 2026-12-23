@@ -94,8 +94,24 @@ its unit. You then never look for its name in a different place.
 **Keep the explanation one click away.** A row has one main line, which holds its name, its value
 and its state. A second line can give the detail that you act on, for example the worst condition of
 a check. No line cuts its text with an ellipsis. The sentence that explains the row opens from a
-`why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is always a
-sentence, because no picture can say why a search found no root.
+`why` button (`Why.svelte`, `.swhy`, `.cwhy`) or from a help mark.
+
+**Show a value or a mark before you write a sentence.** By default, a screen holds labels, values
+with their units, limits and marks, because a designer reads these faster than prose. A label can be
+a short phrase, such as `gain sets it`. For example, a table error shows as `± 1.1 %` beside its
+value, and no sentence says that the value may be wrong. Write a full sentence only for these
+things, and keep it short:
+
+- the verdict, and the answer that a chart or a map gives
+- the reason why a result is undetermined or not calculated, which opens from `why` in a table cell
+- a proof that no design exists
+- a finding that the designer must fix, with the item, what is wrong with it and the fix
+- a question that the designer must answer
+- the result of an action, or the reason why a control or an entry is refused
+
+Any other explanation opens on a click or a key. If it changes nothing that the designer does, leave
+it out. A warning about the data always keeps a mark on the screen, and so does a lesser form of a
+definition. The sentence behind the mark opens the same way.
 
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
