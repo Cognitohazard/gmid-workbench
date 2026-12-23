@@ -97,16 +97,47 @@ test('verdict reason: a name that names a row on the panel brings that row into 
 test('verdict reason: a failed item of a block is told in its card, and the badge links to it', async ({
   page,
 }) => {
+  // An equation gives block in a drain voltage of 1.5 V, which the demo table does not hold (it
+  // ends at 1.2 V). No field holds the 1.5 V, so the block's card is the place that tells it.
+  const quantities = [
+    { name: 'L', value: 5e-7, unit: 'm' },
+    { name: 'I_bias', value: 1e-5, unit: 'A' },
+  ];
+  const sheet = {
+    title: 'Drain at twice a typed voltage',
+    polarity: 'n',
+    formatVersion: 2,
+    params: [...quantities, { name: 'V_half', value: 0.75, unit: 'V', class: 'independent' }],
+    levels: { out: '2*V_half' },
+    ports: ['in'],
+    blocks: [
+      {
+        name: 'in',
+        params: { L: 'L', I_bias: 'I_bias', V_drain: '2*V_half' },
+        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        doc: {
+          title: 'device',
+          polarity: 'n',
+          params: [...quantities, { name: 'V_drain', value: 0.6, unit: 'V' }],
+          givens: { L: 'L', id: 'I_bias', gm_id: '10', vds: 'V_drain' },
+          equations: [],
+          checks: [],
+        },
+      },
+    ],
+    equations: [],
+    checks: [],
+  };
   await page.goto('/');
   await loadDemo(page);
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'drain.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sheet)),
+  });
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'CS amp, current-source load');
-  // A drain voltage the demo table does not hold (it ends at 1.2 V): block in's device is
-  // outside its table.
-  const vds = sp.locator('.svar[data-param="V_out"] .num');
-  await vds.fill('1.5');
-  await vds.blur();
+  await pickSheet(sp, sheet.title);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   // The verdict line names the item once.
   await expect(sp.locator('[data-verdict-reason] .slead .sl')).toHaveCount(1);

@@ -2801,10 +2801,9 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('.sbindrow .bind')).toHaveCount(0);
-  // The reason is the device's own text: what was asked and what the table holds.
-  const reason = sp.locator('[data-verdict-reason]');
-  await expect(reason).toContainText('1.5\u00a0V');
-  await expect(reason).toContainText('1.2\u00a0V');
+  // The field says what was typed and what the table holds.
+  const reason = sp.locator('[data-outside="V_ds"]');
+  await expect(reason).toHaveText('VDS is 1.5\u00a0V. The table has 0\u00a0V to 1.2\u00a0V.');
   // What reads the device is shown as withheld, not as a number from another bias.
   // The values sit behind their own disclosure.
   await sheetTab(sp, 'details');
@@ -2816,7 +2815,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await vds.fill('0.6');
   await vds.blur();
   await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
-  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5\u00a0V');
+  await expect(reason).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });

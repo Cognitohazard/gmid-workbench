@@ -5,13 +5,21 @@
 // down by name — the value the designer typed IS that coordinate, so whether it lies inside the
 // table can be said before anything is evaluated, and said about the field the designer typed.
 // A given written as any other expression is the engine's to read; it reports a read beyond the
-// table itself (SizingReport.outside), and nothing here guesses at it.
+// table itself (SizingReport.outside), and nothing here guesses at it. Those reports also say which
+// typed values a run found outside their tables (typedOutside).
 
-import type { DeviceTable } from '../types';
-import { statedBy } from './depends';
+import type { DeviceTable, OutsideTable } from '../types';
+import { chainOf, setterOf, statedBy } from './depends';
 import { linesOf } from './lines';
+import { meantLength, type MeantLength } from './quantity';
 import { treeOf, type Level } from './structure';
-import { engineSolved, type SheetDoc } from './types';
+import {
+  PATH_SEP,
+  engineSolved,
+  type SheetBlockReport,
+  type SheetDoc,
+  type SheetResult,
+} from './types';
 
 /** A given that names a table axis, by the axis it names. */
 const AXIS_OF_GIVEN: Readonly<Record<string, string>> = {
@@ -49,6 +57,62 @@ export function typedAxisReads(doc: SheetDoc): AxisRead[] {
         : [];
     }),
   );
+}
+
+/** A value that the designer typed and that lies outside the table of a transistor that reads it. */
+export interface TypedOutside {
+  /** The blocks from the top sheet down to the one that holds the value: `[]` for the top sheet. */
+  readonly path: readonly string[];
+  /** Its name there. */
+  readonly param: string;
+  /** What it is, under the name that the table has for it (`l`, `vds`, `gm_id`). */
+  readonly quantity: string;
+  readonly value: number;
+  /** The transistors that read it outside their tables, each with the range that its table holds. */
+  readonly reads: readonly { readonly device: string; readonly held: readonly [number, number] }[];
+  /** The range that all those tables hold; absent where they share no value. */
+  readonly held?: readonly [number, number];
+  /** For a length typed without its prefix: the length that was meant, which all of them hold. */
+  readonly meant?: MeantLength;
+}
+
+/**
+ * Every typed value that `res`, a run of `doc`, found outside a transistor's table, each once and in
+ * the order of the circuit. A voltage that two nodes give and a value that an expression gives have no
+ * single entry to correct, so only the finding about the transistor names them.
+ */
+export function typedOutside(
+  doc: SheetDoc,
+  res: Pick<SheetResult, 'sizing' | 'blocks'>,
+): TypedOutside[] {
+  const tree = treeOf(linesOf(doc));
+  const found = new Map<string, TypedOutside>();
+  const read = (path: readonly string[], o: OutsideTable): void => {
+    const lv = tree.levels.get(path.map((b) => b + PATH_SEP).join(''));
+    const by = lv && setterOf(tree, lv, o.quantity).typed;
+    if (!by) return;
+    const id = `${by.at.path}${by.param} ${o.quantity}`;
+    const reads = [...(found.get(id)?.reads ?? []), { device: path.join('.'), held: o.held }];
+    const lo = Math.max(...reads.map((r) => r.held[0]));
+    const hi = Math.min(...reads.map((r) => r.held[1]));
+    const held = lo <= hi ? ([lo, hi] as const) : undefined;
+    const meant = held && o.quantity === 'l' ? meantLength(o.asked, held) : undefined;
+    found.set(id, {
+      path: chainOf(by.at).map((m) => m.name),
+      param: by.param,
+      quantity: o.quantity,
+      value: o.asked,
+      reads,
+      ...(held ? { held } : {}),
+      ...(meant !== undefined ? { meant } : {}),
+    });
+  };
+  const walk = (at: Pick<SheetBlockReport, 'sizing' | 'blocks'>, path: readonly string[]): void => {
+    for (const o of at.sizing?.outside ?? []) read(path, o);
+    for (const b of at.blocks ?? []) walk(b, [...path, b.name]);
+  };
+  walk(res, []);
+  return [...found.values()];
 }
 
 /** The place of a level in the file: its index in the `blocks` of each sheet on the way down. */

@@ -312,14 +312,14 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
 
   it('names no table where the points a search tried fail on different transistors: no one table is shown to clear them', () => {
     const { item, items } = find(
-      run('multistage/two-stage-cascode-comp-ota.json'),
-      failed('cannot-evaluate', 'V_casco'),
+      run('otas/telescopic-cascode-ota.json'),
+      failed('cannot-evaluate', 'V_tail'),
     );
     const text = describeItem(item, [], { list: items });
     expect(text.fixText).toMatch(/^Declare drain effects ignored/);
     // Its own lines say why: the points tried fail on more than one part.
     expect(text.lines.join(' ')).toMatch(
-      /At V_casco = .*transistor \w+ asks .*At V_casco = .*transistor \w+ asks/,
+      /At V_tail = .*transistor tail asks .*At V_tail = .*transistor in asks/,
     );
   });
 

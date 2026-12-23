@@ -89,9 +89,11 @@ export interface NotReadData {
 
 /** A read beyond a device's table, with what sets the quantity it asked for: the value on the sheet,
  *  where that is one value the designer types, or the nodes, for a voltage between two of them. Ground
- *  is left out of the nodes, because its voltage does not change. */
+ *  is left out of the nodes, because its voltage does not change. `setAbove` counts the sheets from the
+ *  device's own up to the one that holds the value, and is absent where that is its own. */
 export type OutsideTableData = OutsideTable & {
   readonly setBy?: string;
+  readonly setAbove?: number;
   readonly nodes?: readonly string[];
 };
 
