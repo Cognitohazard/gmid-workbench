@@ -78,13 +78,15 @@ Each check gives one of three answers. It is satisfied, it fails, or it cannot b
 
 The result shows an advisory check that fails, but that check does not change the verdict.
 
-The tool then checks the same hardware at each other condition. It sizes the OTA once, at the nominal corner. The result is a [sized design](terms.md#sized-design), with every W and L fixed. A [corner check](terms.md#corner-check) finds its bias point again at each other loaded corner and temperature, and at each end of the operating range. On the OTA, the range ends set `CM_dc` to `CM_lo` and then to `CM_hi`, and the searches for `V_tail` and `mir_err` run again.
+The tool then checks the same hardware at each other condition. It sizes the OTA once, at the nominal corner. The result is a [sized design](terms.md#sized-design), with every W and L fixed. A [corner check](terms.md#corner-check) finds its bias point again at each other loaded corner and temperature, and at each end of the operating range. On the OTA, the range ends set `CM_dc` to `CM_lo` and then to `CM_hi`, and the searches for `V_tail` and `mir_err` run again. Every check is evaluated again at both ends, not only the saturation of the transistors. The gain can fall below its target while every transistor is still saturated.
 
 Each corner check gives its own verdict by the same rules. The four verdicts of a corner check are compliant, non-compliant, no operating point and undetermined. The result gives the worst-case margin of each spec and the point where it occurs. A failure at one corner never changes the feasibility verdict at the nominal corner. [Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance) gives the rules.
 
 ## Design choices and sweeps
 
 After the netlist and the tables, each transistor has two [degrees of freedom](terms.md#degrees-of-freedom). On the OTA, these are the two sizing quantities of each block. Each degree of freedom is set by a typed value, a tie to another device or an equation. For example, `inr` takes the width of `in`, so the pair matches.
+
+The spec sets the scale of the OTA, so no search looks for a width. For a given `CL`, the gain-bandwidth product `GBW` sets the `gm` of the pair. The slew rate `SR` sets the smallest tail current, so the gm/ID of the pair can be at most `4*pi*GBW/SR`. The noise target limits the `gm` of the load relative to the `gm` of the pair. The current and the gm/ID then give each width from the table.
 
 An evaluation never solves for a design choice. A separate routine can explore one, but only when the designer asks for it. A [sweep](terms.md#sweep) gives the choice a trial value, and one complete design is evaluated at each value. The topology picker, which searches the library for an amplifier that meets a typed spec, varies choices in the same way. Each sample is solved from its stated ranges alone, and never from the answer at the sample next to it. So a root that one sample found cannot steer the next one. [Sweeps](sheet-format.md#sweeps) describes the sweeps.
 
