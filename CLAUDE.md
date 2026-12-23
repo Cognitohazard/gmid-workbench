@@ -75,7 +75,7 @@ Each kind of fact is written in one file. Other files link to that file and do n
 - `docs/mostab-format.md` — the CSV format of the device tables
 - `src/namespace.ts` — the one definition of each derived quantity
 
-The calls, the rulings, the roadmap and the known faults are on the private direction page. The reasons for each decision are on the private tour. Neither page is in the repository, so a committed file never repeats what they hold.
+The calls, the rulings, the roadmap and the known faults are on the private direction page. The direction page is not in the repository, so a committed file never repeats what it holds. The reason for a decision goes beside the decision, in the file for its kind.
 
 ## Architecture rules (do not break these)
 
@@ -119,14 +119,14 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
   Do not add a mechanism that a designer does not recognize.
 
-- **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns.
+- **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns, because Svelte then does no work when the chart draws or the cursor moves, which happens up to 60 times a second.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
 - **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result says so. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
 - **Withhold what is not determined.** Sometimes a sheet has a structural problem. The engine then evaluates and shows everything that the problem does not touch. It withholds everything that depends on the problem, and it never shows a stored or default value in its place. The verdict is undetermined, and the result names the problem and its fix. The app and a script get the same result.
 - **QA shows warnings, and never repairs data silently.** Users must be able to trust their data. gm and gds are derivatives, so they are very sensitive to the quality of the sweep. The app flags bad input data so that the user sees it, and it never repairs the data silently. Put new checks in `qa/validate()`. A check must not flag valid data, and this includes signed PMOS data.
 - **Import loses nothing.** Unknown columns go through as numeric quantity columns, with their names in lower case. Unknown `# key: value` metadata scalars stay in `meta.extra`, so the imported table keeps everything that the file had. The required columns are `vgs`, `id` and `gm`.
 - **Use SI units everywhere.** The sign convention is `vsb = -vbs`. The app accepts PMOS exports with signs. It changes the **value columns** (id, gm, gds, …) to magnitudes, and it records the polarity. The swept **axis** columns, for example a negative `vgs`, keep their signs.
-- **The app runs only in the client, with no network after it loads.** Characterization data is often under a non-disclosure agreement (NDA). The offline build in one file is a primary release artifact. Never add a network dependency at run time.
+- **The app runs only in the client, with no network after it loads.** Characterization data is often under a non-disclosure agreement (NDA). The offline build in one file is a primary release artifact. Never add a network dependency at run time. The app ships with no device data, because data from a foundry must not be distributed without its consent.
 
   The app can store data locally in the browser (IndexedDB or localStorage), so that a reload restores the bench. The user interface must show all stored data, and the user must be able to delete it. No data ever leaves the machine, and the app itself sends nothing. The interface for scripts does not limit what a script or an agent reads. The person who runs a script is responsible for where its data goes.
 
@@ -178,28 +178,9 @@ The names of competitors or libraries are correct when they identify real artifa
 
 Public text names no person and links to no private page, because commits and pull requests stay public after the work ends. Leave out personal names, links to claude.ai sessions, projects and private pages, and the attribution lines and trailers that a tool adds by default. The repository's `.claude/settings.json` turns off the commit trailer, the pull request line and the session link that Claude Code adds.
 
-## Project tour (the page that the maintainer reads)
+## Direction page
 
-The maintainer reads this project through a guided tour of its _decisions_. The source of the tour is `[.claude/artifacts/project_tour.html]`. The tour is a private page, and its address is in `[.claude/artifacts/project_tour.url]`. Git ignores that file, but this file is public. To publish the tour again, give that address as `url` to the Artifact tool, so that the page keeps its address. If you publish without the address, the tool makes a new URL, and the page that the maintainer has open no longer gets updates.
+The address of the direction page is in `[.claude/artifacts/direction.url]`. Git ignores that file, but this file is public.
 
-The layout of the tour will change, because it is a live document. It has two tabs. They are the tour (the entries, in order) and the changelog (the state of the bench and the batch log). Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
-
-The calls, the rulings and the roadmap are on the direction page. The direction page is a private document, and its address is in `[.claude/artifacts/direction.url]`. Git ignores that file too. The maintainer decides each call on the direction page.
-
-These things must not change:
-
-- **Each entry explains a decision.** Each entry is a question that a reader who comes back to the project does not know to ask. An example is "why does the code never call the kill-all function of the dependency?" A paragraph answers it, and a path shows where to look. Readers can read the code, but they cannot read the reasons.
-- **The tour is short enough to read at one time.** A reader must be able to read the tour from start to end at one time, because that is how the questions come up. That is the size limit, and there is no correct number of sections. When the tour becomes too long, remove what is no longer a surprise. A doctrine that everyone now accepts can leave the tour, and the plan docs keep it as the archive.
-- **The entries are in order.** Each entry has a link to the next one. A new reader does not know where to click, so the order leads them through the decisions.
-- **The code is correct when the tour disagrees with it.** Fix the tour, not the code.
-- **The font shows what the maintainer can overrule.** Text in monospace is a fact that a machine can check. Text in serif is a judgement, and the maintainer can overrule it.
 - **The calls on the direction page are where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the ruling with the rulings on the direction page. Refer to the section of calls by its heading, never by its number.
-- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the tour or the direction page.
-
-**Update the tour when you finish a batch of commits, not after each commit.** Do it after the review and the test gate, and before you report that the work is done. Update it when the batch changed a doctrine, a contract, a headline number or the list of known faults. A batch of small fixes needs no update. To see if the tour is out of date, run this command:
-
-```bash
-git rev-list --count --since="@$(stat -c %Y [.claude/artifacts/project_tour.html])" HEAD
-```
-
-It prints the number of commits since the last update. Compare that number with what those commits did. It is not a limit to stay under.
+- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the direction page.
