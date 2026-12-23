@@ -886,7 +886,7 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       break;
     }
     case 'block-search':
-      return [t`The relation reads ${nm(r.name)}, which its block finds by a search of its own.`];
+      return [t`The relation reads ${nm(r.name)}, which is solved inside its block.`];
     case 'cycle':
       return [t`${nm(r.name)} reads itself.`];
     case 'level':

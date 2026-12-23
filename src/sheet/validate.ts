@@ -581,8 +581,8 @@ interface TraversalPolicy {
   /** Read the walk's own level (`self`'s) the way that level is solved: its params are inputs
    *  whatever a parent wires into them, so an override there is not followed, and an engine-solved
    *  param of that level is recorded and stopped at instead of followed through its relation. A
-   *  solved param of any OTHER level is followed: a child solves its own inside every evaluation
-   *  of its parent, so it is a function of what its relation reads. */
+   *  solved param of any OTHER level is followed, because its value follows from what its relation
+   *  reads. */
   ownLevel?: boolean;
 }
 
@@ -957,8 +957,8 @@ export interface ExprRoots {
  * (constrained, or carrying solveFor), never X: what this whole-device reading says the relation
  * waits on. The engine's search order does not read it; that is the structural analysis's
  * (searchOrder in structure.ts), which reads a device one quantity at a time. A solved param of a
- * child is crossed rather than stopped at, because the child solves it inside every evaluation of
- * the level. `selfRead` says whether X itself was reached in its own level. A name that resolves to
+ * child is crossed rather than stopped at, because its value follows from what its relation reads.
+ * `selfRead` says whether X itself was reached in its own level. A name that resolves to
  * nothing may be one only the live value set can place, such as a table's pass-through column, so
  * it fails closed: `constraints` then holds every other solved param of the level. Structural and
  * table-free, like dcInputs.

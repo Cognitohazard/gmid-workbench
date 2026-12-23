@@ -2280,7 +2280,7 @@ export type SolveOutcome =
       /** Whether both ends of the stretch searched read the design: each is an end of the range
        *  itself, and neither read a device beyond its table or had one refused. An end stepped in
        *  past a stretch that did not evaluate — a device read beyond its table there, one refused,
-       *  a block's own solve finding nothing — leaves the stretch beyond it unread. */
+       *  a param of a block found by no search — leaves the stretch beyond it unread. */
       endsRead: boolean;
     }
   | { kind: 'not-settled'; unknowns: string[]; why: NotSettledWhy; message: string }

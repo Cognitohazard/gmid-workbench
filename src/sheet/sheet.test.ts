@@ -35,7 +35,7 @@ import {
   sheetSensitivities,
   withParams,
   isHardCheck,
-  SOLVE_EVALUATIONS,
+  DEFAULT_SETTINGS,
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
   SWEEP_POINTS,
@@ -98,6 +98,40 @@ function boundDoc(overrides: Partial<SheetDoc> = {}): SheetDoc {
  *  empty, which leaves the drain voltage out. */
 const given = (bias: Record<string, unknown>, overrides: Partial<SheetDoc> = {}): SheetDoc =>
   boundDoc({ givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', ...bias }, ...overrides });
+
+/** Sheets inside one another, `levels` deep. Each has one solved param that reads the one below it,
+ *  and that one reads what this sheet sets for it (`input`). So each is searched again at every trial
+ *  value of the one above. */
+const nest = (levels: number, input = 'X', k = 0): SheetDoc => {
+  const inner = k < levels - 1;
+  const reads = inner ? `(c${k}__X*0.5 + IN*0.3)` : '(0.2 + IN/3)';
+  return {
+    title: `L${k}`,
+    polarity: 'n',
+    params: [
+      { name: 'IN', value: 0.5 },
+      {
+        name: 'X',
+        value: 0,
+        min: 0,
+        max: 1,
+        designConstraint: {
+          lhs: 'exp(4*X) + X^3',
+          rhs: `exp(4*${reads}*0.9) + (${reads}*0.9)^3`,
+        },
+      },
+    ],
+    blocks: inner
+      ? [{ name: `c${k}`, doc: nest(levels, input, k + 1), params: { IN: input } }]
+      : [],
+    equations: [],
+    checks: [],
+    provides: ['X'],
+  };
+};
+
+/** A budget that a deep nest uses up in a short time. */
+const fewer = { ...DEFAULT_SETTINGS, solveEvaluations: 1000 };
 
 describe('evaluateSheet — spec-first givens', () => {
   it('sizes from a given fT through a sheet, matching sizeDevice exactly', () => {
@@ -565,8 +599,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
   });
 
   it('solves a loop inside a composed child', () => {
-    // evalBlocks recurses through evaluateNode, so a child's own solved param must be found
-    // without the parent knowing anything about it.
+    // The search for a param inside a block needs nothing from the parent: it settles as the
+    // block's sheet does alone.
     const parent: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -585,22 +619,12 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
   });
 
   it('bounds nested solves with one evaluation budget for the whole tree', () => {
-    // A parent's every probe re-solves its child, so nested solves multiply: a search of a
-    // cubic costs about eight probes, and eight levels of them would cost 8^8. With a shared
+    // Each level is searched again at every trial value of the one above it, so a nest multiplies:
+    // a search costs about eight evaluations, and eight levels of them would cost 8^8. With one
     // budget the nest fails closed, quickly, and says the budget ran out rather than that any
     // level has no solution.
-    const leaf = (): SheetDoc => ({
-      title: 'leaf',
-      polarity: 'n',
-      params: [{ name: 'x', value: 1, min: 0, max: 2, solveFor: 'y' }],
-      equations: [{ name: 'y', expr: '0.1*x^3 + 1' }],
-      checks: [],
-      provides: ['y'],
-    });
-    let doc = leaf();
-    for (let i = 0; i < 7; i++) doc = { ...leaf(), blocks: [{ name: `c${i}`, doc }] };
     const t0 = performance.now();
-    const res = evaluateSheet(doc, dev);
+    const res = evaluateSheet(nest(8), dev, undefined, { settings: fewer });
     expect(performance.now() - t0).toBeLessThan(5000);
     expect(res.verdict?.verdict).toBe('undetermined');
     const messages = solveErrors(res);
@@ -608,7 +632,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     for (const m of messages) {
       expect(m).toMatch(
         new RegExp(
-          `The engine stopped after ${SOLVE_EVALUATIONS} calculations, because it reached`,
+          `The engine stopped after ${fewer.solveEvaluations} calculations, because it reached`,
         ),
       );
     }
@@ -3079,21 +3103,18 @@ describe('composition semantics (ratified)', () => {
 
 describe('a solve starved by a SIBLING is not accused of failing', () => {
   // The evaluation budget is shared so nesting cannot multiply the work without bound. The cost
-  // of that is real: a solve that NESTS another re-solves the child on every one of its own
-  // probes, and the product can spend the pool before a later sibling probes at all. What must
-  // not happen is the innocent sibling being told IT has no solution — an author would go and
-  // rewrite a sheet that is fine.
-  const solved = (name: string, blocks?: SheetDoc['blocks']): SheetDoc => ({
-    title: name,
+  // of that is real: where a sheet and its blocks read each other, each is searched again at every
+  // probe of the one above it, and the product can spend the pool before a later sibling probes at
+  // all. What must not happen is the innocent sibling being told IT has no solution — an author
+  // would go and rewrite a sheet that is fine.
+  const victimDoc: SheetDoc = {
+    title: 'victim',
     polarity: 'n',
     params: [{ name: 'x', value: 1, min: 0, max: 2, solveFor: 'fx' }],
     equations: [{ name: 'fx', expr: '0.1*x^3 + 1' }],
     checks: [],
     provides: ['fx'],
-    ...(blocks ? { blocks } : {}),
-  });
-  let eater = solved('eater');
-  for (let i = 0; i < 6; i++) eater = solved('eater', [{ name: `sub${i}`, doc: eater }]);
+  };
 
   const res = evaluateSheet(
     {
@@ -3103,12 +3124,14 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
       equations: [],
       checks: [],
       blocks: [
-        { name: 'eater', doc: eater },
+        { name: 'eater', doc: nest(7), params: { IN: '0.5' } },
         // Alone this lands in a handful of probes.
-        { name: 'victim', doc: solved('victim') },
+        { name: 'victim', doc: victimDoc },
       ],
     },
     dev,
+    undefined,
+    { settings: fewer },
   );
   const victim = res.warnings.find(
     (w) => w.rule === 'sheet-solve' && w.message.startsWith('block "victim"'),
@@ -3126,15 +3149,12 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
   });
 
   it('solves alone', () => {
-    expect(evaluateSheet(solved('victim'), dev).verdict?.verdict).toBe('feasible');
+    expect(evaluateSheet(victimDoc, dev).verdict?.verdict).toBe('feasible');
   });
 
-  it('is evaluated again, and told the budget ran out, when it was read back earlier at plenty', () => {
-    // The same child, with the same inputs, before and after the eater. The first is evaluated;
-    // the second could be read back, but the budget can no longer pay for what evaluating it
-    // costs, so it is evaluated again and stops where a fresh evaluation stops — reading the
-    // first result back would report a solve this tree has no budget left to make.
-    const victim = solved('victim');
+  it('is told the budget ran out where the same block before the eater settled', () => {
+    // The same sheet twice, before and after the eater. Each block has a param of its own, which is
+    // searched for on its own.
     const twice = evaluateSheet(
       {
         title: 'root',
@@ -3143,12 +3163,14 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
         equations: [],
         checks: [],
         blocks: [
-          { name: 'first', doc: victim },
-          { name: 'eater', doc: eater },
-          { name: 'again', doc: victim },
+          { name: 'first', doc: victimDoc },
+          { name: 'eater', doc: nest(7), params: { IN: '0.5' } },
+          { name: 'again', doc: victimDoc },
         ],
       },
       dev,
+      undefined,
+      { settings: fewer },
     );
     const said = (name: string) =>
       twice.warnings.filter(
@@ -3164,38 +3186,12 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
 });
 
 describe('a composed child read back from its tree', () => {
-  // A parent search evaluates its blocks again on every probe; a block whose inputs did not move
-  // is read back from what the tree evaluated before, and reading it back costs no evaluation.
-  // A child whose input is the parent's own solved param is asked for again at the points a
-  // search probes first, whichever parent search asks — so a nest of four of them, which used to
-  // spend the whole budget, now settles on the evaluations it actually makes.
-  const level = (k: number): SheetDoc => {
-    const reads = k < 3 ? `(c${k}__X*0.5 + IN*0.3)` : '(0.2 + IN/3)';
-    return {
-      title: `L${k}`,
-      polarity: 'n',
-      params: [
-        { name: 'IN', value: 0.5 },
-        {
-          name: 'X',
-          value: 0,
-          min: 0,
-          max: 1,
-          designConstraint: {
-            lhs: 'exp(4*X) + X^3',
-            rhs: `exp(4*${reads}*0.9) + (${reads}*0.9)^3`,
-          },
-        },
-      ],
-      blocks: k < 3 ? [{ name: `c${k}`, doc: level(k + 1), params: { IN: 'X' } }] : [],
-      equations: [],
-      checks: [],
-      provides: ['X'],
-    };
-  };
-
+  // The params of a block are found again at each trial value of a parent param that they read. The
+  // values found follow from the params they read alone, so where those stand as they did before, the
+  // values are read back instead of searched for. Without that, a nest of four spends the whole
+  // budget.
   it('settles a nest that re-asks its children the same questions, every level verified', () => {
-    const res = evaluateSheet(level(0), dev);
+    const res = evaluateSheet(nest(4), dev);
     expect(res.solve).toEqual({ kind: 'settled' });
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
@@ -3820,7 +3816,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
 
   it("solves a parent's and a child's design constraints that depend on each other, across levels", () => {
     // Wire A = P and the child's Q = P/2 reads the parent's unknown while the parent's
-    // P = 1 - Q reads the child's. The child solves Q inside every probe of P, which is exact:
+    // P = 1 - Q reads the child's. Q is found again at every trial value of P, which is exact:
     // P + P/2 = 1, so P = 2/3 and Q = 1/3. Nothing is refused, in validation or in evaluation.
     const doc = nested('P');
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
@@ -4627,37 +4623,12 @@ describe('a solve reads only a child whose own solve landed', () => {
   });
 
   it('reports a budget that runs out in a nested chain as the budget, at every level', () => {
-    // Four levels, each solving X with a relation that reads its child's X; the child's input is
-    // the parent's X. The nesting multiplies past the shared budget. Every level says that the engine
-    // reached its limit, and none says that it found no solution, though
-    // the children it read stopped publishing when they ran out. The child's input carries a trace
-    // of the parent's own input, so no child input recurs from one search to the next: a child
-    // result read back would charge nothing, and the nest has to cost what it costs evaluated.
-    const level = (k: number): SheetDoc => {
-      const reads = k < 3 ? `(c${k}__X*0.5 + IN*0.3)` : '(0.2 + IN/3)';
-      return {
-        title: `L${k}`,
-        polarity: 'n',
-        params: [
-          { name: 'IN', value: 0.5 },
-          {
-            name: 'X',
-            value: 0,
-            min: 0,
-            max: 1,
-            designConstraint: {
-              lhs: 'exp(4*X) + X^3',
-              rhs: `exp(4*${reads}*0.9) + (${reads}*0.9)^3`,
-            },
-          },
-        ],
-        blocks: k < 3 ? [{ name: `c${k}`, doc: level(k + 1), params: { IN: 'X + IN/1000' } }] : [],
-        equations: [],
-        checks: [],
-        provides: ['X'],
-      };
-    };
-    const res = evaluateSheet(level(0), dev);
+    // Four levels, each solving X with a relation that reads its child's X. The nesting multiplies
+    // past the shared budget. Every level says that the engine reached its limit, and none says that
+    // it found no solution, though the children it read stopped publishing when they ran out. The
+    // child's input carries a trace of the parent's own input, so no child input recurs from one
+    // search to the next, and no answer found before is read back.
+    const res = evaluateSheet(nest(4, 'X + IN/1000'), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     // The levels below each ran out inside the top's probes; the top's own X was not found, so the
     // block that reads it is not evaluated in the result, and what its probes said of it is not

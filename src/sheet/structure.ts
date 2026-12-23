@@ -1106,20 +1106,19 @@ export function structureOfLines(
 }
 
 /**
- * The order the engine searches a document's own solved params in, one set per step, dependencies
- * first. Each well-determined set of the structural analysis under `assume` is one step; a param
- * the analysis places in no set (in an over- or under-determined part) is a step of its own, read
- * through its own relation, and is ordered among the sets by what it reads like any other, so a
- * step never comes before one it reads. Steps that read each other become one. Each step is cut to
- * the document's own params: a block's params are left out, since the block solves them inside
- * every evaluation of the document, so they are functions of its values, never unknowns beside
- * them.
+ * The order the engine searches the solved params of a document and of its blocks in, one set per
+ * step, dependencies first, each param by its path in the tree (`V_x`, `amp.V_x`). Each
+ * well-determined set of the structural analysis under `assume` is one step; a param the analysis
+ * places in no set (in an over- or under-determined part) is a step of its own, read through its
+ * own relation, and is ordered among the sets by what it reads like any other, so a step never
+ * comes before one it reads. Steps that read each other become one.
  *
- * One reading fails closed. A relation of the document that reads a name nothing on the sheet
- * places, directly or through what it reads, may read anything the evaluation finds under that
- * name: a column of the device's table, say, which rests on the device's whole operating point.
- * Such a relation is taken to read every solved param of the document, so that it is never searched
- * alone ahead of a param it may wait on. Read once per document and list of simplifications.
+ * One reading fails closed. A relation that reads a name nothing on the sheet places, directly or
+ * through what it reads, may read anything the evaluation finds under that name: a column of the
+ * device's table, say, which rests on the device's whole operating point. Such a relation is taken
+ * to read every solved param of the sheet that reads the name and of the sheets above it, so that
+ * it is never searched alone ahead of a param it may wait on. Read once per document and list of
+ * simplifications.
  */
 export const searchOrder = (
   doc: SheetDoc,
@@ -1131,36 +1130,161 @@ export function searchOrderOfLines(
   doc: LinedSheet,
   assume: readonly StructureAssumption[] = [],
 ): string[][] {
-  const key = assume.join('|');
-  const origin = structureOrigin(doc);
-  let byAssume = SEARCH_ORDER.get(origin);
-  if (!byAssume) SEARCH_ORDER.set(origin, (byAssume = new Map()));
-  let order = byAssume.get(key);
-  if (!order) {
-    const own = new Set(doc.params.filter(engineSolved).map((p) => p.name));
-    order = stepsOf(structureOf(doc, assume))
-      .map((s) => s.map((p) => p.replace(/^p:/, '')).filter((p) => own.has(p)))
-      .filter((s) => s.length > 0);
-    byAssume.set(key, order);
-  }
-  return order;
+  return cached(SEARCH_ORDER, doc, assume.join('|'), () =>
+    stepsOf(searchReads(structureOf(doc, assume)), (x) => x.reads),
+  );
 }
 
-/** The steps of searchOrder over a report, by unknown id: the reduced graph (with the fail-closed
- *  reading of readsUnplaced) decomposed, each well-determined set one step and each solved param
- *  outside them one more, in the order they read each other. */
-function stepsOf(r: StructureReport): string[][] {
-  const solved = r.unknowns.filter((u) => u.solved).map((u) => u.id);
-  const top = new Set(r.unknowns.filter((u) => u.solved && u.level === '').map((u) => u.id));
-  const blind = readsUnplaced(r);
-  const relations = Object.entries(r.depends).map(([id, reads]) => ({
-    id,
-    reads: blind.has(id) ? solved.filter((u) => reads.includes(u) || top.has(u)) : reads,
-  }));
+/** The solved params of one sheet of the tree that are found together, by path. */
+export interface SearchStep {
+  /** The sheet that holds them, as a prefix of their paths: `''` at the top, `amp.` for a block. */
+  readonly path: string;
+  readonly names: readonly string[];
+  /** What is found again at each trial of one of them. Steps one after the other can share it. */
+  readonly inside?: SearchInside;
+}
+
+/** The values in the blocks below some params that wait on one of those params, and that one of them
+ *  waits on in turn. */
+export interface SearchInside {
+  readonly steps: readonly SearchStep[];
+  /** The other solved params that their relations read: the values found follow from these alone. */
+  readonly reads: readonly string[];
+}
+
+/**
+ * The searches that find the params `among` of a document and of its blocks, with every other one
+ * known: the sets of searchOrder, each cut where it spans sheets.
+ *
+ * A block is evaluated whole. It is evaluated only where every value its parent sets for it has a
+ * number, and what it provides is read only where each of its own params has been found. So a value
+ * of a block can wait on a value of its parent, and that one on the block, also where neither reads
+ * the other. Of the params that wait on each other so, those of the sheet nearest the top are
+ * searched, set by set in the order of searchOrder. At each of their trials the ones in the blocks
+ * below are found again (SearchStep.inside), in the order this gives for them with the outer values
+ * known.
+ *
+ * A loop of three or more values that runs through blocks needs that: searching one value at a time
+ * in turn does not close it within the few repetitions a set is given.
+ */
+export function searchPlan(
+  doc: LinedSheet,
+  assume: readonly StructureAssumption[],
+  among: readonly string[],
+): readonly SearchStep[] {
+  return cached(SEARCH_PLAN, doc, `${assume.join('|')}:${among.join()}`, () => {
+    const all = searchReads(structureOf(doc, assume));
+    const plan = (names: readonly string[]): SearchStep[] => {
+      const relations = all.filter((x) => names.includes(x.own));
+      return stepsOf(relations, (x) => [...x.reads, ...x.waits]).flatMap((set) => {
+        const depth = (id: string): number => id.split(PATH_SEP).length;
+        const least = Math.min(...set.map(depth));
+        const path = sheetOf(set.find((n) => depth(n) === least) as string);
+        const below = set.filter((n) => sheetOf(n) !== path);
+        if (!below.length) return [{ path, names: set }];
+        const read = relations.filter((x) => below.includes(x.own)).flatMap((x) => x.reads);
+        const inside = {
+          steps: plan(below),
+          reads: [...new Set(read)].filter((n) => !below.includes(n)),
+        };
+        const within = relations.filter((x) => set.includes(x.own));
+        return stepsOf(within, (x) => x.reads)
+          .map((step) => step.filter((n) => sheetOf(n) === path))
+          .filter((step) => step.length)
+          .map((step) => ({ path, names: step, inside }));
+      });
+    };
+    const steps = plan(among);
+    // Anything the analysis has no relation for is searched last, alone.
+    const placed = new Set(all.map((x) => x.own));
+    const left = among.filter((n) => !placed.has(n));
+    return [...steps, ...left.map((n) => ({ path: sheetOf(n), names: [n] }))];
+  });
+}
+const SEARCH_ORDER = new WeakMap<LinedSheet, Map<string, string[][]>>();
+const SEARCH_PLAN = new WeakMap<LinedSheet, Map<string, SearchStep[]>>();
+
+/** The path of the sheet that holds a solved param, as a prefix (SearchStep.path). */
+export const sheetOf = (id: string): string => id.slice(0, id.lastIndexOf(PATH_SEP) + 1);
+
+/** What `all` holds for a document under `key`, read once per document object. */
+function cached<T>(
+  all: WeakMap<LinedSheet, Map<string, T>>,
+  doc: LinedSheet,
+  key: string,
+  read: () => T,
+): T {
+  const origin = structureOrigin(doc);
+  let byKey = all.get(origin);
+  if (!byKey) all.set(origin, (byKey = new Map()));
+  let known = byKey.get(key);
+  if (known === undefined) byKey.set(key, (known = read()));
+  return known;
+}
+
+/** A solved relation as the search order reads it. */
+interface SearchRelation {
+  readonly id: string;
+  /** The param it is about, by its path in the tree. */
+  readonly own: string;
+  /** The solved params it reads, by path. */
+  readonly reads: readonly string[];
+  /** The solved params it waits on without reading them (see searchPlan). */
+  readonly waits: readonly string[];
+}
+
+/** The solved relations of a report, in document order. */
+function searchReads(r: StructureReport): SearchRelation[] {
+  const solved = r.unknowns.filter((u) => u.solved);
+  const level = new Map(r.unknowns.map((u) => [u.id, u.level]));
+  const isSolved = new Set(solved.map((u) => u.id));
+  const at = (x: StructureRelation): string => x.at ?? x.level;
+  const unplacedIn = restsOn(r, (x) => (x.unplaced ? [at(x)] : []));
+  /** The solved params of the block that a quantity `v` is read out of, by a relation at `from`. */
+  const withBlock = (v: string, from: string): string[] => {
+    const below = level.get(v) ?? '';
+    if (below === from || !below.startsWith(from)) return [];
+    const block = below.slice(0, below.indexOf(PATH_SEP, from.length) + 1);
+    return solved.filter((u) => u.level.startsWith(block)).map((u) => u.id);
+  };
+  const waitsOn = restsOn(r, (x) =>
+    x.reads
+      .filter((v) => v !== x.determines)
+      .flatMap((v) => [...(isSolved.has(v) ? [v] : []), ...withBlock(v, at(x))]),
+  );
+  const setFor = r.relations.filter((x) => x.determines !== null && at(x) !== x.level);
+  return r.relations
+    .filter((x) => x.determines === null)
+    .map((x) => {
+      const levels = [...unplacedIn(x)];
+      const depends = r.depends[x.id] ?? [];
+      const reads = solved
+        .filter((u) => depends.includes(u.id) || levels.some((l) => l.startsWith(u.level)))
+        .map((u) => u.id);
+      const forBlock = setFor.filter((s) => x.level.startsWith(s.level));
+      const waits = [x, ...forBlock].flatMap((s) => [...waitsOn(s)]);
+      return { id: x.id, own: x.about, reads: reads.map(pathOf), waits: waits.map(pathOf) };
+    });
+}
+/** A solved param's path in the tree, from its unknown's id. */
+const pathOf = (id: string): string => id.slice('p:'.length);
+
+/** The steps that find the params some solved relations are about, by path: the graph `readsOf` gives
+ *  decomposed, each well-determined set one step and each param outside them one more, in the order
+ *  they read each other. */
+function stepsOf(
+  relations: readonly SearchRelation[],
+  readsOf: (x: SearchRelation) => readonly string[],
+): string[][] {
   // A solved relation is tried against its own param first, as the analysis tries it.
-  const ownParam = new Map<string, string>();
-  for (const x of r.relations) if (x.determines === null) ownParam.set(x.id, `p:${x.about}`);
-  const d = decomposeGraph({ unknowns: solved, relations }, ownParam);
+  const ownParam = new Map(relations.map((x) => [x.id, x.own]));
+  // In the order the document lists them, which the searches of a set take.
+  const solved = [...new Set(ownParam.values())];
+  const graph = relations.map((x) => {
+    const reads = new Set(readsOf(x));
+    return { id: x.id, reads: solved.filter((u) => reads.has(u)) };
+  });
+  const d = decomposeGraph({ unknowns: solved, relations: graph }, ownParam);
   // The steps before ordering: the sets, then each param left out, each by its first param.
   const steps: string[][] = [...d.components];
   const placed = new Set(steps.flat());
@@ -1177,7 +1301,7 @@ function stepsOf(r: StructureReport): string[][] {
   const edges = new Map<string, string[]>();
   const matchedTo = new Map<string, string>();
   for (const [u, rel] of d.matching) matchedTo.set(rel, u);
-  for (const x of relations) {
+  for (const x of graph) {
     const at = stepOf.get(matchedTo.get(x.id) ?? ownParam.get(x.id) ?? '');
     if (at === undefined) continue;
     const to = edges.get(at) ?? [];
@@ -1197,41 +1321,29 @@ function stepsOf(r: StructureReport): string[][] {
       .sort((a, b) => (rank.get(a) as number) - (rank.get(b) as number)),
   );
 }
-/** The top level's solved relations that read a name the analysis could not place
- *  (StructureRelation.unplaced), in their own expression or through a relation they read. */
-function readsUnplaced(r: StructureReport): Set<string> {
-  if (!r.unresolved.length) return new Set();
-  const direct = (x: StructureRelation): boolean => x.unplaced === true;
-  // The unknowns that rest on such a name, directly or through others, grown until nothing more is
-  // reached: what a relation determines, and a block's solved param whose own relation reads one,
-  // since the block solves it from that relation inside every evaluation of its parent.
-  const tainted = new Set<string>();
+
+/** What each relation of a report rests on: `own` of it, and of each relation that determines what
+ *  it reads, grown until nothing more is reached. */
+function restsOn(
+  r: StructureReport,
+  own: (x: StructureRelation) => readonly string[],
+): (x: StructureRelation) => Set<string> {
+  const rests = new Map<string, Set<string>>();
+  const of = (x: StructureRelation): Set<string> =>
+    new Set([...own(x), ...x.reads.flatMap((v) => [...(rests.get(v) ?? [])])]);
   for (let grew = true; grew;) {
     grew = false;
     for (const x of r.relations) {
-      const rests = x.determines ?? (x.level !== '' ? `p:${x.about}` : undefined);
-      if (
-        rests !== undefined &&
-        !tainted.has(rests) &&
-        (direct(x) || x.reads.some((v) => tainted.has(v)))
-      ) {
-        tainted.add(rests);
+      if (x.determines === null) continue;
+      const all = of(x);
+      if (all.size > (rests.get(x.determines)?.size ?? 0)) {
+        rests.set(x.determines, all);
         grew = true;
       }
     }
   }
-  const out = new Set<string>();
-  for (const x of r.relations)
-    if (
-      x.determines === null &&
-      x.level === '' &&
-      (direct(x) || x.reads.some((v) => tainted.has(v)))
-    )
-      out.add(x.id);
-  return out;
+  return of;
 }
-
-const SEARCH_ORDER = new WeakMap<LinedSheet, Map<string, string[][]>>();
 
 /** The structural analysis of a document under some simplifications, without tables, read once
  *  per document object and list of simplifications: what the engine's search order and its
@@ -1240,13 +1352,9 @@ export function structureOf(
   doc: LinedSheet,
   assume: readonly StructureAssumption[] = [],
 ): StructureReport {
-  const key = assume.join('|');
-  const origin = structureOrigin(doc);
-  let byAssume = STRUCTURE_OF.get(origin);
-  if (!byAssume) STRUCTURE_OF.set(origin, (byAssume = new Map()));
-  let report = byAssume.get(key);
-  if (!report) byAssume.set(key, (report = structureOfLines(doc, { assume: [...assume] })));
-  return report;
+  return cached(STRUCTURE_OF, doc, assume.join('|'), () =>
+    structureOfLines(doc, { assume: [...assume] }),
+  );
 }
 const STRUCTURE_OF = new WeakMap<LinedSheet, Map<string, StructureReport>>();
 
