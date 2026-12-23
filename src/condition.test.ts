@@ -113,21 +113,29 @@ describe('importing without naming dimensions', () => {
   const fixture = (path: string): string =>
     readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
 
-  it('gives every existing fixture the corner-and-temperature condition and the same fills', () => {
-    for (const [path, condition, filled] of [
-      ['../web/e2e/fixtures/sample.mostab.csv', { corner: 'tt', temp: 27 }, undefined],
-      ['../web/e2e/fixtures/sample-fab.mostab.csv', { corner: 'tt', temp: 27 }, undefined],
-      ['../web/e2e/fixtures/single-l.mostab.csv', { corner: 'tt', temp: 27 }, undefined],
-      [
-        '../tools/__fixtures__/medwatt_demo.mostab.csv',
-        { corner: 'tt', temp: 27 },
-        ['corner', 'temp'],
-      ],
+  it('gives every existing fixture its declared corner-and-temperature condition, with no fills', () => {
+    for (const [path, condition] of [
+      ['../web/e2e/fixtures/sample.mostab.csv', { corner: 'tt', temp: 27 }],
+      ['../web/e2e/fixtures/sample-fab.mostab.csv', { corner: 'tt', temp: 27 }],
+      ['../web/e2e/fixtures/single-l.mostab.csv', { corner: 'tt', temp: 27 }],
     ] as const) {
       const { table } = importOk(fixture(path), { filename: path.split('/').pop() });
       expect(table.id).toEqual({ device: table.id.device, condition });
-      expect(table.meta.filled).toEqual(filled);
+      expect(table.meta.filled).toBeUndefined();
     }
+  });
+
+  it('fills in the corner and temperature a file leaves out, and says so as information', () => {
+    const r = importMostab(file({ device: 'n' }));
+    if (!r.ok) throw new Error(JSON.stringify(r.errors));
+    const [table] = r.dataset.tables;
+    expect(table.id).toEqual({ device: 'n', condition: { corner: 'tt', temp: 27 } });
+    expect(table.meta.filled).toEqual(['corner', 'temp']);
+    const said = r.dataset.warnings.filter((w) => w.rule === 'no-corner' || w.rule === 'no-temp');
+    expect(said.map((w) => [w.rule, w.severity])).toEqual([
+      ['no-corner', 'info'],
+      ['no-temp', 'info'],
+    ]);
   });
 
   it('keeps a round-tripped demo table at its own condition', () => {

@@ -311,7 +311,7 @@ def build_deck(
 def _g(x: float) -> str:
     """A 6 sig-fig number for decks and generated tables (-0.0 normalised); a
     non-finite value passes through as 'inf'/'nan' for the QA gate to catch."""
-    return fmt_num(x, 6, allow_nonfinite=True)
+    return fmt_num(x, 6)
 
 
 # ---- PDK registry (sky130 + gf180 verified; IHP pending OSDI build) ----
