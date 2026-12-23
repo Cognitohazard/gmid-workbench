@@ -21,8 +21,11 @@ import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { unwiredDevices } from '../sheet/nodes';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
+import { grouped, isMirror } from '../sheet/matched';
+import { amount, known, over, parallel, same, sum, times, type Amount } from './amount';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
-import type { CircuitElement, CircuitValue, SpiceCircuit, Statement } from './types';
+import { isProbe, probesJoined } from './probes';
+import type { SpiceCircuit, Statement } from './types';
 
 /** A size or a value. Without a number it is known by its text only, and two equal texts are equal. */
 export interface Size {
@@ -224,54 +227,14 @@ const RATIO_TOL = 0.01;
 /** Where a transistor of the sheet has no partner, the share of its transistors that those without a
  *  partner on both sides may come to. Above it, the netlist is another circuit. */
 const MAX_LEFT = 1 / 2;
-/** How far apart two sizes of one sheet may be and still be equal, for the rounding of a search. */
-const EQUAL_TOL = 1e-6;
 /** Of the assignments that fit equally well, how many are read for what they have in common. */
 const MAX_READ = 64;
-
-// ---------------------------------------------------------------------------------------------
-// Quantities known by a number or by a text
-// ---------------------------------------------------------------------------------------------
-
-/** A number times a unit. The unit is the text of a value that the file does not determine, and it is
- *  empty for a number, so `{w1}` twice in parallel is 2 of the unit `w1`. */
-interface Amount {
-  readonly n: number;
-  readonly unit: string;
-}
-
-const amount = (v: CircuitValue | undefined): Amount | undefined =>
-  v === undefined
-    ? undefined
-    : v.value !== undefined
-      ? { n: v.value, unit: '' }
-      : { n: 1, unit: v.text.toLowerCase() };
-
-const times = (a: Amount | undefined, b: Amount | undefined): Amount | undefined =>
-  a && b ? { n: a.n * b.n, unit: [a.unit, b.unit].filter(Boolean).join('*') } : undefined;
-const over = (a: Amount | undefined, b: Amount | undefined): Amount | undefined =>
-  a && b
-    ? a.unit === b.unit
-      ? { n: a.n / b.n, unit: '' }
-      : { n: a.n / b.n, unit: b.unit ? `${a.unit || 1}/${b.unit}` : a.unit }
-    : undefined;
-const sum = (xs: readonly (Amount | undefined)[]): Amount | undefined =>
-  xs.reduce((a, b) => (a && b && a.unit === b.unit ? { n: a.n + b.n, unit: a.unit } : undefined));
-const parallel = (xs: readonly (Amount | undefined)[]): Amount | undefined => {
-  if (xs.length === 1) return xs[0];
-  const g = sum(xs.map((x) => (x && !x.unit ? { n: 1 / x.n, unit: '' } : undefined)));
-  return g && { n: 1 / g.n, unit: '' };
-};
-const same = (a: Amount | undefined, b: Amount | undefined, tol = EQUAL_TOL): boolean =>
-  !!a && !!b && a.unit === b.unit && Math.abs(a.n - b.n) <= tol * Math.abs(b.n);
 
 const sizeOf = (a: Amount | undefined): Size | undefined =>
   a &&
   (a.unit === ''
     ? { value: a.n, text: String(a.n) }
     : { text: a.n === 1 ? a.unit : `${a.n}*${a.unit}` });
-const known = (x: number | undefined): Amount | undefined =>
-  x !== undefined && Number.isFinite(x) ? { n: x, unit: '' } : undefined;
 
 // ---------------------------------------------------------------------------------------------
 // Preparing the two sides
@@ -300,18 +263,6 @@ interface Side {
   components: Component[];
 }
 
-/** Items with an equal key joined into one, in the order of their first. */
-function grouped<T>(items: readonly T[], key: (x: T) => string): T[][] {
-  const by = new Map<string, T[]>();
-  for (const x of items) {
-    const k = key(x);
-    const had = by.get(k);
-    if (had) had.push(x);
-    else by.set(k, [x]);
-  }
-  return [...by.values()];
-}
-
 /** Transistors of one type, model and length on the same nodes are one transistor of their whole
  *  width, whichever end is drawn as the drain. A length that is not known joins only the placements of
  *  one device, which share it. */
@@ -325,7 +276,7 @@ function joinDevices(devices: readonly Device[], device: (d: Device) => string):
       d.nodes.b,
       [d.nodes.d, d.nodes.s].sort(),
     ]);
-  return grouped(devices, key).map((ds) => ({
+  return [...grouped(devices, key).values()].map((ds) => ({
     ...ds[0],
     names: ds.flatMap((d) => d.names),
     W: sum(ds.map((d) => d.W)),
@@ -341,7 +292,7 @@ function joinComponents(components: readonly Component[]): Component[] {
     JSON.stringify([c.kind, either(c) ? [...c.nodes].sort() : c.nodes]);
   const joined = (c: Component): boolean => 'RCI'.includes(c.kind) && c.nodes.length === 2;
   return [
-    ...grouped(components.filter(joined), key).map((cs) => ({
+    ...[...grouped(components.filter(joined), key).values()].map((cs) => ({
       ...cs[0],
       names: cs.flatMap((c) => c.names),
       value: (cs[0].kind === 'R' ? parallel : sum)(cs.map((c) => c.value)),
@@ -385,29 +336,12 @@ function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']
   };
 }
 
-/** Whether a source is a current probe: 0 V at DC, and nothing else. */
-const isProbe = (e: CircuitElement): boolean => e.kind === 'V' && e.value?.value === 0 && !e.varies;
-
 /** The netlist with the two nodes of every current probe as one, and with parallel parts joined.
  *  `placed` has its transistors before they are joined. */
 function netlistSide(
   circuit: SpiceCircuit,
 ): Side & { placed: Device[]; nodes: ComparedNode[]; keyOf: KeyOf } {
-  const order = new Map(circuit.nodes.map((n, i) => [n.key, i]));
-  const ports = new Set(circuit.ports);
-  // The node that a group is named by: ground, then a port, then the first in the file.
-  const rank = (k: string): number =>
-    k === '0' ? -1 : (order.get(k) ?? Infinity) + (ports.has(k) ? 0 : circuit.nodes.length);
-  const parent = new Map<string, string>();
-  const keyOf: KeyOf = (k) => {
-    let r = k;
-    for (let up = parent.get(r); up !== undefined; up = parent.get(r)) r = up;
-    return r;
-  };
-  for (const e of circuit.elements.filter(isProbe)) {
-    const [a, b] = e.between.map(keyOf);
-    if (a !== b) parent.set(...(rank(a) < rank(b) ? ([b, a] as const) : ([a, b] as const)));
-  }
+  const { keyOf, rank } = probesJoined(circuit);
   const line = (p: Statement): Statement[] => [{ line: p.line, text: p.text }];
   const devices = circuit.transistors.flatMap((t): Device[] => {
     if (!t.polarity) return [];
@@ -461,7 +395,7 @@ function netlistSide(
     placed: devices,
     devices: joinDevices(devices, (d) => d.names[0]),
     components: joinComponents(components),
-    nodes: grouped(circuit.nodes, (n) => keyOf(n.key)).map((ns) => ({
+    nodes: [...grouped(circuit.nodes, (n) => keyOf(n.key)).values()].map((ns) => ({
       key: keyOf(ns[0].key),
       name: [...ns]
         .sort((a, b) => rank(a.key) - rank(b.key))
@@ -793,10 +727,9 @@ function relationsOf(devices: readonly Device[]): Relation[] {
     devices.slice(a + 1).flatMap((y, k): Relation[] => {
       const b = a + 1 + k;
       if (x.polarity !== y.polarity) return [];
-      const gate = x.nodes.g === y.nodes.g;
-      const source = x.nodes.s === y.nodes.s;
-      if (gate && source) return [{ kind: 'mirror', a, b }];
-      return (gate || source) && same(x.W, y.W) && same(x.L, y.L) ? [{ kind: 'pair', a, b }] : [];
+      if (isMirror(x, y)) return [{ kind: 'mirror', a, b }];
+      const shared = x.nodes.g === y.nodes.g || x.nodes.s === y.nodes.s;
+      return shared && same(x.W, y.W) && same(x.L, y.L) ? [{ kind: 'pair', a, b }] : [];
     }),
   );
 }
@@ -994,13 +927,17 @@ function deviceTypesIn(
   };
   const found = sheet.devices.map((d, i) => {
     const partners = [...new Set(matches.flatMap((m) => m[i]?.to ?? []))].sort((a, b) => a - b);
-    const models = grouped(partners, (j) => (netlist.devices[j].model ?? '').toLowerCase());
+    const models = [
+      ...grouped(partners, (j) => (netlist.devices[j].model ?? '').toLowerCase()).values(),
+    ];
     return { d, models };
   });
   const one = found.filter((x) => x.models.length === 1);
-  const pairs = grouped(one, ({ d, models: [[j]] }) =>
-    JSON.stringify([d.model, netlist.devices[j].model].map((m) => m?.toLowerCase())),
-  );
+  const pairs = [
+    ...grouped(one, ({ d, models: [[j]] }) =>
+      JSON.stringify([d.model, netlist.devices[j].model].map((m) => m?.toLowerCase())),
+    ).values(),
+  ];
   return {
     in: pairs.map((xs): DeviceTypePair => {
       const { model } = xs[0].d;
