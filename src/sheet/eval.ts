@@ -60,7 +60,7 @@ import {
   type StructureFinding,
 } from './gate';
 import { typedVoltages } from './depends';
-import { duplicateNames, netlistRefused } from './validate';
+import { duplicateNames } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import { hasDesign, type Cause, type SizedVerdict, type Item, type Verdict } from './states';
@@ -86,14 +86,9 @@ import {
   type LinedSheet,
   type TransistorLine,
 } from './lines';
-import {
-  formatProblems,
-  STANDALONE,
-  statedTwice,
-  unwalkedReport,
-  withNodes,
-  withoutWalk,
-} from './nodes';
+import { formatProblems } from './nodes';
+import { rangesOfTree } from './ranges';
+import { repeatedStatements, unwalkedReport } from './wiring';
 import type {
   SheetBlockReport,
   SheetDoc,
@@ -109,10 +104,7 @@ import {
   declaresSimplification,
   unknownOf,
   tolAt,
-  tablesBelow,
-  rangesOfTree,
   relationSides,
-  fieldOf,
   sidesUnit,
   tolOf,
   type Solution,
@@ -317,7 +309,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   // A sized design's lines are rewritten by the hold (its width fixed, its gate voltage read from
   // the table), which can turn a loop the author wrote as an identity into one of two statements:
   // the count reads the design as written, at the design point.
-  const wiring = options.cornerCheck ? [] : wiringFindings(asked, graph);
+  const wiring = options.cornerCheck ? [] : wiringFindings(asked, circuit);
   if (!wiring.length) return gates;
   const top = gates.levels.get('') ?? NOTHING_WITHHELD;
   const problems = [...top.problems, ...wiring];
@@ -335,29 +327,24 @@ const NOTHING_WITHHELD: StructureGate = {
 };
 
 /**
- * The loops of the wiring that state a wire twice (statedTwice), as findings of the structure gate:
- * read at the top of the full circuit, where the wiring check runs, with the devices' tables as the
- * evaluation resolves them. A loop reads only unknowns that read no solved param. Read once per
- * graph, table and resolver, because the axes of a block's table set the signs of its device's
- * relations.
+ * The nodes that the netlist states twice (repeatedStatements), as findings of the structure gate, read
+ * on the full circuit with the tables of its transistors. Read once per graph, table and resolver.
  */
-function wiringFindings(asked: Asked, graph: CircuitGraph): readonly StructureFinding[] {
-  const { doc, table, resolveDevice } = asked;
+function wiringFindings(asked: Asked, circuit: Circuit): readonly StructureFinding[] {
+  const { table, resolveDevice } = asked;
+  const { graph } = circuit;
   let byTable = WIRING_FINDINGS.get(graph);
   if (!byTable) WIRING_FINDINGS.set(graph, (byTable = new WeakMap()));
   let byResolver = byTable.get(table ?? NO_KEY);
   if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
   let found = byResolver.get(resolveDevice ?? NO_KEY);
   if (!found) {
-    // A netlist validation refuses is reported in its own words; it is not counted again here.
-    const solved = netlistRefused(writtenOf(doc)) ? undefined : readingSolved(graph);
-    found = solved
-      ? statedTwice(doc, tablesBelow(asked), (id) => !solved.has(id)).map((s) => ({
-          why: 'wiring' as const,
-          names: s.wires,
-          relations: s.relations,
-        }))
-      : [];
+    const solved = readingSolved(graph);
+    found = repeatedStatements(circuit, (id) => !solved.has(id)).map((s) => ({
+      why: 'wiring' as const,
+      names: s.nodes,
+      relations: s.statements,
+    }));
     byResolver.set(resolveDevice ?? NO_KEY, found);
   }
   return found;
@@ -500,9 +487,9 @@ export interface EvaluateOptions extends SolveOptions {
 /**
  * Evaluate a sheet tree from its top: solve every open value of it (solveTree). Then, and only where
  * the evaluation stands (see stands) with every device read on its table, every node's wiring is
- * read on that settled design: the blocks' (Report.withWiring), then the top's own walk (withNodes)
+ * read on that settled design: the blocks', then the top's own circuit (Report.withWiring)
  * — so a solver probe's intermediate value is never a wiring disagreement, and a point with no
- * sized design reports not-evaluated rather than findings (see withoutWalk).
+ * sized design reports not-evaluated rather than findings (see withoutWiring).
  * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its design-point
  * value, that the figures rest on that gate not moving (idealBiasWarnings).
  */
@@ -517,7 +504,11 @@ function evaluateNode(
   const written = writtenOf(doc);
   const asked: Asked = { doc, table, resolveDevice };
   const opened = { asked, circuit: openCircuit(asked), settings, options: opts };
-  const run: Run = { ...opened, gates: gatesOf(opened), ranges: rangesOfTree(asked) };
+  const run: Run = {
+    ...opened,
+    gates: gatesOf(opened),
+    ranges: rangesOfTree(opened.circuit, opts.imposed),
+  };
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
   // beside the result (simplifiedReport); never where the run holds hardware or solved values.
   // Where the simplified circuit found every solved param, the full circuit starts from there.
@@ -565,11 +556,14 @@ function evaluateNode(
   const keepPoint = opts.operatingPoint === true;
   // The wiring is read only where there is a sized design to read it on.
   const sized = stands(res) && !outsideIn(res).length;
-  const wired = solution.report.withWiring(res, sized, settings, keepPoint);
-  const out = sized ? withNodes(doc, wired, table, STANDALONE, settings) : withoutWalk(doc, wired);
+  const out = solution.report.withWiring(res, sized, settings, keepPoint);
   // The list that the solve wrote stands where the wiring adds no finding to it.
   const listed = out.warnings === solved.warnings && out.blocks === solved.blocks;
-  return top(listed && !opts.assumed?.length ? out : withItems(written, out, opts.assumed));
+  return top(
+    listed && !opts.assumed?.length
+      ? out
+      : withItems(written, out, { tree: opened.circuit.tree, path: '' }, opts.assumed),
+  );
 }
 
 /** A sheet solved on its simplified circuit (simplifiedReport). */
@@ -809,7 +803,7 @@ function withFullCircuit(
     const unit = sidesUnit(doc, u.lhs, u.rhs);
     cost.push({
       name: p.name,
-      field: fieldOf(u),
+      field: u.field,
       relation: { lhs: u.lhs, rhs: u.rhs },
       lhs,
       rhs,

@@ -27,11 +27,13 @@ import {
   linesOf,
   membersOf,
   ownLine,
+  replaceTyped,
   solvedRelation,
   type LinedSheet,
   type TransistorLine,
 } from '../sheet/lines';
-import { deviceGateWires, solvedWiring } from '../sheet/nodes';
+import { gateNodesOf } from '../sheet/flat';
+import { wiringOf } from '../sheet/ranges';
 import { partsOf, reach, relationsOf, treeOf } from '../sheet/structure';
 import type { Item, ItemKind, SampleStop, SearchEnd } from '../sheet/states';
 import {
@@ -44,7 +46,14 @@ import {
   rangePoints,
   regionRequirement,
 } from '../sheet/types';
-import { answered, evaluateHeld, heldAt, type HeldDesign, type HeldOptions } from './held';
+import {
+  answered,
+  circuitOf,
+  evaluateHeld,
+  heldAt,
+  type HeldDesign,
+  type HeldOptions,
+} from './held';
 import type { CharacterizedDevice, DeviceLookup } from './index';
 
 /** What sets an end of the input range. */
@@ -145,7 +154,7 @@ function inputOf(sheet: LinedSheet): Input | undefined {
         partsOf(id).kind === 'equation' ? relationsOf(tree.graph).get(id)?.reads : undefined,
       );
       const gates = [...tree.levels.keys()].flatMap((path) =>
-        reads.has(`d:${path}vgs`) ? (deviceGateWires(sheet, blockPath(path)) ?? []) : [],
+        reads.has(`d:${path}vgs`) ? (gateNodesOf(tree.levels.values(), blockPath(path)) ?? []) : [],
       );
       const isInput = (w: string): boolean =>
         ports?.includes(w) === true || textOf(levels?.[w]) === name;
@@ -279,7 +288,7 @@ class Design {
   /** Ground and the supply. */
   readonly rails: readonly [number, number];
   readonly lines: ReadonlyMap<string, TransistorLine>;
-  readonly #node: number;
+  readonly #values: SheetResult['values'];
 
   constructor(
     readonly held: HeldDesign,
@@ -290,7 +299,7 @@ class Design {
     const res = evaluateHeld(held, set);
     this.start = readOf(res, input);
     this.lines = new Map(candidatesOf(held.sheet).map((c) => [c.device, c.line]));
-    this.#node = res?.values[input.node.name] ?? NaN;
+    this.#values = res?.values ?? {};
     const { levels: stated } = held.sheet;
     const levels = Object.entries(res?.nodes?.levels ?? {}).flatMap(([wire, { level, seed }]) =>
       seed && textOf(stated?.[wire]) !== input.name ? [level] : [],
@@ -298,21 +307,18 @@ class Design {
     this.rails = [Math.min(0, ...levels), Math.max(0, ...levels)];
   }
 
-  /** The sheet with its node searched between ground and the supply, for the relation given, or for
-   *  its own. The author's search range suits the typed input voltage only. The range is as wide on
-   *  both sides of where the design has the node, because a search whose ends give no answer goes
-   *  on from the middle of its range. */
-  #searched(sheet: LinedSheet, relation?: SheetVar['designConstraint']): LinedSheet {
+  /** The sheet with the node `open` searched between ground and the supply. The author's search range
+   *  suits the typed input voltage only. The range is as wide on both sides of where the design has the
+   *  node, because a search whose ends give no answer goes on from the middle of its range. */
+  #searched(sheet: LinedSheet, open: string): LinedSheet {
     const [ground, supply] = this.rails;
-    const reach = Math.max(this.#node - ground, supply - this.#node);
-    const range = { min: this.#node - reach, max: this.#node + reach };
-    const params = sheet.params.map((p) => {
-      if (p.name !== this.input.node.name) return p;
-      if (!relation) return { ...p, ...range };
-      const { solveFor: _, ...node } = p;
-      return { ...node, ...range, designConstraint: relation };
-    });
-    return { ...sheet, params };
+    const at = this.#values[open] ?? NaN;
+    const reach = Math.max(at - ground, supply - at);
+    const range = { min: at - reach, max: at + reach };
+    return {
+      ...sheet,
+      params: sheet.params.map((p) => (p.name === open ? { ...p, ...range } : p)),
+    };
   }
 
   #read(sheet: LinedSheet, set: Readonly<Record<string, number>>): Read {
@@ -321,7 +327,8 @@ class Design {
 
   /** The design at an input voltage. */
   at(value: number): Read {
-    return this.#read(this.#searched(this.held.sheet), { ...this.set, [this.input.name]: value });
+    const { name, node } = this.input;
+    return this.#read(this.#searched(this.held.sheet, node.name), { ...this.set, [name]: value });
   }
 
   /** The design where one transistor has V_DS = V_DSAT. The input voltage is then what the circuit
@@ -330,25 +337,15 @@ class Design {
     const { sheet } = this.held;
     const path = device === OWN_DEVICE ? [] : device.split(PATH_SEP);
     const wide = withHeadroom(sheet, path, this.lines.get(device)!);
-    const limited = this.#searched(wide.sheet, { lhs: wide.name, rhs: '0' });
-    const { name, given } = this.input;
-    return this.#read(
-      {
-        ...limited,
-        params: limited.params.filter((p) => p.name !== name),
-        equations: [...limited.equations, { name, expr: given, unit: 'V' }],
-      },
-      this.set,
-    );
+    const zero = { lhs: wide.name, rhs: '0' };
+    const { doc, open } = replaceTyped(wide.sheet, this.input.name, zero);
+    return this.#read(this.#searched(doc, open), this.set);
   }
 
   /** The transistors whose channel joins the node to another one: their V_DS follows the node. */
   onNode(): string[] {
-    const { sheet, tables } = this.held;
     const node = this.input.node.name;
-    const wiring = solvedWiring(sheet, (at) => tables.get(blockPath(at.path)), [node])?.wires.get(
-      node,
-    );
+    const wiring = wiringOf(circuitOf(this.held), [node])?.wires.get(node);
     return [...(wiring?.below ?? []), ...(wiring?.above ?? [])]
       .map((d) => d.device)
       .filter((d) => this.lines.has(d));

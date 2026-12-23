@@ -91,7 +91,7 @@ describe('a table with only the channel part of the gate capacitance', () => {
 
   it('is a caveat of a picker candidate', () => {
     const doc = device({ equations: [{ name: 'f', expr: 'ft', unit: 'Hz' }] });
-    expect(runCaveats(runSheet(doc, channel), doc)).toEqual({
+    expect(runCaveats(runSheet(doc, channel))).toEqual({
       sentences: [
         `no overlap capacitance, so cgg reads low and fT reads high: table ${channel.id.device}`,
       ],
@@ -171,9 +171,9 @@ describe('the slope of the flicker noise', () => {
     const plain = device({ equations: [{ name: 'v', expr: 'vnth_m', unit: 'V/sqrt(Hz)' }] });
     const res = runSheet(plain, none);
     expect(slopeSaid(res)).toEqual([]);
-    expect(runCaveats(res, plain)).toEqual(runCaveats(runSheet(plain, own), plain));
+    expect(runCaveats(res)).toEqual(runCaveats(runSheet(plain, own)));
     const corner = device({ equations: [{ name: 'f_c', expr: 'fco', unit: 'Hz' }] });
-    expect(runCaveats(runSheet(corner, none), corner).sentences).toContain(
+    expect(runCaveats(runSheet(corner, none)).sentences).toContain(
       'no flicker slope, so a slope of 1 is assumed: table none',
     );
   });

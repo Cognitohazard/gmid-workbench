@@ -35,7 +35,7 @@ import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types
 import { syntaxAt, namesOf } from '../expr';
 import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
 import { assignments, linesOf } from './lines';
-import { partsOf, reach, relationsOf, treeOf, type NameMeaning } from './structure';
+import { partsOf, reach, treeOf, type NameMeaning, type SheetTree } from './structure';
 import { unitsNotChecked } from './units';
 import { noNumberIn } from './nonumber';
 import {
@@ -200,11 +200,18 @@ export const under = (block: string, items: readonly Item[]): Item[] =>
       : { ...i, path: [block, ...i.path] },
   );
 
+/** Where a sheet stands in the circuit that was calculated: its tree, which knows the tables, and the
+ *  path of the sheet. */
+export interface SheetPlace {
+  readonly tree: Pick<SheetTree, 'meaning'>;
+  readonly path: string;
+}
+
 /**
  * The full item list of one node's evaluation, the sheet first. The search items a failed solve
  * already wrote (`res.items`) are kept; every solved param they do not name is a search that landed.
  */
-export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
+export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Item[] {
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);
   // A wire the wiring states twice withholds nothing the evaluation computes, and the sheet stands
@@ -236,7 +243,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     calculated.delete(name);
     if (item) out.push(item());
   };
-  const reading = readerOf(doc, res, (ref) => {
+  const reading = readerOf(doc, res, place, (ref) => {
     if (!ref.path.length && ref.kind !== 'sheet') list(ref.name);
     return itemIn([...out, ...blockItems], ref);
   });
@@ -527,6 +534,7 @@ const isRegion = (r: unknown): r is Region => r === 'saturation' || r === 'triod
 function readerOf(
   doc: SheetDoc,
   res: SheetResult,
+  { tree, path }: SheetPlace,
   find: (ref: ItemRef) => Item | undefined,
 ): {
   undeclared: (expr: string) => string | undefined;
@@ -538,11 +546,13 @@ function readerOf(
 } {
   /** What a name of the sheet stands for, and the blocks down to the place that has it. */
   const meaning = (n: string): NameMeaning & { blocks: string[] } => {
-    const m = treeOf(linesOf(doc)).meaning(n, '');
-    return { ...m, blocks: m.at.path.split(PATH_SEP).slice(0, -1) };
+    const m = tree.meaning(n, path);
+    return { ...m, blocks: m.at.path.slice(path.length).split(PATH_SEP).slice(0, -1) };
   };
+  // A name that a block provides and has no value for is declared: the block lists it.
   const declared = (n: string): boolean =>
     meaning(n).kind !== 'nothing' ||
+    meaning(n).blocks.length > 0 ||
     Object.hasOwn(res.values, n) ||
     Object.hasOwn(res.withheld ?? {}, n);
   /** The item the withheld map traces a name to: a search of this sheet, its device, or a
@@ -564,7 +574,10 @@ function readerOf(
       ? find({ kind: paramKind(p), path: blocks, name })
       : kind === 'equation'
         ? find({ kind: 'value', path: blocks, name })
-        : at.line && (kind === 'device' || (kind === 'value' && META_PUBLISHED.has(name)))
+        : at.line &&
+            (kind === 'device' ||
+              (kind === 'nothing' && blocks.length) ||
+              (kind === 'value' && META_PUBLISHED.has(name)))
           ? find({ kind: 'device', path: blocks, name: OWN_DEVICE })
           : undefined;
     // A name that has no number though what it stands for has one is a quantity of the device.
@@ -586,13 +599,14 @@ function readerOf(
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
     const { kind, name, blocks } = meaning(n);
-    if (kind !== 'device') return undefined;
     if (!blocks.length) {
+      if (kind !== 'device') return undefined;
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
       return column === undefined ? undefined : { name: column };
     }
     const sized = res.blocks?.find((x) => x.name === blocks[0])?.sizing?.ok;
-    return sized && blocks.length === 1 && BASE_KEYS.has(name)
+    const column = (kind === 'device' || kind === 'nothing') && BASE_KEYS.has(name);
+    return sized && blocks.length === 1 && column
       ? { name, by: { kind: 'device', path: blocks, name: OWN_DEVICE } }
       : undefined;
   };
@@ -1763,9 +1777,10 @@ function readEquations(doc: SheetDoc, checks: readonly SheetCheck[]): ReadonlySe
     ),
   ];
   const own = (id: string): boolean => partsOf(id).kind === 'equation' && partsOf(id).path === '';
+  const exprs = new Map(doc.equations.map((e) => [e?.name, e?.expr]));
   const read = reach(
     asked.flatMap((x) => tree.reads(x, '').ids),
-    (id) => (own(id) ? relationsOf(tree.graph).get(id)?.reads : undefined),
+    (id) => (own(id) ? tree.reads(exprs.get(partsOf(id).name), '').ids : undefined),
   );
   return new Set([...read].filter(own).map((id) => partsOf(id).name));
 }
@@ -1784,6 +1799,10 @@ export function unreadValues(doc: SheetDoc | undefined): ReadonlySet<string> {
   const read = readEquations(doc, checksOf(doc));
   return new Set(doc.equations.map((e) => e?.name).filter((n) => !read.has(n)));
 }
+
+/** unreadValues for the verdict on `items`, which asks only after a value that gives no number. */
+const unreadIn = (doc: SheetDoc | undefined, items: readonly Item[]): ReadonlySet<string> =>
+  items.some((i) => i.kind === 'value' && i.status !== 'ok') ? unreadValues(doc) : new Set();
 
 /** The equations of a sheet that only advisory requirements read, directly or through other
  *  equations. Where one gives no number, it decides nothing, as those requirements decide nothing
@@ -1850,7 +1869,7 @@ export function endVerdict(
     return undefined;
   // An end whose own entry is not well formed is not calculated, though the engine ran it.
   if (endEntryNotWellFormed(items)) return undefined;
-  return sizedVerdictOf(items, unreadValues(doc));
+  return sizedVerdictOf(items, unreadIn(doc, items));
 }
 
 /** The items of the block at `path` in a list, named within the block: the list's items under that
@@ -1907,7 +1926,7 @@ export function blockLists(
       !self || self.status === 'withheld'
         ? {}
         : held
-          ? { sizedVerdict: sizedVerdictOf(own, unreadValues(blockDoc)) }
+          ? { sizedVerdict: sizedVerdictOf(own, unreadIn(blockDoc, own)) }
           : { verdict: designVerdict(blockDoc, own) };
     const below = blockLists(blockDoc, items, b.blocks, held, at);
     return { ...rest, items: own, ...verdict, ...(below ? { blocks: below } : {}) };
@@ -1925,4 +1944,4 @@ export const designVerdict = (
    *  read only where the full circuit has no design (withSimplifiedProof). */
   simplified?: readonly Item[],
 ): Verdict =>
-  withSimplifiedProof(sheetVerdictOf(design, ends, unreadValues(doc)), design, simplified);
+  withSimplifiedProof(sheetVerdictOf(design, ends, unreadIn(doc, design)), design, simplified);

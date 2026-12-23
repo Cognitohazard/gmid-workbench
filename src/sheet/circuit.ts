@@ -11,6 +11,7 @@ import {
   belowOf,
   formatOf,
   isLine,
+  isSelector,
   namesProvided,
   placeOf,
   writtenOf,
@@ -20,15 +21,19 @@ import {
   type TransistorLine,
   mapMembers,
 } from './lines';
-import { axisDirection, formatProblems, isSelector, selectorReads } from './nodes';
+import { axesOf, axisDirection } from './forms';
+import { statesWiring } from './flat';
+import { formatProblems, selectorReads } from './nodes';
 import { type CircuitGraph, treeOf, type Level, SheetTree } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
+import { netlistRefused } from './validate';
 import {
   MAX_BLOCK_DEPTH,
   PATH_SEP,
   firstSimplification,
   joinProvide,
+  sameStructure,
   sheetScalars,
   structureOrigin,
   type SelectorSource,
@@ -243,7 +248,10 @@ export function withTableSelectors(
         params: doc.params.map((p) => (set.has(p.name) ? { ...p, value: set.get(p.name)! } : p)),
       }
     : below;
-  if (out !== doc) WRITTEN_SOURCES.set(out, sources);
+  if (out !== doc) {
+    WRITTEN_SOURCES.set(out, sources);
+    sameStructure(out, doc);
+  }
   byResolver.set(resolve ?? NO_KEY, out);
   return out;
 }
@@ -434,12 +442,13 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
 export function openCircuit(asked: Asked): Circuit {
   const levels = openLevels(asked);
   const origin = structureOrigin(asked.doc);
-  let byNames = TREES.get(origin);
-  if (!byNames) TREES.set(origin, (byNames = new Map()));
+  let known = TREES.get(origin);
+  if (!known) TREES.set(origin, (known = { refused: refusesNetlist(origin), byNames: new Map() }));
+  const { refused, byNames } = known;
   const key = [
     levels.declared.map((d) => `${d.level}${d.at.join(PATH_SEP)}:${d.vds}`).join(),
     ...[...levels.levels.values()].map(
-      (lv) => `${lv.path}${lv.names ? signatureOf(lv.names) : ''}`,
+      (lv) => `${lv.path}${lv.names ? signatureOf(lv.names) : ''}${directionsOf(lv)}`,
     ),
   ].join('|');
   let tree = byNames.get(key);
@@ -454,16 +463,30 @@ export function openCircuit(asked: Asked): Circuit {
         );
       },
       gives: (path, name) => at(path)?.names?.gives.has(name) ?? false,
+      axes: (path) => axesOf(at(path)?.table),
+      refused,
     });
     byNames.set(key, tree);
   }
   return { ...levels, tree, graph: tree.graph };
 }
-const TREES = new WeakMap<LinedSheet, Map<string, SheetTree>>();
+const TREES = new WeakMap<
+  LinedSheet,
+  { readonly refused: boolean; readonly byNames: Map<string, SheetTree> }
+>();
+
+const refusesNetlist = (doc: LinedSheet): boolean =>
+  statesWiring(doc) && netlistRefused(writtenOf(doc));
 
 /** What the graph reads of a table's names, as text. */
 const signatureOf = ({ gives, columns }: TableNames): string =>
   `(${[...gives].join()};${[...columns.values()].join()})`;
+
+/** The directions of the axes of a level's table, as text: they set the signs of its transistor. */
+const directionsOf = ({ line, table }: CircuitLevel): string => {
+  const { axis = 0, bodyAxis } = axesOf(line && table);
+  return `/${axis}/${bodyAxis}`;
+};
 
 /** What a block that is not evaluated would provide to `parent`, as the parent reads it: the keys
  *  its sheet declares, or, where its sheet is not known or not read (a reference no library answers,

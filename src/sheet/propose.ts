@@ -14,7 +14,8 @@
 
 import { namesOf } from '../expr';
 import { levelEligibility, spelled } from './validate';
-import { currentInto, flattened, placementsOf, unionFind } from './nodes';
+import { currentInto, placementsOf, unionFind } from './nodes';
+import { flattened } from './flat';
 import { printExpr } from './direction';
 import { idealBiasOf, linesOf } from './lines';
 import {

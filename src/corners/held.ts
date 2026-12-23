@@ -16,6 +16,7 @@ import {
   type SheetResult,
 } from '../sheet';
 import { cornerCheckDoc } from '../sheet/coverage';
+import { openCircuit, type Circuit } from '../sheet/circuit';
 import { channelLookup, evaluateLines } from '../sheet/eval';
 import { belowOf, isLine, linesOf, mapMembers, type LinedSheet } from '../sheet/lines';
 import { bindLinesByPolarity } from '../sheet/polarity';
@@ -102,6 +103,14 @@ export function evaluateHeld(
     settings: design.settings,
   });
 }
+
+/** The circuit of a held design, with the directions of its tables. */
+export const circuitOf = ({ sheet, tables }: HeldDesign): Circuit =>
+  openCircuit({
+    doc: sheet,
+    table: tables.get(OWN_DEVICE),
+    resolveDevice: (device) => tables.get(device),
+  });
 
 /** The evaluation where every device and search of it gave a result, and undefined otherwise. */
 export const answered = (res: SheetResult | undefined): SheetResult | undefined =>

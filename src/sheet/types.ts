@@ -979,11 +979,6 @@ export const splitProvide = (name: string): [string, string] | undefined => {
 export const providedNames = (u: SheetBlock): string[] =>
   (u.doc?.provides ?? []).map((k) => joinProvide(u.name, k));
 
-/** The scope prefix of a chain of blocks from the top down: each name joined by PROVIDE_SEP, so a
- *  name at the end of the chain reads `a__b__name` from the top. */
-export const providePrefix = (chain: readonly { name: string }[]): string =>
-  chain.map((b) => joinProvide(b.name, '')).join('');
-
 /** A block path one level down: `path` joined to `name` with PATH_SEP, or `name` at the top. */
 export const childPath = (path: string, name: string): string =>
   path ? `${path}${PATH_SEP}${name}` : name;
@@ -1039,13 +1034,14 @@ export function withParams<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   return out;
 }
 
-/** Documents that differ from another only in their params' typed values, by that other: the
- *  structural analysis reads no value, so the two share one report (structureOf in structure.ts),
- *  and one conversion to transistor lines (linesOf in lines.ts). */
+/** Documents that differ from another only in their params' typed values or in the tables their blocks
+ *  are bound to, by that other. The structural analysis reads neither, so the two share one graph
+ *  (treeOf in structure.ts) and one conversion to transistor lines (linesOf in lines.ts). */
 const SAME_STRUCTURE = new WeakMap<object, object>();
 
-/** Record that `derived` differs from `origin` only in its params' typed values: a block's document
- *  with the values its parent sets, a sweep's sample, a range end's sized design at that end. */
+/** Record that `derived` differs from `origin` only in its params' typed values, as a block's document
+ *  with the values its parent sets, a sweep's sample and a range end's sized design at that end do, or
+ *  in the tables its blocks are bound to. */
 export function sameStructure<D extends object>(derived: D, origin: D): void {
   SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
 }
@@ -1517,9 +1513,6 @@ export interface SheetBlockReport {
   blocks?: SheetBlockReport[];
   /** This block's own held expressions at this run (see SheetResult.holdValues). */
   holdValues?: Record<string, number>;
-  /** The block's device as the parent's wiring walk reads it — present where the parent's block
-   *  names the wires it sits on (see SheetResult.terminals). */
-  terminals?: DevicePoint;
   /** The block's own wiring check, where it has one (see SheetResult.nodes). */
   nodes?: NodesReport;
   /** The block's imposed levels and element values, where its wiring joins its parent's walk (see
@@ -1558,41 +1551,6 @@ export interface SheetBlockReport {
 export interface WiringValues {
   levels: Record<string, number>;
   elements: Record<string, number>;
-}
-
-/**
- * What the DC wiring walk reads of one sized device: its operating point as the sizing and the
- * givens state it, in the table's axis convention, and what maps that onto physical terminal
- * voltages. The drain and body voltages are the ones the givens STATE, not a value a table that
- * does not reach them was read at — the walk checks the circuit the author wrote, and a clamp is
- * reported where it happens.
- */
-export interface DevicePoint {
-  /** The sized gate-source voltage, in the table's axis convention. */
-  vgs: number;
-  /** The drain-source voltage the givens state; the gate-source voltage for a diode connection. */
-  vds: number;
-  /** The source-body voltage the givens state, or 0 where they leave it to its default. */
-  vsb: number;
-  /** The drain current, a magnitude like every value column. */
-  id: number;
-  /** The small-signal sensitivities that turn a voltage residual into a current estimate. */
-  gm?: number;
-  gds?: number;
-  gmb?: number;
-  /** The direction of the table's vgs axis: +1 where it holds no negative value, -1 where it holds
-   *  no positive one (a signed p export); absent where it holds both. */
-  axis?: 1 | -1;
-  /** The direction of the table's vsb axis, read on its own: +1 where it holds no negative value —
-   *  a magnitude, the body above the source for a p device, the source above the body for an n
-   *  one, whatever the vgs axis does (a signed p export can store vgs and vds negative and vsb
-   *  positive) — and -1 where it holds a negative value, a signed axis that follows the vgs one.
-   *  +1 for a table with no vsb axis, where the stated vsb is 0. */
-  bodyAxis: 1 | -1;
-  polarity: 'n' | 'p';
-  /** Present where the device's document declares no polarity (or one that is neither n nor p):
-   *  `polarity` is then n by default, and the walk's notes say so. */
-  polarityAssumed?: true;
 }
 
 /** The outcome of a sheet's DC wiring check. `not-applicable` is a sheet that declares
@@ -2008,9 +1966,6 @@ export interface SheetResult {
    * this value. Absent when the sheet holds nothing; a child's own are on its report.
    */
   holdValues?: Record<string, number>;
-  /** This sheet's own device as its parent's wiring walk reads it (see DevicePoint). Present only
-   *  where the parent's block names the wires the device sits on. */
-  terminals?: DevicePoint;
   /** The sheet's DC wiring check (see NodesReport). Absent on a sheet that declares no wiring, and on
    *  one whose wiring joins its parent's walk (its parent's report covers it). */
   nodes?: NodesReport;
@@ -2296,7 +2251,7 @@ export interface SolveRange {
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];
-  /** The wires whose level the param is, where it is one (see solvedWiring); absent for a param
+  /** The wires whose level the param is, where it is one (see wiringOf); absent for a param
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
   /** The wiring's range, where one was read: its ends, and the wire that sets each — the highest

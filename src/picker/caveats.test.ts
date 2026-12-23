@@ -20,14 +20,14 @@ const entry = { path: 'stages/single-nmos', doc: EXAMPLES[0] };
 
 describe('runCaveats', () => {
   it('owes nothing on a run whose devices read every figure by its definition', () => {
-    expect(runCaveats(runSheet(EXAMPLES[0], declared), EXAMPLES[0])).toEqual({
+    expect(runCaveats(runSheet(EXAMPLES[0], declared))).toEqual({
       sentences: [],
       items: 0,
     });
   });
 
   it('names the devices whose noise falls back or rests on an assumed temperature', () => {
-    expect(runCaveats(runSheet(EXAMPLES[0], lessDeclared), EXAMPLES[0])).toEqual({
+    expect(runCaveats(runSheet(EXAMPLES[0], lessDeclared))).toEqual({
       sentences: [
         "noise: measured · no gmb column: gamma, svth_m, vnth_m · at 27\u00a0°C (assumed) — this sheet's own device",
       ],
@@ -35,21 +35,23 @@ describe('runCaveats', () => {
     });
   });
 
-  it('owes nothing for a body bias the wiring ties to zero, and names one it does not', () => {
-    // The example with its body bias left to the default, on a table that sweeps it: the sizing
-    // records the default. The example's wiring puts source and body on ground, so the default
-    // is the wiring's own value; with the source lifted off the body it is an assumption.
+  it('names a body bias left at its default only where no netlist gives it', () => {
+    // The example with its body bias not stated, on a table that sweeps it. Its nodes give the voltage
+    // between source and body. Without them, the sizing takes the default, which is an assumption.
     const { vsb: _vsb, ...givens } = EXAMPLES[0].givens!;
     const doc: SheetDoc = { ...EXAMPLES[0], givens };
     const table = generateDemoDevice({
       vds: { min: 0, max: 1.2, step: 0.05 },
       vsb: { min: 0, max: 0.9, step: 0.3 },
     });
-    const res = runSheet(doc, table);
-    expect(res.sizing?.assumed).toEqual(['vsb']);
-    expect(runCaveats(res, doc)).toEqual({ sentences: [], items: 0 });
-    const lifted: SheetDoc = { ...doc, nodes: { d: 'out', g: 'in', s: 'src', b: 'gnd' } };
-    expect(runCaveats(res, lifted)).toEqual({
+    const wired = runSheet(doc, table);
+    expect(wired.sizing?.ok).toBe(true);
+    expect(wired.sizing?.assumed).toBeUndefined();
+    expect(runCaveats(wired)).toEqual({ sentences: [], items: 0 });
+    const { nodes: _nodes, levels: _levels, elements: _elements, ports: _ports, ...rest } = doc;
+    const bare = runSheet({ ...rest, nodes: 'none' }, table);
+    expect(bare.sizing?.assumed).toEqual(['vsb']);
+    expect(runCaveats(bare)).toEqual({
       sentences: ["vsb left at its default: this sheet's own device"],
       items: 1,
     });
@@ -63,7 +65,7 @@ describe('pickTopology carries the run’s caveats', () => {
     expect(plain.caveatItems).toBeUndefined();
     const c = pickTopology({}, entry, lessDeclared, undefined, { evalBudget: 4 });
     expect(c.verdict).toBe(plain.verdict);
-    const expected = runCaveats(runSheet(EXAMPLES[0], lessDeclared), EXAMPLES[0]);
+    const expected = runCaveats(runSheet(EXAMPLES[0], lessDeclared));
     expect(c.caveats).toEqual(expected.sentences);
     expect(c.caveatItems).toBe(expected.items);
   });
@@ -80,7 +82,7 @@ describe('a design sized on a table of the other polarity says so', () => {
       .filter((w) => w.rule === 'sheet-polarity' && w.severity === 'warning')
       .map((w) => w.location);
     expect(mismatched.length).toBeGreaterThan(0);
-    const c = runCaveats(res, folded.doc);
+    const c = runCaveats(res);
     const line = c.sentences.find((s) => s.startsWith('sized on a table of the other polarity'));
     expect(line).toBeDefined();
     for (const at of mismatched) expect(line).toContain(`"${at}"`);
@@ -96,7 +98,7 @@ describe('a design sized on a table of the other polarity says so', () => {
   });
 
   it('owes nothing on a sheet whose blocks are all of the table’s polarity', () => {
-    const c = runCaveats(runSheet(EXAMPLES[0], declared), EXAMPLES[0]);
+    const c = runCaveats(runSheet(EXAMPLES[0], declared));
     expect(c.sentences.some((s) => s.includes('polarity'))).toBe(false);
   });
 });

@@ -171,9 +171,8 @@ export type Stated = (quantity: string) => number | undefined;
 function biased(
   line: TransistorLine,
   table: DeviceTable,
-  stated: Stated,
+  { stated, bySimplification = false, wired = false }: BiasInput,
   lacking: AxisGap[],
-  bySimplification: boolean,
 ): Biased | Refusal {
   let t = table;
   const bias: Record<string, number> = {};
@@ -222,7 +221,7 @@ function biased(
     const own = t.grid.axes.find((a) => a.name === axis);
     const live = own && own.values.length > 1 ? own : undefined;
     const def = AXIS_DEFAULT_BIAS.get(axis);
-    if (line.states[axis] !== undefined) {
+    if (line.states[axis] !== undefined || (wired && axis === 'vsb')) {
       const v = stated(axis);
       if (v === undefined) return unreadGiven(axis);
       if (!live) {
@@ -317,6 +316,9 @@ export interface RegionPoint {
   vdsat?: number;
 }
 
+/** What sets the voltages of a transistor beside its line. */
+type BiasInput = Pick<TransistorInput, 'stated' | 'bySimplification' | 'wired'>;
+
 /** What a transistor is calculated from beside its line. */
 export interface TransistorInput {
   readonly table: DeviceTable | undefined;
@@ -326,6 +328,8 @@ export interface TransistorInput {
   /** The device is read on its diode diagonal because a declared simplification says so, not
    *  because it is diode-connected. */
   readonly bySimplification?: boolean;
+  /** The netlist places the device, so it gives V_SB where the line states none. */
+  readonly wired?: boolean;
   /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
   readonly unresolved?: SizingReport['unresolved'];
   /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
@@ -377,7 +381,7 @@ interface OnTable {
  *  edge in its place. */
 function readOn(
   line: TransistorLine,
-  { table, stated, perturb, bySimplification = false, unresolved }: TransistorInput,
+  { table, perturb, unresolved, ...bias }: TransistorInput,
   bound: () => Partial<SizeQuery> | Refusal,
 ): OnTable | Sized {
   if (!table)
@@ -389,10 +393,11 @@ function readOn(
   const problem = bindProblem(boundBy(line));
   if (problem) return refuse({ error: `givens ${problem}` });
 
-  const at = placed(line, table, stated, bySimplification);
+  const at = placed(line, table, bias);
   if ('error' in at) {
     const refused = refuse(at);
-    if (bySimplification && at.unswept?.includes('vds')) refused.report.bySimplification = true;
+    if (bias.bySimplification && at.unswept?.includes('vds'))
+      refused.report.bySimplification = true;
     return refused;
   }
   if (at.outside.length) return beyond(at.outside);
@@ -519,10 +524,9 @@ const kept = (why: Omit<Refusal, 'error'>): Omit<Refusal, 'error'> =>
 function placed(
   line: TransistorLine,
   table: DeviceTable,
-  stated: Stated,
-  bySimplification: boolean,
+  input: BiasInput,
 ): (Biased & { readonly L: number }) | Refusal {
-  const L = stated('L');
+  const L = input.stated('L');
   if (L === undefined) return unreadGiven('L');
   // A table taken at ONE length says which: a device is sized on it at that length and refused
   // at any other, like a bias on an axis the table does not sweep (see AxisGap). A table with no
@@ -534,7 +538,7 @@ function placed(
     const refused = unsweptGiven(table, 'l', L);
     if (refused) lacking.push(refused);
   }
-  const at = biased(line, table, stated, lacking, bySimplification);
+  const at = biased(line, table, input, lacking);
   if ('error' in at) return at;
   // A length beyond the ones the table holds is a read beyond the table, like a stated bias beyond
   // its sweep: refused before anything is sized on the table's edge.

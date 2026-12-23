@@ -4,7 +4,9 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { runSheet } from './index';
+import { REFS, sheet, table } from './library.fixtures';
 import { noNumberIn } from './nonumber';
+import type { DeviceTable } from '../types';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
@@ -91,6 +93,66 @@ describe('a value, a device and a block input that give no number', () => {
       'The device of this sheet cannot be sized, because gm_id gives no number. gm_id divides ' +
         'by z, which is zero. Change z or gm_id of the device of this sheet.',
     ]);
+  });
+});
+
+describe('a hold that reads a transistor whose parent gives it no number', () => {
+  it('is no finding of its own: the value with no number is the only one', () => {
+    const follower = sheet('multistage/flipped-voltage-follower.json');
+    const params = follower.params.map((p) => (p.name === 'gm_id_in' ? { ...p, value: NaN } : p));
+    const res = runSheet({ ...follower, params }, table, undefined, REFS);
+    expect(errors(res)).toHaveLength(1);
+    expect(errors(res)[0]).toContain('gm_id_in');
+  });
+});
+
+describe('an equation and a check that read one quantity of a transistor with no number', () => {
+  /** A sheet whose block `m1` has a transistor of the length `L`, with an equation and a check that
+   *  read `q` of it, and the two items of its run on `table`. */
+  const readBy = (q: string, L: string, table: DeviceTable) => {
+    const r = runSheet(
+      doc({
+        blocks: [
+          {
+            name: 'm1',
+            doc: doc({
+              givens: { L, id: '1e-5', gm_id: '12', vds: '0.6' },
+              provides: [q],
+            }),
+          },
+        ],
+        equations: [{ name: 'twice', expr: `2*m1__${q}` }],
+        checks: [{ id: 'enough', kind: 'spec', lhs: `m1__${q}`, op: '>=', rhs: '0' }],
+      }),
+      table,
+    );
+    return ['twice', 'enough'].map((n) => r.items?.find((i) => i.name === n));
+  };
+  const withQuantities = (change: (q: Map<string, Float64Array>) => void): DeviceTable => {
+    const quantities = new Map(dev.grid.quantities);
+    change(quantities);
+    return { ...dev, grid: { ...dev.grid, quantities } };
+  };
+
+  it('both name the column that the table lacks', () => {
+    // The name of this column is also the name of a constant, which the block does not provide.
+    const bare = withQuantities((q) => ['gamma', 'sth'].forEach((k) => q.delete(k)));
+    const by = { kind: 'device', path: ['m1'] };
+    for (const item of readBy('gamma', '0.5e-6', bare))
+      expect(item).toMatchObject({
+        status: 'failed',
+        cause: { kind: 'cannot-evaluate', data: { why: 'no-column', name: 'gamma', by } },
+      });
+  });
+
+  it('both wait on the transistor, also for a column that only its table has', () => {
+    const more = withQuantities((q) => q.set('foo', q.get('gm') as Float64Array));
+    for (const q of ['cgg', 'foo'])
+      for (const item of readBy(q, '5e-3', more))
+        expect(item, q).toMatchObject({
+          status: 'withheld',
+          on: [{ kind: 'device', path: ['m1'], cause: 'outside-table' }],
+        });
   });
 });
 

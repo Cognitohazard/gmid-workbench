@@ -845,7 +845,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
       'casco',
     ]);
     expect(relErr(regionOf(res, 'casc').lhsValue!, 0.25)).toBeLessThan(1e-12);
-    expect(regionOf(res, 'casco').lhsValue).toBe(v.V_casco);
+    expect(relErr(regionOf(res, 'casco').lhsValue!, v.V_casco)).toBeLessThan(1e-12);
     for (const name of ['casc', 'casco', 'tail'])
       expect([name, regionOf(res, name).status]).toEqual([name, 'pass']);
     const starved = runSheet(withParams(doc, { V_casc: 0.2 }), ekvTable(), undefined, REFS);

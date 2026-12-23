@@ -902,14 +902,8 @@ describe('the walk across more than two evaluations', () => {
     ],
     relation: 'c:x',
     unknown: 'p:x',
-    level: () => ({
-      values: [
-        { x: 0, k: 1 },
-        { x: 1, k: 1 },
-      ],
-      sizing: [undefined, undefined],
-      more: more.map((k) => ({ values: { x: 0.5, k }, sizing: undefined })),
-    }),
+    values: (id) => (id === 'p:x' ? [0, 1, ...more.map(() => 0.5)] : [1, 1, ...more]),
+    level: () => ({ sizing: [] }),
   });
 
   it('follows a constant that reads the same at every evaluation', () => {
