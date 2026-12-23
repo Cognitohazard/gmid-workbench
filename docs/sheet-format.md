@@ -2946,9 +2946,10 @@ each end. The range is a result: it changes no number, no check and no verdict.
 
 A sheet has an input range when it solves a node for a typed input voltage. The relation of the solved
 node has a typed voltage alone on one side, for example `CM_in = CM_dc`. Its other side reads the
-gate-source voltage of a pair of devices, and the gates of the pair sit on two inputs. An input is a
-node with a port, or a node that `levels` holds at that typed voltage. A pair with an ideal current
-source on its source node has no input range, because that source works at any voltage.
+gate-source voltage of a differential pair, or of one of its two transistors. The gates of the pair
+sit on two inputs. An input is a node with a port, or a node that `levels` holds at that typed
+voltage. A pair with an ideal current source on its source node has no input range, because that
+source works at any voltage.
 
 ### How it is calculated
 

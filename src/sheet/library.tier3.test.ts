@@ -244,8 +244,10 @@ describe('tier-3: which devices each OTA needs saturated', () => {
     'gain-boosted-cascode-ota.json': [
       'tail',
       'in',
+      'inr',
       'casc_n',
       'casc_p',
+      'mirr',
       'mir',
       'casc_nr',
       'casc_pr',
@@ -542,8 +544,8 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
   //                  V_br = V_b + (vgs_pr − vgs(10))/1.2
   //   V_ar           likewise under the shared NMOS gate: V_ar = V_a + (vgs(10) − vgs_nr)/1.2
   //   pair           the output side at vgs(14) plus the body effect, its partner the same width
-  //                  at the other share and its own drain V_ar; the tail node puts the mean of
-  //                  the two on CM_dc
+  //                  at the other share and its own drain V_ar; the partner's gate is the
+  //                  non-inverting input, so the tail node puts it on CM_dc
   const I_TAIL = 20e-6;
   const VA = va(L);
   const vgs10 = vgsAtGmId(10);
@@ -574,7 +576,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
       vAr = V_A + (vgs10 - vgsForCurrentRatio(vgs10, nr)) / 1.2;
       const ir = (other * (1 + (V_A - vTail) / VA)) / (1 + (vAr - vTail) / VA);
       vgsInr = vgsForCurrentRatio(vgs14, ir);
-      vTail = sourceNodeUnder(0.97 - (vgsInr - vgs14) / 2, vgs14);
+      vTail = sourceNodeUnder(0.97 - (vgsInr - vgs14), vgs14);
     }
     const iTail = I_TAIL * tailRatioAt(vTail, vgs10);
     const iOut = share * iTail;
@@ -625,7 +627,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     // Nothing holds either gate: no hold is left on the sheet, the gate wires are not held, and
     // the knobs that move the nodes are the branches' inversion levels.
     expect(res.holdValues).toBeUndefined();
-    expect(Object.keys(doc.levels ?? {})).toEqual(['vdd', 'out']);
+    expect(Object.keys(doc.levels ?? {})).toEqual(['vdd', 'vinp', 'out']);
     const raised = runSheet(withParams(doc, { gm_id_cbn: 15 }), table, undefined, REFS);
     expect(raised.values.V_a).toBeGreaterThan(V_A);
   });
@@ -735,9 +737,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
 
   it('the design constraint lands the common mode on CM_dc, with the tail node as the variable', () => {
     expect(res.values.CM_in).toBeCloseTo(0.97, 5);
-    expect(res.values.CM_in).toBe(
-      res.values.V_tail + (res.values.in__vgs + res.values.inr__vgs) / 2,
-    );
+    expect(res.values.CM_in).toBe(res.values.V_tail + res.values.inr__vgs);
   });
 
   it('gain is the transconductance at the output times the parallel cascoded output resistance', () => {
@@ -824,8 +824,8 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
   });
 
   it('every device whose source sits above its body pays for it at its gate', () => {
-    // The output side's pair transistor stands on the tail node, which is solved so the mean of
-    // the two pair gates lands on CM_dc; it is sized at gm/ID 14, so its gate-source voltage is
+    // The output side's pair transistor stands on the tail node, which is solved so its partner's
+    // gate lands on CM_dc; it is sized at gm/ID 14, so its gate-source voltage is
     // vgs(14) plus BODY_FACTOR × that node. The node sits between two body-bias slices of the
     // table (0.35 and 0.40 V), where the table is interpolated, so these agree to interpolation
     // order.
@@ -856,7 +856,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     const at = (name: string) => lo.blocks!.find((c) => c.name === name)!.sizing!;
     const gateN = lo.blocks!.find((c) => c.name === 'cbn')!.provides.V_c;
     expect(gateN).toBeCloseTo(res.values.cbn__V_c, 9);
-    expect(lo.solved.V_tail + (at('in').vgs + at('inr').vgs) / 2).toBeCloseTo(0.95, 5);
+    expect(lo.solved.V_tail + at('inr').vgs).toBeCloseTo(0.95, 5);
     expect(lo.solved.V_a + at('casc_n').vgs).toBeCloseTo(gateN, 5);
     expect(lo.solved.V_ar + at('casc_nr').vgs).toBeCloseTo(gateN, 5);
     expect(relErr(at('in').id, at('mir').id)).toBeLessThan(1e-6);
@@ -897,8 +897,8 @@ describe('tier-3 goldens: folded cascode OTA', () => {
   //   V_fold_r, V_c_r the diode-side cascodes, the output side's widths at the diode side's fold
   //                  current with their drains on X, under the shared gates
   //   pair           the output side at vgs(14) at 1 µm plus the body effect, its partner the
-  //                  same width at the other share and its own folding node; the tail node puts
-  //                  the mean of the two on CM_dc
+  //                  same width at the other share and its own folding node; the partner's gate is
+  //                  the non-inverting input, so the tail node puts it on CM_dc
   const I_TAIL = 20e-6;
   const L_IN = 1e-6;
   const L_CS = 1e-6;
@@ -943,7 +943,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
       vFr = V_FOLD + (vgsForCurrentRatio(vgs10, pr) - vgs10) / 1.2;
       const ir = ((1 - share) * (1 + (V_FOLD - vTail) / VA1)) / (share * (1 + (vFr - vTail) / VA1));
       vgsInr = vgsForCurrentRatio(vgsIn, ir, L_IN);
-      vTail = sourceNodeUnder(1.05 - (vgsInr - vgsIn) / 2, vgsIn);
+      vTail = sourceNodeUnder(1.05 - (vgsInr - vgsIn), vgsIn);
     }
     const iOut = share * iTail;
     const gmOut = 14 * iOut;
@@ -987,13 +987,14 @@ describe('tier-3 goldens: folded cascode OTA', () => {
   /** Where the tail node lands at a range end with every device held: the pair (Early voltage
    *  `vaPair`, its drain at `drain`) carries what the tail delivers, and the tail device
    *  (Early voltage `vaTail`) delivers in proportion to (VA + node). heldTailNode's argument, with
-   *  each device's own length. */
+   *  each device's own length, for the pair transistor whose gate is on the common mode. */
+  const vgsHeld = vgsIn + rest.delta;
   const heldAt = (cm: number, vaPair: number, vaTail: number): number => {
-    const base = sourceNodeUnder(1.05, vgsIn);
-    const resized = sourceNodeUnder(cm, vgsIn);
+    const base = sourceNodeUnder(1.05, vgsHeld);
+    const resized = sourceNodeUnder(cm, vgsHeld);
     const more = Math.log((vaPair + V_FOLD - resized) / (vaPair + V_FOLD - base));
     const less = Math.log((vaTail + resized) / (vaTail + base));
-    return sourceNodeUnder(cm + (more - less) / 14, vgsIn);
+    return sourceNodeUnder(cm + (more - less) / 14, vgsHeld);
   };
 
   itDrawsItsTail(doc, res, I_TAIL, vTail, VGS_GMID8_L05, cmTooLow, 'inr');
@@ -1265,18 +1266,18 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(lo.error).toBeUndefined();
     const heldLo = heldAt(1.0, va(L_IN), va(L));
     expect(relErr(lo.solved.V_tail, heldLo)).toBeLessThan(1e-3);
-    // A pair re-sized at this end would land 1.4 mV lower, and one held at an ideal tail current
-    // 1.0 mV lower: the tolerance tells all three apart.
-    expect(relErr(sourceNodeUnder(1.0, vgsIn), heldLo)).toBeGreaterThan(3e-3);
+    // A pair re-sized at this end would land 1.3 mV lower, and one held at an ideal tail current
+    // 0.9 mV lower: the tolerance tells all three apart.
+    expect(relErr(sourceNodeUnder(1.0, vgsHeld), heldLo)).toBeGreaterThan(3e-3);
     // (an ideal tail current is a tail whose Early voltage is too large for the node to move it).
     expect(relErr(heldAt(1.0, va(L_IN), 1e30), heldLo)).toBeGreaterThan(2e-3);
     const inAt = lo.blocks!.find((c) => c.name === 'in')!.sizing!;
     const inrAt = lo.blocks!.find((c) => c.name === 'inr')!.sizing!;
-    expect(lo.solved.V_tail + (inAt.vgs + inrAt.vgs) / 2).toBeCloseTo(1.0, 5);
+    expect(lo.solved.V_tail + inrAt.vgs).toBeCloseTo(1.0, 5);
     const tailAt = lo.blocks!.find((c) => c.name === 'tail')!.sizing!;
     expect(relErr(inAt.id + inrAt.id, tailAt.id)).toBeLessThan(1e-12);
     // cm-hi lands too. The pair's gate needs BODY_FACTOR·V_tail more than it would body-grounded,
-    // so the 1.45 V end is produced with the tail node at 0.746 V, inside its [0.1, 0.8] bracket
+    // so the 1.45 V end is produced with the tail node at 0.745 V, inside its [0.1, 0.8] bracket
     // (body-grounded it would take 1.45 − 0.543 = 0.907 V, which the bracket does not reach).
     const hi = res.rangeEnds!.find((e) => e.name === 'CM_dc=hi')!;
     expect(hi.error).toBeUndefined();
@@ -1298,9 +1299,8 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(hi.error).toBeUndefined();
     expect(hi.solved.V_tail).toBeGreaterThan(0.8);
     expect(relErr(hi.solved.V_tail, heldAt(1.6, va(L_IN), va(L)))).toBeLessThan(2e-3);
-    const inAt = hi.blocks!.find((c) => c.name === 'in')!.sizing!;
     const inrAt = hi.blocks!.find((c) => c.name === 'inr')!.sizing!;
-    expect(hi.solved.V_tail + (inAt.vgs + inrAt.vgs) / 2).toBeCloseTo(1.6, 5);
+    expect(hi.solved.V_tail + inrAt.vgs).toBeCloseTo(1.6, 5);
     expect(
       hi.warnings.some(
         (w) =>
@@ -1341,9 +1341,9 @@ describe('tier-3 goldens: folded cascode OTA', () => {
  *                                  diode's node, vgs(10) above ground, its gate the folded diode's
  *   split                          the PMOS output device carries 2·s·I·rOut and the NMOS one
  *                                  2·(1 − s)·I·rFold·rOut, so s = rFold/(1 + rFold)
- *   pair                           the output-driving side at vgs(12) plus the body effect, its
- *                                  partner the same width at the other share and its own drain;
- *                                  the tail node puts the mean of the two on CM_dc
+ *   pair                           the output-driving side at vgs(12) plus the body effect, with
+ *                                  its gate, the non-inverting input, on CM_dc; its partner the
+ *                                  same width at the other share and its own drain
  */
 /** The current-mirror OTA's resting state on the demo model at its defaults, from the closed forms
  *  in the comment above (see itIsAMirrorOta). */
@@ -1354,10 +1354,10 @@ const mirrorOtaAtRest = () => {
   const vgs10 = VGS_GMID10_L05;
   const rOut = (VA + 0.9) / (VA + vgs10);
 
-  let [share, vgsF, vTail, vgsInf] = [0.5, vgs10, sourceNodeUnder(1.05, VGS_GMID12_L05), 0];
-  let iTail = 0;
+  const vTail = sourceNodeUnder(1.05, VGS_GMID12_L05);
+  const iTail = I_TAIL * tailRatioAt(vTail, vgs10);
+  let [share, vgsF] = [0.5, vgs10];
   for (let i = 0; i < 80; i++) {
-    iTail = I_TAIL * tailRatioAt(vTail, vgs10);
     // The folded side's diode: the same width at (1 − s)/s the current, read along its own
     // vds = vgs diagonal.
     for (let k = 0; k < 20; k++)
@@ -1367,11 +1367,10 @@ const mirrorOtaAtRest = () => {
       );
     const rFold = (VA + 1.8 - vgs10) / (VA + vgsF);
     share = rFold / (1 + rFold);
-    const ir =
-      ((1 - share) * (1 + (1.8 - vgs10 - vTail) / VA)) / (share * (1 + (1.8 - vgsF - vTail) / VA));
-    vgsInf = vgsForCurrentRatio(VGS_GMID12_L05, ir);
-    vTail = sourceNodeUnder(1.05 - (vgsInf - VGS_GMID12_L05) / 2, VGS_GMID12_L05);
   }
+  const ir =
+    ((1 - share) * (1 + (1.8 - vgs10 - vTail) / VA)) / (share * (1 + (1.8 - vgsF - vTail) / VA));
+  const vgsInf = vgsForCurrentRatio(VGS_GMID12_L05, ir);
   const rFold = (VA + 1.8 - vgs10) / (VA + vgsF);
   const iOut = share * iTail;
   const iFolded = iTail - iOut;
@@ -1519,7 +1518,7 @@ const itIsAMirrorOta = (
 
   it('systematic offset is the difference of the two gate-source voltages at rest', () => {
     // The pair's two transistors carry the two shares at one width, and their drains sit at the
-    // two diode drops: 14.7 mV apart in gate-source voltage here. Read directly, nothing estimated.
+    // two diode drops: 14.6 mV apart in gate-source voltage here. Read directly, nothing estimated.
     expect(v.vos_sys).toBe(Math.abs(v.in_f__vgs - v.in__vgs));
     expect(relErr(v.vos_sys, Math.abs(rest.delta))).toBeLessThan(1e-2);
   });
@@ -1552,8 +1551,8 @@ const itIsAMirrorOta = (
   });
 
   it('slew is twice what the output devices carry at rest', () => {
-    // At rest the two output devices carry one current, K_m·s·I·rOut = 22.25 µA, and the whole
-    // tail steered to one side doubles it to first order: 2 × 22.25 µA into 2 pF.
+    // At rest the two output devices carry one current, K_m·s·I·rOut = 22.20 µA, and the whole
+    // tail steered to one side doubles it to first order: 2 × 22.20 µA into 2 pF.
     expect(relErr(v.SR, (2 * iP) / CL)).toBeLessThan(1e-3);
     expect(relErr(v.SR, (2 * Math.min(v.moutp__id, v.moutn__id)) / CL)).toBeLessThan(1e-12);
   });
@@ -1826,55 +1825,147 @@ describe('tier-3 goldens: gain-boosted cascode OTA', () => {
   const res = runSheet(doc, table, undefined, REFS);
   // Defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 14, the tail device on its
   // gate, gm/ID in 14 / casc 10 / mir 13 / boost 12, all L 0.5 µm; the stack is node-parameterized
-  // — the boosters hold the output side's nodes at V_a 0.55 and V_b 1.52, V_out 0.9, the tail node
-  // constrained so CM_in lands on CM_dc 0.95 — and every device vds is a subtraction between nodes.
-  // The diode side's cascodes are biased rather than boosted, by drawn bias branches, and its
-  // nodes V_ar and V_br are solved under them; the branches are tuned to put those nodes within a
-  // few millivolts of V_a and V_b, so the pair and the mirror are each one sizing placed twice, at
-  // one operating point, and split the tail current evenly; only the cascodes differ between the
-  // sides, the diode side's with their drains on the mirror's gate, X = 1.8 − vgs(13).
-  //   tail node    (CM_dc − vgs(14))/1.2 = (0.95 − 0.532095)/1.2 = 0.348254 V
-  //   tail device  (2.5 + 0.348254)/(2.5 + 0.532095) = 0.939368   (reference at vgs(14))
+  // — the boosters hold the output side's nodes at V_a 0.55 and V_b 1.52, V_out 0.9 — and every
+  // device vds is a subtraction between nodes. The diode side's cascodes are biased rather than
+  // boosted, by drawn bias branches, and its nodes V_ar and V_br are solved under them. The sheet
+  // is drawn at rest, so on the demo model it is the short fixed point of the telescopic's block
+  // above, with V_a and V_b held and the two bias gates read from the result:
+  //   X              1.8 − vgs(13), the mirror's gate and the diode side's output node
+  //   mirror         the output side at V_b, the diode side at V_br: the output side returns
+  //                  rM = (VA + 1.8 − V_b)/(VA + 1.8 − V_br) of the diode side's current, so the
+  //                  output-side share is s = rM/(1 + rM)
+  //   V_ar, V_br     the diode-side cascodes, the output side's widths at the diode side's current
+  //                  with their drains on X, under their own gates
+  //   pair           the output side at vgs(14) plus the body effect, its partner the same width
+  //                  at the other share and its own drain V_ar; the partner's gate is the
+  //                  non-inverting input, so the tail node puts it on CM_dc
   const I_TAIL = 20e-6;
-  const vTail = sourceNodeUnder(0.95, VGS_GMID14_L05);
-  /** What each side of the stack carries: half of what the tail delivers, 9.394 µA. */
-  const iHalf = (I_TAIL / 2) * tailRatioAt(vTail, VGS_GMID14_L05);
-  const gmIn = 14 * iHalf; // (gm/ID)·id, both supplied in the givens
+  const VA = va(L);
+  const [V_A, V_B] = [0.55, 1.52];
+  const X = 1.8 - vgsAtGmId(13);
+  const vgs10 = vgsAtGmId(10);
+  const rest = (() => {
+    const gateN = res.values.cbn__V_c;
+    const gateP = res.values.cbp__V_b;
+    let [share, vBr, vAr, vgsInr] = [0.5, V_B, V_A, VGS_GMID14_L05];
+    let vTail = sourceNodeUnder(0.95, vgsInr);
+    for (let i = 0; i < 60; i++) {
+      const rM = (VA + 1.8 - V_B) / (VA + 1.8 - vBr);
+      share = rM / (1 + rM);
+      const other = (1 - share) / share;
+      const pr = (other * (1 + (V_B - 0.9) / VA)) / (1 + (vBr - X) / VA);
+      vBr = 1.8 - sourceNodeUnder(1.8 - gateP, vgsForCurrentRatio(vgs10, pr));
+      const nr = (other * (1 + (0.9 - V_A) / VA)) / (1 + (X - vAr) / VA);
+      vAr = sourceNodeUnder(gateN, vgsForCurrentRatio(vgs10, nr));
+      const ir = (other * (1 + (V_A - vTail) / VA)) / (1 + (vAr - vTail) / VA);
+      vgsInr = vgsForCurrentRatio(VGS_GMID14_L05, ir);
+      vTail = sourceNodeUnder(0.95, vgsInr);
+    }
+    const iTail = I_TAIL * tailRatioAt(vTail, VGS_GMID14_L05);
+    const iOut = share * iTail;
+    const iDiode = iTail - iOut;
+    const rM = share / (1 - share);
+    const gmOut = 14 * iOut;
+    const gmDiode = gmIdDemo(vgsInr) * iDiode;
+    return {
+      share,
+      vAr,
+      vBr,
+      vTail,
+      delta: vgsInr - VGS_GMID14_L05,
+      iTail,
+      iOut,
+      iDiode,
+      gmDiode,
+      gmOut,
+      rM,
+      // The diode side's half through the mirror, the output side's half direct.
+      gmPair: (gmDiode * rM + gmOut) / 2,
+    };
+  })();
+  const { vTail, iTail, iOut, iDiode, gmPair } = rest;
   // A common mode that leaves the tail device 30 mV short of its saturation voltage, for the pair
   // at gm/ID 14 standing on it: 1.2 × 0.127242 + 0.532095 = 0.684786 V.
   const cmTooLow = (1 + BODY_FACTOR) * (vdsatDemo(VGS_GMID14_L05, L) - 0.03) + VGS_GMID14_L05;
 
-  itDrawsItsTail(doc, res, I_TAIL, vTail, VGS_GMID14_L05, cmTooLow);
+  itDrawsItsTail(doc, res, I_TAIL, vTail, VGS_GMID14_L05, cmTooLow, 'inr');
+
+  it('the split is solved so the currents at the output node balance', () => {
+    // What the output side carries down is what the mirror's output side returns, to the solve's
+    // tolerance. The mirror's two sides sit at V_b and V_br, a few millivolts apart, so the share
+    // is one half moved by the ratio rM.
+    expect(relErr(res.values.in__id, res.values.mir__id)).toBeLessThan(1e-6);
+    expect(doc.params.find((p) => p.name === 'out_share')?.designConstraint).toEqual({
+      lhs: 'in__id',
+      rhs: 'mir__id',
+    });
+    expect(Math.abs(res.values.out_share - rest.share)).toBeLessThan(1e-5);
+    expect(relErr(res.values.in__id, iOut)).toBeLessThan(1e-3);
+    expect(relErr(res.values.inr__id, iDiode)).toBeLessThan(1e-3);
+    // Each cascode carries the current of the pair transistor under it, and the diode side's
+    // mirror device the diode side's, handed on to the last bit.
+    for (const name of ['casc_n', 'casc_p'])
+      expect([name, block(res, name).id]).toEqual([name, block(res, 'in').id]);
+    for (const name of ['casc_nr', 'casc_pr', 'mirr'])
+      expect([name, block(res, name).id]).toEqual([name, block(res, 'inr').id]);
+  });
 
   it('GBW and slew follow from what the tail delivers (boosting lifts gain, not bandwidth)', () => {
-    // 20 µA × 0.939368 = 18.787 µA — not the 20 µA the reference is programmed to.
-    expect(relErr(res.values.GBW, gmIn / (TWO_PI * CL))).toBeLessThan(1e-3);
-    expect(relErr(res.values.SR, (2 * iHalf) / CL)).toBeLessThan(1e-3);
-    // Which current each equation reads, exactly: the pair's half of the tail's, and the tail's.
-    expect(relErr(res.values.GBW, (14 * res.values.in__id) / (TWO_PI * CL))).toBeLessThan(1e-9);
+    // 20 µA × 0.939 = 18.79 µA — not the 20 µA the reference is programmed to.
+    expect(relErr(res.values.GBW, gmPair / (TWO_PI * CL))).toBeLessThan(1.5e-3);
+    expect(relErr(res.values.SR, iTail / CL)).toBeLessThan(1e-3);
+    // Which quantity each equation reads, exactly: the pair's two halves, the diode side's through
+    // the load mirror's gain, and the tail's own current.
+    const { in__gm, inr__gm, mir__gm, mirr__gm } = res.values;
+    expect(relErr(res.values.gm_pair, (inr__gm * (mir__gm / mirr__gm) + in__gm) / 2)).toBeLessThan(
+      1e-12,
+    );
+    expect(relErr(mir__gm / mirr__gm, rest.rM)).toBeLessThan(1e-3);
+    expect(relErr(res.values.GBW, res.values.gm_pair / (TWO_PI * CL))).toBeLessThan(1e-12);
     expect(relErr(res.values.SR, res.values.tail__id / CL)).toBeLessThan(1e-12);
   });
 
+  it('input noise counts both pair devices and both mirror devices, the diode side through the mirror', () => {
+    // Each device at its own density sqrt(4kTγ·(gm + gmb))/gm = vnthM(gm). The pair devices enter
+    // as they are; a mirror device's noise current is referred through gm_pair, the diode side's
+    // after the mirror's gain rM. The mirror sits at gm/ID 13 on one gate, so rM times the diode
+    // device's gm is the output device's.
+    const [gmMirr, gmMir] = [13 * iDiode, 13 * iOut];
+    const vn = Math.hypot(
+      vnthM(rest.gmDiode),
+      vnthM(rest.gmOut),
+      (vnthM(gmMirr) * gmMir) / gmPair,
+      (vnthM(gmMir) * gmMir) / gmPair,
+    );
+    expect(relErr(res.values.vn_in, vn)).toBeLessThan(1.5e-3);
+  });
+
+  it('systematic offset is the difference of the two gate-source voltages at rest', () => {
+    expect(res.values.vos_sys).toBe(Math.abs(res.values.inr__vgs - res.values.in__vgs));
+    expect(Math.abs(res.values.vos_sys - Math.abs(rest.delta))).toBeLessThan(1e-5);
+    expect(res.values.CM_in).toBeCloseTo(0.95, 5);
+    expect(res.values.CM_in).toBe(res.values.V_tail + res.values.inr__vgs);
+  });
+
   it('the boosters cost supply current the main branch never sees: one per cascode polarity', () => {
-    // The main branch at what the tail delivers, 18.787 µA, + 2 × 5 µA of booster tail. The
+    // The main branch at what the tail delivers, 18.79 µA, + 2 × 5 µA of booster tail. The
     // factor of two is the topology claim — the equations model an amplifier on the NMOS cascode
     // and another on the PMOS cascode. The reference branch is shared bias and is not counted.
-    expect(relErr(res.values.I_q, 2 * iHalf + 2 * 5e-6)).toBeLessThan(1e-3);
+    expect(relErr(res.values.I_q, iTail + 2 * 5e-6)).toBeLessThan(1e-3);
     expect(relErr(res.values.I_q, res.values.tail__id + 2 * 5e-6)).toBeLessThan(1e-12);
   });
 
   it('gain is the cascode gain multiplied again by the booster gain on each side', () => {
-    // Every device in the stack carries the input device's current, so it cancels out of the
-    // gain: what is left is node voltages and inversion levels. The booster drives each
-    // cascode's gate against its source, so the cascode answers a move of its source through
-    // (1 + A)·gm + gmb, with A the booster's own intrinsic gain at gm/ID 12 and 0.6 V.
+    // Every device in the output branch carries the output-side transistor's current. The booster
+    // drives each cascode's gate against its source, so the cascode answers a move of its source
+    // through (1 + A)·gm + gmb, with A the booster's own intrinsic gain at gm/ID 12 and 0.6 V.
     const boost = av0Of(12, L, 0.6);
-    const ro = (vds: number): number => 1 / gdsOf(iHalf, L, vds);
-    const Rn = cascodeRout(ro(0.9 - 0.55), 10 * iHalf, ro(0.55 - vTail), boost);
-    const Rp = cascodeRout(ro(1.52 - 0.9), 10 * iHalf, ro(1.8 - 1.52), boost);
-    expect(relErr(res.values.Av, gmIn * par(Rn, Rp))).toBeLessThan(1e-2);
+    const ro = (vds: number): number => 1 / gdsOf(iOut, L, vds);
+    const Rn = cascodeRout(ro(0.9 - V_A), 10 * iOut, ro(V_A - vTail), boost);
+    const Rp = cascodeRout(ro(V_B - 0.9), 10 * iOut, ro(1.8 - V_B), boost);
+    expect(relErr(res.values.Av, gmPair * par(Rn, Rp))).toBeLessThan(1e-2);
     // About A·av0·ro on each side, a few per cent above it: the 1 in 1 + A, gmb and the series ro.
-    const shorthand = boost * av0Of(10, L, 0.9 - 0.55) * ro(0.55 - vTail);
+    const shorthand = boost * av0Of(10, L, 0.9 - V_A) * ro(V_A - vTail);
     expect(Rn / shorthand - 1).toBeGreaterThan(0);
     expect(Rn / shorthand - 1).toBeLessThan(0.05);
     const v = res.values;
@@ -1885,41 +1976,34 @@ describe('tier-3 goldens: gain-boosted cascode OTA', () => {
           v.in__ro,
       ),
     ).toBeLessThan(1e-12);
-    for (const name of ['casc_n', 'casc_p', 'mir'])
-      expect([name, block(res, name).id]).toEqual([name, block(res, 'in').id]);
   });
 
-  it('the pair and the mirror are each placed twice at one point, and the diode-side cascodes sit on the mirror gate', () => {
+  it('the diode-side nodes hang under their bias lines, and its cascodes sit on the mirror gate', () => {
     // The boosters hold the output side's internal nodes and the bias branches put the diode
-    // side's within a few millivolts of them, so the two pair transistors share a drain level, a
-    // source and a current, and so do the two mirror devices: the wiring check shows each pair of
-    // placements at one operating point. The diode side's two cascodes are the output side's
-    // widths at the same current, their drains on the mirror's gate.
-    expect(Math.abs(res.values.V_ar - 0.55)).toBeLessThan(5e-3);
-    expect(Math.abs(res.values.V_br - 1.52)).toBeLessThan(5e-3);
+    // side's within a few millivolts of them. The diode side's two cascodes are the output side's
+    // widths, their drains on the mirror's gate.
+    expect(Math.abs(res.values.V_ar - V_A)).toBeLessThan(5e-3);
+    expect(Math.abs(res.values.V_br - V_B)).toBeLessThan(5e-3);
+    expect(relErr(res.values.V_ar, rest.vAr)).toBeLessThan(1e-3);
+    expect(relErr(res.values.V_br, rest.vBr)).toBeLessThan(1e-3);
     expect(res.values.V_ar + res.values.casc_nr__vgs).toBeCloseTo(res.values.cbn__V_c, 6);
     expect(res.values.V_br - res.values.casc_pr__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
     // The PMOS bias diode at gm/ID 3.85 and 1 µm sits at vgs(3.85) below the supply, read along the diagonal;
-    // the diode-side PMOS cascode at the output side's width and current hangs V_br above it.
+    // the diode-side PMOS cascode at the output side's width hangs V_br above it.
     expect(relErr(res.values.cbp__V_b, 1.8 - vgsAtGmId(3.85, 1e-6))).toBeLessThan(1e-3);
-    expect(doc.ports).toEqual(['vgn', 'vgp', 'bi']);
-    expect(res.nodes!.placements).toEqual([
-      { device: 'in', shared: true },
-      { device: 'mir', shared: true },
-    ]);
-    const X = 1.8 - vgsAtGmId(13);
-    expect(relErr(1.8 - block(res, 'mir').vgs, X)).toBeLessThan(1e-4);
-    expect(block(res, 'casc_nr').W).toBe(block(res, 'casc_n').W);
-    expect(block(res, 'casc_pr').W).toBe(block(res, 'casc_p').W);
-    // They are in series with the diode-side pair transistor, and read its current rather than
-    // restating the half of the tail it carries.
-    for (const name of ['casc_nr', 'casc_pr']) {
-      expect([name, doc.blocks!.find((u) => u.name === name)!.params!.I_side]).toEqual([
-        name,
-        'in__id',
-      ]);
-      expect([name, block(res, name).id]).toEqual([name, block(res, 'in').id]);
-    }
+    expect(doc.ports).toEqual(['vinp', 'vinn', 'vgn', 'vgp', 'bi']);
+    // Each transistor of the pair and of the mirror is its own line at its own drain voltage, so
+    // no line stands for two transistors.
+    expect(res.nodes!.placements).toEqual([]);
+    expect(relErr(1.8 - block(res, 'mirr').vgs, X)).toBeLessThan(1e-4);
+    expect(relErr(block(res, 'mir').vgs, block(res, 'mirr').vgs)).toBeLessThan(1e-12);
+    for (const [copy, of] of [
+      ['inr', 'in'],
+      ['mir', 'mirr'],
+      ['casc_nr', 'casc_n'],
+      ['casc_pr', 'casc_p'],
+    ])
+      expect([copy, block(res, copy).W]).toEqual([copy, block(res, of).W]);
     expect(relErr(block(res, 'casc_nr').bias!.vds, X - res.values.V_ar)).toBeLessThan(1e-4);
     expect(relErr(block(res, 'casc_pr').bias!.vds, res.values.V_br - X)).toBeLessThan(1e-3);
     // Each is held saturated there; the diode side's PMOS cascode is the one with least to spare.
@@ -2166,22 +2250,16 @@ describe('operating-range honesty on the demo table', () => {
     // produce settles the tail higher than it would with the endpoint free to re-size the
     // devices around it, which lands at (0.95 − vgs(12))/1.2 = 0.31915 V. Two things let the held
     // pair's gate back off: more drain-source voltage, and less current, because the tail device
-    // is on its reference's gate and delivers less with its drain 80 mV lower. And the sheet is
-    // drawn at rest: the common mode is the mean of the two pair gates, which sit apart by the
-    // offset, so the node sits another half offset over 1.2 higher. Locked as intent, not as a
-    // regression.
+    // is on its reference's gate and delivers less with its drain 80 mV lower. Locked as intent, not
+    // as a regression.
     const lo = res.rangeEnds?.find((e) => e.name === 'CM_dc=lo');
     expect(lo?.verdict?.verdict).toBe('compliant');
     // RECORDED from the engine on this table to six decimals. Beside it stands the held-width
-    // landing in closed form: the pair's drain is the load's diode node, VDD − vgs(10), the pair
-    // sits at gm/ID 12, its current is what the tail delivers at the node, and the offset between
-    // its two transistors is the one at the design point (its golden is in the block above),
-    // which gives 0.32903 V.
-    expect(lo?.solved.V_tail).toBeCloseTo(0.328762, 6);
-    const offset = mirrorOtaAtRest().delta;
-    const held =
-      heldTailNode(0.95, 1.05, VGS_GMID12_L05, 12, 1.8 - VGS_GMID10_L05, true) -
-      offset / 2 / (1 + BODY_FACTOR);
+    // landing in closed form: the drain of the transistor on the non-inverting input is the load's
+    // diode node, VDD − vgs(10), it sits at gm/ID 12, and its current is its share of what the
+    // tail delivers at the node, which gives 0.32291 V.
+    expect(lo?.solved.V_tail).toBeCloseTo(0.32272, 6);
+    const held = heldTailNode(0.95, 1.05, VGS_GMID12_L05, 12, 1.8 - VGS_GMID10_L05, true);
     expect(relErr(lo!.solved.V_tail, held)).toBeLessThan(1e-3);
     expect(relErr(sourceNodeUnder(0.95, VGS_GMID12_L05), held)).toBeGreaterThan(5e-3);
     // The tail's current at that end is the closed form read at the landed node: the reference

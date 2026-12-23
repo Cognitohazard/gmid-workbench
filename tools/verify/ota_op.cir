@@ -8,20 +8,20 @@
 *
 *   block               W [um]  id [uA]  vgs [mV]  gm [uS]  gm/id
 *   bias  (XMB)         2.5043  20.000     810.53  200.00   10.00   diode-connected, programmed
-*   tail  (XMT)         2.5043  18.081     810.53  179.51    9.93   bias gate, vds = V_tail
-*   in    (XM2)         1.7318   8.9679    828.09  107.62   12.00   pair, output side: (1 + mir_err)/2 of the tail
-*   ldr   (XM3)         2.5773   9.1126  -1132.16   72.90    8.00   diode side of the load: the rest
-*   inr   (XM1)         1.7318   9.1126    832.85  107.15   11.76   pair, diode side: in's W, the rest of the tail
-*   ld    (XM4)         2.5773   8.9679  -1132.16   71.85    8.01   output side, ldr's gate
+*   tail  (XMT)         2.5043  18.065     810.53  179.29    9.92   bias gate, vds = V_tail
+*   in    (XM2)         1.7299   8.9603    827.70  107.52   12.00   pair, output side: (1 + mir_err)/2 of the tail
+*   ldr   (XM3)         2.5751   9.1048  -1132.16   72.84    8.00   diode side of the load: the rest
+*   inr   (XM1)         1.7299   9.1048    832.46  107.07   11.76   pair, diode side: in's W, the rest of the tail
+*   ld    (XM4)         2.5751   8.9603  -1132.16   71.79    8.01   output side, ldr's gate
 *
-*   V_tail 269.53 mV   tail__id = I_q 18.081 uA   mir_err -0.008000   I_mir_err -144.65 nA
-*   vos_sys 4.7678 mV
-*   in__gds 1.3173 uS   ld__gds 0.6708 uS   inr__gds 2.0083 uS   ldr__gds 0.5838 uS
-*   Ai 0.9518 = ld__gm/(ldr__gm + ldr__gds + inr__gds)   gm_pair 104.80 uS = (inr__gm*Ai + in__gm)/2
-*   Rout 511.18 kohm = 1/(ld__gds + in__gds*(1 + Ai)/2)   Av 53.57 = gm_pair*Rout
+*   V_tail 267.54 mV   tail__id = I_q 18.065 uA   mir_err -0.008000   I_mir_err -144.53 nA
+*   vos_sys 4.7615 mV
+*   in__gds 1.3130 uS   ld__gds 0.6702 uS   inr__gds 1.9948 uS   ldr__gds 0.5833 uS
+*   Ai 0.9519 = ld__gm/(ldr__gm + ldr__gds + inr__gds)   gm_pair 104.72 uS = (inr__gm*Ai + in__gm)/2
+*   Rout 512.39 kohm = 1/(ld__gds + in__gds*(1 + Ai)/2)   Av 53.66 = gm_pair*Rout
 *
-* The sheet draws the OTA at rest, the state this deck puts it in: the output held at V_out_dc,
-* the two inputs apart by the offset that takes. The split of the tail current is solved so the
+* The sheet draws the OTA at rest, the state this deck puts it in: the output held at V_out_dc, the
+* non-inverting input at CM_dc, and the inverting input below it by the offset that takes. The split of the tail current is solved so the
 * output node's currents balance (in carries what ld returns), and vos_sys is the difference of
 * the two pair transistors' gate-source voltages, inr__vgs - in__vgs. v(os) is what to hold
 * against it, (id_in2 - id_in1)/id_tail against mir_err, and the pair and load rows
@@ -35,9 +35,9 @@
 *
 * Output level. Nothing inside a 5T OTA holds its output node, and the sheet says the feedback
 * around the amplifier holds it at V_out_dc. A servo stands in for that feedback: an ideal
-* integrator (GSV into CSV) compares v(out) with V_out_dc and its output v(os) is applied as a
-* differential input, split evenly about CM_dc. At DC the integrator's gain is unbounded, so
-* v(out) = V_out_dc exactly and v(os) is the input offset that takes. The loop's unity-gain
+* integrator (GSV into CSV) compares v(out) with V_out_dc, and the inverting input sits its output
+* v(os) below CM_dc. At DC the integrator's gain is unbounded, so v(out) = V_out_dc exactly and
+* v(os) is the input offset that takes. The loop's unity-gain
 * frequency is about 10 uHz, so it is open at every frequency ota_ac.cir and ota_noise.cir use.
 *
 * The circuit section below is identical in ota_op.cir, ota_ac.cir and ota_noise.cir.
@@ -49,17 +49,18 @@ VDD  vdd  0    1.8
 IB   vdd  nb   20u
 XMB  nb   nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
 XMT  tail nb   0    0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=2.5043
-XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
-XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7318
-XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
-XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5773
+XM1  n1   inp  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7299
+XM2  out  inn  tail 0    sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1.7299
+XM3  n1   n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5751
+XM4  out  n1   vdd  vdd  sky130_fd_pr__pfet_01v8 L=0.5 W=1 nf=1 m=2.5751
 CL   out  0    2p
 
-* inputs: v(inp) - v(inn) = VID + v(os), centred on CM_dc
+* inputs: at DC v(inp) = CM_dc and v(inn) = CM_dc - v(os); VID drives them differentially
 VCM  cm   0    1.1
-VID  dif  os   dc 0 ac 1
+EOS  cmn  cm   os  0 -1
+VID  dif  0    dc 0 ac 1
 EP   inp  cm   dif 0  0.5
-EN   inn  cm   dif 0 -0.5
+EN   inn  cmn  dif 0 -0.5
 
 * output servo: integrates V_out_dc - v(out) onto node os
 VREF ref  0    0.9

@@ -21,9 +21,9 @@ async function onSheet(page: Page, verdict = /feasible|non-compliant/, name = '5
   return sp;
 }
 
-/** The library's two-stage OTA with cascode compensation, whose tail node, output split and
- *  cascode node form a group of three. */
-const CASCODE_COMP = 'Two-stage OTA, cascode compensation';
+/** The library's folded cascode OTA, whose tail node, two diode-side nodes and output split form a
+ *  group of four. */
+const FOLDED = 'Folded cascode OTA';
 
 test('a declaration on the sheet reads each device, and the simplified circuit is reported apart', async ({
   page,
@@ -107,15 +107,15 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
 test('a group that did not settle offers the simplification that separates it, with undo', async ({
   page,
 }) => {
-  // Constructed: one round for linked unknowns, where the cascode-compensated two-stage OTA's group
-  // of three needs two, so the group does not settle and the engine names the simplification that
-  // would separate it. A pair is a search inside a search, which takes no rounds.
+  // Constructed: one round for linked unknowns, where the folded cascode OTA's group of four needs
+  // more, so the group does not settle and the engine names the simplification that would separate
+  // it. A pair is a search inside a search, which takes no rounds.
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
-  const sp = await onSheet(page, /undetermined/, CASCODE_COMP);
+  const sp = await onSheet(page, /undetermined/, FOLDED);
   const offer = sp.locator('[data-separate]');
-  await expect(offer).toContainText('V_tail · out_share · V_casco did not settle');
+  await expect(offer).toContainText('V_tail · V_fold_r · V_c_r · out_share did not settle');
   await expect(offer).toContainText(
     'With drain effects ignored and V_DS held at V_GS, they no longer read each other.',
   );
@@ -158,7 +158,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
-  const sp = await onSheet(page, /undetermined/, CASCODE_COMP);
+  const sp = await onSheet(page, /undetermined/, FOLDED);
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id_in');
   await sp.locator('.swsel2 select').selectOption('L_in');
@@ -172,9 +172,9 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   );
   // The reason is in the verdict line itself, not only under the pointer.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  // In one sentence naming the pair, without the engine's own "the verdict is" lead.
+  // In one sentence naming the group, without the engine's own "the verdict is" lead.
   await expect(sp.locator('[data-verdict-reason] .slead')).toHaveText(
-    'Undetermined at tt: V_tail, out_share and V_casco read each other, and the engine could not settle them.',
+    'Undetermined at tt: V_tail, V_fold_r, V_c_r and out_share read each other, and the engine could not settle them.',
     { timeout: 60_000 },
   );
   // The passes and the last move are the detail, behind "why".
