@@ -9,7 +9,7 @@ import type { DeviceTable } from '../types';
 import { balanceChanges, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import { flatCircuit, type FlatCircuit } from './flat';
-import { REFS, loadLibrary, sheet, table } from './library.fixtures';
+import { REFS, loadLibrary, notACircuit, sheet, table } from './library.fixtures';
 import { atomPoly, factorsOf, normalizeSrc, type Poly } from './linear';
 import { linesOf } from './lines';
 import { atMostOnePoint, type OnePoint, type SizedCircuit } from './onepoint';
@@ -45,6 +45,12 @@ const flatSheet = (doc: SheetDoc): FlatCircuit =>
 /** For each library circuit, the nodes that a source holds, and what is stated about the voltages of
  *  other nodes, as expressions that are zero. A stage on its own needs a source on its gate. */
 const DRIVEN: Record<string, readonly [held: string, ...lines: string[]]> = {
+  'applications/gm-c-filter-pole': ['vdd vinp vinn outp outn'],
+  'applications/ldo-pass-device-error-amp': ['vin vg'],
+  'applications/preamp-latch-comparator': ['vdd vinp vinn'],
+  'applications/sc-settling-to-ota-spec': ['x out'],
+  'applications/strongarm-comparator': ['vinp vinn p q'],
+  'applications/track-and-hold-budget': ['ck in out'],
   'mirrors-bias/beta-multiplier-bias': ['vdd'],
   'mirrors-bias/cascode-current-mirror': ['out vdd'],
   'mirrors-bias/degenerated-current-mirror': ['out vsup'],
@@ -62,6 +68,7 @@ const DRIVEN: Record<string, readonly [held: string, ...lines: string[]]> = {
   'multistage/fd-telescopic-ota': ['vdd vinp vinn outp', 'outn - 0.9'],
   'multistage/fd-two-stage-ota': ['vdd vinp vinn outn', 'outp - 0.9'],
   'multistage/flipped-voltage-follower': ['vdd', 'out - 0.9'],
+  'multistage/rail-to-rail-input-stage': ['vdd vinp vinn fn1 fn2 fp1 fp2'],
   'multistage/stage2-current-source-load': ['out vb'],
   'multistage/super-source-follower': ['vdd', 'out - 0.9'],
   'multistage/two-stage-cascode-comp-ota': ['vdd vinp', 'out - 0.9', 'mir - xd - 0.2'],
@@ -80,6 +87,7 @@ const DRIVEN: Record<string, readonly [held: string, ...lines: string[]]> = {
   'stages/cs-amp-current-source-load': ['vdd vbp', 'out - 0.9'],
   'stages/cs-amp-diode-load': ['vdd in'],
   'stages/cs-amp-resistive-load': ['vdd in'],
+  'stages/sampling-switch': ['ck in out'],
   'stages/source-degenerated-cs-amp': ['out in'],
   'stages/source-follower': ['vdd in'],
 };
@@ -133,17 +141,21 @@ function signsDrawn(circuit: SizedCircuit, n: number, seed: number): Set<number>
 }
 
 describe('the library circuits', () => {
-  it('are each either driven here or have no netlist', () => {
-    const none = loadLibrary().filter(({ doc }) => !flatSheet(doc).devices.length);
+  it('are each driven here, and a sheet that is not a circuit has no netlist', () => {
     const paths = loadLibrary().map(({ file }) => file.replace(/\.json$/, ''));
-    expect(none.map(({ file }) => file.replace(/\.json$/, ''))).toEqual(
-      paths.filter((p) => !DRIVEN[p]),
-    );
-    for (const { doc } of none)
-      expect(reasonOf(atMostOnePoint(sized(flatSheet(doc), ['vdd'])))).toEqual({
-        kind: 'no-netlist',
-        devices: [],
-      });
+    expect(paths.filter((p) => !DRIVEN[p])).toEqual([]);
+    const alone = notACircuit({
+      title: 'one device in no circuit',
+      polarity: 'n',
+      params: [],
+      givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: '0.6' },
+      equations: [],
+      checks: [],
+    });
+    expect(reasonOf(atMostOnePoint(sized(flatSheet(alone), ['vdd'])))).toEqual({
+      kind: 'no-netlist',
+      devices: [],
+    });
   });
 
   it('have at most one operating point, except two', () => {
