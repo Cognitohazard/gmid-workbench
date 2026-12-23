@@ -176,8 +176,8 @@ describe('the length it finds', () => {
     const l = one(doc);
     expect(um(l.value)).toBe(0.2);
     expect([um(l.reasons?.far?.at), um(l.reasons?.far?.again)]).toEqual([0.4, 0.7]);
-    // Between the one where it passes again and the end of the table, no length was tried.
-    expect(l.tried.map((t) => um(t.at))).toEqual([0.15, 0.18, 0.25, 0.35, 0.5, 2]);
+    // The lengths beyond the one where it passes again were not tried.
+    expect(l.tried.map((t) => um(t.at))).toEqual([0.15, 0.18, 0.25, 0.35, 0.5]);
     expect(said(doc, l).slice(2)).toEqual([
       'At 405 nm, the dip fails again.',
       'At 700 nm, the dip passes again.',

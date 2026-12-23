@@ -378,8 +378,7 @@ interface Steps extends Scale {
    *  requirement can pass, fail and pass again over the range, so its two ends don't say what
    *  happens between them. */
   readonly stops: readonly number[];
-  /** The choice is a current. Where no node voltage moves with it, it changes only the scale of the
-   *  design, and the values between two that pass are not tried. */
+  /** The choice is a current. */
   readonly current?: true;
 }
 
@@ -616,25 +615,25 @@ class ChoiceSearch {
     });
   }
 
-  /** How far the choice can move to one side from `good`, where everything passes. The end of the
-   *  range is checked first, and what fails there gives the end that it asks for. Then the stops
-   *  before that end are checked, the nearest first, and one that fails brings the end closer. */
+  /** How far the choice can move to one side from `good`, where everything passes. The stops are
+   *  checked, the nearest first, and the first one that fails gives the end. A current that moves no
+   *  node voltage changes only the scale of the design, so for it only the end of the range is
+   *  checked. */
   #reach(good: number, way: Way): End {
     const stops = this.#beyond(good, way);
     if (!stops.length) return { at: good };
     const last = stops[stops.length - 1];
-    const b = this.#try(last);
-    let end: Passes = b ? this.#close(last, good, b) : { at: last };
-    let passed = good;
-    for (const n of this.steps.current && this.#still(good, end.at) ? [] : stops) {
-      if (way * (end.at - n) <= 0) break;
-      const fails = this.#try(n);
-      if (fails) {
-        end = this.#close(n, passed, fails);
-        break;
+    const walk = (over: readonly number[]): Passes => {
+      let passed = good;
+      for (const n of over) {
+        const b = this.#try(n);
+        if (b) return this.#close(n, passed, b);
+        passed = n;
       }
-      passed = n;
-    }
+      return { at: passed };
+    };
+    let end = walk(this.steps.current ? [last] : stops);
+    if (this.steps.current && !this.#still(good, end.at)) end = walk(stops);
     const { by } = end;
     if (!by) return end;
     // Beyond the end, only what sets it is asked: whether it passes again.
