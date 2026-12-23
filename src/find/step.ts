@@ -316,15 +316,12 @@ export class ChoiceSearch {
     }
   }
 
-  /** What fails one step beyond the end `n` of a stretch, and the value there: of everything that fails
-   *  at the points that decide, what has the lowest margin. */
-  outside(n: number, way: Way): { readonly at: number; readonly by: Blocker } | undefined {
+  /** The value one step beyond the end `n` of a stretch, or none at the end of the range. */
+  outside(n: number, way: Way): number | undefined {
     const [last] = this.#beyond(n, way).slice(-1);
     if (last === undefined) return undefined;
     const next = way === 1 ? Math.floor(n) + 1 : Math.ceil(n) - 1;
-    const at = way * (last - next) > 0 ? next : last;
-    const by = this.worst(at);
-    return by && { at, by };
+    return way * (last - next) > 0 ? next : last;
   }
 
   /** Of everything that fails at a value, what has the lowest margin. Only the points that decide are
@@ -385,12 +382,19 @@ export class ChoiceSearch {
       const i = this.#stops.findIndex((n, k) => k >= from && this.#passes(n, near));
       if (i < 0) return near;
       needs = this.#edge(i === from ? needs : this.#stops[i - 1], this.#stops[i], near);
-      const others = this.readings.probe.points.flatMap((_, p) => this.#blockersAt(needs, p));
-      // A stretch between two stops passes after all.
-      if (!others.length) return { at: needs, by: near };
       const closer = this.#stops.slice(0, i).reverse();
-      const stricter = others.find((b) => !closer.some((n) => this.#passes(n, b)));
-      if (!stricter) return this.#conflict(near, needs, others, closer);
+      const { deciding, others } = this.readings;
+      const fails = deciding.flatMap((p) => this.#blockersAt(needs, p));
+      const strict = (b: Blocker): boolean => !closer.some((n) => this.#passes(n, b));
+      let stricter = fails.find(strict);
+      if (!stricter) {
+        // The points that decide name no stricter limit, so ask the others too.
+        fails.push(...others.flatMap((p) => this.#blockersAt(needs, p)));
+        stricter = fails.find(strict);
+      }
+      // A stretch between two stops passes after all.
+      if (!fails.length) return { at: needs, by: near };
+      if (!stricter) return this.#conflict(near, needs, fails, closer);
       [near, from] = [stricter, i];
     }
   }

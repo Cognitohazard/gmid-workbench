@@ -55,6 +55,7 @@ const CALLS: Record<string, () => unknown> = {
   formatOf: () => core.formatOf(doc),
   foundFor: () => core.foundFor(file, device, [key], none, REFS, key),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
+  gateArea: () => core.gateArea(doc, res),
   inputRanges: () => core.inputRanges(file, device, key, none, REFS),
   inputVoltage: () => core.inputVoltage(file, REFS),
   levelEligibility: () => core.levelEligibility(doc, '', 'VDD'),
@@ -78,6 +79,7 @@ const CALLS: Record<string, () => unknown> = {
   selectedRange: () => core.selectedRange(doc, core.ALL_CORNERS),
   selectionRun: () => core.selectionRun(device, doc, core.ALL_CORNERS),
   sheetSensitivities: () => core.sheetSensitivities(file, table, undefined, { refs: REFS }),
+  sizedDevices: () => core.sizedDevices(doc, res),
   sizedNetlist: () => core.sizedNetlist(doc, res),
   solvedValuesIn: () => core.solvedValuesIn(doc, res),
   sweepAtCondition: () =>
@@ -90,7 +92,6 @@ const CALLS: Record<string, () => unknown> = {
     return core.sweepOf(file, 'gm_id_in', 3, REFS, sample, undefined, 'not-checked');
   },
   sweepSheet: () => core.sweepSheet(file, 'gm_id_in', table, 3, undefined, REFS),
-  sweepSheet2: () => core.sweepSheet2(file, 'gm_id_in', 'L_in', table, 2, undefined, REFS),
   tableErrorDevice: () =>
     core.tableErrorDevice(file, device, key, none, REFS, key, errors, { value: 'Av' }),
   tableErrors: () => core.tableErrors(file, device, key, none, REFS, key),
@@ -108,6 +109,7 @@ const CALLS: Record<string, () => unknown> = {
   withPreferred: () => core.withPreferred(doc, 'L_in', 'min'),
   withoutRange: () => core.withoutRange(doc),
   // These take the sheet after another argument.
+  choiceMap: () => core.choiceMap(['gm_id_in', 'L_in'], file, table, undefined, none, REFS),
   differenceTexts: () => core.differenceTexts(compared, doc),
   inWordsOfCause: () => core.inWordsOfCause(res.warnings[0], doc),
   runCaveats: () => core.runCaveats(res, doc),

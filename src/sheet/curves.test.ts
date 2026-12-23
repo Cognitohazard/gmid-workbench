@@ -1,17 +1,11 @@
 // The curves of a sheet's named results across a sweep: each equation's value at every sample of a
-// one-parameter sweep, and one asked-for equation at every cell of a two-parameter map — a gap
+// one-parameter sweep, and at every design of a map of two choices — a gap
 // wherever the sample withholds it, and its value wherever the sample's problem does not touch it.
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { groupDevices, sweepAtCondition } from '../corners';
-import {
-  namedResults,
-  resolveSheetRefs,
-  runSheet,
-  sweepSheet,
-  sweepSheet2,
-  withParams,
-} from './index';
+import { choiceMap } from '../find';
+import { namedResults, resolveSheetRefs, runSheet, sweepSheet, withParams } from './index';
 import { gapGroups, lineText, stopClause } from './describe';
 import { noValueOn } from './items';
 import { loadLibrary, table, REFS } from './library.fixtures';
@@ -76,48 +70,30 @@ describe('a one-parameter sweep', () => {
   });
 });
 
-describe('a two-parameter map', () => {
-  it('keeps a result the problem does not touch at a cell beyond the table', () => {
-    const map = sweepSheet2(device, 'gm_id', 'VD', dev, 5, undefined, undefined, {
-      value: 'room',
-    });
-    let beyond = 0;
-    map.y.forEach((vd, yi) =>
-      map.x.forEach((_, xi) => {
-        if (map.outside[yi][xi].length) beyond++;
-        expect(map.value!.z[yi][xi]).toBeCloseTo(1.8 - vd, 12);
-      }),
-    );
-    expect(beyond).toBeGreaterThan(0);
-  });
-
-  it('keeps the one equation asked for at every cell, with a gap where it reads the device beyond the table', () => {
-    const map = sweepSheet2(device, 'gm_id', 'VD', dev, 5, undefined, undefined, {
-      value: 'gain',
-    });
-    expect(map.value?.name).toBe('gain');
-    expect(map.value?.z).toHaveLength(map.y.length);
-    let gaps = 0;
-    map.y.forEach((vd, yi) =>
-      map.x.forEach((gmId, xi) => {
-        const z = map.value!.z[yi][xi];
-        if (map.outside[yi][xi].length) {
-          expect(z).toBeNull();
-          gaps++;
-        } else
-          expect(z).toBe(runSheet(withParams(device, { gm_id: gmId, VD: vd }), dev).values.gain);
-      }),
-    );
-    expect(gaps).toBeGreaterThan(0);
-  });
-
-  it('keeps nothing where nothing is asked for, or the name is none of the sheet’s equations', () => {
-    expect(sweepSheet2(device, 'gm_id', 'VD', dev, 3).value).toBeUndefined();
-    const named = sweepSheet2(device, 'gm_id', 'VD', dev, 3, undefined, undefined, {
-      value: 'VDD',
-    });
-    expect(named.value).toBeUndefined();
-    expect(named.valueNotNamed?.name).toBe('VDD');
+describe('a map of two choices', () => {
+  it('keeps a result that the problem does not touch at a design beyond the table, and no other', () => {
+    const map = choiceMap(['gm_id', 'VD'], device, dev);
+    expect(map.results.map((r) => [r.name, r.unit])).toEqual([
+      ['gain', 'V/V'],
+      ['room', 'V'],
+    ]);
+    // The table holds a drain voltage of up to 1.2 V.
+    const [on, beyond] = [map.pairs.filter((p) => p.y <= 1.2), map.pairs.filter((p) => p.y > 1.2)];
+    expect(on.length).toBeGreaterThan(0);
+    expect(beyond.length).toBeGreaterThan(0);
+    for (const { y, values } of map.pairs) expect(values[1]).toBeCloseTo(1.8 - y, 12);
+    for (const { x, y, values } of on)
+      expect(values[0]).toBe(runSheet(withParams(device, { gm_id: x, VD: y }), dev).values.gain);
+    for (const { state, values } of beyond) expect([state, values[0]]).toEqual(['fails', null]);
+    const clear = map.rows.flatMap((r) => r.pieces);
+    expect(clear.length).toBeGreaterThan(0);
+    for (const { ends } of clear) {
+      const [, end] = ends;
+      expect(end.at).toBeCloseTo(1.2, 3);
+      // No requirement stops it: the design has no answer there, and the reason says why.
+      expect(end.by?.id).toBeUndefined();
+      expect(end.by?.reason?.map(lineText).join(' ')).toContain('table');
+    }
   });
 });
 
@@ -204,24 +180,6 @@ describe('the named results a sweep follows', () => {
     expect(held.x).toHaveLength(4);
     expect(held.values.length).toBeGreaterThan(0);
     for (const c of held.values) expect(c.y, c.name).toEqual([null, null, null, null]);
-  });
-
-  it('on a map, keeps a value a block provides, and says so of a name that is not a named result', () => {
-    const map = sweepSheet2(fiveT, 'I_tail', 'gm_id_in', table, 2, undefined, REFS, {
-      value: 'in__gm',
-    });
-    expect(map.value?.name).toBe('in__gm');
-    expect(map.value!.z.flat().every((v) => v !== null && v > 0)).toBe(true);
-    const off = sweepSheet2(fiveT, 'I_tail', 'gm_id_in', table, 2, undefined, REFS, {
-      value: 'VDD',
-    });
-    expect(off.value).toBeUndefined();
-    expect(off.valueNotNamed).toEqual({
-      name: 'VDD',
-      message:
-        'VDD is not a named result of this sheet. A named result is one of its equations, a ' +
-        'value it solves for, or a value one of its blocks provides.',
-    });
   });
 });
 

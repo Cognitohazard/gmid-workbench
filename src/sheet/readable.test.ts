@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { table } from './library.fixtures';
-import { bindingCheck, limitingCheck, runSheet, sweepSheet2, tightestRequirement } from './index';
+import { bindingCheck, limitingCheck, runSheet, tightestRequirement } from './index';
 import type { SheetDoc } from './types';
 
 /** A device whose gain check passes, beside a check with an operator the engine does not know: its
@@ -41,18 +41,5 @@ describe('a check whose margin may not be read', () => {
     expect(bindingCheck(res)).toBeUndefined();
     expect(limitingCheck(res)?.id).toBe('gain');
     expect(tightestRequirement(res)?.id).toBe('gain');
-  });
-
-  it('names no failing requirement in a cell of the map that is undetermined', () => {
-    const map = sweepSheet2(doc, 'L', 'gm_id', table, 3);
-    // At the shortest length and the lowest gm/ID the gain fails, read on its own numbers; every
-    // other cell is undetermined, because the engine cannot read the odd check.
-    expect(map.verdicts[0][0]).toBe('non-compliant');
-    expect(map.binding[0][0]).toBe('gain');
-    const undetermined = map.verdicts.flatMap((row, yi) =>
-      row.flatMap((v, xi) => (v === 'undetermined' ? [map.binding[yi][xi]] : [])),
-    );
-    expect(undetermined).toHaveLength(8);
-    expect(undetermined.every((b) => b === null)).toBe(true);
   });
 });
