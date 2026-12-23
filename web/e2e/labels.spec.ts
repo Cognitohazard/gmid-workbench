@@ -43,8 +43,8 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   );
   await sat.locator('[data-note-toggle="input-sat-margin"]').click();
   await expect(sp.locator('[data-note="input-sat-margin"]')).toContainText('relation min(');
-  // A check over a name reads as written.
-  await expect(sp.locator('[data-check-sub="gain-spec"] .rrel')).toHaveText(/^Av ≥ Av/);
+  // A check over a name reads as written. The distance around the sign is no text.
+  await expect(sp.locator('[data-check-sub="gain-spec"] .rrel')).toHaveText(/^Av≥Av/);
 
   // A field shows its value with the prefix only; its label carries the unit.
   await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');

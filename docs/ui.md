@@ -73,8 +73,9 @@ rule for it, the motivation is a decision of this guide.
 
 6. **The app works offline, from one file.** The offline build is one HTML file that holds
    everything, for machines with no network. This comes from the rule in `CLAUDE.md` that the app
-   runs only in the client, with no network after it loads. So the app uses the fonts of the
-   operating system and loads nothing while it runs.
+   runs only in the client, with no network after it loads. So the app loads nothing
+   while it runs. Its text uses the fonts of the operating system, and the file holds one small font
+   for the brackets and roots of equations.
 
 7. **Every designer can read and reach everything.** Some designers cannot tell colours apart. Some
    use only a keyboard, and some use a tablet. This is a decision of this guide. So colour is never
@@ -210,8 +211,11 @@ with its meaning, in the same pull request.
 
 ## Numbers and text
 
-The app uses two font families. Words use `--sans`, and each value, unit and expression uses
-`--mono`. Both fonts come with the operating system, so the offline file holds no font.
+The app uses two font families. Words and equations use `--sans`, and each value, unit and scripting
+name uses `--mono`. Both fonts come with the operating system. The offline file also holds a font of
+4 kB with only the brackets, bars, root and parallel sign of equations, because some computers have
+no font whose signs grow. It is a subset of STIX Two Math, and the file holds its licence
+(`web/src/fonts/OFL.txt`).
 
 The type scale has six tokens. `--t-title` is for the titles of sheets and screens. `--t-note` is
 the smallest size of the scale, at 11.5 px. Only secondary notes use it, for example a search range
@@ -260,6 +264,35 @@ The screen names a quantity or a check by its label in the words of the designer
 names of table quantities are typeset, for example with a subscript (`qLabel` in `labels.ts`). The
 scripting name of a quantity opens on a click, so you can reach it with a keyboard or a touch. Write
 headings, group headings, buttons and count chips in sentence case, for example `Load tables`.
+
+### Equations
+
+An equation shows in typeset form, with fraction bars, roots, powers, subscripts and ∥ for parallel
+resistances, because a designer reads that form faster than the typed text (`Equation.svelte`,
+`mathml.ts`). The equations under Values, the relation of a check, a bias that the sheet states as an
+expression, and the definitions in the list of quantities use it. An expression inside a sentence of
+the engine shows as typed, because a fraction would push the lines of the sentence apart. These rules
+hold:
+
+- The browser draws the equation from MathML, so the app needs no library for it.
+- The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
+  brackets where the form needs them. For example, `-a^2` shows as (−a)², because the engine squares
+  −a.
+- A name has the same symbol in an equation and in a label, because both come from `qLabel`.
+- A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
+- Text that is no expression shows as typed, in code font.
+- The tooltip gives the equation as typed, and a copy of the selection writes it as typed.
+
+A long equation takes the first of these steps that makes it fit:
+
+1. It takes the line below its name, and it breaks before a plus, a minus or a comparison.
+2. The terms under a root and the arguments of a function stand one below the other. The outer level
+   goes first.
+3. The equation scrolls sideways in its own box, and the page never does.
+
+Under Values, each value stands in a column at the right of the equations. On a wide
+screen that column ends at 48 rem, so the value stays near its equation. An equation on a line of its
+own can use the whole width.
 
 ## Components
 

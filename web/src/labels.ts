@@ -130,19 +130,6 @@ export function unavailableNames(table: DeviceTable): { quantities: string[]; co
   };
 }
 
-/**
- * Render a formula string with subscripted identifiers and prettified operators (e.g.
- * `gm/(2*pi*cgg)` → `g_m/(2·π·C_gg)`), for showing a derived quantity's definition or an author
- * rule. Each identifier run is mapped through qLabel; every other run is escaped, with `*`→`·`
- * and `<=`/`>=`→`≤`/`≥`. Always safe for {@html} — no token reaches output unescaped.
- */
-export function qFormula(expr: string): string {
-  return expr.replace(/[A-Za-z_][A-Za-z0-9_]*|[^A-Za-z_]+/g, (tok) => {
-    if (/^[A-Za-z_]/.test(tok)) return tok === 'pi' ? 'π' : qLabel(tok);
-    return escapeHtml(tok).replace(/\*/g, '·').replace(/&lt;=/g, '≤').replace(/&gt;=/g, '≥');
-  });
-}
-
 // A small LaTeX-ish symbol table for inline math in author prose — enough for analog-design
 // notation (Greek, comparisons, ·, √) without pulling in a math engine that would bloat the
 // self-contained offline build. Keyed by the command name (without the backslash).

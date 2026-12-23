@@ -632,7 +632,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // Equations render (not raw source) and the author notes are shown in place, so a
   // designer can read what each equation computes and why without opening the JSON.
   const gainRow = sp.locator('.srow', { hasText: 'Av' }).first();
-  await expect(gainRow.locator('.seq sub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
+  await expect(gainRow.locator('.seq msub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
   // The values open from their disclosure, with each note in place.
   await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();

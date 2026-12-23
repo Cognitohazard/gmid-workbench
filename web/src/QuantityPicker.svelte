@@ -2,7 +2,8 @@
   // A dropdown that renders quantity symbols/equations (native <select> can't show subscripts or
   // fractions). Trigger shows the selected quantity's rendered symbol; the open menu lists every
   // option with its rendered definition. Closes on select, Escape, or an outside pointerdown.
-  import { qLabel, qFormula } from './labels';
+  import { qLabel } from './labels';
+  import { equationHtml } from './mathml';
 
   let {
     value,
@@ -124,7 +125,7 @@
           >
             <span class="qsym">{@html qLabel(o.value)}</span>
             {#if o.unavailable}<span class="qwhy">{o.unavailable}</span>
-            {:else if o.formula}<span class="qeq">= {@html qFormula(o.formula)}</span>{/if}
+            {:else if o.formula}<span class="qeq">= {@html equationHtml(o.formula)}</span>{/if}
           </button>
         </li>
       {/each}
