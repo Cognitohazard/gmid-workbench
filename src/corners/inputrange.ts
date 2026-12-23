@@ -5,6 +5,8 @@
 // |V_DS| = V_DSAT. So the sheet is asked the other way round: that relation takes the place of the
 // one that solves the node, the same search finds the node, and the input voltage is then a result.
 // The saturation checks of each such run show whether another transistor leaves saturation first.
+// Where another search of the sheet has no answer that way, the end is searched between two input
+// voltages at which the design is known.
 //
 // The range is a result. It never changes a number, a check or a verdict.
 //
@@ -247,6 +249,11 @@ function readOf(res: SheetResult | undefined, input: Input): Read {
  *  the tolerance of the search, and less than any margin a designer reads. */
 const END_TOL = 1e-5;
 
+/** How closely V_DS and V_DSAT agree at a limit that `Limits.between` finds, in volts, and how many
+ *  input voltages it tries. */
+const LIMIT_TOL = 1e-6;
+const TRIES = 12;
+
 /** The step to a second input voltage, in volts, where the typed one is itself a limit. */
 const STEP = 1e-3;
 
@@ -383,7 +390,12 @@ class Limits {
     readonly typed: number,
   ) {}
 
-  /** Searches the limit of a transistor, once. */
+  has(device: string): boolean {
+    return this.found.some((l) => l.device === device);
+  }
+
+  /** Searches the limit of a transistor, once. The sheet's own searches run at each trial of that
+   *  search, and on some sheets one of them has no answer there. `between` is for those. */
   find(device: string): void {
     if (this.tried.has(device)) return;
     this.tried.add(device);
@@ -396,6 +408,53 @@ class Limits {
     const saturated = other.at !== undefined && other.headroom.get(device)! >= 0;
     const above = near || this.typed > read.at;
     this.found.push({ device, side: above === saturated ? 'low' : 'high', read });
+  }
+
+  /**
+   * Searches the limit of a transistor that `find` did not find, and says whether it has one now. It
+   * lies between two input voltages where the design is known: `read` and the ones read before. The
+   * transistor is in saturation at one and out of it at the other, and the nearest such two are used.
+   *
+   * Each trial is the whole design at one input voltage. The next one is where a straight line through
+   * the two margins crosses zero. A margin that stays for a second trial counts half, so both sides
+   * close in.
+   */
+  between(device: string, read: Read): boolean {
+    if (this.has(device)) return false;
+    const known = [this.design.start, read, ...this.found.map((l) => l.read)].flatMap((r) =>
+      r.at === undefined ? [] : [{ at: r.at, by: r.headroom.get(device)! }],
+    );
+    const [pair] = known
+      .filter((k) => k.by >= 0)
+      .flatMap((on) => known.filter((k) => k.by < 0).map((off) => ({ on, off })))
+      .sort((a, b) => Math.abs(a.on.at - a.off.at) - Math.abs(b.on.at - b.off.at));
+    if (!pair) return false;
+    let { on, off } = pair;
+    const side = off.at > on.at ? 'high' : 'low';
+    let last: 'on' | 'off' | undefined;
+    for (let i = 0; i < TRIES; i++) {
+      const trial = this.design.at(on.at + ((off.at - on.at) * on.by) / (on.by - off.by));
+      if (trial.at === undefined) return false;
+      const by = trial.headroom.get(device)!;
+      if (Math.abs(by) < LIMIT_TOL) {
+        this.found.push({ device, side, read: trial });
+        return true;
+      }
+      const now = by > 0 ? 'on' : 'off';
+      const halved = last === now ? 0.5 : 1;
+      if (now === 'on')
+        [on, off] = [
+          { at: trial.at, by },
+          { ...off, by: off.by * halved },
+        ];
+      else
+        [on, off] = [
+          { ...on, by: on.by * halved },
+          { at: trial.at, by },
+        ];
+      last = now;
+    }
+    return false;
   }
 
   /** The innermost limit of one end, between ground and the supply. */
@@ -458,8 +517,8 @@ function endOn(limits: Limits, side: Side): InputEnd {
     const at = read.at ?? NaN;
     const out = outIn(read).find((d) => d !== inner?.device && !limits.passed(d, at, side));
     if (out === undefined) return end;
-    if (limits.tried.has(out)) return { why: { kind: 'inside', device: out, at } };
-    limits.find(out);
+    if (!limits.tried.has(out)) limits.find(out);
+    else if (!limits.between(out, read)) return { why: { kind: 'inside', device: out, at } };
   }
 }
 
@@ -503,13 +562,13 @@ function endsOf(
   const none = (why: InputGap) => ({ low: { why }, high: { why } });
   if (start.at === undefined) return none(noAnswer(start.items));
   const limits = new Limits(design, typed);
-  for (const device of outIn(start)) {
-    limits.find(device);
-    if (!limits.found.some((l) => l.device === device))
-      return { rails, ...none({ kind: 'out', device }) };
-  }
+  const out = outIn(start);
   // The transistors on the node come next. Any other shows in the evaluation at an end.
-  for (const device of design.onNode()) limits.find(device);
+  for (const device of [...out, ...design.onNode()]) limits.find(device);
+  // One that is out at the typed input voltage can be in saturation at a limit found so far.
+  for (const device of out)
+    if (!limits.has(device) && !limits.between(device, start))
+      return { rails, ...none({ kind: 'out', device }) };
   const ends = { low: endOn(limits, 'low'), high: endOn(limits, 'high') };
   return { rails, ...confirmed(design, typed, ends) };
 }
@@ -571,7 +630,7 @@ export function inputVoltage(doc: SheetDoc, refs?: SheetRefIndex): InputVoltage 
  * There is one entry, or, where the operating range also moves another value, such as the supply,
  * one for each of its values there. The input range that holds at all of them is their overlap.
  *
- * An entry costs six to nine evaluations of the sized design. Pure.
+ * An entry costs four to twelve evaluations of the sized design. Pure.
  */
 export function inputRanges(
   doc: SheetDoc,

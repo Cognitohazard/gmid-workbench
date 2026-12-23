@@ -136,6 +136,39 @@ const byHand = (
   return { tail: input(low), above: input(high) };
 };
 
+/** Each end that a transistor sets, with the transistors out of saturation 1 mV inside it and 1 mV
+ *  outside it. The same design is evaluated there, as a range end of the sheet. The search range of
+ *  the node is widened, because the author's suits the typed input voltages. */
+function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
+  const ends = [low, high].flatMap((end, i) =>
+    end.value !== undefined && end.by.kind === 'transistor'
+      ? [{ at: end.value, device: end.by.device, out: i === 0 ? -1e-3 : 1e-3 }]
+      : [],
+  );
+  const operatingRange = ends.flatMap(({ at, out }, i) => [
+    { name: `in${i}`, set: { [input]: String(at - out) } },
+    { name: `out${i}`, set: { [input]: String(at + out) } },
+  ]);
+  const params = doc.params.map((p) =>
+    p.designConstraint?.rhs === input ? { ...p, max: 0.9 } : p,
+  );
+  const [run] = runConditions({ ...doc, params, operatingRange }, demo, [TT], none, REFS);
+  const states = new Map(run.result!.rangeEnds!.map((e) => [e.name, e.state]));
+  const outAt = (point: string): string[] => {
+    expect(states.get(point)).not.toBe('no-answer');
+    return [...treeCheckResults(run.result!)].flatMap(([id, c]) =>
+      id.startsWith(`${point}@`) && id.endsWith('.region') && c.margin < 0
+        ? [id.slice(point.length + 1, -'.region'.length)]
+        : [],
+    );
+  };
+  return ends.map(({ device }, i) => ({
+    device,
+    inside: outAt(`in${i}`),
+    outside: outAt(`out${i}`),
+  }));
+}
+
 describe('the input range of a differential pair', () => {
   it('ends where the tail transistor and the pair leave saturation', () => {
     const r = rangeOf(pair());
@@ -313,6 +346,31 @@ describe('a transistor away from the node', () => {
     expect(valueOf(r.high)).toBeCloseTo(hand.above, 3);
   });
 
+  it('has its limit found from the voltages beside it where the sheet has two of them', () => {
+    // Its V_DS is smallest at one voltage of the node. It is out of saturation around that voltage and
+    // in saturation on both sides, so a search over the whole range of the node sees no change of sign.
+    const doc = withBranch('0.05 + 1.5*abs(V_tail - 0.35)');
+    const r = rangeOf(doc);
+    expect([deviceAt(r.low), deviceAt(r.high)]).toEqual(['tail', 'out']);
+    expect(valueOf(r.high)).toBeLessThan(r.typed);
+    expect(aroundEnds(doc, r)).toEqual([
+      { device: 'tail', inside: [], outside: ['tail'] },
+      { device: 'out', inside: [], outside: ['out'] },
+    ]);
+    expect(r.status).toBe('fail');
+    expect(r.margin).toBeCloseTo(valueOf(r.high) - 1.15, 12);
+  });
+
+  it('leaves no number for an end where it is out of saturation halfway there', () => {
+    const r = rangeOf(withBranch('0.05 + 1.5*abs(V_tail - 0.55)'));
+    expect(deviceAt(r.low)).toBe('tail');
+    const halfway = (r.typed + byHand().above) / 2;
+    expect(r.high).toEqual({
+      why: { kind: 'inside', device: 'out', at: expect.closeTo(halfway, 3) },
+    });
+    expect(r).not.toHaveProperty('status');
+  });
+
   it('is named by its path where it is inside a block', () => {
     const doc = pair();
     const [tail, input] = doc.blocks!;
@@ -416,43 +474,34 @@ describe('the library', () => {
       );
   });
 
+  it('finds an end between two input voltages where the other searches of the sheet fail', () => {
+    const { doc } = ranged.find(({ file }) => file.includes('two-stage-cascode-comp'))!;
+    const params = doc.params.map((p) => (p.name === 'CM_dc' ? { ...p, value: 0.9 } : p));
+    const lower = { ...doc, params };
+    const r = rangeOf(lower);
+    expect(deviceAt(r.high)).toBe('casc');
+    expect(aroundEnds(lower, r)[1]).toEqual({
+      device: 'casc',
+      inside: [],
+      outside: ['casc'],
+    });
+  });
+
   it.each(ranged.map((s) => [s.file, s.doc] as const))(
     '%s: the saturation checks flip at each end, and agree with the asked range',
     (_, doc) => {
       const r = rangeOf(doc);
-      const ends = ([r.low, r.high] as const).flatMap((end, i) =>
-        end.value !== undefined && end.by.kind === 'transistor'
-          ? [{ at: end.value, device: end.by.device, out: i === 0 ? -1e-3 : 1e-3 }]
-          : [],
-      );
-      expect(ends.length).toBeGreaterThan(0);
-      // The same design at 1 mV on either side of each end, as a range end of the sheet. The search
-      // range of the node is widened, because the author's suits the typed input voltages.
-      const points = ends.flatMap(({ at, out }, i) => [
-        { name: `in${i}`, set: { CM_dc: String(at - out) } },
-        { name: `out${i}`, set: { CM_dc: String(at + out) } },
-      ]);
-      const params = doc.params.map((p) =>
-        p.designConstraint?.rhs === 'CM_dc' ? { ...p, max: 0.9 } : p,
-      );
-      const probed = { ...doc, params, operatingRange: points };
-      const [run] = runConditions(probed, demo, [TT], none, REFS);
-      const checks = [...treeCheckResults(run.result!)].filter(([id]) => id.endsWith('.region'));
-      const outAt = (point: string): string[] =>
-        checks.flatMap(([id, c]) =>
-          id.startsWith(`${point}@`) && c.margin < 0
-            ? [id.slice(point.length + 1, -'.region'.length)]
-            : [],
-        );
-      const states = new Map(run.result!.rangeEnds!.map((e) => [e.name, e.state]));
-      ends.forEach(({ device }, i) => {
-        expect(states.get(`in${i}`)).not.toBe('no-answer');
-        expect(states.get(`out${i}`)).not.toBe('no-answer');
-        expect(outAt(`in${i}`)).toEqual([]);
-        expect(outAt(`out${i}`)).toContain(device);
-      });
+      const probed = aroundEnds(doc, r);
+      expect(probed.length).toBeGreaterThan(0);
+      for (const end of probed) {
+        expect(end.inside).toEqual([]);
+        expect(end.outside).toContain(end.device);
+      }
       if (!r.asked) return;
-      const asked = checks.filter(([id]) => id.startsWith('CM_dc='));
+      const [run] = runConditions(doc, demo, [TT], none, REFS);
+      const asked = [...treeCheckResults(run.result!)].filter(
+        ([id]) => id.startsWith('CM_dc=') && id.endsWith('.region'),
+      );
       expect(asked.length).toBeGreaterThan(0);
       expect(r.status).toBe(asked.some(([, c]) => c.margin < 0) ? 'fail' : 'pass');
     },

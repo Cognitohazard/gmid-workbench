@@ -2779,11 +2779,14 @@ node with a port, or a node that `levels` holds at that typed voltage.
 The widths, the lengths and the bias are held, as in a corner check. At an end of the range one
 transistor has `|V_DS| = V_DSAT`. So that relation takes the place of the one that solves the node,
 and the input voltage becomes a result. The same search then finds the node, between ground and the
-supply. No input voltage is stepped.
+supply. The range is not swept, so the ends do not depend on a step size.
 
 - The transistors with their channel on the solved node are tried first.
 - The saturation checks of the evaluation at an end show whether another transistor is out of
   saturation there. That one limits first, so its own end is found next.
+- On some sheets another search of the sheet has no answer while that relation is in place. The end is
+  then searched between two input voltages at which the design was already evaluated. The transistor is
+  in saturation at one of them and out of it at the other, and each trial evaluates the whole design.
 - Only a device whose region is saturation can set an end. A device that the sheet keeps in another
   region cannot.
 - An end counts only when the design is also in saturation halfway from there to the typed input
@@ -2805,7 +2808,7 @@ range.margin; // 0.042: the smaller distance to the range that the sheet asks fo
 
 The list is empty for a sheet with no input common-mode voltage. It has one entry, or one for each
 value that the operating range sets beside the input voltage, for example each supply. One entry costs
-six to nine evaluations of the sheet. On the open sky130 tables a library sheet takes between 40
+four to twelve evaluations of the sheet. On the open sky130 tables a library sheet takes between 40
 milliseconds and 3 seconds at one condition.
 
 | Field | Meaning |
