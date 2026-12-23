@@ -274,10 +274,10 @@ const requirementName = (r: ItemRef): Line => [
   }),
 ];
 
-/** "offset-spec fails", "offset-spec and gain-spec fail", "3 hard requirements fail". */
+/** "offset-spec fails", "offset-spec and gain-spec fail", "3 critical requirements fail". */
 function failsClause(failed: Verdict<string>['failed']): Line {
   const fails = failed.filter((f) => f.cause.kind === 'fails');
-  if (fails.length >= 3) return t`${String(fails.length)} hard requirements fail`;
+  if (fails.length >= 3) return t`${String(fails.length)} critical requirements fail`;
   return t`${andLines(fails.map(requirementName))} ${fails.length > 1 ? 'fail' : 'fails'}`;
 }
 
@@ -524,12 +524,12 @@ function unreadText(m: ConditionAggregate['marginPoints']): Line[] {
 }
 
 /**
- * The tightest hard requirement over every point, in sentences, with the notes of the conditions
+ * The tightest critical requirement over every point, in sentences, with the notes of the conditions
  * they name. The checks that sit on their limit come first, grouped by the points they sit there
  * at; then the tightest of the others, or the one that fails worst, its margin in a sentence of its
  * own where one sentence would run past the standard's length. Where the margins were read at fewer
- * points than there are, it says how many and what the others are. Where no hard requirement has a
- * margin anywhere, it says why: the engine calculated no point, or every hard requirement is not
+ * points than there are, it says how many and what the others are. Where no critical requirement has a
+ * margin anywhere, it says why: the engine calculated no point, or every critical requirement is not
  * calculated.
  */
 export function tightestText(agg: ConditionAggregate, device?: CharacterizedDevice): Said {
@@ -559,20 +559,20 @@ export function tightestText(agg: ConditionAggregate, device?: CharacterizedDevi
     const fails = w.status === 'fail';
     const subject = agg.onLimit.length
       ? fails
-        ? t`Of the other hard requirements, ${nm(w.id)} fails worst`
-        : t`Of the other hard requirements, ${nm(w.id)} is the tightest`
+        ? t`Of the other critical requirements, ${nm(w.id)} fails worst`
+        : t`Of the other critical requirements, ${nm(w.id)} is the tightest`
       : fails
         ? t`${nm(w.id)} fails worst`
-        : t`The tightest hard requirement is ${nm(w.id)}`;
+        : t`The tightest critical requirement is ${nm(w.id)}`;
     lines.push(...withMargin(subject, margin));
   }
   const m = agg.marginPoints;
   if (!w && !agg.onLimit.length) {
     // No margin anywhere, said by what the points are: none calculated; some calculated and no
-    // margin read at any; or margins read and no hard requirement has one.
+    // margin read at any; or margins read and no critical requirement has one.
     if (m.read + m.unreadable === 0)
       lines.push(
-        t`No hard requirement has a margin at any point, because the engine calculated no point.`,
+        t`No critical requirement has a margin at any point, because the engine calculated no point.`,
       );
     else if (m.read === 0) {
       lines.push(t`The engine read no margin at any point.`);
@@ -582,7 +582,7 @@ export function tightestText(agg: ConditionAggregate, device?: CharacterizedDevi
         );
     } else
       lines.push(
-        t`No hard requirement has a margin at any point, because every hard requirement is not calculated.`,
+        t`No critical requirement has a margin at any point, because every critical requirement is not calculated.`,
       );
   } else if (m.read < m.total)
     lines.push(

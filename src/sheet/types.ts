@@ -635,9 +635,10 @@ export const statesDrain = (givens: Pick<SheetGivens, 'vds' | 'diode'>): boolean
   // plain JSON can carry `"diode": "false"`, which must not pass for one.
   String(givens.vds ?? '').trim() !== '' || givens.diode === true;
 
-// physical = a hard physical floor (must hold or the design is unphysical); spec = a
-// hard application spec (must hold or the design misses its purpose) — both gate feasibility.
-// advisory = a soft advisory (a near-miss heads-up) that is shown but never blocks feasibility.
+// physical = a limit that must hold or the design is not physically possible. spec = a critical
+// requirement of the application. One of either that fails makes the design non-compliant.
+// advisory = a requirement that the designer marks as advisory. A miss is reported beside the
+// verdict (Verdict.missed) and never decides it.
 export type CheckKind = 'physical' | 'advisory' | 'spec';
 
 /** True for the kinds that GATE feasibility. The one home for "hardness" — the leaf
