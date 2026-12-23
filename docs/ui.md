@@ -918,6 +918,9 @@ stays below 1, keeps the kind that the sheet states. `Open` passes all of these 
 sheet, so that the sheet gives the verdict of the row (`markTargets` in `src/picker/index.ts`). The
 library sheet keeps its own.
 
+The search lowers the current of a design only where you typed a critical target. Without one,
+nothing says how low the current can go, so the search leaves it.
+
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).

@@ -1236,9 +1236,14 @@ export function pickTopology(
     verdict = closes(res) ? 'closed' : 'did-not-close';
   }
 
+  // The lowest current is an answer only where a critical target of the spec asks for something that
+  // the current pays for. Without one, a back-off would end at the lowest slider value on every
+  // sheet, so the design keeps the sheet's own current.
+  const asked = targetsOf(start, applied).some((t) => t.field && t.check.kind === 'spec');
+
   // A sheet refused for a validation error gets its one screening evaluation and nothing more,
   // whatever that evaluation reads.
-  if (!invalid.length && closes(res) && !meter.exhausted) {
+  if (asked && !invalid.length && closes(res) && !meter.exhausted) {
     const relaxed = backOff(doc, table, resolveDevice, refs, settings, meter);
     if (relaxed.res) {
       doc = relaxed.doc;

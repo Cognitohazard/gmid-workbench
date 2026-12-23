@@ -988,20 +988,41 @@ describe('the current back-off', () => {
   });
 
   // When the back-off runs all the way to the author's slider floor, the current is a bound on
-  // the SEARCH, not the design's answer — the same doctrine as a starved budget. Both of this
-  // sheet's currents land on their authored 4 µA minimum.
+  // the SEARCH, not the design's answer — the same doctrine as a starved budget. The gain of a
+  // follower hardly depends on its current, which lands on its authored 2 µA minimum.
   it('marks a back-off that stopped at the authored floor', () => {
-    const c = pick('multistage/rail-to-rail-input-stage.json', {});
+    const c = pick('stages/source-follower.json', { Av_target: 0.6 });
     expect(c.verdict).toBe('closed');
-    expect(c.knobs).toEqual({ I_n: 4e-6, I_p: 4e-6 });
-    expect(c.atRangeFloor).toEqual(['I_n', 'I_p']);
-    expect(c.I_q).toBeCloseTo(8e-6, 12);
+    expect(c.knobs).toEqual({ I_bias: 2e-6 });
+    expect(c.atRangeFloor).toEqual(['I_bias']);
+    expect(c.currentAtRangeFloor).toBe(true);
+    expect(c.I_q).toBeCloseTo(2e-6, 12);
+  });
+
+  // With nothing critical to reach, the lowest current is only the end of a slider, so each sheet
+  // keeps its own. A supply, a load and an advisory target ask for nothing either.
+  it('runs only where the spec has a critical target', () => {
+    const f = 'otas/five-transistor-ota.json';
+    const spec: PickerSpec = { GBW_target: 3e6 };
+    expect(pick(f, spec).knobs.I_tail).toBeLessThan(2e-5);
+    for (const [asked, critical] of [
+      [{}, {}],
+      [{ VDD: 1.8, CL: 2e-12 }, {}],
+      [spec, { GBW_target: false }],
+      [{ vn_target: 1e-7 }, {}],
+    ] as const) {
+      const c = pick(f, asked, undefined, critical);
+      expect(c.verdict).toBe('closed');
+      expect(c.knobs).toEqual({});
+      expect(c.evals).toBe(1);
+    }
   });
 
   // A sheet whose current is an OUTPUT of the sizing rather than a knob has nothing to back
   // off; that is a no-op, not an error.
   it('is a no-op on a sheet with no current choice', () => {
-    const c = pick('stages/cs-amp-current-source-load.json', {});
+    const f = 'stages/cs-amp-current-source-load.json';
+    const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
     expect(c.knobs).toEqual({});
     expect(c.evals).toBe(1);
