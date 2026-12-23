@@ -6,8 +6,9 @@
 // are then differences of node voltages. A statement that gives no node is left over, and the check of
 // the wiring compares it with the two nodes.
 //
-// The choice reads what depends on what and no values, so it is made once for each structure. No
-// statement gives a node that it needs itself, so the choice never makes a loop. Pure; zero DOM.
+// The choice reads what depends on what and no values, so it is made once for each structure. A
+// statement that needs the node itself gives it only where no other statement can. The graph then has a
+// loop, which its check reports. Pure; zero DOM.
 
 import { REF, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
 import { axisPoly, givenPlace, sourceOf, type Forms } from './forms';
@@ -204,7 +205,7 @@ export interface NodeGiver extends Written {
 /** What gives each node its voltage, and what is left over. */
 export interface NodePlan {
   readonly givers: ReadonlyMap<string, NodeGiver>;
-  /** The statements that give no node, in the order of byStatement. */
+  /** The statements of the sheet that give no node, in the order of byStatement. */
   readonly left: readonly VoltageStatement[];
   /** The unknown that each plain term of a form stands for. */
   readonly ids: ReadonlyMap<string, string>;
@@ -268,6 +269,11 @@ const earlier = (x: readonly number[], y: readonly number[]): boolean => {
   const i = x.findIndex((v, k) => v !== y[k]);
   return i >= 0 && x[i] < y[i];
 };
+
+/** Whether the sheet does not make a statement: a body at the voltage of its source, where it states
+ *  no V_SB. It can give a node, and nothing compares it with the nodes. */
+const assumed = ({ expr, gate, kind }: VoltageStatement): boolean =>
+  !expr && !gate && kind === STATEMENT_KINDS.placement;
 
 /** How early a statement is used to give a node. */
 const RANK = { ground: 0, source: 1, named: 2, sized: 3, typed: 4, assumed: 5 } as const;
@@ -336,9 +342,9 @@ export function chooseGivers(
             ? RANK.named
             : s.gate && s.terminal?.pair === 'gs'
               ? RANK.sized
-              : s.expr || s.gate
-                ? RANK.typed
-                : RANK.assumed;
+              : assumed(s)
+                ? RANK.assumed
+                : RANK.typed;
     const order = [rank, reads.length, giversAbove(givers, giver.from as string).length];
     choices.set(s, (choice = { giver, by: s, order }));
     return choice;
@@ -399,7 +405,7 @@ export function chooseGivers(
       );
     }
   }
-  return { givers, left: all.filter((s) => !used.has(s)), ids };
+  return { givers, left: all.filter((s) => !used.has(s) && !assumed(s)), ids };
 }
 
 /** What gives a node its voltage, and then what gives each node on the way up to the first one. */

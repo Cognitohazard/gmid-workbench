@@ -64,6 +64,53 @@ describe('the voltages of a transistor are differences of node voltages', () => 
       /The drain-source voltage of transistor n puts node gnd 1\sV below node out\./,
     );
     expect(said[0]).toMatch(/The imposed voltage of node out puts it 0\.9\sV below\./);
+    expect(said[0]).toMatch(
+      /^The wiring does not close\. The sizes follow the nodes, not the typed voltage\. /,
+    );
+    expect(said[0]).not.toContain('changes the current');
+  });
+
+  it('says that the sizes are of different circuits only where a sizing gives a V_GS its nodes do not have', () => {
+    const inverter = resolvedSheet(sheet('stages/cmos-inverter-amp.json'), REFS).doc;
+    const doc: SheetDoc = { ...inverter, levels: { ...inverter.levels, in: '0.65' } };
+    const said = runSheet(doc, table)
+      .warnings.map((w) => w.message)
+      .filter((m) => m.startsWith('The wiring does not close'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(
+      /^The wiring does not close, so the sizes do not belong to one circuit\. /,
+    );
+  });
+
+  it('names the nodes to change where the voltage between them is outside the table', () => {
+    // Block p types its gate-source voltage from the one of transistor n. Its nodes are 1.3 V apart,
+    // so another typed value does not move the transistor.
+    const inverter = resolvedSheet(sheet('stages/cmos-inverter-amp.json'), REFS).doc;
+    const doc: SheetDoc = { ...inverter, levels: { ...inverter.levels, in: '0.5' } };
+    const [error] = runSheet(doc, table).warnings.filter((w) => w.severity === 'error');
+    expect(error.message).toMatch(/^Transistor p asks for a gate-source voltage of 1\.3\sV\./);
+    expect(error.message).toContain(
+      'Change the voltage of node vdd or of node in, or load a table',
+    );
+  });
+
+  it('sizes a transistor at the body voltage of its nodes where the sheet types none, with nothing to compare', () => {
+    const doc = resolvedSheet(sheet('stages/source-degenerated-cs-amp.json'), REFS).doc;
+    const { vsb: _, ...givens } = doc.givens!;
+    const [typed, left] = [doc, { ...doc, givens }].map((d) => runSheet(d, table));
+    expect(typed.sizing!.bias!.vsb).toBeGreaterThan(0.01);
+    expect(left.sizing).toEqual(typed.sizing);
+    expect(left.nodes!.state).toBe('checked-clean');
+    expect(left.nodes!.dof.bound).toBe(0);
+  });
+
+  it('finds a node that is stated twice where the value that the tool solves cancels', () => {
+    const doc = resolvedSheet(sheet('mirrors-bias/degenerated-current-mirror.json'), REFS).doc;
+    const twice = runSheet({ ...doc, levels: { ...doc.levels, out: '0.4' } }, table);
+    expect(twice.verdict?.verdict).toBe('undetermined');
+    expect(twice.warnings.map((w) => w.message).join(' ')).toContain(
+      'close the loop, and no value that the tool solves can make them agree.',
+    );
   });
 
   it('answers where a typed voltage that no node needs gives no number, and says that it is not checked', () => {

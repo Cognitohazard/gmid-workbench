@@ -30,12 +30,13 @@ import {
   splitProvide,
   PATH_SEP,
   META_PUBLISHED,
+  GROUND,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
 import { syntaxAt, namesOf } from '../expr';
 import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
 import { assignments, linesOf } from './lines';
-import { partsOf, reach, treeOf, type NameMeaning, type SheetTree } from './structure';
+import { partsOf, reach, relationsOf, treeOf, type NameMeaning, type SheetTree } from './structure';
 import { unitsNotChecked } from './units';
 import { noNumberIn } from './nonumber';
 import {
@@ -61,6 +62,7 @@ import {
   type SizedVerdict,
   type Verdict,
   type NotReadData,
+  type OutsideTableData,
   type RelationField,
   memberOf,
   setOf,
@@ -203,7 +205,7 @@ export const under = (block: string, items: readonly Item[]): Item[] =>
 /** Where a sheet stands in the circuit that was calculated: its tree, which knows the tables, and the
  *  path of the sheet. */
 export interface SheetPlace {
-  readonly tree: Pick<SheetTree, 'meaning'>;
+  readonly tree: Pick<SheetTree, 'meaning' | 'graph' | 'endsOf'>;
   readonly path: string;
 }
 
@@ -396,7 +398,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Ite
           : (reading.onEquation(ref, given) ?? {
               ...ref,
               status: 'failed',
-              cause: deviceCause(s, doc, reading),
+              cause: deviceCause(s, doc, reading, place),
             }),
     );
   }
@@ -948,7 +950,12 @@ function requirementCause(
 
 /** Why a device did not size: read beyond its table, a table that lacks what it needs, or
  *  anything else the sizer said. */
-function deviceCause(s: SizingReport | undefined, doc: SheetDoc, reading: Reading): Cause {
+function deviceCause(
+  s: SizingReport | undefined,
+  doc: SheetDoc,
+  reading: Reading,
+  place: SheetPlace,
+): Cause {
   if (s?.loop)
     return { kind: 'not-determined', data: { why: 'loop', names: s.loop, message: s.error ?? '' } };
   // No table to size on, for a reason the caller named: the device and its fix, as a block's.
@@ -964,8 +971,7 @@ function deviceCause(s: SizingReport | undefined, doc: SheetDoc, reading: Readin
     };
   if (s?.outside?.length) {
     const o = s.outside[0];
-    const setBy = typedSetter(doc, o.quantity);
-    return { kind: 'outside-table', data: setBy ? { ...o, setBy } : o };
+    return { kind: 'outside-table', data: { ...o, ...setterOf(doc, o.quantity, place) } };
   }
   // A table that does not sweep an axis the givens ask for: the refusal is the error, whatever
   // else the givens still leave to declare.
@@ -1019,6 +1025,22 @@ function deviceCause(s: SizingReport | undefined, doc: SheetDoc, reading: Readin
     };
   }
   return { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'givens', reason } };
+}
+
+/** What sets the quantity that a device was sized at: the value that the designer types for it, or the
+ *  nodes, where they give the voltage and do not read that value. */
+function setterOf(
+  doc: SheetDoc,
+  quantity: string,
+  { tree, path }: SheetPlace,
+): Pick<OutsideTableData, 'setBy' | 'nodes'> {
+  const setBy = typedSetter(doc, quantity);
+  const id = `d:${path}${quantity}`;
+  const ends = tree.endsOf(id);
+  if (!ends || relationsOf(tree.graph).get(id)?.reads.includes(`p:${path}${setBy}`))
+    return setBy ? { setBy } : {};
+  const nodes = [...new Set(ends)].filter((w) => w !== GROUND);
+  return nodes.length ? { nodes } : {};
 }
 
 /** The value on the sheet that sets the quantity a device was sized at, where the given is that
