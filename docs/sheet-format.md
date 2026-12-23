@@ -2617,9 +2617,11 @@ A `set` expression reads only numbers, constants and the typed params of the sam
 the designer defines a range end by numbers. An equation, a value that a block provides, a device
 quantity and a param that the engine solves, constrains or holds are not typed values. An
 expression that reads one of them is a `sheet-range` error, which names it and says to type the
-value (`setReads` in `src/sheet/validate.ts`). It is a compliance point, so the run is not free
-to build a new design there: every device in the tree is held at the width and length the base
-run sized it to, and what re-settles is the bias. That re-settling is the machinery the engine
+value (`setReads` in `src/sheet/validate.ts`). An expression may read a param that the same end
+replaces, and it then reads the value of the design point. So `{ "I_ref": "1.05*I_ref" }` sets a
+current 5% above the typed one. A range end is a compliance point, so the run is not free to
+build a new design there: every device in the tree is held at the width and length the base run
+sized it to, and what re-settles is the bias. That re-settling is the machinery the engine
 already has — the solves run again over their full stated ranges, `vds` subtractions re-evaluate
 against the moved nodes, each transformed device's `vgs` — or, for a device held on its gate
 voltage, its current — comes back out of the lookup at its sized width — with its own children and
