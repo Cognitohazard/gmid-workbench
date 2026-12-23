@@ -45,6 +45,10 @@ test('a length typed without its prefix is named at its field, and one click cor
   await expect(verdict(panel)).not.toContainText('V_tail');
   // The message at the field is the only place that tells it.
   await expect(panel.locator('.banner')).toHaveCount(0);
+  await expect(panel.locator('[data-check="gain-spec"]')).toContainText('not calculated');
+  await expect(panel.locator('[data-check-sub]').first()).toBeVisible();
+  for (const place of ['[data-check-sub]', '.sedge[data-design-point]'])
+    await expect(panel.locator(place, { hasText: 'outside its table' })).toHaveCount(0);
 
   await message(panel, 'L_in').getByRole('button', { name: 'use 0.5\u00a0µm' }).click();
   await expect(message(panel, 'L_in')).toHaveCount(0);
@@ -67,6 +71,51 @@ test('the count names each value once and leads to its field', async ({ page }) 
   );
   await count.getByRole('button', { name: 'L of ld' }).press('Enter');
   await expect(field(panel, 'L_ld')).toBeFocused();
+});
+
+test('the name of a value that a block holds leads to the card of the block', async ({ page }) => {
+  // The card has a field of its own, the drain voltage that the simplification types. The length
+  // is not that field, so the link leaves the cursor out of it.
+  const device = {
+    title: 'device',
+    polarity: 'n',
+    params: [{ name: 'L_own', value: 0.5, unit: 'm' }],
+    givens: { L: 'L_own', id: '10u', gm_id: '10', vds: '0.6' },
+    equations: [],
+    checks: [],
+  };
+  const sheet = {
+    title: 'A length held by a block',
+    polarity: 'n',
+    formatVersion: 2,
+    nodes: 'none',
+    params: [],
+    blocks: [
+      {
+        name: 'own',
+        doc: device,
+        simplifications: [{ name: 'no-channel-length-modulation', vds: '0.6' }],
+      },
+    ],
+    equations: [],
+    checks: [],
+  };
+  await page.goto('/');
+  await loadDemoPair(page);
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'held.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(sheet)),
+  });
+  await page.getByRole('tab', { name: 'Sheets' }).click();
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const panel = page.locator('.sheet').first();
+  await pickSheet(panel, sheet.title);
+  const card = panel.locator('.suse[data-block="own"]');
+  await expect(card.locator('input').first()).toBeVisible();
+  await panel.locator('[data-to-correct]').getByRole('button', { name: 'L_own in own' }).click();
+  await expect(card).toHaveClass(/sflash/);
+  await expect(card.locator('input:focus')).toHaveCount(0);
 });
 
 test('a gm/ID that the table does not reach says so at its field', async ({ page }) => {

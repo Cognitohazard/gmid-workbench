@@ -357,7 +357,7 @@ design. Then it gives one or two values, each after a dot. Each name in the line
 - **A typed value outside its table** is counted as `to correct`, for example
   `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
   (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
-  leads to the card of that block. More than six values show the first five and `3 more`, which opens
+  leads to the card of that block, and the cursor stays where it is. More than six values show the first five and `3 more`, which opens
   the rest.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
@@ -840,11 +840,12 @@ cannot edit it (`.solved`). If the app refuses an entry, the field turns red, an
 in force. The reason stays under the field until your next entry (`markInvalid` in `eng.ts`).
 
 A typed value that lies outside the table of a transistor has the same red field, and it stays as
-typed. The message under it takes the full width of the row and gives the value and the range of the
-table, for example `L is 0.5 m. The table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). A
-length that only lacks its prefix also has a button with the correction, `use 0.5 µm`. The tool never
-applies a correction by itself. The message at the field is the one place that gives this reason, so
-the banner and `why` leave it out. The lengths and the voltages of a table are fixed. The range of
+typed. The message under it gives the value and the range of the table, for example `L is 0.5 m. The
+table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). It takes the width of the column of its
+field, and at 400 px the full width of the row. A length that only lacks its prefix also has a button
+with the correction, `use 0.5 µm`. The tool never applies a correction by itself. The message at the
+field is the one place that gives this reason. The banner, `why` and the corner of the design point
+leave it out, and a check that waits only on such a value reads `not calculated` with no sentence. The lengths and the voltages of a table are fixed. The range of
 gm/ID follows from the length and the voltages of the transistor, so its message says `At this bias
 the table has`.
 

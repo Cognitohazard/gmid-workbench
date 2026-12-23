@@ -1124,6 +1124,24 @@
       (o) => o.quantity === cause.data.quantity && o.reads.some((x) => x.device === device),
     );
   };
+  /** Whether the fields say all of why a check gives no number: every transistor that it waits on
+   *  reads a value typed there. `id` is the key of the check in the tree, `in.region` for a block. */
+  const checkSaidAtField = (id: string): boolean => {
+    const path = id.split(PATH_SEP);
+    const items = result?.items;
+    const item = itemAt(items, {
+      kind: 'requirement',
+      path: path.slice(0, -1),
+      name: path.at(-1)!,
+    });
+    return (
+      item?.status === 'withheld' &&
+      item.on.every((o) => {
+        const by = o.frame === undefined ? itemAt(items, o) : undefined;
+        return by?.status === 'failed' && saidAtField(by);
+      })
+    );
+  };
   /** Whether the line under the title names every value to correct, past the first five. */
   let everyCorrection = $state(false);
   const CORRECTIONS = 5;
@@ -1134,6 +1152,11 @@
   // describe); the panel only lays them out.
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   const verdictHere = $derived(holding ? result?.sizedVerdict : result?.verdict);
+  /** Whether the fields say all of why the verdict is undetermined. */
+  const verdictSaidAtField = $derived(
+    !!verdictHere?.failed.length &&
+      verdictHere.failed.every((f) => f.end === undefined && saidAtField(f)),
+  );
   const shownVerdict = $derived.by((): Verdict<DesignVerdict | SizedVerdict> | undefined =>
     multi || waiting ? undefined : verdictHere,
   );
@@ -1305,6 +1328,11 @@
     ];
     return `Not calculated, because no ${andWords(names)} was found.`;
   };
+  /** Why a check gives no number, as its row says it; undefined where the fields say it all. */
+  const noNumberText = (r: CheckResult): string | undefined =>
+    r.status !== 'na' || !r.detail || checkSaidAtField(r.id)
+      ? undefined
+      : (noLengthFor(r.id) ?? r.detail);
   /** Each length of the sheet that can be given to the search, with the devices that have it. */
   const findable = $derived(findableLengths(rr.doc));
   /** What is said of a length in the words under it while it has no answer that belongs to the
@@ -3907,9 +3935,7 @@
   {#if w}worst {within?.margin ?? checkMarginText(w)} at {worstAt(
       w.key,
       w.rangeEnd,
-    )}{@render withinNote(within, r.id)}{:else if r.status === 'na' && r.detail}{noLengthFor(
-      r.id,
-    ) ?? r.detail}{/if}
+    )}{@render withinNote(within, r.id)}{:else}{noNumberText(r)}{/if}
 {/snippet}
 
 <!-- The input range: a row of the checks table that is a result, so it has no part in the verdict. Its
@@ -4052,7 +4078,7 @@
         type="button"
         class="iref"
         data-ref={itemKey(ref)}
-        onclick={(e) => goToItem(e, ref, true)}
+        onclick={(e) => goToItem(e, ref, !o.path.length)}
         >{o.path.length
           ? `${o.param} in ${o.path.join(PATH_SEP)}`
           : paramLabelOf(cfg, o.param)}</button
@@ -5345,7 +5371,7 @@
                         >
                           <td role={ROLE.cell} class="name rsub" colspan="5"
                             ><span class="m req rrel">{@render relation(r)}</span
-                            >{#if w || (r.status === 'na' && r.detail)}<span
+                            >{#if w || noNumberText(r)}<span
                                 class="rsworst"
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
@@ -5406,7 +5432,8 @@
               {@const dline =
                 !dpt || waiting || unfound || passes(dpt)
                   ? undefined
-                  : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
+                  : (reasonLines[0] ??
+                    (verdictSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
               {@const dmiss = missAt(refRun, dpt)}
               <!-- An advisory target never decides a corner's verdict, but one that is missed there is
                  said beside it, with the mark of a miss, so "compliant" never hides it. -->
