@@ -307,6 +307,10 @@ class Conversion {
   private readonly required = new Map<string, Expression>();
   /** The nodes that keep a typed voltage at each condition. */
   private readonly kept = new Set<string>();
+  /** The nodes of each typed voltage of a transistor that stays at each condition. */
+  private readonly between: (readonly [string, string])[] = [];
+  /** The typed gate-source voltages that don't stay, each with the nodes of its source. */
+  private readonly atDesign: { what: string; is: Expression; sources: string[] }[] = [];
   private readonly reading = new Set<string>();
   private readonly sources: Source[] = [];
 
@@ -649,10 +653,32 @@ class Conversion {
     if (currentCount(this.tree, node)) this.kept.add(node);
   }
 
-  /** The port that a loop outside the sheet drives for each node that keeps its voltage. */
+  /**
+   * The port that a loop outside the sheet drives for each node that keeps its voltage. The voltage
+   * between two nodes stays where both nodes stay, so where one of them does, the other one is kept
+   * too. Where neither does, the designer has to say how it stays.
+   */
   private feedback(): Record<string, string> | undefined {
-    const ports = loopPorts(this.tree, [...this.kept], this.imposed, this.doc.feedback);
-    for (const node of this.kept)
+    const { doc, imposed, kept } = this;
+    const stay = new Set([GROUND, ...imposed.keys(), ...kept, ...Object.keys(doc.feedback ?? {})]);
+    // The gate would stay with such a source, and the current of the old sheet would not.
+    for (const { what, is, sources } of this.atDesign)
+      if (sources.some((node) => node === GROUND || imposed.has(node)))
+        this.toSet({ what, is, why: 'no form' });
+    let open = this.between;
+    for (let before = -1; before !== open.length;) {
+      before = open.length;
+      open = open.filter(([a, b]) => {
+        if (stay.has(a) === stay.has(b)) return !stay.has(a);
+        const other = stay.has(a) ? b : a;
+        stay.add(other);
+        this.keep(other);
+        return false;
+      });
+    }
+    for (const [a, b] of open) this.toSet({ what: nodeVoltage(a, b), why: 'not set' });
+    const ports = loopPorts(this.tree, [...kept], imposed, doc.feedback);
+    for (const node of kept)
       if (heldIn(ports, node) === undefined)
         this.toSet({ what: `feedback.${node}`, why: 'not set' });
     return Object.keys(ports).length ? ports : undefined;
@@ -665,15 +691,11 @@ class Conversion {
     const [high, low] = line.polarity === 'p' ? [on[y], on[x]] : [on[x], on[y]];
     const typed = this.say(expr, false);
     const said = this.hasKnownSign(line, expr) ? typed : magnitude(typed);
+    if (quantity !== 'vgs' || line.states.W) this.between.push([high, low]);
     const bySource = low === GROUND && heldBySource(this.tree, [high]).has(high);
-    if (bySource && this.typed(expr) && !this.imposed.has(high)) {
-      this.imposed.set(high, said);
-      return;
-    }
-    if (high === GROUND) this.require(nodeVoltage(low), `-(${said})`);
+    if (bySource && this.typed(expr) && !this.imposed.has(high)) this.imposed.set(high, said);
+    else if (high === GROUND) this.require(nodeVoltage(low), `-(${said})`);
     else this.require(nodeVoltage(high, low === GROUND ? undefined : low), said);
-    const moving = [high, low].filter((node) => node !== GROUND && !this.imposed.has(node));
-    if (moving.length === 1) this.keep(moving[0]);
   }
 
   /** Whether a typed voltage of a transistor is zero, or positive in the direction that its current
@@ -720,9 +742,16 @@ class Conversion {
         const by = String(doc?.givens?.[quantity as keyof SheetGivens]).trim();
         const note = doc?.params.find((p) => p.name === by)?.note;
         if (note) notes.push(`${quantity}: ${note}`);
-      } else if (quantity !== 'vsb' || this.hasKnownSign(line, expr))
+      } else if (quantity !== 'vsb' || this.hasKnownSign(line, expr)) {
         for (const on of placements) this.voltage(line, on, quantity, expr);
-      else this.toSet({ what, is: this.say(expr, false), why: 'no form' });
+        // Without a typed W, an old sheet keeps the current at a corner, and not this voltage.
+        if (quantity === 'vgs' && !line.states.W)
+          this.atDesign.push({
+            what,
+            is: this.say(expr, false),
+            sources: placements.map((on) => on.s),
+          });
+      } else this.toSet({ what, is: this.say(expr, false), why: 'no form' });
     }
     if (doc?.checks.length) this.removed({ what: `${name}.gm_id`, why: 'limit' });
     if (line.polarity === undefined) this.toSet({ what: `${name}.type`, is: 'n', why: 'not set' });

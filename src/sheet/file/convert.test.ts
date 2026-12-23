@@ -280,7 +280,7 @@ describe('the node voltages that a sheet types', () => {
     const doc = small({ gm_id: '10', id: 'I_d', ...givens }, polarity);
     return { ...part(doc), name, nodes: { d, g, s, b: s } };
   };
-  const circuit = (blocks: unknown[], over: Record<string, unknown> = {}) => {
+  const circuit = (blocks: unknown[], over: object = {}, kept: readonly string[] = []) => {
     const sheet = old({
       ports: ['in', 'vbp', 'out'],
       levels: { vdd: '1.8', out: 'V_out' },
@@ -288,7 +288,7 @@ describe('the node voltages that a sheet types', () => {
       blocks,
       ...over,
     });
-    const { file, report } = convert(sheet, over.kept as string[]);
+    const { file, report } = convert(sheet, kept);
     return { file: file!, toSet: report.toSet };
   };
   const load = on('load', 'out vbp vdd', 'p');
@@ -319,12 +319,45 @@ describe('the node voltages that a sheet types', () => {
   });
 
   it('stay as well where a transistor states one that the circuit does not give', () => {
-    const { file } = circuit([on('m', 'out in gnd'), load], {
-      levels: { vdd: '1.8' },
-      kept: ['d:load.vds'],
-    });
+    const levels = { vdd: '1.8' };
+    const { file } = circuit([on('m', 'out in gnd'), load], { levels }, ['d:load.vds']);
     expect(file.required).toEqual({ 'V(vdd) - V(out)': 'abs(V_out)' });
     expect(file.feedback).toEqual({ out: 'in' });
+  });
+
+  it('stay between two nodes where one of the two stays, and are still to set where none does', () => {
+    const input = on('m', 'x in gnd', 'n', { vds: '0.3' });
+    const cascode = on('casc', 'out vcn x', 'n', { vds: '0.5' });
+    const typed = (blocks: unknown[], kept: string[]) =>
+      circuit(blocks, { ports: ['in', 'vcn', 'vbp', 'out'], levels: { vdd: '1.8' } }, kept);
+    const both = typed([cascode, input, load], ['d:m.vds', 'd:casc.vds']);
+    expect(both.file.required).toEqual({ 'V(out) - V(x)': 0.5, 'V(x)': 0.3 });
+    expect(both.file.feedback).toEqual({ x: 'in', out: 'vcn' });
+    expect(both.toSet).toEqual([]);
+    const one = typed([cascode, input, load], ['d:casc.vds']);
+    expect(one.file.feedback).toBeUndefined();
+    expect(one.toSet).toEqual([{ what: 'V(out) - V(x)', why: 'not set' }]);
+  });
+
+  it('stay for a gate-source voltage only where the width is typed', () => {
+    const typed = (source: string, size: object) => {
+      const doc = small({ vgs: '0.6', ...size });
+      const pair = { ...part(doc), nodes: { d: 'out', g: 'vinp', s: source, b: 'gnd' } };
+      const levels = { vdd: '1.8', vinp: '0.9' };
+      const over = { ports: ['vinp', 'vbn', 'vbp', 'out'], levels };
+      return circuit([pair, on('tail', 't vbn gnd'), load], over, ['d:m.vgs']);
+    };
+    const loop = (source: string, size: object) => {
+      const { file, toSet } = typed(source, size);
+      return { feedback: file.feedback, toSet };
+    };
+    expect(loop('t', { W: '1e-5' })).toEqual({ feedback: { t: 'vbn' }, toSet: [] });
+    expect(loop('t', { id: 'I_d' })).toEqual({ feedback: undefined, toSet: [] });
+    expect(loop('gnd', { W: '1e-5' })).toEqual({ feedback: undefined, toSet: [] });
+    expect(loop('gnd', { id: 'I_d' })).toEqual({
+      feedback: undefined,
+      toSet: [{ what: 'm.vgs', is: 0.6, why: 'no form' }],
+    });
   });
 
   it('come from a source at a supply of resistors, and not in the middle of a divider', () => {
