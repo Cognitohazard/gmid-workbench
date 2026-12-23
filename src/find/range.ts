@@ -1,0 +1,86 @@
+// The feasible range of one choice: the values around its present one at which every hard requirement
+// passes, while the other choices stay as they are. Pure; zero DOM.
+
+import type { ConditionKey } from '../types';
+import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
+import { choiceKnobs, type RunOptions, type SheetDoc, type SheetRefIndex } from '../sheet';
+import { placeFor, searchedIn, type SearchedRange } from './places';
+import type { Limit, NoValue } from './result';
+import { ChoiceSearch, type End, type Way } from './step';
+
+/** A sheet and the points it is checked at, as runConditions takes them. */
+export type SheetAsked = [
+  doc: SheetDoc,
+  primaryDevice: CharacterizedDevice,
+  keys: readonly ConditionKey[],
+  deviceOf: DeviceLookup,
+  refs?: SheetRefIndex,
+  base?: ConditionKey,
+  opts?: Pick<RunOptions, 'settings'>,
+];
+
+/** One end of a feasible range. */
+export interface RangeEnd {
+  /** The last value that passes. */
+  readonly at: number;
+  /** What fails one step beyond it. Absent where the range that was searched ends there. */
+  readonly by?: Limit;
+  /** The first value beyond it that was tried and fails. */
+  readonly fails?: number;
+  /** A value further on where `by` passes again. */
+  readonly again?: number;
+}
+
+/** The values of one choice at which every hard requirement passes at every checked point, while the
+ *  other choices stay as they are. */
+export interface FeasibleRange {
+  readonly name: string;
+  /** Where the search looked. Absent where nothing gives a range. */
+  readonly searched?: SearchedRange;
+  /** The lower and the upper end. Absent where no value that was tried passes; `none` then says
+   *  why, unless nothing gives a range. */
+  readonly ends?: readonly [RangeEnd, RangeEnd];
+  readonly none?: NoValue;
+}
+
+/** Where feasibleRange searches each choice of `doc`, by name: undefined where its range holds no
+ *  length that can be drawn. A choice that nothing gives a range is left out. It evaluates one design
+ *  at most. */
+export function searchedRanges(...asked: SheetAsked): Map<string, SearchedRange | undefined> {
+  const probe = pointProbe(...asked);
+  return new Map(
+    choiceKnobs(probe.doc).flatMap((p) => {
+      const place = placeFor(probe, p);
+      if (!place) return [];
+      return [[p.name, 'why' in place ? undefined : searchedIn(place)] as const];
+    }),
+  );
+}
+
+/**
+ * The feasible range of the choice `name` of `doc`: the values around its present one at which every
+ * hard requirement passes, at the points runConditions checks. Where the present value fails, it is
+ * the range nearest to it. Each end is where one requirement just holds, with the complete design
+ * checked there. Between the ends some values are tried, so the range passes at every value tried.
+ * Pure; never throws.
+ */
+export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange {
+  const probe = pointProbe(...asked);
+  const p = choiceKnobs(probe.doc).find((q) => q.name === name);
+  const place = p && placeFor(probe, p);
+  if (!p || !place) return { name };
+  if ('why' in place) return { name, none: place };
+  const { steps } = place;
+  const { value } = steps;
+  const searched = searchedIn(place);
+  const search = new ChoiceSearch(name, 'min', probe, steps, {});
+  const got = search.around(steps.at(p.value));
+  if ('why' in got) return { name, searched, none: got };
+  const end = ({ at, by, fails, again }: End, way: Way): RangeEnd => ({
+    at: value(at),
+    ...(by ? { by: search.limit(by, at, way) } : {}),
+    ...(fails === undefined ? {} : { fails: value(fails) }),
+    ...(again === undefined ? {} : { again: value(again) }),
+  });
+  return { name, searched, ends: [end(got[0], -1), end(got[1], 1)] };
+}
