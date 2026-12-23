@@ -212,12 +212,27 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     const c = res.withheld?.[name];
     return c === undefined ? undefined : [onOf(written, refOfCause(res, c))];
   };
+  // One item for each name, so a name declared twice, which the structure gate withholds, is one
+  // item.
+  const listed = new Set<string>();
+  const again = (name: string): boolean => listed.has(name) || !listed.add(name);
 
   // The searches. A param whose value is not a finite number is failed here, as the list is
   // built, so that what reads it is withheld on it; validation's finding about it, which names the
   // field, takes its place (withFindings).
   for (const p of doc.params) {
+    if (again(p.name)) continue;
     if (!engineSolved(p) && !p.hold) {
+      if (res.withheld?.[p.name] === STRUCTURE) {
+        out.push({
+          kind: 'value',
+          path: [],
+          name: p.name,
+          status: 'withheld',
+          on: withheldOn(p.name) as WithheldOn[],
+        });
+        continue;
+      }
       // A param whose half-written relation cannot be solved is never read at its stored value.
       if (res.unsearched?.[p.name] !== undefined) {
         out.push({
@@ -341,6 +356,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
 
   // The equations, in document order, so what one reads of another is already listed.
   for (const e of doc.equations) {
+    if (again(e.name)) continue;
     if (Number.isFinite(res.values[e.name])) {
       out.push({ kind: 'value', path: [], name: e.name, status: 'ok' });
       continue;
@@ -1234,9 +1250,9 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   // Errors that already have their item, written where they were raised: a failed search, an
   // equation that gives no number, a block whose values from its parent did not resolve.
   'sheet-solve': 'covered',
-  'sheet-structure': 'never-an-error',
   'sheet-nonfinite': 'covered',
   'sheet-block-param': 'covered',
+  'sheet-structure': 'covered',
   'sheet-array': 'never-an-error',
   'sheet-assumption': 'never-an-error',
   'sheet-collision': 'never-an-error',

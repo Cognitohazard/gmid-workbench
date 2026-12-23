@@ -3222,4 +3222,23 @@ describe('one sized-design verdict over points, and what a declined condition sa
     expect(mine?.status).toBe('failed');
     expect(mine).toEqual(sheets);
   });
+
+  it('runs a sheet that declares a name twice as runSheet does, and withholds what reads it', () => {
+    const base = constrainedDoc({});
+    const doc: SheetDoc = {
+      ...base,
+      equations: [
+        ...base.equations,
+        { name: 'twice', expr: '1' },
+        { name: 'twice', expr: '2' },
+        { name: 'reads', expr: 'twice+1' },
+      ],
+    };
+    const run = runCondition(doc, primary, tt, noDevices);
+    const alone = runSheet(doc, tableAt(primary, tt));
+    expect(run.result?.verdict?.verdict).toBe('undetermined');
+    expect(run.result?.values).toEqual(alone.values);
+    expect(run.result?.items).toEqual(alone.items);
+    expect(run.result?.values.reads).toBeUndefined();
+  });
 });

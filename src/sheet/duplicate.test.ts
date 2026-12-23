@@ -1,10 +1,16 @@
-// A param name declared twice gives the param no one value: the structure gate withholds it and
-// everything that reads it, and the sheet's own item names the param, both places and the fix.
+// A name that two params or equations of a sheet have gives the name no one value. Validation
+// refuses the sheet, and the structure gate withholds everything that reads the name. Both name it,
+// each place that declares it and the fix, in the same words.
 
 import { describe, expect, it } from 'vitest';
 import { sheet, table, REFS } from './library.fixtures';
-import { runSheet, verdictText, lineText, textOf } from './index';
-import { duplicateParams } from './gate';
+import { runSheet, validateSheet, verdictText, lineText, textOf } from './index';
+import { duplicateNames } from './validate';
+import type { SheetDoc } from './types';
+
+/** The errors about a name declared twice, in a list of findings. */
+const said = (list: readonly { severity: string; message: string }[]): string[] =>
+  list.filter((w) => w.severity === 'error' && /declares/.test(w.message)).map((w) => w.message);
 
 describe('a param declared twice', () => {
   const doc = sheet('applications/sc-settling-to-ota-spec.json');
@@ -12,10 +18,16 @@ describe('a param declared twice', () => {
   const twice = { ...doc, params: [...doc.params, { ...doc.params[at], value: 5e-12 }] };
 
   it('lists each name declared more than once, with every place', () => {
-    expect(duplicateParams(twice.params)).toEqual([
-      { name: 'CL', places: [at + 1, twice.params.length] },
+    expect(duplicateNames(twice)).toEqual([
+      { why: 'duplicate', names: ['CL'], relations: [], places: [at + 1, twice.params.length] },
     ]);
-    expect(duplicateParams(doc.params)).toEqual([]);
+    expect(duplicateNames(doc)).toEqual([]);
+  });
+
+  it('is refused by validation in the words of the run, which lists it once', () => {
+    const message = `The params list declares CL twice, at positions ${at + 1} and ${twice.params.length}, so no one value is the value of CL. Keep one declaration of CL, and remove or rename the other.`;
+    expect(said(validateSheet(twice))).toEqual([message]);
+    expect(said(runSheet(twice, table, undefined, REFS).warnings)).toEqual([message]);
   });
 
   it('reads undetermined, names both places and the fix, and picks neither value', () => {
@@ -27,11 +39,11 @@ describe('a param declared twice', () => {
     ]);
     const own = res.items?.find((i) => i.kind === 'sheet' && i.path.length === 0);
     expect(own?.status).toBe('failed');
-    const said = own?.status === 'failed' ? textOf(own.cause) : undefined;
-    expect(said?.lines).toContain(
+    const text = own?.status === 'failed' ? textOf(own.cause) : undefined;
+    expect(text?.lines).toContain(
       `The params list declares CL twice, at positions ${at + 1} and ${twice.params.length}, so no one value is the value of CL.`,
     );
-    expect(said?.fixText).toBe('Keep one declaration of CL, and remove or rename the other.');
+    expect(text?.fixText).toBe('Keep one declaration of CL, and remove or rename the other.');
     // Neither value reaches a result: the param and what reads it have no number.
     expect(res.values.CL).toBeUndefined();
     expect(res.values.CL_eff).toBeUndefined();
@@ -52,5 +64,77 @@ describe('a param declared twice', () => {
     expect(
       res.warnings.some((w) => /declares L1 twice, at positions 2 and 4/.test(w.message)),
     ).toBe(true);
+  });
+});
+
+describe('an equation declared twice', () => {
+  const doc = sheet('otas/five-transistor-ota.json');
+  const at = doc.equations.findIndex((e) => e.name === 'Rout');
+  const twice: SheetDoc = {
+    ...doc,
+    equations: [...doc.equations, { ...doc.equations[at], expr: '1/in__gds' }],
+  };
+  const message = `The equations list declares Rout twice, at positions ${at + 1} and ${twice.equations.length}, so no one value is the value of Rout. Keep one declaration of Rout, and remove or rename the other.`;
+
+  it('is refused by validation in the words of the run, which lists it once', () => {
+    expect(said(validateSheet(doc))).toEqual([]);
+    expect(said(validateSheet(twice))).toEqual([message]);
+    expect(said(runSheet(twice, table, undefined, REFS).warnings)).toEqual([message]);
+  });
+
+  it('gives no number to the equation and to what reads it, and keeps the rest', () => {
+    const good = runSheet(doc, table, undefined, REFS);
+    const res = runSheet(twice, table, undefined, REFS);
+    expect(res.feasible).toBe(false);
+    expect(good.values.Av).toBeGreaterThan(0);
+    expect(res.values.Rout).toBeUndefined();
+    expect(res.values.Av).toBeUndefined();
+    expect(res.values.in__gm).toBe(good.values.in__gm);
+    const items = res.items?.filter((i) => i.path.length === 0) ?? [];
+    expect(items.filter((i) => i.name === 'Rout').map((i) => i.status)).toEqual(['failed']);
+    expect(items.find((i) => i.name === 'Av')?.status).toBe('withheld');
+  });
+
+  it('reads undetermined where nothing else fails', () => {
+    const plain: SheetDoc = {
+      title: 'divider',
+      polarity: 'n',
+      params: [{ name: 'V', value: 1 }],
+      equations: [
+        { name: 'half', expr: 'V/2' },
+        { name: 'half', expr: 'V/3' },
+      ],
+      checks: [],
+    };
+    const res = runSheet(plain, table, undefined, REFS);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.half).toBeUndefined();
+  });
+
+  it('is refused inside a block, under the name of the block', () => {
+    const beta = sheet('mirrors-bias/beta-multiplier-bias.json');
+    const m1 = beta.blocks!.find((b) => b.name === 'm1')!.doc!;
+    m1.equations.push({ name: 'x', expr: '1' }, { name: 'x', expr: '2' });
+    const inBlock =
+      'block "m1": The equations list declares x twice, at positions 1 and 2, so no one value is the value of x. Keep one declaration of x, and remove or rename the other.';
+    expect(said(validateSheet(beta))).toEqual([inBlock]);
+    expect(said(runSheet(beta, table, undefined, REFS).warnings)).toEqual([inBlock]);
+  });
+});
+
+describe('a param and an equation of one name', () => {
+  const doc = sheet('otas/five-transistor-ota.json');
+  const at = doc.equations.findIndex((e) => e.name === 'Rout');
+  const both: SheetDoc = { ...doc, params: [...doc.params, { name: 'Rout', value: 5e5 }] };
+
+  it('is refused with the place of each, and neither value reaches a result', () => {
+    const message = `The params list declares Rout at position ${both.params.length} and the equations list declares it at position ${at + 1}, so no one value is the value of Rout. Keep one declaration of Rout, and remove or rename the other.`;
+    expect(said(validateSheet(both))).toEqual([message]);
+    const res = runSheet(both, table, undefined, REFS);
+    expect(said(res.warnings)).toEqual([message]);
+    expect(res.values.Rout).toBeUndefined();
+    expect(res.values.Av).toBeUndefined();
+    const items = res.items?.filter((i) => i.path.length === 0 && i.name === 'Rout');
+    expect(items?.map((i) => i.status)).toEqual(['withheld']);
   });
 });

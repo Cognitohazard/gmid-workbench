@@ -704,9 +704,10 @@ It reports six problems, each with its fix:
 - **a loop of definitions**: equations that are defined in terms of each other, which no forward
   evaluation computes;
 - **a relation left over**: more relations pin a set of solved parameters than the set has;
-- **a parameter declared twice**: two entries of one `params` list have the same `name`. The
-  engine does not choose one of the values, so the parameter and everything that reads it are
-  withheld. The finding gives the position of each entry in the list;
+- **a name declared twice**: two entries of the `params` and `equations` lists of one sheet have the
+  same `name`. The engine does not choose one of them, so the name and everything that reads it are
+  withheld. The finding gives the position of each entry in its list. Validation refuses the sheet
+  with the same finding, as an error, so the app does not import the file;
 - **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
   analysis reads a device one quantity at a time, so it finds this where validation, which reads a
   device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads
@@ -756,7 +757,8 @@ reaches a parameter the engine searches for leaves the sheet with no design: the
 reaches are not run, the sheet's own item carries the problem, and no range end is run. One
 confined to equations leaves the design standing: each equation it is about carries the problem,
 what reads it is withheld on it, the range ends are run, and a warning (`sheet-structure`) says what
-was found. A node voltage stated twice withholds nothing the evaluation computes: the design is evaluated and
+was found. For a name declared twice, the finding is an error.
+A node voltage stated twice withholds nothing the evaluation computes: the design is evaluated and
 shown, and the wiring check reports both claims of the loop at it. The sheet's own item carries the
 problem and the same warning says what was found. The point has no answer, and no range end is
 run, since the sheet stands by no design. A block's output that its own gate withholds is withheld in the parent as following from

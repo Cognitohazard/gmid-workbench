@@ -1513,6 +1513,25 @@ test('design sheet: imported sheets join the library — pickable, referenceable
   );
   await expectInLibrary(page, 'unknown-key', false);
 
+  // Two equations of one name give the name two values, so the sheet is refused. The message gives
+  // the name and both places.
+  await input.setInputFiles(
+    asFile('twice.json', {
+      title: 'Declared twice',
+      polarity: 'n',
+      params: [{ name: 'x', value: 2 }],
+      equations: [
+        { name: 'y', expr: '2*x' },
+        { name: 'y', expr: '3*x' },
+      ],
+      checks: [],
+    }),
+  );
+  await expect(page.locator('.qa.error')).toContainText(
+    'The equations list declares y twice, at positions 1 and 2',
+  );
+  await expectInLibrary(page, 'twice', false);
+
   await input.setInputFiles(
     asFile('my-top.json', {
       title: 'My top',

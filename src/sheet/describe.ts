@@ -1739,7 +1739,7 @@ function structureFix(f: StructureFinding): Line {
         ? t`Remove one of ${names(f.relations, 'and')}, or write one of them in terms of the others.`
         : t`Remove ${names(f.relations, 'or')}, or write one of them in terms of the other.`;
     case 'duplicate':
-      return (f.places?.length ?? 0) > 2
+      return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
   }
@@ -1770,9 +1770,15 @@ function structureLines(p: StructureFinding): Line[] {
       case 'wiring':
         return t`The wiring sets a node voltage on the loop through ${names} twice.`;
       case 'duplicate': {
-        const at = p.places ?? [];
+        const params = p.places ?? [];
+        const equations = p.equationPlaces ?? [];
+        const positions = (at: readonly number[]): string =>
+          `${at.length > 1 ? 'positions' : 'position'} ${andList(at.map(String))}`;
+        if (params.length && equations.length)
+          return t`The params list declares ${names} at ${positions(params)} and the equations list declares it at ${positions(equations)}, so no one value is the value of ${names}.`;
+        const at = params.length ? params : equations;
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
-        return t`The params list declares ${names} ${count}, at positions ${andList(at.map(String))}, so no one value is the value of ${names}.`;
+        return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
     }
   })();
