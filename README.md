@@ -2,15 +2,15 @@
 
 > **Work in progress.** This page describes the complete tool, and parts of it are still being built. The sheet format and the scripting interface still change between versions.
 
-gm/ID Workbench calculates an analog design from hand-analysis equations and simulated transistor tables. Each change to the design gives new sizes and results in one click.
+gm/ID Workbench calculates an analog design from hand-analysis equations and simulated transistor characterization tables. Each change to the design gives new sizes and results in one click.
 
 Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. Here, each equation stays in its general form, with quantities such as gm, gds and capacitance. The tables give the values of these quantities at each operating point, and the designer decides what each equation includes.
 
-**Iteration is fast, because no simulator is in the loop.** A simulator makes the tables once for each process. After that, the whole circuit is sized and solved again for each new spec, gm/ID or supply voltage. One click also moves the design to another process whose tables are loaded. A finished design is therefore a starting point for the next one, with other goals or other conditions.
+**Iteration is fast, because the tool does the repeated work.** Much of the design time goes to a manual loop of calculating sizes, running a simulation, waiting for it and nudging a size. Here, the designer writes the calculation once, as equations. One click then sizes the whole circuit again for a new spec, gm/ID, supply voltage or process. A finished design is therefore a starting point for the next one. Simulation is only the final confirmation.
 
-**The accuracy comes from the simulator.** The equations use the simulator's own device data, with no hand model in between. For example, the folded-cascode OTA of the library has 16 transistors. On sky130 at the typical corner, it agrees with ngspice within 3 % in gain, gain-bandwidth product and thermal noise. In this circuit, the gm and gds from the tables are within 0.3 % of ngspice. Most of the difference comes from small terms that the equations leave out, and the designer can add them. [tools/verify/README.md](tools/verify/README.md) describes the same comparison for 37 circuits of the library.
+**The results are close to simulation, because the device data comes from the simulator.** The tables hold the gm, gds, capacitance and noise that the simulator calculates for each transistor. An equation therefore uses the same numbers as a simulation. The remaining difference comes mainly from terms that the equation leaves out, and the designer can add them. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 3 %](tools/verify/README.md).
 
-**The calculation runs forward, and nothing is sampled at random.** It goes from the targets and choices to the sizes and the results. A check first confirms that the design is fully determined, so each number traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
+**The sizes are calculated from the targets, as in a hand analysis.** For example, the gain-bandwidth product sets gm, gm and gm/ID set the current, and the table gives the width. The tool does not try random sizes and keep the best one, as many optimizers do. A check first confirms that the targets and choices fully determine the design, so each size traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
 The same equations and tables make four more features possible:
 
@@ -21,7 +21,7 @@ The same equations and tables make four more features possible:
 
 ## Design workflow
 
-**General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. Each quantity comes from the simulator's own data. A read between two stored points adds a small error, which the tool estimates. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
+**General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. A read between two stored points of the table adds a small error, which the tool estimates. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
 
 **Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
 
@@ -29,7 +29,7 @@ The same equations and tables make four more features possible:
 
 **Degrees of freedom.** Before the calculation, the tool proves from the structure of the sheet that each degree of freedom is set exactly once. A value, a relation or a named search can set it. If a part of the sheet has a problem, everything that depends on it is withheld. The result names the problem and its fix.
 
-**Forward calculation.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current density at that gm/ID and length, and the width follows. A larger design is a longer chain of the same steps.
+**From targets to sizes.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current density at that gm/ID and length, and the width follows. A larger design is a longer chain of the same steps.
 
 **Values that depend on themselves.** The tail voltage of a differential pair sets the `vsb` and the `vds` of the pair. These set its `vgs`, which in turn sets the tail voltage, so no explicit formula gives it. The tool finds such a value with a bracketed search between the voltages of the neighbouring nodes. The search uses no starting guess, because a guess causes these problems:
 
