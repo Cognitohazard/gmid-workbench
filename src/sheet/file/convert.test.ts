@@ -377,6 +377,7 @@ describe('the values of a sheet', () => {
       convert(old({ equations: [{ name: 'x', expr }] })).file!.equations![0].expr;
     expect(said('log (2)*log10(m__gm)')).toBe('ln (2)*log10(m.gm)');
     expect(said('!m__gm && V_out > 1')).toBe('(not m.gm) and V_out > 1');
+    expect(said('!(!V_out > I1)')).toBe('(not ((not V_out) > I1))');
     expect(said('V_out > 1 || I1 > 1 ? 1 : 2')).toBe('V_out > 1 or I1 > 1 ? 1 : 2');
     expect(said('(1/m__gds || V_out/I1)*2')).toBe('(1/m.gds || V_out/I1)*2');
     expect(said('(m__ro || Rout)*2')).toBe('(m.ro || Rout)*2');
