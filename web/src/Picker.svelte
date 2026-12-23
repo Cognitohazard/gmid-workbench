@@ -33,12 +33,13 @@
     type SheetRefEntry,
     type SpecName,
     type ConditionKey,
+    checkMarginText,
     VERDICT_WORDS,
   } from '@gmid/mostab-core';
   import { SvelteSet } from 'svelte/reactivity';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { fieldMark, markInvalid, pct, valueText } from './eng';
+  import { fieldMark, markInvalid, valueText } from './eng';
   import { disabledWhy } from './disabled';
   import {
     SPEC_VIEW,
@@ -358,7 +359,7 @@
    *  says the margin does not speak for this candidate, the cell prints "—" and puts the number,
    *  with what it does and does not cover, in the tooltip. */
   function margin(c: PickerCandidate): string {
-    return c.worstMargin && marginSpeaksFor(c) ? pct(c.worstMargin.marginPct) : '—';
+    return c.worstMargin && marginSpeaksFor(c) ? checkMarginText(c.worstMargin) : '—';
   }
 
   function marginTitle(c: PickerCandidate): string {
@@ -366,7 +367,7 @@
     const at = checkName(c.path, c.worstMargin.id);
     if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${at}`;
     // No requirement fails here, so the margin of one that passes says nothing about the reason.
-    return `No requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
+    return `No requirement fails at this point. The smallest margin is ${checkMarginText(c.worstMargin)}, at ${at}.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that

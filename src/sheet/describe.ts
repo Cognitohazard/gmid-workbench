@@ -6,9 +6,16 @@ import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault 
 import { OP_SELECTORS } from '../device';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
-import { apartText, marginText, quantityText, sideText } from './quantity';
+import { apartText, checkMarginText, marginText, quantityText, sideText } from './quantity';
 
-export { marginText, quantityText, rangeText, residualText } from './quantity';
+export {
+  checkMarginText,
+  marginText,
+  millivoltText,
+  quantityText,
+  rangeText,
+  residualText,
+} from './quantity';
 import {
   AXES_LOCATION,
   FORMAT_VERSION,
@@ -2445,7 +2452,7 @@ const REQUIRES: Record<CheckOp, string> = {
 /** The margin as a percentage of the limit; none against a limit of zero, where it would only
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
-  return Math.abs(d.rhs) > 0 ? [t`The margin is ${marginText(d.marginPct)}.`] : [];
+  return Math.abs(d.rhs) > 0 ? [t`The margin is ${checkMarginText(d)}.`] : [];
 }
 
 /**
@@ -2483,7 +2490,7 @@ export function tightestBrief(
  * reader shows by its label. The full statement (failsText) stays the item's own text.
  */
 export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
-  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${marginText(d.marginPct)}` : t``;
+  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${checkMarginText(d)}` : t``;
   return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
 }
 

@@ -607,7 +607,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
 
   // The targets it opens with are an example specification, labelled as one: a plausible number
   // for the class, to be replaced by the design's own.
-  const example = sp.locator('[data-example-spec]');
+  const example = sp.locator('[data-param-group="Targets"]');
   await expect(example.locator('.glabel')).toHaveText('Targets');
   await expect(example.locator('.gh')).toContainText('example values: replace with your design’s');
   await expect(example.locator('.glabel')).toHaveAttribute('title', /not a requirement/);

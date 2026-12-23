@@ -25,7 +25,14 @@ import {
   standardProblems,
   verdictText,
 } from './describe';
-import { marginText, quantityText, rangeText, residualText } from './quantity';
+import {
+  checkMarginText,
+  marginText,
+  millivoltText,
+  quantityText,
+  rangeText,
+  residualText,
+} from './quantity';
 import { incompleteOn, type Item } from './states';
 import {
   cloneDoc,
@@ -90,6 +97,27 @@ describe('numbers in finding text', () => {
     expect(marginText(0.00096)).toBe('+0.1\u00a0%');
     expect(marginText(-2e-16)).toBe('−<0.0001\u00a0%');
     expect(marginText(2e4)).toBe('—');
+  });
+
+  it('writes the headroom of a transistor in whole millivolts, with two digits below ten', () => {
+    expect(millivoltText(0.0317)).toBe('32\u00a0mV');
+    expect(millivoltText(0.111, true)).toBe('+111\u00a0mV');
+    expect(millivoltText(-0.0204, true)).toBe('−20\u00a0mV');
+    expect(millivoltText(1.24, true)).toBe('+1240\u00a0mV');
+    expect(millivoltText(0.00996)).toBe('10\u00a0mV');
+    expect(millivoltText(0.00312)).toBe('3.1\u00a0mV');
+    expect(millivoltText(-2e-16, true)).toBe('−<0.0001\u00a0mV');
+    expect(millivoltText(NaN)).toBe('—');
+  });
+
+  it('writes the margin of a region check in millivolts, and of every other check in percent', () => {
+    expect(checkMarginText({ marginPct: 0.7, margin: 0.111, region: 'saturation' })).toBe(
+      '+111\u00a0mV',
+    );
+    expect(checkMarginText({ marginPct: 0.7, margin: 0.012, region: 'triode' })).toBe(
+      '+12\u00a0mV',
+    );
+    expect(checkMarginText({ marginPct: 0.7, margin: 0.111 })).toBe('+70\u00a0%');
   });
 
   it('carries no raw float over every library sheet on both devices, at the design point and the range ends', () => {

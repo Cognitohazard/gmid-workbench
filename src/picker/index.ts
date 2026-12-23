@@ -19,7 +19,7 @@ import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
 import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
-import { marginText } from '../sheet/quantity';
+import { checkMarginText } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
 import {
   bindingCheck,
@@ -32,6 +32,7 @@ import {
   devicesIn,
   engineSolved,
   limitingCheck,
+  marginOf,
   MARGIN_PCT_CAP,
   formatOf,
   measurable,
@@ -54,6 +55,7 @@ import {
 import type {
   DesignVerdict,
   DeviceResolver,
+  NamedMargin,
   SheetDoc,
   SheetRefEntry,
   SheetRefIndex,
@@ -216,10 +218,10 @@ export interface PickerCandidate {
   /** The worst hard-check margin among the checks that COULD BE EVALUATED at the reported point,
    *  with the check that owns it — defined whether or not anything fails, so a closed candidate
    *  still says how much room it has. */
-  worstMargin?: { id: string; marginPct: number };
+  worstMargin?: NamedMargin;
   /** The worst FAILING hard check at the reported point. Undefined on a closed candidate, and
    *  also on an infeasible one whose failure is not a check — which is why `cause` exists. */
-  bindingCheck?: { id: string; marginPct: number };
+  bindingCheck?: NamedMargin;
   /** Why this candidate is not closed, in sentences, always present when it is not. It carries
    *  every fact that applies: what stopped the search, where the search ran, then the binding
    *  check, any error-severity warning, and what to change. Never left blank next to a red
@@ -503,7 +505,7 @@ function failText(
   const side = (v: number): string => checkSideText(at, own, v);
   const [is, limit] = [side(r.lhsValue), side(r.rhsValue)];
   // A miss smaller than the digits shown reads as two equal numbers, so the margin tells it.
-  const margin = is === limit ? ` The margin is ${marginText(r.marginPct)}.` : '';
+  const margin = is === limit ? ` The margin is ${checkMarginText(marginOf(r))}.` : '';
   return `${label} fails: it is ${is}, and ${lineText(requires(r.op))} ${limit} is required.${margin}`;
 }
 
