@@ -24,21 +24,27 @@ import { makeGrid } from '../grid';
 import { fixTable } from '../series';
 import type { DeviceTable } from '../types';
 import { outsideMessage } from './describe';
+import { whyUnmeasured } from './eval';
 import {
   runSheet,
   evaluateSheet,
-  cornerCheckOutcome,
   rangeEndCheck,
   sweepSheet,
   sheetSensitivities,
   validateSheet,
 } from './index';
-import { cornerCheckDoc } from './coverage';
+import { heldDocument } from './lines.fixtures';
 // The closed forms, from the module the library goldens share — not the fixtures that re-export
 // them, whose import walks sheets/ off disk and builds a demo table this suite does not use.
 import { gdsOf, relErr } from './library.math';
 import { outsideIn, stands, treeCheckResults } from './types';
-import type { SizingReport, SheetBlockReport, SheetDoc } from './types';
+import type {
+  RangeEndReport,
+  SheetBlockReport,
+  SheetDoc,
+  SheetResult,
+  SizingReport,
+} from './types';
 import { notACircuit } from './library.fixtures';
 import { quantityText } from './quantity';
 
@@ -74,7 +80,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   const hold = (
     givens: SheetDoc['givens'],
     r: SizingReport | undefined = report(),
-  ): SheetDoc['givens'] => cornerCheckDoc(doc(givens), { sizing: r }).doc.givens;
+  ): SheetDoc['givens'] => heldDocument(doc(givens), { sizing: r }).doc.givens;
 
   it('leaves width-first givens exactly as authored', () => {
     // Already fixed hardware. Its partner is how the sheet writes a gate tie, and under a move
@@ -97,7 +103,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   });
 
   it('holds the current too when the sheet never said where it comes from, and says so', () => {
-    const p = cornerCheckDoc(doc({ L: 'L_p', gm: '2*pi*GBW*CL', gm_id: '10', vds: 'V_o' }), {
+    const p = heldDocument(doc({ L: 'L_p', gm: '2*pi*GBW*CL', gm_id: '10', vds: 'V_o' }), {
       sizing: report(),
     });
     expect(p.doc.givens).toEqual({ L: '5e-7', W: '0.000001194', id: '0.00002', vds: 'V_o' });
@@ -124,7 +130,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       ...doc({ L: 'L_p', id: 'n__id', vgs: 'VDD - n__vgs', vds: 'V_o', region: 'saturation' }),
       params: [{ name: 'I_d', value: 2e-5, min: 1e-6, max: 1e-4, ...(hold ? { hold } : {}) }],
     });
-    const balanced = cornerCheckDoc(tied('I_d - id'), { sizing: report(), holdValues: { I_d: 0 } });
+    const balanced = heldDocument(tied('I_d - id'), { sizing: report(), holdValues: { I_d: 0 } });
     expect(balanced.doc.givens).toEqual({
       L: '5e-7',
       W: '0.000001194',
@@ -142,14 +148,14 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       vds: 'V_o',
       region: 'saturation',
     };
-    expect(cornerCheckDoc(tied(), { sizing: report() }).doc.givens).toEqual(asBefore);
+    expect(heldDocument(tied(), { sizing: report() }).doc.givens).toEqual(asBefore);
     // A hold that reads no current declares nothing about one.
     expect(
-      cornerCheckDoc(tied('I_d + vgs'), { sizing: report(), holdValues: { I_d: 0 } }).doc.givens,
+      heldDocument(tied('I_d + vgs'), { sizing: report(), holdValues: { I_d: 0 } }).doc.givens,
     ).toEqual(asBefore);
     // Whatever a balanced gate voltage was paired with goes the same way, a transconductance
     // included.
-    const gm = cornerCheckDoc(
+    const gm = heldDocument(
       { ...tied('I_d - id'), givens: { L: 'L_p', gm: '1e-4', vgs: '0.6', vds: 'V_o' } },
       { sizing: report(), holdValues: { I_d: 0 } },
     );
@@ -205,7 +211,6 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       {
         name: 'dup',
         title: 'c',
-        feasible: true,
         sizing: report({ W: 1e-6 }),
         provides: {},
         checks: [],
@@ -213,13 +218,12 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       {
         name: 'dup',
         title: 'c',
-        feasible: true,
         sizing: report({ W: 2e-6 }),
         provides: {},
         checks: [],
       },
     ];
-    const out = cornerCheckDoc(parent, { blocks: kids }).doc;
+    const out = heldDocument(parent, { blocks: kids }).doc;
     expect(out.blocks?.map((u) => u.doc?.givens?.W)).toEqual(['0.000001', '0.000002']);
     expect(out.blocks?.map((u) => u.doc?.givens?.id)).toEqual(['I_a', 'I_b']);
   });
@@ -228,12 +232,12 @@ describe('the fixed-hardware transformation — decided on which givens are pres
     // Degrade, never invent — the same discipline the rest of the engine takes. The caller gates
     // on the base run standing, so this is defence rather than a path in normal use.
     const b = { L: 'L_p', gm_id: '10', id: 'I_d', vds: 'V_o' };
-    expect(cornerCheckDoc(doc(b), {}).doc.givens).toEqual(b); // no report at all
+    expect(heldDocument(doc(b), {}).doc.givens).toEqual(b); // no report at all
     expect(hold(b, report({ ok: false, W: NaN, L: NaN }))).toEqual(b);
   });
 
   it('touches nothing but the givens', () => {
-    const p = cornerCheckDoc(doc({ L: 'L_p', gm_id: '10', id: 'I_d', diode: true }), {
+    const p = heldDocument(doc({ L: 'L_p', gm_id: '10', id: 'I_d', diode: true }), {
       sizing: report(),
     }).doc;
     expect(p.params).toEqual([{ name: 'I_d', value: 2e-5 }]);
@@ -333,7 +337,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
   const cornerCheckRun = (doc: SheetDoc) => {
     const base = evaluateSheet(doc, dev, (id) => (id === 'pmos' ? dev : undefined));
     expect(stands(base)).toBe(true);
-    const held = cornerCheckDoc(doc, base);
+    const held = heldDocument(doc, base);
     return {
       base,
       held,
@@ -367,12 +371,12 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     expect(base.nodes?.state).toBe('checked-clean');
     const pMoved = shiftedThreshold(dev, DPP);
     const held = evaluateSheet(
-      cornerCheckDoc(drawn, base).doc,
+      heldDocument(drawn, base).doc,
       nHeld,
       (id) => (id === 'pmos' ? pMoved : undefined),
       { cornerCheck: true },
     );
-    expect(held.point).toMatchObject({ sized: true });
+    expect(whyUnmeasured(held)).toBeUndefined();
     expect(held.nodes?.state).toBe('checked-with-findings');
     const parted = held.values.n__vgs + held.values.p__vgs - VDD;
     expect(parted).toBeCloseTo(DN + DPP, 3);
@@ -396,7 +400,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
 
   it('keeps the gate on its node, balances the currents, and reports the input voltage', () => {
     const { held, res } = cornerCheckRun(inverter('I_bias - p__id'));
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
     const v = res.values;
     // The two gate-source voltages add up to the supply — the PMOS kept its gate expression.
@@ -425,7 +429,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     const base = evaluateSheet(inverter('I_bias - p__id'), dev, (id) =>
       id === 'pmos' ? dev : undefined,
     );
-    const held = cornerCheckDoc(inverter('I_bias - p__id'), base);
+    const held = heldDocument(inverter('I_bias - p__id'), base);
     const asked = evaluateSheet(held.doc, nHeld, (id) => (id === 'pmos' ? pHeld : undefined), {
       cornerCheck: true,
     });
@@ -712,10 +716,10 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     };
     expect(flagged(stack)).toEqual([]);
     const base = evaluateSheet(stack, dev);
-    const held = cornerCheckDoc(stack, base);
+    const held = heldDocument(stack, base);
     expect(held.doc.blocks?.[1].doc?.givens?.id).toBe('I_d');
     const res = evaluateSheet(held.doc, nHeld);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.in__id).toBe(2e-5);
     expect(res.values.c__id).toBe(2e-5);
     const drop = base.values.V_a - res.values.V_a;
@@ -735,7 +739,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
       checks: [],
     };
     const base = evaluateSheet(one, dev);
-    const res = evaluateSheet(cornerCheckDoc(one, base).doc, nHeld);
+    const res = evaluateSheet(heldDocument(one, base).doc, nHeld);
     expect(res.sizing?.ok).toBe(true);
     expect(res.sizing?.W).toBe(base.sizing?.W);
     expect(res.sizing?.id).toBe(2e-5);
@@ -798,7 +802,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       mk({ operatingRange: [{ name: 'body-lo', set: { VSB: 'VSB_lo' } }] }),
       dev,
     );
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant']);
     const base = sizingAt(res.blocks?.[0]);
     const end = sizingAt(res.rangeEnds?.[0].blocks?.[0]);
     expect(end.W).toBe(base.W); // to the last bit: this is the same transistor
@@ -816,7 +820,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // A range end free to re-size would instead give the device 88.57% of its width
     // and read gm/ID = 10 exactly at an unchanged vgs — which is what these numbers rule out.
     const res = runSheet(mk({ operatingRange: [{ name: 'vds-hi', set: { V_o: 'V_o_hi' } }] }), dev);
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant']);
     const base = sizingAt(res.blocks?.[0]);
     const end = sizingAt(res.rangeEnds?.[0].blocks?.[0]);
     expect(end.W).toBe(base.W);
@@ -846,7 +850,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       }),
       dev,
     );
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant']);
     const [rBase, mBase] = (res.blocks ?? []).map(sizingAt);
     const [rEnd, mEnd] = (res.rangeEnds?.[0].blocks ?? []).map(sizingAt);
     expect(rEnd.vgs - rBase.vgs).toBeCloseTo(-BODY_FACTOR * 0.4, 9);
@@ -888,7 +892,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       }),
       dev,
     );
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant']);
     const base = sizingAt(res.blocks?.[0]);
     const end = sizingAt(res.rangeEnds?.[0].blocks?.[0]);
     expect(end.W).toBe(base.W);
@@ -922,7 +926,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // At the nominal run a hold changes nothing: the node keeps its typed value and the engine
     // only says what the held expression came to.
     const res = runSheet(underGate(held), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.X).toBe(X0);
     expect(res.holdValues).toEqual({ X: X0 + sizingAt(res.blocks?.[0]).vgs });
   });
@@ -939,7 +943,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(d).toBeGreaterThan(5e-3); // the drain really moved the device
 
     const res = runSheet(underGate(held, drainHi), dev);
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant']);
     const base = sizingAt(res.blocks?.[0]);
     const end = sizingAt(res.rangeEnds?.[0].blocks?.[0]);
     expect(end.W).toBe(base.W); // the same transistor
@@ -974,21 +978,21 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     });
     expect(validateSheet(twoGates).filter((w) => w.severity === 'error')).toEqual([]);
     const res = runSheet(twoGates, dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(idealBiases(res.warnings)).toEqual([]);
     const note = (p: string, dev: string, hold: string): string =>
       `${p}: the gate of "${dev}" has an ideal bias at its design-point value, ${approx(res.holdValues![p])} (the hold ` +
       `of "${p}", ${hold}) — a real bias branch would move it with the corner or condition, so ` +
       `the figures at this point are approximate`;
     const end = res.rangeEnds![0];
-    expect(end.state).toBe('complies');
+    expect(end.verdict?.verdict).toBe('compliant');
     expect(idealBiases(end.warnings)).toEqual([
       note('X', 'm', 'X + m__vgs'),
       note('Y', 'n', 'Y + n__vgs'),
     ]);
     // A checked condition is the same held document asked about on another table (corners/): the
     // same two notes, at its centre.
-    const asked = evaluateSheet(cornerCheckDoc(twoGates, res).doc, dev, undefined, {
+    const asked = evaluateSheet(heldDocument(twoGates, res).doc, dev, undefined, {
       cornerCheck: true,
     });
     expect(idealBiases(asked.warnings)).toEqual([
@@ -1027,8 +1031,8 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     const doc = underGate({ name: 'X', value: X0, min: 0, max: 0.4, hold: 'X + R' }, drainHi);
     doc.equations = [{ name: 'R', expr: '0 - X' }];
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(true);
-    expect(res.complies).toBe(false);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['undetermined']);
     expect(res.rangeEnds?.[0].error).toMatch(
       /^The left side does not change with X from 0 to 0\.4\. The hold on X does not determine X\./,
     );
@@ -1042,7 +1046,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       underGate({ name: 'X', value: X0, min: 0, max: 0.4, hold: '1e-9*X' }, drainHi),
       dev,
     );
-    expect(res.complies).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant']);
     expect(res.rangeEnds![0].solved.X).toBeCloseTo(X0, 5);
   });
 
@@ -1052,7 +1056,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       underGate({ name: 'X', value: X0, min: 0, max: 0.4, hold: 'X + missing' }),
       dev,
     );
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.map((w) => w.message)).toContainEqual(
       expect.stringMatching(
         /^The sheet sets X by the statement that X \+ missing is zero\. At the design point, X \+ missing gives no number\./,
@@ -1101,9 +1105,9 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     // A case a re-sizing range end could not produce: at a fixed width the authored current needs
     // a density the swept vgs range no longer reaches once the body bias raises vth. That is a
     // read beyond the table, not a shown failure of the hardware — whether the gate could go
-    // further than the table sweeps is not checked — so the end has no answer, and its record
+    // further than the table sweeps is not checked — so the end is undetermined, and its record
     // says what was asked and what the table holds, in the quantity the givens author.
-    const doc: SheetDoc = {
+    const doc = notACircuit({
       title: 'edge-of-table',
       polarity: 'n',
       params: [
@@ -1114,25 +1118,24 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       checks: [],
       givens: { L: '0.5u', gm_id: '2.8', id: '20u', vds: '0.6', vsb: 'VSB' },
       operatingRange: [{ name: 'body-hi', set: { VSB: 'VSB_hi' } }],
-    };
+    });
     const res = runSheet(doc, dev);
     expect(res.sizing?.ok).toBe(true); // the center sized; it is the range end that cannot
     const e = res.rangeEnds?.[0];
-    expect(e?.state).toBe('no-answer');
+    expect(e?.verdict?.verdict).toBe('undetermined');
     expect(e?.error).toMatch(
       /^The device of this sheet asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
     );
     expect(outsideIn(e!).map((r) => [r.device, r.quantity, r.asked])).toEqual([
       ['givens', 'id', expect.closeTo(20e-6, 18)],
     ]);
-    expect(res.complies).toBe(false);
   });
 
   it('records the transconductance instead when that is what the endpoint cannot reach', () => {
     // Width-first givens are carried through untouched, so the quantity they run out of table on is
     // whichever one they authored. Recording "id" over a given gm would name the wrong quantity to
     // the one reader who most needs it named.
-    const doc: SheetDoc = {
+    const doc = notACircuit({
       title: 'edge-of-table-gm',
       polarity: 'n',
       params: [
@@ -1143,9 +1146,9 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       checks: [],
       givens: { L: '0.5u', W: '10u', gm: '8e-3', vds: '0.6', vsb: 'VSB' },
       operatingRange: [{ name: 'body-hi', set: { VSB: 'VSB_hi' } }],
-    };
+    });
     const e = runSheet(doc, dev).rangeEnds?.[0];
-    expect(e?.state).toBe('no-answer');
+    expect(e?.verdict?.verdict).toBe('undetermined');
     expect(e?.error).toMatch(
       /^The device of this sheet asks for a transconductance of 8\u00a0mS\. The table holds transconductances from /,
     );
@@ -1157,7 +1160,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
 // The standing-center gate
 // ---------------------------------------------------------------------------------------
 
-describe('compliance is only asked of a design that exists', () => {
+describe('a range end is only checked with a design that exists', () => {
   /** A sheet whose design constraint cannot reach its target, with givens that size at every probe.
    *  */
   const unreachable = (T: number): SheetDoc =>
@@ -1184,11 +1187,10 @@ describe('compliance is only asked of a design that exists', () => {
     const res = evaluateSheet(unreachable(0.5), dev);
     expect(res.sizing?.ok).toBe(true);
     expect(stands(res)).toBe(false);
-    expect(res.rangeEnds?.[0].state).toBe('not-run');
+    expect(res.rangeEnds?.[0].verdict).toBeUndefined();
     expect(res.rangeEnds?.[0].error).toBeUndefined(); // "we did not check" is not "it broke"
     expect(res.rangeEnds?.[0].set).toEqual({}); // no point was proven, so none is reported
-    expect(res.complies).toBeUndefined(); // absent: the question has no answer here, not a false one
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('checks the range ends of a design that misses its spec — a failing check is still a design', () => {
@@ -1197,8 +1199,7 @@ describe('compliance is only asked of a design that exists', () => {
     const res = evaluateSheet(doc, dev);
     expect(stands(res)).toBe(true);
     expect(res.checks[0].status).toBe('fail');
-    expect(res.rangeEnds?.[0].state).toBe('does-not-comply'); // checked, and the floor fails there too
-    expect(res.complies).toBe(false);
+    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('non-compliant'); // checked, and the floor fails there too
   });
 
   it('leaves a skipped range end out of the checks a caller can name', () => {
@@ -1206,7 +1207,7 @@ describe('compliance is only asked of a design that exists', () => {
     expect([...treeCheckResults(res).keys()]).toEqual(['node-floor', 'region']);
   });
 
-  it('draws no range-end failure on a sweep where compliance was never checked', () => {
+  it('draws no range-end failure on a sweep where the range end was never checked', () => {
     // A bottom clip here would put a cause on the chart the engine never established — and would
     // flatten the picker's objective across the whole region whose centers fail.
     const doc = unreachable(5);
@@ -1218,7 +1219,13 @@ describe('compliance is only asked of a design that exists', () => {
     const sw = sweepSheet(doc, 'Spec', dev, 5, undefined, undefined, { range: 'checked' });
     const curve = sw.checks.find((r) => r.rangeEnd === 'lo')!;
     expect(curve.marginPct.map((m) => m === null)).toEqual([true, false, false, false, true]);
-    expect(sw.feasible).toEqual([false, true, true, true, false]);
+    expect(sw.verdicts).toEqual([
+      'undetermined',
+      'feasible',
+      'feasible',
+      'feasible',
+      'undetermined',
+    ]);
   });
 
   it('reports no sensitivity around a point that is not a design', () => {
@@ -1228,10 +1235,10 @@ describe('compliance is only asked of a design that exists', () => {
 });
 
 // ---------------------------------------------------------------------------------------
-// complies, beside feasible
+// The verdict of each range end, beside the design's own
 // ---------------------------------------------------------------------------------------
 
-describe('complies — the second question, answered apart from feasibility', () => {
+describe('the verdict of a range end, apart from the verdict of the design', () => {
   const mk = (over: Partial<SheetDoc> = {}): SheetDoc => ({
     title: 'c',
     polarity: 'n',
@@ -1250,36 +1257,34 @@ describe('complies — the second question, answered apart from feasibility', ()
     ...over,
   });
 
-  it('is true only when every claimed end holds', () => {
+  it('is compliant at each claimed end that holds', () => {
     const res = evaluateSheet(mk(), dev);
-    expect(res.rangeEnds?.map((e) => e.state)).toEqual(['complies', 'complies']);
-    expect(res.complies).toBe(true);
-    expect(res.feasible).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'compliant']);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('separates a design that is feasible from one that holds across its range', () => {
-    // The two questions, visibly apart: this design meets its spec where it is sized
-    // (y = 10 ≤ 12) and stops complying at the high end (y = 14). Neither answer moves the other.
+    // This design meets its spec where it is sized (y = 10 ≤ 12) and stops complying at the high
+    // end (y = 14). Neither verdict moves the other.
     const res = evaluateSheet(
       mk({ params: [...mk().params.slice(0, 3), { name: 'cap', value: 12 }] }),
       dev,
     );
     expect(res.checks[0].status).toBe('pass');
-    expect(res.rangeEnds?.map((e) => e.state)).toEqual(['complies', 'does-not-comply']);
-    expect(res.complies).toBe(false);
-    expect(res.feasible).toBe(true);
+    expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'non-compliant']);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 
   it('is absent on a sheet that claims no range at all', () => {
-    expect(evaluateSheet(mk({ operatingRange: undefined }), dev).complies).toBeUndefined();
+    expect(evaluateSheet(mk({ operatingRange: undefined }), dev).rangeEnds).toBeUndefined();
   });
 });
 
 // ---------------------------------------------------------------------------------------
-// No answer: asked, and nothing was measured at the point asked about
+// Asked, and nothing was measured at the point asked about
 // ---------------------------------------------------------------------------------------
 
-describe('no answer — a range end the data or the sheet cannot speak for', () => {
+describe('a range end the data or the sheet cannot speak for', () => {
   // The demo table characterizes vds up to 1.2 V. A range end at 1.5 V asks beyond it.
   const offHull = (over: Partial<SheetDoc> = {}): SheetDoc => ({
     title: 'off-hull',
@@ -1297,13 +1302,13 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
 
   it('declines a range end the table does not reach, instead of answering from its edge', () => {
     const res = evaluateSheet(offHull(), dev);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     const e = res.rangeEnds![0];
     expect(e.set).toEqual({ VD: 1.5 });
-    // The device is not sized at the table's edge. Its `vd-cap` check, which reads no device,
-    // still fails there (1.5 > 1.4), and that still is not a finding: the point has no answer, so
-    // the end is no answer rather than a failure, and no check of it is named.
-    expect(e.state).toBe('no-answer');
+    // The device is not sized at the table's edge. The `vd-cap` check reads no device and fails
+    // there (1.5 > 1.4), so it decides the verdict. The end was not measured, so no check of it is
+    // named as the one that binds.
+    expect(e.verdict?.verdict).toBe('non-compliant');
     expect(e.error).toMatch(
       /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
@@ -1312,12 +1317,11 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       { device: 'givens', quantity: 'vds', asked: 1.5, held: [0, expect.closeTo(1.2, 12)] },
     ]);
     expect(rangeEndCheck(res)).toBeUndefined();
-    expect(res.complies).toBe(false);
   });
 
-  it('gives the same outcome where the design is sized: no answer, never a verdict', () => {
+  it('reads undetermined where the design is sized beyond the table, never feasible', () => {
     // At the design's own operating point a read beyond the table is the same outcome as at a range
-    // end: the device is not sized, what reads it is withheld, and the point has no answer — not
+    // end: the device is not sized, what reads it is withheld, and the design is undetermined — not
     // feasible on data from another bias with a warning beside it.
     const doc = offHull({ operatingRange: undefined });
     doc.params[0].value = 1.3;
@@ -1325,9 +1329,8 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     const res = runSheet(doc, dev);
     expect(res.sizing?.ok).toBe(false);
     expect(res.sizing?.bias).toBeUndefined();
-    expect(res.feasible).toBe(false);
-    expect(res.point?.state).toBe('no-answer');
-    expect(res.point?.error).toMatch(
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(whyUnmeasured(res)).toMatch(
       /^The device of this sheet asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
     );
     expect(outsideIn(res).map((r) => [r.device, r.quantity, r.asked])).toEqual([
@@ -1354,7 +1357,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     expect(outsideIn(res).map((r) => [r.device, r.quantity, r.asked])).toEqual([
       ['load', 'vds', 1.3],
     ]);
-    expect(res.point?.error).toMatch(
+    expect(whyUnmeasured(res)).toMatch(
       /^Transistor load asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
     );
   });
@@ -1366,8 +1369,8 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       givens: SheetDoc['givens'],
       params: SheetDoc['params'],
       set: Record<string, string>,
-    ): { state?: string; error?: string } => {
-      const e = evaluateSheet(
+    ): Pick<RangeEndReport, 'verdict' | 'error'> => {
+      return evaluateSheet(
         {
           title: 'off',
           polarity: 'n',
@@ -1379,7 +1382,6 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
         },
         dev,
       ).rangeEnds![0];
-      return { state: e.state, error: e.error };
     };
     // vsb is characterized to 0.4 V; the end asks 0.6 V.
     const vsb = end(
@@ -1390,7 +1392,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       ],
       { VB: 'VB_hi' },
     );
-    expect(vsb.state).toBe('no-answer');
+    expect(vsb.verdict?.verdict).toBe('undetermined');
     expect(vsb.error).toMatch(
       /^The device of this sheet asks for a source-body voltage of 0\.6\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.4\u00a0V\./,
     );
@@ -1404,7 +1406,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       ],
       { Lp: 'Lp_hi' },
     );
-    expect(len.state).toBe('no-answer');
+    expect(len.verdict?.verdict).toBe('undetermined');
     expect(len.error).toMatch(
       /^The device of this sheet asks for a length of 5\u00a0µm\. The table holds lengths from /,
     );
@@ -1417,7 +1419,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       ],
       { VG: 'VG_hi' },
     );
-    expect(vgs.state).toBe('no-answer');
+    expect(vgs.verdict?.verdict).toBe('undetermined');
     expect(vgs.error).toMatch(
       /^The device of this sheet asks for a gate-source voltage of 1\.5\u00a0V\. The table holds gate-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
@@ -1459,12 +1461,12 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       operatingRange: [{ name: 'hi', set: { VD: 'VD_hi', K: 'K_hi' } }],
     };
     const narrowEnd = evaluateSheet(doc, dev).rangeEnds![0];
-    expect(narrowEnd.state).toBe('no-answer');
+    expect(narrowEnd.verdict?.verdict).toBe('undetermined');
     expect(outsideIn(narrowEnd).map((r) => r.quantity)).toEqual(['vds']);
     expect(narrowEnd.error).toMatch(
       /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from /,
     );
-    expect(evaluateSheet(doc, wide).rangeEnds![0].state).toBe('complies');
+    expect(evaluateSheet(doc, wide).rangeEnds![0].verdict?.verdict).toBe('compliant');
   });
 
   it('declines a diode-connected device whose gate voltage lies past the characterized drain range', () => {
@@ -1485,11 +1487,11 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       operatingRange: [{ name: 'hi', set: { I: 'I_hi' } }],
     };
     const reached = evaluateSheet(doc, mk(1.2));
-    expect(reached.rangeEnds![0].state).toBe('complies'); // 0.967\u00a0V against the 0.975\u00a0V cap
+    expect(reached.rangeEnds![0].verdict?.verdict).toBe('compliant'); // 0.967\u00a0V against the 0.975\u00a0V cap
     const short = evaluateSheet(doc, mk(0.6));
     // At the centre the gate sits near 0.57 V, inside the drain range: read where it was asked.
     expect(short.sizing?.outside).toBeUndefined();
-    expect(short.rangeEnds![0].state).toBe('no-answer');
+    expect(short.rangeEnds![0].verdict?.verdict).toBe('undetermined');
     expect(short.rangeEnds![0].error).toMatch(
       /^The device of this sheet asks for a drain-source voltage of 0\.\d+\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.6\u00a0V\./,
     );
@@ -1514,7 +1516,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     expect(0.3 - (0.1 + 0.2)).toBeLessThan(0);
     expect(res.sizing?.outside).toBeUndefined();
     expect(res.warnings.filter((w) => /what the table holds/.test(w.message))).toEqual([]);
-    expect(res.rangeEnds![0].state).toBe('complies');
+    expect(res.rangeEnds![0].verdict?.verdict).toBe('compliant');
   });
 
   it('reads a held current beyond the table as no answer, too much or too little', () => {
@@ -1540,11 +1542,11 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       ],
     };
     const [lo, hi] = evaluateSheet(doc, dev).rangeEnds!;
-    expect(lo.state).toBe('no-answer');
+    expect(lo.verdict?.verdict).toBe('undetermined');
     expect(lo.error).toMatch(
       /^The device of this sheet asks for a drain current of 1\u00a0fA\. The table holds drain currents from /,
     );
-    expect(hi.state).toBe('no-answer');
+    expect(hi.verdict?.verdict).toBe('undetermined');
     expect(hi.error).toMatch(
       /^The device of this sheet asks for a drain current of 1\u00a0A\. The table holds drain currents from /,
     );
@@ -1554,7 +1556,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
   it('declines every range end of a design sized under an assumed voltage', () => {
     // V_d is typed, and classed as something the sheet's own parts would set. Held fixed while
     // the body bias moves, it is a guess about a different circuit — so the range end is not
-    // run at all, and says why. Feasibility, which holds nothing fixed, still reports.
+    // run at all, and says why. The design point is the one undetermined result.
     const doc = (cls: 'assumed' | 'independent'): SheetDoc => ({
       title: 'fenced',
       polarity: 'n',
@@ -1569,34 +1571,30 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       operatingRange: [{ name: 'body-hi', set: { VB: 'VB_hi' } }],
     });
     const fenced = evaluateSheet(doc('assumed'), dev);
-    expect(fenced.feasible).toBe(true);
-    expect(fenced.rangeEnds![0].state).toBe('no-answer');
+    expect(fenced.verdict?.verdict).toBe('undetermined');
+    expect(fenced.rangeEnds![0].verdict).toBeUndefined();
     expect(fenced.rangeEnds![0].error).toMatch(/sized under assumed voltage V_d/);
     expect(fenced.rangeEnds![0].checks).toEqual([]);
-    expect(fenced.complies).toBe(false);
     // The same sheet with the voltage classed as an outside input is asked, and answers.
     const free = evaluateSheet(doc('independent'), dev);
-    expect(free.rangeEnds![0].state).toBe('complies');
-    expect(free.complies).toBe(true);
+    expect(free.rangeEnds![0].verdict?.verdict).toBe('compliant');
   });
 });
 
-describe('cornerCheckOutcome — what one run of a sized design amounts to', () => {
-  const run = (message?: string, feasible = true): Parameters<typeof cornerCheckOutcome>[0] => ({
+describe('why the outcomes of a run are not findings about its point', () => {
+  const run = (message?: string): SheetResult => ({
     values: {},
     checks: [],
-    feasible: feasible && message === undefined,
     warnings: message === undefined ? [] : [{ rule: 'sheet-givens', severity: 'error', message }],
   });
 
-  it('reads a completed run by its hard checks', () => {
-    expect(cornerCheckOutcome(run())).toEqual({ state: 'complies' });
-    expect(cornerCheckOutcome(run(undefined, false))).toEqual({ state: 'does-not-comply' });
+  it('gives no reason for a run that completed', () => {
+    expect(whyUnmeasured(run())).toBeUndefined();
   });
 
   // A held device asked for a current its fixed width carries only at a gate voltage past the
   // swept range, either end, as the sizing records it (SizingReport.outside).
-  const beyond = (asked: number): Parameters<typeof cornerCheckOutcome>[0] => {
+  const beyond = (asked: number): SheetResult => {
     const record = { device: 'givens', quantity: 'id', asked, held: [1e-9, 1e-3] as const };
     const message = outsideMessage(record);
     return {
@@ -1605,107 +1603,44 @@ describe('cornerCheckOutcome — what one run of a sized design amounts to', () 
     };
   };
 
-  it('calls a current past the TOP of the swept range no answer, from the record', () => {
-    // The device is asked for 2 mA and the table tops out at 1 mA. No characterized gate voltage
-    // carries that — but whether the hardware fails here would need the table's gate range to
-    // cover all the wiring permits and the current to rise with gate voltage along the slice,
-    // neither of which is checked. So it is no answer, never a failure the design is shown to have.
-    const out = cornerCheckOutcome(beyond(0.002));
-    expect(out).toEqual({
-      state: 'no-answer',
-      error: outsideMessage({
-        device: 'givens',
-        quantity: 'id',
-        asked: 0.002,
-        held: [1e-9, 1e-3],
-      }),
-    });
-    expect(out.error).toMatch(
+  it('says what was asked and what the table holds, past either end of the swept range', () => {
+    // The device is asked for 2 mA and the table tops out at 1 mA, or for 1 pA against a sweep that
+    // starts at 1 nA. No characterized gate voltage carries that. Whether the hardware fails there
+    // is not checked: that needs the table's gate range to cover all the wiring permits, and the
+    // current to rise with gate voltage along the slice.
+    expect(whyUnmeasured(beyond(0.002))).toMatch(
       /^The device of this sheet asks for a drain current of 2\u00a0mA\. The table holds drain currents from /,
     );
-  });
-
-  it('calls a current below the BOTTOM of the swept range no answer, the same way', () => {
-    // 1 pA against a sweep that starts at 1 nA: the device would sit at a gate voltage below
-    // anything characterized. It may well work there; the data cannot say.
-    const out = cornerCheckOutcome(beyond(1e-12));
-    expect(out.state).toBe('no-answer');
-    expect(out.error).toMatch(
+    expect(whyUnmeasured(beyond(1e-12))).toMatch(
       /^The device of this sheet asks for a drain current of 1\u00a0pA\. The table holds drain currents from /,
     );
   });
 
-  it('decides by the record, never by the words of an error', () => {
-    // An error that merely reads like a reach failure, with no record behind it, is the run's own
-    // error: no answer, in its own words.
+  it('gives the message of any other run that did not complete', () => {
     const words = 'sizing failed: inverse lookup: id 0.002 out of range [1e-9, 0.001] for L=5e-7';
-    expect(cornerCheckOutcome(run(words))).toEqual({ state: 'no-answer', error: words });
+    expect(whyUnmeasured(run(words))).toBe(words);
   });
 
-  it('calls any other run that did not complete no answer, with its message', () => {
-    expect(cornerCheckOutcome(run('constrained param x: does not change sign'))).toEqual({
-      state: 'no-answer',
-      error: 'constrained param x: does not change sign',
-    });
-  });
-
-  it("reads a solve's failure as no answer even when it quotes a device past the top of its range", () => {
-    // A solve's message can quote the device failure that bounded its search — here the end where
-    // a held device could not carry 2 mA. That quote is why the range was searched where it was,
-    // not this point's verdict: the solve found nothing, so the point is unanswered.
-    const quoted =
-      'solved param "V" found no solution in the searched range [0.2, 0.8] V (the relation does ' +
-      'not evaluate below V = 0.2\u00a0V: block "m": sizing failed: inverse lookup: id 0.002 out of ' +
-      'range [1e-9, 0.001] for L=5e-7): CM_in - (CM_dc) does not change sign across it';
-    const solve: Parameters<typeof cornerCheckOutcome>[0] = {
-      ...run(),
-      feasible: false,
-      warnings: [{ rule: 'sheet-solve', severity: 'error', message: quoted }],
-      solve: {
-        kind: 'no-solution',
-        unknown: 'V',
-        range: [0.2, 0.8],
-        message: quoted,
-        from: 'author',
-        because: 'no-crossing',
-        endsRead: false,
-      },
-    };
-    expect(cornerCheckOutcome(solve)).toEqual({ state: 'no-answer', error: quoted });
-  });
-
-  it('reads no crossing in a range the wiring sets as no answer, not as the design failing', () => {
-    // The same failure, over the whole range the wiring puts the node in, with both ends read: no
-    // crossing there is not shown to be no solution, so the point has no answer — with the solver's
-    // message — like a range that is the author's alone, a step, an undetermined relation, or an
-    // end the search could not read.
+  it("gives a solve's own message before an error that follows from it", () => {
     const message = 'solved param "V" found no solution in [0, 0.9] V (the range the wiring …)';
-    const failed = (
-      from: 'wiring' | 'author',
-      because: 'no-crossing' | 'step' | 'undetermined',
-      endsRead = true,
-    ): Parameters<typeof cornerCheckOutcome>[0] => ({
-      ...run(),
-      feasible: false,
-      warnings: [{ rule: 'sheet-solve', severity: 'error', message }],
-      solve: {
-        kind: 'no-solution',
-        unknown: 'V',
-        range: [0, 0.9],
-        message,
-        from,
-        because,
-        endsRead,
-      },
-    });
-    expect(cornerCheckOutcome(failed('wiring', 'no-crossing'))).toEqual({
-      state: 'no-answer',
-      error: message,
-    });
-    expect(cornerCheckOutcome(failed('wiring', 'no-crossing', false)).state).toBe('no-answer');
-    expect(cornerCheckOutcome(failed('author', 'no-crossing')).state).toBe('no-answer');
-    expect(cornerCheckOutcome(failed('wiring', 'step')).state).toBe('no-answer');
-    expect(cornerCheckOutcome(failed('wiring', 'undetermined')).state).toBe('no-answer');
+    expect(
+      whyUnmeasured({
+        ...run(),
+        warnings: [
+          { rule: 'sheet-solve', severity: 'error', message },
+          { rule: 'sheet-nonfinite', severity: 'error', message: 'y gives no number' },
+        ],
+        solve: {
+          kind: 'no-solution',
+          unknown: 'V',
+          range: [0, 0.9],
+          message,
+          from: 'wiring',
+          because: 'no-crossing',
+          endsRead: true,
+        },
+      }),
+    ).toBe(message);
   });
 });
 
@@ -2086,6 +2021,6 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     const doc = withK({ L: '0.5u', gm_id: '10', id: 'I_c', vds: '0.6' }, { I_c: '20u * CM_dc' });
     const res = runSheet(doc, dev);
     expect(res.warnings.every((w) => w.severity !== 'error')).toBe(true);
-    expect(res.rangeEnds?.[0].state).toBe('complies');
+    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('compliant');
   });
 });

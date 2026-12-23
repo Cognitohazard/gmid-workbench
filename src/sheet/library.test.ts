@@ -446,6 +446,53 @@ describe('sheet library: vetting lints', () => {
     expect(bare).toEqual([]);
   });
 
+  it('every check against a typed target decides the verdict, unless it reads the noise of a table', () => {
+    // A noise value of the library leaves out flicker noise, or reads it from a typed corner, so
+    // a miss there advises. A check reads the noise of a table when an equation behind it does.
+    const NOISE = new Set([
+      'sth',
+      'sfl',
+      'svth',
+      'vnth',
+      'svth_m',
+      'vnth_m',
+      'svfl',
+      'vnfl',
+      'fco',
+    ]);
+    const readsNoise = (d: SheetDoc, expr: string, seen = new Set<string>()): boolean =>
+      exprNames(expr).some((name) => {
+        if (NOISE.has(name.split('__').pop()!)) return true;
+        if (seen.has(name)) return false;
+        seen.add(name);
+        const eq = d.equations?.find((e) => e.name === name);
+        return eq !== undefined && readsNoise(d, eq.expr, seen);
+      });
+    const offenders: string[] = [];
+    let noise = 0;
+    let decide = 0;
+    for (const { file, doc } of LIBRARY) {
+      walkDocs(doc, file, (d, path) => {
+        const typed = new Set(
+          d.params
+            .filter((p) => p.role === 'spec' && p.name.endsWith('_target'))
+            .map((p) => p.name),
+        );
+        for (const c of d.checks) {
+          const sides = [c.lhs, c.rhs].map(String);
+          if (!sides.some((x) => exprNames(x).some((n) => typed.has(n)))) continue;
+          const reads = sides.some((x) => readsNoise(d, x));
+          if (reads) noise++;
+          else decide++;
+          if ((c.kind === 'advisory') !== reads) offenders.push(`${path}: ${c.id} is ${c.kind}`);
+        }
+      });
+    }
+    expect(noise).toBeGreaterThan(0);
+    expect(decide).toBeGreaterThan(0);
+    expect(offenders).toEqual([]);
+  });
+
   it('a current parameter programs at most one device', () => {
     // A programmed current sets ONE device. Every other device that carries it gets it from the
     // circuit — it sits in the same branch, takes its share at a node, or mirrors it through a
@@ -712,7 +759,7 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
     // gate, so the device sits at vgs(10) = 0.610063 V, read along the vds = vgs diagonal.
     const doc = sheet(`${CHILD}.json`);
     const res = runSheet(doc, table);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.id).toBe(20e-6);
     expect(relErr(res.values.gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.vgs, VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -770,11 +817,10 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
       const extra = Object.keys(now.values).filter((k) => !(k in was.values));
       if (extra.join() !== `${name}__id`) mismatched.push(`${file}: adds ${extra.join(', ')}`);
       const outcome = (r: SheetResult) => ({
-        feasible: r.feasible,
-        complies: r.complies,
+        verdict: r.verdict?.verdict,
         checks: r.checks.map((c) => [c.id, c.status, c.margin]),
         warnings: r.warnings.map((w) => w.message),
-        ends: (r.rangeEnds ?? []).map((e) => [e.name, e.state, e.solved]),
+        ends: (r.rangeEnds ?? []).map((e) => [e.name, e.verdict?.verdict, e.solved]),
         nodes: r.nodes?.state,
       });
       if (JSON.stringify(outcome(now)) !== JSON.stringify(outcome(was)))
@@ -806,7 +852,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const { doc, res } = alone('nmos-cascode-bias');
     const base = vgsAtGmId(16);
     const top = vgsAtGmId(12) + BODY_FACTOR * base;
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(relErr(res.values.base__vgs, base)).toBeLessThan(1e-3);
     expect(res.sizing!.bias!.vsb).toBe(res.values.base__vgs);
     expect(relErr(res.values.vgs, top)).toBeLessThan(1e-3);
@@ -832,7 +878,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const { doc, res } = alone('pmos-cascode-bias');
     const base = vgsAtGmId(18);
     const bottom = base + BODY_FACTOR * base;
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.sizing!.bias!.vsb).toBe(Math.abs(res.values.base__vgs));
     expect(relErr(res.values.V_c, 1.8 - base - bottom)).toBeLessThan(1e-3);
     expect(res.values.id).toBe(5e-6);
@@ -847,12 +893,12 @@ describe('sheet library: the cascode bias lines are drawn', () => {
     const deep = runSheet(withParams(doc, { VDD: 0.9 }), table);
     expect(deep.values.V_c).toBeLessThan(0);
     expect(deep.checks.find((c) => c.id === 'stack-fits')!.status).toBe('fail');
-    expect(deep.feasible).toBe(false);
+    expect(deep.verdict?.verdict).toBe('non-compliant');
   });
 
   it('the PMOS bias reference alone is a diode at its programmed current, one drop below the supply', () => {
     const { doc, res } = alone('pmos-bias-reference');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.id).toBe(20e-6);
     expect(relErr(res.values.gm, 10 * 20e-6)).toBeLessThan(1e-9);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -867,7 +913,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
 
   it('the PMOS bias diode alone carries the current it is handed, and draws no source of its own', () => {
     const { doc, res } = alone('pmos-bias-diode');
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.id).toBe(20e-6);
     expect(relErr(res.values.V_b, 1.8 - VGS_GMID10_L05)).toBeLessThan(1e-3);
     expect(doc.elements).toBeUndefined();
@@ -887,7 +933,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
       table,
     );
     const VA = VA_PER_L * 0.5e-6;
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.W).toBe(2 * ref.values.W);
     expect(relErr(res.values.id, (2 * 20e-6 * (VA + 0.9)) / (VA + ref.values.vgs))).toBeLessThan(
       1e-4,
@@ -1035,7 +1081,7 @@ describe('exemplar goldens: CS amp, current-source load', () => {
   });
 
   it('is feasible at defaults on the demo device', () => {
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 });
 
@@ -1685,12 +1731,12 @@ describe('sheet library: the netlist', () => {
       if (res.nodes?.state !== want)
         states.push(`${file}: ${res.nodes?.state ?? 'no wiring report'}`);
       // A range end re-runs the check on the design held there; what it finds rides its warnings.
-      // An end the solve gives no answer at (a common mode this table cannot produce) landed
-      // nowhere, so there is no operating point there to check.
+      // An end that is undetermined (a common mode this table cannot produce) landed nowhere, so
+      // there is no operating point there to check.
       const runs = [
         { at: 'defaults', warnings: res.warnings },
         ...(res.rangeEnds ?? [])
-          .filter((e) => e.state !== 'no-answer')
+          .filter((e) => e.verdict?.verdict !== 'undetermined')
           .map((e) => ({ at: e.name, warnings: e.warnings })),
       ];
       for (const { at, warnings } of runs)
@@ -1787,7 +1833,7 @@ describe('what the wiring check reports on the library at its shipped defaults',
     expect(check('input-consistent-p').status).toBe('pass');
     expect(relErr(check('input-consistent-p').margin, 0.01 * res.values.V_in)).toBeLessThan(1e-9);
     // Advisory checks never move the verdict; the gain spec does, and on this table it is short.
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('non-compliant');
     expect(
       res.checks.filter((c) => isHardCheck(c.kind) && c.status === 'fail').map((c) => c.id),
     ).toEqual(['gain-spec']);
@@ -1796,7 +1842,7 @@ describe('what the wiring check reports on the library at its shipped defaults',
     // the wiring is not walked: no loop is reported as missing on a number the table never held.
     const strong = runSheet(withParams(doc, { gm_id_n: 12 }), table);
     expect(relErr(strong.values.V_in, VGS_GMID12_L05)).toBeLessThan(1e-3);
-    expect(strong.point?.state).toBe('no-answer');
+    expect(strong.verdict?.verdict).toBe('undetermined');
     expect(strong.nodes!.state).toBe('not-evaluated');
     const [beyond] = outsideIn(strong);
     expect([beyond.device, beyond.quantity]).toEqual(['p', 'vgs']);
@@ -1813,6 +1859,6 @@ describe('what the wiring check reports on the library at its shipped defaults',
     expect(relErr(res.values.V_x, VGS_GMID10_L05)).toBeLessThan(1e-3);
     expect(res.nodes!.state).toBe('checked-clean');
     expect(relErr(res.nodes!.levels.x.level, res.values.V_x)).toBeLessThan(1e-9);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
   });
 });

@@ -5,7 +5,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { evaluateSheet, runSheet, cornerCheckOutcome, withheldIn, withParams } from './index';
+import { evaluateSheet, runSheet, withheldIn, withParams } from './index';
 import { loadLibrary, table, REFS } from './library.fixtures';
 import { lineText, textOf, verdictText } from './describe';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
@@ -75,7 +75,7 @@ describe('a failed top-level search withholds what it did not find', () => {
   it('withholds the unknown that found no crossing, and everything that reads it, with its cause', () => {
     const res = evaluateSheet(sheet(solved), dev);
     expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'x', because: 'no-crossing' });
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     for (const n of ['x', 'y', 'z', 'wr', 'reads__W']) {
       expect(res.values[n], n).toBeUndefined();
       expect(res.withheld?.[n], n).toBe('x');
@@ -84,7 +84,8 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(check(res, 'zcap')?.status).toBe('na');
     // The block whose override reads it is not evaluated: nothing sized, nothing provided.
     const reads = res.blocks?.find((b) => b.name === 'reads');
-    expect(reads).toMatchObject({ feasible: false, provides: {}, checks: [] });
+    expect(reads).toMatchObject({ provides: {}, checks: [] });
+    expect(reads?.verdict).toBeUndefined();
     expect(reads?.sizing).toBeUndefined();
     // The failure's own message is unchanged and stays the first error.
     const first = res.warnings.find((w) => w.severity === 'error');
@@ -601,8 +602,7 @@ describe('the verdict after a failure comes from the failure', () => {
     const res = evaluateSheet(doc, dev);
     expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'a', endsRead: false });
     expect(res.sizing?.ok).toBe(false);
-    expect(res.point).toMatchObject({ sized: false, state: 'no-answer' });
-    expect(cornerCheckOutcome(res).state).toBe('no-answer');
-    expect(res.rangeEnds?.[0].state).toBe('not-run');
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.rangeEnds?.[0].verdict).toBeUndefined();
   });
 });

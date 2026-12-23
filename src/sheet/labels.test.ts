@@ -53,6 +53,16 @@ describe('labels and units of a sheet', () => {
     expect(checkSideText(doc, 'gain-spec', 15)).toBe('23.52\u00a0dB');
     expect(checkSideText(doc, 'margin', 0.1)).toBe('100\u00a0mV');
     expect(checkSideText(doc, 'region', 0.1)).toBe('0.1');
+    // A check inside a block is named by its path, and reads in the units of the block's sheet.
+    const parent: SheetDoc = {
+      title: 'parent',
+      params: [],
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'amp', doc }],
+    };
+    expect(checkSideText(parent, 'amp.gain-spec', 15)).toBe('23.52\u00a0dB');
+    expect(checkSideText(parent, 'gain-spec', 15)).toBe('15');
   });
 
   it('warns of a display unit its quantity does not convert to', () => {
@@ -103,6 +113,30 @@ describe('labels and units of a sheet', () => {
     expect(checkLabelOf(doc, 'lib.gain-spec', () => inner as unknown as SheetDoc)).toBe(
       'gain of lib',
     );
+  });
+
+  it('names the check of a region requirement by the region, with its two voltages in volts', () => {
+    const device = (region: string): SheetDoc =>
+      ({
+        title: 'device',
+        params: [],
+        givens: { L: '1e-6', id: '1e-5', gm_id: '10', region },
+        equations: [],
+        checks: [],
+      }) as unknown as SheetDoc;
+    const outer = {
+      title: 'outer',
+      params: [],
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'tail', doc: device('saturation') }],
+    } as unknown as SheetDoc;
+    expect(checkLabelOf(device('saturation'), 'region')).toBe('saturation');
+    expect(checkLabelOf(device('saturation'), 'CM_dc=lo@region')).toBe('saturation');
+    expect(checkLabelOf(device('triode'), 'region')).toBe('triode region');
+    expect(checkLabelOf(outer, 'tail.region')).toBe('saturation of tail');
+    expect(checkSideText(device('saturation'), 'region', 0.1589)).toBe('158.9\u00a0mV');
+    expect(checkSideText(outer, 'tail.region', 0.2695)).toBe('269.5\u00a0mV');
   });
 
   /** Every shipped sheet — the library's files and the built-in examples — and each sheet a

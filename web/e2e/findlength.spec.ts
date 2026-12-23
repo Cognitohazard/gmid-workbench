@@ -43,8 +43,13 @@ test('a length is found from the requirements, with its reasons, and typed again
   await expect(line(sp, 'L_ld')).toHaveText('offset sets it · was\u00a0500\u00a0nm · ▸ why');
   await expect(value(sp, 'L_ld')).toHaveValue('380 n');
   await expect(value(sp, 'L_ld')).not.toBeEditable();
+  // The offset just holds at the end of the range where it is tightest. The input headroom is
+  // advisory here, so it can fail at the found length, and the headline names it.
+  await expect(sp.locator('[data-check-sub="offset-spec"] [data-worst-at]')).toHaveText(
+    /^worst \+1\u00a0% at tt, CM_dc\u00a0=\u00a01\.35\u00a0V$/,
+  );
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    'the tightest is offset at CM_dc = 1.35\u00a0V, 19.88\u00a0mV against at most 20\u00a0mV',
+    /✗ input headroom [\d.]+\u00a0mV \/ 100\u00a0mV at CM_dc\s=\s1\.35\u00a0V, advisory/,
   );
   await expect(sp.locator('[data-sets-length]')).toHaveText('· sets L of ld');
   await expect(sp.locator('[data-check-sub="offset-spec"] [data-sets-length]')).toHaveCount(1);
@@ -53,7 +58,7 @@ test('a length is found from the requirements, with its reasons, and typed again
   const why = sp.locator('[data-length-why="L_ld"]');
   await expect(why).toContainText('L of ld · shortest preferred · shared by ldr and ld');
   await expect(why.locator('[data-found-lines]')).toContainText(
-    '380\u00a0nm passes every requirement.',
+    '380\u00a0nm passes every critical requirement.',
   );
   await expect(why.locator('[data-found-lines]')).toContainText(
     'One 5\u00a0nm step shorter, the offset fails at CM_dc = 1.35\u00a0V.',
@@ -204,7 +209,7 @@ test('two lengths are found one after the other, in the order the designer sets'
   await sp.locator('[data-length-toggle="L_ld"]').click();
   const why = sp.locator('[data-length-why="L_ld"]');
   await expect(why.locator('[data-found-lines]')).toContainText(
-    'With L of in at 500\u00a0nm, 380\u00a0nm passes every requirement.',
+    'With L of in at 500\u00a0nm, 380\u00a0nm passes every critical requirement.',
   );
   await expect(why.locator('[data-find-start="L_in"]')).toHaveValue('500 n');
 

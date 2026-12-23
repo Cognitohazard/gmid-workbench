@@ -27,8 +27,8 @@ The sheet panel starts with the verdict. The four verdicts are feasible, non-com
 and undetermined, and `CLAUDE.md` defines each one. The engine can also check a sized design, which
 is a design with fixed sizes, at a different condition. That check gives its own verdict, for
 example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
-the panel. The Design tab has two columns. The design column holds the choices, and
-the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
+the panel. The Design tab has two columns. The design column holds the targets
+and the choices, and the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab holds three tables that show how the results move when one value changes.
 The Details tab holds the values, the node voltages, the operating points and the notes.
 
@@ -73,8 +73,9 @@ rule for it, the motivation is a decision of this guide.
 
 6. **The app works offline, from one file.** The offline build is one HTML file that holds
    everything, for machines with no network. This comes from the rule in `CLAUDE.md` that the app
-   runs only in the client, with no network after it loads. So the app uses the fonts of the
-   operating system and loads nothing while it runs.
+   runs only in the client, with no network after it loads. So the app loads nothing
+   while it runs. Its text uses the fonts of the operating system, and the file holds one small font
+   for the brackets and roots of equations.
 
 7. **Every designer can read and reach everything.** Some designers cannot tell colours apart. Some
    use only a keyboard, and some use a tablet. This is a decision of this guide. So colour is never
@@ -94,8 +95,24 @@ its unit. You then never look for its name in a different place.
 **Keep the explanation one click away.** A row has one main line, which holds its name, its value
 and its state. A second line can give the detail that you act on, for example the worst condition of
 a check. No line cuts its text with an ellipsis. The sentence that explains the row opens from a
-`why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is always a
-sentence, because no picture can say why a search found no root.
+`why` button (`Why.svelte`, `.swhy`, `.cwhy`) or from a help mark.
+
+**Show a value or a mark before you write a sentence.** By default, a screen holds labels, values
+with their units, limits and marks, because a designer reads these faster than prose. A label can be
+a short phrase, such as `gain sets it`. For example, a table error shows as `± 1.1 %` beside its
+value, and no sentence says that the value may be wrong. Write a full sentence only for these
+things, and keep it short:
+
+- the answer that a chart or a map gives
+- the reason why a result is undetermined or not calculated, which opens from `why` in a table cell
+- a proof that no design exists
+- a finding that the designer must fix, with the item, what is wrong with it and the fix
+- a question that the designer must answer
+- the result of an action, or the reason why a control or an entry is refused
+
+Any other explanation opens on a click or a key. If it changes nothing that the designer does, leave
+it out. A warning about the data always keeps a mark on the screen, and so does a lesser form of a
+definition. The sentence behind the mark opens the same way.
 
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
@@ -127,10 +144,7 @@ and not an opacity, so its contrast is known. This guide names the tokens and do
 values, so a change to a token needs no change here.
 
 **Hold the contrast that each mark needs.** Text holds a contrast of 4.5:1 against its ground, and
-a field edge or a chart mark holds 3:1. So faint ink and the advisory colour are two tokens.
-`--faint` carries text. `--advisory` marks only the dashed edge and the margin bar of an advisory
-check, because its contrast is too low for text. Each token holds its ratio against `--bg` in both
-themes.
+a field edge or a chart mark holds 3:1. Each token holds its ratio against `--bg` in both themes.
 
 The series colours `--s1` to `--s4` also stay apart for a reader with a colour-vision deficiency,
 with one exception. In the dark theme, the blue `--s1` and the magenta `--s4` are close for
@@ -159,14 +173,16 @@ with its meaning, in the same pull request.
    (`--field`), so a field stands out from the ground. This serves motivation 5.
 
 3. **A dashed line means that a thing is open or does not decide.** An undetermined verdict
-   (`.v-open`), a point that the engine did not run, a length that the search has not found yet, an
-   advisory check and an empty screen with no data all use a dashed line. A dashed line never marks a failure, because an open question is not a
+   (`.v-open`), a point that the engine did not run, a length that the search has not found yet, the
+   line of an advisory requirement on the margin chart and an empty screen with no data all use a
+   dashed line. A dashed line never marks a failure, because an open question is not a
    warning. Inside a chart of the Viewer, a dash pattern only tells series apart. This serves
    motivation 2.
 
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
    hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
-   of a found length hatches the lengths that the search did not try. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
+   of a found length hatches the lengths that the search did not try. The bar of the input range
+   hatches the part past the end of a table. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
    `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
    limits on the margin chart. This serves motivation 1.
 
@@ -196,13 +212,16 @@ with its meaning, in the same pull request.
 
 ## Numbers and text
 
-The app uses two font families. Words use `--sans`, and each value, unit and expression uses
-`--mono`. Both fonts come with the operating system, so the offline file holds no font.
+The app uses two font families. Words and equations use `--sans`, and each value, unit and scripting
+name uses `--mono`. Both fonts come with the operating system. The offline file also holds a font of
+4 kB with only the brackets, bars, root and parallel sign of equations, because some computers have
+no font whose signs grow. It is a subset of STIX Two Math, and the file holds its licence
+(`web/src/fonts/OFL.txt`).
 
 The type scale has six tokens. `--t-title` is for the titles of sheets and screens. `--t-note` is
 the smallest size of the scale, at 11.5 px. Only secondary notes use it, for example a search range
 or the reason under a disabled control. Rows, labels and buttons use `--t-row`, and values use
-`--t-value`. Group headings and the text of chips use `--t-head`, and the verdict sentence uses
+`--t-value`. Group headings and the text of chips use `--t-head`, and the verdict line uses
 `--t-verdict`. Chart axis titles use `--font-axis-title`. The setting `--font-ui` scales the whole
 interface, and `--text-scale` scales only the text of the panels. Spacing uses `--s-0` to `--s-6`,
 and fixed heights use the `--h-` tokens.
@@ -247,33 +266,102 @@ names of table quantities are typeset, for example with a subscript (`qLabel` in
 scripting name of a quantity opens on a click, so you can reach it with a keyboard or a touch. Write
 headings, group headings, buttons and count chips in sentence case, for example `Load tables`.
 
+### Equations
+
+An equation shows in typeset form, with fraction bars, roots, powers, subscripts and ∥ for parallel
+resistances, because a designer reads that form faster than the typed text (`Equation.svelte`,
+`mathml.ts`). The equations under Values, the relation of a check, a bias that the sheet states as an
+expression, and the definitions in the list of quantities use it. An expression inside a sentence of
+the engine shows as typed, because a fraction would push the lines of the sentence apart. These rules
+hold:
+
+- The browser draws the equation from MathML, so the app needs no library for it.
+- The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
+  brackets where the form needs them. For example, `-a^2` shows as (−a)², because the engine squares
+  −a.
+- A name has the same symbol in an equation and in a label, because both come from `qLabel`.
+- A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
+- Text that is no expression shows as typed, in code font.
+- The tooltip gives the equation as typed, and a copy of the selection writes it as typed.
+
+A long equation takes the first of these steps that makes it fit:
+
+1. It takes the line below its name, and it breaks before a plus, a minus or a comparison.
+2. The terms under a root and the arguments of a function stand one below the other. The outer level
+   goes first.
+3. The equation scrolls sideways in its own box, and the page never does.
+
+Under Values, each value stands in a column at the right of the equations. On a wide
+screen that column ends at 48 rem, so the value stays near its equation. An equation on a line of its
+own can use the whole width.
+
 ## Components
 
 ### The checks and the verdict
 
-The checks table (`table.ct`) puts its rows in three groups. Requirements are the specification of
-the application. Physical limits are conditions that must hold for the design to be physically
-possible. Advisory checks warn of a near miss. Requirements and physical limits are hard checks, so
-each of them can decide the verdict (`isHardCheck` in `src/sheet/types.ts`). An advisory check never
-decides the verdict. The colour of the left edge shows the group. Each row shows its margin as a
-signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 % and
-at 100 %.
+The checks table (`table.ct`) puts its rows in two groups. Requirements are the targets of the
+application, in the order of the sheet. Physical limits are conditions that must hold for the design
+to be physically possible. The colour of the left edge shows the group. Each row shows its margin as
+a signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 %
+and at 100 %.
 
-The main line of a check row has four cells: the name, the value and the limit, the margin and the
-bar. A second line under it gives the relation and the worst condition in full. Text in a check row
+**The saturation of all the transistors is one row, the first of the physical limits.** It shows the
+transistor with the least [headroom](terms.md#headroom), for example `saturation of tail`. The row
+gives the drain-source voltage, V_DSAT and the difference in millivolts, because a designer budgets
+a supply in millivolts. The bar and the near-miss colour stay relative, as for every check. The name
+of the row opens a list of every transistor in saturation. The list gives the headroom at the design
+point, the least headroom and the corner where it occurs. A transistor that fails takes the row, because its
+headroom is the least. A sheet with no transistor in saturation has no such row. Every other text that gives the
+margin of a saturation check also gives it in millivolts (`checkMarginText` in
+`src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share one axis.
+
+The designer marks each requirement as critical or advisory with the box at the right end of its row,
+under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
+the requirement is advisory, so it never decides the verdict. The box writes the kind of the check
+into the open sheet ([Check kinds](sheet-format.md#check-kinds)). A row keeps its place when you
+click its box. A physical limit and a check that the engine adds have no box, because they always
+decide. For a screen reader, the label of the box names the requirement, as in `gain is critical`.
+
+A missed advisory requirement has the ✗, the red margin and the red bar of any miss. Only the row of
+a critical requirement or of a physical limit gets the failure tint, because only that miss changes
+the verdict.
+
+The main line of a check row has the name, the value and the limit, the margin, the bar and the box.
+On a phone-width panel, the box stays at the right end of the name, and the numbers go on a line of
+their own. A second line under it gives the relation and the worst condition in full. Text in a check row
 never ends in an ellipsis, because a cut relation hides the number that the row checks.
 
-The verdict sentence is the line under the head row of the sheet panel (`.sverdict` in
-`SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and
-the reason in the words of the engine. It starts with the verdict and never with the label of a
-check. For a feasible design, the sentence names the tightest requirement, with its value, its limit
-and its margin. That requirement tells you how much room the design has left. It is the tightest one
-over every point that the panel checked, so the sentence also names its end of the operating range,
-for example `at CM_dc = 1.35 V`. When the design point is feasible and a requirement fails at a
-corner, the sentence names that requirement. The sentence does not name a physical limit there. Over several conditions, the sentence gives the count of the compliant
-corners instead.
+The line under the head row of the sheet panel gives the verdict as values (`.sverdict` in
+`SheetPanel.svelte`). It starts with the verdict word and the condition where the engine checked the
+design. Then it gives one or two values, each after a dot. Each name in the line opens its row.
 
-If a corner is undetermined, the sentence names the corner and gives its reason, because one open
+- **A design that misses nothing** shows its tightest requirement and the least
+  [headroom](terms.md#headroom) of a transistor. For example, it reads
+  `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV`. Both are the worst over every
+  corner that the panel checked. The place is in the tooltip and in the row. A sheet with no
+  transistor in saturation shows no headroom.
+- **A design that misses a check** shows that check instead, with the ✗ of its row, its value, its
+  limit and its margin. For example, it reads
+  `Non-compliant at tt · ✗ GBW 8.484 MHz / 100 MHz −92 %`. For an advisory requirement, the word
+  `advisory` stands in place of the margin. One that gives no number reads
+  `noise not calculated, advisory`. The reasons under `why` leave out each missed check that has a
+  row, because the line already leads to it.
+- **A check that holds at the design point and fails at a corner** has the corner after its margin,
+  for example `✗ gain 22.10 dB / 23.52 dB −15 % at CM_dc = 1.35 V`. The word `advisory` comes after
+  the corner.
+- **Several missed checks** show the first one and a count, for example `2 more`. The count opens the
+  row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
+  design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
+- **A design that complies at several conditions** counts them, as in `Compliant at 5 of 5
+  conditions`. Each value then has its corner, because the corners differ in condition.
+- **An undetermined or infeasible design** has no value to show. The line gives the reason in one
+  sentence, in the words of the engine.
+
+The line shows a table error only where it is larger than the margin, because the table then can't
+decide the check. The row shows every other mark. On a narrow panel, the line
+breaks at a dot, so a value stays beside its name. A value that is wider than the panel wraps.
+
+If a corner is undetermined, the line names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
 controls stay close under the verdict.
 
@@ -293,13 +381,53 @@ can tell them apart without colour:
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
 
+### The input range
+
+The input range is a row of Physical limits, directly below the saturation of the transistors, on a
+sheet that has an [input common-mode voltage](sheet-format.md#input-range). It gives the voltages at which every
+transistor stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second
+range is the one that the sheet asks for. The margin is the smaller distance between their ends. The
+row is a result and not a check, so it has no part in the verdict and in the counts of checks.
+
+The second line of the row is a bar from ground to the supply (`InputRangeBar.svelte`). It has the
+marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
+from `BarTrack.svelte`:
+
+- The clear part is the input range. In the grey part a transistor is out of saturation.
+- The hatched part was not calculated, because a table ends there or because the design gives no
+  answer.
+- A bracket is an end of the range. The name of the transistor that sets it stands outside the
+  bracket, and a click on the name opens the card of the transistor.
+- The line with two ends is the range that the sheet asks for.
+- The open diamond is the input voltage that the designer typed. A filled diamond marks only a value
+  that the app found.
+
+These rules hold for the row:
+
+- ✓ and ✗ say whether the range that the sheet asks for lies inside the input range. Over several
+  conditions they follow the worst one, and the second line names it, for example
+  `worst −30 mV at ss · −40 °C`.
+- An end that no transistor sets has no bracket. The word at that end of the bar is `ground` or
+  `supply`.
+- The end of a table is not an end of the circuit. The value then reads `≥ 1.775 V`, and the word on
+  the bar is `table`. When the sheet asks for more than the table holds, the row has no mark. Its
+  margin reads `not calculated`, and `why` names the end of the table.
+- When the two ends cross, no input voltage was found that works. The value reads `none found`, and
+  the whole bar is grey.
+- A sheet that asks for no range shows the input range alone, with no mark and no margin.
+- A check that compares the input voltage with an end of the range asked for has no row while it
+  holds, because the bar shows the same. When it fails, its row shows.
+- A name with no room outside its bracket goes on a line above the bar.
+- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`).
+  After an edit the old range stays in grey, with no mark, until the new one is known.
+
 ### The table error
 
 A device is usually read between two stored points of its table, so a number can be off by a small
 amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
 (`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
 
-Marks show in the check rows, the verdict sentence, the values, the operating points, the solved
+Marks show in the check rows, the values, the operating points, the solved
 fields, the cards of the blocks, the corners and the Sizer. There, a number with no mark has an error
 of 1 % or less. These places have no marks:
 
@@ -340,8 +468,8 @@ table say it the same way. The margin has enough digits to read as the smaller o
 not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
 a near miss does. The verdict and the ✗ of a check that fails stay the same.
 
-The marks come after the numbers, because an estimate can take seconds. It runs in a worker of its
-own, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
+The marks come after the numbers, because an estimate can take seconds. It runs in the second worker
+of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
 
 - A change of any input removes every mark, every open reason and every line about a margin at once.
   An old mark never stays beside a new number.
@@ -359,18 +487,31 @@ The estimate for one transistor takes milliseconds, so the marks of the Sizer co
 Each field has a column beside it for the control that releases it or for its mark. The operating
 points also keep room for the marks, so every value stays in its column when they arrive.
 
+### Units that do not agree
+
+If the units of an expression do not agree, the warnings of the sheet show one line. It names the
+entry and the two units, for example `p_out is in S, declared Hz`. It gives no fix, because either
+the expression or the declared unit can be wrong. It ends without a full stop, and names have
+subscripts, as in the rows. One fault gives one line, so an equation that reads the faulty one gets
+none.
+
+A missing unit is not a fault. One line in the notes covers the whole sheet, for example `CL has no
+unit · p_out, SR and component CL not checked`. It names at most three entries and then the count of
+the others. [Units](sheet-format.md#units-unit) says what the check compares.
+
 ### The sheet panel
 
 The head row holds the sheet selector, the title, the verdict badge, the count of compliant corners,
-the Export menu and Close. The verdict sentence comes next, and the tabs follow it. These three stay
+the Export menu and Close. The verdict line comes next, and the tabs follow it. These three stay
 at the top of the sheet's scroll box, so the verdict is in view in every tab, at every width and at
 any scroll. The warnings and the prompts for missing tables come under the tabs, above the content
 of each tab.
 
 Four tabs divide the rest of the panel:
 
-- Design holds the design column and the result column. The design column has the choices first,
-  then the targets, the spec, the simplification, the operating range and the composed blocks. The
+- Design holds the design column and the result column. The design column has the targets first,
+  because a design starts from what it must meet. The spec, the choices and the values that a search
+  finds (`Found`) follow. Then come the simplification, the operating range and the composed blocks. The
   result column has the condition controls, the checks, the corners, the wiring line, the noise
   source and the current that each node with an imposed voltage delivers.
 - Sweep holds the sweep control, the margin chart and the map in two dimensions.
@@ -385,7 +526,7 @@ Each tab label shows the state of its tab after a dot, for example "Sweep · inp
 ### A length found from the requirements
 
 You can give a channel length to a search. It finds the length nearest the end that you prefer at
-which every hard requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
+which every critical requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
 The screen says `find` and `found`, because the app already has a view called Picker.
 
 **One list sets who chooses the length.** Each length has a list beside its value with `typed`,
@@ -455,7 +596,7 @@ While the first search runs, the line of the second says what it waits for.
 
 **When no length passes, the value reads `none` and the verdict is undetermined.** A length that waits
 for one that was not found reads `—`, because no search ran for it. For a conflict, the bar shows the
-two limits with a dashed gap between them, and the verdict sentence names both requirements. Each
+two limits with a dashed gap between them, and the verdict line names both requirements. Each
 value that needs the length says `Not calculated, because no L of ld was found.`
 
 In a bar narrower than 400 px, the labels give only the lengths, and the table names the requirements.
@@ -472,21 +613,25 @@ end of the operating range. Each chip shows the verdict glyph, the verdict word,
 of the point. The count of compliant points includes the design point. That count is a chip with a
 neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
 
-A chip that does not comply gives its reason after the name and a dot, in one line. For an end of
-the operating range at the condition on screen, where a requirement fails, the reason gives the
-value, the limit and the margin. For every other corner, it is the first line of `pointReason` in
-`src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
+A chip that does not comply gives its reason after the name and a dot, in one line. Where a critical
+check fails, the reason has the form of the line under the title, for example
+`slew rate 9.04 V/µs / 50 V/µs −82 %`. For every other corner, it is the first line of `pointReason`
+in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
 `SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
-there are unknown. The chips, the count and the corner table all read it so (`pointState` in
-`src/corners/index.ts`).
+there are unknown. The chips, the count and the corner table all read the verdict of the point
+(`verdictOf` in `SheetPanel.svelte`).
 
-An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
-after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in
-`SheetPanel.svelte`). Those words are in muted ink, as an advisory row is, because they decide
-nothing. When the panel checks several corners, the checks table gives the worst margin of each
-check across them. An advisory check that fails at any corner then shows a grey ✗, and its worst
-margin is red. Its row gets no failure tint, because it does not decide the verdict.
+A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
+of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
+range is not calculated. The count then reads `1 undetermined · 4 not calculated`, so the one place
+that needs a fix stands out.
+
+An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
+says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in
+`SheetPanel.svelte`). Those words are in the `--fail` colour, as the margin in its row is. When the
+panel checks several corners, the checks table gives the worst margin of each check across them. A
+requirement that fails at any corner then shows the ✗, and its worst margin is red.
 
 The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
 (`.sscroll`). In a narrow panel, each row puts its detail on a second line. The column heads hide
@@ -524,8 +669,8 @@ leaves this range continues in a narrow strip past a break in the axis. The key 
 example `above 100 %`. The height of the plot follows its width (`PLOT_ASPECT`).
 
 The look of a line comes from its group and its order in the sheet, never from its value
-(`checkLineStyles` in `chart.ts`). Requirements use `--s1` to `--s4`, and a fifth requirement uses
-ink. Advisory checks are muted and dashed. The physical limits show as one ink line, which is the
+(`checkLineStyles` in `chart.ts`). Critical requirements use `--s1` to `--s4`, and a fifth
+one uses ink. Advisory requirements are muted and dashed. The physical limits show as one ink line, which is the
 tightest of them at each point. Where that line is below 0, dots in the `--fail` colour fill the
 band down to 0. A hover on that line, or the keyboard focus on its entry in the key, draws each
 physical limit faintly.
@@ -696,6 +841,10 @@ edge of the group does not show twice.
 The description of a sheet and the note of a value show on one line until you open them. A click or
 a key opens each one, and each one keeps its own state (the `clamp` snippet in `SheetPanel.svelte`).
 
+The fields of the Sizer have two headings. `Operating point · your choice` is over the quantities that
+do not depend on the width, for example gm/ID and f_T. `Size · set by your target` is over the
+width, the current and gm, because a target such as GBW sets one of them.
+
 In the Sizer, a line under the fields names the quantities that you set (`Sizer.svelte`). The two
 quantities that you type keep the accent tint and the accent edge of `.fld.changed`. Each other
 quantity shows in a solved field. To type in a solved field, you first clear one of your two
@@ -755,19 +904,46 @@ The Picker has one primary button, which names its count and its condition, for 
 disabled and gives that reason. A line beside it gives the bounds of each search, for example
 `each sheet: 1500 ms or 200 evaluations, from Settings`. A button on that line opens those settings.
 
+Under each target that you type, a `critical` box says if the search must reach it. A target starts
+as critical, and the input noise starts as advisory. The box replaces the kind that the library sheet
+states for that requirement. An empty field has no box. The supply, the load and the input range have
+no box either, because they are conditions and not targets. The search works towards each critical
+target. `Open` passes the boxes to the new sheet, so that the sheet gives the verdict of the row
+(`markTargets` in `src/picker/index.ts`).
+
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
 You can also sort by current. Feasible sheets then come first, and each group is in order of
-quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
-answers a different question. So it goes in a separate table, and it is not ranked.
+quiescent current. In both orders, a feasible design that misses an advisory target ranks below the
+designs that miss nothing. A design that has no number for such a target ranks there too, because
+nothing shows that it reaches the target. A sheet that reads fewer than two of your fields, or none
+when you give one, answers a different question. So it goes in a separate table, and it is not
+ranked.
 
-The column "What limits it" gives its reason in this order: what ended the search, one requirement
-that fails at the point it reached, then one fix. The end of the search comes first, because the
-numbers after it belong to that point and move when the limit moves. Where no requirement fails,
-the reason is the sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most
-220 characters. A longer one is cut to one cause and one fix, and ends with "Open the sheet for the
-full reason." The cell shows three lines until you click it.
+A field of the form matches a parameter of a sheet only when the name and the unit both agree. One
+name can carry two quantities, for example a noise density and an integrated noise voltage. The
+quiescent current reads as a bound, with `≤`, when a current that the search can move sits at the
+lowest value the sheet allows. That value limits the search, so the circuit may need less.
+
+The line under each verdict says how the search ended. A search that reached one of its limits reads
+"search ran out of time" or "search ran out of evaluations", because it left choices untried. The
+verdict above it belongs to the point that the search reached.
+
+In the row of a feasible design, the column "What limits it" starts with the advisory target that the
+design misses, for example `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row
+names the worst and adds a count such as `2 more`, which lists them all when you click it. A target
+with no number reads `noise not calculated, advisory`. The tightest critical requirement follows in
+a muted line. Only the targets that you typed are named, because the sheet has targets of its own
+that you did not ask for.
+
+Where the search found no feasible design, the column gives its reason in this order: what ended the
+search, one requirement that fails at the point it reached, then one fix. The advisory targets that
+the point misses follow the reason. The end of the search comes first, because the numbers after it
+belong to that point and move when the limit moves. Where no requirement fails, the reason is the
+sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
+longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The
+cell shows three lines until you click it.
 
 ### Banners and prompts
 
@@ -1014,7 +1190,9 @@ scroll box, so the page itself never scrolls and the tabs of the views stay in p
 panel width of 64 rem, the Design tab shows the design column and the result column side by side.
 The result column is sticky under the tabs. When the result is taller than the window, the result column scrolls by
 itself, so the checks stay beside the choices that you change. Below 64 rem, a Design and Result
-switch under the tabs shows one column at a time.
+switch under the tabs shows one column at a time. The menu of library sheets
+gives titles and no verdict. A verdict at the default values of a sheet is about a specification that
+the designer did not give, so it would read as a recommendation.
 
 A layout that the browser stored can hold sheets in its tabs. On load, those sheets move to the
 Sheets view in the order of the tabs (`sanitizeDashboard` in `dashboard.ts`). They come after the
@@ -1039,7 +1217,7 @@ because another item failed is not a finding. One line for each failed item says
 requirements and transistors wait on it, and each of these says what it waits on. The verdict
 sentence starts from the item that the others follow from.
 
-The banner of the sheet panel leaves out each finding that the verdict sentence and its `why` tell
+The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
 in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by the text of the failed item
 and not by its rule, because one rule can carry several findings (`tellsFinding` in
 `src/sheet/items.ts`). When the panel checks several conditions, the

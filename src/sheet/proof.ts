@@ -26,7 +26,8 @@ import {
 } from './tablecheck';
 import { CONSTANTS } from '../constants';
 import type { DeviceTable } from '../types';
-import { DEVICE_NAMES, type SheetGivens, type SizingReport } from './types';
+import { DEVICE_NAMES, type SizingReport } from './types';
+import type { TransistorLine } from './lines';
 import { metaScalars } from '../derive';
 import { identifiersOf, type StructureRelation, type StructureUnknown } from './structure';
 
@@ -107,7 +108,7 @@ export type ProofDirection =
   | { readonly shown: false; readonly reason: ProofReason };
 
 /** One level of the sheet tree at the two ends of a search: what each end's evaluation holds for
- *  it, the table its device is sized on, and the givens its device is read with. */
+ *  it, the table its device is sized on, and the line its device is read with. */
 export interface ProofLevel {
   readonly values: readonly [Readonly<Record<string, number>>, Readonly<Record<string, number>>];
   readonly sizing: readonly [SizingReport | undefined, SizingReport | undefined];
@@ -118,7 +119,7 @@ export interface ProofLevel {
     readonly sizing: SizingReport | undefined;
   }[];
   readonly table?: DeviceTable;
-  readonly givens?: SheetGivens;
+  readonly line?: TransistorLine;
 }
 
 export interface WalkInput {
@@ -150,11 +151,10 @@ const notShown = (reason: ProofReason): Direction<ProofReason> => ({ shown: fals
 /** The device a level path names in a reason: `''` for the sheet's own, else the block path. */
 const deviceName = (path: string): string => path.replace(/\.$/, '');
 
-/** Which pair of givens a device is sized from, where a device rule covers it. */
-function sizedFrom(g: SheetGivens): SizedFrom | undefined {
-  const has = (k: keyof SheetGivens): boolean => g[k] !== undefined;
+/** Which pair of quantities a device is sized from, where a device rule covers it. */
+function sizedFrom({ states }: TransistorLine): SizedFrom | undefined {
   const bound = (['gm', 'gm_id', 'id', 'W', 'ft', 'gm_gds', 'av0', 'vstar', 'vgs'] as const).filter(
-    has,
+    (k) => states[k] !== undefined,
   );
   const is = (a: string, b: string): boolean =>
     bound.length === 2 && bound.includes(a as never) && bound.includes(b as never);
@@ -215,7 +215,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
     // device's value over it, so what the engine reads is not what the relation says.
     const level = inp.level(rel.level);
     const own = name.slice(rel.level.length);
-    if ((rel.kind === 'value' || rel.kind === 'equation') && level?.givens && DEVICE_NAMES.has(own))
+    if ((rel.kind === 'value' || rel.kind === 'equation') && level?.line && DEVICE_NAMES.has(own))
       return notShown({ kind: 'unknown-name', name });
     switch (rel.kind) {
       case 'value':
@@ -294,9 +294,9 @@ export function walkRelation(inp: WalkInput): WalkResult {
     const dev = deviceName(P);
     const level = inp.level(P);
     const [s0, s1] = level?.sizing ?? [undefined, undefined];
-    const givens = level?.givens;
-    const from = givens && sizedFrom(givens);
-    if (!level?.table || !givens || !s0?.ok || !s1?.ok || !from)
+    const line = level?.line;
+    const from = line && sizedFrom(line);
+    if (!level?.table || !line || !s0?.ok || !s1?.ok || !from)
       return notShown({
         kind: 'no-rule',
         device: dev,
@@ -336,7 +336,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
     const bias: Record<string, InputMotion<ProofReason>> = {};
     const axes = new Set([...Object.keys(s0.bias ?? {}), ...Object.keys(s1.bias ?? {})]);
     for (const a of axes) {
-      if (givens.diode === true && a === 'vds') continue;
+      if (line.diode === true && a === 'vds') continue;
       bias[a] = motion(
         a,
         s0.bias?.[a] ?? NaN,
@@ -349,7 +349,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
         device: dev,
         table: level.table,
         sizedFrom: from,
-        diode: givens.diode === true,
+        diode: line.diode === true,
         L: motion(
           'L',
           s0.L,

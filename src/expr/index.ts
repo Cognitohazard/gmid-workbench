@@ -77,7 +77,22 @@ const FUNCTION_NAMES: ReadonlySet<string> = new Set([...UNARY_FNS, ...VARIADIC_F
  * author expressions call the trusted implementation instead of re-typing the math.
  * Scalar-only by contract (sheet scopes are scalar; column math can spell the formula).
  */
-const REGISTERED: Record<string, { arity: number; impl: (...args: number[]) => number }> = {};
+const REGISTERED: Record<
+  string,
+  { arity: number; impl: (...args: number[]) => number; units: FunctionUnits }
+> = {};
+
+/** The units a registered function works in: the unit of each argument, absent for one that takes
+ *  any unit, and the unit of its result, in which `arg1`, `arg2`, … are the units of the
+ *  arguments (`sqrt(arg1*Hz)`). */
+export interface FunctionUnits {
+  readonly args: readonly (string | undefined)[];
+  readonly result: string;
+}
+
+/** The units a registered function works in, or undefined for a name no module registered. */
+export const functionUnits = (name: string): FunctionUnits | undefined =>
+  Object.prototype.hasOwnProperty.call(REGISTERED, name) ? REGISTERED[name].units : undefined;
 
 /** Register a named scalar domain function. Collisions with any existing function,
  *  or re-registration with a different shape, throw — a silent override could change
@@ -87,6 +102,7 @@ export function registerExprFunction(
   name: string,
   arity: number,
   impl: (...args: number[]) => number,
+  units: FunctionUnits,
 ): void {
   const existing = REGISTERED[name];
   if (existing) {
@@ -96,7 +112,7 @@ export function registerExprFunction(
   if (FUNCTION_NAMES.has(name)) {
     throw new ExprError(`registerExprFunction: "${name}" is a built-in function name`);
   }
-  REGISTERED[name] = { arity, impl };
+  REGISTERED[name] = { arity, impl, units };
 }
 
 // --- eng-notation literal preprocessing --------------------------------------

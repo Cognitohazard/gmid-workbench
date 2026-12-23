@@ -38,7 +38,16 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 ## Results in a script
 
-**A solved node voltage is searched where the wiring allows.** The tool searches the author's range first. Then it searches the range that the wiring gives the node. If it finds no sign change in either range, a range end is `no-answer`. This result does not prove that no solution exists.
+**A result has one verdict.** Read `verdict.verdict` of a result, where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. A script that tests `feasible` for true now tests `verdict.verdict === 'feasible'`. A sheet with a mistyped name in an equation, or with a voltage classed `assumed`, reads `undetermined`. The other results change as follows:
+
+- A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant` for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A fourth word, `no-operating-point`, means that the tool proved that there is none. A point that was not calculated has no `verdict`. This field also replaces the function `pointState`.
+- A block has `verdict` where it is sized and `sizedVerdict` in a corner check, in place of `feasible`.
+- A sweep and a map have `verdicts` in place of `feasible`. A sweep has `complete` in place of `stands`. One sample of a sweep has `verdict` and `complete`.
+- `aggregateConditionRuns` gives `verdict` in place of `feasibility`, and `checkedPoints` in place of `compliance`. `checkedPoints` leaves out the design point.
+- A sized netlist (`sizedNetlist`) has `verdict` in place of `feasible`.
+- `verdict.missed` lists the advisory requirements that fail. `verdict.notCalculated` lists the advisory requirements that give no number.
+
+**A solved node voltage is searched where the wiring allows.** The tool searches the author's range first. Then it searches the range that the wiring gives the node. If it finds no sign change in either range, the verdict of a range end is `undetermined`. This result does not prove that no solution exists.
 
 **A table column that the namespace does not name reaches the sheet.** The sheet reads it by its own name. If that name is already in use on the sheet, the sheet reads it as `table__<column>`, and the result gives a warning.
 
@@ -48,7 +57,7 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 **A failed search leaves no number.** Read `withheld` to find each solved param that a failed search did not find. Each such param, and each value that reads it, is missing from `values`. A script that reads one from `values` gets `undefined`. A check that reads one is `na`, and the report of a block does the same for its own search. The tool still searches each param that does not depend on the failure, and it evaluates everything that the failure does not touch.
 
-**A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the point has no answer. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. In a corner check, a device that needs a gate voltage outside its table to carry its current is `no-answer`.
+**A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the verdict of the point is `undetermined`. It is `non-compliant` only when a critical requirement that does not read the device fails. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. In a corner check, the point is also `undetermined` when a device needs a gate voltage outside its table to carry its current.
 
 **Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
 

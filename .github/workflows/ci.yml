@@ -64,9 +64,9 @@ jobs:
 
           # What the core tests read: the core sources, the library sheets and PDK data they
           # load, the README whose examples they run, the web app's pure modules they also test
-          # (labels.ts; add a module here when it gains a test under web/src),
+          # (labels.ts and mathml.ts; add a module here when it gains a test under web/src),
           # and the root package and build files.
-          CORE_PATHS='^(src/|sheets/|data/|scripts/|tools/|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vitest\.config\.ts$|web/src/labels(\.test)?\.ts$|README\.md$|\.github/workflows/ci\.yml$)'
+          CORE_PATHS='^(src/|sheets/|data/|scripts/|tools/|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vitest\.config\.ts$|web/src/(labels|mathml)(\.test)?\.ts$|README\.md$|\.github/workflows/ci\.yml$)'
           if [ "$tier" = full ]; then
             core=true; core_why="full tier"
           else

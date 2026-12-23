@@ -148,7 +148,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(pk.locator('tr.v-closed [data-sheet-verdict]').first()).toHaveText('✓ feasible');
   await expect(pk.locator('tr.v-closed .vchip').first()).toContainText('search closed');
   await expect(pk.locator('tr.v-did-not-close .vchip').first()).toContainText(
-    'search did not close',
+    /^search (did not close|ran out of (time|evaluations)); verdict at the point it reached/,
   );
   for (const v of await pk
     .locator('tr.v-did-not-close')
@@ -165,7 +165,8 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   expect(groups).toEqual([...groups].sort((a, b) => a - b));
   await expect(pk.locator('[data-stale]')).toHaveCount(0);
   await expect(pk.locator('.sortbar .hint')).toContainText(
-    'best margin first; non-compliant, infeasible and undetermined below',
+    'best margin first; a design that misses an advisory target ranks lower; ' +
+      'non-compliant, infeasible and undetermined below',
   );
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
   // A long reason opens in full on click, and closes again.
@@ -248,6 +249,85 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   expect(errors).toEqual([]);
 });
 
+test('topology picker: each typed target is critical or advisory, and the box changes the result', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await page.locator('[data-view="picker"]').click();
+  const pk = page.locator('aside.picker');
+  const type = async (name: string, text: string) => {
+    const box = pk.locator(`input[data-spec="${name}"]`);
+    await box.fill(text);
+    await box.blur();
+  };
+  const search = async () => {
+    await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
+    await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
+    await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
+      timeout: 120_000,
+    });
+  };
+  // The evaluations end each search here, and not the clock, so the result is the same on every
+  // machine.
+  await setPickerBound(page, 'msBudget', '20000');
+  await setPickerBound(page, 'evalBudget', '60');
+
+  // An empty field has no box, and neither has a condition. A target starts critical, and the
+  // noise target starts advisory.
+  await expect(pk.locator('[data-critical]')).toHaveCount(0);
+  await type('VDD', '1.8');
+  await type('CL', '2p');
+  await expect(pk.locator('[data-critical]')).toHaveCount(0);
+  await type('GBW_target', '100M');
+  const gbw = pk.getByRole('checkbox', { name: 'GBW is critical' });
+  await expect(gbw).toBeChecked();
+  await type('vn_target', '3');
+  const noise = pk.locator('[data-critical="vn_target"]');
+  await expect(noise).not.toBeChecked();
+  await type('vn_target', '');
+  await expect(noise).toHaveCount(0);
+  // The offset target of the sheet itself is tight on this device, and it is not the question here.
+  await type('vos_target', '40m');
+
+  // As a critical target, 100 MHz is what the search works towards.
+  const ota = pk.locator('tr.row[data-path="otas/five-transistor-ota"]');
+  const current = async () => {
+    const [, v, prefix] = /([\d.]+)\s*([µmn]?)A/.exec(await ota.locator('td.iq').innerText())!;
+    return Number(v) * { '': 1, m: 1e-3, µ: 1e-6, n: 1e-9 }[prefix as 'm']!;
+  };
+  await search();
+  await expect(ota).toHaveAttribute('data-verdict', 'feasible');
+  await expect(ota.locator('[data-advisory]')).toHaveCount(0);
+  const reached = await current();
+
+  // As an advisory one, the design takes less current, and its row names the miss. The noise target
+  // is missed by more, so the row names it first, and a click on the count lists both.
+  await gbw.uncheck();
+  await expect(pk.locator('[data-stale]')).toContainText('search again');
+  await type('vn_target', '3');
+  await search();
+  await expect(ota).toHaveAttribute('data-verdict', 'feasible');
+  expect(await current()).toBeLessThan(reached / 5);
+  await expect(ota.locator('td.why')).toHaveText(
+    /^\s*✗\s*noise [\d.]+\u00a0nV\/√Hz \/ 3\u00a0nV\/√Hz, advisory\u00a0·\s*1 more\s*tightest: /,
+  );
+  await ota.locator('[data-more]').click();
+  await expect(ota.locator('[data-more]')).toHaveText('less');
+  await expect(ota.locator('[data-advisory="gbw-spec"]')).toHaveText(
+    /^✗\s*GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory$/,
+  );
+
+  // The sheet that the row opens has the same boxes, and so the same verdict.
+  await ota.locator('button.open').click();
+  const sp = page.locator('.grid .panel').last();
+  await expect(sp.locator('.shead strong')).toHaveText('5T OTA');
+  await expect(sp.locator('[data-critical="gbw-spec"]')).not.toBeChecked();
+  await expect(sp.locator('[data-critical="noise-spec"]')).not.toBeChecked();
+  await expect(sp.locator('[data-critical="offset-spec"]')).toBeChecked();
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+});
+
 test('topology picker: with no spec typed, every sheet is screened at its own values', async ({
   page,
 }) => {
@@ -278,6 +358,16 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   // ...and the coverage cell says what happened rather than reporting "0 of your 0".
   const cov = await pk.locator('tr.row td.cov').allInnerTexts();
   expect([...new Set(cov)]).toEqual(['defaults']);
+
+  // A search that the time limit stopped says so under its verdict, and only such a search does.
+  const stopped = pk.locator('tr.v-did-not-close');
+  const byTime = stopped.filter({ hasText: 'The search stopped at its time limit of 30\u00a0ms' });
+  const saysTime = stopped.filter({ hasText: 'search ran out of time' });
+  expect(await byTime.count()).toBeGreaterThan(0);
+  expect(await saysTime.count()).toBe(await byTime.count());
+  await expect(byTime.filter({ hasText: 'search ran out of time' })).toHaveCount(
+    await byTime.count(),
+  );
 
   // Typing a field after the run says so, instead of leaving the table looking like its answer.
   const vdd = pk.locator('input[data-spec="VDD"]');
@@ -322,10 +412,10 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await expect(marked.first()).toContainText(/≈ \d+ caveats?/);
   await expect(marked.first()).toHaveAttribute('title', /at 27\u00a0°C \(assumed\)/);
 
-  // The coarse grid leaves a node of some sheets unsolved. No requirement fails there, so
+  // The coarse grid leaves a node of some sheets unsolved. No critical requirement fails there, so
   // the margin cell shows a dash, and its tooltip gives the smallest margin and its requirement.
   await expect(
-    pk.locator('tr.row td.mar[title^="No requirement fails at this point."]').first(),
+    pk.locator('tr.row td.mar[title^="No critical requirement fails at this point."]').first(),
   ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, at .+\.$/);
 
   expect(errors).toEqual([]);

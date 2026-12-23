@@ -197,12 +197,12 @@
       "lhs": "sigma_n",
       "op": "<=",
       "rhs": "noise_target",
-      "note": "integration-phase noise under budget; read from the table's own noise where it carries it, and from the γ = 1 estimate otherwise; the simulator owns noise sign-off"
+      "note": "thermal noise of the integration phase under budget. The check is advisory, because the value leaves out flicker noise. The thermal noise comes from the table where the table carries it, and from the γ = 1 estimate where it does not"
     },
     {
       "id": "decision-time",
       "label": "decision time",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "t_decide",
       "op": "<=",
       "rhs": "T_clk_half",

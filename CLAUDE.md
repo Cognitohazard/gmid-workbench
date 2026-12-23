@@ -77,7 +77,7 @@ Each kind of fact is written in one file. Other files link to that file and do n
 - `docs/mostab-format.md` — the CSV format of the device tables
 - `src/namespace.ts` — the one definition of each derived quantity
 
-The calls, the rulings, the roadmap and the known faults are on the private direction page. The reasons for each decision are on the private tour. Neither page is in the repository, so a committed file never repeats what they hold.
+The calls, the rulings, the roadmap and the known faults are on the private direction page. The direction page is not in the repository, so a committed file never repeats what it holds. The reason for a decision goes beside the decision, in the file for its kind.
 
 ## Architecture rules (do not break these)
 
@@ -97,18 +97,19 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - A set that settles is checked as one simultaneous answer. A set that does not settle reads undetermined, and this never proves that no design exists. Where such a set has more than one solution, the start decides which one the engine finds.
   - A designer can declare a simplified circuit, for example a circuit with no channel-length modulation. The engine then also solves that circuit and reports it apart. The result says which circuit each statement is about. The engine can suggest a simplification that separates a set, but it never applies one itself.
   - Each verdict is one of four, and each verdict has its own label:
-    - Feasible means that the engine found a design and that each requirement is satisfied.
-    - Non-compliant means that a requirement fails, whatever is still unknown.
+    - Feasible means that the engine found a design and that each critical requirement is satisfied.
+    - Non-compliant means that a critical requirement fails, whatever is still unknown.
     - Infeasible means that the engine proved that no design exists.
     - Undetermined means that the engine found no design and did not prove that none exists. The result gives the reason.
-  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
-  - Requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one requirement fails, it decides the verdict. If the engine cannot evaluate a requirement, the verdict is undetermined, unless a different requirement fails.
-  - An imposed value comes before the requirements. It is a value that a script gives to a solved parameter, so the engine takes it as given and does not search for it. The verdict is then undetermined even when a requirement fails, because the values are not at a design that the engine solved.
+  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that condition.
+  - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
+  - Critical requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one critical requirement fails, it decides the verdict. If the engine cannot evaluate a critical requirement, the verdict is undetermined, unless a different one fails.
+  - An imposed value comes before the requirements. It is a value that a script gives to a solved parameter, so the engine takes it as given and does not search for it. The verdict is then undetermined even when a critical requirement fails, because the values are not at a design that the engine solved.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 
 - **Operating point and scale.** A design has an operating point and a scale. The operating point is each voltage, current density, gm/ID and length. Physics sets limits on all of these, so the engine can find where to search for them. The scale is each current, width, gm, mirror ratio and resistance. The designer chooses these, so only the designer can tell where to search for them.
-- **Degrees of design freedom.** After the engine applies the circuit connections (KCL and KVL) and the tables, each transistor has two degrees of design freedom. The designer sets each degree of freedom in one of four ways:
+- **Degrees of design freedom.** After the engine applies the circuit connections (KCL and KVL) and the tables, a circuit has two degrees of design freedom for each transistor. They belong to the circuit, so one transistor can take three and another one. Each resistor, each ideal source and each node that only gates connect to adds one, and so does each current that enters through a port. The designer sets each degree of freedom in one of four ways:
   1. Type a value.
   2. Tie it to a different device, for example the same length as the matched transistor.
   3. Write an equation that sets it.
@@ -123,14 +124,14 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
   Do not add a mechanism that a designer does not recognize.
 
-- **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns.
+- **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns, because Svelte then does no work when the chart draws or the cursor moves, which happens up to 60 times a second.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
 - **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result says so. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
 - **Withhold what is not determined.** Sometimes a sheet has a structural problem. The engine then evaluates and shows everything that the problem does not touch. It withholds everything that depends on the problem, and it never shows a stored or default value in its place. The verdict is undetermined, and the result names the problem and its fix. The app and a script get the same result.
 - **QA shows warnings, and never repairs data silently.** Users must be able to trust their data. gm and gds are derivatives, so they are very sensitive to the quality of the sweep. The app flags bad input data so that the user sees it, and it never repairs the data silently. Put new checks in `qa/validate()`. A check must not flag valid data, and this includes signed PMOS data.
 - **Import loses nothing.** Unknown columns go through as numeric quantity columns, with their names in lower case. Unknown `# key: value` metadata scalars stay in `meta.extra`, so the imported table keeps everything that the file had. The required columns are `vgs`, `id` and `gm`.
 - **Use SI units everywhere.** The sign convention is `vsb = -vbs`. The app accepts PMOS exports with signs. It changes the **value columns** (id, gm, gds, …) to magnitudes, and it records the polarity. The swept **axis** columns, for example a negative `vgs`, keep their signs.
-- **The app runs only in the client, with no network after it loads.** Characterization data is often under a non-disclosure agreement (NDA). The offline build in one file is a primary release artifact. Never add a network dependency at run time.
+- **The app runs only in the client, with no network after it loads.** Characterization data is often under a non-disclosure agreement (NDA). The offline build in one file is a primary release artifact. Never add a network dependency at run time. The app ships with no device data, because data from a foundry must not be distributed without its consent.
 
   The app can store data locally in the browser (IndexedDB or localStorage), so that a reload restores the bench. The user interface must show all stored data, and the user must be able to delete it. No data ever leaves the machine, and the app itself sends nothing. The interface for scripts does not limit what a script or an agent reads. The person who runs a script is responsible for where its data goes.
 
@@ -185,28 +186,9 @@ The names of competitors or libraries are correct when they identify real artifa
 
 Public text names no person and links to no private page, because commits and pull requests stay public after the work ends. Leave out personal names, links to claude.ai sessions, projects and private pages, and the attribution lines and trailers that a tool adds by default. The repository's `.claude/settings.json` turns off the commit trailer, the pull request line and the session link that Claude Code adds.
 
-## Project tour (the page that the maintainer reads)
+## Direction page
 
-The maintainer reads this project through a guided tour of its _decisions_. The source of the tour is `[.claude/artifacts/project_tour.html]`. The tour is a private page, and its address is in `[.claude/artifacts/project_tour.url]`. Git ignores that file, but this file is public. To publish the tour again, give that address as `url` to the Artifact tool, so that the page keeps its address. If you publish without the address, the tool makes a new URL, and the page that the maintainer has open no longer gets updates.
+The address of the direction page is in `[.claude/artifacts/direction.url]`. Git ignores that file, but this file is public.
 
-The layout of the tour will change, because it is a live document. It has two tabs. They are the tour (the entries, in order) and the changelog (the state of the bench and the batch log). Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
-
-The calls, the rulings and the roadmap are on the direction page. The direction page is a private document, and its address is in `[.claude/artifacts/direction.url]`. Git ignores that file too. The maintainer decides each call on the direction page.
-
-These things must not change:
-
-- **Each entry explains a decision.** Each entry is a question that a reader who comes back to the project does not know to ask. An example is "why does the code never call the kill-all function of the dependency?" A paragraph answers it, and a path shows where to look. Readers can read the code, but they cannot read the reasons.
-- **The tour is short enough to read at one time.** A reader must be able to read the tour from start to end at one time, because that is how the questions come up. That is the size limit, and there is no correct number of sections. When the tour becomes too long, remove what is no longer a surprise. A doctrine that everyone now accepts can leave the tour, and the plan docs keep it as the archive.
-- **The entries are in order.** Each entry has a link to the next one. A new reader does not know where to click, so the order leads them through the decisions.
-- **The code is correct when the tour disagrees with it.** Fix the tour, not the code.
-- **The font shows what the maintainer can overrule.** Text in monospace is a fact that a machine can check. Text in serif is a judgement, and the maintainer can overrule it.
 - **The calls on the direction page are where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the ruling with the rulings on the direction page. Refer to the section of calls by its heading, never by its number.
-- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the tour or the direction page.
-
-**Update the tour when you finish a batch of commits, not after each commit.** Do it after the review and the test gate, and before you report that the work is done. Update it when the batch changed a doctrine, a contract, a headline number or the list of known faults. A batch of small fixes needs no update. To see if the tour is out of date, run this command:
-
-```bash
-git rev-list --count --since="@$(stat -c %Y [.claude/artifacts/project_tour.html])" HEAD
-```
-
-It prints the number of commits since the last update. Compare that number with what those commits did. It is not a limit to stay under.
+- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the direction page.

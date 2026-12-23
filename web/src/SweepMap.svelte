@@ -20,6 +20,7 @@
     spellUnit,
     displayConversion,
     formatDisplay,
+    checkMarginText,
     type DisplayConversion,
     type DesignVerdict,
     type SheetSweep2,
@@ -27,7 +28,6 @@
   import { drawPattern, LOOK } from './verdict';
   import { viridis, viridisSpan, rgbOf } from './colormap';
   import { valueWithUnit } from './labels';
-  import { pct } from './eng';
   import type { Snippet } from 'svelte';
   import { mapSentences, withKept, type KeptLength, type Sentence } from './sweepwords';
 
@@ -322,10 +322,10 @@
     const why =
       verdict === 'feasible'
         ? lim
-          ? `, ${checkText(lim.id)} limits at ${pct(lim.marginPct)}`
+          ? `, ${checkText(lim.id)} limits at ${checkMarginText(lim)}`
           : ', no margin measured'
         : bind && lim && lim.id === bind
-          ? `, ${checkText(bind)} ${pct(lim.marginPct)}`
+          ? `, ${checkText(bind)} ${checkMarginText(lim)}`
           : bind
             ? `, ${checkText(bind)} fails`
             : '';
@@ -550,8 +550,8 @@
           : failing.length
             ? `the requirements that fail on this plane are ${failing.join(' and ')}.`
             : openCells.length
-              ? 'no hard requirement fails in a cell that has a design.'
-              : 'no hard requirement fails on this plane.',
+              ? 'no critical requirement fails in a cell that has a design.'
+              : 'no critical requirement fails on this plane.',
       )}
       {@render sentences(openCells)}
     </div>

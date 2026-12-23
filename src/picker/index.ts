@@ -19,7 +19,7 @@ import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
 import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
-import { marginText } from '../sheet/quantity';
+import { checkMarginText } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
 import {
   bindingCheck,
@@ -32,6 +32,7 @@ import {
   devicesIn,
   engineSolved,
   limitingCheck,
+  marginOf,
   MARGIN_PCT_CAP,
   formatOf,
   measurable,
@@ -54,6 +55,8 @@ import {
 import type {
   DesignVerdict,
   DeviceResolver,
+  NamedMargin,
+  SheetCheck,
   SheetDoc,
   SheetRefEntry,
   SheetRefIndex,
@@ -121,6 +124,9 @@ export interface SpecField {
   readonly unit: string;
   /** What the field means, for the entry form's help text. */
   readonly note: string;
+  /** Set where the field is a target that a design meets or misses: whether it is critical until
+   *  the designer says otherwise. A condition, such as the supply or the load, has none. */
+  readonly critical?: boolean;
 }
 
 /**
@@ -137,18 +143,38 @@ export interface SpecField {
 export const SPEC_FIELDS = [
   { name: 'VDD', unit: 'V', note: 'supply voltage' },
   { name: 'CL', unit: 'F', note: 'load capacitance' },
-  { name: 'Av_target', unit: 'V/V', note: 'required small-signal gain' },
-  { name: 'GBW_target', unit: 'Hz', note: 'required gain-bandwidth product' },
-  { name: 'SR_target', unit: 'V/s', note: 'required slew rate' },
-  { name: 'vn_target', unit: 'V/sqrt(Hz)', note: 'input-referred noise density target' },
-  { name: 'vos_target', unit: 'V', note: 'input-referred offset target (Pelgrom sigma)' },
-  { name: 'PM_target', unit: 'deg', note: 'required phase margin' },
+  { name: 'Av_target', unit: 'V/V', note: 'required small-signal gain', critical: true },
+  { name: 'GBW_target', unit: 'Hz', note: 'required gain-bandwidth product', critical: true },
+  { name: 'SR_target', unit: 'V/s', note: 'required slew rate', critical: true },
+  {
+    name: 'vn_target',
+    unit: 'V/sqrt(Hz)',
+    note: 'input-referred noise density target',
+    critical: false,
+  },
+  {
+    name: 'vos_target',
+    unit: 'V',
+    note: 'input-referred offset target (Pelgrom sigma)',
+    critical: true,
+  },
+  { name: 'PM_target', unit: 'deg', note: 'required phase margin', critical: true },
   { name: 'CM_lo', unit: 'V', note: 'lowest input common mode that must work' },
   { name: 'CM_hi', unit: 'V', note: 'highest input common mode that must work' },
 ] as const satisfies readonly SpecField[];
 
 /** A name from the common spec vocabulary. */
 export type SpecName = (typeof SPEC_FIELDS)[number]['name'];
+
+/** A field of the vocabulary that is a target (SpecField.critical). */
+export type TargetName = Extract<
+  (typeof SPEC_FIELDS)[number],
+  { readonly critical: boolean }
+>['name'];
+
+/** Which targets are critical, as the designer marks them. One that is absent is as its field
+ *  starts (SpecField.critical). */
+export type CriticalTargets = Partial<Record<TargetName, boolean>>;
 
 /** The designer's spec: any subset of the vocabulary. An absent (or non-finite) field means
  *  "not my requirement" — the sheet keeps its authored default rather than being pushed to
@@ -166,6 +192,18 @@ export interface SpecMismatch {
 // ---------------------------------------------------------------------------------------
 // The result shape
 // ---------------------------------------------------------------------------------------
+
+/** An advisory target of the spec that a design misses. */
+export interface MissedTarget {
+  /** The field of the spec. */
+  name: TargetName;
+  /** The requirement of the sheet that the field is the target of (requirementOf). */
+  id: string;
+  /** What the design reaches, and the target. */
+  value: number;
+  target: number;
+  marginPct: number;
+}
 
 /**
  * What happened to one candidate, in three states that must never be conflated:
@@ -216,10 +254,10 @@ export interface PickerCandidate {
   /** The worst hard-check margin among the checks that COULD BE EVALUATED at the reported point,
    *  with the check that owns it — defined whether or not anything fails, so a closed candidate
    *  still says how much room it has. */
-  worstMargin?: { id: string; marginPct: number };
+  worstMargin?: NamedMargin;
   /** The worst FAILING hard check at the reported point. Undefined on a closed candidate, and
    *  also on an infeasible one whose failure is not a check — which is why `cause` exists. */
-  bindingCheck?: { id: string; marginPct: number };
+  bindingCheck?: NamedMargin;
   /** Why this candidate is not closed, in sentences, always present when it is not. It carries
    *  every fact that applies: what stopped the search, where the search ran, then the binding
    *  check, any error-severity warning, and what to change. Never left blank next to a red
@@ -229,6 +267,12 @@ export interface PickerCandidate {
    *  the sheet's `I_q` interface equation, or its `I_q` param on the one topology that publishes
    *  the quantity as a parameter instead. Absent when the sheet does not publish one. */
   I_q?: number;
+  /** The advisory targets of the spec that the reported point misses, the worst first. They do not
+   *  stop a search from closing, so a closed candidate can carry them. Absent when it misses none. */
+  missed?: MissedTarget[];
+  /** The advisory targets of the spec that give no number at the reported point. Absent when each
+   *  gives one. */
+  notCalculated?: Pick<MissedTarget, 'name' | 'id'>[];
   /** Spec fields this sheet consumed, by name. */
   specApplied: string[];
   /** Spec fields this sheet had no use for, with the reason each was dropped. */
@@ -249,6 +293,8 @@ export interface PickerCandidate {
   /** Whether a budget ran out during the search (as opposed to closing, stalling, or reaching
    *  the round cap). `cause` states it in words; this is the flag to branch on. */
   budgetExhausted: boolean;
+  /** Which of the two budgets ran out. Absent when neither did. */
+  limit?: 'evaluations' | 'time';
   /** What the reported point rests on that the spec did not state, one sentence each, from the
    *  run that produced it (see runCaveats): noise figures read by the γ estimate or a lesser
    *  form or at an assumed temperature, a bias left at its default, a DC input the design was
@@ -310,6 +356,9 @@ export interface PickerOptions {
   refs?: SheetRefIndex;
   /** The tolerances and caps every evaluation of the search runs under (see Settings). */
   settings?: Settings;
+  /** Which targets of the spec are critical. It replaces the kind that the sheet states for the
+   *  requirement of each target that the spec supplies (markTargets). */
+  critical?: CriticalTargets;
   /** Per-sheet wall-clock cap, honoured only when `now` is supplied. */
   msBudget?: number;
   /** Per-sheet evaluation cap. */
@@ -333,7 +382,7 @@ interface Meter {
   evals: number;
   exhausted: boolean;
   /** Which of the two limits ended the search, once one did. */
-  limit?: 'evaluations' | 'time';
+  limit?: PickerCandidate['limit'];
   readonly evalBudget: number;
   readonly msBudget: number;
   readonly started: number;
@@ -503,7 +552,7 @@ function failText(
   const side = (v: number): string => checkSideText(at, own, v);
   const [is, limit] = [side(r.lhsValue), side(r.rhsValue)];
   // A miss smaller than the digits shown reads as two equal numbers, so the margin tells it.
-  const margin = is === limit ? ` The margin is ${marginText(r.marginPct)}.` : '';
+  const margin = is === limit ? ` The margin is ${checkMarginText(marginOf(r))}.` : '';
   return `${label} fails: it is ${is}, and ${lineText(requires(r.op))} ${limit} is required.${margin}`;
 }
 
@@ -575,6 +624,70 @@ function applySpec(
     });
   }
   return { ignored, over };
+}
+
+/**
+ * The requirement of a sheet that a spec field is the target of: the one with the name of the field
+ * alone on one side. The library writes one for each target field that a sheet takes. A physical
+ * limit that reads the name, such as the common mode inside its range, says nothing of a target.
+ */
+export function requirementOf(
+  doc: Pick<SheetDoc, 'checks'>,
+  field: string,
+): SheetCheck | undefined {
+  // A sheet is searched only after it validates, but it is read here before that.
+  if (!Array.isArray(doc.checks)) return undefined;
+  const alone = (side: unknown): boolean => typeof side === 'string' && side.trim() === field;
+  return doc.checks.find(
+    (c) => c && c.kind !== 'physical' && c.op !== '==' && (alone(c.lhs) || alone(c.rhs)),
+  );
+}
+
+/** `doc` with the requirement of each target among `fields` marked critical or advisory, in place of
+ *  the kind that the sheet states. The search and the sheet that a result opens as both read it. */
+export function markTargets(
+  doc: SheetDoc,
+  fields: readonly string[],
+  critical: CriticalTargets = {},
+): SheetDoc {
+  const kinds = new Map<SheetCheck, SheetCheck['kind']>();
+  for (const f of SPEC_FIELDS) {
+    if (!('critical' in f) || !fields.includes(f.name)) continue;
+    const c = requirementOf(doc, f.name);
+    if (c) kinds.set(c, (critical[f.name] ?? f.critical) ? 'spec' : 'advisory');
+  }
+  if (kinds.size === 0) return doc;
+  return { ...doc, checks: doc.checks.map((c) => ({ ...c, kind: kinds.get(c) ?? c.kind })) };
+}
+
+/** The advisory targets among `fields` that a run misses, the worst first, and those that give no
+ *  number. */
+function missedTargetsOf(
+  res: SheetResult,
+  doc: SheetDoc,
+  fields: readonly string[],
+): Pick<PickerCandidate, 'missed' | 'notCalculated'> {
+  const missed: MissedTarget[] = [];
+  const notCalculated: Pick<MissedTarget, 'name' | 'id'>[] = [];
+  for (const f of SPEC_FIELDS) {
+    if (!('critical' in f) || !fields.includes(f.name)) continue;
+    const c = requirementOf(doc, f.name);
+    if (!c) continue;
+    const own = (i: { path: readonly string[]; name: string }): boolean =>
+      i.path.length === 0 && i.name === c.id;
+    const miss = res.verdict?.missed?.find(own)?.cause.data;
+    if (miss) {
+      const [value, target] = c.rhs.trim() === f.name ? [miss.lhs, miss.rhs] : [miss.rhs, miss.lhs];
+      missed.push({ name: f.name, id: c.id, value, target, marginPct: miss.marginPct });
+    } else if (res.verdict?.notCalculated?.some(own)) {
+      notCalculated.push({ name: f.name, id: c.id });
+    }
+  }
+  missed.sort((a, b) => a.marginPct - b.marginPct);
+  return {
+    ...(missed.length ? { missed } : {}),
+    ...(notCalculated.length ? { notCalculated } : {}),
+  };
 }
 
 /** The knobs the search may move: the author's implementation choices (`choiceKnobs`, the same
@@ -1044,7 +1157,7 @@ export function pickTopology(
     const v = spec[f.name];
     return v !== undefined && Number.isFinite(v);
   }).length;
-  const specified = withParams(whole, over);
+  const specified = withParams(markTargets(whole, applied, opts.critical), over);
   const invalid = validateSheet(resolvedSheet(specified, refs).doc)
     .filter((w) => w.severity === 'error')
     .map((w) => w.message);
@@ -1133,6 +1246,7 @@ export function pickTopology(
   const sheetVerdict = refused.length ? undefined : res.verdict?.verdict;
   const worst = refused.length ? undefined : limitingCheck(res);
   const binding = refused.length ? undefined : bindingCheck(res);
+  const targets = refused.length ? {} : missedTargetsOf(res, doc, applied);
   const iq = res.values['I_q'];
   // A refused candidate reports no point, so nothing rests on one.
   const caveats = refused.length
@@ -1151,6 +1265,7 @@ export function pickTopology(
     ...(binding === undefined ? {} : { bindingCheck: binding }),
     ...(cause === undefined ? {} : { cause }),
     ...(Number.isFinite(iq) ? { I_q: iq } : {}),
+    ...targets,
     specApplied: applied,
     specIgnored: ignored,
     specCoverage: { consumed: applied.length, supplied },
@@ -1158,6 +1273,7 @@ export function pickTopology(
     elapsedMs: clock() - meter.started,
     budget: { evalBudget: meter.evalBudget, msBudget: meter.msBudget },
     budgetExhausted: meter.exhausted,
+    ...(meter.limit === undefined ? {} : { limit: meter.limit }),
     ...(caveats.items ? { caveats: caveats.sentences, caveatItems: caveats.items } : {}),
   };
 }
@@ -1206,6 +1322,10 @@ export interface PickerRanking {
  * bandwidth as well. The threshold degrades with the spec — with one field supplied, consuming
  * that one IS full coverage, and with none supplied there is nothing to be short of.
  *
+ * A closed candidate that misses an advisory target of the spec, or gives no number for one, sits
+ * below those that meet every target, whatever the key: it is a design, but it is not all that the
+ * designer asked for.
+ *
  * Candidates that did not close sit below feasible ones whatever the key: what failed and why is
  * worth reading, but it is not a ranking against designs that closed. Under the margin key the
  * rest are grouped by the engine's verdict — non-compliant, then infeasible, then undetermined —
@@ -1223,16 +1343,17 @@ export interface PickerRanking {
  */
 /**
  * The group a candidate's verdict puts it in, in reading order: 0 feasible (the search closed),
- * 1 non-compliant, 2 infeasible (proved), 3 undetermined or never evaluated. A search that did
+ * 1 feasible with an advisory target that is missed or not calculated, 2 non-compliant,
+ * 3 infeasible (proved), 4 undetermined or never evaluated. A search that did
  * not close and carries no engine verdict reads as non-compliant only when the engine gave none
  * because none was asked of it (a synthetic candidate); a sheet that could not be searched has
  * no point to judge, and groups with the undetermined.
  */
 function verdictGroup(c: PickerCandidate): number {
-  if (c.verdict === 'closed') return 0;
-  if (c.sheetVerdict === 'infeasible') return 2;
-  if (c.sheetVerdict === 'undetermined' || c.verdict === 'could-not-be-searched') return 3;
-  return 1;
+  if (c.verdict === 'closed') return c.missed || c.notCalculated ? 1 : 0;
+  if (c.sheetVerdict === 'infeasible') return 3;
+  if (c.sheetVerdict === 'undetermined' || c.verdict === 'could-not-be-searched') return 4;
+  return 2;
 }
 
 export function rankCandidates(
@@ -1248,19 +1369,18 @@ export function rankCandidates(
   const mv = (c: PickerCandidate): number =>
     marginSpeaksFor(c) && c.worstMargin ? c.worstMargin.marginPct : -Infinity;
   const cmp = (a: PickerCandidate, b: PickerCandidate): number => {
+    const ga = verdictGroup(a);
+    const gb = verdictGroup(b);
     if (sortKey === 'margin') {
       // Grouped by the engine's verdict first, in the order the verdicts are read: feasible,
       // non-compliant, infeasible, undetermined. Only the first two have a margin to sort by;
       // an infeasible or undetermined row has none that speaks for it, so it never mixes into a
       // margin order and its group reads by title.
-      const ga = verdictGroup(a);
-      const gb = verdictGroup(b);
       if (ga !== gb) return ga - gb;
-      if (ga >= 2) return byTitle(a, b);
-    } else {
-      const af = a.verdict === 'closed';
-      const bf = b.verdict === 'closed';
-      if (af !== bf) return af ? -1 : 1;
+      if (ga >= 3) return byTitle(a, b);
+    } else if (ga !== gb && Math.min(ga, gb) < 2) {
+      // By current, the designs come first, and the rest are one group.
+      return ga - gb;
     }
     const d = sortKey === 'current' ? (a.I_q ?? Infinity) - (b.I_q ?? Infinity) : mv(b) - mv(a);
     // `Math.sign`, not `d`: an infinite difference is an ordering, and returning it raw is fine

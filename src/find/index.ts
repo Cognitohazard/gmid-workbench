@@ -45,6 +45,7 @@ import {
   type SheetRefIndex,
   type SheetVar,
 } from '../sheet';
+import { linesOf } from '../sheet/lines';
 import { lengthsSetBy } from '../sheet/nodes';
 
 /** The step a length can be drawn in where no table gives one [m]. */
@@ -199,7 +200,7 @@ export function withFindResult(doc: SheetDoc, result: FindResult): SheetDoc {
 export function findableLengths(doc: SheetDoc): Map<string, readonly string[]> {
   const names = choiceKnobs(doc).flatMap((p) => (holds(p) ? [] : p.name));
   return new Map(
-    [...lengthsSetBy(doc, names)].map(([name, chains]) => [
+    [...lengthsSetBy(linesOf(doc), names)].map(([name, chains]) => [
       name,
       chains.map((chain) => chain.map((b) => b.name).join('.')),
     ]),
@@ -774,7 +775,9 @@ function rangeOf(
   accepts: SheetVar['range'],
 ): FindRange | NoLength {
   const tables = [
-    ...new Set((lengthsSetBy(probe.doc, [name]).get(name) ?? []).flatMap((c) => probe.tables(c))),
+    ...new Set(
+      (lengthsSetBy(linesOf(probe.doc), [name]).get(name) ?? []).flatMap((c) => probe.tables(c)),
+    ),
   ];
   const axes = tables.map((t) => [...(t.grid.axes.find((a) => a.name === 'l')?.values ?? [])]);
   if (!axes.length || axes.some((a) => !a.length)) return { why: 'no-length' };

@@ -4,9 +4,18 @@
 // bound to that device, and the run says so. A binding the designer wrote is never changed.
 
 import type { DeviceTable, QAWarning } from '../types';
-import type { SheetBlock, SheetDoc } from './types';
-import { formatOf } from './nodes';
-import { MAX_BLOCK_DEPTH, PATH_SEP } from './types';
+import { MAX_BLOCK_DEPTH, PATH_SEP, type SheetDoc } from './types';
+import {
+  belowOf,
+  formatOf,
+  isLine,
+  linesOf,
+  mapMembers,
+  membersOf,
+  transistorOf,
+  writtenOf,
+  type LinedSheet,
+} from './lines';
 
 export type ChannelType = 'n' | 'p';
 
@@ -48,26 +57,36 @@ export function bindDeclaredPolarity(
   parent: ChannelType | undefined,
   lookup: ChannelLookup,
 ): { doc: SheetDoc; bound: PolarityBinding[]; open: OpenPolarity[] } {
+  const sheet = linesOf(doc);
+  const out = bindLinesByPolarity(sheet, parent, lookup);
+  return { ...out, doc: out.doc === sheet ? doc : writtenOf(out.doc) };
+}
+
+/** bindDeclaredPolarity for a sheet whose transistors are lines, which is what the evaluation
+ *  reads. */
+export function bindLinesByPolarity(
+  sheet: LinedSheet,
+  parent: ChannelType | undefined,
+  lookup: ChannelLookup,
+): { doc: LinedSheet; bound: PolarityBinding[]; open: OpenPolarity[] } {
   const bound: PolarityBinding[] = [];
   const open: OpenPolarity[] = [];
   const walk = (
-    d: SheetDoc,
+    d: LinedSheet,
     inherited: ChannelType | undefined,
     prefix: string,
     depth: number,
-  ): SheetDoc => {
-    if (depth >= MAX_BLOCK_DEPTH || !Array.isArray(d.blocks) || !d.blocks.length) return d;
-    let changed = false;
-    const blocks = d.blocks.map((block): SheetBlock => {
-      const child = block.doc;
-      if (!child || formatOf(child) === 'unknown' || typeof block.name !== 'string') return block;
-      const path = prefix + block.name;
-      let device = block.device;
-      const declared =
-        child.polarity === 'n' || child.polarity === 'p' ? child.polarity : undefined;
+  ): LinedSheet => {
+    if (depth >= MAX_BLOCK_DEPTH) return d;
+    return mapMembers(d, (member) => {
+      const child = belowOf(member);
+      if (!child || typeof member.name !== 'string') return member;
+      if (!isLine(child) && formatOf(child) === 'unknown') return member;
+      const path = prefix + member.name;
+      let device = member.device;
+      const declared = transistorOf(member)?.polarity;
       if (
         device === undefined &&
-        child.givens &&
         declared !== undefined &&
         inherited !== undefined &&
         declared !== inherited
@@ -78,9 +97,8 @@ export function bindDeclaredPolarity(
           // Not sized on the other type's table: withheld, with the devices it could be bound to.
           // What is inside it is never evaluated, so nothing below it is bound.
           const names = candidates.map((c) => lookup.nameOf?.(c) ?? c);
-          changed = true;
           return {
-            ...block,
+            ...member,
             channel: {
               polarity: declared,
               candidates: names,
@@ -98,17 +116,18 @@ export function bindDeclaredPolarity(
           });
         }
       }
+      if (isLine(member) || isLine(child))
+        return device === member.device ? member : { ...member, device };
       // Only a block with blocks of its own needs its device's type (asked of the resolver once).
       const below =
-        device === undefined || !child.blocks?.length ? inherited : lookup.polarityOf(device);
-      const inner: SheetDoc = walk(child, below, path + PATH_SEP, depth + 1);
-      if (device === block.device && inner === child) return block;
-      changed = true;
-      return { ...block, device, doc: inner };
+        device === undefined || !membersOf(child).length ? inherited : lookup.polarityOf(device);
+      const inner = walk(child, below, path + PATH_SEP, depth + 1);
+      return device === member.device && inner === child
+        ? member
+        : { ...member, device, doc: inner };
     });
-    return changed ? { ...d, blocks } : d;
   };
-  return { doc: walk(doc, parent, '', 0), bound, open };
+  return { doc: walk(sheet, parent, '', 0), bound, open };
 }
 
 /** The process a table declares (`# pdk:`), as the bench groups devices by it. */

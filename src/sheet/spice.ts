@@ -20,7 +20,21 @@ import { compileExpr } from '../derive';
 import { widthCopies } from '../device';
 import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
-import { blockWires, flattened, formatOf, placementsOf } from './nodes';
+import { flattened } from './nodes';
+import {
+  belowOf,
+  blockWires,
+  formatOf,
+  isLine,
+  linesOf,
+  ownLine,
+  placementsOf,
+  membersOf,
+  transistorOf,
+  type LinedSheet,
+  type Member,
+  type TransistorLine,
+} from './lines';
 import type { DesignVerdict } from './states';
 import { spiceProcessCard, spiceProcessOf, type SpiceProcess } from './spiceprocess';
 import {
@@ -30,7 +44,6 @@ import {
   isObject,
   providePrefix,
   type DeviceNodes,
-  type SheetBlock,
   type SheetBlockReport,
   type SheetDoc,
   type SheetElement,
@@ -121,8 +134,6 @@ export interface SizedNetlist {
   noCircuit?: string;
   /** The verdict of the run the netlist is written from (SheetResult.verdict). */
   verdict: DesignVerdict;
-  /** The run's feasibility flag (SheetResult.feasible), still written beside the verdict. */
-  feasible: boolean;
   /** In the order the sheet draws them: its own device, then each block's in block order. */
   devices: NetlistDevice[];
   elements: NetlistElement[];
@@ -167,8 +178,8 @@ const finite = (r: Record<string, number> | undefined): Record<string, number> =
 
 /** One sheet of the tree whose wires the netlist names: the top, or a child that wires itself. */
 interface Level {
-  doc: SheetDoc;
-  chain: SheetBlock[];
+  doc: LinedSheet;
+  chain: Member[];
   inst: string;
   report: Pick<SheetBlockReport, 'blocks' | 'sizing' | 'wiringValues' | 'provides'> & {
     values?: Record<string, number>;
@@ -211,7 +222,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     })),
   ];
   const verdict = res.verdict?.verdict ?? 'undetermined';
-  const base = { title: doc.title, verdict, feasible: res.feasible, params, figures, errors };
+  const base = { title: doc.title, verdict, params, figures, errors };
   if (formatOf(doc) !== 2 || doc.nodes === 'none' || !res.nodes)
     return {
       ...base,
@@ -232,7 +243,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
   const open: string[] = [];
 
   const deviceOf = (
-    d: SheetDoc,
+    { polarity }: TransistorLine,
     path: string,
     device: string | undefined,
     placements: DeviceNodes[],
@@ -242,8 +253,8 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     const ok = sizing?.ok === true;
     devices.push({
       path,
-      polarity: d.polarity === 'p' ? 'p' : 'n',
-      ...(d.polarity === 'p' || d.polarity === 'n' ? {} : { polarityAssumed: true as const }),
+      polarity: polarity ?? 'n',
+      ...(polarity === undefined ? { polarityAssumed: true as const } : {}),
       ...(device !== undefined ? { device } : {}),
       sized: ok,
       ...(ok ? { W: sizing.W, L: sizing.L } : {}),
@@ -275,13 +286,14 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     const { doc: d, report } = lv;
     const values = lv.report.values;
     // The sheet's own device, where it wires it itself (only format version 2 reads `nodes`).
-    const own = formatOf(d) === 2 ? placementsOf(d.nodes) : undefined;
-    if (d.givens && own)
+    const own = ownLine(d);
+    const wires = formatOf(d) === 2 ? placementsOf(d.nodes) : undefined;
+    if (own && wires)
       deviceOf(
-        d,
+        own,
         lv.inst,
         lv.device,
-        renamed(own, lv.rename),
+        renamed(wires, lv.rename),
         report.sizing,
         lv.inst === ''
           ? finite(Object.fromEntries(OWN_QUANTITIES.map((k) => [k, values?.[k] as number])))
@@ -311,8 +323,8 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       });
     }
     if (depth >= MAX_BLOCK_DEPTH) return;
-    (Array.isArray(d.blocks) ? d.blocks : []).forEach((b, i) => {
-      const kid = b?.doc;
+    membersOf(d).forEach((b, i) => {
+      const kid = belowOf(b);
       const kidReport = report.blocks?.[i];
       if (!kid || !kidReport) return;
       const device = b.device ?? lv.device;
@@ -320,16 +332,17 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       const inst = childPath(lv.inst, b.name);
       // A child the block wires: its device on the parent's wires.
       const byBlock = placementsOf(blockWires(d, b));
-      if (byBlock && kid.givens)
+      const line = transistorOf(b);
+      if (byBlock && line)
         deviceOf(
-          kid,
+          line,
           inst,
           device,
           renamed(byBlock, lv.rename),
           kidReport.sizing,
           finite(kidReport.provides),
         );
-      if (!flattened(kid)) return;
+      if (isLine(b) || isLine(kid) || !flattened(kid)) return;
       // A child that wires itself joins the walk through its port map.
       const prefix = providePrefix(chain);
       const declared = new Set(Array.isArray(kid.ports) ? kid.ports : []);
@@ -345,7 +358,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
   };
   visit(
     {
-      doc,
+      doc: linesOf(doc),
       chain: [],
       inst: '',
       report: { ...res, provides: {} },

@@ -12,6 +12,7 @@ import { writeFileSync } from 'node:fs';
 import { describe, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
+import { whyUnmeasured } from './eval';
 import { runSheet } from './index';
 import { loadLibrary, REFS, table as demoTable } from './library.fixtures';
 import { outsideIn, isHardCheck, type SheetBlockReport, type SheetResult } from './types';
@@ -27,8 +28,8 @@ const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 function ending(res: SheetResult | undefined, error: string | undefined): string[] {
   if (!res) return [`threw: ${error}`];
   const out: string[] = [];
-  const p = res.point;
-  out.push(`point: ${p ? p.state : 'none'}${p?.error ? ` — ${p.error}` : ''}`);
+  const why = whyUnmeasured(res);
+  out.push(`verdict: ${res.verdict?.verdict}${why ? ` — ${why}` : ''}`);
   const failing: string[] = [];
   const walk = (n: { checks: SheetResult['checks']; blocks?: SheetBlockReport[] }, at: string) => {
     for (const c of n.checks)
@@ -42,7 +43,7 @@ function ending(res: SheetResult | undefined, error: string | undefined): string
     `solve: ${s ? s.kind : 'nothing solved'}${s && s.kind !== 'settled' ? ` — ${s.message}` : ''}`,
   );
   for (const e of res.rangeEnds ?? [])
-    out.push(`range end ${e.name}: ${e.state}${e.error ? ` — ${e.error}` : ''}`);
+    out.push(`range end ${e.name}: ${e.verdict?.verdict}${e.error ? ` — ${e.error}` : ''}`);
   const off = [
     ...outsideIn(res).map((c) => `defaults: ${c.device} ${c.quantity}`),
     ...(res.rangeEnds ?? []).flatMap((e) =>

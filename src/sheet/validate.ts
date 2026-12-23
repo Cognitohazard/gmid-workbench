@@ -20,7 +20,9 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
-import { gapsMessage } from './describe';
+import { gapsMessage, structureMessage } from './describe';
+import type { StructureFinding } from './gate';
+import { unitProblems } from './units';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
@@ -35,6 +37,15 @@ import {
   structuralDiode,
   wiringRefusal,
 } from './nodes';
+import {
+  balancedBy,
+  balancesOf,
+  idealBiasOf,
+  idealBiasOnGate,
+  linesOf,
+  writtenOf,
+  type Member,
+} from './lines';
 import {
   BIAS_AXES,
   givenIsExpression,
@@ -52,6 +63,7 @@ import {
   holds,
   constrained,
   torn,
+  solvedRelation,
   constraintIssue,
   declarationWhy,
   statesDrain,
@@ -69,13 +81,9 @@ import {
   providePrefix,
   ranged,
   splitProvide,
-  balancedBy,
-  balancesOf,
   blockOverride,
   deviceName,
   DEVICE_NAMES,
-  idealBiasOf,
-  idealBiasOnGate,
   isObject,
   META_PUBLISHED,
   isConstantName,
@@ -308,9 +316,10 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
  */
 function looseBalances(doc: SheetDoc): QAWarning[] {
   const out: QAWarning[] = [];
-  const balances = doc.params.filter(holds).map((p) => ({ p, named: balancedBy(doc, p) }));
+  const lines = linesOf(doc);
+  const balances = doc.params.filter(holds).map((p) => ({ p, named: balancedBy(lines, p) }));
   if (!balances.some((b) => b.named.length)) return out;
-  const held = cornerCheckShape(doc);
+  const held = writtenOf(cornerCheckShape(lines));
   for (const { p, named } of balances) {
     if (!named.length) continue;
     // What the param reaches past the balanced devices' own currents: a current that follows one
@@ -462,7 +471,7 @@ interface Level {
 /** Whether the sheet a level is embedded in balances that level's device current with a hold
  *  (see balancedBy) — what, beside the level's own holds, decides idealBiasOnGate for a block. */
 const balancedHere = (lv: Level): boolean =>
-  !!lv.parent && balancesOf(lv.parent.level.doc).has(lv.parent.block.name);
+  !!lv.parent && balancesOf(linesOf(lv.parent.level.doc)).has(lv.parent.block.name);
 
 /** The level `block` embeds below `lv`, with no children enrolled yet. */
 const childLevel = (lv: Level, block: SheetBlock, doc: SheetDoc): Level => ({
@@ -644,7 +653,7 @@ function provideEdges(kid: Level, key: string, policy: TraversalPolicy): Edge[] 
       key === 'id' &&
       (givens.W !== undefined
         ? givens.id === undefined
-        : idealBiasOnGate(kid.doc, balancedHere(kid)));
+        : idealBiasOnGate(linesOf(kid.doc), balancedHere(kid)));
     return policy.kept?.has(key) && !readCurrent ? [inside] : [inside, device];
   }
   const own =
@@ -1155,7 +1164,7 @@ export function levelEligibility(
   // own (`vgs`).
   for (const p of lv?.doc.params ?? []) {
     if (!holds(p) || spelled(p.hold) !== spelled(expr)) continue;
-    const device = idealBiasOf((lv as Level).doc, p);
+    const device = idealBiasOf(linesOf((lv as Level).doc), p);
     if (device) return { kind: 'ideal-bias', hold: p.name, device };
   }
   const reasons = levelReasons(doc, level, expr);
@@ -1210,7 +1219,7 @@ function levelReasons(doc: SheetDoc, level: string, expr: string): LevelRefusal[
       else if (e.kind === 'root') {
         const cls = classOf(e.p);
         if (cls === 'independent') continue;
-        const gate = cls === 'hold' ? idealBiasOf(lv.doc, e.p) : undefined;
+        const gate = cls === 'hold' ? idealBiasOf(linesOf(lv.doc), e.p) : undefined;
         const device =
           gate === undefined
             ? undefined
@@ -1315,7 +1324,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
           // one operating point, so one gate voltage holds them all) — as this sheet names them,
           // through the port map of a child that wires itself.
           const who = deviceName(verdict.device);
-          const gates = deviceGateWires(lv.doc, verdict.device) ?? [];
+          const gates = deviceGateWires(linesOf(lv.doc), verdict.device) ?? [];
           if (!gates.includes(w))
             found.push({
               rule: 'sheet-nodes',
@@ -1354,7 +1363,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
           location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
-    const idle = resistorsWithoutDcCurrent(lv.doc);
+    const idle = resistorsWithoutDcCurrent(linesOf(lv.doc));
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : [])
       config(
         e?.value,
@@ -1367,13 +1376,6 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
     for (const w of found) out.push(prefixBlockPath(segments, w));
   }
   return out;
-}
-
-/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
- *  a design constraint, the param less the value it names for a solveFor. */
-export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
-  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
-  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
 }
 
 /** Validation's words for a solved param whose relation does not read it (notReadByItsRelation):
@@ -1601,7 +1603,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
   // reports them under.
   const onGate = new Set(
     levelsOf(doc)
-      .filter((lv) => idealBiasOnGate(lv.doc, balancedHere(lv)))
+      .filter((lv) => idealBiasOnGate(linesOf(lv.doc), balancedHere(lv)))
       .map((lv) => blockPath(lv.path)),
   );
   // Each named end, and the axes together: every corner moves the same params.
@@ -1751,7 +1753,7 @@ export function paramsOfTree(doc: SheetDoc): TreeParam[] {
  *  (see openRanges), by name — each with its name in the tree's walk and, for a device's length,
  *  the chains of the devices it sets — and the same for each block below it, by block name. */
 export interface OpenRanges {
-  params: Map<string, { atom: string; lengths?: SheetBlock[][] }>;
+  params: Map<string, { atom: string; lengths?: Member[][] }>;
   blocks: Map<string, OpenRanges>;
 }
 
@@ -1771,11 +1773,12 @@ export function openRanges(
 ): OpenRanges | undefined {
   const rangeless = params.filter(({ p }) => (engineSolved(p) || holds(p)) && !ranged(p));
   if (!rangeless.length) return undefined;
+  const lines = linesOf(doc);
   const lengths = lengthsSetBy(
-    doc,
+    lines,
     rangeless.map((r) => r.atom),
   );
-  const wired = flattened(doc);
+  const wired = flattened(lines);
   const root: OpenRanges = { params: new Map(), blocks: new Map() };
   let any = false;
   for (const { p, path, atom } of rangeless) {
@@ -1812,6 +1815,7 @@ export function validateSheet(
 
   // Which params of the tree may state no range is a question of the whole tree, asked at its top.
   const open = _depth === 0 ? openRanges(doc) : _open;
+  out.push(...duplicateProblems(doc));
   out.push(...paramProblems(doc, open));
   out.push(...givensProblems(doc, wiredAsDiode));
   out.push(...checkProblems(doc));
@@ -1820,6 +1824,7 @@ export function validateSheet(
   out.push(...noiseFormProblems(doc));
   out.push(...polarityProblems(doc));
   out.push(...displayUnitProblems(doc));
+  out.push(...unitProblems(doc));
 
   // A diode connection already fixes vds; declaring both means one of them is a fiction, and
   // guessing which the author meant would be worse than saying so.
@@ -1946,6 +1951,41 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
   }
   return out;
 }
+
+/** Each name that more than one param or equation of `doc` has, as the finding that validation
+ *  refuses the sheet with and that the structure gate withholds the name's readers on. In the order
+ *  each name first appears, params before equations. A script can pass an entry with no name, which
+ *  no expression can read, so two of those are no such name. */
+export function duplicateNames(doc: Pick<SheetDoc, 'params' | 'equations'>): StructureFinding[] {
+  const at = new Map<string, { places: number[]; equationPlaces: number[] }>();
+  const declare = (name: unknown, list: 'places' | 'equationPlaces', k: number): void => {
+    if (typeof name !== 'string' || !name.trim()) return;
+    const d = at.get(name) ?? { places: [], equationPlaces: [] };
+    d[list].push(k + 1);
+    at.set(name, d);
+  };
+  doc.params.forEach((p, k) => declare(p.name, 'places', k));
+  doc.equations.forEach((e, k) => declare(e.name, 'equationPlaces', k));
+  return [...at]
+    .filter(([, d]) => d.places.length + d.equationPlaces.length > 1)
+    .map(([name, { places, equationPlaces }]) => ({
+      why: 'duplicate',
+      names: [name],
+      relations: equationPlaces.length ? [name] : [],
+      ...(places.length ? { places } : {}),
+      ...(equationPlaces.length ? { equationPlaces } : {}),
+    }));
+}
+
+/** A name that more than one param or equation of the sheet has. The evaluation withholds what reads
+ *  it and reports it in the same words. */
+const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
+  duplicateNames(doc).map((finding) => ({
+    rule: 'sheet-structure',
+    severity: 'error',
+    message: structureMessage([finding]),
+    location: finding.names[0],
+  }));
 
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[] {
@@ -2091,7 +2131,7 @@ function findProblems(doc: SheetDoc): QAWarning[] {
     });
   const given = doc.params.filter((p) => p.prefer !== undefined);
   const lengths = lengthsSetBy(
-    doc,
+    linesOf(doc),
     given.map((p) => p.name),
   );
   for (const p of given) {
@@ -2731,7 +2771,7 @@ function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefine
         // point and dropped at a range end, while this sheet goes on reading its own.
         const heldParam = block.doc?.params.find((p) => p.name === k && holds(p));
         if (heldParam && block.doc) {
-          const what = balancedBy(block.doc, heldParam).length
+          const what = balancedBy(linesOf(block.doc), heldParam).length
             ? ['a current the child balances', 'balance']
             : ['a node the child holds under a gate', 'node'];
           out.push({

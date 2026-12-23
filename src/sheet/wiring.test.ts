@@ -20,7 +20,7 @@ import { sanitizeSheet } from './load';
 import { readFileSync } from 'node:fs';
 import { EARLIER_FORMAT_NOTE } from './nodes';
 import { buildSheetRefIndex } from './resolve';
-import { cornerCheckDoc } from './coverage';
+import { asRead, heldDocument } from './lines.fixtures';
 import {
   REFS,
   loadLibrary,
@@ -40,10 +40,10 @@ import {
   resolvedSheet,
   runSheet,
   outsideIn,
-  structuralDiodes,
   validateSheet,
   withParams,
 } from './index';
+import { whyUnmeasured } from './eval';
 import type { DeviceTable } from '../types';
 import type {
   DeviceNodes,
@@ -898,7 +898,7 @@ describe('the format a document is refused in', () => {
   it('is opened with that reason and not evaluated, with no other finding', () => {
     const r = runSheet(v3, t);
     expect(r.values).toEqual({});
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.warnings.map((w) => w.rule)).toEqual(['sheet-format']);
     expect(validateSheet(v3).map((w) => w.message)).toEqual([r.warnings[0].message]);
     expect(evaluateSheet(v3, t).values).toEqual({});
@@ -948,15 +948,15 @@ describe('a point with no answer is not walked', () => {
     expect(r.nodes?.state).toBe('checked-clean');
     const [far, unset] = r.rangeEnds!;
     for (const e of [far, unset]) {
-      expect(e.state).toBe('no-answer');
+      expect(e.verdict?.verdict).toBe('undetermined');
       expect(e.nodes).toMatchObject({ state: 'not-evaluated', notes: [NO_ANSWER_NOTE] });
       expect(wiring(e)).toEqual([]);
     }
   });
 
-  it('walks a sized design asked about elsewhere only where cornerCheckOutcome has an answer', () => {
+  it('walks a sized design asked about elsewhere only where its run completed', () => {
     const base = evaluateSheet(doc, t);
-    const far = withParams(cornerCheckDoc({ ...doc, operatingRange: [] }, base).doc, {
+    const far = withParams(heldDocument({ ...doc, operatingRange: [] }, base).doc, {
       V_out: 2.5,
     });
     const asHeld = evaluateSheet(far, t, undefined, { cornerCheck: true });
@@ -964,9 +964,9 @@ describe('a point with no answer is not walked', () => {
     expect(wiring(asHeld)).toEqual([]);
     expect(asHeld.nodes?.levels).toEqual({});
     // Read as a sized run, a device read beyond its table is not sized either, so it is not
-    // walked: the point has no answer whichever way it is asked.
+    // walked: the point is undetermined whichever way it is asked.
     const asSized = evaluateSheet(far, t);
-    expect(asSized.point?.state).toBe('no-answer');
+    expect(asSized.verdict?.verdict).toBe('undetermined');
     expect(asSized.nodes?.state).toBe('not-evaluated');
     expect(wiring(asSized)).toEqual([]);
   });
@@ -978,10 +978,10 @@ describe('a point with no answer is not walked', () => {
     expect(wiring(r)).toEqual([]);
   });
 
-  it('leaves the library ends that have no answer unwalked: the current-mirror OTA at the high CM_dc end', () => {
+  it('leaves the library ends that are undetermined unwalked: the current-mirror OTA at the high CM_dc end', () => {
     const r = runSheet(librarySheet('otas/current-mirror-ota.json'), libraryTable, undefined, REFS);
     const hi = r.rangeEnds!.find((e) => e.name === 'CM_dc=hi')!;
-    expect(hi.state).toBe('no-answer');
+    expect(hi.verdict?.verdict).toBe('undetermined');
     expect(hi.nodes?.state).toBe('not-evaluated');
     expect(wiring(hi)).toEqual([]);
   });
@@ -1285,7 +1285,7 @@ describe('a key of format version 2 is read only in a document of format version
     const earlier = doc({});
     // Validation refuses the key; nothing else half-reads it.
     expect(validateSheet(earlier).some((w) => w.rule === 'sheet-format')).toBe(true);
-    expect(structuralDiodes(earlier)).toBe(earlier);
+    expect(asRead(earlier)).toEqual(earlier);
     const r = evaluateSheet(earlier, t);
     expect(r.nodes).toMatchObject({ state: 'not-evaluated', notes: [EARLIER_FORMAT_NOTE] });
     expect(wiring(r)).toEqual([]);
@@ -1293,7 +1293,7 @@ describe('a key of format version 2 is read only in a document of format version
 
   it('reads the same nodes in format version 2: a diode, sized and walked', () => {
     const v2 = doc({ formatVersion: 2 });
-    expect(structuralDiodes(v2).givens?.diode).toBe(true);
+    expect(asRead(v2).givens?.diode).toBe(true);
     const r = evaluateSheet(v2, t);
     expect(r.sizing?.ok).toBe(true);
     expect(r.nodes?.state).toMatch(/^checked-/);
@@ -1345,7 +1345,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
     expect(r.blocks![0].wiringValues).toBeDefined();
     // Past the 1.8 V drain axis the end has no answer: the child's drain was read at the axis end.
     const [hi] = r.rangeEnds!;
-    expect(hi.state).toBe('no-answer');
+    expect(hi.verdict?.verdict).toBe('undetermined');
     expect(hi.nodes).toMatchObject({ state: 'not-evaluated', notes: [NO_ANSWER_NOTE] });
     expect(wiring(hi)).toEqual([]);
   });
@@ -1506,7 +1506,7 @@ describe('a parent that composes a child stating wiring states its own and maps 
     ).toEqual([
       expect.stringMatching(/^Block a: the child states wiring and this sheet states none/),
     ]);
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
     const mapped = { ...byRef, blocks: [{ name: 'a', ref: 'lib/cs', ports: { in: null } }] };
     expect(
       runSheet(mapped, t, undefined, refs).warnings.filter((w) => w.severity === 'error'),
@@ -1516,7 +1516,7 @@ describe('a parent that composes a child stating wiring states its own and maps 
   it('walks a child under a refused parent in no walk at all: the refusal is the report', () => {
     // The child joins its parent's walk, which a parent with no wiring does not run.
     const r = runSheet(parent(), t);
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.nodes).toBeUndefined();
     expect(r.blocks![0].nodes).toBeUndefined();
   });
@@ -1692,7 +1692,7 @@ describe('a selector on a sheet that is not a circuit', () => {
     // On a table that records no direction the typed value stands, and is held to the table.
     const unread = at(1, twoWayVgs(t));
     expect(selectorErrors(unread)).toHaveLength(1);
-    expect(unread.feasible).toBe(false);
+    expect(unread.verdict?.verdict).toBe('undetermined');
   });
 });
 
@@ -1881,7 +1881,7 @@ describe('the proposal drafts a document validation reads', () => {
   });
 });
 
-describe('compliance and the wiring check read one classification', () => {
+describe('the corners and the wiring check read one classification', () => {
   // A drain bias the design assumes: the sizing stands, and the claim cannot be made.
   const assumedDrain: SheetDoc = {
     title: 'assumed drain',
@@ -1901,14 +1901,12 @@ describe('compliance and the wiring check read one classification', () => {
     { ...t, id: { device: t.id.device, condition: ss } },
   ]);
 
-  it('walks a centre sized under an assumed voltage, which still has no compliance answer', () => {
+  it('walks a centre sized under an assumed voltage, which is still undetermined', () => {
     const [sized] = runConditions(assumedDrain, device, [tt], () => undefined);
     expect(sized.state).toBe('evaluated');
     if (sized.state !== 'evaluated') return;
     expect(sized.result.assumptions).toEqual(['V_d']);
     expect(sized.result.nodes?.state).toBe('checked-clean');
-    expect(sized.points[0].state).toBe('no-answer');
-    expect(sized.result.point).toMatchObject({ sized: true, state: 'no-answer' });
     expect(sized.points[0].verdict?.verdict).toBe('undetermined');
     expect(
       sized.points[0].verdict?.failed.map((f) => [
@@ -1923,7 +1921,7 @@ describe('compliance and the wiring check read one classification', () => {
     const [, held] = runConditions(assumedDrain, device, [tt, ss], () => undefined, undefined, tt);
     expect(held.state).toBe('not-evaluated');
     if (held.state !== 'not-evaluated') return;
-    expect(held.points[0].state).toBe('no-answer');
+    expect(held.points[0].verdict?.verdict).toBe(undefined);
     expect(held.nodes).toMatchObject({ state: 'not-evaluated', notes: [NO_ANSWER_NOTE] });
     // Declined before anything was calculated, so there is no verdict to give beside it.
     expect(held.points[0].verdict).toBeUndefined();
@@ -2009,7 +2007,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // The node lands where the gate sits at VG: V_x + vgs(gm/ID 10) + BODY_FACTOR·V_x = 1.2 on
     // the demo model, near 0.49 V — inside the author's range, so that search finds it.
     const r = runSheet(follower([0.1, 0.8]), tw);
-    expect(r.feasible).toBe(true);
+    expect(r.verdict?.verdict).toBe('feasible');
     expect(r.values.V_x).toBeGreaterThan(0.1);
     expect(r.ranges).toEqual([
       {
@@ -2047,8 +2045,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // which root is meant; it does not bound the answer.
     const r = runSheet(follower([0.1, 0.8], { VG: 0.67 }), tw);
     const free = runSheet(follower([0, 0.8], { VG: 0.67 }), tw);
-    expect(r.feasible).toBe(true);
-    expect(r.point).toMatchObject({ state: 'complies' });
+    expect(r.verdict?.verdict).toBe('feasible');
     expect(r.values.V_x).toBeLessThan(0.1);
     expect(Math.abs(r.values.V_x - free.values.V_x)).toBeLessThan(1e-5);
     expect(r.ranges?.[0].outside).toBe(r.values.V_x);
@@ -2060,14 +2057,14 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       follower([0.1, 0.8], { ends: [{ name: 'lo', set: { VG: '0.67' } }] }),
       tw,
     );
-    expect(held.rangeEnds?.[0].state).toBe('complies');
+    expect(held.rangeEnds?.[0].verdict?.verdict).toBe('compliant');
     expect(held.rangeEnds?.[0].solved.V_x).toBeLessThan(0.1);
     expect(held.rangeEnds?.[0].ranges?.[0].outside).toBe(held.rangeEnds?.[0].solved.V_x);
   });
 
   it('searches an author’s range wider than the wiring’s as written, and drops a root the circuit rules out', () => {
     const r = runSheet(follower([-0.5, 2.5]), tw);
-    expect(r.feasible).toBe(true);
+    expect(r.verdict?.verdict).toBe('feasible');
     expect(r.ranges?.[0]).toMatchObject({ range: [0, 1.8], from: 'wiring', author: [-0.5, 2.5] });
     expect(notes(r)).toEqual([
       'solved param "V_x" is searched in the author\'s range [−0.5\u00a0V, 2.5\u00a0V], then — where that ' +
@@ -2075,10 +2072,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     ]);
     // At VG = 0.4 V the author's range holds a root below ground, where the wiring cannot put the
     // node: it is dropped, the wiring's range is searched, and it holds no crossing — not proved
-    // to hold no solution, so the point has no answer.
+    // to hold no solution, so the design is undetermined.
     const below = runSheet(follower([-0.5, 2.5], { VG: 0.4 }), tw);
     expect(below.solve).toMatchObject({ kind: 'no-solution', range: [0, 1.8], endsRead: true });
-    expect(below.point).toMatchObject({ state: 'no-answer' });
     expect(below.verdict?.verdict).toBe('undetermined');
   });
 
@@ -2088,7 +2084,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       'solved param "V_x": its range [2\u00a0V, 2.5\u00a0V] lies outside the range node x can take, ' +
       '[0\u00a0V, 1.8\u00a0V] between node gnd below and node vdd above — the circuit cannot put the node ' +
       "at any voltage that range allows. Move min/max inside the wiring's range";
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toEqual({ kind: 'not-settled', unknowns: ['V_x'], why: 'malformed', message });
     // The blocks whose overrides read V_x are not evaluated, and say so as following from it.
     expect(errors(r)[0]).toBe(message);
@@ -2097,15 +2093,15 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     );
     expect(r.withheld?.V_x).toBe('V_x');
     expect(notes(r)).toEqual([]);
-    expect(r.point).toMatchObject({ sized: false, state: 'no-answer', error: message });
+    expect(whyUnmeasured(r)).toBe(message);
     // Touching it at one point leaves nothing of the author's range to search first: the search
     // runs over the wiring's range, and the landing is noted as outside the author's.
     const touching = runSheet(follower([1.8, 2.5]), tw);
-    expect(touching.feasible).toBe(true);
+    expect(touching.verdict?.verdict).toBe('feasible');
     expect(touching.ranges?.[0].outside).toBe(touching.values.V_x);
   });
 
-  it('keeps the author’s range, and no solution as no answer, where no range is read', () => {
+  it('keeps the author’s range, and reads no solution as undetermined, where no range is read', () => {
     const r = runSheet(follower([0.6, 0.8], { load: true }), tw);
     const why =
       'the node above it, y (through "m"), is set by a device and moves with the operating ' +
@@ -2119,13 +2115,13 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(errors(r)[0]).toMatch(
       /^No value of V_x from 0\.6\u00a0V to 0\.8\u00a0V makes .* Widen the search range of V_x\.$/,
     );
-    expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
+    expect(r.verdict?.verdict).toBe('undetermined');
   });
 
-  it('reads no crossing anywhere in the wiring’s range, both ends read, as not proved: no answer', () => {
+  it('reads no crossing anywhere in the wiring’s range, both ends read, as not proved: undetermined', () => {
     // At VG = 0.4 V the gate would need the node below ground; the wiring puts it at or above.
     const r = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), tw);
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve).toMatchObject({
       kind: 'no-solution',
       range: [0, 1.8],
@@ -2141,27 +2137,22 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         'range node x can take.',
     );
     expect(message).toContain('This is not a proof.');
-    // Finding no crossing is not shown to be no solution: the point has no answer, with the
-    // solver's message, and the verdict is undetermined.
-    expect(r.point).toEqual({ sized: false, state: 'no-answer', error: message });
-    expect(r.verdict?.verdict).toBe('undetermined');
-    // The condition runs read the same centre: no answer, not infeasibility.
+    // Finding no crossing is not shown to be no solution, so the verdict is undetermined.
+    expect(whyUnmeasured(r)).toBe(message);
+    // The condition runs read the same centre: undetermined, not infeasible.
     const tt = { corner: 'tt', temp: 27 };
     const [device] = groupDevices([{ ...tw, id: { device: tw.id.device, condition: tt } }]);
     const runs = runConditions(follower([-0.5, 0.8], { VG: 0.4 }), device, [tt], () => undefined);
-    expect(runs[0].points[0]).toEqual({
-      state: 'no-answer',
-      verdict: runs[0].result?.verdict,
-    });
+    expect(runs[0].points[0]).toEqual({ verdict: runs[0].result?.verdict });
     expect(runs[0].result?.verdict?.verdict).toBe('undetermined');
-    expect(aggregateConditionRuns(runs).feasibility).toBe('no-answer');
+    expect(aggregateConditionRuns(runs).verdict?.verdict).toBe('undetermined');
     // And at a checked point: the range end lowers the gate as far.
     const held = runSheet(
       follower([0.1, 0.8], { ends: [{ name: 'low', set: { VG: '0.4' } }] }),
       tw,
     );
-    expect(held.feasible).toBe(true);
-    expect(held.rangeEnds?.[0].state).toBe('no-answer');
+    expect(held.verdict?.verdict).toBe('feasible');
+    expect(held.rangeEnds?.[0].verdict?.verdict).toBe('no-operating-point');
     // Held, the follower is sized from its width and its current, and its table shows the gate
     // voltage rising with the node through both its drain and its body: proved, no operating point.
     expect(sizedVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
@@ -2191,12 +2182,11 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
           ['Z', 'none-in-range'],
         ],
       );
-      expect(r.point?.state).toBe('no-answer');
       expect(r.verdict?.verdict).toBe('undetermined');
     }
   });
 
-  it('gives no answer where an end of that search reads a device beyond its table', () => {
+  it('is undetermined where an end of that search reads a device beyond its table', () => {
     // On `t` the body bias stops at 0.9 V, so at the top of the wiring's range `m` is asked
     // beyond the table: it is not sized there, the search steps in, and finding no crossing in
     // what is left says nothing about the stretch it could not read.
@@ -2206,7 +2196,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       'The range node x can take is from 0\u00a0V to 1.8\u00a0V. Above 0.9\u00a0V, transistor m is outside ' +
         'its table.',
     );
-    expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
+    expect(r.verdict?.verdict).toBe('undetermined');
     // The other end too: a table whose drain sweep stops at 1.2 V has no `m` at V_x = 0.
     const short = generateDemoDevice({
       vds: { min: 0, max: 1.2, step: 0.05 },
@@ -2214,7 +2204,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     });
     const lo = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), short);
     expect(lo.solve).toMatchObject({ kind: 'no-solution', endsRead: false });
-    expect(lo.point).toMatchObject({ state: 'no-answer' });
+    expect(lo.verdict?.verdict).toBe('undetermined');
   });
 
   it('keeps a root it finds on the table, though an end of the range is beyond it', () => {
@@ -2224,11 +2214,11 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     const r = runSheet(follower([-0.5, 0.8], { VG: 1.2 }), t);
     expect(r.solve).toEqual({ kind: 'settled' });
     expect(outsideIn(r)).toEqual([]);
-    expect(r.point?.state).not.toBe('no-answer');
+    expect(r.verdict?.verdict).toBe('feasible');
     expect(r.values.V_x + r.values.m__vgs).toBeCloseTo(1.2, 5);
   });
 
-  it('gives no answer where the search stepped past a stretch a block’s own solve fails in', () => {
+  it('is undetermined where the search stepped past a stretch a block’s own solve fails in', () => {
     // `V_x` reads a block whose own solve finds `k = 2·vin` only up to k = kmax: above
     // V_x = kmax/2 the block publishes nothing, the relation does not evaluate, and the search
     // steps in. What lies past that step is unread, so no crossing short of it is no finding.
@@ -2267,10 +2257,10 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     };
     const cut = runSheet(doc(0.5), tw);
     expect(cut.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: false });
-    expect(cut.point).toMatchObject({ state: 'no-answer' });
+    expect(cut.verdict?.verdict).toBe('undetermined');
     // With the block's range wide enough the root is there to find.
     const whole = runSheet(doc(2), tw);
-    expect(whole.point).toMatchObject({ state: 'complies' });
+    expect(whole.verdict?.verdict).toBe('feasible');
     expect(whole.values.V_x).toBeGreaterThan(0.25);
   });
 
@@ -2337,7 +2327,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     const r = runSheet(stacked, tw);
     expect(r.values.V_l).toBeGreaterThan(0.5);
     const [low] = r.rangeEnds!;
-    expect(low.state).toBe('complies');
+    expect(low.verdict?.verdict).toBe('compliant');
     expect(low.solved.V_l).toBeLessThan(0.2);
     expect(low.ranges?.find((x) => x.param === 'V_u')?.wiring).toEqual({
       range: [0, 1.8],
@@ -2353,7 +2343,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // The diode's node sat near 1.19 V at the design point; at the higher supply the node under
     // it lands above that.
     expect(supply.nodes?.levels.y.level).toBeLessThan(1.2);
-    expect(supply.rangeEnds?.[0].state).toBe('complies');
+    expect(supply.rangeEnds?.[0].verdict?.verdict).toBe('compliant');
     expect(supply.rangeEnds?.[0].solved.V_x).toBeGreaterThan(1.2);
     expect(supply.rangeEnds?.[0].ranges?.[0].from).toBe('author');
   });
@@ -2439,14 +2429,7 @@ describe('every checked point of the library searches a range holding the root i
   // the wire can cross would be the wiring claiming the circuit cannot go where it does go.
   const unwired = (doc: SheetDoc): SheetDoc => {
     const strip = (d: SheetDoc): SheetDoc => {
-      const {
-        nodes: _n,
-        levels: _l,
-        elements: _e,
-        ports: _p,
-        analyses: _a,
-        ...rest
-      } = structuralDiodes(d);
+      const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = asRead(d);
       return {
         ...rest,
         ...(d.blocks
@@ -2513,7 +2496,7 @@ describe('every checked point of the library searches a range holding the root i
         compare(
           'ss@-40',
           w2.result.ranges,
-          b2.result.point?.error ? undefined : solvedOf(b2.result),
+          whyUnmeasured(b2.result) ? undefined : solvedOf(b2.result),
         );
         w2.result.rangeEnds?.forEach((e, i) =>
           compare(`ss@-40 end ${e.name}`, e.ranges, b2.result?.rangeEnds?.[i]?.solved),

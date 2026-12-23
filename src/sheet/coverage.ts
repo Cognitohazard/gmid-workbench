@@ -6,7 +6,7 @@
 //
 // Pure and structural: nothing here evaluates, and the only expressions read are the `hold`s,
 // for the names of the device currents they balance (see idealBiasOnGate). The mechanism
-// is entirely "rewrite the givens, then let the existing machinery run" — the solved-param search,
+// is entirely "rewrite the lines, then let the existing machinery run" — the solved-param search,
 // the vds subtractions, the (W, id) inversion and the (W, vgs) read all already re-settle a fixed
 // device at a new bias, so no new solver appears anywhere in this file. Internal to the engine —
 // the range-end runs in eval.ts and the condition runs in corners/ are the callers — and not on
@@ -17,26 +17,30 @@ import type { QAWarning } from '../types';
 import { BINDABLE } from '../device';
 import { quantityText } from './quantity';
 import {
-  balancesOf,
   blockPath,
   constrained,
   deviceName,
-  idealBiasOf,
-  idealBiasOnGate,
   holdAsConstraint,
   holds,
   MAX_BLOCK_DEPTH,
   PATH_SEP,
   prefixBlockPath,
 } from './types';
-import type {
-  RangeEndReport,
-  SizingReport,
-  SheetGivens,
-  SheetBlockReport,
-  SheetDoc,
-  SheetBlock,
-} from './types';
+import type { RangeEndReport, SizingReport, SheetBlockReport } from './types';
+import {
+  balancesOf,
+  belowOf,
+  idealBiasOf,
+  idealBiasOnGate,
+  isLine,
+  mapMembers,
+  ownLine,
+  placeOf,
+  type LinedSheet,
+  type Statement,
+  type Member,
+  type TransistorLine,
+} from './lines';
 
 /** The three quantities a range end holds fixed: the geometry, and a current the author wrote. */
 export const KEPT_IN_A_CORNER_CHECK: ReadonlySet<string> = new Set(['W', 'L', 'id']);
@@ -50,9 +54,9 @@ export const KEPT_IN_A_CORNER_CHECK: ReadonlySet<string> = new Set(['W', 'L', 'i
  *
  *  `vgs` is in this set although a given vgs CAN describe fixed hardware across a condition — a
  *  gate on a shared wire. Whether it does is the sheet's to declare (see idealBiasOnGate), and where it
- *  is declared holdGivens puts it back after this set is cleared, in place of the current; dropping
- *  it here keeps the rule "nothing survives unless holdGivens says so" free of exceptions. */
-const OPERATING_POINT_KEYS: readonly (keyof SheetGivens)[] = BINDABLE.filter(
+ *  is declared holdLine puts it back after this set is cleared, in place of the current; dropping
+ *  it here keeps the rule "nothing survives unless holdLine says so" free of exceptions. */
+const OPERATING_POINT_KEYS: readonly string[] = BINDABLE.filter(
   (k) => !KEPT_IN_A_CORNER_CHECK.has(k),
 );
 
@@ -66,6 +70,9 @@ function numExpr(v: number): string {
   return String(v);
 }
 
+/** The statement that a quantity is the number `v`. */
+const numbered = (v: number): Statement => ({ expr: numExpr(v), written: numExpr(v) });
+
 /** The base run's shape this transformation reads: one sizing report per node of the tree, in the
  *  same order the document declares its blocks. Stated structurally so both `SheetResult` (the top
  *  of the tree) and `SheetBlockReport` (every node below it) satisfy it. */
@@ -77,10 +84,10 @@ interface SizingTree {
 
 /** The transformed document plus the blocks whose current the transformation had to ASSUME (see
  *  RangeEndReport.assumedSource). Returned together because the assumption is made where the
- *  rewrite happens and is invisible afterwards — the transformed givens look exactly like
+ *  rewrite happens and is invisible afterwards — the transformed statements look exactly like
  *  authored ones. */
 export interface SizedHardware {
-  doc: SheetDoc;
+  doc: LinedSheet;
   assumedSource: string[];
   /** The `hold` params (by block path) the base run recorded no value for, left as authored. A
    *  caller must not report a run of this document as fixed hardware while any are listed. */
@@ -151,7 +158,7 @@ export const assumedLevelRefusal = (assumed: readonly string[]): string =>
   `it, or class it independent if nothing on the sheet sets it`;
 
 /**
- * Rewrite every device's givens in `doc` to the fixed-hardware form of the design `base` reports,
+ * Rewrite every transistor's line in `doc` to the fixed-hardware form of the design `base` reports,
  * so a re-evaluation at another condition moves the operating point and nothing else.
  *
  * The rule is a decision on which givens are present, and for a device given a gate voltage, on
@@ -202,30 +209,34 @@ export const assumedLevelRefusal = (assumed: readonly string[]): string =>
  * per block — including the ones it killed — so the indices align, while names can duplicate on a
  * document that reached the engine without validation.
  */
-export function cornerCheckDoc(doc: SheetDoc, base: SizingTree): SizedHardware {
+export function cornerCheckDoc(doc: LinedSheet, base: SizingTree): SizedHardware {
   const out: SizedHardware = { doc, assumedSource: [], unrecorded: [] };
   out.doc = holdNode(doc, base, '', out);
   return out;
 }
 
 /**
- * The document a corner check of `doc` would evaluate, in SHAPE only: every device's givens
+ * The document a corner check of `doc` would evaluate, in SHAPE only: every transistor's line
  * and every `hold` rewritten exactly as cornerCheckDoc rewrites them, against placeholder numbers.
  * For asking a structural question of that document before any run exists — validation reads it
  * to check that a current balance's param reaches a current in a corner check. Not for
  * evaluation.
  */
-export function cornerCheckShape(doc: SheetDoc): SheetDoc {
-  const shape = (d: SheetDoc | undefined, name = ''): SheetBlockReport => ({
-    name,
-    title: '',
-    feasible: true,
-    provides: {},
-    checks: [],
-    ...(d?.givens ? { sizing: { ok: true, W: 1, L: 1, vgs: 0, id: 1 } } : {}),
-    holdValues: Object.fromEntries((d?.params ?? []).filter(holds).map((p) => [p.name, 0])),
-    blocks: (d?.blocks ?? []).map((u) => shape(u.doc, u.name)),
-  });
+export function cornerCheckShape(doc: LinedSheet): LinedSheet {
+  const shape = (at: LinedSheet | TransistorLine | undefined, name = ''): SheetBlockReport => {
+    const { line, params, members } = at
+      ? placeOf(at)
+      : { line: undefined, params: [], members: [] };
+    return {
+      name,
+      title: '',
+      provides: {},
+      checks: [],
+      ...(line ? { sizing: { ok: true, W: 1, L: 1, vgs: 0, id: 1 } } : {}),
+      holdValues: Object.fromEntries((params ?? []).filter(holds).map((p) => [p.name, 0])),
+      blocks: members.map((s) => shape(belowOf(s), s.name)),
+    };
+  };
   return cornerCheckDoc(doc, shape(doc)).doc;
 }
 
@@ -239,9 +250,9 @@ export function cornerCheckShape(doc: SheetDoc): SheetDoc {
  * design-point value; a document no hold was rewritten in yields none, so the design point never
  * carries one.
  */
-export function idealBiasWarnings(doc: SheetDoc): QAWarning[] {
+export function idealBiasWarnings(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
-  const visit = (d: SheetDoc, path: string[]): void => {
+  const visit = (d: LinedSheet, path: string[]): void => {
     for (const p of Array.isArray(d.params) ? d.params : []) {
       if (!constrained(p) || p.designConstraint.held !== true) continue;
       const { lhs, rhs } = p.designConstraint;
@@ -262,32 +273,26 @@ export function idealBiasWarnings(doc: SheetDoc): QAWarning[] {
       );
     }
     if (path.length >= MAX_BLOCK_DEPTH) return;
-    for (const b of Array.isArray(d.blocks) ? d.blocks : [])
-      if (b?.doc) visit(b.doc, [...path, b.name]);
+    for (const b of d.blocks) if (b.doc) visit(b.doc, [...path, b.name]);
   };
   visit(doc, []);
   return out;
 }
 
 function holdNode(
-  doc: SheetDoc,
+  sheet: LinedSheet,
   base: SizingTree,
   path: string,
   out: SizedHardware,
   parentBalances = false,
-): SheetDoc {
-  const givens = doc.givens
-    ? holdGivens(
-        doc.givens,
-        base.sizing,
-        path,
-        out.assumedSource,
-        idealBiasOnGate(doc, parentBalances),
-      )
-    : undefined;
-  const balanced = balancesOf(doc);
-  const blocks = doc.blocks?.map((block, i) =>
-    holdBlock(block, base.blocks?.[i], path, out, balanced.has(block.name)),
+): LinedSheet {
+  const own = ownLine(sheet);
+  const heldOwn =
+    own &&
+    holdLine(own, base.sizing, path, out.assumedSource, idealBiasOnGate(sheet, parentBalances));
+  const balanced = balancesOf(sheet);
+  const doc = mapMembers(sheet, (member, i) =>
+    holdMember(member, base.blocks?.[i], path, out, balanced.has(member.name)),
   );
   // A node under a gate: the gate voltage the base run needed is part of the hardware, so the
   // held expression becomes a design constraint against that value and the node is re-solved
@@ -304,54 +309,60 @@ function holdNode(
   return {
     ...doc,
     params,
-    ...(givens ? { givens } : {}),
-    ...(blocks ? { blocks } : {}),
+    ...(heldOwn ? { transistors: doc.transistors.map((t) => (t === own ? heldOwn : t)) } : {}),
   };
 }
 
-function holdBlock(
-  block: SheetBlock,
-  child: SheetBlockReport | undefined,
+function holdMember(
+  member: Member,
+  report: SheetBlockReport | undefined,
   path: string,
   out: SizedHardware,
   balanced: boolean,
-): SheetBlock {
-  // A block with no embedded doc never sized (validation names it); there is nothing to hold and
-  // no report to hold it from.
-  if (!block.doc) return block;
-  return {
-    ...block,
-    doc: holdNode(block.doc, child ?? {}, `${path}${block.name}${PATH_SEP}`, out, balanced),
-  };
+): Member {
+  const below = `${path}${member.name}${PATH_SEP}`;
+  if (isLine(member))
+    return holdLine(
+      member,
+      report?.sizing,
+      below,
+      out.assumedSource,
+      idealBiasOnGate(member, balanced),
+    );
+  // A block with no sheet never sized (validation names it); there is nothing to hold and no
+  // report to hold it from.
+  if (!member.doc) return member;
+  return { ...member, doc: holdNode(member.doc, report ?? {}, below, out, balanced) };
 }
 
-function holdGivens(
-  b: SheetGivens,
+function holdLine(
+  line: TransistorLine,
   report: SizingReport | undefined,
   path: string,
   assumedSource: string[],
   onGate: boolean,
-): SheetGivens {
-  if (b.W !== undefined) return b;
+): TransistorLine {
+  const { W, vgs, id } = line.states;
+  if (W !== undefined) return line;
   // No usable report means no hardware to hold it AT. Reachable only through the public
   // evaluateSheet on a doc whose base run did not stand, which the caller gates on; leaving the
-  // givens authored is the same "degrade, never invent" the rest of the engine takes.
-  if (!report?.ok) return b;
+  // line as authored is the same "degrade, never invent" the rest of the engine takes.
+  if (!report?.ok) return line;
   // Dropped by key rather than by a written-out list of fields: OPERATING_POINT_KEYS is derived
   // from the device module's own selector list, so a selector added to the namespace is dropped
   // here automatically instead of surviving into a corner check because a hand-copied list
   // went stale.
-  const out: SheetGivens = { ...b };
-  for (const k of OPERATING_POINT_KEYS) delete out[k];
-  out.L = numExpr(report.L);
-  out.W = numExpr(report.W);
-  if (onGate && b.vgs !== undefined) {
+  const states: Record<string, Statement | undefined> = { ...line.states };
+  for (const k of OPERATING_POINT_KEYS) delete states[k];
+  states.L = numbered(report.L);
+  states.W = numbered(report.W);
+  if (onGate && vgs !== undefined) {
     // Declared on its wire: the gate stays there and the current follows — (W, vgs), read.
-    delete out.id;
-    out.vgs = b.vgs;
-  } else if (b.id === undefined) {
-    out.id = numExpr(report.id);
+    delete states.id;
+    states.vgs = vgs;
+  } else if (id === undefined) {
+    states.id = numbered(report.id);
     assumedSource.push(blockPath(path));
   }
-  return out;
+  return { ...line, states };
 }

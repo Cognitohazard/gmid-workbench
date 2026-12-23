@@ -459,7 +459,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   expect(errors).toEqual([]);
 });
 
-test('design sheet: a failing advisory check reads as advisory, distinct from a hard failure', async ({
+test('design sheet: a missed advisory requirement is marked as a miss, and only a critical miss tints its row', async ({
   page,
 }) => {
   await page.goto('/');
@@ -467,34 +467,41 @@ test('design sheet: a failing advisory check reads as advisory, distinct from a 
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
-  // At the default gm/ID = 12 two checks fail with DIFFERENT severities: headroom (a physical
-  // check, a hard failure) and gbw-margin (an advisory check). Only the advisory check carries the
-  // advisory marker + wording — the two must be visually distinct (the audit finding this
-  // addresses).
+  // At the default gm/ID = 12 and a noise target of 5 nV/√Hz, two checks fail: headroom, a physical
+  // limit, and the noise, which is advisory. A physical limit always decides, so it has no box.
+  const vn = sp.locator('.svar[data-param="vn_target"]').locator('.num');
+  await vn.fill('5');
+  await vn.blur();
   const headroom = sp.locator('.srules tr[data-check="headroom"]');
-  const gbw = sp.locator('.srules tr[data-check="gbw-margin"]');
+  const noise = sp.locator('.srules tr[data-check="noise-spec"]');
+  const box = noise.getByRole('checkbox', { name: /is critical$/ });
+  await expect(box).not.toBeChecked();
   await expect(headroom).toHaveClass(/st-fail/);
-  await expect(headroom).not.toHaveClass(/advisory/);
-  await expect(gbw).toHaveClass(/st-fail/);
-  await expect(gbw).toHaveClass(/advisory/);
-  // The kind is the group the row sits in, and the row's dashed advisory edge.
-  await expect(gbw).toHaveClass(/\badv\b/);
-  await expect(gbw.locator('xpath=preceding-sibling::tr[contains(@class, "grp")][1]')).toHaveText(
-    'Advisory',
-  );
-  await expect(
-    headroom.locator('xpath=preceding-sibling::tr[contains(@class, "grp")][1]'),
-  ).not.toHaveText('Advisory');
+  await expect(headroom).toHaveClass(/hl/);
+  await expect(headroom.locator('[data-critical]')).toHaveCount(0);
+  await expect(noise).toHaveClass(/st-fail/);
+  await expect(noise).not.toHaveClass(/hl/);
+  await expect(noise.locator('.g')).toHaveText('✗');
+  await expect(noise.locator('.rmar')).toHaveClass(/neg/);
 
-  // Lower the efficiency knob so every HARD check passes → the design is feasible-labeled, yet the
-  // advisory check still fails (cgg loads GBW below target) and still reads advisory — a red
-  // advisory check over a feasible design must not look like the design failed.
+  // At a lower gm/ID the headroom holds. The missed noise target leaves the design feasible, and the
+  // headline names it.
   const gmId = sp.locator('.svar[data-param="gm_id"]').locator('.num');
   await gmId.fill('8');
   await gmId.blur();
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  await expect(gbw).toHaveClass(/st-fail/);
-  await expect(gbw).toHaveClass(/advisory/);
+  const badge = sp.locator('[data-feasibility]');
+  await expect(badge).toHaveAttribute('data-verdict', 'feasible');
+  await expect(noise).toHaveClass(/st-fail/);
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    /^\s*Feasible at tt\s+✗ noise [\d.]+\u00a0nV\/√Hz \/ 5\u00a0nV\/√Hz, advisory\s*$/,
+  );
+
+  // As a critical requirement, the same miss decides the verdict. The row keeps its place.
+  const place = await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e));
+  await box.check();
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(noise).toHaveClass(/hl/);
+  expect(await noise.evaluate((e) => [...e.parentElement!.children].indexOf(e))).toBe(place);
 });
 
 test('design sheet: a second sweep param renders a 2-D feasibility heatmap, persisted', async ({
@@ -607,7 +614,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
 
   // The targets it opens with are an example specification, labelled as one: a plausible number
   // for the class, to be replaced by the design's own.
-  const example = sp.locator('[data-example-spec]');
+  const example = sp.locator('[data-param-group="Targets"]');
   await expect(example.locator('.glabel')).toHaveText('Targets');
   await expect(example.locator('.gh')).toContainText('example values: replace with your design’s');
   await expect(example.locator('.glabel')).toHaveAttribute('title', /not a requirement/);
@@ -625,7 +632,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // Equations render (not raw source) and the author notes are shown in place, so a
   // designer can read what each equation computes and why without opening the JSON.
   const gainRow = sp.locator('.srow', { hasText: 'Av' }).first();
-  await expect(gainRow.locator('.seq sub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
+  await expect(gainRow.locator('.seq msub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
   // The values open from their disclosure, with each note in place.
   await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();
@@ -665,7 +672,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // A non-compliant verdict names the failed requirement under the badge.
   const badge = sp.locator('.shead [data-feasibility]');
   if ((await badge.getAttribute('data-verdict')) === 'non-compliant')
-    await expect(sp.locator('[data-verdict-reason]')).toContainText(' against ');
+    await expect(sp.locator('[data-verdict-sentence] [data-missed]')).toContainText('✗');
 
   expect(errors).toEqual([]);
 });
@@ -1513,6 +1520,25 @@ test('design sheet: imported sheets join the library — pickable, referenceable
   );
   await expectInLibrary(page, 'unknown-key', false);
 
+  // Two equations of one name give the name two values, so the sheet is refused. The message gives
+  // the name and both places.
+  await input.setInputFiles(
+    asFile('twice.json', {
+      title: 'Declared twice',
+      polarity: 'n',
+      params: [{ name: 'x', value: 2 }],
+      equations: [
+        { name: 'y', expr: '2*x' },
+        { name: 'y', expr: '3*x' },
+      ],
+      checks: [],
+    }),
+  );
+  await expect(page.locator('.qa.error')).toContainText(
+    'The equations list declares y twice, at positions 1 and 2',
+  );
+  await expectInLibrary(page, 'twice', false);
+
   await input.setInputFiles(
     asFile('my-top.json', {
       title: 'My top',
@@ -1578,7 +1604,7 @@ test('discoverability: device bar counts from the first import, child picker lab
   await expect(details).toContainText('nmos_demo');
 });
 
-test('operating range: chips report each range end; an end the solve cannot reach is no answer, with the reason', async ({
+test('operating range: chips report each range end; an end the solve cannot reach is undetermined, with the reason', async ({
   page,
 }) => {
   // The sweep below evaluates the sheet and both range ends at every sample, and the 5T now
@@ -1627,7 +1653,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText(
-    /offset [\d.]+\u00a0mV against at most 10\u00a0mV/,
+    /✗ offset [\d.]+\u00a0mV \/ 10\u00a0mV −\d+\u00a0%/,
   );
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
@@ -1648,11 +1674,12 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // With a range there is more than one point to read, so every check row says where it is
   // tightest — at this one condition, its own operating point or a named range end.
   await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt/);
-  // An advisory check that holds at the design point and fails at a range end reads by its worst
-  // case: the failing mark, still grey as advisory, and its worst margin in red.
+  // An advisory requirement that holds at the design point and fails at a range end reads by its
+  // worst case: the failing mark and its worst margin in red, with no tint on the row.
   await sheetTab(sp, 'design');
   const sat = sp.locator('.srules tr[data-check="input-sat-margin"]');
-  await expect(sat).toHaveClass(/advisory/);
+  await sat.locator('[data-critical]').uncheck();
+  await expect(sat).not.toHaveClass(/hl/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
   const satWorst = sp.locator('[data-check-sub="input-sat-margin"] [data-worst-at]');
   await expect(satWorst).toHaveText(/^worst −\d+\u00a0% at /);
@@ -1988,10 +2015,10 @@ test('design sheet: the sensitivity readout ranks the choices that move the bind
   await expect(sens.locator('.cap')).toContainText('headroom');
 
   // One row per design knob, ranked by how far it moves that margin over a common fractional
-  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads, and
-  // L's cell for headroom reads a faint zero rather than an empty one.
+  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L or on the over-design
+  // of GBW, so gm_id leads, and L's cell for headroom reads a faint zero rather than an empty one.
   const rows = sens.locator('tbody tr');
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
   await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
@@ -2012,7 +2039,7 @@ test('design sheet: the sensitivity readout ranks the choices that move the bind
 
   // The Probe column chooses the knobs: every knob is ticked, an unticked one keeps its row as
   // not probed and the probe is taken again without it, and ticking it brings its numbers back.
-  await expect(sens.locator('[data-probe]')).toHaveCount(2);
+  await expect(sens.locator('[data-probe]')).toHaveCount(3);
   await expect(sens.locator('[data-probe="L"]')).toBeChecked();
   await sens.locator('[data-probe="L"]').uncheck();
   const off = sens.locator('tr[data-knob="L"][data-unprobed]');
@@ -2689,7 +2716,7 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   // requirement, and the others are counted with their reason.
   const caption = sp.locator('[data-map-caption]');
   await expect(caption).toHaveText(
-    /^No hard requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
+    /^No critical requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
   );
   // "why" opens the text of one of those cells, which it names, with the fix.
   await caption.locator('[data-stop-why] summary').click();
@@ -2792,7 +2819,7 @@ test('design sheet: a sweep across the end of the table says where the table end
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',
-    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+\u00a0%/,
+    /^VD = [^\n]+: feasible, saturation limits at \+\d+\u00a0mV/,
   );
 
   expect(errors).toEqual([]);
@@ -2897,7 +2924,7 @@ test('design sheet: each device’s operating point, the current at each imposed
   await sheetTab(sp, 'design');
   const search = sp.locator('[data-search="V_tail"]');
   await expect(search).toContainText(
-    /^solved · searched .* to .*: between gnd and \S+, your range .* first/,
+    /^searched .* to .*: between gnd and \S+, your range .* first/,
   );
   await sp.locator('[data-param="V_tail"]').screenshot({ path: `${SCREENS}/search-range.png` });
   await delivered.screenshot({ path: `${SCREENS}/delivered-current.png` });
@@ -3134,7 +3161,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   const sentence = sp.locator('[data-verdict-sentence]');
   // The failing requirement leads in one line, in its label and display unit, with its margin.
   await expect(sentence.locator('.slead')).toContainText(
-    /^Non-compliant at tt: offset [\d.]+\u00a0mV against at most 10\u00a0mV, margin −\d+\u00a0%/,
+    /^\s*Non-compliant at tt\s+✗ offset [\d.]+\u00a0mV \/ 10\u00a0mV −\d+\u00a0%/,
   );
   const order = await sp.evaluate((el) =>
     ['[data-verdict-sentence]', '.stabs', '.sgroup', '.suses'].map(
@@ -3158,14 +3185,14 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     sp.locator('[data-column="design"] [data-slot="simplification"] [data-sheet-simplification]'),
   ).toHaveValue('none');
 
-  // Checks are grouped: requirements, advisory, physical limits, in that order.
-  await expect(sp.locator('.srules tr.grp')).toHaveText([
+  // Checks are grouped: the requirements, critical and advisory, then the physical limits.
+  await expect(sp.locator('.srules tr.grp > td:first-child')).toHaveText([
     'Requirements',
-    'Advisory',
     'Physical limits',
   ]);
   await expect(sp.locator('.srules tr.req[data-check="offset-spec"]')).toHaveClass(/hl/);
-  await expect(sp.locator('.srules tr.adv[data-check="gbw-spec"]')).toBeVisible();
+  await expect(sp.locator('.srules tr.req[data-check="gbw-spec"]')).toBeVisible();
+  await expect(sp.locator('.srules tr.req[data-check="noise-spec"]')).toBeVisible();
 
   // The description, in the Details tab, shows one line and opens on click; a parameter's note
   // and a check's note are hidden and open from their names. Each opens on its own, by mouse or
@@ -3236,7 +3263,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await vos.locator('.num').press('Enter');
   await expect(vos).toHaveClass(/changed/);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  await expect(sentence.locator('.slead')).toContainText(/^Feasible at tt/);
+  await expect(sentence.locator('.slead')).toContainText(/^\s*Feasible at tt/);
 
   // An undetermined verdict leads with its word and the condition once, then the engine's
   // reason, without the engine's own "The verdict is undetermined" lead.
@@ -3308,4 +3335,52 @@ test('a margin under half a percent keeps its sign and first digit', async ({ pa
     '+0\u00a0%',
     '−<0.0001\u00a0%',
   ]);
+});
+
+test('design sheet: units that do not agree give one line, and missing units one note', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'units.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Units',
+        polarity: 'n',
+        params: [
+          { name: 'g_out', value: 1e-6, unit: 'S' },
+          { name: 'C_L', value: 1e-12, unit: 'F' },
+          { name: 'C_x', value: 1e-12 },
+        ],
+        equations: [
+          { name: 'p_out', expr: 'g_out/(2*pi)', unit: 'Hz' },
+          { name: 'tau', expr: '1/(2*pi*p_out)', unit: 's' },
+          { name: 'p_x', expr: 'g_out/(2*pi*(C_L + C_x))', unit: 'Hz' },
+        ],
+        checks: [{ id: 'pole', kind: 'spec', lhs: 'g_out', op: '>=', rhs: '1e-7' }],
+      }),
+    ),
+  });
+  await expectInLibrary(page, 'units');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Units');
+
+  // The faulty equation has a line, and the one that reads it has none. The verdict stays.
+  await expect(sp.locator('[data-units]')).toHaveText(['pout is in S, declared Hz']);
+  await expect(sp.locator('[data-units] sub')).toHaveText(['out']);
+  await expect(sp.locator('.shead')).toContainText('feasible');
+
+  await sheetTab(sp, 'details');
+  await sp.locator('[data-range-notes] summary').click();
+  await expect(sp.locator('[data-units-note]')).toHaveText('Cx has no unit · px not checked');
+
+  await copyResults(sp);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('# warning: p_out is in S, declared Hz');
+  expect(copied).toContain('# note: C_x has no unit · p_x not checked');
 });

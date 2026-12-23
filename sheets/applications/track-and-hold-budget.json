@@ -163,7 +163,7 @@
     {
       "id": "charge-injection",
       "label": "charge injection",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "dV_qinj",
       "op": "<=",
       "rhs": "qinj_target",

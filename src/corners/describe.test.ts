@@ -1,19 +1,17 @@
 import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
-import { runSheet, type SheetDoc, type SizedVerdict, type Verdict } from '../sheet';
+import { runSheet, type SheetDoc } from '../sheet';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
   aggregateConditionRuns,
   conditionLabelIn,
   groupDevices,
-  pointState,
   runCondition,
   runConditions,
   tableAt,
   type CharacterizedDevice,
-  type CompliancePoint,
   type ConditionAggregate,
   type ConditionIssue,
   type ConditionKey,
@@ -212,7 +210,6 @@ group('one point', () => {
       ...sized,
       points: [
         {
-          state: 'does-not-comply',
           verdict: {
             verdict: 'non-compliant',
             failed: [
@@ -270,7 +267,6 @@ group('one point', () => {
       ...held,
       points: [
         {
-          state: 'does-not-comply',
           verdict: {
             verdict: 'non-compliant',
             failed: Array.from({ length: n }, (_, k) => ({
@@ -290,7 +286,7 @@ group('one point', () => {
       'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because offset-spec and gain-spec fail.',
     ]);
     expect(text(fails(3), 0)).toEqual([
-      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because 3 hard requirements fail.',
+      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because 3 critical requirements fail.',
     ]);
   });
 
@@ -305,7 +301,7 @@ group('one point', () => {
     ];
     const madeUp = (verdict: 'no-operating-point' | 'undetermined'): ConditionRun => ({
       ...held,
-      points: [{ state: 'no-answer', verdict: { verdict, failed } }],
+      points: [{ verdict: { verdict, failed } }],
     });
     const noOp = text(madeUp('no-operating-point'), 0);
     expect(noOp[0]).toBe('The sized design has no operating point at ss\u00a0·\u00a0125\u00a0°C.');
@@ -336,10 +332,8 @@ group('one point', () => {
 
 group('the margins', () => {
   const agg = (over: Partial<ConditionAggregate>): ConditionAggregate => ({
-    feasibility: 'feasible',
     checkedPoints: counts({ compliant: 4 }),
     marginPoints: { read: 5, unreadable: 0, notCalculated: 0, total: 5 },
-    compliance: { complies: 5, doesNotComply: 0, noAnswer: 0, notRun: 0, total: 5 },
     worst: null,
     onLimit: [],
     verdict: { verdict: 'feasible', failed: [] },
@@ -353,9 +347,9 @@ group('the margins', () => {
     ...(rangeEnd ? { rangeEnd } : {}),
   });
 
-  it('names the tightest hard requirement, or the one that fails worst, and where', () => {
+  it('names the tightest critical requirement, or the one that fails worst, and where', () => {
     expect(lines(tightestText(agg({ worst: w(0.042) }), device))).toEqual([
-      'The tightest hard requirement is offset-spec, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
+      'The tightest critical requirement is offset-spec, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
     expect(lines(tightestText(agg({ worst: { ...w(-0.59), key: tt } }), device))).toEqual([
       'offset-spec fails worst, with a margin of −59\u00a0% at tt\u00a0·\u00a027\u00a0°C.',
@@ -372,7 +366,7 @@ group('the margins', () => {
     );
     expect(lines(said)).toEqual([
       'x sits on its limit at tt\u00a0·\u00a027\u00a0°C.',
-      'Of the other hard requirements, linrange-spec is the tightest.',
+      'Of the other critical requirements, linrange-spec is the tightest.',
       'Its margin is +6\u00a0% at ss\u00a0·\u00a0125\u00a0°C, range end cm-lo.',
     ]);
   });
@@ -399,7 +393,7 @@ group('the margins', () => {
       'sr-spec sits on its limit at tt\u00a0·\u00a027\u00a0°C and ss\u00a0·\u00a0−40\u00a0°C.',
       'gain-spec sits on its limit at tt\u00a0·\u00a027\u00a0°C.',
       'cm-not-below sits on its limit at range end cm-lo in tt\u00a0·\u00a027\u00a0°C and ss\u00a0·\u00a0125\u00a0°C.',
-      'Of the other hard requirements, offset-spec is the tightest, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
+      'Of the other critical requirements, offset-spec is the tightest, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
     const shared = tightestText(
       agg({
@@ -444,7 +438,7 @@ group('the margins', () => {
     );
   });
 
-  it('says why no hard requirement has a margin', () => {
+  it('says why no critical requirement has a margin', () => {
     expect(
       lines(
         tightestText(
@@ -456,7 +450,7 @@ group('the margins', () => {
         ),
       ),
     ).toEqual([
-      'No hard requirement has a margin at any point, because the engine calculated no point.',
+      'No critical requirement has a margin at any point, because the engine calculated no point.',
     ]);
     expect(
       lines(
@@ -482,7 +476,7 @@ group('the margins', () => {
         ),
       ),
     ).toEqual([
-      'No hard requirement has a margin at any point, because every hard requirement is not calculated.',
+      'No critical requirement has a margin at any point, because every critical requirement is not calculated.',
     ]);
   });
 
@@ -585,22 +579,6 @@ group('why a point has no verdict that passes', () => {
     expect(reasons(runs[0], doc, runs[0])[1]).toEqual(['The design point is undetermined.']);
   });
 
-  it('counts a point where a requirement fails as one that does not comply, whatever is unknown', () => {
-    const point = (state: CompliancePoint['state'], verdict?: string): CompliancePoint => ({
-      state,
-      ...(verdict ? { verdict: { verdict, failed: [] } as unknown as Verdict<SizedVerdict> } : {}),
-    });
-    expect(pointState(point('no-answer', 'non-compliant'))).toBe('does-not-comply');
-    expect(pointState(point('no-answer', 'no-operating-point'))).toBe('does-not-comply');
-    expect(pointState(point('no-answer', 'undetermined'))).toBe('no-answer');
-    expect(pointState(point('no-answer'))).toBe('no-answer');
-    // The run completed and each check passes or fails, but the verdict rests on something unknown.
-    expect(pointState(point('complies', 'undetermined'))).toBe('no-answer');
-    expect(pointState(point('does-not-comply', 'undetermined'))).toBe('no-answer');
-    // A point is never counted as one that complies on its verdict alone.
-    expect(pointState(point('no-answer', 'compliant'))).toBe('no-answer');
-  });
-
   it('counts a corner as undetermined where an equation reads a name that nothing defines', () => {
     const doc: SheetDoc = {
       title: 'one device',
@@ -615,7 +593,9 @@ group('why a point has no verdict that passes', () => {
     };
     const runs = runConditions(doc, device, [tt, ss], noDevices, undefined, tt);
     expect(runs.map((r) => r.points[0].verdict?.verdict)).toEqual(['undetermined', 'undetermined']);
-    expect(aggregateConditionRuns(runs).compliance).toMatchObject({ complies: 0, noAnswer: 2 });
+    const agg = aggregateConditionRuns(runs);
+    expect(agg.verdict?.verdict).toBe('undetermined');
+    expect(agg.checkedPoints).toMatchObject({ undetermined: 1, total: 1 });
     for (const r of runs)
       expect(pointReason({ run: r, index: 0, device }).lines.map(lineText).join(' ')).toContain(
         'nosuch',
@@ -796,7 +776,7 @@ group('the aggregate from real runs', () => {
       expect(text[0]).toBe(clause);
       expect(ends).toHaveLength(2);
       for (const e of ends) {
-        expect(e).toMatchObject({ state: 'not-run', set: {}, checks: [] });
+        expect(e).toMatchObject({ set: {}, checks: [] });
         expect(e.items).toEqual([
           expect.objectContaining({ status: 'withheld', on: [expect.objectContaining(search)] }),
         ]);
@@ -847,7 +827,7 @@ group('the aggregate from real runs', () => {
       expect(text[0]).toBe(
         'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point has values the engine could not calculate.',
       );
-      expect(ends[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
+      expect(ends[0]).toMatchObject({ set: {}, checks: [] });
       expect(ends[0].items).toEqual([
         expect.objectContaining({ status: 'withheld', on: [expect.objectContaining(device)] }),
       ]);

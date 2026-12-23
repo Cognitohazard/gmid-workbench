@@ -217,7 +217,7 @@ describe('the corner selection', () => {
       rs.map((r) => ({
         key: label(r.key),
         state: r.state,
-        points: r.points.map((p) => [p.rangeEnd ?? '', p.state, p.verdict?.verdict]),
+        points: r.points.map((p) => [p.rangeEnd ?? '', p.verdict?.verdict]),
       }));
     expect(facts(scripted)).toEqual(facts(direct));
     expect(facts(scripted).map((r) => r.points.map(([n]) => n))).toEqual([

@@ -18,13 +18,13 @@ import {
   resistorsWithoutDcCurrent,
   sheetFormat,
   solvedWiring,
-  structuralDiodes,
   unwiredDevices,
   wiringRefusal,
   type WalkRelation,
   volts,
 } from './nodes';
-import { cornerCheckDoc } from './coverage';
+import { linesOf } from './lines';
+import { asRead, heldDocument } from './lines.fixtures';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
 import {
   configEligibility,
@@ -447,7 +447,7 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     // table wherever an axis reads it, even outside the root product: no sign is right there.
     const twoWay = twoWayVgs(t);
     expect(refused(inverter(), twoWay)).toBe(true);
-    expect(runSheet(inverter(), twoWay).feasible).toBe(false);
+    expect(runSheet(inverter(), twoWay).verdict?.verdict).toBe('undetermined');
     expect(refused(inverter({ ldSel: 'p_sign*VDD - p_sign*V_out' }), twoWay)).toBe(true);
   });
 });
@@ -509,7 +509,7 @@ describe('a resistor in series with a capacitor carries no DC current', () => {
     const doc = miller();
     // A parent can connect the middle node of a block that has it as a port.
     const open = { ...doc, ports: [...doc.ports!, 'z'] };
-    expect([...resistorsWithoutDcCurrent(open)]).toEqual([]);
+    expect([...resistorsWithoutDcCurrent(linesOf(open))]).toEqual([]);
     expect(errors(validateSheet(open)).join()).toContain('component "Rz" value: "Rz" cannot');
     const parent: SheetDoc = {
       title: 'a parent that connects the middle node',
@@ -558,7 +558,7 @@ describe('a resistor in series with a capacitor carries no DC current', () => {
     'does not count a resistor that feeds a transistor connected through %s',
     (connect) => {
       const doc = loaded(connect);
-      expect([...resistorsWithoutDcCurrent(doc)]).toEqual([]);
+      expect([...resistorsWithoutDcCurrent(linesOf(doc))]).toEqual([]);
       const r = runSheet(doc, t);
       expect(nodesWarnings(r)).toEqual([]);
       expect(r.nodes!.levels.x!.level).toBeCloseTo(0.9, 12);
@@ -571,7 +571,7 @@ describe('a resistor in series with a capacitor carries no DC current', () => {
 
   it('does not count two resistors that meet at a node with a capacitor, or a node with a voltage', () => {
     const rc = (extra: Partial<SheetDoc>): string[] => [
-      ...resistorsWithoutDcCurrent({ ...loaded('nodes'), ...extra }),
+      ...resistorsWithoutDcCurrent(linesOf({ ...loaded('nodes'), ...extra })),
     ];
     const half = (name: string, a: string, b: string): SheetElement => ({
       name,
@@ -687,7 +687,7 @@ describe('the structure gate: a node the wiring states twice', () => {
     expect(r.blocks!.every((b) => b.sizing?.ok)).toBe(true);
     expect(r.nodes!.dof).toMatchObject({ proven: 2 });
     // The sheet stands by no design: the point has no answer.
-    expect(r.point?.state).toBe('no-answer');
+    expect(r.verdict?.verdict).toBe('undetermined');
     // The app and a script get the same result.
     const e = evaluateSheet(inverter(), t);
     expect(e.structure).toEqual(r.structure);
@@ -739,8 +739,8 @@ describe('the structure gate: a node the wiring states twice', () => {
     };
     const r = runSheet(doc, t);
     expect(r.structure).toBeUndefined();
-    expect(r.rangeEnds?.map((e) => [e.name, e.state, e.error])).toEqual([
-      ['hi', 'complies', undefined],
+    expect(r.rangeEnds?.map((e) => [e.name, e.verdict?.verdict, e.error])).toEqual([
+      ['hi', 'compliant', undefined],
     ]);
   });
 
@@ -967,7 +967,7 @@ describe('a structural diode: the gate on the drain node', () => {
     expect(
       errs(wired({ diode: false })).some((m) => m.includes('but the givens say diode: false')),
     ).toBe(true);
-    expect(runSheet(wired({ diode: false }), t).feasible).toBe(false);
+    expect(runSheet(wired({ diode: false }), t).verdict?.verdict).toBe('undetermined');
     expect(
       errs(wired({ diode: true }, { d: 'x', g: 'y', s: 'gnd', b: 'gnd' })).some((m) =>
         m.includes('the givens say diode: true'),
@@ -1012,13 +1012,13 @@ describe('a structural diode: the gate on the drain node', () => {
     expect(back.givens?.diode).toBeUndefined();
     // The structural diode is applied to a copy the evaluation reads; the authored document keeps
     // its wires as written and gains no flag.
-    expect(structuralDiodes(v2).givens?.diode).toBe(true);
+    expect(asRead(v2).givens?.diode).toBe(true);
     expect(v2.givens?.diode).toBeUndefined();
   });
 
   it('passes a document with no wiring through untouched, so no library sheet moves', () => {
     const doc = own({}, { vds: '0.6' });
-    expect(structuralDiodes(doc)).toBe(doc);
+    expect(asRead(doc)).toEqual(doc);
   });
 });
 
@@ -1058,7 +1058,7 @@ describe('the fixed-hardware rewrite keeps the wiring', () => {
 
   it('keeps every nodes declaration, and the derived diode survives in a corner check', () => {
     const base = evaluateSheet(mirror, t);
-    const held = cornerCheckDoc(mirror, base).doc;
+    const held = heldDocument(mirror, base).doc;
     expect(held.nodes).toEqual(mirror.nodes);
     expect(held.blocks![0].nodes).toEqual(mirror.blocks![0].nodes);
     expect(held.levels).toEqual(mirror.levels);
@@ -1066,12 +1066,10 @@ describe('the fixed-hardware rewrite keeps the wiring', () => {
     const r = runSheet(mirror, t);
     for (const e of r.rangeEnds!) {
       expect(e.error).toBeUndefined();
-      expect(e.state).not.toBe('no-answer');
+      expect(e.verdict?.verdict).toBe('compliant');
     }
     // Rewriting the normalized document keeps the flag the wires implied.
-    expect(cornerCheckDoc(structuralDiodes(mirror), base).doc.blocks![0].doc!.givens!.diode).toBe(
-      true,
-    );
+    expect(heldDocument(mirror, base).doc.blocks![0].doc!.givens!.diode).toBe(true);
   });
 
   it('checks the mirror clean: the shared gate is the output device given the reference vgs', () => {
@@ -1730,7 +1728,7 @@ describe('a selector is held to its table wherever it is read', () => {
         (w) => w.severity === 'error' && w.message.includes('"p_sign" is an axis-sign selector'),
       ),
     ).toBe(true);
-    expect(r.feasible).toBe(false);
+    expect(r.verdict?.verdict).toBe('undetermined');
   });
 
   it("sets a child's own selector from its table, whatever the parent's override says", () => {
@@ -1862,7 +1860,7 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
   };
 
   it("reads the param's node through a p device's direction, and its neighbours by polarity", () => {
-    const read = solvedWiring(doc, () => demo, ['V_x', 'V_y'])!;
+    const read = solvedWiring(linesOf(doc), () => demo, ['V_x', 'V_y'])!;
     expect(read.wires.get('V_x')).toEqual({
       wires: ['x'],
       below: [{ wire: 'gnd', device: 'n' }],
@@ -1890,7 +1888,9 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
           : { ...b, params: { vd: 'VDD - V_x' } },
       ),
     };
-    const read = solvedWiring(viaP, (chain) => (chain[0]?.name === 'p' ? signed : demo), ['V_x'])!;
+    const read = solvedWiring(linesOf(viaP), (chain) => (chain[0]?.name === 'p' ? signed : demo), [
+      'V_x',
+    ])!;
     expect(read.wires.get('V_x')).toEqual({
       wires: ['x'],
       below: [{ wire: 'gnd', device: 'n' }],
@@ -1899,22 +1899,24 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
     // Read on an N-style table instead, the selector at -1 contradicts the axis: the p device's
     // drain sits at VDD + (VDD - V_x), so x is not V_x's level through it, and the n device's
     // relation now names x as VDD - V_x — no wire is V_x's level.
-    expect(solvedWiring(viaP, () => demo, ['V_x'])!.wires.has('V_x')).toBe(false);
+    expect(solvedWiring(linesOf(viaP), () => demo, ['V_x'])!.wires.has('V_x')).toBe(false);
   });
 
   it('relates nothing through a device whose direction its table cannot give', () => {
     // A p device on a table whose vgs axis holds both signs: its voltages have no direction, so
     // nothing reached through it, and x is the level of V_x through the n device alone.
     const both = generateDemoDevice({ vgs: { min: -0.5, max: 1.8, step: 0.1 } });
-    const read = solvedWiring(doc, (chain) => (chain[0]?.name === 'p' ? both : demo), ['V_x'])!;
+    const read = solvedWiring(linesOf(doc), (chain) => (chain[0]?.name === 'p' ? both : demo), [
+      'V_x',
+    ])!;
     expect(read.wires.get('V_x')?.wires).toEqual(['x']);
     expect(read.forms.get('x')?.length).toBeGreaterThan(0);
   });
 
   it('reads nothing of a sheet that names no wiring', () => {
-    expect(solvedWiring({ ...doc, nodes: 'none', levels: undefined }, () => demo, ['V_x'])).toBe(
-      undefined,
-    );
+    expect(
+      solvedWiring(linesOf({ ...doc, nodes: 'none', levels: undefined }), () => demo, ['V_x']),
+    ).toBe(undefined);
   });
 });
 

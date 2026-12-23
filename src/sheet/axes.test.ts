@@ -47,20 +47,17 @@ const renamedId = (id: string): string => {
 /** Every number and word a range end answers with, apart from its name and the prose that quotes
  *  the name. */
 const endFacts = (e: RangeEndReport): unknown => ({
-  state: e.state,
   set: e.set,
   solved: e.solved,
   error: e.error,
   verdict: e.verdict?.verdict,
   checks: e.checks.map((c) => [c.id, c.status, c.margin, c.rawMargin, c.lhsValue, c.rhsValue]),
   warnings: e.warnings.map((w) => [w.rule, w.severity]),
-  blocks: e.blocks?.map((b) => [b.name, b.feasible, b.provides]),
+  blocks: e.blocks?.map((b) => [b.name, b.verdict?.verdict, b.provides]),
 });
 
 /** A result's answer, with each corner renamed to the named end it replaces. */
 const facts = (r: SheetResult): unknown => ({
-  feasible: r.feasible,
-  complies: r.complies,
   verdict: r.verdict?.verdict,
   values: r.values,
   checks: r.checks.map((c) => [renamedId(c.id), c.status, c.margin, c.rawMargin]),
@@ -97,8 +94,7 @@ const ekv = ekvTable();
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
 const notRun = (r: SheetResult): boolean =>
-  (r.rangeEnds ?? []).length > 0 &&
-  r.rangeEnds!.every((e) => e.state === 'not-run' && e.checks.length === 0);
+  (r.rangeEnds ?? []).length > 0 && r.rangeEnds!.every((e) => !e.verdict && e.checks.length === 0);
 
 const axisErrors = (doc: SheetDoc): string[] =>
   validateSheet(doc)
@@ -163,7 +159,6 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     const res = runSheet(doc, table, undefined, REFS);
     expect(notRun(res)).toBe(true);
     expect(res.verdict?.verdict).toBe(base.verdict?.verdict);
-    expect(res.feasible).toBe(base.feasible);
   });
 
   it('two axes that read each other are a cycle, named by both', () => {
@@ -208,16 +203,16 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     });
     expect(axisErrors(doc)).toEqual([]);
     const res = runSheet(doc, dev);
-    expect(res.rangeEnds?.map((e) => [e.name, e.state])).toEqual([
-      ['S=lo,V=lo', 'no-answer'],
-      ['S=lo,V=hi', 'no-answer'],
-      ['S=hi,V=lo', 'complies'],
-      ['S=hi,V=hi', 'complies'],
+    expect(res.rangeEnds?.map((e) => [e.name, e.verdict?.verdict])).toEqual([
+      ['S=lo,V=lo', 'undetermined'],
+      ['S=lo,V=hi', 'undetermined'],
+      ['S=hi,V=lo', 'compliant'],
+      ['S=hi,V=hi', 'compliant'],
     ]);
     // The V axis is empty along the whole S = lo row, so both of its corners say so.
     for (const e of res.rangeEnds!.slice(0, 2))
       expect(e.error).toMatch(/low end lies above its high end/);
-    // A corner that has no answer still says which corner it is.
+    // An undetermined corner still says which corner it is.
     expect(res.rangeEnds?.[0].corner?.map((c) => [c.param, c.end])).toEqual([
       ['S', 'lo'],
       ['V', 'lo'],
@@ -312,9 +307,8 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     const doc = mk();
     doc.params.find((p) => p.name === 'V')!.value = 50; // y = 50 is beyond x's range
     const res = runSheet(doc, dev);
-    expect(res.feasible).toBe(false);
-    expect(res.rangeEnds?.every((e) => e.state === 'not-run')).toBe(true);
-    expect(res.rangeEnds?.some((e) => e.checks.length > 0)).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(notRun(res)).toBe(true);
   });
 
   it('a design value outside its own axis is a warning, and every corner runs', () => {
@@ -327,7 +321,7 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     expect(found[0].message).toContain('CM_dc');
     const res = runSheet(doc, table, undefined, REFS);
     expect(res.rangeEnds?.map((e) => e.name)).toEqual(['CM_dc=lo', 'CM_dc=hi']);
-    expect(res.rangeEnds?.every((e) => e.state !== 'not-run')).toBe(true);
+    expect(res.rangeEnds?.every((e) => e.verdict)).toBe(true);
   });
 
   it('a sweep asks every corner when checked, and is the design point alone when not', () => {
@@ -373,7 +367,7 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     expect({ ...off, range: undefined }).toEqual({ ...bare, range: undefined });
   });
 
-  it('a map asks every corner per cell when checked, and is today’s map when not', () => {
+  it('a map asks every corner per cell when checked, and is the plain map when not', () => {
     const doc = mk();
     const on = sweepSheet2(doc, 'x_floor', 'slack', dev, 3, undefined, undefined, {
       range: 'checked',
@@ -382,8 +376,8 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     expect(on.range).toBe('checked');
     expect(on.rangeEnds?.flat().map((cell) => cell.length)).toEqual(Array(9).fill(4));
     expect(on.rangeEnds?.[0][0].map((e) => e.name)).toEqual(rangePoints(doc).map((p) => p.name));
-    // Feasibility is the design point's either way.
-    expect(on.feasible).toEqual(off.feasible);
+    // A cell's verdict is the design point's either way.
+    expect(on.verdicts).toEqual(off.verdicts);
     expect(off.range).toBe('not-checked');
     expect(off.rangeEnds).toBeUndefined();
     // Asked at every corner, a cell's limiting margin is never looser than the design point's.

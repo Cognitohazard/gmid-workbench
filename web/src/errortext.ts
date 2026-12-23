@@ -9,8 +9,10 @@ import {
   formatDisplay,
   formatQuantity,
   marginText,
+  millivoltText,
   tableErrorShare,
   type ReadBetween,
+  type Region,
   type Shift,
   type TableError,
   type TableErrorGap,
@@ -70,28 +72,32 @@ export interface WithinError {
   readonly limit: number;
   readonly error: TableError;
   readonly unit?: string;
+  /** The region that the check requires of a transistor. Its margin reads in millivolts. */
+  readonly region?: Region;
 }
 
-/** The two as a row writes them, `+0.4 %` and `1.1 %`, with the digits that keep the margin the
- *  smaller of them. Against a limit of 0 there is no percentage, so both are in their own unit. */
-export function withinTexts({ margin, limit, error, unit }: WithinError): {
+/** The two as a row writes them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the margin of a
+ *  region check, with the digits that keep the margin the smaller of them. Against a limit of 0
+ *  there is no percentage, so both are in their own unit. */
+export function withinTexts({ margin, limit, error, unit, region }: WithinError): {
   margin: string;
   error: string;
 } {
-  if (limit === 0) {
+  if (limit === 0 && !region) {
     const text = (v: number): string =>
       formatDisplay(Number(v.toPrecision(2)), unit, undefined, false, true);
     return { margin: text(margin), error: text(error.error) };
   }
-  const [m, e] = [margin, error.error].map((v) => (v / Math.abs(limit)) * 100);
+  const [m, e] = [margin, error.error].map((v) => (region ? v * 1e3 : (v / Math.abs(limit)) * 100));
   const read = (t: string): number => Math.abs(parseFloat(t.replace('−', '-')));
-  const plain = marginText(margin / Math.abs(limit));
-  const short = percent(e / 100);
+  const plain = region ? millivoltText(margin, true) : marginText(margin / Math.abs(limit));
+  const short = region ? millivoltText(error.error) : percent(e / 100);
   if (read(plain) < read(short)) return { margin: plain, error: short };
   let digits = 2;
   while (digits < 6 && Number(Math.abs(m).toPrecision(digits)) >= Number(e.toPrecision(digits)))
     digits++;
-  const text = (v: number): string => `${Number(v.toPrecision(digits))}${UNIT_SPACE}%`;
+  const text = (v: number): string =>
+    `${Number(v.toPrecision(digits))}${UNIT_SPACE}${region ? 'mV' : '%'}`;
   return { margin: `${m < 0 ? '−' : '+'}${text(Math.abs(m))}`, error: text(e) };
 }
 
@@ -102,8 +108,9 @@ const AXIS_WORDS: Readonly<Record<string, string>> = {
   vsb: 'V_SB',
   vgs: 'V_GS',
 };
-const axisWord = (axis: string): string => AXIS_WORDS[axis] ?? axis;
-const at = (v: number, axis: string): string => formatQuantity(v, axisUnit(axis));
+export const axisWord = (axis: string): string => AXIS_WORDS[axis] ?? axis;
+/** A place on an axis, with its unit. */
+export const axisText = (v: number, axis: string): string => formatQuantity(v, axisUnit(axis));
 
 /** A sentence of this file as safe HTML, with its voltages typeset. */
 export const typeset = (text: string): string =>
@@ -132,12 +139,13 @@ export function sourceLines(
 ): string[] {
   const { axis } = most;
   const word = axisWord(axis);
-  const range = device && `${at(device.points[0], axis)} and ${at(device.points[1], axis)}`;
+  const range =
+    device && `${axisText(device.points[0], axis)} and ${axisText(device.points[1], axis)}`;
   const from = !device
     ? `reading ${axis === 'l' ? 'the length' : word} between table points`
     : alone
-      ? `reading ${axis === 'l' ? 'the length' : word} at ${at(device.at, axis)}, between table points at ${range}`
-      : `${devicesWord([device.device])}, whose ${word} of ${at(device.at, axis)} is between table points at ${range}`;
+      ? `reading ${axis === 'l' ? 'the length' : word} at ${axisText(device.at, axis)}, between table points at ${range}`
+      : `${devicesWord([device.device])}, whose ${word} of ${axisText(device.at, axis)} is between table points at ${range}`;
   // A length between two stored ones may not help, because a model changes at certain lengths. The
   // length that a device uses always does.
   const lengths = device
@@ -146,8 +154,8 @@ export function sourceLines(
   const add =
     axis === 'l'
       ? lengths.length === 1
-        ? `Add a length of ${at(lengths[0], axis)} to the table.`
-        : `Add the lengths ${andWords(lengths.map((l) => at(l, axis)))} to the table.`
+        ? `Add a length of ${axisText(lengths[0], axis)} to the table.`
+        : `Add the lengths ${andWords(lengths.map((l) => axisText(l, axis)))} to the table.`
       : device
         ? `Add a ${word} step between ${range} to the table.`
         : `Add ${word} steps to the table.`;
@@ -175,7 +183,7 @@ export function gapText(gap: TableErrorGap, alone = false): string | undefined {
       return (
         `The table error leaves out ${word} of ${devicesWord(gap.devices, alone)}, because ` +
         `${gap.devices.length === 1 ? 'its' : 'their'} ${word} is below the first table step of ` +
-        `${at(Math.abs(gap.step), gap.axis)}.`
+        `${axisText(Math.abs(gap.step), gap.axis)}.`
       );
     }
     case 'no-result':

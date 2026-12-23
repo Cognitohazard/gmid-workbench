@@ -6,9 +6,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet, validateSheet } from './index';
-import { cornerCheckDoc } from './coverage';
+import { asRead, heldDocument } from './lines.fixtures';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
-import { structuralDiodes } from './nodes';
 import { resolvedSheet } from './resolve';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
@@ -42,7 +41,7 @@ const expected = (sets: string[][], names: readonly string[]): Record<string, Fo
   );
 
 /** The document the engine evaluates at the design point: resolved, diodes read from the wires. */
-const evaluated = (doc: SheetDoc): SheetDoc => structuralDiodes(resolvedSheet(doc, REFS).doc);
+const evaluated = (doc: SheetDoc): SheetDoc => asRead(resolvedSheet(doc, REFS).doc);
 
 /** The analysis's sets cut to the sheet's own params: those the engine solves, and in a
  *  corner check the holds too. */
@@ -84,7 +83,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       const found = settled(res.items);
       expect(found, file).toEqual(expected(design, Object.keys(found)));
       // Each range end evaluates the design held, read as the analysis reads it in verify mode.
-      const held = cornerCheckDoc(evaluated(doc), res).doc;
+      const held = heldDocument(evaluated(doc), res).doc;
       const heldSets = ownSets(doc, 'verify');
       expect(searchOrder(held), file).toEqual(heldSets);
       for (const e of res.rangeEnds ?? []) {

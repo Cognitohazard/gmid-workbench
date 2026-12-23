@@ -10,6 +10,7 @@ import {
   CHECK_OPS,
   DEVICE_NAMES,
   engineSolved,
+  expressionSites,
   failedParams,
   finds,
   isConstantName,
@@ -24,6 +25,7 @@ import {
   type CheckResult,
   type Region,
   type SheetBlockReport,
+  type SheetCheck,
   type SheetDoc,
   type SheetResult,
   type SheetVar,
@@ -33,6 +35,7 @@ import {
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
 import { syntaxAt } from '../expr';
 import { STRUCTURE, type StructureFinding } from './gate';
+import { unitsNotChecked } from './units';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -212,12 +215,27 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     const c = res.withheld?.[name];
     return c === undefined ? undefined : [onOf(written, refOfCause(res, c))];
   };
+  // One item for each name, so a name declared twice, which the structure gate withholds, is one
+  // item.
+  const listed = new Set<string>();
+  const again = (name: string): boolean => listed.has(name) || !listed.add(name);
 
   // The searches. A param whose value is not a finite number is failed here, as the list is
   // built, so that what reads it is withheld on it; validation's finding about it, which names the
   // field, takes its place (withFindings).
   for (const p of doc.params) {
+    if (again(p.name)) continue;
     if (!engineSolved(p) && !p.hold) {
+      if (res.withheld?.[p.name] === STRUCTURE) {
+        out.push({
+          kind: 'value',
+          path: [],
+          name: p.name,
+          status: 'withheld',
+          on: withheldOn(p.name) as WithheldOn[],
+        });
+        continue;
+      }
       // A param whose half-written relation cannot be solved is never read at its stored value.
       if (res.unsearched?.[p.name] !== undefined) {
         out.push({
@@ -341,6 +359,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
 
   // The equations, in document order, so what one reads of another is already listed.
   for (const e of doc.equations) {
+    if (again(e.name)) continue;
     if (Number.isFinite(res.values[e.name])) {
       out.push({ kind: 'value', path: [], name: e.name, status: 'ok' });
       continue;
@@ -465,8 +484,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     );
   }
 
-  out.push(...blockItems);
-  return out;
+  return [...markAdvisory(doc, out), ...blockItems];
 }
 
 const isRegion = (r: unknown): r is Region => r === 'saturation' || r === 'triode';
@@ -1234,9 +1252,9 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   // Errors that already have their item, written where they were raised: a failed search, an
   // equation that gives no number, a block whose values from its parent did not resolve.
   'sheet-solve': 'covered',
-  'sheet-structure': 'never-an-error',
   'sheet-nonfinite': 'covered',
   'sheet-block-param': 'covered',
+  'sheet-structure': 'covered',
   'sheet-array': 'never-an-error',
   'sheet-assumption': 'never-an-error',
   'sheet-collision': 'never-an-error',
@@ -1257,6 +1275,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
   'sheet-undeclared': 'never-an-error',
+  'sheet-units': 'never-an-error',
 };
 
 /** The cause an error finding gives the item it is about, by its rule (FINDING_CAUSES). */
@@ -1397,12 +1416,12 @@ export function withFindings(
     );
     const prior = out[at];
     if (at < 0) out.push({ ...ref, status: 'failed', cause });
-    else
-      out[at] = {
-        ...ref,
-        status: 'failed',
-        cause: prior.status === 'failed' ? nextCause(prior.cause, cause) : cause,
-      };
+    else {
+      const next = prior.status === 'failed' ? nextCause(prior.cause, cause) : cause;
+      // An item that keeps its cause keeps what that cause decides (Status.advisory).
+      if (prior.status !== 'failed' || next !== prior.cause)
+        out[at] = { ...ref, status: 'failed', cause: next };
+    }
   }
   return out;
 }
@@ -1575,8 +1594,9 @@ export function standingFindings(
 }
 
 /** Whether a finding is a note on a value that was calculated: a warning, except for a name that is
- *  not defined. */
-const isNote = (w: QAWarning): boolean => w.severity !== 'error' && w.rule !== 'sheet-undeclared';
+ *  not defined or an equation that gives no number. */
+const isNote = (w: QAWarning): boolean =>
+  w.severity !== 'error' && w.rule !== 'sheet-undeclared' && w.rule !== 'sheet-nonfinite';
 
 /** A validation finding in the words of its cause, where its data say what is wrong and how, or that
  *  a device states no drain voltage; any other finding as validation wrote it. A reader with no run
@@ -1625,6 +1645,7 @@ export function withValidation(
           findings: res.nodes.findings + structural,
         }
       : res.nodes;
+  const notChecked = unitsNotChecked(doc);
   return {
     ...res,
     warnings: [
@@ -1637,6 +1658,7 @@ export function withValidation(
       ...standingFindings(doc, items, res.warnings, pre),
     ],
     ...(nodes ? { nodes } : {}),
+    ...(notChecked.length ? { unitsNotChecked: notChecked } : {}),
   };
 }
 
@@ -1690,16 +1712,6 @@ export function givesValue(
   return res.withheld?.[name] === undefined && res.values[name] !== undefined;
 }
 
-/** Every string a part of an entry holds, at any depth. */
-const stringsIn = (x: unknown): string[] =>
-  typeof x === 'string'
-    ? [x]
-    : Array.isArray(x)
-      ? x.flatMap(stringsIn)
-      : x !== null && typeof x === 'object'
-        ? Object.values(x).flatMap(stringsIn)
-        : [];
-
 /** The names an expression reads, or none where it does not parse. */
 const readsOf = (expr: string): readonly string[] => {
   try {
@@ -1709,41 +1721,78 @@ const readsOf = (expr: string): readonly string[] => {
   }
 };
 
+/** The equations of a sheet that something reads, directly or through other equations: a value that
+ *  the sheet provides, one of `checks`, or any other expression of the sheet (expressionSites). */
+function readEquations(doc: SheetDoc, checks: readonly SheetCheck[]): ReadonlySet<string> {
+  const read = new Set<string>(Array.isArray(doc.provides) ? doc.provides : []);
+  const byName = new Map<string, readonly string[]>();
+  for (const { exprs, equation, check } of expressionSites(doc)) {
+    const names = exprs.flatMap(readsOf);
+    if (equation) byName.set(equation.name, names);
+    else if (!check || checks.includes(check)) for (const n of names) read.add(n);
+  }
+  // What a read equation reads is read too. A set also visits what is added to it on the way.
+  for (const n of read) for (const m of byName.get(n) ?? []) read.add(m);
+  return new Set([...byName.keys()].filter((n) => read.has(n)));
+}
+
+const checksOf = (doc: SheetDoc): readonly SheetCheck[] =>
+  Array.isArray(doc.checks) ? doc.checks : [];
+
 /**
  * The equations of a sheet that no requirement and no output reads, directly or through other
- * equations: no check, no value it provides, no relation it solves or holds, no device, block,
- * level, element, analysis or range end reads them. Whether such a value, where it fails or is
- * withheld, makes the verdict undetermined or only shows as not calculated is not yet ruled
- * (OPEN_RULINGS.unreadValue); this is the one place that says which values it is about.
+ * equations (readEquations). Whether such a value, where it fails or is withheld, makes the verdict
+ * undetermined or only shows as not calculated is not yet ruled (OPEN_RULINGS.unreadValue); this is
+ * the one place that says which values it is about.
  */
 export function unreadValues(doc: SheetDoc | undefined): ReadonlySet<string> {
   if (!doc || !Array.isArray(doc.equations)) return new Set();
-  const list = <T>(x: readonly T[] | undefined): readonly T[] => (Array.isArray(x) ? x : []);
-  const read = new Set<string>(list(doc.provides));
-  const sources: unknown[] = [
-    list(doc.checks).map((c) => [c?.lhs, c?.rhs]),
-    list(doc.params).map((p) => [p?.designConstraint, p?.solveFor, p?.hold]),
-    doc.givens,
-    list(doc.blocks).map((b) => b?.params),
-    doc.levels,
-    doc.elements,
-    doc.analyses,
-    list(doc.operatingRange).map((e) => e?.set),
-    list(doc.operatingAxes).map((a) => [a?.lo, a?.hi]),
-  ];
-  for (const text of stringsIn(sources)) for (const n of readsOf(text)) read.add(n);
-  // What a read equation reads is read too, as far as the equations go.
-  const byName = new Map(doc.equations.map((e) => [e?.name, e?.expr]));
-  const queue = [...read].filter((n) => byName.has(n));
-  while (queue.length) {
-    const expr = byName.get(queue.pop() as string);
-    for (const n of typeof expr === 'string' ? readsOf(expr) : [])
-      if (!read.has(n)) {
-        read.add(n);
-        if (byName.has(n)) queue.push(n);
-      }
-  }
+  const read = readEquations(doc, checksOf(doc));
   return new Set(doc.equations.map((e) => e?.name).filter((n) => !read.has(n)));
+}
+
+/** The equations of a sheet that only advisory requirements read, directly or through other
+ *  equations. Where one gives no number, it decides nothing, as those requirements decide nothing
+ *  (Status.advisory). */
+export function advisoryValues(doc: SheetDoc): ReadonlySet<string> {
+  const checks = checksOf(doc);
+  const deciding = checks.filter((c) => c?.kind !== 'advisory');
+  if (deciding.length === checks.length) return new Set();
+  const read = readEquations(doc, deciding);
+  return new Set([...readEquations(doc, checks)].filter((n) => !read.has(n)));
+}
+
+/** A sheet's own items with each one that decides nothing marked (Status.advisory): an advisory
+ *  requirement that fails or gives no number, an equation with no number that only such
+ *  requirements read, and an equation withheld only on such equations. An entry that is not well
+ *  formed, or that the statements of the sheet do not determine, is a problem of the sheet itself,
+ *  so it is not marked. */
+function markAdvisory(doc: SheetDoc, items: readonly Item[]): Item[] {
+  const malformed = (i: Item): boolean =>
+    i.status === 'failed' &&
+    (i.cause.kind === 'not-read' ||
+      i.cause.kind === 'not-determined' ||
+      (i.cause.kind === 'cannot-evaluate' && i.cause.data.why === 'syntax'));
+  const open = items.filter((i) => i.path.length === 0 && i.status !== 'ok' && !malformed(i));
+  if (!open.some((i) => i.kind === 'requirement' || i.kind === 'value')) return [...items];
+  const advisory = new Set(checksOf(doc).flatMap((c) => (c?.kind === 'advisory' ? [c.id] : [])));
+  const values = open.some((i) => i.kind === 'value') ? advisoryValues(doc) : new Set<string>();
+  const byRule = open.filter((i) => (i.kind === 'requirement' ? advisory : values).has(i.name));
+  const quiet = new Set(byRule.filter((i) => i.kind === 'value').map((i) => i.name));
+  // An equation that waits only on those decides nothing either, also where nothing reads it. A
+  // critical requirement that reads it would read those too, and then none of them is in `quiet`.
+  const waiting = open.filter(
+    (i) =>
+      i.kind === 'value' &&
+      i.status === 'withheld' &&
+      i.on.every((o) => !o.frame && o.kind === 'value' && o.path.length === 0 && quiet.has(o.name)),
+  );
+  const marked = new Set([...byRule, ...waiting]);
+  return items.map((i) =>
+    i.status !== 'ok' && marked.has(i) && (i.kind === 'requirement' || i.kind === 'value')
+      ? { ...i, advisory: true as const }
+      : i,
+  );
 }
 
 /** Whether a list is the one of a range end the engine does not calculate because the design point
@@ -1753,16 +1802,18 @@ export const isNotCalculated = (items: readonly Item[]): boolean =>
   items[0].status === 'withheld' &&
   items[0].on.some((o) => o.frame === 'design');
 
-/** The verdict of a range end, from its list, sized design's words (sizedVerdictOf). Absent where the
- *  engine did not calculate the end: its list is one sheet item that is not ok, withheld on the
- *  design point (notCalculated) or failed because its `set` does not resolve; or its own entry is
- *  not well formed (endEntryNotWellFormed), wherever its sheet item is in the list. */
+/** The verdict of a range end, from its list, in a sized design's words (sizedVerdictOf). An end
+ *  whose own entry gives no values to run at has one sheet item, failed, so it is undetermined.
+ *  Absent where the engine did not calculate the end: its list waits on the design point
+ *  (isNotCalculated), or its own entry is not well formed (endEntryNotWellFormed), wherever its sheet
+ *  item is in the list. */
 export function endVerdict(
   items: readonly Item[] | undefined,
   doc: SheetDoc | undefined,
 ): Verdict<SizedVerdict> | undefined {
   if (!items?.length) return undefined;
-  if (items.length === 1 && items[0].kind === 'sheet' && items[0].status !== 'ok') return undefined;
+  if (items.length === 1 && items[0].kind === 'sheet' && items[0].status === 'withheld')
+    return undefined;
   // An end whose own entry is not well formed is not calculated, though the engine ran it.
   if (endEntryNotWellFormed(items)) return undefined;
   return sizedVerdictOf(items, unreadValues(doc));

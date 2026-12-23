@@ -14,6 +14,7 @@ import {
   selectCondition,
   selectTable,
   splitAcrossLines,
+  sheetSide,
   sheetTab,
 } from './helpers';
 
@@ -42,8 +43,8 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   );
   await sat.locator('[data-note-toggle="input-sat-margin"]').click();
   await expect(sp.locator('[data-note="input-sat-margin"]')).toContainText('relation min(');
-  // A check over a name reads as written.
-  await expect(sp.locator('[data-check-sub="gain-spec"] .rrel')).toHaveText(/^Av ≥ Av/);
+  // A check over a name reads as written. The distance around the sign is no text.
+  await expect(sp.locator('[data-check-sub="gain-spec"] .rrel')).toHaveText(/^Av≥Av/);
 
   // A field shows its value with the prefix only; its label carries the unit.
   await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
@@ -236,10 +237,10 @@ test('a feasible headline names each corner that gave no answer, and why', async
   await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   const lead = sp.locator('[data-verdict-sentence] .slead');
-  // The clause names the tightest of the Requirements group — the offset, though a physical limit
-  // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
+  // The line names the tightest of the Requirements group, the offset, though a physical limit
+  // (the common mode, +10 %) is nearer its own.
   await expect(lead).toContainText(
-    /^Feasible at tt: every requirement holds at the design point; the tightest is offset, 16\.16\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
+    /^\s*Feasible at tt\s+tightest offset \+19\u00a0%\s+least headroom \w+\s+\d+\u00a0mV/,
   );
   const tight = lead.locator('[data-tightest]');
   await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
@@ -332,28 +333,127 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
   expect(page_.scroll).toBeLessThanOrEqual(page_.view);
 });
 
-test('sheet panel: a corner chip says an advisory fails there, and keeps its verdict word', async ({
+test('sheet panel: a corner chip counts the advisory targets missed there, and keeps its verdict word', async ({
   page,
 }) => {
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
-  // The input headroom is advisory, and it fails only at the top of the common-mode range.
+  // As an advisory requirement, the input headroom fails only at the top of the common-mode range.
+  await sp.locator('[data-critical="input-sat-margin"]').uncheck();
   const chip = sp.locator('.sedge[data-range-end]', { has: page.locator('[data-advisory-fails]') });
   await expect(chip).toHaveCount(1);
-  await expect(chip.locator('[data-advisory-fails]')).toHaveText('✗ 1 advisory fails');
+  await expect(chip.locator('[data-advisory-fails]')).toHaveText('✗ 1 target missed');
   await expect(chip).toContainText('CM_dc = 1.35 V');
   await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('.sedge[data-design-point] [data-advisory-fails]')).toHaveCount(0);
-  // With the offset met, the chip is compliant, and still says the advisory fails there.
+  // With the offset met, the chip is compliant, and still says that a target is missed there.
   const vos = sp.locator('.svar[data-param="vos_target"] .num');
   await vos.fill('30m');
   await vos.press('Enter');
   await expect(chip).toHaveAttribute('data-verdict', 'compliant');
-  await expect(chip).toContainText('compliant · ✗ 1 advisory fails ·');
+  await expect(chip).toContainText('compliant · ✗ 1 target missed ·');
 });
 
-test('a sized design that complies with a corner open says its requirements hold with its design values', async ({
+test('sheet panel: the critical box decides what a miss does, and stays after a reload', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  const sp = await fiveT(page);
+  // Meet every target except the GBW, at each end of the common-mode range.
+  for (const [name, v] of [
+    ['vos_target', '30m'],
+    ['CM_hi', '1.25'],
+    ['GBW_target', '100M'],
+  ]) {
+    const f = sp.locator(`.svar[data-param="${name}"] .num`);
+    await f.fill(v);
+    await f.press('Enter');
+  }
+  const badge = sp.locator('[data-feasibility]');
+  const sentence = sp.locator('[data-verdict-sentence]');
+  const row = sp.locator('.srules tr[data-check="gbw-spec"]');
+  const box = row.getByRole('checkbox', { name: 'GBW is critical' });
+
+  // Advisory: the design is feasible, the headline names the miss, and its name opens the row.
+  await box.uncheck();
+  await expect(badge).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sentence).toContainText(
+    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s*$/,
+  );
+  await expect(row).not.toHaveClass(/hl/);
+  const missed = await sentence.innerText();
+  await sentence.locator('[data-ref="requirement::gbw-spec"]').click();
+  await expect(row).toBeInViewport();
+
+  // The setting is stored with the sheet.
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(box).not.toBeChecked();
+  await expect(sentence).toHaveText(missed);
+
+  // Critical: the same miss makes the design non-compliant, and the headline gives its margin.
+  await box.focus();
+  await page.keyboard.press('Space');
+  await expect(box).toBeChecked();
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(sentence).toContainText(
+    /^\s*Non-compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz −\d+\u00a0%/,
+  );
+  await expect(row).toHaveClass(/hl/);
+
+  // Of two missed advisory targets, the line names the one missed at the design point, and the
+  // count opens the row of the other.
+  await box.uncheck();
+  await sp.locator('[data-critical="input-sat-margin"]').uncheck();
+  const hi = sp.locator('.svar[data-param="CM_hi"] .num');
+  await hi.fill('1.35');
+  await hi.press('Enter');
+  await expect(sentence).toContainText(
+    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s+1 more\s*$/,
+  );
+  await sentence.locator('[data-more-missed]').click();
+  await expect(sp.locator('[data-item="requirement::input-sat-margin"]')).toHaveClass(/sflash/);
+});
+
+test('sheet panel at 400 px: the critical box stands at the right end of the name, and works', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await loadDemoPair(page);
+  const sp = await fiveT(page);
+  await sheetSide(sp, 'result');
+  const row = sp.locator('.srules tr[data-check="offset-spec"]');
+  const box = row.getByRole('checkbox', { name: 'offset is critical' });
+  await expect(box).toBeChecked();
+  const at = await row.evaluate((r) => {
+    const rect = (q: string) => r.querySelector(q)!.getBoundingClientRect();
+    const [name, value, input] = [rect('.rid'), rect('.rnum'), rect('input')];
+    return {
+      tap: rect('.rcrit label').width,
+      sameLine: input.top < name.bottom && input.bottom > name.top,
+      below: value.top >= name.bottom - 1,
+      right: input.right,
+      row: r.getBoundingClientRect().right,
+    };
+  });
+  expect(at.sameLine).toBe(true);
+  expect(at.below).toBe(true);
+  expect(at.row - at.right).toBeLessThan(20);
+  expect(at.row).toBeLessThanOrEqual(400);
+  // A finger needs room around the box, or it hits the name of the row.
+  expect(at.tap).toBeGreaterThanOrEqual(40);
+  // The offset is the one target that this design misses at its design point.
+  await box.uncheck();
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('offset');
+  const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  expect(wide[0]).toBeLessThanOrEqual(wide[1]);
+});
+
+test('a sized design that complies with a corner open gives its values and names the open corner', async ({
   page,
 }) => {
   await page.goto('/');
@@ -388,11 +488,10 @@ test('a sized design that complies with a corner open says its requirements hold
     'ss · −40\u00a0°C, with the hardware sized at tt',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
-  // The sized design is not the design point it was sized at: its requirements hold with its
-  // design values, and the open corner is said apart.
+  // The line names the condition and where the hardware was sized, and says the open corner apart.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^Compliant at ss\u00a0·\u00a0−40\u00a0°C, with the hardware sized at tt: every requirement holds with its design values\./,
+    /^\s*Compliant at ss, −40\u00a0°C, with the hardware sized at tt\s+tightest \w+ \+\d+\u00a0%/,
   );
   await expect(lead).not.toContainText('design point');
   await expect(lead.locator('[data-open-corner]')).toHaveText(

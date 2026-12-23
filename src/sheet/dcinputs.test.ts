@@ -8,8 +8,9 @@ import { compileExpr } from '../derive';
 import { additiveCoefficient } from '../expr';
 import { dcInputs, EXAMPLES, exprRoots, runSheet, validateSheet } from './index';
 import { reachedGivens } from './validate';
-import { searchOrder } from './structure';
+import { searchOrder, searchOrderOfLines } from './structure';
 import { cornerCheckShape } from './coverage';
+import { linesOf } from './lines';
 import { holdAsConstraint, holds, rangePoints } from './types';
 import { GIVENS_FLAGS, type SheetGivens, type SheetDoc, type SheetVar } from './types';
 import { loadLibrary, REFS, sheet, table, notACircuit } from './library.fixtures';
@@ -309,7 +310,7 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
     const res = runSheet(doc, table);
     expect(res.sizing?.ok, res.sizing?.error).toBe(true);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.sizing!.W / table.meta.W!).toBeCloseTo(4, 12);
   });
 
@@ -557,10 +558,9 @@ describe('hold — the solve order is checked on the document a range end really
     // there the cascode reads no tail at all: two sets of one, the node, then the tail.
     expect(errors(stack({ hold: 'V_a + casc__vgs' }))).toEqual([]);
     expect(searchOrder(stack({ hold: 'V_a + casc__vgs' }))).toEqual([['V_tail']]);
-    expect(searchOrder(cornerCheckShape(stack({ hold: 'V_a + casc__vgs' })))).toEqual([
-      ['V_a'],
-      ['V_tail'],
-    ]);
+    expect(
+      searchOrderOfLines(cornerCheckShape(linesOf(stack({ hold: 'V_a + casc__vgs' })))),
+    ).toEqual([['V_a'], ['V_tail']]);
   });
 
   it('refuses nothing across levels: a child solves its own inside every probe of its parent', () => {
@@ -596,7 +596,7 @@ describe('hold — the solve order is checked on the document a range end really
     };
     expect(errors(doc)).toEqual([]);
     expect(searchOrder(doc)).toEqual([['P']]);
-    expect(searchOrder(cornerCheckShape(doc))).toEqual([['P']]);
+    expect(searchOrderOfLines(cornerCheckShape(linesOf(doc)))).toEqual([['P']]);
   });
 
   it('counts a held expression among the expressions a sheet reads', () => {

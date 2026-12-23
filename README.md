@@ -21,7 +21,7 @@ The same equations and tables make four more features possible:
 
 **General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. Each quantity is as accurate as the simulator that made the tables. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
 
-**Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every requirement, and it names the requirement that sets the value.
+**Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
 
 **Performance limits.** The proof of a limit uses only the equations of the sheet and the tables. For a target beyond the limit, the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
 
@@ -42,10 +42,10 @@ The last two effects are minor. They remain here only where a circuit has two va
 
 The points on convergence and proof hold for one value, or for two values that depend on each other. Three or more such values are found by repeated searches, one value at a time. The searches start from a declared simplified circuit, or from the middle of each range. If the values do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
 
-**Verdicts.** Each evaluation ends in one of five verdicts:
+**Verdicts.** The designer marks each target as critical or advisory, and a physical limit such as saturation is always critical. A missed advisory target is named beside the verdict and does not change it. Each evaluation ends in one of five verdicts:
 
-- Feasible means that a design was found and that it meets each requirement.
-- Non-compliant means that a requirement fails.
+- Feasible means that a design was found and that it meets each critical requirement.
+- Non-compliant means that a critical requirement fails.
 - Infeasible means that a proof excludes every design.
 - Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass.
 - Undetermined means that no design was found and that no proof excludes one. The result gives the reason.
@@ -68,11 +68,14 @@ The points on convergence and proof hold for one value, or for two values that d
 - The picker searches the library for an amplifier topology that meets a given specification.
 - The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
 - The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or typed expression.
+- The headroom of each transistor in saturation shows in millivolts, with its worst value over the corners.
+- The input range gives the lowest and the highest input common-mode voltage that keep every transistor in saturation. It names the transistor that sets each end.
 - The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
 - The netlist comparison lists where a sheet and a schematic differ in connections, device types, mirror ratios or exchanged inputs.
+- The unit check names each expression whose units do not agree, such as a pole in S that is declared in Hz.
 - The importer checks the quality of each table, and it shows each problem as a warning.
 - The table error beside a result estimates how far the number can be off because a device sits between two points of the table.
-- A Node script calls the same core as the app, so engineers and code agents get the same results.
+- A Node script calls the same core as the app, so engineers and code agents get the same results and the same verdict.
 - The app is one HTML file that runs offline in the browser. Characterization data under a non-disclosure agreement stays on the user's machine.
 
 ## Quick start

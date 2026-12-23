@@ -86,12 +86,13 @@ const read = (lo: [number, number, number], hi: [number, number, number]): NoSol
 });
 
 const ok = (kind: Item['kind'], name: string): Item => ({ kind, path: [], name, status: 'ok' });
-const failed = (kind: Item['kind'], name: string, cause: Cause): Item => ({
+const failed = (kind: Item['kind'], name: string, cause: Cause, advisory?: true): Item => ({
   kind,
   path: [],
   name,
   status: 'failed',
   cause,
+  ...(advisory ? { advisory } : {}),
 });
 
 const proved: Cause = {
@@ -147,7 +148,7 @@ group('the verdict, by four rules in order', () => {
     expect(v.failed.map((f) => f.name)).toEqual(['x']);
   });
 
-  it('reads a failing hard requirement as non-compliant, whatever else is not known', () => {
+  it('reads a failing critical requirement as non-compliant, whatever else is not known', () => {
     const v = verdictOf([
       sheet,
       failed('value', 'z', notEvaluated),
@@ -167,6 +168,34 @@ group('the verdict, by four rules in order', () => {
   it('reads every item ok as feasible; an advisory requirement that fails decides nothing', () => {
     expect(verdictOf([sheet, ok('value', 'a'), ok('requirement', 'c')]).verdict).toBe('feasible');
     expect(verdictOf([sheet, failed('requirement', 'adv', softFail)]).verdict).toBe('feasible');
+  });
+
+  it('lists the advisory requirements that fail or give no number beside the verdict', () => {
+    const missed = failed('requirement', 'adv', softFail);
+    const unknown = failed('requirement', 'open', notEvaluated, true);
+    const value = failed('value', 'z', notEvaluated, true);
+    const ref = (name: string) => ({ kind: 'requirement', path: [], name });
+    const v = verdictOf([sheet, ok('requirement', 'c'), missed, unknown, value]);
+    expect(v).toEqual({
+      verdict: 'feasible',
+      failed: [],
+      missed: [{ ...ref('adv'), cause: softFail }],
+      notCalculated: [ref('open')],
+    });
+    // They stand beside every verdict, and never among the items that decide it.
+    const fails = verdictOf([sheet, missed, failed('requirement', 'c', hardFail)]);
+    expect(fails.verdict).toBe('non-compliant');
+    expect(fails.failed.map((f) => f.name)).toEqual(['c']);
+    expect(fails.missed?.map((f) => f.name)).toEqual(['adv']);
+    expect(sizedVerdictOf([sheet, missed])).toMatchObject({
+      verdict: 'compliant',
+      missed: [ref('adv')],
+    });
+    // Neither list is there where it would be empty.
+    expect(Object.keys(verdictOf([sheet, ok('requirement', 'c')])).sort()).toEqual([
+      'failed',
+      'verdict',
+    ]);
   });
 
   it('gives a sheet with no device and no search the word the open ruling holds', () => {
@@ -1068,8 +1097,8 @@ group('the texts of a finding with no item of its own', () => {
       },
     };
     expect(describe(set).lines).toEqual([
-      'Range end lo sets VD to nonsense_name.',
       'At the design point, nonsense_name gives no number.',
+      'Range end lo sets VD to nonsense_name.',
     ]);
     const unrecorded: Item = {
       kind: 'sheet',

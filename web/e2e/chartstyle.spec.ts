@@ -375,13 +375,14 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
       (await entry.getAttribute('data-check'))!,
     );
-  expect(await color('sr-spec')).toBe('var(--s2)');
-  expect(await color('offset-spec')).toBe('var(--s3)');
-  expect(await color('worst margin at CM_dc\u00a0=\u00a01\u00a0V')).toBe('var(--s4)');
+  expect(await color('gbw-spec')).toBe('var(--s2)');
+  expect(await color('pm-spec')).toBe('var(--s3)');
+  expect(await color('sr-spec')).toBe('var(--s4)');
+  expect(await color('offset-spec')).toBe('var(--ink)');
+  expect(await color('worst margin at CM_dc\u00a0=\u00a01\u00a0V')).toBe('var(--ink)');
   expect(await color('worst margin at CM_dc\u00a0=\u00a01.35\u00a0V')).toBe('var(--ink)');
   // Every advisory check is the same muted ink; the physical limits' line is ink.
-  for (const id of ['gbw-spec', 'pm-spec', 'noise-spec', 'input-sat-margin'])
-    expect(await color(id)).toBe('var(--muted)');
+  for (const id of ['noise-spec', 'input-sat-margin']) expect(await color(id)).toBe('var(--muted)');
   const limits = key.locator('[data-key-group="physical"] .kitem');
   await expect(limits).toHaveAttribute('data-line-color', 'var(--ink)');
   // The key draws each line's own width and dash: requirements 2 px in colour, advisory checks and
@@ -390,7 +391,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     'style',
     /border-top: 2px solid var\(--s1\)/,
   );
-  await expect(item('gbw-spec').locator('i')).toHaveAttribute(
+  await expect(item('noise-spec').locator('i')).toHaveAttribute(
     'style',
     /border-top: 1\.5px dashed var\(--muted\)/,
   );
@@ -563,8 +564,9 @@ test('margin chart: the physical limits are one line, the tightest of them, with
   expect(slewLine.beyond).toBeGreaterThan(1);
   expect(slewLine.ties).toBe(0);
   // The envelope is drawn first, under the advisory checks, and the requirements last.
+  const requirements = ['gain', 'GBW', 'phase margin', 'slew rate', 'offset'];
   const kinds = strips.lines.map((l) =>
-    l.name === 'physical limits' ? 0 : ['gain', 'slew rate', 'offset'].includes(l.name) ? 2 : 1,
+    l.name === 'physical limits' ? 0 : requirements.includes(l.name) ? 2 : 1,
   );
   expect(kinds).toEqual([...kinds].sort((a, b) => a - b));
   // Hovering the entry draws every limit faintly and names the binding one with its value.
