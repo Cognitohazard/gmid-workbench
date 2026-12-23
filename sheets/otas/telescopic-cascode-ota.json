@@ -300,12 +300,22 @@
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3.8,
+      "value": 4.5,
       "min": 2.5,
       "max": 10,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the PMOS cascode gate one large |V_GS| below the supply, and the output-side load cascode's source, V_b, that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and raises V_b"
+      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the PMOS cascode gate one large |V_GS| below the supply, and the output-side load cascode's source, V_b, that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_b with it. The default leaves the diode side's NMOS cascode just saturated on a sky130 table at the fast corner and -40 °C"
+    },
+    {
+      "name": "L_cbp",
+      "label": "L of cbp",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
@@ -360,7 +370,7 @@
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbp" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_cbp", "gm_id_ref": "gm_id_cbp" },
       "ports": { "vdd": "vdd", "vb": "vcp" }
     },
     {
@@ -909,7 +919,7 @@
       "name": "swing",
       "expr": "2*min(V_out_dc - (V_a + casc_n__vdsat), (V_b - casc_p__vdsat) - V_out_dc)",
       "unit": "V",
-      "note": "peak-to-peak output swing the PLACED nodes actually leave, symmetric about the output DC: the output can fall to V_a plus the NMOS cascode's vdsat and rise to V_b minus the PMOS cascode's — the idealized stacked-vdsat budget read ~3x optimistic once the nodes were explicit. The bias branches place both nodes: raise gm_id_cbn to lower V_a and lower gm_id_cbp to raise V_b, which widens it"
+      "note": "peak-to-peak output swing the PLACED nodes actually leave, symmetric about the output DC: the output can fall to V_a plus the NMOS cascode's vdsat and rise to V_b minus the PMOS cascode's — the idealized stacked-vdsat budget read ~3x optimistic once the nodes were explicit. The bias branches place both nodes: raise gm_id_cbn to lower V_a and raise gm_id_cbp to raise V_b, which widens it"
     },
     {
       "name": "cgg_in",

@@ -202,9 +202,9 @@ export function dofOf(
 
 /** The voltage of a transistor between each pair of terminals, and the terminals. */
 const PAIRS = {
-  gs: { voltage: 'gate-source voltage', ends: 'gate and the source', key: 'vgs', gain: 'gm' },
-  ds: { voltage: 'drain-source voltage', ends: 'drain and the source', key: 'vds', gain: 'gds' },
-  bs: { voltage: 'source-body voltage', ends: 'source and the body', key: 'vsb', gain: 'gmb' },
+  gs: { voltage: 'gate-source voltage', ends: 'gate and the source', key: 'vgs' },
+  ds: { voltage: 'drain-source voltage', ends: 'drain and the source', key: 'vds' },
+  bs: { voltage: 'source-body voltage', ends: 'source and the body', key: 'vsb' },
 } as const;
 
 /** A statement in words: a voltage of a transistor, the voltage that the sheet imposes on a node, or a
@@ -235,12 +235,14 @@ const differences = (...vs: number[]): string[] =>
 
 /** The warning of a block of loops that does not close. It tells both claims of the loop that misses by
  *  the most, and of the others how many there are and the statements that every loop reads, because a
- *  wrong one is usually among them. `shareOf` gives the change of a transistor's current for each volt
- *  of one of its voltages, as a fraction. */
+ *  wrong one is usually among them. A transistor is at the voltages of its nodes, so a typed voltage
+ *  that is left over moves no size. Where the V_GS that a sizing gives is left over, the sizes are of
+ *  different circuits. `shareOf` gives the change of that transistor's current for each volt of its
+ *  V_GS, as a fraction. */
 function misfitText(
   { loops }: LoopBlock,
   tol: number,
-  shareOf: (s: VoltageStatement) => number | undefined,
+  shareOf: (sized: Level) => number | undefined,
 ): string {
   const failing = loops.filter((l) => Math.abs(l.residual) > tol);
   const [worst, ...others] = [...failing].sort(
@@ -259,7 +261,9 @@ function misfitText(
           `${others.length > 1 ? `all ${failing.length}` : 'both'} loops.`
         : '')
     : '';
-  const opening = 'The wiring does not close, so the sizes do not belong to one circuit.';
+  const opening = failing.some((l) => l.by.gate)
+    ? 'The wiring does not close, so the sizes do not belong to one circuit.'
+    : `The wiring does not close. The sizes follow the nodes, not the typed voltage${others.length ? 's' : ''}.`;
   // Both ends on one node: the statement alone is the loop.
   if (a === b) {
     const [said] = differences(Math.abs(value));
@@ -283,12 +287,11 @@ function misfitText(
   const own = by.terminal?.device;
   const only = rest.every((s) => !s.terminal || s.terminal.device === own) ? own : undefined;
   const said = rest.flatMap((s) => statementOf(s, only) ?? []);
-  const terminals = cycle.filter((s) => s.terminal);
-  const share = terminals.length === 1 ? shareOf(terminals[0]) : undefined;
+  const share = by.gate && rest.every((s) => !s.terminal) ? shareOf(by.gate) : undefined;
   const estimate =
-    share !== undefined
-      ? ` To first order, this changes the current of ` +
-        `${deviceWords(terminals[0].terminal!.device)} by ${percentText(100 * share * Math.abs(residual))}.`
+    share !== undefined && own !== undefined
+      ? ` To first order, this changes the current of ${deviceWords(own)} by ` +
+        `${percentText(100 * share * Math.abs(residual))}.`
       : '';
   return (
     `${opening} ${capital(statementOf(by) ?? 'ground')} puts ${put[0]}. ` +
@@ -656,11 +659,11 @@ function nodesCheck(
   ];
 
   const open = blocks.filter((b) => b.error > closureTol);
-  const shareOf = ({ terminal: t }: VoltageStatement): number | undefined => {
-    const { report, quantities } = pass.sized.get(t?.path ?? '') ?? {};
-    const g = t && quantities?.[PAIRS[t.pair].gain];
-    return g !== undefined && Number.isFinite(g) && report?.id
-      ? g / Math.abs(report.id)
+  const shareOf = ({ path }: Level): number | undefined => {
+    const { report, quantities } = pass.sized.get(path) ?? {};
+    const gm = quantities?.gm;
+    return gm !== undefined && Number.isFinite(gm) && report?.id
+      ? gm / Math.abs(report.id)
       : undefined;
   };
   const allPorts = new Set(flat.sheets.flatMap(portsOf));

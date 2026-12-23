@@ -36,7 +36,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1e-6,
+      "value": 2e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -71,19 +71,27 @@
     },
     {
       "name": "err_target",
-      "label": "gain-error budget",
+      "label": "current error",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
-      "note": "full-scale gain (lambda) error budget"
+      "note": "the largest error of the full-scale current: the random error at the typed number of sigmas, plus the systematic error"
     },
     {
       "name": "match_target",
-      "label": "mismatch budget",
-      "value": 0.02,
+      "label": "accumulated mismatch",
+      "value": 0.5,
       "unit": "1",
       "role": "spec",
-      "note": "worst-case accumulated 1-sigma matching budget across the bank"
+      "note": "the largest accumulated mismatch across the bank at the typed number of sigmas, as a fraction of one element's current. In a converter that switches the elements one by one, one element's current is one LSB, so 0.5 allows half an LSB"
+    },
+    {
+      "name": "n_sigma",
+      "label": "mismatch sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random error that the two error targets have to hold; when a check passes at 3, at least 99.7% of the banks are within its target"
     }
   ],
   "blocks": [
@@ -117,15 +125,27 @@
     },
     {
       "name": "sigma_leg",
-      "expr": "pelgrom_irel(avt, abeta, unit__W, L, gm_id_m)",
+      "expr": "pelgrom_irel(avt, abeta, unit__W, L, unit__gm_id)",
       "unit": "1",
       "note": "one unit element's 1-sigma current spread"
+    },
+    {
+      "name": "sigma_fs",
+      "expr": "sigma_leg*sqrt(1 + 1/N_legs)",
+      "unit": "1",
+      "note": "random 1-sigma error of the full-scale current: the spread of the reference device, and the spread of the elements averaged over the bank"
+    },
+    {
+      "name": "err_max",
+      "expr": "n_sigma*sigma_fs + abs(gain_err)",
+      "unit": "1",
+      "note": "the error of the full-scale current that the target limits: n_sigma standard deviations of the random error, plus the systematic error"
     },
     {
       "name": "sigma_bank",
       "expr": "sigma_leg*sqrt(N_legs)",
       "unit": "1",
-      "note": "worst-case accumulated matching across N_legs unit elements (a square-root-of-N random-walk bound); estimate"
+      "note": "estimate: the 1-sigma mismatch that accumulates across N_legs elements (a square-root-of-N random-walk bound), as a fraction of one element's current"
     }
   ],
   "checks": [
@@ -142,19 +162,19 @@
       "id": "accumulated-matching",
       "label": "accumulated mismatch",
       "kind": "spec",
-      "lhs": "sigma_bank",
+      "lhs": "n_sigma*sigma_bank",
       "op": "<=",
       "rhs": "match_target",
-      "note": "worst-case accumulated unit-element spread must stay within the linearity budget"
+      "note": "the mismatch that accumulates across the bank limits the linearity of a converter"
     },
     {
-      "id": "gain-error",
-      "label": "gain error",
+      "id": "current-error",
+      "label": "current error",
       "kind": "spec",
-      "lhs": "abs(gain_err)",
+      "lhs": "err_max",
       "op": "<=",
       "rhs": "err_target",
-      "note": "the uncascoded bank's full-scale current drifts with the output rail; cascode it if this must be tighter"
+      "note": "the systematic part follows the voltage of the output rail, because the bank has no cascode"
     }
   ],
   "formatVersion": 2,

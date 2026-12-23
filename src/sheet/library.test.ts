@@ -620,7 +620,7 @@ const CONSUMER_GROUP = 'applications/';
 const NAMED_INTERFACE: Readonly<Record<string, readonly string[]>> = {
   'applications/sc-settling-to-ota-spec.json': ['GBW_req', 'A_req', 'SR_req', 'CL_eff'],
   'mirrors-bias/beta-multiplier-bias.json': ['gm_target'],
-  'mirrors-bias/nmos-bias-reference.json': ['W', 'vgs', 'id'],
+  'mirrors-bias/nmos-bias-reference.json': ['W', 'vgs', 'id', 'gm_id'],
   'mirrors-bias/nmos-cascode-bias.json': ['V_c', 'W', 'vgs', 'id'],
   'mirrors-bias/nmos-mirror-output.json': ['id', 'gds', 'W'],
   'mirrors-bias/pmos-bias-diode.json': ['V_b', 'W', 'vgs', 'id'],
@@ -793,7 +793,7 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
         givens: { ...child.givens!, diode: true },
         equations: [],
         checks: child.checks,
-        provides: ['W', 'vgs'],
+        provides: ['W', 'vgs', 'gm_id'],
       };
       return {
         ...doc,
@@ -1087,8 +1087,9 @@ describe('exemplar goldens: CS amp, current-source load', () => {
 });
 
 describe('exemplar goldens: simple current mirror', () => {
-  const res = runSheet(sheet('mirrors-bias/simple-mirror.json'), table, undefined, REFS);
-  // Defaults: I_in 20 µA, K = 4, gm/ID 8, L = 1 µm, output at V_out 0.9 V. The reference
+  const doc = withParams(sheet('mirrors-bias/simple-mirror.json'), { L: 1e-6 });
+  const res = runSheet(doc, table, undefined, REFS);
+  // I_in 20 µA, K = 4, gm/ID 8, L = 1 µm, output at V_out 0.9 V. The reference
   // needs no bias default — it is diode-connected, so the table's vds = vgs diagonal fixes it.
 
   it('sizes the output device at exactly K times the reference width', () => {

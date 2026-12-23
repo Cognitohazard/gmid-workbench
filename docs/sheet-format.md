@@ -1418,12 +1418,15 @@ statements in this order, which is the order that a designer uses:
 
 Within one step, the engine first takes the statement that reads the fewest quantities. The next rule is
 the fewest statements between the node and the imposed one. The names of the nodes and the devices
-decide the rest, so the order of the file changes nothing. A statement never gives a node that it needs
-itself.
+decide the rest, so the order of the file changes nothing. A statement that needs the node itself gives
+it only where no other statement can, as where an imposed voltage reads the width of a device on that
+node. The result then says that the values on the loop depend on one another.
 
 A statement that gives no node is left over. The wiring check compares it once with its two nodes. Where
-they do not agree, the numbers of the design are the ones at the node voltages, and the check raises the
-difference. The check also names a device with a statement that gives no number.
+a typed voltage does not agree with them, the sizes are the ones at the node voltages. Where the
+gate-source voltage that the sizing gives does not agree, the sizes do not belong to one circuit. The
+check says which of the two it found. It also names a device with a statement that gives no number. A
+body at the voltage of its source is no statement of the sheet, so the check does not compare it.
 
 Two kinds of device keep the voltages that their givens state. One is a device whose table does not show
 which way its voltages run, such as a p-channel device on a table with `vgs` of both signs. The other is

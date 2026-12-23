@@ -447,8 +447,8 @@ class Builder {
   readonly assume: ReadonlySet<StructureAssumption>;
   /** What gives each node of the netlist its voltage. */
   nodes?: NodePlan;
-  /** The voltages of transistors that the nodes give, by their ids. */
-  readonly fromNodes = new Set<string>();
+  /** The two nodes that give a voltage of a transistor, by the id of the voltage. */
+  readonly fromNodes = new Map<string, readonly [string, string]>();
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -648,7 +648,7 @@ function device(b: Builder, lv: Level, line: TransistorLine, wired?: Wired): voi
   const given = (k: string): Bound => {
     const ends = states[k]?.at === undefined ? wired?.ends[k] : undefined;
     if (!ends) return typed(k);
-    b.fromNodes.add(`d:${P}${k}`);
+    b.fromNodes.set(`d:${P}${k}`, ends);
     return between(b, ends);
   };
   const d = (q: string): string => b.device(lv, q);
@@ -1251,6 +1251,13 @@ export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): St
 export const circuitGraph = (doc: LinedSheet, opts: LineStructureOptions = {}): CircuitGraph =>
   new SheetTree(doc, opts).graph;
 
+/** What the structure of a sheet gives. */
+interface Read {
+  readonly graph: CircuitGraph;
+  readonly nodes?: NodePlan;
+  readonly ends: ReadonlyMap<string, readonly [string, string]>;
+}
+
 /**
  * A sheet and its blocks: what each name in them stands for, and the graph of what depends on what.
  * A question about dependence asks these two, and reads no name by a rule of its own.
@@ -1259,7 +1266,7 @@ export class SheetTree {
   /** The sheet and each block and named transistor below it, by path, each after the one above. */
   readonly levels: ReadonlyMap<string, Level>;
   readonly top: Level;
-  private known?: { readonly graph: CircuitGraph; readonly nodes?: NodePlan };
+  private known?: Read;
 
   constructor(
     doc: LinedSheet,
@@ -1286,11 +1293,16 @@ export class SheetTree {
     return this.opts.refused === true;
   }
 
-  private read(): { readonly graph: CircuitGraph; readonly nodes?: NodePlan } {
+  /** The two nodes that give a voltage of a transistor, or undefined where its line gives it. */
+  endsOf(id: string): readonly [string, string] | undefined {
+    return this.read().ends.get(id);
+  }
+
+  private read(): Read {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    return (this.known = { graph: analysed(b).graph, nodes: b.nodes });
+    return (this.known = { graph: analysed(b).graph, nodes: b.nodes, ends: b.fromNodes });
   }
 
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's

@@ -237,13 +237,13 @@ describe('tier1 goldens: Source-degenerated CS amp', () => {
 describe('tier1 goldens: Cascode CS amp', () => {
   const res = runSheet(sheet('cascode-cs-amp.json'), table, undefined, REFS);
   // Defaults: I_bias 20 uA shared, gm/ID in 12 / casc 10 / load 8, all L 0.5 um, V_out 0.9.
-  // VA = 2.5. The cascode's gate is a bias diode at gm/ID 3 on the same length, so it sits at
-  // vgs(3), and the node under the cascode is solved under it: the cascode, at gm/ID 10 with its
+  // VA = 2.5. The cascode's gate is a bias diode at gm/ID 3 and 2 um, so it sits at vgs(3) on
+  // that length, and the node under the cascode is solved under it: the cascode, at gm/ID 10 with its
   // source at the node, needs vgs(10) plus BODY_FACTOR times the node, so the node is
-  // (vgs(3) - vgs(10))/1.2 = 0.4026 V. vds: in V_x, casc 0.9 - V_x, load 0.9.
+  // (vgs(3) - vgs(10))/1.2 = 0.4220 V. vds: in V_x, casc 0.9 - V_x, load 0.9.
   const I = 20e-6;
   const VA = VA_PER_L * 0.5e-6;
-  const gate = vgsAtGmId(3);
+  const gate = vgsAtGmId(3, 2e-6);
   const vx = sourceNodeUnder(gate, VGS_GMID10_L05);
 
   it('the cascode device carries the input branch current', () => {
