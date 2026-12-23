@@ -165,11 +165,20 @@ describe('createEngine — constants and eng-notation literals', () => {
     ['4k', 4e3],
     ['3g', 3e9],
     ['3G', 3e9],
-    ['2t', 2e12],
     ['1e3k', 1e6],
     ['2*pi*10M', 2 * Math.PI * 1e7],
   ])('reads the prefix in %s as a value field does', (expr, want) => {
     expect((eng.evaluate(expr, scopeOf({})) as number) / want).toBeCloseTo(1, 12);
+  });
+
+  it.each(['2T', '2t', '1.5THz'])('reads no tera in %s, because T is the temperature', (expr) => {
+    expect(() => eng.evaluate(expr, scopeOf({}))).toThrow(ExprError);
+  });
+
+  it('reads k after a number as 1000 where the Boltzmann constant is written, or T is not', () => {
+    const s = scopeOf({ T: 300, k: 2, UT: 5 });
+    expect(eng.evaluate('4*k*T*10k', s)).toBe(4 * 2 * 300 * 1e4);
+    expect(eng.evaluate('UT*10k', s)).toBe(5e4);
   });
 
   it('resolves named constants (pi, UT) from the constant map', () => {
@@ -258,6 +267,8 @@ describe('values in parallel', () => {
 describe('a form that a designer can read in two ways', () => {
   const brackets = 'Beside another operator, `||` needs brackets, as in `gm*(ro1 || ro2)`.';
   const or = 'The sign `||` means in parallel, so write `or` for a logical or.';
+  const twice = (number: string, plain: string, product: string): string =>
+    `The number \`${number}\` can be read as \`${plain}\` or as \`${product}\`, so write one of the two.`;
   it.each([
     ['gm*a || b', 'mixed', 5, brackets],
     ['a || b*c', 'mixed', 2, brackets],
@@ -266,6 +277,8 @@ describe('a form that a designer can read in two ways', () => {
     ['-a || b', 'mixed', 3, brackets],
     ['a > 1 || b > 1 ? 1 : 0', 'or', 6, or],
     ['(a || b) or c ? 1 : 0', 'or', 3, or],
+    ['(a > b) || (c > d) ? 1 : 0', 'or', 8, or],
+    ['a || (not b) ? 1 : 0', 'or', 2, or],
     ['a > 1 && b > 1 ? 1 : 0', 'and', 6, 'Write `and` for a logical and.'],
     ['!a ? 1 : 0', 'not', 0, 'Write `not` for a logical not.'],
     ['2*log(a)', 'log', 2, 'The name `log` stands for two functions, so write `ln` or `log10`.'],
@@ -278,6 +291,8 @@ describe('a form that a designer can read in two ways', () => {
       0,
       'The number `10K` can be in thousands or in kelvins, so write `10k` or `10`.',
     ],
+    ['4k*T*gm', 'prefix', 0, twice('4k', '4e3', '4*k')],
+    ['sqrt(T*(2/3)*1.5e1k)', 'prefix', 13, twice('1.5e1k', '15000', '1.5e1*k')],
   ])('is refused in %s, with what to write', (expr, refused, at, problem) => {
     expect(syntaxAt(expr)).toMatchObject({ problem, refused, at });
     expect(() => eng.compile(expr)).toThrow(problem.replaceAll('`', '"'));

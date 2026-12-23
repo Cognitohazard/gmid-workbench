@@ -901,6 +901,7 @@ itself, because only the designer knows what the line means. These are the messa
 | `gmm`                | gmm is not defined.                                  | `use gm`                   |
 | `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
 | `10K`                | 10K has two meanings.                                | `use 10k`, `use 10`        |
+| `4k*T`               | 4k has two meanings.                                 | `use 4e3`, `use 4*k`       |
 | `1.5V`               | A number has no unit here.                           | `use 1.5`                  |
 | `gm*ro1 \|\| ro2`    | Put the parallel part in brackets.                   | `use gm*(ro1 \|\| ro2)`    |
 | `cgs \|\| cgd`       | Capacitors in parallel add.                          | `use cgs + cgd`            |

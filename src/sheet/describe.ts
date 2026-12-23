@@ -1307,6 +1307,10 @@ function fieldLines(
   if (entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldLines(where, f);
   if (entry === 'simplification') return declarationLines(where, f);
   if (entry === 'device') return deviceFieldLines(where, f);
+  if (f.problem === 'reserved' && entry === 'param')
+    return [
+      t`The word ${nm(where)} is a logical operator in an expression, so no value can have it as its name.`,
+    ];
   // The region check is the one check the engine adds. The location is the path of the device's
   // sheet, then the id.
   if (f.problem === 'reserved')
@@ -2781,7 +2785,10 @@ function notReadFix(d: NotReadData): Line | undefined {
     return t`Give check ${n} one of these three comparisons.`;
   if (d.entry === 'check' && f.problem === 'duplicate')
     return t`Give each check its own scripting name.`;
-  if (f.problem === 'reserved') return t`Give check ${n} a different scripting name.`;
+  if (f.problem === 'reserved')
+    return d.entry === 'param'
+      ? t`Give ${n} a different name.`
+      : t`Give check ${n} a different scripting name.`;
   return undefined;
 }
 

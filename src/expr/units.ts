@@ -10,7 +10,7 @@
 
 import { CONSTANTS, CONSTANT_UNITS } from '../constants';
 import { AT_ONE_HERTZ, DERIVED_QUANTITIES, namespaceUnit } from '../namespace';
-import { functionUnits, parse, type ExprNode, type SyntaxProblem } from './index';
+import { functionUnits, parse, type ExprNode, type Refusal } from './index';
 import { printExpr } from './print';
 import {
   NONE,
@@ -128,7 +128,7 @@ export interface ExpressionUnits {
   readonly open: readonly string[];
   /** Why the engine does not calculate the expression: it puts values that are not resistances in
    *  parallel with `||`. */
-  readonly refused?: SyntaxProblem;
+  readonly refused?: Refusal;
 }
 
 /** Whether a value can be in the unit `powers`, its prefix left aside. A typed number can be in any
@@ -144,7 +144,7 @@ const canBeIn = (u: UnitRead | undefined, powers: Powers): boolean =>
 function notInParallel(
   n: ExprNode & { type: 'CallExpression' },
   args: readonly (UnitRead | undefined)[],
-): SyntaxProblem | undefined {
+): Refusal | undefined {
   const parts = n.arguments;
   const wrong = args.findIndex((a) => !canBeIn(a, UNITS.ohm));
   if (!n.infix || wrong < 0) return undefined;
@@ -203,7 +203,7 @@ export function readUnit(
   resolve: (name: string) => UnitRead | undefined,
 ): ExpressionUnits {
   let clash: UnitClash | undefined;
-  let refused: SyntaxProblem | undefined;
+  let refused: Refusal | undefined;
   const open = new Set<string>();
 
   /** The one unit of two values that must have the same; `how` says what joins them. */

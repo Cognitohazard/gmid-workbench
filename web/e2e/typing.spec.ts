@@ -94,6 +94,7 @@ test('each mistake says what is wrong, and a button corrects it', async ({ page 
     ['gm || gds', 'Conductances in parallel add.', ['use gm + gds'], 'gm + gds'],
     ['ro || gm', '|| is for resistances only.', []],
     ['10K*gm', '10K has two meanings.', ['use 10k', 'use 10'], '10k*gm'],
+    ['4k*T*gm', '4k has two meanings.', ['use 4e3', 'use 4*k'], '4e3*T*gm'],
     ['id*1.5V', 'A number has no unit here.', ['use 1.5'], 'id*1.5'],
     ['sqrt gm', 'Put what sqrt reads in brackets.', []],
   ] as [string, string, string[], string?][]) {

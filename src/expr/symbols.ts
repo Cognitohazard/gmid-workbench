@@ -73,7 +73,7 @@ export const plainLetters = (unit: string): string =>
 /** The prefix in the letters after a number that spell a unit: `M` in `MHz`, nothing in `V`.
  *  Undefined for letters that spell none. */
 export function withoutUnit(letters: string): string | undefined {
-  const prefix = /^(?:[mM][eE][gG]|[fpnuµμmkMGT])/.exec(letters)?.[0] ?? '';
+  const prefix = /^(?:[mM][eE][gG]|[fpnuµμmkMG])/.exec(letters)?.[0] ?? '';
   return [prefix, ''].find((p) => {
     const unit = plainLetters(letters.slice(p.length));
     return own(UNITS, unit) ?? own(PURE_UNITS, unit);

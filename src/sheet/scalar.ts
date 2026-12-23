@@ -7,7 +7,7 @@ import type { QAWarning, Scope, Value } from '../types';
 import type { CircuitLevel } from './circuit';
 import type { SheetTree } from './structure';
 import { isConstantName } from './types';
-import { unitRefusal } from './units';
+import { refusalAt } from './units';
 
 /** For a reading whose failure is said elsewhere. */
 export const NO_WARN = (): void => {};
@@ -20,7 +20,7 @@ interface SheetScope extends Scope {
    *  is the level's, so where it has no number, what reads it has none either, and never reads the
    *  constant in its place. */
   readonly named?: readonly string[];
-  /** Why the units of an expression refuse it (unitRefusal). */
+  /** Why the engine refuses an expression that parses (refusalAt). */
   readonly refused?: (src: string) => string | undefined;
 }
 
@@ -34,7 +34,7 @@ export const sheetScope = (
   return {
     ...scalarScope(values),
     ...(named.length ? { named } : {}),
-    refused: (src) => unitRefusal(tree, src, path)?.problem,
+    refused: (src) => refusalAt(tree, src, path)?.problem,
   };
 };
 

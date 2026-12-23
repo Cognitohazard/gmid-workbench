@@ -196,6 +196,15 @@ describe('deriveColumn', () => {
     expect(column('gm || gds')).toThrow('so write "gm + gds"');
   });
 
+  it('refuses a number whose prefix is also a column', () => {
+    const { grid } = generateDemoDevice();
+    const twice = compileExpr('2m*id');
+    const m = new Float64Array(col(grid, 'id').length).fill(4);
+    const more = { ...grid, quantities: new Map(grid.quantities).set('m', m) };
+    expect(evalColumn(grid, twice)[10]).toBeCloseTo(2e-3 * col(grid, 'id')[10], 12);
+    expect(() => evalColumn(more, twice)).toThrow('can be read as "2e-3" or as "2*m"');
+  });
+
   it('compileExpr + evalColumn evaluate a precompiled expression (compile once)', () => {
     const { grid } = generateDemoDevice();
     const compiled = compileExpr('gm/id');

@@ -3,7 +3,16 @@
 // DOM. The names that the line can read come in as a list, so nothing here knows a table or a
 // sheet. A name with a dot (`M1.gm`) is one word.
 
-import { functionNames, parse, syntaxAt, type RefusedForm, type SyntaxProblem } from './index';
+import {
+  functionNames,
+  nameRefusal,
+  parse,
+  syntaxAt,
+  type Refusal,
+  type RefusedForm,
+  type SyntaxProblem,
+} from './index';
+import { CONSTANTS } from '../constants';
 import { readUnit, statedUnit } from './units';
 
 /** A part of a line, as character positions from 0. `to` is the position after its last one. */
@@ -158,26 +167,31 @@ function replaced(line: string, spans: readonly Span[], text: string): string {
   return out + line.slice(end);
 }
 
-/** `line` with the choice `i` of `problem.use` put in, at each later place with the same problem
- *  too. A logical operator that is a word stands between spaces. */
-function rewritten(
-  line: string,
-  { at = 0, to = at, refused, use }: SyntaxProblem,
-  i: number,
-): string {
-  let text = use![i];
-  if (refused === 'and' || refused === 'or') text = `${/\s/.test(line[at - 1]) ? '' : ' '}${text}`;
-  if (/^(?:and|or|not)$/.test(refused!) && !/\s/.test(line[to] ?? ' ')) text += ' ';
-  const next = line.slice(0, at) + text + line.slice(to);
+/** The correction that puts the choice `i` of `problem.use` into `line`, at each later place with the
+ *  same problem too. An operator that is a word stands between spaces, and a product after `/` or
+ *  beside `^` in brackets. */
+function rewritten(line: string, { at, to, refused, use }: Refusal, i: number): Fix {
+  const [before, after] = [line.slice(0, at), line.slice(to)];
+  const factor = use![i].includes('*') && (/[/^]\s*$/.test(before) || /^\s*\^/.test(after));
+  const put = factor ? `(${use![i]})` : use![i];
+  const gap = (side: string, edge: RegExp): string => (edge.test(side) ? '' : ' ');
+  const next =
+    before +
+    (refused === 'and' || refused === 'or' ? gap(before, /\s$/) : '') +
+    put +
+    (/^(?:and|or|not)$/.test(refused) ? gap(after, /^(?:\s|$)/) : '') +
+    after;
   const left = syntaxAt(next);
-  return left?.refused === refused && left?.use?.[i] === use![i] ? rewritten(next, left, i) : next;
+  return left?.refused === refused && left.use?.[i] === use![i]
+    ? { line: rewritten(next, left as Refusal, i).line, use: put }
+    : { line: next, use: put };
 }
 
 /** The unit of a name as text, or undefined where it is not known. */
 type UnitOf = (name: string) => string | undefined;
 
 /** Why the units of an expression that parses refuse it. */
-const unitRefusal = (expr: string, unitOf: UnitOf): SyntaxProblem | undefined =>
+const unitRefusal = (expr: string, unitOf: UnitOf): Refusal | undefined =>
   readUnit(parse(expr), (name) => {
     const unit = unitOf(name);
     return unit === undefined ? undefined : statedUnit(name, unit);
@@ -315,8 +329,8 @@ export function mistakeIn(
   }
 
   /** The mistake of a form that the engine refuses. */
-  const refusal = (p: SyntaxProblem & { refused: RefusedForm }): Mistake => {
-    const at = { from: p.at ?? 0, to: p.to ?? line.length };
+  const refusal = (p: Refusal): Mistake => {
+    const at = { from: p.at, to: p.to };
     return {
       kind: p.refused,
       at: [at],
@@ -324,11 +338,10 @@ export function mistakeIn(
       fixes:
         p.refused === 'mixed'
           ? bracketed(line, tokens, at.from, unitOf)
-          : (p.use ?? []).map((use, i) => ({ line: rewritten(line, p, i), use })),
+          : (p.use ?? []).map((_, i) => rewritten(line, p, i)),
     };
   };
-  const isRefusal = (p: SyntaxProblem): p is SyntaxProblem & { refused: RefusedForm } =>
-    p.refused !== undefined;
+  const isRefusal = (p: SyntaxProblem): p is Refusal => p.refused !== undefined;
 
   const problem = syntaxAt(line);
   if (problem) {
@@ -336,6 +349,10 @@ export function mistakeIn(
     const from = Math.min(problem.at ?? 0, Math.max(0, line.length - 1));
     return { kind: 'syntax', at: [{ from, to: from + 1 }], word: problem.problem, fixes: [] };
   }
+
+  // `10k` stays 10 thousand beside the constant `k`.
+  const twice = nameRefusal(line, (n) => known.has(n) && !Object.hasOwn(CONSTANTS, n));
+  if (twice) return refusal(twice);
 
   const first = tokens.findIndex((t) => t.kind === 'name' && !known.has(t.text) && !isFunction(t));
   if (first >= 0) {
@@ -350,5 +367,5 @@ export function mistakeIn(
     };
   }
   const units = unitRefusal(line, unitOf);
-  return units && isRefusal(units) ? refusal(units) : undefined;
+  return units && refusal(units);
 }

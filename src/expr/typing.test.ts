@@ -15,6 +15,8 @@ const NAMES = [
   'w',
   'x',
   'pi',
+  'T',
+  'k',
   'M1.gm',
 ];
 
@@ -108,6 +110,7 @@ describe('the first mistake of a line', () => {
     ['(gm)(ro)', [')('], '(gm)*(ro)'],
     // W is a watt after a number only where no quantity has that name.
     ['2 w', [' '], '2*w'],
+    ['2T', ['2T'], '2*T'],
   ])('is a missing * in %s', (line, marked, fixed) => {
     expect(read(line)).toEqual(['missing-times', marked, fixed]);
   });
@@ -122,6 +125,9 @@ describe('the first mistake of a line', () => {
     ['10K*gm', 'kelvin', ['10K'], '10k*gm', '10*gm'],
     ['id*1.5 V', 'unit', ['1.5 V'], 'id*1.5'],
     ['id/10mA', 'unit', ['10mA'], 'id/10m'],
+    ['4k*T*gm', 'prefix', ['4k'], '4e3*T*gm', '4*k*T*gm'],
+    // After a division, the product stays one factor.
+    ['id/4k*T', 'prefix', ['4k'], 'id/4e3*T', 'id/(4*k)*T'],
     ['gm>1&&id>2', 'and', ['&&'], 'gm>1 and id>2'],
     ['gm > 1 || id > 2', 'or', ['||'], 'gm > 1 or id > 2'],
     ['!(gm>1)', 'not', ['!'], 'not (gm>1)'],
@@ -153,6 +159,17 @@ describe('the first mistake of a line', () => {
     ['ro || gm', 'not-resistance', ['ro || gm']],
   ])('is, in %s, || on %s', (line, ...found) => {
     expect(read(line)).toEqual(found);
+  });
+
+  it('is a prefix or an operator that is also a name, and not a constant', () => {
+    const at = (line: string): unknown => {
+      const m = mistakeIn(line, ['gm', 'n', 'k', 'not']);
+      return m && [m.kind, m.word, ...m.fixes.map((f) => f.line)];
+    };
+    expect(at('2n*gm')).toEqual(['prefix', '2n', '2e-9*gm', '2*n*gm']);
+    expect(at('gm/2n^2')).toEqual(['prefix', '2n', 'gm/2e-9^2', 'gm/(2*n)^2']);
+    expect(at('not gm > 1')).toEqual(['operator-name', 'not']);
+    expect(at('10k*gm')).toBeUndefined();
   });
 
   it('says nothing of a unit that is not known', () => {

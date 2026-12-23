@@ -354,6 +354,37 @@ describe('an expression that the engine refuses', () => {
     expect(values.R).toBeCloseTo(1e6, 6);
   });
 
+  it.each([
+    ['2n*V1', 'The number 2n can be read as 2e-9 or as 2*n, so write one of the two.'],
+    ['V1 \u2212 10m', 'The number 10m can be read as 10e-3 or as 10*m, so write one of the two.'],
+  ])('is a number whose prefix is also a value of the sheet, as in %s', (expr, why) => {
+    const doc = plain({ name: 'm', expr: 'k1*3' }, { name: 'x', expr }, { name: 'y', expr: '10k' });
+    const { items, values } = runSheet({
+      ...doc,
+      params: [...doc.params, { name: 'n', value: 1.3 }],
+    });
+    expect(values).toMatchObject({ m: 6, y: 1e4 });
+    expect(values.x).toBeUndefined();
+    const failed = (items ?? []).filter((i) => i.status === 'failed');
+    expect(failed.map((i) => describeItem(i).lines)).toEqual([
+      ['x gives no number.', `x is written as ${expr}.`, why],
+    ]);
+  });
+
+  it.each(['not', 'or', 'and'])('reads the name of a value as the operator %s', (word) => {
+    const doc = plain({ name: word, expr: '3*k1' }, { name: 'x', expr: `${word} + 1` });
+    const { items, values, verdict } = runSheet(doc);
+    expect([verdict?.verdict, values.x]).toEqual(['undetermined', undefined]);
+    const lines = (items ?? [])
+      .filter((i) => i.status === 'failed')
+      .map((i) => [i.name, describeItem(i).lines.at(-1)]);
+    expect(lines).toEqual([
+      [word, expect.stringContaining('so no value can have it as its name.')],
+      ['x', `The word ${word} is a logical operator, so give the value ${word} a different name.`],
+    ]);
+    expect(validateSheet(doc).map((w) => [w.location, w.severity])).toEqual([[word, 'error']]);
+  });
+
   it('says what to write in a relation that a search solves', () => {
     const doc: SheetDoc = {
       title: 'log',
