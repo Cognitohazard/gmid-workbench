@@ -8,7 +8,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 ## Features
 
-**Fast iteration.** By hand, each change of a spec starts the same loop again. The designer calculates sizes, runs a simulation, waits, nudges a size and repeats, often for days. Here, the designer writes the calculation once, and each later change takes one click. A map of two choices sizes hundreds of complete designs, and by hand each of them is a loop of its own.
+**Fast iteration.** By hand, each change of a spec starts the same loop again. The designer calculates sizes, runs a simulation, waits, nudges a size and repeats, often for days. Here, the designer writes the calculation once, as a sheet of equations, and each later change takes one click. For example, one plot can compare the circuit at 20 lengths and 20 gm/ID values of the input pair. Each of its 400 points is a complete circuit with its own sizes and results. By hand, each point would need its own calculation and simulation.
 
 **Hand analysis that agrees with simulation.** The equation for the gain of a stage is usually right, but the gds that a simple model puts into it is not. The tables hold the gm, gds, capacitance and noise that the simulator itself calculates, so the same equation gives almost the simulated result. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 0.5 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
 
@@ -16,7 +16,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Bias point of the whole circuit.** A gm/ID chart assumes one VDS and one VSB, but each transistor in a stack has its own. The tool calculates the voltages of the tail, folding and cascode nodes, and it reads each transistor at its real bias. The designer sees the headroom of each transistor in millivolts before any simulation. The tool also names the transistor that limits the input common-mode range.
 
-**Feasible range of each choice.** A simulation says if one design passes. It does not say how close that design is to the edge, or which choice to change. The tool shows how far each L, gm/ID and current can go, and which spec stops it. In the folded-cascode OTA, for example, the L of the mirror can go from 1 µm down to 0.92 µm before the offset fails.
+**Feasible range of each parameter.** A simulation says if one design passes. It does not say how close that design is to the edge, or which parameter to change. The tool shows how far each L, gm/ID and current can go, and which spec stops it. In the folded-cascode OTA, for example, the L of the mirror can go from 1 µm down to 0.92 µm before the offset fails.
 
 **Proof of what is possible.** After many failed tries, a designer cannot tell if the sizes are wrong or if the circuit can never reach the spec. The tool can prove from the equations that no sizes reach it. It then gives the smallest change of a spec that makes a design possible. It also shows what a spec costs, such as the current and the gate area that more bandwidth needs.
 
