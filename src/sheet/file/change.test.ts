@@ -374,6 +374,15 @@ describe('a line', () => {
     expect(made(typeEquation(named, 'T0 = 2*3')).params).toEqual(named.params);
   });
 
+  it('leaves a limit that another equation reads', () => {
+    const limited = made(typeRequirement(made(typeEquation(sheet({}), 'A = 100')), 'A >= 40'));
+    const read = made(typeEquation(limited, 'm = A_min*2'));
+    expect(made(typeEquation(read, 'A = dB(100)', 0)).params).toEqual(limited.params);
+    expect(made(typeEquation(limited, 'A = dB(100)', 0)).params).toMatchObject([
+      { value: expect.closeTo(20 * Math.log10(40), 10), unit: 'dB' },
+    ]);
+  });
+
   it('follows the equation of a result past the unit beside it, and into a block', () => {
     const stated = sheet({ equations: [{ name: 'T0', expr: 'dB(3)', unit: 'dB' }] });
     const limit = made(typeRequirement(stated, 'T0 >= 45 dB'));

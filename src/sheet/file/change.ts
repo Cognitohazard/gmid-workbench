@@ -470,7 +470,8 @@ function onScale(param: FileParam, from: string, to: string): FileParam | undefi
 /**
  * The sheet after a change, with each typed limit on the scale of its result, or why a limit has no
  * number there. A designer can type `T0 >= 45 dB` before `T0 = dB(x)`, or make a ratio of T0 later. The
- * limit is 45 dB each time. A limit that the designer named stays, and so does an expression.
+ * limit is 45 dB each time. A limit that the designer named stays, and so do an expression and a limit
+ * that something else reads, because its number would change there too.
  */
 function withLimits(before: FileSheet, after: FileSheet): FileSheet | { refused: string } {
   const was = resultsOf(before);
@@ -482,8 +483,9 @@ function withLimits(before: FileSheet, after: FileSheet): FileSheet | { refused:
     if (scale === undefined || scale === old.scale) continue;
     const path = ['checks', i, 'rhs'];
     const field = fieldAt(after, path);
-    const place = field && entryOf(after, 'value', ownName(after, path, field));
-    if (place?.[0] !== 'params') continue;
+    const name = field && ownName(after, path, field);
+    const place = entryOf(after, 'value', name);
+    if (place?.[0] !== 'params' || readsOf(after, name!) > 1) continue;
     const limit = at(next, place) as FileParam;
     if (typeof limit.value === 'string') continue;
     // A limit without a unit was typed for the result as it was.
