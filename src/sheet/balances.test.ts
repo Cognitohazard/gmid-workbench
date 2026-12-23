@@ -162,3 +162,39 @@ describe('how each balance changes with the node voltages', () => {
     });
   });
 });
+
+describe('a statement about currents', () => {
+  it('changes with the voltages as the balance that it repeats', () => {
+    const flat = flatOf({
+      pair: ['n a in t gnd', 'n b in t gnd'],
+      load: 'p a bias vdd vdd',
+      rt: 'R t gnd',
+      va: 'V a c',
+      rc: 'R c gnd',
+    });
+    const held = new Set(['in', 'bias', 'vdd', 'b']);
+    const of = (loose: readonly string[], ...lines: string[]) =>
+      balanceChanges(
+        {
+          flat,
+          held,
+          loose: new Set(loose),
+          lines: lines.map(
+            (src) => new Map(src.split(' ').map((t) => [t.slice(1), t[0] === '-' ? -1 : 1])),
+          ),
+          currentOf: () => 1e-5,
+        },
+        () => ALL,
+      ).rows;
+    // The currents that leave each node: the drain of an n-channel transistor takes its current, and
+    // the drain of a p-channel one brings it.
+    const plain = of([]);
+    const said = of(['a', 't'], '+i(pair[0]) -i(load) +i(va)', '-i(pair[0]) -i(pair[1]) +i(rt)');
+    expect(said.has('a')).toBe(false);
+    expect(said.get('line(0)')).toEqual(plain.get('a'));
+    expect(said.get('line(1)')).toEqual(plain.get('t'));
+    // A source whose voltage isn't known to stay says nothing.
+    expect(plain.has('v(va)')).toBe(true);
+    expect(of(['i(va)']).has('v(va)')).toBe(false);
+  });
+});
