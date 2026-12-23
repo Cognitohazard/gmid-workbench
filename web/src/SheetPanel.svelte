@@ -6,6 +6,7 @@
   import {
     conditionOf,
     cloneDoc,
+    advisoryPoints,
     aggregateConditionRuns,
     projectingResolver,
     sameCondition,
@@ -100,6 +101,7 @@
     type SheetAxis,
     type ConditionRun,
     type ConditionSweep,
+    type AdvisoryPoint,
     type CompliancePoint,
     type DesignVerdict,
     type SizedVerdict,
@@ -121,6 +123,8 @@
     isDefaultRegion,
     describe as describeItem,
     failsBrief,
+    missedTargets,
+    uncalculatedTargets,
     tightestBrief,
     findingLines,
     tellsFinding,
@@ -804,6 +808,17 @@
     }
     return [...out, ...rest];
   };
+  /** A line that quotes several checks of this sheet, each at the point of `at` in its order, marked
+   *  as `markLine` marks one. */
+  const markEach = (l: Line, at: readonly ErrorPoint[], place: string): MarkedLine => {
+    const starts = l.flatMap((s, i) => (s.ref?.kind === 'requirement' ? [i] : []));
+    return [
+      ...l.slice(0, starts[0]),
+      ...starts.flatMap((from, k) =>
+        markLine(l.slice(from, starts[k + 1]), at[k], `${place}:${k}`),
+      ),
+    ];
+  };
   const marksIn = (l: MarkedLine): Mark[] => l.flatMap((s) => s.mark ?? []);
   /** A margin that is smaller than its table error, and that error, for a check of any depth. Text
    *  that gives both takes the margin from here, because its digits keep it the smaller one. */
@@ -1171,6 +1186,9 @@
   };
   /** `s` as the first words of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+  /** `l` as a sentence: where text opens it, that text starts with a capital. */
+  const capitalLead = <S extends Segment>([first, ...rest]: readonly S[]): readonly S[] =>
+    first ? [first.kind === 'text' ? { ...first, text: capital(first.text) } : first, ...rest] : [];
 
   // ── What the panel says of the lengths given to the search. The engine only knows that a length has
   // no value; why it has none is the search's own answer.
@@ -1584,7 +1602,7 @@
   );
   /** Whether a reason already ends its sentence. */
   const endsSentence = (why: Line): boolean => lineText(why).trimEnd().endsWith('.');
-  /** The hard checks sitting exactly on their limit, each with every point where it sits there.
+  /** The checks that decide the verdict and sit exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
     agg.onLimit
@@ -1933,8 +1951,8 @@
   // Read only where the run's centre was measured, as the checks table reads a margin: its verdict
   // decided, its run complete, and the requirement's own margin readable (pointBinding).
   const binding = $derived(refRun ? pointBinding(refRun, 0) : undefined);
-  /** The requirement a design that holds is closest to breaking: the tightest of the Requirements
-   *  group (a physical limit or advisory check is not a requirement) over every point checked, with
+  /** The requirement a design that holds is closest to breaking: the tightest of the critical
+   *  requirements (an advisory one or a physical limit is left out) over every point checked, with
    *  the end of the operating range it is tightest at, its value against its limit and its margin,
    *  quoted from that check's own result. Only the sheet's own: where a block's requirement is the
    *  tightest, naming a requirement of this sheet would be a wrong claim, and the block's is told in
@@ -1950,9 +1968,55 @@
       { kind: 'requirement', path: [], name: c.id },
       (x) => checkSideText(rr.doc, c.id, x),
       place,
+      cfg.checks.some((q) => q.kind === 'advisory'),
     );
     return { at, text };
   });
+  /** The advisory requirements that decide nothing at the points the headline is about, as it names
+   *  them: those missed and those that give no number. Holding the design at a condition, the
+   *  headline is about that condition only. */
+  const advisories = $derived.by(() => {
+    const about = holding && refRun ? [refRun] : runs;
+    const named = ({ ref, fails, key, rangeEnd, atDesign }: AdvisoryPoint) => ({
+      ref,
+      ...(fails ? { fails } : {}),
+      ...(atDesign
+        ? {}
+        : {
+            at:
+              about.length === 1 && rangeEnd !== undefined
+                ? endName(rangeEnd)
+                : worstAt(key, rangeEnd),
+          }),
+      point: { key, ...(rangeEnd === undefined ? {} : { rangeEnd }) },
+    });
+    const { missed, notCalculated } = advisoryPoints(about);
+    return { missed: missed.map(named), notCalculated: notCalculated.map(named) };
+  });
+  type AdvisoryLines = { but?: MarkedLine; then: readonly MarkedLine[] };
+  const NO_ADVISORY: AdvisoryLines = { then: [] };
+  /** What a headline adds for the advisory targets: `but`, the clause that follows its verdict, and
+   *  then whole sentences. `failing` says that the headline also names a critical requirement that
+   *  fails at a corner, so a missed target gets a sentence of its own after it. */
+  const advisoryLines = (failing: boolean): AdvisoryLines => {
+    const { missed, notCalculated } = advisories;
+    const side = (m: (typeof missed)[number], v: number): string =>
+      checkSideText(rr.doc, [...m.ref.path, m.ref.name].join('.'), v);
+    const lines = [
+      ...(missed.length
+        ? [
+            markEach(
+              missedTargets(missed, side, failing),
+              missed.map((m) => m.point),
+              'missed',
+            ),
+          ]
+        : []),
+      ...(notCalculated.length ? [uncalculatedTargets(notCalculated)] : []),
+    ];
+    const [but, ...then] = failing ? [undefined, ...lines] : lines;
+    return { ...(but ? { but } : {}), then: then.flatMap((l) => (l ? [capitalLead(l)] : [])) };
+  };
 
   // ── Sensitivity readout: the missing half of a margin. A margin says how much room is left;
   // this says which knob moves it and how far, so an infeasible design comes with somewhere to
@@ -2536,7 +2600,7 @@
   /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
    *  saying how its lines are drawn and what they do. */
   const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
-    { kind: 'spec', label: 'Requirements:' },
+    { kind: 'spec', label: 'Critical requirements:' },
     { kind: 'advisory', label: 'Advisory, dashed, never decide the verdict:' },
   ];
   /** Whether a line stays level across the sweep: it has a margin at every sample, and every one
@@ -3181,14 +3245,26 @@
     fail: 'fail',
     na: 'no',
   };
-  /** The three groups of the checks table, in the order they are read: what the design must meet,
-   *  what is worth knowing, and what the physics bounds. Each kind's left edge in the table says
-   *  which group a row belongs to. */
-  const CHECK_GROUPS: readonly { kind: SheetCheck['kind']; label: string; cls: string }[] = [
-    { kind: 'spec', label: 'Requirements', cls: 'req' },
-    { kind: 'advisory', label: 'Advisory', cls: 'adv' },
-    { kind: 'physical', label: 'Physical limits', cls: 'phy' },
+  /** The two groups of the checks table, in the order they are read: what the designer asks for,
+   *  critical and advisory together in the order of the sheet, and what the physics bounds. The left
+   *  edge of a row says which group it belongs to. */
+  const CHECK_GROUPS: readonly { physical: boolean; label: string; cls: string }[] = [
+    { physical: false, label: 'Requirements', cls: 'req' },
+    { physical: true, label: 'Physical limits', cls: 'phy' },
   ];
+  /** The requirements of this sheet that the designer marks as critical or advisory. A physical
+   *  limit always decides, and so does a check that the engine adds, which the sheet does not
+   *  hold. */
+  const markable = $derived(
+    new Set(cfg.checks.filter((c) => c.kind !== 'physical').map((c) => c.id)),
+  );
+  const markCritical = (id: string, critical: boolean): void =>
+    onChange({
+      ...cfg,
+      checks: cfg.checks.map((c) =>
+        c.id === id ? { ...c, kind: critical ? ('spec' as const) : ('advisory' as const) } : c,
+      ),
+    });
 
   // Author check notes by id (a CheckResult carries no note — the physical-meaning note lives on
   // the authored SheetCheck). Top-level result.checks are cfg.checks in order, then the checks the
@@ -3813,13 +3889,14 @@
 
 <!-- A check's margin (a fraction) as a bar cut at ±100 %: the zero tick in ink, the margin as a filled span
      to its left (fails) or right (passes). -->
-{#snippet marginBar(m: number, tone: 'ok' | 'fail' | 'adv')}
+{#snippet marginBar(m: number)}
   {#if Number.isFinite(m)}
     {@const c = Math.max(-100, Math.min(100, m * 100))}
     <span class="bar" aria-hidden="true"
-      ><i class="b-{tone}" style="left:{c < 0 ? 50 + c / 2 : 50}%;width:{Math.abs(c) / 2}%"></i><i
-        class="b-zero"
-      ></i></span
+      ><i
+        class={m < 0 ? 'b-fail' : 'b-ok'}
+        style="left:{c < 0 ? 50 + c / 2 : 50}%;width:{Math.abs(c) / 2}%"
+      ></i><i class="b-zero"></i></span
     >
   {/if}
 {/snippet}
@@ -3860,6 +3937,13 @@
 <!-- After the verdict of a design at a length that is out of date: that it is, and which it is. -->
 {#snippet outdated()}
   {#if outdatedText}<span class="sl" data-out-of-date>{outdatedText}</span>{/if}
+{/snippet}
+
+<!-- The advisory targets in a headline: the clause after its verdict, and each sentence of its own. -->
+{#snippet butClause(l: MarkedLine | undefined)}{#if l}, but
+    <span data-advisory-missed>{@render line(l)}</span>{/if}{/snippet}
+{#snippet advisorySentences(ls: readonly MarkedLine[])}
+  {#each ls as l, k (k)}<span class="sl" data-advisory-missed>{@render line(l)}.</span>{/each}
 {/snippet}
 
 <!-- Each corner that gave no answer, in the headline of a design that holds where it was sized:
@@ -4484,13 +4568,21 @@
           <p class="slead swaiting" role="status" data-finding>{waitingText}</p>
         {:else if multi}
           {@const v = agg.verdict?.verdict}
+          {@const adv =
+            v === 'feasible'
+              ? advisoryLines(agg.compliance.complies < agg.compliance.total)
+              : NO_ADVISORY}
           <p class="slead">
             <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
-            >{multiLead}.
+            >{multiLead}{@render butClause(adv.but)}.
             {#if unfoundText}<span class="sl">{capital(unfoundText)}.</span>{/if}
+            {@render advisorySentences(adv.then)}
             {#if v === 'feasible'}{@render openCornerLines()}{/if}
             {@render outdated()}
           </p>
+          {#each [...(adv.but ?? []), ...adv.then.flat()].flatMap((s) => s.mark ?? []) as mark, k (k)}<ErrorReason
+              {mark}
+            />{/each}
           {#if agg.worst || agg.onLimit.length}
             <p class="scap" title={CONTROL_HELP.compliance} data-worst>
               {#if agg.worst}
@@ -4512,20 +4604,34 @@
             ls.map((l, k) => markLine(l, shownPoint, `verdict:${i}.${k}`)),
           )}
           {@const tight = tightest && markLine(tightest.text, tightest.at, 'verdict')}
-          {@const sentence = [...lead, ...(!lead.length && tight ? [tight] : [])]}
+          {@const failing = agg.compliance.doesNotComply > 0}
+          {@const adv =
+            !lead.length && (v === 'feasible' || v === 'compliant')
+              ? advisoryLines(failing)
+              : NO_ADVISORY}
+          {@const sentence = [
+            ...lead,
+            ...(!lead.length && !adv.but && tight ? [tight] : []),
+            ...(adv.but ? [adv.but] : []),
+            ...adv.then,
+          ]}
           <!-- The verdict word and the condition lead once; the engine's reason follows. -->
           {#snippet leadLine()}
             <p class="slead">
               <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
               >{verdictStamp}{#if lead.length}:
                 {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                  >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds{!openCorners.length &&
-                !agg.compliance.doesNotComply
+                  >{/each}{:else if adv.but}{@render butClause(
+                  adv.but,
+                )}.{:else if v === 'feasible' || v === 'compliant'}: every {adv.then.length
+                  ? 'critical '
+                  : ''}requirement holds{!openCorners.length && !failing
                   ? ''
                   : v === 'compliant'
                     ? ' with its design values'
                     : ' at the design point'}{#if v === 'feasible' && tightest};
                   <span data-tightest>{@render line(tight ?? [])}</span>{/if}.{:else}.{/if}
+              {@render advisorySentences(adv.then)}
               {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
               {@render outdated()}
             </p>
@@ -5037,12 +5143,14 @@
             <div class="sscroll">
               <table class="srules ct" role={ROLE.table}>
                 <tbody role={ROLE.rowgroup}>
-                  {#each CHECK_GROUPS as g (g.kind)}
-                    {@const rows = res.checks.filter((r) => r.kind === g.kind)}
+                  {#each CHECK_GROUPS as g (g.label)}
+                    {@const rows = res.checks.filter((r) => (r.kind === 'physical') === g.physical)}
                     {#if rows.length}
                       <tr class="grp" role={ROLE.row}
                         ><td role={ROLE.cell} colspan="4" title={CONTROL_HELP.checkKind}
                           >{g.label}</td
+                        ><td role={ROLE.cell} class="rcrit" title={CONTROL_HELP.checkKind}
+                          >{rows.some((r) => markable.has(r.id)) ? 'critical' : ''}</td
                         ></tr
                       >
                       {#each rows as r}
@@ -5069,7 +5177,6 @@
                         <tr
                           role={ROLE.row}
                           class="st-{shown} {g.cls}"
-                          class:advisory={r.kind === 'advisory'}
                           class:hl={shown === 'fail' && r.kind !== 'advisory'}
                           title={checkTitle(r)}
                           data-check={r.id}
@@ -5112,24 +5219,29 @@
                             <td role={ROLE.cell} class="m rmar" class:neg={r.marginPct < 0}
                               >{pct(r.marginPct)}</td
                             >
-                            <td role={ROLE.cell} class="rbar"
-                              >{@render marginBar(
-                                r.marginPct,
-                                r.kind === 'advisory' ? 'adv' : r.marginPct < 0 ? 'fail' : 'ok',
-                              )}</td
-                            >
+                            <td role={ROLE.cell} class="rbar">{@render marginBar(r.marginPct)}</td>
                           {/if}
+                          <td role={ROLE.cell} class="rcrit"
+                            >{#if markable.has(r.id)}<label
+                                ><input
+                                  type="checkbox"
+                                  aria-label="{checkLabelOf(rr.doc, r.id)} is critical"
+                                  data-critical={r.id}
+                                  checked={r.kind !== 'advisory'}
+                                  onchange={(e) => markCritical(r.id, e.currentTarget.checked)}
+                                /></label
+                              >{/if}</td
+                          >
                         </tr>
                         <!-- The row keeps its name, value, margin and bar on one line. The relation
                            and the point where the check is tightest follow whole on this line. -->
                         <tr
                           class="rsubrow {g.cls}"
-                          class:advisory={r.kind === 'advisory'}
                           class:hl={shown === 'fail' && r.kind !== 'advisory'}
                           role={ROLE.row}
                           data-check-sub={r.id}
                         >
-                          <td role={ROLE.cell} class="name rsub" colspan="4"
+                          <td role={ROLE.cell} class="name rsub" colspan="5"
                             ><span class="m req rrel">{@html checkRelationHtml(r)}</span
                             >{#if w || (r.status === 'na' && r.detail)}<span
                                 class="rsworst"
@@ -5149,14 +5261,14 @@
                         </tr>
                         {#if marks.lhs?.open || marks.rhs?.open}
                           <tr class="rnoterow {g.cls}" role={ROLE.row} data-error-row={r.id}>
-                            <td role={ROLE.cell} colspan="4"
+                            <td role={ROLE.cell} colspan="5"
                               ><ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} /></td
                             >
                           </tr>
                         {/if}
                         {#if opened.has(key)}
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
-                            <td role={ROLE.cell} colspan="4">
+                            <td role={ROLE.cell} colspan="5">
                               {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
                               {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                                   {r.detail}
@@ -5183,17 +5295,17 @@
                 !dpt || waiting || unfound || pointState(dpt) === 'complies'
                   ? undefined
                   : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
-              <!-- An advisory never decides a corner's verdict, but one that fails there is said beside
-                 it, with the advisory check's mark, so "compliant" never hides it. -->
+              <!-- An advisory target never decides a corner's verdict, but one that is missed there is
+                 said beside it, with the mark of a miss, so "compliant" never hides it. -->
               <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
               {#snippet advisoryFails(checks: readonly CheckResult[])}
                 {@const n = checks.filter(
                   (c) => c.kind === 'advisory' && c.status === 'fail',
                 ).length}
                 {#if n}<span class="advf" data-advisory-fails={n}
-                    ><span class="g">{CHIP.fail}</span>
+                    ><span class="g fail">{CHIP.fail}</span>
                     {n}
-                    {n === 1 ? 'advisory fails' : 'advisories fail'}</span
+                    {n === 1 ? 'target missed' : 'targets missed'}</span
                   >
                   ·{/if}
               {/snippet}
@@ -5621,8 +5733,8 @@
                 <b>{activeLabel}</b>{#if swept.range === 'checked'}; a corner line is each design’s
                   worst margin at that corner{/if}.
               {/if}
-              Above 0 the check passes. Requirements are in colour, advisory checks dashed; the physical
-              limits are one line, the tightest of them, dotted where it is below 0. Past ±{MARGIN_CLIP}&nbsp;%
+              Above 0 the check passes. Critical requirements are in colour, advisory ones dashed; the
+              physical limits are one line, the tightest of them, dotted where it is below 0. Past ±{MARGIN_CLIP}&nbsp;%
               a line runs on in a strip beyond the cut.
             </div>
           {/if}
@@ -5798,7 +5910,9 @@
           at={refKey ? condText(refKey) : ''}
         />
       {:else if sens}
-        <p class="feas">No hard check reports a finite margin to rank the choices against.</p>
+        <p class="feas">
+          No critical requirement and no physical limit has a margin to rank the choices against.
+        </p>
       {/if}
       {#if sens}
         <DecisionsView rows={sens} doc={cfg} />
@@ -7205,8 +7319,23 @@
       width: 2.5rem;
     }
   }
+  /* The box that marks a requirement as critical. The whole cell takes the click. */
+  .srules td.rcrit {
+    padding-right: var(--s-2);
+    text-align: right;
+  }
+  .srules td.rcrit label {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    height: var(--h-row);
+    cursor: pointer;
+  }
+  .srules td.rcrit input {
+    margin: 0;
+  }
   /* On a phone-width column the value and the margin of a check take a line of their own under
-     its name. Nothing runs past the edge. */
+     its name, and the box stays at the right end of the name. Nothing runs past the edge. */
   @container (max-width: 28rem) {
     .srules,
     .srules tbody {
@@ -7214,11 +7343,14 @@
     }
     .srules tr:not(.grp):not(.rnoterow):not(.rsubrow) {
       display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
+      grid-template-columns: auto minmax(0, 1fr) auto;
       column-gap: var(--s-2);
       padding-top: var(--s-0);
     }
-    .srules tr.grp,
+    .srules tr.grp {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
     .srules tr.rnoterow,
     .srules tr.rsubrow {
       display: block;
@@ -7228,9 +7360,14 @@
       border-bottom: 1px solid var(--rule);
     }
     .srules td.name {
-      grid-column: 1 / -1;
+      grid-column: 1 / 3;
     }
-    .srules td.rnum {
+    .srules tr:not(.grp) > td.rcrit {
+      grid-area: 1 / 3;
+      border-bottom: 0;
+    }
+    .srules td.rnum,
+    .srules td.rmar {
       text-align: left;
     }
     .srules td.rbar {
@@ -7290,17 +7427,11 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .srules tr.adv .g {
-    color: var(--muted);
-  }
   .bar .b-ok {
     background: var(--ok);
   }
   .bar .b-fail {
     background: var(--fail);
-  }
-  .bar .b-adv {
-    background: var(--advisory);
   }
   .bar .b-zero {
     left: 50%;
@@ -7416,11 +7547,9 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
-  /* An advisory that fails at a corner, as the checks table marks an advisory row: muted text,
-     never a status colour. The advisory hue itself is too light for text (3.6:1 on the light
-     ground); muted text reads at 4.5:1 or more in both themes. */
+  /* An advisory target missed at a corner, in the colour that its row in the checks table has. */
   .advf {
-    color: var(--muted);
+    color: var(--fail);
   }
   /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {
