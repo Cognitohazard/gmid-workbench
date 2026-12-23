@@ -243,9 +243,9 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
 
   it('a search whose relation reads one of the transistors past their tables: that transistor alone', () => {
     // The tail transistor is outside its table too, at the low end. The input voltage does not read it.
-    expect(
-      fixOfItem(run('otas/gain-boosted-cascode-ota.json'), failed('no-crossing', 'V_tail')),
-    ).toBe('Load a table of transistor in that holds drain-source voltages below 0.3\u00a0V.');
+    expect(fixOfItem(run('multistage/fd-telescopic-ota.json'), failed('no-crossing', 'V_s'))).toBe(
+      'Load a table of transistor in that holds drain-source voltages below 0.3\u00a0V.',
+    );
   });
 
   it('a set whose members read each other: the simplification that finds them apart', () => {

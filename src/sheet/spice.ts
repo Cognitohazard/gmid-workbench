@@ -762,7 +762,9 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const looped = new Set(loops.flatMap((f) => [f.wire, f.input]));
 
   const sourced = new Set<string>();
-  /** The plain sources written for ports, by wire: the AC input is one of them. */
+  const ports = new Set(net.ports.map((p) => p.wire));
+  /** The plain sources written for ports, by wire: the AC input is one of them. The sheet may hold
+   *  a port itself, as it holds an input at the common mode. */
   const portSources = new Map<string, string[]>();
   /** `w is <what>`: a voltage source at its level, or a comment where none can be written. */
   const source = (w: string, level: number | undefined, what: string, port: boolean): void => {
@@ -779,7 +781,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     else {
       const card = [unique(`V${w}`), spiceNode(w), '0', spiceNumber(level)];
       body.push(card);
-      if (port) portSources.set(w, card);
+      if (ports.has(w)) portSources.set(w, card);
     }
   };
   for (const l of net.levels) source(l.wire, l.value, `imposed by the sheet (${l.expr})`, false);

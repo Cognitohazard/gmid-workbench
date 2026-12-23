@@ -208,7 +208,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
   it('one length of a mirror and one width of a pair', () => {
     const length = change(['W=1.03142u L=0.5u m=3', 'W=1.03142u L=1u m=3']);
     expect(length.sizeDifferences.map((d) => [d.of, d.part])).toEqual([['L', 'ld2']]);
-    const width = change(['tail 0 nmos W=0.688728u', 'tail 0 nmos W=0.9u']);
+    const width = change(['tail 0 nmos W=0.68977u', 'tail 0 nmos W=0.9u']);
     expect(width.sizeDifferences.map((d) => [d.relation, d.of])).toEqual([['pair', 'W']]);
     expect(heads(c, width)).toEqual([
       'in and ino have the same W in the sheet, not in the netlist.',
@@ -216,7 +216,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
   });
 
   it('a layout grid step, which is no difference', () => {
-    expect(isSameCircuit(change(['tail 0 nmos W=0.688728u', 'tail 0 nmos W=0.69u']))).toBe(true);
+    expect(isSameCircuit(change(['tail 0 nmos W=0.68977u', 'tail 0 nmos W=0.69u']))).toBe(true);
   });
 
   it('a component of the sheet missing: a difference inside the circuit, and none at its ports', () => {
