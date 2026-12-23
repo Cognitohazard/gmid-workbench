@@ -145,10 +145,11 @@ voltage. Its simulated gm is 5.3067 mS, against 5.3072 mS on the sheet. Its gate
 227.65 fF in simulation and on the sheet. So the solved `beta` of 0.18331 holds for the simulated
 device. The sheet's settling figures are not simulated.
 
-The deck generated for the five-transistor OTA agrees with the hand-written reference decks below to
-0.05 % (tail current 18.081 µA, offset 4.776 mV against their 4.777, gain 53.53, unity-gain
-frequency 8.33 MHz, thermal noise 28.44 nV/√Hz; those decks round the widths to five figures),
-which is the check that the generator writes the circuit those decks were written for.
+The hand-written reference decks below hold the five-transistor OTA at half-micron sizes, smaller
+than its defaults. The deck generated at those sizes agrees with them to 0.05 % (tail current 18.081
+µA, offset 4.776 mV against their 4.777, gain 53.53, unity-gain frequency 8.33 MHz, thermal noise
+28.44 nV/√Hz; those decks round the widths to five figures), which is the check that the generator
+writes the circuit those decks were written for.
 
 | Sheet | Within band | Partly pinned | Held inside | Out of band |
 | ----- | ----------- | ------------- | ----------- | ----------- |
@@ -167,12 +168,12 @@ which is the check that the generator writes the circuit those decks were writte
 | `mirrors-bias/widlar-current-source` | 6/6 | — | — | — |
 | `multistage/class-ab-output-monticelli` | 5/5 | gn, gp | — | — |
 | `multistage/fd-telescopic-ota` | 30/30 | vbp | — | — |
-| `multistage/fd-two-stage-ota` | 21/21 | vbp | — | — |
+| `multistage/fd-two-stage-ota` | 23/23 | vbp | — | — |
 | `multistage/flipped-voltage-follower` | 6/6 | — | — | — |
 | `multistage/stage2-current-source-load` | 2/2 | vb | — | — |
 | `multistage/super-source-follower` | 6/6 | — | — | — |
 | `multistage/two-stage-cascode-comp-ota` | 24/24 | vcas | — | — |
-| `multistage/two-stage-miller-ota` | 20/20 | — | — | — |
+| `multistage/two-stage-miller-ota` | 21/21 | — | — | — |
 | `otas/current-mirror-ota` | 24/24 | — | — | — |
 | `otas/degenerated-differential-pair` | 15/15 | — | — | — |
 | `otas/differential-pair-tail` | 13/13 | — | — | — |
@@ -258,7 +259,9 @@ warnings; that is expected with these models.
   each, then sweeps the gate to show how far the fingered and single-finger devices
   depart from the copies.
 - `ota_op.cir` / `ota_ac.cir` / `ota_noise.cir` — the five-transistor OTA of
-  `sheets/otas/five-transistor-ota.json` at its shipped defaults: an ideal 20 µA into a
+  `sheets/otas/five-transistor-ota.json` at half-micron sizes: gm/ID 12 for the input pair and
+  8 for the load, and 0.5 µm for every length. The sheet's own defaults are larger devices,
+  because its offset target needs them. The circuit is an ideal 20 µA into a
   diode-connected bias reference, the tail device on that reference's gate, the input
   pair, and a PMOS mirror load (diode side and output side), with CL = 2 pF and
   VDD = 1.8 V. The three decks share one circuit and differ only in the analysis:
@@ -271,12 +274,12 @@ warnings; that is expected with these models.
 ### How the OTA decks follow the sheet
 
 The decks carry numbers copied from one evaluation of the sheet, so they have to be
-re-derived when the sheet's defaults or the tables change. Evaluate the sheet with
-`runSheet` ("Scripting the core" in the repository README shows how) on the
-`sky130_fd_pr__nfet_01v8` tt 27 °C table, with the `ldr` and `ld` blocks read from the
-`sky130_fd_pr__pfet_01v8` tt 27 °C table (give both blocks a `device` key and pass a
-resolver that maps it to that table) and the `ld_sign` parameter set to −1, because that
-table is exported signed. Then copy from the result's values:
+re-derived when the tables change. Evaluate the sheet at `gm_id_in` 12, `gm_id_ld` 8 and
+`L_in` and `L_ld` 0.5 µm with `runSheet` ("Scripting the core" in the repository README
+shows how) on the `sky130_fd_pr__nfet_01v8` tt 27 °C table, with the `ldr` and `ld`
+blocks read from the `sky130_fd_pr__pfet_01v8` tt 27 °C table (give both blocks a
+`device` key and pass a resolver that maps it to that table) and the `ld_sign` parameter
+set to −1, because that table is exported signed. Then copy from the result's values:
 
 - `bias__W`, `in__W`, `ldr__W` (in µm) to the `m=` of XMB/XMT, XM1/XM2 and XM3/XM4 in
   all three OTA decks, with `CM_dc` on VCM, `V_out_dc` on VREF and `I_tail` on IB. The
@@ -310,13 +313,13 @@ ngspice-42; sky130A as built by open_pdks `c6d73a35` (the version directory that
 
 #### The sheet against the simulated OTA
 
-The sheet draws the OTA at rest, the state the servo puts the decks in: the output held at
-`V_out_dc`, the two inputs apart by the offset that takes. The two pair devices are one width. The
-mirror's current error `mir_err` splits the tail current between them. The output-side device
-carries `(1 + mir_err)/2` of it, and the diode-side device the rest. The sheet solves `mir_err`
-from Kirchhoff's current law at the output. The systematic offset `vos_sys` is the difference of
-the two devices' gate-source voltages. So every row below is compared directly, in one state, with
-nothing forced:
+The sheet here is evaluated at the sizes of the decks. It draws the OTA at rest, the state the servo
+puts the decks in: the output held at `V_out_dc`, the two inputs apart by the offset that takes. The
+two pair devices are one width. The mirror's current error `mir_err` splits the tail current between
+them. The output-side device carries `(1 + mir_err)/2` of it, and the diode-side device the rest.
+The sheet solves `mir_err` from Kirchhoff's current law at the output. The systematic offset
+`vos_sys` is the difference of the two devices' gate-source voltages. So every row below is compared
+directly, in one state, with nothing forced:
 
 | Quantity                                           | Sheet              | Simulated          | Difference      |
 | -------------------------------------------------- | ------------------ | ------------------ | --------------- |

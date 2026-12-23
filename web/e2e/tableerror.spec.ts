@@ -349,6 +349,10 @@ test('table error: a calculation that fails says so, and the result stays', asyn
 
 test('table error: the ends of an operating range carry their own', async ({ page }) => {
   const sp = await open(page, 'Differential pair + tail');
+  // A CMRR target that the ends miss, so that each end shows its CMRR, with its table error.
+  const target = sp.locator('.svar[data-param="CMRR_target"] .num');
+  await target.fill('80');
+  await target.press('Enter');
   await errorsReady(sp);
   const chips = sp.locator('[data-range-end]');
   await expect(chips.first()).toBeVisible();

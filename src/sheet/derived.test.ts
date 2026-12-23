@@ -23,7 +23,15 @@ import {
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { loadLibrary, namedEnds, sheet, table, twoWayVgs, REFS } from './library.fixtures';
+import {
+  atHalfMicron,
+  loadLibrary,
+  namedEnds,
+  sheet,
+  table,
+  twoWayVgs,
+  REFS,
+} from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 
@@ -676,7 +684,7 @@ describe('a pair found by a search inside a search, with no solution in its rang
   it('is not a proof where the inner member has no physical range', () => {
     // mir_err is a current ratio, not a node voltage, so the engine searched only its range on the
     // sheet. A root of the pair outside that range is not ruled out.
-    const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
+    const d = withParams(namedEnds(atHalfMicron('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
     const res = runSheet(d, table, undefined, REFS);
     const tail = res.items?.find((i) => i.name === 'V_tail' && i.status === 'failed');
     expect(tail).toMatchObject({
@@ -1062,7 +1070,7 @@ describe('the items of the second audit', () => {
       (i) => i.kind === kind && i.name === name && i.path.join('/') === path.join('/'),
     );
   const tail = namedEnds(sheet('otas/differential-pair-tail.json'));
-  const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
+  const ota = namedEnds(atHalfMicron('otas/five-transistor-ota.json'));
 
   it('keeps two netlist findings on one item, in the order raised', () => {
     const d = clone(tail);

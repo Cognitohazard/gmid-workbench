@@ -2,7 +2,7 @@
 // defaulted where absent, and — at their defaults — the numbers every golden is pinned at.
 
 import { describe, expect, it } from 'vitest';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { atHalfMicron, loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
 import type { SheetDoc } from './types';
 import {
@@ -97,7 +97,7 @@ describe('evaluating under settings', () => {
   });
 
   it('marks a pass amber under a wider near-miss margin', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
+    const doc = atHalfMicron('otas/five-transistor-ota.json');
     const status = (r: ReturnType<typeof runSheet>): string | undefined =>
       r.checks.find((c) => c.id === 'gain-spec')?.status;
     const at = runSheet(doc, table, undefined, REFS);
@@ -160,7 +160,7 @@ describe('evaluating under settings', () => {
     expect(lax.warnings.some((w) => w.message.startsWith('The wiring does not close'))).toBe(false);
     // A current-balance tolerance of zero raises the rounding residual the 0.1 % default leaves
     // in the data unraised.
-    const five = sheet('otas/five-transistor-ota.json');
+    const five = atHalfMicron('otas/five-transistor-ota.json');
     const balance = (s?: Partial<Settings>): number =>
       runSheet(five, table, undefined, REFS, s ? with_(s) : {}).warnings.filter((w) =>
         /do not balance/.test(w.message),

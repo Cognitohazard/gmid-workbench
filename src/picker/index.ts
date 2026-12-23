@@ -155,8 +155,13 @@ export const SPEC_FIELDS = [
   {
     name: 'vos_target',
     unit: 'V',
-    note: 'input-referred offset target (Pelgrom sigma)',
+    note: 'holds at the number of sigmas beside it, plus the systematic offset',
     critical: true,
+  },
+  {
+    name: 'n_sigma',
+    unit: '1',
+    note: 'standard deviations of the random offset that the offset target holds',
   },
   { name: 'PM_target', unit: 'deg', note: 'required phase margin', critical: true },
   { name: 'CM_lo', unit: 'V', note: 'lowest input common mode that must work' },

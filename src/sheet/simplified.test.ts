@@ -26,7 +26,7 @@ import {
   type SheetResult,
   type SheetSimplification,
 } from './index';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { atHalfMicron, loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { designVerdict } from './items';
 import { OPEN_RULINGS, withSimplifiedProof, type Cause } from './states';
@@ -35,7 +35,7 @@ const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
 
 /** The five-transistor OTA with its operating range removed: one design point. */
 function fiveT(): SheetDoc {
-  const { operatingAxes: _axes, ...doc } = sheet('otas/five-transistor-ota.json');
+  const { operatingAxes: _axes, ...doc } = atHalfMicron('otas/five-transistor-ota.json');
   return doc;
 }
 
@@ -204,7 +204,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
 
   it('reads only the devices of the block whose entry declares it', () => {
     // The pair solves one param, so a declaration on one block leaves nothing reading each other.
-    const doc = sheet('otas/differential-pair-tail.json');
+    const doc = atHalfMicron('otas/differential-pair-tail.json');
     const r = runSheet(
       {
         ...doc,
@@ -243,7 +243,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(read.tail).toEqual({ read: top, diode: false });
     expect(read.ldr).toEqual({ read: top, diode: true });
     // Declared on one block's entry, it covers only that block.
-    const pair = sheet('otas/differential-pair-tail.json');
+    const pair = atHalfMicron('otas/differential-pair-tail.json');
     const one = runSheet(
       {
         ...pair,
@@ -260,7 +260,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
   });
 
   it('reads the typed drain voltage of a block with the values its parent gives the block', () => {
-    const doc = resolved(sheet('otas/differential-pair-tail.json'));
+    const doc = resolved(atHalfMicron('otas/differential-pair-tail.json'));
     const withVx = (set: string): SheetDoc => ({
       ...doc,
       blocks: doc.blocks!.map((b) =>
@@ -305,7 +305,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
         })
       : generateEkvDevice({ vds: { min: 0, max: 1.2, step: 0.05 } });
     const doc = withValues(
-      sheet('otas/differential-pair-tail.json'),
+      atHalfMicron('otas/differential-pair-tail.json'),
       simple ? { gm_id_in: 5, CM_dc: 1.3 } : { gm_id_in: 2, CM_dc: 1.7 },
     );
     const plain = runSheet(doc, t, undefined, REFS);
@@ -379,7 +379,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
   });
 
   it('runs no simplified solve at a range end, and changes no range end', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
+    const doc = atHalfMicron('otas/five-transistor-ota.json');
     const plain = runSheet(doc, tableOf(), undefined, REFS);
     const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
     expect(fullOf(r)).toBe(bare(plain));
@@ -440,7 +440,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
   });
 
   it('reports a search the simplified circuit proves has no solution, with both ends read', () => {
-    const doc = withValues(sheet('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
+    const doc = withValues(atHalfMicron('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
     const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
     const s = r.simplified!;
     expect(s.outcome).toBe('not-found');
@@ -628,7 +628,7 @@ describe.each(DEVICES)(
     });
 
     it('names the simplification that would separate a group that does not settle, and applies none', () => {
-      const doc = withValues(sheet('otas/telescopic-cascode-ota.json'), { CM_dc: 1.75 });
+      const doc = withValues(atHalfMicron('otas/telescopic-cascode-ota.json'), { CM_dc: 1.75 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
       expect(r.simplified).toBeUndefined();
       expect(r.verdict?.verdict).toBe('undetermined');
@@ -691,7 +691,7 @@ describe.each(DEVICES)(
 
     it('reads a proof on the simplified circuit in one place, as the open ruling says', () => {
       // A full circuit with no design, and a search on the simplified circuit that ends proved.
-      const doc = withValues(sheet('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
+      const doc = withValues(atHalfMicron('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
       expect(r.verdict?.verdict).toBe('undetermined');
       const full = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
@@ -801,8 +801,9 @@ describe('the full circuit held at the simplified values, where its wiring allow
 
   it('holds a param at the middle where its simplified value puts its node out of order', () => {
     const file = 'otas/telescopic-cascode-ota.json';
-    const plain = set(file, { CM_dc: 1.2 }, false);
-    const r = set(file, { CM_dc: 1.2 }, true);
+    const at = { CM_dc: 1.2, gm_id_in: 14, L_in: 0.5e-6 };
+    const plain = set(file, at, false);
+    const r = set(file, at, true);
     const st = r.simplified!.start!;
     // V_a and V_ar take the same value to a tenth of a microvolt, and the tail is compared with
     // the lower one, V_a.

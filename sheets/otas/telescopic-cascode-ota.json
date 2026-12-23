@@ -27,7 +27,7 @@
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
-      "note": "unity-gain bandwidth target into the 2 pF load: a single-stage OTA with a 20 uA tail at moderate inversion lands in the high single-digit megahertz. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target into the 2 pF load: a single-stage OTA with a 20 uA tail at moderate inversion lands near 10 MHz. An example, to be replaced with the design's own spec"
     },
     {
       "name": "SR_target",
@@ -45,7 +45,7 @@
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
-      "note": "input-referred thermal density budget. The equation (pair plus load mirror) reads each device's noise from the tables where they carry it: near 27.1 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, just over this budget. No simulated floor exists for this topology"
+      "note": "input-referred thermal density budget. The equation (pair plus load mirror) reads each device's noise from the tables where they carry it: 24.6 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, in simulation too, just under this budget"
     },
     {
       "name": "vos_target",
@@ -53,7 +53,15 @@
       "value": 8e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma; half-micron devices at these currents put the Pelgrom spread near 6.5 mV with a generic coefficient — shrinking this budget is what forces area"
+      "note": "the largest input offset: the random offset at the typed number of sigmas, plus the systematic offset. The gate areas of the pair and the mirror set the random part, so a tighter target needs larger devices"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "swing_target",
@@ -69,7 +77,7 @@
       "value": 0.95,
       "unit": "V",
       "role": "spec",
-      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (the sweep put the widest closing range at 0.92-1.21 V on a sky130 tt realization with the PMOS devices on the pfet table, at the shipped choices: below it the tail device leaves saturation, above it the gain falls short). The axis checks the ENDPOINT; the interior is the sweep's to show",
+      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (the sweep put the widest closing range at 0.86-1.22 V on a sky130 tt realization with the PMOS devices on the pfet table, at the shipped choices: below it the tail device leaves saturation, above it the gain falls short). The axis checks the ENDPOINT; the interior is the sweep's to show",
       "class": "independent"
     },
     {
@@ -206,7 +214,7 @@
     {
       "name": "gm_id_in",
       "label": "gm/ID of in",
-      "value": 14,
+      "value": 16,
       "min": 6,
       "max": 18,
       "unit": "1/V",
@@ -236,7 +244,7 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 0.5e-6,
+      "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -889,7 +897,13 @@
       "name": "vos_sys",
       "expr": "abs(inr__vgs - in__vgs)",
       "unit": "V",
-      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The mirror's output side sits at V_b and its diode side at the diode side's own node, so the two return different currents, and the pair's two transistors carry different shares; the cascodes shield the pair's drains, so the two drains differ only by the difference between the two NMOS cascodes' gate-source voltages. Reported only; no check reads it"
+      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The mirror's output side sits at V_b and its diode side at the diode side's own node, so the two return different currents, and the pair's two transistors carry different shares; the cascodes shield the pair's drains, so the two drains differ only by the difference between the two NMOS cascodes' gate-source voltages. The offset target counts it in full, on top of the random offset"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos + vos_sys",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset, plus the systematic offset"
     },
     {
       "name": "swing",
@@ -948,7 +962,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

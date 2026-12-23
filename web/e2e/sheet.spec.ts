@@ -3253,13 +3253,13 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     'gm/ID of in = 20 lies outside its sweep range 6 to 18',
   );
   await expect(gmidNum).toHaveValue('20');
-  await gmidNum.fill('12');
+  await gmidNum.fill('16');
   await gmidNum.press('Enter');
 
   // A value changed in this session reads as changed.
   const vos = sp.locator('.svar[data-param="vos_target"]');
   await expect(vos).not.toHaveClass(/changed/);
-  await vos.locator('.num').fill('20m');
+  await vos.locator('.num').fill('30m');
   await vos.locator('.num').press('Enter');
   await expect(vos).toHaveClass(/changed/);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');

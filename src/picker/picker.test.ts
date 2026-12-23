@@ -265,8 +265,8 @@ describe('spec application', () => {
 
 describe('the search', () => {
   // The five-transistor OTA is INFEASIBLE at its shipped defaults on the demo device, binding
-  // `offset-spec` at -64.9%: the Pelgrom offset of the input pair and the mirror load together
-  // comes out at 16.49 mV against a 10 mV target. `vos_target` is the only relaxing field here,
+  // `offset-spec` at -143%: three sigmas of the Pelgrom offset of the input pair and the mirror
+  // load, plus the systematic offset, come out at 24.26 mV against a 10 mV target. `vos_target` is the only relaxing field here,
   // and this spec asks 40 mV. Every other field of the spec is at or below the sheet's own
   // default, so nothing else in it can be doing the work.
   const RELAXED: PickerSpec = {
@@ -288,25 +288,27 @@ describe('the search', () => {
     // ran, which is the point of this golden — the spec closed the sheet, not the search.
     expect(c.evals).toBe(8);
     expect(c.bindingCheck).toBeUndefined();
-    // The bandwidth stops the back-off. GBW is proportional to the tail current here, so the
-    // current is within 1 % of the smallest one that gives 5 MHz.
+    // The bandwidth stops the back-off, at the low end of the common-mode range, where the tail
+    // delivers the least. GBW is proportional to the tail current here, so the current is within
+    // 2 % of the smallest one that gives 5 MHz there.
     expect(Object.keys(c.knobs)).toEqual(['I_tail']);
     expect(c.worstMargin?.id).toBe('gbw-spec');
-    const gbw = runSheet(
+    const low = runSheet(
       withParams(sheet('otas/five-transistor-ota.json'), { ...RELAXED, ...c.knobs }),
       table,
       undefined,
       REFS,
-    ).values.GBW;
+    ).rangeEnds?.find((e) => e.name === 'CM_dc=lo');
+    const gbw = low?.checks.find((k) => k.id === 'gbw-spec')?.lhsValue;
     expect(gbw).toBeGreaterThanOrEqual(5e6);
-    expect(gbw).toBeLessThan(5.05e6);
+    expect(gbw).toBeLessThan(5.1e6);
   });
 
   // The same sheet at the tight spec — which is its shipped default — is the repair case. The
-  // search ranks the knobs against `offset-spec` and moves one of them: the input pair goes
-  // further into weak inversion, and that alone closes the sheet. Stage 2 backs the programmed
-  // current off from there until the offset target binds again, at 12.7 µA. Pinned after the algorithm was frozen; the assertion below re-evaluates that point
-  // standalone rather than trusting the search's own verdict.
+  // search ranks the knobs against `offset-spec` and moves three of them: the input pair goes to
+  // the top of its gm/ID slider, and the pair and the load get longer. Stage 2 then backs the
+  // programmed current off until the bandwidth target binds, at 11.6 µA. The assertion below
+  // re-evaluates that point standalone rather than trusting the search's own verdict.
   it('repairs the five-transistor OTA at its tight spec, and the endpoint stands alone', () => {
     const c = pick('otas/five-transistor-ota.json', {
       VDD: 1.8,
@@ -321,9 +323,11 @@ describe('the search', () => {
     });
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 9, supplied: 9 });
-    expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in']);
-    expect(c.knobs.I_tail).toBeCloseTo(1.26875e-5, 12);
-    expect(c.knobs.gm_id_in).toBe(16);
+    expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in', 'L_in', 'L_ld']);
+    expect(c.knobs.I_tail).toBeCloseTo(1.15625e-5, 12);
+    expect(c.knobs.gm_id_in).toBe(18);
+    expect(c.knobs.L_in).toBeCloseTo(1.69667e-6, 11);
+    expect(c.knobs.L_ld).toBeCloseTo(2e-6, 12);
     expect(c.atRangeFloor).toEqual([]);
     // The knob values above are a SEARCH OUTCOME: where this search lands on this sheet, pinned
     // so a change to either is noticed. They are not derived by hand and say nothing on their
@@ -449,26 +453,25 @@ describe('the search', () => {
 
   // The margin at a cut is an artifact OF the cut. Two budgets on one sheet and one spec give
   // two different "fails by X%" numbers, on two different checks, because the search stopped in
-  // two different places: one knob moved, the offset still short by 9.3%; two knobs moved, the
-  // swing short by 5.8%. The offset target is tight, so that the offset is still short after one. Neither may be read as the design's property — which is why both causes
-  // lead with the stop rather than the number.
+  // two different places: one knob moved, the offset twice its target; two knobs moved, the swing
+  // short by 5.7%. Neither may be read as the design's property — which is why both causes lead
+  // with the stop rather than the number.
   it('never lets a margin quoted at a search cut stand as the design property', () => {
-    const vos_target = 5.65e-3;
-    const tight = pick('otas/telescopic-cascode-ota.json', { vos_target }, 36);
-    const looser = pick('otas/telescopic-cascode-ota.json', { vos_target }, 46);
+    const tight = pick('otas/telescopic-cascode-ota.json', {}, 36);
+    const looser = pick('otas/telescopic-cascode-ota.json', {}, 46);
     expect(tight.verdict).toBe('did-not-close');
     expect(looser.verdict).toBe('did-not-close');
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
     expect(tight.worstMargin?.id).toBe('offset-spec');
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.0928, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.0143, 3);
     expect(looser.worstMargin?.id).toBe('swing');
-    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
+    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0574, 3);
     for (const c of [tight, looser]) {
       expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. There, /);
       const hand = runSheet(
-        withParams(sheet('otas/telescopic-cascode-ota.json'), { vos_target, ...c.knobs }),
+        withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
         table,
         undefined,
         REFS,

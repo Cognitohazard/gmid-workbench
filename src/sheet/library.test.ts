@@ -35,6 +35,7 @@ import {
   type SheetResult,
 } from './types';
 import {
+  atHalfMicron,
   loadLibrary,
   sheet,
   table,
@@ -1141,9 +1142,9 @@ describe('exemplar goldens: simple current mirror', () => {
 });
 
 describe('exemplar goldens: 5T OTA', () => {
-  const doc = sheet('otas/five-transistor-ota.json');
+  const doc = atHalfMicron('otas/five-transistor-ota.json');
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: the bias reference programmed to I_tail = 20 µA, CL 2 pF, reference gm/ID 10,
+  // At half-micron sizes: the bias reference programmed to I_tail = 20 µA, CL 2 pF, reference gm/ID 10,
   // input gm/ID 12, load gm/ID 8, all L 0.5 µm, VDD 1.8 V, common mode 1.1 V, output at 0.9 V.
   const I_TAIL = 20e-6;
   const CL = 2e-12;

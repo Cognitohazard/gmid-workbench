@@ -627,6 +627,7 @@
           <span class="k">{showNames ? f.name : f.label} <span class="u">{f.unit}</span></span>
           <input
             data-spec={f.name}
+            placeholder={f.unset}
             spellcheck="false"
             use:fieldMark={v}
             value={v === undefined ? '' : shownValue(f, v)}

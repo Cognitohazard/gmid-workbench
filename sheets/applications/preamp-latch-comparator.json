@@ -6,7 +6,7 @@
     {
       "name": "I_pre",
       "label": "preamp current",
-      "value": 5e-5,
+      "value": 60e-6,
       "min": 5e-6,
       "max": 5e-4,
       "unit": "A",
@@ -16,7 +16,7 @@
     {
       "name": "gm_id_pre",
       "label": "gm/ID of pre",
-      "value": 15,
+      "value": 19,
       "min": 6,
       "max": 20,
       "unit": "1/V",
@@ -26,7 +26,7 @@
     {
       "name": "L_pre",
       "label": "L of pre",
-      "value": 5e-7,
+      "value": 0.6e-6,
       "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",
@@ -44,7 +44,7 @@
     {
       "name": "R_L",
       "label": "load resistor",
-      "value": 2e4,
+      "value": 22e3,
       "min": 1e3,
       "max": 2e5,
       "unit": "ohm",
@@ -89,7 +89,15 @@
       "value": 5e-3,
       "unit": "V",
       "role": "spec",
-      "note": "total input-referred offset budget, 1 sigma"
+      "note": "the largest total input-referred offset, at the typed number of sigmas"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "A_pre_min",
@@ -145,7 +153,13 @@
       "name": "vos_total",
       "expr": "sqrt(vos_pre^2 + (vos_latch_est/A_pre)^2)",
       "unit": "V",
-      "note": "total input offset: preamp offset in quadrature with the latch offset referred by 1/A_pre"
+      "note": "total random input offset, 1 sigma: preamp offset in quadrature with the latch offset referred by 1/A_pre"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos_total",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "tau_pre",
@@ -169,10 +183,10 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos_total",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target",
-      "note": "total input-referred offset under budget"
+      "note": "total input-referred offset at n_sigma, under its target"
     },
     {
       "id": "preamp-gain",

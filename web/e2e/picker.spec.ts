@@ -112,6 +112,15 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await noise.blur();
   await expect(noise).not.toHaveAttribute('aria-invalid');
 
+  // The number of sigmas follows the offset, and shows what an empty field uses.
+  const names = await pk
+    .locator('input[data-spec]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-spec')));
+  expect(names[names.indexOf('vos_target') + 1]).toBe('n_sigma');
+  const sigmas = pk.locator('input[data-spec="n_sigma"]');
+  await expect(sigmas).toHaveValue('');
+  await expect(sigmas).toHaveAttribute('placeholder', '3');
+
   // The spec fields read by the sheets' labels; the scripting names replace them on a click.
   const gainLabel = pk.locator('label:has(input[data-spec="Av_target"])');
   await expect(gainLabel).toContainText('gain');

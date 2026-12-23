@@ -1,4 +1,4 @@
-* 5T OTA from sheets/otas/five-transistor-ota.json at its sky130 tt 27C defaults: input-referred noise
+* 5T OTA from sheets/otas/five-transistor-ota.json at half-micron sizes, sky130 tt 27C: input-referred noise
 *
 * Same circuit, widths and output servo as ota_op.cir, which explains all three. The sheet's
 * noise row is thermal only, read from the thermal noise the tables store for each device

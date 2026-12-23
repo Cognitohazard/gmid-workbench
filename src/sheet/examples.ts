@@ -174,7 +174,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     {
       name: 'L',
       label: 'length',
-      value: 0.5e-6,
+      value: 0.8e-6,
       min: 0.18e-6,
       max: 2e-6,
       unit: 'm',
@@ -228,7 +228,17 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 15e-3,
       unit: 'V',
       role: 'spec',
-      note: 'input offset, 1 sigma',
+      note: 'the largest input offset, at the typed number of sigmas',
+    },
+    {
+      name: 'n_sigma',
+      label: 'offset sigmas',
+      value: 3,
+      unit: '1',
+      role: 'spec',
+      note:
+        'the number of standard deviations of the random offset that the offset target has to ' +
+        'hold; when the check passes at 3, at least 99.7% of the parts are within the target',
     },
     {
       name: 'V_ds',
@@ -264,6 +274,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     { name: 'sigma_vth', expr: 'avt/sqrt(2*W*L)', unit: 'V' },
     { name: 'sigma_beta', expr: 'abeta/sqrt(2*W*L)', unit: '1' },
     { name: 'sigma_vos', expr: 'sqrt(2)*sqrt(sigma_vth^2 + (sigma_beta/gm_id)^2)', unit: 'V' },
+    { name: 'vos_max', expr: 'n_sigma*sigma_vos', unit: 'V' },
   ],
   checks: [
     {
@@ -295,7 +306,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       id: 'offset-spec',
       label: 'offset',
       kind: 'spec',
-      lhs: 'sigma_vos',
+      lhs: 'vos_max',
       op: '<=',
       rhs: 'vos_target',
     },

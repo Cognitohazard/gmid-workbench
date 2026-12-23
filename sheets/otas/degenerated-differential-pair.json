@@ -61,7 +61,15 @@
       "value": 3e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma"
+      "note": "the largest input offset, at the typed number of sigmas"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "gds_load_est",
@@ -385,7 +393,13 @@
       "name": "vos",
       "expr": "vos_undeg/n_deg",
       "unit": "V",
-      "note": "degeneration divides the offset by n_deg (the gm-mismatch term is linearized away)"
+      "note": "random offset, 1 sigma: degeneration divides the offset by n_deg (the gm-mismatch term is linearized away)"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "vn_in",
@@ -459,7 +473,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

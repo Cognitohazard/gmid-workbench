@@ -53,7 +53,15 @@
       "value": 12e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma; the output mirror's spread referred through the fold puts the total near 6.0 mV on a sky130 tt realization, with the pair, the folding sources and the mirror all at 1 um"
+      "note": "the largest input offset: the random offset at the typed number of sigmas, plus the systematic offset. The output mirror adds to the pair's random offset, referred through the fold, so the gate areas of both count"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "CM_lo",
@@ -990,7 +998,13 @@
       "name": "vos_sys",
       "expr": "abs(inr__vgs - in__vgs)",
       "unit": "V",
-      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The mirror's two sides sit at different drain voltages and so do the two folding sources, so the two fold currents differ, and the pair's two transistors carry different shares to make the output balance. Reported only; no check reads it"
+      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The mirror's two sides sit at different drain voltages and so do the two folding sources, so the two fold currents differ, and the pair's two transistors carry different shares to make the output balance. The offset target counts it in full, on top of the random offset"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos + vos_sys",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset, plus the systematic offset"
     },
     {
       "name": "cgg_in",
@@ -1052,7 +1066,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

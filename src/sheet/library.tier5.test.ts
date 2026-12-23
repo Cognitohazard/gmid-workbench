@@ -196,15 +196,15 @@ describe('tier5 goldens: StrongARM comparator', () => {
 
 describe('tier5 goldens: Preamp + latch comparator', () => {
   const res = runSheet(loadSheet('preamp-latch-comparator.json'), table);
-  // Defaults: I_pre 50 uA at gm/ID 15, L 0.5 um, vds 0.6 V, R_L 20 kohm, C_p 50 fF.
-  const gm = 5e-5 * 15;
-  const ro = (VA_PER_L * 0.5e-6 + 0.6) / 5e-5;
-  const Rout = 1 / (1 / 2e4 + 1 / ro);
+  // Defaults: I_pre 60 uA at gm/ID 19, L 0.6 um, vds 0.6 V, R_L 22 kohm, C_p 50 fF.
+  const gm = 6e-5 * 19;
+  const ro = (VA_PER_L * 0.6e-6 + 0.6) / 6e-5;
+  const Rout = 1 / (1 / 2.2e4 + 1 / ro);
 
   it('sizes the preamp and reports gm and gm/ID exactly', () => {
     expect(res.sizing?.ok).toBe(true);
     expect(relErr(res.values.gm, gm)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 15)).toBeLessThan(1e-9);
+    expect(relErr(res.values.gm_id, 19)).toBeLessThan(1e-9);
   });
 
   it('gain and recovery delay both track the same output resistance', () => {

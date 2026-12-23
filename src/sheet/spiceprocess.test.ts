@@ -14,7 +14,7 @@ import {
 } from './spiceprocess';
 import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
 import { resolveSheetRefs, runSheet } from './index';
-import { REFS, sheet, table } from './library.fixtures';
+import { atHalfMicron, REFS, table } from './library.fixtures';
 
 const DECKS = readFileSync(
   fileURLToPath(new URL('../../tools/gmid_decks.py', import.meta.url)),
@@ -152,7 +152,7 @@ describe('two names of transistors', () => {
 });
 
 describe('a netlist written in a process’s form', () => {
-  const doc = resolveSheetRefs(sheet('otas/five-transistor-ota.json'), REFS).doc;
+  const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
   const net = sizedNetlist(doc, runSheet(doc, table));
   const model = (d: NetlistDevice): string =>
     d.polarity === 'p' ? 'sky130_fd_pr__pfet_01v8' : 'sky130_fd_pr__nfet_01v8';
@@ -240,7 +240,7 @@ describe('a netlist written in a process’s form', () => {
 describe('each transistor as copies of its table’s width', () => {
   // Three widths on one table width: the table width, ten times it, and 7.3 times it, which is not
   // a whole multiple and is written as 7 copies of 1.0429 times the table width.
-  const doc = resolveSheetRefs(sheet('otas/five-transistor-ota.json'), REFS).doc;
+  const doc = resolveSheetRefs(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
   const five = sizedNetlist(doc, runSheet(doc, table));
   const on = (W0: number, W0known = true): SizedNetlist => ({
     ...five,
