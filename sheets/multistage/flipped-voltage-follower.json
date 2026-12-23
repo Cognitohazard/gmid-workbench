@@ -106,7 +106,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "vdsat", "id"]
+        "provides": ["gm", "vgs", "vdsat", "id", "gds"]
       },
       "params": { "Ix": "I_in", "Lx": "L_fb", "gx": "gm_id_fb", "vx": "V_out" },
       "nodes": { "d": "out", "g": "x", "s": "gnd", "b": "gnd" }
@@ -172,15 +172,15 @@
     },
     {
       "name": "Rout",
-      "expr": "in__gds/((gm_in + in__gmb)*gm_fb)",
+      "expr": "1/(gm_fb*(gm_in + in__gmb + in__gds)/in__gds + fb__gds)",
       "unit": "ohm",
-      "note": "FVF output resistance: the follower output resistance divided down by the shunt-feedback loop gain gm_fb/gds_in. The source-body generator adds to gm because the output node is the input device's source while its body is at ground, the same form the super source follower uses"
+      "note": "FVF output resistance, the inverse of two conductances at the output. The first is the feedback: the input device's current is held, so node X moves by (gm + gmb + gds)/gds of that device for each volt at the output, and the feedback device turns that into current with its gm. The source-body generator adds to gm because the output node is the input device's source while its body is at ground. The second is the feedback device's own gds. The super source follower uses the same form"
     },
     {
       "name": "Rout_plain",
-      "expr": "1/gm_in",
+      "expr": "1/(gm_in + in__gmb + in__gds)",
       "unit": "ohm",
-      "note": "the plain source-follower output resistance, for comparison"
+      "note": "the output resistance of the input device as a plain source follower, for comparison"
     },
     {
       "name": "headroom",

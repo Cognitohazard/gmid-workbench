@@ -1033,6 +1033,12 @@ describe('tier4 goldens: Class-AB output stage (Monticelli)', () => {
   });
 });
 
+/** Output resistance of a follower whose device carries a held current into the drain that a
+ *  feedback device senses. That drain moves by (gm + gmb + gds)/gds of the input device for each
+ *  volt at the output, and the feedback device returns its gm times that, beside its own gds. */
+const shuntFedRout = (gmIn: number, gdsIn: number, gmFb: number, gdsFb: number): number =>
+  1 / ((gmFb * (gmIn + gmbOf(gmIn) + gdsIn)) / gdsIn + gdsFb);
+
 describe('tier4 goldens: Super source follower', () => {
   const res = runSheet(sheet('super-source-follower'), table);
   // Defaults: in and fb both 50 µA, gm/ID 10, L 0.5 µm; the output node (the feedback device's
@@ -1047,12 +1053,15 @@ describe('tier4 goldens: Super source follower', () => {
     expect(relErr(res.values.gm_in, gmIn)).toBeLessThan(1e-9);
   });
 
-  it('output resistance is the input device gds divided by both transconductances', () => {
-    // The loop senses the INPUT device's drain current, so its gds is the numerator, and the
-    // output node is that device's source, so gmb adds to its gm. gds = ID/(VA + vds) is exact.
-    const gdsIn = 50e-6 / (VA_PER_L * 0.5e-6 + vdsIn);
+  it('output resistance is the inverse of the feedback and the feedback device’s own gds', () => {
+    // The output node is the input device's source, so gmb adds to its gm, and the feedback
+    // device's drain is the output, 0.3 V above ground. gds = ID/(VA + vds) is exact.
+    const gdsIn = gdsOf(50e-6, L05, vdsIn);
+    const gdsFb = gdsOf(50e-6, L05, 0.3);
     const gmFb = 10 * 50e-6;
-    expect(relErr(res.values.Rout, gdsIn / ((gmIn + gmbOf(gmIn)) * gmFb))).toBeLessThan(1e-3);
+    expect(relErr(res.values.Rout, shuntFedRout(gmIn, gdsIn, gmFb, gdsFb))).toBeLessThan(1e-3);
+    const plain = 1 / (gmIn + gmbOf(gmIn) + gdsIn);
+    expect(relErr(res.values.Rout_plain, plain)).toBeLessThan(1e-3);
     // Well below the plain follower it replaces — that reduction is the point of the stage.
     expect(res.values.Rout).toBeLessThan(res.values.Rout_plain / 10);
   });
@@ -1114,10 +1123,8 @@ describe('tier4 goldens: Super source follower', () => {
     // The feedback device's gm grows with its current, and Rout falls with it: gm_fb = 10·80 µA.
     // The input device is untouched, node X included, since gm/ID 10 still sets the feedback
     // device's gate-source voltage.
-    const gdsIn = 50e-6 / (VA_PER_L * 0.5e-6 + vdsIn);
-    expect(relErr(raised.values.Rout, gdsIn / ((gmIn + gmbOf(gmIn)) * 10 * 80e-6))).toBeLessThan(
-      1e-3,
-    );
+    const rout = shuntFedRout(gmIn, gdsOf(50e-6, L05, vdsIn), 10 * 80e-6, gdsOf(80e-6, L05, 0.3));
+    expect(relErr(raised.values.Rout, rout)).toBeLessThan(1e-3);
   });
 
   it('input capacitance is one input gate at the width the sizing landed on', () => {
@@ -1133,7 +1140,9 @@ describe('tier4 goldens: Flipped voltage follower', () => {
   // gate-source voltage: vgs(10) = 0.610 V. The input device sits between node X and the output,
   // so its drain-source voltage is the difference — nothing here is typed.
   const vdsIn = VGS_GMID10_L05 - 0.3;
-  const gdsIn = 50e-6 / (VA_PER_L * 0.5e-6 + vdsIn);
+  const gdsIn = gdsOf(50e-6, L05, vdsIn);
+  // The feedback device's drain is the output, 0.3 V above its grounded source.
+  const gdsFb = gdsOf(50e-6, L05, 0.3);
 
   it('the internal node is the FEEDBACK device’s own gate-source voltage', () => {
     expect(relErr(res.values.V_x, VGS_GMID10_L05)).toBeLessThan(1e-3);
@@ -1150,21 +1159,22 @@ describe('tier4 goldens: Flipped voltage follower', () => {
     // Rout rides the input device's gds, which follows the node: vds_in = vgs_fb(12) - V_out.
     // The output is that device's source, 0.3 V above its body, so gmb adds to its gm; gmb rides
     // the interpolated gm, so this holds at interpolation order.
-    const gdsSplit = 50e-6 / (VA_PER_L * 0.5e-6 + (VGS_GMID12_L05 - 0.3));
-    expect(relErr(split.values.Rout, gdsSplit / ((gm + gmbOf(gm)) * 12 * 50e-6))).toBeLessThan(
+    const gdsSplit = gdsOf(50e-6, L05, VGS_GMID12_L05 - 0.3);
+    expect(relErr(split.values.Rout, shuntFedRout(gm, gdsSplit, 12 * 50e-6, gdsFb))).toBeLessThan(
       1e-3,
     );
   });
 
   it('output resistance follows the derived node through the input device’s gds', () => {
-    // Rout = gds_in/((gm_in + gmb_in)·gm_fb): the output is the input device's source while its
-    // body is at ground, so the source-body generator adds to its gm, the same form as the super
-    // source follower's. gds = ID/(VA + vds) is exact in the demo at any vds; gmb = 0.2·gm rides
-    // the interpolated gm, so this asserts at interpolation order.
-    expect(relErr(res.values.Rout, gdsIn / ((gm + gmbOf(gm)) * gm))).toBeLessThan(1e-3);
-    expect(
-      relErr(res.values.Rout, res.values.in__gds / ((gm + res.values.in__gmb) * gm)),
-    ).toBeLessThan(1e-9);
+    // The output is the input device's source while its body is at ground, so the source-body
+    // generator adds to its gm, the same form as the super source follower's. gds = ID/(VA + vds)
+    // is exact in the demo at any vds; gmb = 0.2·gm rides the interpolated gm, so this asserts at
+    // interpolation order.
+    expect(relErr(res.values.Rout, shuntFedRout(gm, gdsIn, gm, gdsFb))).toBeLessThan(1e-3);
+    const { in__gmb, in__gds, fb__gds } = res.values;
+    const seen = gm + in__gmb + in__gds;
+    expect(relErr(res.values.Rout, 1 / ((gm * seen) / in__gds + fb__gds))).toBeLessThan(1e-9);
+    expect(relErr(res.values.Rout_plain, 1 / seen)).toBeLessThan(1e-9);
     expect(res.values.Rout).toBeLessThan(res.values.Rout_plain / 10);
   });
 
