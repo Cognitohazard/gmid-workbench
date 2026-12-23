@@ -178,8 +178,8 @@ A change may reach `main` outside a batch only in these cases:
   on one line is checked against the height one line can take, not against the height one browser
   happens to render.
 - Two implementations that agree can share a wrong assumption. For example, two ways to size one
-  input pair agreed on its gate-source voltage, and both left out the body bias. Check a number
-  against the table or a simulator too.
+  input pair agreed on its gate-source voltage, and both left out the body bias. So also check an expected number
+  against the table or a simulator.
 
 ## 8. Repository settings
 
