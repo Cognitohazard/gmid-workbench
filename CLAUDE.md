@@ -94,12 +94,13 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - Sometimes more than two unknowns depend on one another. Then the engine first proves the design on a simplified circuit that the designer declared. Examples are a circuit with ideal current mirrors and a circuit with no channel-length modulation. In that circuit, the unknowns do not depend on one another. The engine can suggest a simplification that separates them, but it never applies one itself.
   - From the simplified design, the engine solves the full circuit with a fixed number of repeated searches. The result says which circuit each statement is about: the simplified circuit or the full circuit. It also says if the full circuit settled and the engine verified it, or why the full circuit did not settle. If the full circuit does not settle, this never proves that no design exists.
   - Each verdict is one of four, and each verdict has its own label:
-    - Feasible means that the engine found a design and that each requirement is satisfied.
-    - Non-compliant means that a requirement fails, whatever is still unknown.
+    - Feasible means that the engine found a design and that each critical requirement is satisfied.
+    - Non-compliant means that a critical requirement fails, whatever is still unknown.
     - Infeasible means that the engine proved that no design exists.
     - Undetermined means that the engine found no design and did not prove that none exists. The result gives the reason.
-  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
-  - Requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one requirement fails, it decides the verdict. If the engine cannot evaluate a requirement, the verdict is undetermined, unless a different requirement fails.
+  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that condition.
+  - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
+  - Critical requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one critical requirement fails, it decides the verdict. If the engine cannot evaluate a critical requirement, the verdict is undetermined, unless a different one fails.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 

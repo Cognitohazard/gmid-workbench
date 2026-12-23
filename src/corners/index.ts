@@ -76,7 +76,6 @@ import {
   valueIn,
   CONDITION_SEP,
 } from '../condition';
-import { ownChecks } from '../sheet/readable';
 import type {
   CheckKind,
   CheckMargin,
@@ -133,6 +132,7 @@ import {
   marginReadable,
   type Item,
   type ItemRef,
+  type MissedRequirement,
   type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
@@ -1862,6 +1862,13 @@ function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
   return [...byKey.values()];
 }
 
+/** The verdicts that say what the design is at a point, so that its numbers may be read there. */
+const MEASURED: ReadonlySet<DesignVerdict | SizedVerdict> = new Set([
+  'feasible',
+  'compliant',
+  'non-compliant',
+]);
+
 /** Every point of `runs` whose checks were measured, in run order, the centre before the range
  *  ends, with the evaluation that measured it — the one walk every margin fold reads. A point
  *  counts where its verdict says what the design is there (feasible, compliant or non-compliant)
@@ -1875,8 +1882,7 @@ function measuredPoints(runs: readonly ConditionRun[]): {
   const out: ReturnType<typeof measuredPoints> = [];
   for (const run of runs)
     run.points.forEach((point, i) => {
-      const v = point.verdict?.verdict;
-      if (v !== 'feasible' && v !== 'compliant' && v !== 'non-compliant') return;
+      if (!point.verdict || !MEASURED.has(point.verdict.verdict)) return;
       // points[0] is the run's own tree; points[i] mirrors result.rangeEnds[i - 1].
       const at = i === 0 ? run.result : run.result?.rangeEnds?.[i - 1];
       if (!at?.items || !isComplete(at)) return;
@@ -1930,6 +1936,69 @@ export function pointBinding(run: ConditionRun, index: number): NamedMargin | un
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
   const c = m && bindingCheck(m.at);
   return c && { ...c, marginPct: clampMargin(c.marginPct) };
+}
+
+/** A check that a design misses at a point, with its numbers there in `fails`, or an advisory
+ *  requirement that gives no number there. */
+export interface MissedCheck {
+  readonly ref: ItemRef;
+  /** Whether it decides the verdict: a critical requirement or a physical limit. */
+  readonly critical: boolean;
+  readonly fails?: MissedRequirement['cause']['data'];
+  /** The condition of that point, and its range end; the end is absent at the design's own operating
+   *  point (the centre). */
+  readonly at: PointAt;
+  /** Whether the point is the one a headline is about: the centre of the run that sized the design,
+   *  or of the first run where none of them did. */
+  readonly atDesign: boolean;
+}
+
+/**
+ * Every check that a design misses, over every point of `runs` whose verdict says what the design is
+ * there. The one to name first is at the front: a critical one comes before an advisory one, a miss
+ * at the design point before a miss at a corner, and then the largest relative miss first. An
+ * advisory requirement that gives no number, and fails nowhere, comes last. Each check is listed
+ * once: at the design point where it is missed there, else at the point where it fails worst. A
+ * critical check with no number is not a miss: it leaves the verdict undetermined, and the verdict
+ * gives its reason.
+ */
+export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
+  const unique = uniqueRuns(runs);
+  const home = unique.find((r) => r.design === 'sized') ?? unique[0];
+  const rank = (m: MissedCheck): number => (!m.fails ? 2 : m.critical ? 0 : 1);
+  const margin = (m: MissedCheck): number => clampMargin(m.fails?.marginPct ?? 0);
+  const sooner = (a: MissedCheck, b: MissedCheck): number =>
+    rank(a) - rank(b) || Number(b.atDesign) - Number(a.atDesign) || margin(a) - margin(b);
+  const missed = new Map<string, MissedCheck>();
+  for (const run of unique)
+    for (const point of run.points) {
+      const v = point.verdict;
+      if (!v || !MEASURED.has(v.verdict)) continue;
+      const add = (
+        { kind, path, name }: ItemRef,
+        critical: boolean,
+        fails?: MissedCheck['fails'],
+      ): void => {
+        const id = [...path, name].join('.');
+        const m: MissedCheck = {
+          ref: { kind, path, name },
+          critical,
+          ...(fails ? { fails } : {}),
+          at: {
+            key: run.key,
+            ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
+          },
+          atDesign: run === home && point.rangeEnd === undefined,
+        };
+        const seen = missed.get(id);
+        if (!seen || sooner(m, seen) < 0) missed.set(id, m);
+      };
+      for (const f of v.failed)
+        if (f.kind === 'requirement' && f.cause.kind === 'fails') add(f, true, f.cause.data);
+      for (const m of v.missed ?? []) add(m, false, m.cause.data);
+      for (const n of v.notCalculated ?? []) add(n, false);
+    }
+  return [...missed.values()].sort(sooner);
 }
 
 /** Where one check comes closest to failing, or fails worst, over every measured point. */
@@ -2009,55 +2078,4 @@ export function headroomOfRuns(
         },
       })),
   ]);
-}
-
-/** A check that a design misses, at the point that speaks for it. */
-export interface MissedCheck {
-  /** Its tree key (treeCheckResults). */
-  readonly id: string;
-  /** Its outcome at that point: `fail`, or `na` for an advisory check that has no number there. */
-  readonly check: CheckResult;
-  readonly at: PointAt;
-}
-
-/**
- * Every check that a design misses at a point of `runs`, the one to name first at the front. A hard
- * check that fails comes before an advisory check that fails, and an advisory check with no number
- * comes last. Within each, a miss at the design point of `key` comes before a miss elsewhere, and
- * then the worst relative margin comes first. Each check is there once, at its first point in that
- * order. A hard check with no number is not a miss: it leaves the verdict undetermined, and the
- * verdict gives its reason. The same holds for every check at a point whose verdict is open.
- */
-export function missedChecks(runs: readonly ConditionRun[], key: ConditionKey): MissedCheck[] {
-  const all: (MissedCheck & { readonly rank: readonly number[] })[] = [];
-  for (const run of uniqueRuns(runs))
-    run.points.forEach((point, i) => {
-      // points[0] is the run's own tree; points[i] mirrors result.rangeEnds[i - 1].
-      const at = i === 0 ? run.result : run.result?.rangeEnds?.[i - 1];
-      if (!at) return;
-      const readable = ownChecks(at);
-      const v = point.verdict?.verdict;
-      const decided = v === 'feasible' || v === 'compliant' || v === 'non-compliant';
-      const elsewhere = i > 0 || !sameCondition(run.key, key) ? 1 : 0;
-      for (const [id, check] of treeCheckResults({ checks: at.checks, blocks: at.blocks })) {
-        const fails = readable.has(id) && check.status === 'fail';
-        const hard = isHardCheck(check.kind);
-        const unknown = decided && !hard && (!readable.has(id) || check.status === 'na');
-        if (!fails && !unknown) continue;
-        all.push({
-          id,
-          check: fails ? check : { ...check, status: 'na' },
-          at: {
-            key: run.key,
-            ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
-          },
-          rank: [fails ? (hard ? 0 : 1) : 2, elsewhere, fails ? clampMargin(check.marginPct) : 0],
-        });
-      }
-    });
-  all.sort((a, b) => a.rank.map((r, k) => r - b.rank[k]).find((d) => d !== 0) ?? 0);
-  const seen = new Set<string>();
-  return all
-    .filter(({ id }) => !seen.has(id) && seen.add(id))
-    .map(({ id, check, at }) => ({ id, check, at }));
 }

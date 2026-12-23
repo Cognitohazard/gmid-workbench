@@ -21,7 +21,6 @@ import {
   findingLines,
   fixOf,
   lineText,
-  tightestBrief,
   standardProblems,
   verdictText,
 } from './describe';
@@ -525,39 +524,6 @@ describe('a run that gives no design', () => {
           if (!designed(r)) expect(stands(r), `${path} ${b.name} ${g}`).toBe(false);
         }
     }
-  });
-});
-
-describe('the tightest requirement of a design that holds', () => {
-  it("reads as a clause the label never opens, with the sides in the reader's unit", () => {
-    const line = tightestBrief(
-      { op: '<=', lhs: 0.0159, rhs: 0.02, marginPct: 0.2 },
-      { kind: 'requirement', path: [], name: 'offset-spec' },
-      (v) => `${(v * 1e3).toFixed(1)}\u00a0mV`,
-    );
-    expect(lineText(line)).toBe(
-      'the tightest is offset-spec, 15.9\u00a0mV against at most 20.0\u00a0mV, margin +20\u00a0%',
-    );
-    // The name is a segment the reader shows by the check's label.
-    expect(line.some((seg) => seg.ref?.name === 'offset-spec')).toBe(true);
-  });
-
-  it('names the end of the range it is tightest at, and says where it fails there', () => {
-    const at = (marginPct: number) =>
-      lineText(
-        tightestBrief(
-          { op: '>=', lhs: 40 * (1 + marginPct), rhs: 40, marginPct },
-          { kind: 'requirement', path: [], name: 'gain-spec' },
-          (v) => v.toFixed(1),
-          'CM_dc = 1.35 V',
-        ),
-      );
-    expect(at(0.05)).toBe(
-      'the tightest is gain-spec at CM_dc = 1.35 V, 42.0 against at least 40.0, margin +5\u00a0%',
-    );
-    expect(at(-0.05)).toBe(
-      'the gain-spec fails at CM_dc = 1.35 V, 38.0 against at least 40.0, margin −5\u00a0%',
-    );
   });
 });
 

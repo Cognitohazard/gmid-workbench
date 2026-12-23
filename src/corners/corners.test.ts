@@ -30,6 +30,7 @@ import { incompleteOn, isComplete, type Item } from '../sheet/states';
 import {
   outsideIn,
   evaluateSheet,
+  headroomOf,
   runSheet,
   namedBindings,
   buildSheetRefIndex,
@@ -53,6 +54,8 @@ import { quantityText } from '../sheet/quantity';
 import type { Axis, DeviceTable, TableMeta } from '../types';
 import {
   aggregateConditionRuns,
+  headroomOfRuns,
+  missedChecks,
   HELD_PRECEDENCE,
   sizedVerdictOver,
   deviceIdentityOf,
@@ -2653,6 +2656,110 @@ describe('worstPointByCheck — where each check is tightest', () => {
       expect(said.map((w) => w.location)).toEqual(['ldr', 'ld']);
       for (const e of r.result!.rangeEnds ?? [])
         expect(e.warnings.filter((w) => w.rule === 'sheet-polarity')).toEqual([]);
+    }
+  });
+});
+
+describe('missedChecks', () => {
+  const ref = (name: string) => ({ kind: 'requirement' as const, path: [], name });
+  const missedAt = (name: string, marginPct: number, hard = false) => ({
+    ...ref(name),
+    cause: {
+      kind: 'fails' as const,
+      data: {
+        text: { lhs: name, op: '>=' as const, rhs: 'limit' },
+        lhs: 1 + marginPct,
+        rhs: 1,
+        margin: marginPct,
+        marginPct,
+        hard,
+      },
+    },
+  });
+  /** `run` with the lists of its points' verdicts, the centre first. */
+  const withLists = (
+    run: ConditionRun,
+    ...lists: Partial<Pick<Verdict, 'failed' | 'missed' | 'notCalculated'>>[]
+  ): ConditionRun => ({
+    ...run,
+    points: run.points.map((p, i) => ({
+      ...p,
+      ...(p.verdict ? { verdict: { ...p.verdict, ...lists[i] } } : {}),
+    })),
+  });
+
+  it('lists each one once, at the design point before a corner, then the worst first', () => {
+    const tt = withLists(
+      ran('tt', 'sized', 'complies', 0.4, [end('hi', 'complies')]),
+      { missed: [missedAt('gbw', -0.1)] },
+      { missed: [missedAt('gbw', -0.5), missedAt('room', -0.2)] },
+    );
+    const ss = withLists(ran('ss', 'checked', 'complies', 0.4), {
+      missed: [missedAt('room', -0.3), missedAt('noise', -0.9)],
+    });
+    const missed = missedChecks([tt, ss]);
+    expect(missed.map((m) => [m.ref.name, m.at.key, m.at.rangeEnd, m.fails?.marginPct])).toEqual([
+      ['gbw', key('tt'), undefined, -0.1],
+      ['noise', key('ss'), undefined, -0.9],
+      ['room', key('ss'), undefined, -0.3],
+    ]);
+    expect(missed.map((m) => m.atDesign)).toEqual([true, false, false]);
+  });
+
+  it('lists one with no number only where no point misses it', () => {
+    const tt = withLists(
+      ran('tt', 'sized', 'complies', 0.4, [end('hi', 'complies')]),
+      { notCalculated: [ref('gbw'), ref('noise')] },
+      { missed: [missedAt('gbw', -0.5)] },
+    );
+    expect(missedChecks([tt]).map((m) => [m.ref.name, !!m.fails, m.at.rangeEnd])).toEqual([
+      ['gbw', true, 'hi'],
+      ['noise', false, undefined],
+    ]);
+  });
+
+  it('names a critical one before an advisory one, also where the critical one fails at a corner', () => {
+    const tt = withLists(
+      ran('tt', 'sized', 'complies', 0.4, [end('hi', 'does-not-comply')]),
+      { missed: [missedAt('gbw', -0.9)] },
+      { failed: [missedAt('gain', -0.1, true)], missed: [missedAt('gbw', -0.9)] },
+    );
+    expect(missedChecks([tt]).map((m) => [m.ref.name, m.critical, m.atDesign])).toEqual([
+      ['gain', true, false],
+      ['gbw', false, true],
+    ]);
+  });
+
+  it('reads nothing from a point whose verdict does not say what the design is', () => {
+    const open = withLists(ran('tt', 'sized', 'no-answer', 0.4, [], 'off-hull'), {
+      missed: [missedAt('gbw', -0.1)],
+    });
+    expect(missedChecks([open])).toEqual([]);
+  });
+});
+
+describe('headroomOfRuns', () => {
+  const ota = librarySheet('otas/five-transistor-ota.json');
+  const nominal = soleDevice([libTable]);
+  const at = nominal.keys[0];
+  const runs = runConditions(ota, nominal, [at], () => undefined, REFS, at);
+
+  it('gives what the result of the one condition gives, with the condition of each point', () => {
+    const [run] = runs;
+    const own = headroomOf(run.result!);
+    expect(own).toHaveLength(4);
+    expect(headroomOfRuns(runs, at)).toEqual(
+      own.map((d) => ({ ...d, worst: { ...d.worst, at: { key: at, ...d.worst!.at } } })),
+    );
+  });
+
+  it('finds each transistor closest to its limit where worstPointByCheck does', () => {
+    const worst = worstPointByCheck(runs);
+    for (const d of headroomOfRuns(runs, at)) {
+      const w = worst.get(d.id)!;
+      expect(w.region).toBe('saturation');
+      expect(w.margin).toBe(d.worst!.headroom);
+      expect(w.rangeEnd).toBe(d.worst!.at.rangeEnd);
     }
   });
 });

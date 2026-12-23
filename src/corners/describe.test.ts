@@ -290,7 +290,7 @@ group('one point', () => {
       'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because offset-spec and gain-spec fail.',
     ]);
     expect(text(fails(3), 0)).toEqual([
-      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because 3 hard requirements fail.',
+      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because 3 critical requirements fail.',
     ]);
   });
 
@@ -353,9 +353,9 @@ group('the margins', () => {
     ...(rangeEnd ? { rangeEnd } : {}),
   });
 
-  it('names the tightest hard requirement, or the one that fails worst, and where', () => {
+  it('names the tightest critical requirement, or the one that fails worst, and where', () => {
     expect(lines(tightestText(agg({ worst: w(0.042) }), device))).toEqual([
-      'The tightest hard requirement is offset-spec, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
+      'The tightest critical requirement is offset-spec, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
     expect(lines(tightestText(agg({ worst: { ...w(-0.59), key: tt } }), device))).toEqual([
       'offset-spec fails worst, with a margin of −59\u00a0% at tt\u00a0·\u00a027\u00a0°C.',
@@ -372,7 +372,7 @@ group('the margins', () => {
     );
     expect(lines(said)).toEqual([
       'x sits on its limit at tt\u00a0·\u00a027\u00a0°C.',
-      'Of the other hard requirements, linrange-spec is the tightest.',
+      'Of the other critical requirements, linrange-spec is the tightest.',
       'Its margin is +6\u00a0% at ss\u00a0·\u00a0125\u00a0°C, range end cm-lo.',
     ]);
   });
@@ -399,7 +399,7 @@ group('the margins', () => {
       'sr-spec sits on its limit at tt\u00a0·\u00a027\u00a0°C and ss\u00a0·\u00a0−40\u00a0°C.',
       'gain-spec sits on its limit at tt\u00a0·\u00a027\u00a0°C.',
       'cm-not-below sits on its limit at range end cm-lo in tt\u00a0·\u00a027\u00a0°C and ss\u00a0·\u00a0125\u00a0°C.',
-      'Of the other hard requirements, offset-spec is the tightest, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
+      'Of the other critical requirements, offset-spec is the tightest, with a margin of +4\u00a0% at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
     const shared = tightestText(
       agg({
@@ -444,7 +444,7 @@ group('the margins', () => {
     );
   });
 
-  it('says why no hard requirement has a margin', () => {
+  it('says why no critical requirement has a margin', () => {
     expect(
       lines(
         tightestText(
@@ -456,7 +456,7 @@ group('the margins', () => {
         ),
       ),
     ).toEqual([
-      'No hard requirement has a margin at any point, because the engine calculated no point.',
+      'No critical requirement has a margin at any point, because the engine calculated no point.',
     ]);
     expect(
       lines(
@@ -482,7 +482,7 @@ group('the margins', () => {
         ),
       ),
     ).toEqual([
-      'No hard requirement has a margin at any point, because every hard requirement is not calculated.',
+      'No critical requirement has a margin at any point, because every critical requirement is not calculated.',
     ]);
   });
 

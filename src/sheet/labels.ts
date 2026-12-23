@@ -4,7 +4,7 @@
 // check's unit otherwise comes from the parameter or equation it reads. The scripting name
 // (`name`, `id`) is what expressions read; it is never replaced, only shown beside the label.
 
-import type { SheetCheck, SheetDoc, SheetGivens, SheetVar } from './types';
+import type { SheetBlock, SheetCheck, SheetDoc, SheetGivens, SheetVar } from './types';
 import { PATH_SEP, RANGE_END_SEP, REGION_CHECK_ID, regionRequirement, unitOfSides } from './types';
 import { formatDisplay } from '../units/display';
 
@@ -66,23 +66,23 @@ type Holder = Pick<SheetDoc, 'checks' | 'blocks' | 'givens'>;
 /** The sheet that holds a check, by the check's tree key: `doc` for its own, or the sheet of the
  *  block that a path names (`nmir_r.region`), with the path and the id there. A block that only
  *  references a sheet is read through `resolve`, where the reader gives one. */
-function holderOf(
-  doc: Partial<Holder> | undefined,
+function holderOf<D extends Partial<Holder>>(
+  doc: D | undefined,
   key: string,
   resolve?: (ref: string) => SheetDoc | undefined,
-): { at: Partial<Holder> | undefined; path: string[]; id: string } {
+): { at: D | SheetDoc | undefined; path: string[]; id: string } {
   const path = key.split(PATH_SEP);
   const id = path.pop() ?? key;
-  let at = doc;
+  let at: D | SheetDoc | undefined = doc;
   for (const name of path) {
-    const b = at?.blocks?.find((q) => q.name === name);
+    const b: SheetBlock | undefined = at?.blocks?.find((q) => q.name === name);
     at = b?.doc ?? (b?.ref !== undefined ? resolve?.(b.ref) : undefined);
   }
   return { at, path, id };
 }
 
 /** Whether a check is the one that a device's region requirement adds, which no sheet writes. */
-const isRegionCheck = ({ at, id }: ReturnType<typeof holderOf>): boolean =>
+const isRegionCheck = ({ at, id }: { at: Partial<Holder> | undefined; id: string }): boolean =>
   id === REGION_CHECK_ID && regionRequirement(at?.givens) !== undefined;
 
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
@@ -98,7 +98,7 @@ export function checkLabelOf(
   const own = ownCheckId(id);
   const c = doc?.checks.find((q) => q.id === own);
   if (c) return checkLabel(c);
-  const held = holderOf(doc, own, resolve);
+  const held = holderOf<Partial<Holder>>(doc, own, resolve);
   const { at, path } = held;
   if (!path.length) return isRegionCheck(held) ? regionLabel(at?.givens) : own;
   const inner = at?.checks?.find((q) => q.id === held.id);
@@ -121,14 +121,18 @@ export function checkUnitOf(
 /**
  * A side of a check of `doc` as a reader reads it: in the unit the sheet shows that check in,
  * else its own unit, spelled as a reader writes it; in volts for the check of a device's region
- * requirement, and the number alone for any other check the sheet does not write.
+ * requirement, and the number alone for any other check the sheet does not write. A check inside a
+ * block is named by its path, as checkLabelOf names it.
  */
 export function checkSideText(
-  doc: Pick<SheetDoc, 'params' | 'equations' | 'checks'> | undefined,
+  doc: Pick<SheetDoc, 'params' | 'equations' | 'checks' | 'blocks'> | undefined,
   id: string,
   v: number,
 ): string {
-  const c = doc?.checks.find((q) => q.id === ownCheckId(id));
-  if (!doc || !c) return formatDisplay(v, checkUnitOf(doc, id), undefined, false, true);
-  return formatDisplay(v, checkUnit(doc, c), checkDisplayUnit(doc, c), false, true);
+  const own = ownCheckId(id);
+  const written = doc?.checks.some((q) => q.id === own);
+  const { at, id: last } = written ? { at: doc, id: own } : holderOf(doc, own);
+  const c = at?.checks.find((q) => q.id === last);
+  if (!at || !c) return formatDisplay(v, checkUnitOf(doc, id), undefined, false, true);
+  return formatDisplay(v, checkUnit(at, c), checkDisplayUnit(at, c), false, true);
 }

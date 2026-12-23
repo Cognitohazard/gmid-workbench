@@ -6,7 +6,7 @@ import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault 
 import { OP_SELECTORS } from '../device';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
-import { apartText, checkMarginText, marginText, quantityText, sideText } from './quantity';
+import { apartText, checkMarginText, quantityText, sideText } from './quantity';
 
 export {
   checkMarginText,
@@ -2453,34 +2453,6 @@ const REQUIRES: Record<CheckOp, string> = {
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
   return Math.abs(d.rhs) > 0 ? [t`The margin is ${checkMarginText(d)}.`] : [];
-}
-
-/**
- * The requirement a design that holds is closest to breaking, as the clause a feasible headline
- * adds after "every requirement holds": "the tightest is offset, 15.9 mV against at most 20 mV,
- * margin +20 %". `at` names the end of the operating range it is tightest at: "the tightest is gain
- * at CM_dc = 1.35 V, 32.06 dB against …". One that fails at that end, where the design point holds,
- * says so. The check's label never opens the clause, so it keeps the case the sheet writes it in.
- * `side` writes a value of the check's sides in the reader's display unit.
- */
-export function tightestBrief(
-  c: {
-    readonly op: CheckOp;
-    readonly lhs: number;
-    readonly rhs: number;
-    readonly marginPct: number;
-  },
-  ref: ItemRef,
-  side: (v: number) => string,
-  at?: string,
-): Line {
-  const margin = Math.abs(c.rhs) > 0 ? t`, margin ${marginText(c.marginPct)}` : t``;
-  const place = at === undefined ? '' : ` at ${at}`;
-  const lead =
-    c.marginPct < 0
-      ? t`the ${itemName(ref)} fails${place}`
-      : t`the tightest is ${itemName(ref)}${place}`;
-  return t`${lead}, ${side(c.lhs)} against ${requires(c.op)} ${side(c.rhs)}${margin}`;
 }
 
 /**

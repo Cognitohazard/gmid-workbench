@@ -155,6 +155,7 @@ import { quantityText, rangeText, sideText } from './quantity';
 import { failOn, solveFailureOf } from './derived';
 import {
   blockLists,
+  advisoryValues,
   designVerdict,
   endVerdict,
   itemsOf,
@@ -2908,9 +2909,10 @@ function evaluateOnce(
   //    parse error) is skipped with a plain warning — graceful degradation for optional
   //    data. An equation that resolves but computes NON-FINITE from finite inputs (sqrt of a
   //    negative headroom, a division by zero) means the design math itself broke at this
-  //    point, so it is an error: feasibility must fail closed even when no hard check
-  //    happens to reference the equation (an advisory-only figure of merit would otherwise
-  //    render a green verdict over a NaN).
+  //    point, so it is an error: feasibility must fail closed even when no check happens to
+  //    reference the equation. An equation that only advisory requirements read decides nothing, as
+  //    they do (Status.advisory), so there it is a warning.
+  let advisory: ReadonlySet<string> | undefined;
   for (const equation of doc.equations) {
     // An equation the structure gate withholds is not evaluated.
     if (node.gated?.equations.has(equation.name)) {
@@ -2929,9 +2931,10 @@ function evaluateOnce(
       continue;
     }
     if (!Number.isFinite(r)) {
+      advisory ??= advisoryValues(writtenOf(doc));
       warn({
         rule: 'sheet-nonfinite',
-        severity: 'error',
+        severity: advisory.has(equation.name) ? 'warning' : 'error',
         message: `equation "${equation.name}" evaluated to a non-finite number from resolved inputs`,
         location: equation.name,
       });

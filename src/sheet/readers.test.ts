@@ -41,6 +41,71 @@ const ghost: SheetDoc = soft({
 const evaluated = (d: SheetDoc) =>
   evaluateSheet(withoutRange(resolvedSheet(d, REFS).doc), table, undefined);
 
+group('an advisory requirement', () => {
+  const kinds = (kind: 'spec' | 'advisory', d: SheetDoc = ota): SheetDoc => ({
+    ...d,
+    params: d.params.map((p) =>
+      p.name === 'GBW_target'
+        ? { ...p, value: 1e12 }
+        : p.name === 'vos_target'
+          ? { ...p, value: 1 }
+          : p,
+    ),
+    checks: d.checks.map((c) => (c.id === 'gbw-spec' ? { ...c, kind } : c)),
+  });
+
+  it('that is missed leaves the design feasible and is listed; a critical one decides', () => {
+    const advisory = evaluated(kinds('advisory'));
+    expect(advisory.verdict?.verdict).toBe('feasible');
+    expect(advisory.feasible).toBe(true);
+    expect(advisory.verdict?.missed?.map((m) => m.name)).toContain('gbw-spec');
+    const own = advisory.verdict?.missed?.find((m) => m.name === 'gbw-spec')?.cause.data;
+    expect(own?.lhs).toBe(advisory.values.GBW);
+    expect(own?.rhs).toBe(1e12);
+    const critical = evaluated(kinds('spec'));
+    expect(critical.verdict?.verdict).toBe('non-compliant');
+    expect(critical.feasible).toBe(false);
+    expect(critical.verdict?.failed.map((f) => f.name)).toEqual(['gbw-spec']);
+    // The numbers of the design do not depend on which it is.
+    expect(critical.values).toEqual(advisory.values);
+  });
+
+  it('that gives no number decides nothing, and neither does an equation that only it reads', () => {
+    const open = (kind: 'spec' | 'advisory'): SheetDoc => {
+      const d = kinds('advisory');
+      return {
+        ...d,
+        equations: [
+          ...d.equations,
+          { name: 'root', expr: 'sqrt(-square)' },
+          { name: 'square', expr: 'Av^2' },
+        ],
+        checks: [...d.checks, { id: 'open', kind, lhs: 'root', op: '>=', rhs: '1' }],
+      };
+    };
+    const advisory = evaluated(open('advisory'));
+    expect(advisory.verdict?.verdict).toBe('feasible');
+    expect(advisory.feasible).toBe(true);
+    expect(isComplete(advisory)).toBe(true);
+    expect(advisory.verdict?.notCalculated).toEqual([
+      { kind: 'requirement', path: [], name: 'open' },
+    ]);
+    const critical = evaluated(open('spec'));
+    expect(critical.verdict?.verdict).toBe('undetermined');
+    expect(critical.feasible).toBe(false);
+  });
+
+  it('that is not well written leaves the verdict undetermined, as a mistake in the sheet', () => {
+    const d = kinds('advisory');
+    const res = evaluated({
+      ...d,
+      checks: [...d.checks, { id: 'typo', kind: 'advisory', lhs: 'GBW *', op: '>=', rhs: '1' }],
+    });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.failed.map((f) => f.name)).toContain('typo');
+  });
+});
+
 group('an equation that reads a name no entry declares', () => {
   it('stands today and gives no design to read, and the verdict is undetermined', () => {
     const res = evaluated(ghost);
