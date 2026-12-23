@@ -52,8 +52,6 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from mostab_io import fmt_num
-
 # The ngspice release that the tables are made with. Every table records it.
 NGSPICE_VERSION = 47
 
@@ -311,7 +309,10 @@ def build_deck(
 def _g(x: float) -> str:
     """A 6 sig-fig number for decks and generated tables (-0.0 normalised); a
     non-finite value passes through as 'inf'/'nan' for the QA gate to catch."""
-    return fmt_num(x, 6, allow_nonfinite=True)
+    v = float(x)
+    if v == 0.0:
+        v = 0.0
+    return format(v, ".6g")
 
 
 # ---- PDK registry (sky130 + gf180 verified; IHP pending OSDI build) ----

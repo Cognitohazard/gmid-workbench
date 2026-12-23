@@ -1,30 +1,11 @@
 """Shared writer for the mostab CSV interchange format.
 
 One definition of how a mostab file is laid out (the `# key: value` metadata
-comments, then an uppercased column header, then the data rows), reused by every
-tool that emits mostab — so the converter and the example generator can never
-drift apart. The core (src/) owns the single *reader*; this is its write-side twin.
+comments, then an uppercased column header, then the data rows), used by
+gen_gmid.py. The core (src/) owns the single *reader*; this is its write-side twin.
 """
 import csv
-import math
 import os
-
-
-def fmt_num(x, sig: int = 10, *, allow_nonfinite: bool = False) -> str:
-    """Format a number to ``sig`` significant figures, normalising -0.0 to 0.0.
-
-    The single owner of that rule, shared by everything the tools emit — mostab CSV
-    cells and the ngspice deck numbers (voltages, `.temp`, `L=..u`) — so precision and
-    -0.0 handling can't drift between them. Raises ValueError on a non-finite value
-    unless ``allow_nonfinite`` — then 'inf'/'nan' passes through for a downstream QA gate
-    to flag, rather than crashing a long generation run.
-    """
-    v = float(x)
-    if not allow_nonfinite and not math.isfinite(v):
-        raise ValueError(f"non-finite value {v!r}")
-    if v == 0.0:
-        v = 0.0
-    return format(v, f".{sig}g")
 
 
 def write_mostab(path: "str | os.PathLike[str]", header, rows, meta) -> None:
