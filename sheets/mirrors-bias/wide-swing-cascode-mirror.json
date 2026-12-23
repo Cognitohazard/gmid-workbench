@@ -45,7 +45,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1.1e-6,
+      "value": 1.35e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -222,7 +222,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["W", "vgs", "vdsat", "id"]
+        "provides": ["W", "vgs", "vdsat", "id", "gm_id"]
       },
       "params": {
         "I_ref": "I_in",
@@ -401,7 +401,7 @@
       "unit": "V",
       "note": "the output compliance floor: the node under the output cascode plus the cascode's own saturation voltage — two stacked saturation voltages and the node margin, with no threshold overhead (contrast vgs + vdsat for a standard cascode). The output cascode's saturation region holds the output above it"
     },
-    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, gm_id_m)", "unit": "1" },
+    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)", "unit": "1" },
     {
       "name": "irel_out",
       "expr": "pelgrom_irel(avt, abeta, out__W, L, out__gm_id)",

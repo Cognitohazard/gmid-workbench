@@ -36,7 +36,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1.85e-6,
+      "value": 2e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -125,7 +125,7 @@
     },
     {
       "name": "sigma_leg",
-      "expr": "pelgrom_irel(avt, abeta, unit__W, L, gm_id_m)",
+      "expr": "pelgrom_irel(avt, abeta, unit__W, L, unit__gm_id)",
       "unit": "1",
       "note": "one unit element's 1-sigma current spread"
     },

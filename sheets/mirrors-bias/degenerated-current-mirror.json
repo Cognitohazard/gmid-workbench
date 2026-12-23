@@ -147,7 +147,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["W", "vgs"]
+        "provides": ["W", "vgs", "gm_id"]
       },
       "params": {
         "I_ref": "I_in",
@@ -216,7 +216,7 @@
       "unit": "ohm",
       "note": "output resistance boosted by local series feedback, with the resistor's own series contribution added back. Both source-referred generators feed back through R_s_out, so gmb belongs inside the factor; the trailing R_s_out adds about 1% at these defaults"
     },
-    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, gm_id_m)", "unit": "1" },
+    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)", "unit": "1" },
     {
       "name": "irel_out",
       "expr": "pelgrom_irel(avt, abeta, W, L, gm_id)",

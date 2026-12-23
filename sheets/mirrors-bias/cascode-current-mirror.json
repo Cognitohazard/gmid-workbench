@@ -56,7 +56,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1.2e-6,
+      "value": 1.45e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -165,7 +165,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["W", "vgs", "id"]
+        "provides": ["W", "vgs", "id", "gm_id"]
       },
       "params": {
         "I_ref": "I_in",
@@ -327,7 +327,7 @@
       "unit": "1",
       "note": "where the output cascode's gate puts its source, as a multiple of the reference device's diode drop: the top of the reference stack, less the gate-source voltage the cascode needs to carry the output mirror device's current at the body bias and drain voltage the node gives it. k_x is solved to this"
     },
-    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, gm_id_m)", "unit": "1" },
+    { "name": "irel_ref", "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)", "unit": "1" },
     {
       "name": "irel_out",
       "expr": "pelgrom_irel(avt, abeta, out__W, L, out__gm_id)",

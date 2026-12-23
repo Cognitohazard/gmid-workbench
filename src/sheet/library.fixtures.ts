@@ -100,7 +100,7 @@ export const table = generateDemoDevice({
  *  current idSat_ref = I_in/(1 + vds_ref/VA); the output device copies the same current density at
  *  K times the width, and gds = idSat/VA in the demo model, so the vds the OUTPUT device sits at
  *  cancels out entirely. For a diode reference vds_ref is its own solved drop, read from the
- *  result the way the mirror goldens read it. The mirror sheets all size at L = 1 µm. */
+ *  result the way the mirror goldens read it. The tests size every mirror at L = 1 µm. */
 export const roMirrored = (vdsRef: number, K: number, iIn: number): number =>
   1 / gdsOf(K * iIn, 1e-6, vdsRef);
 
