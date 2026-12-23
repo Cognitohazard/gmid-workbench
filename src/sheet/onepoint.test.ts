@@ -46,11 +46,11 @@ const flatSheet = (doc: SheetDoc): FlatCircuit =>
  *  other nodes, as expressions that are zero. A stage on its own needs a source on its gate. */
 const DRIVEN: Record<string, readonly [held: string, ...lines: string[]]> = {
   'applications/gm-c-filter-pole': ['vdd vinp vinn outp outn'],
-  'applications/ldo-pass-device-error-amp': ['vin vg'],
+  'applications/ldo-pass-device-error-amp': ['vin', 'out - 1.6'],
   'applications/preamp-latch-comparator': ['vdd vinp vinn'],
   'applications/sc-settling-to-ota-spec': ['x out'],
   'applications/strongarm-comparator': ['vinp vinn p q'],
-  'applications/track-and-hold-budget': ['ck in out'],
+  'applications/track-and-hold-budget': ['ck in'],
   'mirrors-bias/beta-multiplier-bias': ['vdd'],
   'mirrors-bias/cascode-current-mirror': ['out vdd'],
   'mirrors-bias/degenerated-current-mirror': ['out vsup'],
@@ -87,7 +87,7 @@ const DRIVEN: Record<string, readonly [held: string, ...lines: string[]]> = {
   'stages/cs-amp-current-source-load': ['vdd vbp', 'out - 0.9'],
   'stages/cs-amp-diode-load': ['vdd in'],
   'stages/cs-amp-resistive-load': ['vdd in'],
-  'stages/sampling-switch': ['ck in out'],
+  'stages/sampling-switch': ['ck in'],
   'stages/source-degenerated-cs-amp': ['out in'],
   'stages/source-follower': ['vdd in'],
 };
