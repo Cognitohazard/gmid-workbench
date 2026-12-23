@@ -11,6 +11,8 @@
 //
 // The converter evaluates nothing and reads no table. Pure; zero DOM.
 
+import { syntaxAt } from '../../expr';
+import { withLogicalOr, withWords } from '../../expr/signs';
 import { formsOf } from '../forms';
 import { canon, parseExpr, selectorRoot } from '../linear';
 import {
@@ -70,7 +72,7 @@ import {
   type FileTransistor,
 } from './form';
 import { GENERIC, MISMATCH, withMismatch, type Sized } from './mismatch';
-import { nodeVoltage, reads, withDots, withJoinedNames, withNames, withNaturalLog } from './names';
+import { nodeVoltage, reads, withDots, withJoinedNames, withNames } from './names';
 import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
 import { readSheet } from './read';
 
@@ -253,6 +255,13 @@ const NUMBER = /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/;
 /** An expression that is a number, as a number. */
 const numeric = (text: string): Expression => (NUMBER.test(text) ? Number(text) : text);
 
+/** An expression in the words of the new format. A `||` between values means in parallel in both, and
+ *  one between conditions, which the engine refuses, is the logical or of an older sheet. */
+const inWords = (expr: string): string => {
+  const words = withWords(expr);
+  return syntaxAt(words)?.refused === 'or' ? withLogicalOr(words) : words;
+};
+
 /** The size of a voltage whose sign the sheet leaves to the table of the transistor. */
 const magnitude = (x: Expression): Expression =>
   typeof x === 'number' ? Math.abs(x) : `abs(${x})`;
@@ -409,7 +418,7 @@ class Conversion {
     const plain = signs.length
       ? expr.replace(new RegExp(`(^|[(,])(\\s*)(?:${signs.join('|')})\\s*\\*\\s*`, 'g'), '$1$2')
       : expr;
-    return numeric(withNaturalLog(withNames(plain, (name) => this.nameOf(name, post, equation))));
+    return numeric(withNames(inWords(plain), (name) => this.nameOf(name, post, equation)));
   }
 
   private nameOf(name: string, post: boolean, equation?: string): string {

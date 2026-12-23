@@ -372,9 +372,15 @@ describe('the node voltages that a sheet types', () => {
 });
 
 describe('the values of a sheet', () => {
-  it('writes the natural logarithm as ln', () => {
-    const { file } = convert(old({ equations: [{ name: 'log_2', expr: 'log (2)*log10(m__gm)' }] }));
-    expect(file!.equations).toEqual([{ name: 'log_2', expr: 'ln (2)*log10(m.gm)' }]);
+  it('writes logic and the natural logarithm in words, and keeps resistances in parallel', () => {
+    const said = (expr: string) =>
+      convert(old({ equations: [{ name: 'x', expr }] })).file!.equations![0].expr;
+    expect(said('log (2)*log10(m__gm)')).toBe('ln (2)*log10(m.gm)');
+    expect(said('!m__gm && V_out > 1')).toBe('(not m.gm) and V_out > 1');
+    expect(said('!(!V_out > I1)')).toBe('(not ((not V_out) > I1))');
+    expect(said('V_out > 1 || I1 > 1 ? 1 : 2')).toBe('V_out > 1 or I1 > 1 ? 1 : 2');
+    expect(said('(1/m__gds || V_out/I1)*2')).toBe('(1/m.gds || V_out/I1)*2');
+    expect(said('(m__ro || Rout)*2')).toBe('(m.ro || Rout)*2');
   });
 
   it('keeps the ends of a slider as data, and offers them as a range', () => {

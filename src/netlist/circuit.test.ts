@@ -226,8 +226,9 @@ X2 a own m=5`);
 R1 p 0 {a > 1 || b > 1 ? 10M : 1}
 R2 p 0 {a > 1 && !b ? 10MEG : 1}
 R3 p 0 {!(a > 1) ? 1 : 1K}
-R4 p 0 {log(a)}`);
-    const want = [1e-2, 1e7, 1e3, Math.log(2)];
+R4 p 0 {log(a)}
+R5 p 0 {!(!a > b) ? 1 : 2}`);
+    const want = [1e-2, 1e7, 1e3, Math.log(2), 1];
     c.elements.forEach((e, i) => expect(e.value!.value! / want[i]).toBeCloseTo(1, 12));
   });
 
