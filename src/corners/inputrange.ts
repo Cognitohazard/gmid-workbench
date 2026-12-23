@@ -80,8 +80,8 @@ export interface InputRange {
   readonly set: Readonly<Record<string, number>>;
   /** Ground and the supply. Absent where the design gives no answer at the typed input voltage. */
   readonly rails?: readonly [number, number];
-  /** The ends. Where `low` is above `high`, no input voltage keeps every transistor in
-   *  saturation. */
+  /** The ends. Where `low` is above `high`, no input voltage was found that keeps every transistor
+   *  in saturation. */
   readonly low: InputEnd;
   readonly high: InputEnd;
   /** The range of the input voltage that the sheet asks for. Absent where it asks for none. */

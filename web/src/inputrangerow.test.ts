@@ -109,7 +109,7 @@ describe('the row of the input range', () => {
   it('gives none where the ends cross, with each name away from the other bracket', () => {
     const crossed = { low: by(1.2, 'tail'), high: by(1.1, 'inr') };
     const row = rangeRow(range({ ...crossed, status: 'fail', margin: -0.2 }));
-    expect(row.value).toBe('none');
+    expect(row.value).toBe('none found');
     expect(row.bar!.spans).toEqual([{ kind: 'removed', from: 0, to: 100 }]);
     expect(row.bar!.brackets).toHaveLength(2);
     expect(row.bar!.labels).toMatchObject([
@@ -157,7 +157,7 @@ describe('the row of the input range', () => {
     const { rails: _rails, ...bare } = unasked;
     const row = rangeRow({ ...bare, low: { why }, high: { why } });
     expect([row.value, row.bar]).toEqual([undefined, undefined]);
-    expect(row.why).toEqual(['The design gives no answer.']);
+    expect(row.why).toEqual(['The design gives no answer at either end.']);
   });
 });
 

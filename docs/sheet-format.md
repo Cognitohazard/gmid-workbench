@@ -2813,7 +2813,7 @@ milliseconds and 3 seconds at one condition.
 | `input`, `typed` | The parameter that holds the typed input voltage, and its value. |
 | `set` | What the operating range sets beside the input voltage in this entry. |
 | `rails` | Ground and the supply, from `levels`. |
-| `low`, `high` | The two ends. When `low` is above `high`, no input voltage keeps every transistor in saturation. |
+| `low`, `high` | The two ends. When `low` is above `high`, no input voltage was found that keeps every transistor in saturation. |
 | `asked` | The range of the input voltage that the operating range states. |
 | `status` | `pass` when the asked range lies inside the ends, and `fail` when it does not. It is absent when nothing is asked, or when the known ends do not decide it. |
 | `margin` | The smaller distance from an end of the asked range to the end on that side. It is negative when the asked range goes past that end. |

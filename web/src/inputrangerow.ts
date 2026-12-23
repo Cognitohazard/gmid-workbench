@@ -92,8 +92,8 @@ function gapText(gap: InputGap, side: Side | undefined, typed: number): string {
   if (gap.kind === 'inside')
     return `${ofDevice(gap.device, `is ${outAt(gap.at)}`)}, and the voltage where it leaves saturation was not found`;
   const clause = stopClause(gap.stop);
-  const place = side ? ` at the ${side} end` : '';
-  return `the design gives no answer${place}${clause ? `: ${lineText(clause)}` : ''}`;
+  const place = side ? `the ${side} end` : 'either end';
+  return `the design gives no answer at ${place}${clause ? `: ${lineText(clause)}` : ''}`;
 }
 
 /** What sets an end that has a number. */
@@ -116,7 +116,9 @@ function valueText({ low, high }: InputRange): string | undefined {
   const text = (end: InputEnd & { readonly value: number }, beyond: string): string =>
     `${end.by.kind === 'table' ? `${beyond}${UNIT_SPACE}` : ''}${volts(end.value)}`;
   if (known(low) && known(high))
-    return low.value > high.value ? 'none' : withUnit(`${text(low, '≤')} to ${text(high, '≥')}`);
+    return low.value > high.value
+      ? 'none found'
+      : withUnit(`${text(low, '≤')} to ${text(high, '≥')}`);
   if (known(low)) return `from ${withUnit(text(low, '≤'))}`;
   if (known(high)) return `up to ${withUnit(text(high, '≥'))}`;
   return low.why.kind === 'out' ? 'none found' : undefined;

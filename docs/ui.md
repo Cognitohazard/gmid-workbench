@@ -392,7 +392,8 @@ These rules hold for the row:
 - The end of a table is not an end of the circuit. The value then reads `≥ 1.775 V`, and the word on
   the bar is `table`. When the sheet asks for more than the table holds, the row has no mark. Its
   margin reads `not calculated`, and `why` names the end of the table.
-- When the two ends cross, no input voltage works. The value reads `none`, and the whole bar is grey.
+- When the two ends cross, no input voltage was found that works. The value reads `none found`, and
+  the whole bar is grey.
 - A sheet that asks for no range shows the input range alone, with no mark and no margin.
 - A check that compares the input voltage with an end of the range asked for has no row while it
   holds, because the bar shows the same. When it fails, its row shows.
