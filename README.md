@@ -40,7 +40,7 @@ The same equations and tables make four more features possible:
 
 The last two effects are minor. They remain here only where a circuit has two valid states, such as a latch.
 
-These points hold for one value, or for two values that depend on each other. Three or more such values are found by repeated searches, one value at a time. The searches start from a declared simplified circuit, or from the middle of each range. If the values do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
+The points on convergence and proof hold for one value, or for two values that depend on each other. Three or more such values are found by repeated searches, one value at a time. The searches start from a declared simplified circuit, or from the middle of each range. If the values do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
 
 **Verdicts.** Each evaluation ends in one of five verdicts:
 
