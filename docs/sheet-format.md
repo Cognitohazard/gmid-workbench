@@ -1681,13 +1681,21 @@ runs in a range that the sheet states, or across the lengths that a table holds.
 no solution, its cause is `none-in-range` or `no-crossing`, and the verdict is undetermined. The
 sheet never reads infeasible (`noSolutionCause` in `src/sheet/states.ts`).
 
-Equation-only sheets exist because a static netlist contradicts a node that moves. At a moving node,
-the static currents do not balance, and that imbalance is what moves the node. A check of the static
-netlist reports the imbalance as an error. Switched, clocked and regenerating circuits all have such
-nodes. Examples in the library are the sampling switch, the StrongARM comparator and the
-switched-capacitor settling sheet. Their files are `sheets/stages/sampling-switch.json`,
-`sheets/applications/strongarm-comparator.json` and
-`sheets/applications/sc-settling-to-ota-spec.json`.
+A circuit with a moving node can still have a netlist, because the sheet can describe the circuit at
+one instant. The sheet holds the moving node in `levels`, at its voltage at that instant. The static
+currents at that node do not balance, and the difference is the current that charges the capacitor
+there. The wiring check asks for no balance at a node that the sheet holds. Switched, clocked and
+regenerating circuits all have such nodes. These sheets are examples:
+
+- `sheets/stages/sampling-switch.json` holds the output 50 mV above the input, near the end of the
+  settling.
+- `sheets/applications/strongarm-comparator.json` holds the two drains of the input pair one
+  integration swing below the supply, at the end of the integration phase.
+- `sheets/applications/sc-settling-to-ota-spec.json` holds the output of the amplifier at its
+  settled voltage.
+
+An equation-only sheet is for a device in no circuit, for example a check of one transistor at a
+typed bias. Each sheet of the library has a netlist.
 
 ### Simulating the wiring
 

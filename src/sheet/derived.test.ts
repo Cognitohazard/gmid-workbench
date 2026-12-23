@@ -25,6 +25,7 @@ import {
   loadLibrary,
   namedEnds,
   sheet,
+  shortTable,
   table,
   twoWayVgs,
   REFS,
@@ -445,7 +446,7 @@ describe('an item that gives no number', () => {
   });
 
   it('withholds the region requirement of a device that was not sized on that device', () => {
-    const d = withParams(sheet('applications/gm-c-filter-pole.json'), { gm_id: 12 * 0.2 });
+    const d = withParams(sheet('stages/cs-amp-resistive-load.json'), { gm_id: 2.4 });
     const res = runSheet(d, table, undefined, REFS);
     const device = res.items?.find((i) => i.kind === 'device' && i.path.length === 0);
     expect(device?.status).toBe('failed');
@@ -1848,8 +1849,8 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
 
   it('a block whose requirement fails is non-compliant, on that requirement', () => {
     const d = sheet('applications/sc-settling-to-ota-spec.json');
-    const p = d.params.find((q) => q.name === 'vds_in') as { value: number };
-    const res = runSheet(withParams(d, { vds_in: p.value * 0.2 }), table, undefined, REFS);
+    const p = d.params.find((q) => q.name === 'V_out_dc') as { value: number };
+    const res = runSheet(withParams(d, { V_out_dc: p.value * 0.2 }), table, undefined, REFS);
     const b = blockAt(res, ['in']);
     expect(ownItem(b)?.status).toBe('ok');
     expect(b?.verdict?.verdict).toBe('non-compliant');
@@ -1976,7 +1977,7 @@ describe('a block read in its own list names its transistor as its parent does',
   it('a transistor outside its table: the verdict of its block names the transistor', () => {
     const res = runSheet(
       withParams(sheet('stages/cmos-inverter-amp.json'), { V_out: 1.5 }),
-      table,
+      shortTable,
       undefined,
       REFS,
     );

@@ -11,6 +11,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { PHYS } from '../constants';
+import { BODY_FACTOR } from '../demo';
 import { runSheet, withParams, SOLVE_TOL_REL } from './index';
 import { isHardCheck, type SheetDoc, type SheetResult } from './types';
 import {
@@ -593,7 +594,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
 
 describe('tier1 goldens: Sampling switch', () => {
   const res = runSheet(sheet('sampling-switch.json'), table);
-  // Defaults: W_sw 10 um, L 0.18 um, gm_id_on 3.5, vds_test 0.05, C_s 1 pF. The
+  // Defaults: VDD 1.8 V, V_in 0.6 V, W_sw 10 um, L 0.18 um, vds_test 0.05, C_s 1 pF. The
   // width is given directly, so cgg = W*L*Cox is exact (Cox = 0.01).
   const Wsw = 10e-6;
   const L = 0.18e-6;
@@ -603,8 +604,23 @@ describe('tier1 goldens: Sampling switch', () => {
     expect(relErr(res.values.cgg, Wsw * L * 0.01)).toBeLessThan(1e-9);
   });
 
-  it('the width-first givens still land gm/id at the target gm_id_on', () => {
-    expect(relErr(res.values.gm / res.values.id, 3.5)).toBeLessThan(1e-9);
+  it('the gate drive is what the supply leaves above the input, and the body is at ground', () => {
+    // Read from the nodes: the gate at VDD, the source at V_in, the drain 50 mV above it.
+    expect(res.values.vgs).toBeCloseTo(1.8 - 0.6, 9);
+    expect(res.sizing!.bias!.vsb).toBeCloseTo(0.6, 9);
+    expect(res.sizing!.bias!.vds).toBeCloseTo(0.05, 9);
+  });
+
+  it('the on-resistance rises with the input, and the charge injection falls', () => {
+    // 0.2 V more input takes 0.2 V from the gate drive and adds body effect to the threshold. On
+    // the simple test device the threshold rises by BODY_FACTOR times the body bias, so the
+    // overdrive is known in closed form.
+    const at = (V_in: number) =>
+      runSheet(withParams(sheet('sampling-switch.json'), { V_in }), table).values;
+    const step = (V_in: number) =>
+      (cggOf(Wsw, L) * (1.8 - V_in - vthDemo(L) - BODY_FACTOR * V_in)) / (2 * 1e-12);
+    for (const V_in of [0.6, 0.8]) expect(relErr(at(V_in).dv_inj, step(V_in))).toBeLessThan(1e-3);
+    expect(at(0.8).Ron).toBeGreaterThan(at(0.6).Ron);
   });
 
   it('sampled noise is the kT/C RMS voltage', () => {
@@ -729,12 +745,13 @@ describe('tier1: the regions the stage devices declare', () => {
 
   it('the switch is held in triode: a drain-source voltage past its saturation voltage fails it', () => {
     // The on-resistance is vds_test over the current, which is a triode figure only while the
-    // drain-source voltage stays under the saturation voltage — 0.62 V here, at gm/ID 3.5. At
-    // vds_test 0.7 V the device is no longer a switch, and the sheet says so.
+    // drain-source voltage stays under the saturation voltage, which is 0.72 V here. At vds_test
+    // 0.8 V the device is no longer a switch, and the sheet says so.
     const doc = sheet('sampling-switch.json');
-    const at = runSheet(withParams(doc, { vds_test: 0.7 }), table);
+    const at = runSheet(withParams(doc, { vds_test: 0.8 }), table);
     const check = at.checks.find((c) => c.id === 'region')!;
-    expect([check.status, check.lhsValue]).toEqual(['fail', 0.7]);
+    expect(check.status).toBe('fail');
+    expect(check.lhsValue).toBeCloseTo(0.8, 9);
     expect(at.verdict?.verdict).toBe('non-compliant');
   });
 });

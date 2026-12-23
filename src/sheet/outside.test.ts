@@ -11,7 +11,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { gapGroups, lineText, outsideMessage, stopClause, stopFix, stopLines } from './describe';
 import { whyUnmeasured } from './eval';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
-import { sheet, REFS, table as demoTable } from './library.fixtures';
+import { sheet, REFS, shortTable } from './library.fixtures';
 import { outsideIn, type SheetDoc } from './types';
 
 const dev = generateDemoDevice({
@@ -202,7 +202,7 @@ describe('a search one end of whose range is beyond the table', () => {
     // and finds no crossing in what is left — not shown to be the design's failure, so undetermined.
     // The full-range device reads that stretch and gives the design's own verdict.
     const doc = withParams(sheet('otas/folded-cascode-ota.json'), { CM_dc: 0.7 });
-    const short = runSheet(doc, demoTable, undefined, REFS);
+    const short = runSheet(doc, shortTable, undefined, REFS);
     expect(short.verdict?.verdict).toBe('undetermined');
     expect(short.solve).toMatchObject({ kind: 'not-settled' });
     expect(whyUnmeasured(short)).toMatch(

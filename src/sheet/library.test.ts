@@ -1634,49 +1634,33 @@ describe('exemplar goldens: 5T OTA', () => {
   });
 });
 
-// Every library sheet names its wiring in the netlist format, or says it is not a circuit. The
-// netlist describes what the sheet already states — which wire each terminal of each sized device
-// sits on, which wires the sheet holds — and the DC wiring check reads it after sizing: the loops
-// the statements close, the currents at each wire, and whether a device placed twice sits at one
-// operating point. Nothing it derives feeds back into the design, so a sheet that names its wiring
-// evaluates to the numbers it would without it.
+// Every library sheet names its wiring in the netlist format. The netlist says which node each
+// terminal of each sized device sits on and which nodes the sheet holds. The engine calculates each
+// device at the voltages of its nodes, and the wiring check then reads the sized design: the loops
+// that the statements close, the currents at each node, and whether a device placed twice sits at
+// one operating point.
 describe('sheet library: the netlist', () => {
-  // The sheets that size one device inside an abstraction rather than in a circuit: a budget or
-  // application sheet that stands a single device in for a block (an integrator, a pass device, a
-  // comparator, a switch measured at a test bias), and the rail-to-rail input stage, which sizes its
-  // two pairs at stated drain-source voltages with the tails, the common mode and the summing
-  // circuit off the sheet. Written down by reading each sheet, not read off the files.
-  const NOT_A_CIRCUIT = [
-    'applications/gm-c-filter-pole.json',
-    'applications/ldo-pass-device-error-amp.json',
-    'applications/preamp-latch-comparator.json',
-    'applications/sc-settling-to-ota-spec.json',
-    'applications/strongarm-comparator.json',
-    'applications/track-and-hold-budget.json',
-    'multistage/rail-to-rail-input-stage.json',
-    'stages/sampling-switch.json',
-  ];
   const RESOLVED = LIBRARY.map(({ file, doc }) => ({ file, doc: resolveSheetRefs(doc, REFS).doc }));
 
-  it('every sheet is in the netlist format, and either names its wiring or says it is not a circuit', () => {
+  it('every sheet is in the netlist format and names its wiring', () => {
     const off: string[] = [];
     for (const { file, doc } of LIBRARY) {
       if (doc.formatVersion !== 2) off.push(`${file}: formatVersion ${String(doc.formatVersion)}`);
       const wired = placementsOf(doc.nodes) || (doc.blocks ?? []).some((u) => u.nodes || u.ports);
-      if (doc.nodes !== 'none' && !wired) off.push(`${file}: names no wiring`);
-      if (doc.nodes === 'none' && (doc.levels || doc.elements || doc.ports))
-        off.push(`${file}: is not a circuit and carries wiring`);
+      if (!wired) off.push(`${file}: names no wiring`);
     }
     expect(off).toEqual([]);
-    // The sheets that declare no circuit are exactly the abstractions listed above.
-    const none = LIBRARY.filter(({ doc }) => doc.nodes === 'none').map(({ file }) => file);
-    expect(none.sort()).toEqual([...NOT_A_CIRCUIT].sort());
   });
 
-  it('a load or compensation capacitor a circuit types is an element, written once in its netlist', () => {
-    // The capacitors each sheet draws, by the param that gives the value: one for each output, and
-    // one for each path across a second stage. Written down from the circuits.
+  it('a capacitor that a circuit types is an element, written once in its netlist', () => {
+    // The capacitors each sheet draws, by the param that gives the value: one for each output, one
+    // for each path across a second stage, and those of a switched-capacitor circuit. Written down
+    // from the circuits.
+    const TYPED = ['CL', 'Cc', 'C_s', 'Cs', 'Cf', 'C_int', 'C_p_est'];
     const PER_SIDE = [
+      'applications/gm-c-filter-pole.json',
+      'applications/preamp-latch-comparator.json',
+      'applications/strongarm-comparator.json',
       'multistage/fd-two-stage-ota.json',
       'otas/degenerated-differential-pair.json',
       'otas/differential-pair-tail.json',
@@ -1684,8 +1668,8 @@ describe('sheet library: the netlist', () => {
     const off: string[] = [];
     let sheets = 0;
     for (const { file, doc, res } of EVALUATED) {
-      const typed = doc.params.map((p) => p.name).filter((n) => n === 'CL' || n === 'Cc');
-      if (doc.nodes === 'none' || !typed.length) continue;
+      const typed = doc.params.map((p) => p.name).filter((n) => TYPED.includes(n));
+      if (!typed.length) continue;
       sheets++;
       const sides = PER_SIDE.includes(file) ? 2 : 1;
       const net = sizedNetlist(resolveSheetRefs(doc, REFS).doc, res!);
@@ -1701,7 +1685,7 @@ describe('sheet library: the netlist', () => {
         off.push(`${file}: the netlist writes ${cards.join(', ')}`);
     }
     expect(off).toEqual([]);
-    expect(sheets).toBe(17);
+    expect(sheets).toBe(23);
   });
 
   it('no sheet carries the earlier gate wiring: a gate tie is a node two gates share', () => {
@@ -1722,14 +1706,12 @@ describe('sheet library: the netlist', () => {
 
   it('every circuit closes on the demo device, at its defaults and at every end of its range', () => {
     // Clean means every loop closes within NODE_TOL, every wire's currents balance, no wire
-    // floats, and a device placed twice sits at one operating point. A sheet that is not a circuit
-    // reports that the check does not apply, and raises nothing.
+    // floats, and a device placed twice sits at one operating point.
     const states: string[] = [];
     const raised: string[] = [];
-    for (const { file, doc, res } of EVALUATED) {
+    for (const { file, res } of EVALUATED) {
       if (!res) continue; // an evaluation that threw already fails its own contract test
-      const want = doc.nodes === 'none' ? 'not-applicable' : 'checked-clean';
-      if (res.nodes?.state !== want)
+      if (res.nodes?.state !== 'checked-clean')
         states.push(`${file}: ${res.nodes?.state ?? 'no wiring report'}`);
       // A range end re-runs the check on the design held there; what it finds rides its warnings.
       // An end that is undetermined (a common mode this table cannot produce) landed nowhere, so

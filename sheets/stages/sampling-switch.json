@@ -1,6 +1,6 @@
 {
   "title": "Sampling switch",
-  "description": "An NMOS sampling switch sized by its on-resistance. Its givens are its width and its inversion level at a small drain-source voltage vds_test (deep triode), with W_sw the geometry choice and gm_id_on the inversion choice. In the on state the gate sits at VDD and the source near ground, so the switch runs at $V_{GS}$ = VDD; gm_id_on is retuned until the reported $V_{GS}$ equals that gate drive, checked by the gate-drive-consistent advisory check. From the sized device the sheet reports the on-resistance $R_{on}$ = vds_test/id, the RC sampling bandwidth into the sample capacitor $C_s$, the sampled $kT/C$ noise, and a worst-case charge-injection voltage step. The charge-injection figure is estimate-grade: it assumes half the inversion charge dumps onto $C_s$, which depends on switching speed and source impedance a lookup table cannot capture. The sheet declares that it is not a circuit: the switch's terminals are stated in its givens rather than connected, so the sheet has no ports and nothing is solved.",
+  "description": "An NMOS sampling switch, sized by its width and read for its on-resistance. The netlist holds the switch in its on state. Its gate is at VDD, its source is at the input voltage $V_{in}$, and the sampling capacitor $C_s$ on its drain is still vds_test above the input. This is one instant while $C_s$ still settles, so the current of the switch is the current that charges or discharges $C_s$. The gate drive is $V_{GS} = V_{DD} - V_{in}$, and the body of the switch is $V_{in}$ below its source. Both effects raise the on-resistance as the input rises. From the sized device the sheet reports the on-resistance $R_{on}$ = vds_test/id, the RC sampling bandwidth into $C_s$, the sampled $kT/C$ noise, and a charge-injection voltage step. The charge-injection figure is an estimate. It assumes that half of the inversion charge goes to $C_s$, but the true share depends on the switching speed and the source impedance, which a lookup table does not hold.",
   "polarity": "n",
   "params": [
     {
@@ -9,7 +9,19 @@
       "value": 1.8,
       "unit": "V",
       "role": "spec",
-      "note": "gate drive in the on state"
+      "note": "supply, and the gate voltage of the switch in the on state",
+      "class": "independent"
+    },
+    {
+      "name": "V_in",
+      "label": "input voltage",
+      "value": 0.6,
+      "min": 0,
+      "max": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "note": "the input voltage that the switch passes. A higher input leaves less gate drive, so the on-resistance rises. A lower input leaves more channel charge, so the charge injection rises. On sky130 at the typical corner and 27 °C, the shipped switch meets both targets from about 0.4 V to 0.87 V",
+      "class": "independent"
     },
     {
       "name": "C_s",
@@ -22,7 +34,7 @@
     {
       "name": "Ron_target",
       "label": "on-resistance",
-      "value": 2e3,
+      "value": 2000.0,
       "unit": "ohm",
       "role": "spec",
       "note": "on-resistance budget"
@@ -30,7 +42,7 @@
     {
       "name": "BW_target",
       "label": "bandwidth",
-      "value": 100e6,
+      "value": 100000000.0,
       "unit": "Hz",
       "role": "spec",
       "note": "sampling bandwidth budget"
@@ -38,7 +50,7 @@
     {
       "name": "vn_target",
       "label": "input noise",
-      "value": 100e-6,
+      "value": 0.0001,
       "unit": "V",
       "role": "spec",
       "note": "sampled kT/C noise budget, RMS"
@@ -46,7 +58,7 @@
     {
       "name": "dv_inj_target",
       "label": "charge injection",
-      "value": 5e-3,
+      "value": 0.005,
       "unit": "V",
       "role": "spec",
       "note": "charge-injection voltage-step budget (estimate-grade)"
@@ -54,22 +66,12 @@
     {
       "name": "W_sw",
       "label": "switch width",
-      "value": 10e-6,
+      "value": 1e-5,
       "min": 1e-6,
-      "max": 200e-6,
+      "max": 0.0002,
       "unit": "m",
       "role": "choice",
       "note": "switch width: wider lowers Ron but raises cgg (more charge injection and clock feedthrough)"
-    },
-    {
-      "name": "gm_id_on",
-      "label": "gm/ID of the switch",
-      "value": 3.5,
-      "min": 2.5,
-      "max": 8,
-      "unit": "1/V",
-      "role": "choice",
-      "note": "on-state inversion choice; retune until the reported vgs equals VDD (the gate-drive-consistent check)"
     },
     {
       "name": "vds_test",
@@ -77,14 +79,14 @@
       "value": 0.05,
       "unit": "V",
       "role": "spec",
-      "note": "small drain-source probe voltage for the triode on-resistance",
+      "note": "the voltage that is still across the switch, small enough for the triode on-resistance",
       "class": "independent"
     },
     {
       "name": "L",
       "label": "length",
-      "value": 0.18e-6,
-      "min": 0.18e-6,
+      "value": 1.8e-7,
+      "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",
       "role": "choice",
@@ -94,8 +96,9 @@
   "givens": {
     "L": "L",
     "W": "W_sw",
-    "gm_id": "gm_id_on",
+    "vgs": "VDD - V_in",
     "vds": "vds_test",
+    "vsb": "V_in",
     "region": "triode"
   },
   "equations": [
@@ -132,16 +135,6 @@
   ],
   "checks": [
     {
-      "id": "feasible-inversion",
-      "label": "gm/ID within the table",
-      "unit": "1/V",
-      "kind": "physical",
-      "lhs": "gm_id_on",
-      "op": "<=",
-      "rhs": "ceiling",
-      "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
-    },
-    {
       "id": "ron-spec",
       "label": "on-resistance",
       "kind": "spec",
@@ -169,16 +162,6 @@
       "note": "sampled kT/C noise must meet the budget (raise C_s to lower it)"
     },
     {
-      "id": "gate-drive-consistent",
-      "label": "gate driven at VDD",
-      "unit": "V",
-      "kind": "advisory",
-      "lhs": "abs(vgs - VDD)",
-      "op": "<=",
-      "rhs": "0.05",
-      "note": "the on-state runs at vgs = VDD; retune gm_id_on until the reported vgs matches the gate drive"
-    },
-    {
       "id": "charge-injection",
       "label": "charge injection",
       "kind": "spec",
@@ -190,5 +173,23 @@
   ],
   "provides": ["Ron"],
   "formatVersion": 2,
-  "nodes": "none"
+  "nodes": {
+    "d": "out",
+    "g": "ck",
+    "s": "in",
+    "b": "gnd"
+  },
+  "levels": {
+    "ck": "VDD",
+    "in": "V_in",
+    "out": "V_in + vds_test"
+  },
+  "elements": [
+    {
+      "name": "Cs",
+      "kind": "C",
+      "between": ["out", "gnd"],
+      "value": "C_s"
+    }
+  ]
 }
