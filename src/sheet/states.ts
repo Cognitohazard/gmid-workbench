@@ -556,8 +556,9 @@ export type Attributes =
     };
 
 /** One item's status. A withheld item names the failed items it depends on, nearest first.
- *  `advisory` marks an item that is not ok and decides nothing: an advisory requirement, or an
- *  equation that only advisory requirements read (advisoryValues in items.ts). */
+ *  `advisory` marks an item that is not ok and decides nothing: an advisory requirement, an
+ *  equation that only advisory requirements read, or an equation withheld only on such equations
+ *  (markAdvisory in items.ts). */
 export type Status =
   | { readonly status: 'ok'; readonly attributes?: Attributes }
   | { readonly status: 'failed'; readonly cause: Cause; readonly advisory?: true }
@@ -863,8 +864,8 @@ export const hasNumber = (i: Item): boolean =>
         (c.why === undefined || (i.cause.data as { why?: string }).why === c.why),
     ));
 
-/** Whether an item is not ok and decides nothing, because it is an advisory requirement or an
- *  equation that only advisory requirements read (Status.advisory). */
+/** Whether an item is not ok and decides nothing: an advisory requirement, or an equation that has
+ *  no number only because of what advisory requirements read (Status.advisory). */
 export const decidesNothing = (i: Item): boolean =>
   (i.status !== 'ok' && i.advisory === true) ||
   (i.status === 'failed' && i.cause.kind === 'fails' && !i.cause.data.hard);

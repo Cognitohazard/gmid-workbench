@@ -1769,9 +1769,10 @@ export function advisoryValues(doc: SheetDoc): ReadonlySet<string> {
 }
 
 /** A sheet's own items with each one that decides nothing marked (Status.advisory): an advisory
- *  requirement that fails or gives no number, and an equation with no number that only such
- *  requirements read. An entry that is not well formed, or that the statements of the sheet do not
- *  determine, is a problem of the sheet itself, so it is not marked. */
+ *  requirement that fails or gives no number, an equation with no number that only such
+ *  requirements read, and an equation withheld only on such equations. An entry that is not well
+ *  formed, or that the statements of the sheet do not determine, is a problem of the sheet itself,
+ *  so it is not marked. */
 function markAdvisory(doc: SheetDoc, items: readonly Item[]): Item[] {
   const malformed = (i: Item): boolean =>
     i.status === 'failed' &&
@@ -1782,9 +1783,17 @@ function markAdvisory(doc: SheetDoc, items: readonly Item[]): Item[] {
   if (!open.some((i) => i.kind === 'requirement' || i.kind === 'value')) return [...items];
   const advisory = new Set(checksOf(doc).flatMap((c) => (c?.kind === 'advisory' ? [c.id] : [])));
   const values = open.some((i) => i.kind === 'value') ? advisoryValues(doc) : new Set<string>();
-  const marked = new Set(
-    open.filter((i) => (i.kind === 'requirement' ? advisory : values).has(i.name)),
+  const byRule = open.filter((i) => (i.kind === 'requirement' ? advisory : values).has(i.name));
+  const quiet = new Set(byRule.filter((i) => i.kind === 'value').map((i) => i.name));
+  // An equation that waits only on those decides nothing either, also where nothing reads it. A
+  // critical requirement that reads it would read those too, and then none of them is in `quiet`.
+  const waiting = open.filter(
+    (i) =>
+      i.kind === 'value' &&
+      i.status === 'withheld' &&
+      i.on.every((o) => !o.frame && o.kind === 'value' && o.path.length === 0 && quiet.has(o.name)),
   );
+  const marked = new Set([...byRule, ...waiting]);
   return items.map((i) =>
     i.status !== 'ok' && marked.has(i) && (i.kind === 'requirement' || i.kind === 'value')
       ? { ...i, advisory: true as const }

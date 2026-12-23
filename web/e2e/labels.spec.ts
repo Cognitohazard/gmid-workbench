@@ -432,6 +432,7 @@ test('sheet panel at 400 px: the critical box stands at the right end of the nam
     const rect = (q: string) => r.querySelector(q)!.getBoundingClientRect();
     const [name, value, input] = [rect('.rid'), rect('.rnum'), rect('input')];
     return {
+      tap: rect('.rcrit label').width,
       sameLine: input.top < name.bottom && input.bottom > name.top,
       below: value.top >= name.bottom - 1,
       right: input.right,
@@ -442,6 +443,8 @@ test('sheet panel at 400 px: the critical box stands at the right end of the nam
   expect(at.below).toBe(true);
   expect(at.row - at.right).toBeLessThan(20);
   expect(at.row).toBeLessThanOrEqual(400);
+  // A finger needs room around the box, or it hits the name of the row.
+  expect(at.tap).toBeGreaterThanOrEqual(40);
   // The offset is the one target that this design misses at its design point.
   await box.uncheck();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
