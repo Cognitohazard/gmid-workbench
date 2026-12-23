@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
-import { runSheet, type SheetDoc } from '../sheet';
+import { runSheet, withParams, type SheetDoc } from '../sheet';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
@@ -817,7 +817,10 @@ group('the aggregate from real runs', () => {
     });
 
     it('points each range end and the checked condition at a device outside its table', () => {
-      const doc = withValue('mirrors-bias/matched-mirror-bank.json', 'V_out', () => 1.6);
+      const doc = withParams(sheet('mirrors-bias/matched-mirror-bank.json'), {
+        V_out: 1.6,
+        match_target: 0.02,
+      });
       doc.operatingRange = [{ name: 'lo', set: { V_out: '0.9' } }];
       const { issue, text, ends } = checkedOver(doc);
       const device = { kind: 'device', path: [], name: 'givens' };

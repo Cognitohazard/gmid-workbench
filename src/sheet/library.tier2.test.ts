@@ -48,9 +48,9 @@ import {
 const sheet = (file: string) => libSheet(`mirrors-bias/${file}`);
 
 describe('tier-2 goldens: cascode current mirror', () => {
-  const doc = sheet('cascode-current-mirror.json');
+  const doc = withParams(sheet('cascode-current-mirror.json'), { L: 1e-6 });
   const res = runSheet(doc, table);
-  // Defaults: I_in 20 µA, K = 4, gm/ID 8 on both reference devices, L = L_c = 1 µm, output at
+  // I_in 20 µA, K = 4, gm/ID 8 on both reference devices, L = L_c = 1 µm, output at
   // 1.1 V. The sheet's own device is the output cascode; the block `out` is the mirror device
   // under it, and the node between the two is solved, as a multiple of the reference device's
   // diode drop.
@@ -239,9 +239,9 @@ describe('tier-2 goldens: cascode current mirror', () => {
 });
 
 describe('tier-2 goldens: wide-swing cascode mirror', () => {
-  const doc = sheet('wide-swing-cascode-mirror.json');
+  const doc = withParams(sheet('wide-swing-cascode-mirror.json'), { L: 1e-6 });
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: I_in 20 µA, K = 4, gm/ID 10 on the reference device and the reference cascode,
+  // I_in 20 µA, K = 4, gm/ID 10 on the reference device and the reference cascode,
   // L = L_c = 1 µm, output at 0.6 V, node_margin 50 mV. The cascode gate bias is drawn: a diode
   // at gm/ID 3.8 on the cascodes' length, carrying 5 µA of its own, and the reference node is
   // solved under it, one reference-cascode gate-source voltage below. The sheet's own device is
@@ -701,8 +701,9 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
 });
 
 describe('tier-2 goldens: matched mirror bank', () => {
-  const res = runSheet(sheet('matched-mirror-bank.json'), table, undefined, REFS);
-  // Defaults: I_unit 10 µA, N_legs = 8, L = 1 µm, gm/ID 8, unit diode at 0.7 V,
+  const doc = withParams(sheet('matched-mirror-bank.json'), { L: 1e-6 });
+  const res = runSheet(doc, table, undefined, REFS);
+  // I_unit 10 µA, N_legs = 8, L = 1 µm, gm/ID 8, unit diode at 0.7 V,
   // output rail at 0.9 V. VA = 5 V.
 
   it('sizes the bank at exactly N_legs unit widths', () => {
@@ -719,6 +720,37 @@ describe('tier-2 goldens: matched mirror bank', () => {
   it('accumulated matching grows as sqrt(N_legs) over one leg', () => {
     expect(relErr(res.values.sigma_bank / res.values.sigma_leg, Math.sqrt(8))).toBeLessThan(1e-9);
   });
+
+  it('the full-scale current takes the error of the reference whole and averages that of the legs', () => {
+    // Every leg copies the one reference element, so its error moves the full-scale current by the
+    // same fraction. The errors of the 8 legs are independent, so their average has 1/8 of the
+    // variance of one.
+    expect(relErr(res.values.sigma_fs / res.values.sigma_leg, Math.sqrt(9 / 8))).toBeLessThan(1e-9);
+  });
+});
+
+describe('tier-2 goldens: the current error of a mirror', () => {
+  const mirrors = [
+    ['simple-mirror.json', 'sigma_ratio', 'sys_err'],
+    ['cascode-current-mirror.json', 'sigma_ratio', 'sys_err'],
+    ['wide-swing-cascode-mirror.json', 'sigma_ratio', 'sys_err'],
+    ['degenerated-current-mirror.json', 'sigma_ratio', 'sys_err'],
+    ['matched-mirror-bank.json', 'sigma_fs', 'gain_err'],
+  ] as const;
+
+  it.each(mirrors)(
+    '%s: is the random error at the typed number of sigmas plus the size of the systematic error',
+    (file, sigma, systematic) => {
+      for (const n of [3, 6]) {
+        const res = runSheet(withParams(sheet(file), { n_sigma: n }), table, undefined, REFS);
+        const check = res.checks.find((c) => c.id === 'current-error')!;
+        const want = n * res.values[sigma] + Math.abs(res.values[systematic]);
+        expect(relErr(check.lhsValue!, want)).toBeLessThan(1e-12);
+        expect(check.rhsValue).toBe(0.05);
+        expect(check.status).toBe(want <= 0.05 ? 'pass' : 'fail');
+      }
+    },
+  );
 });
 
 // Each mirror and bias device the design needs saturated states it, and nothing is declared on a
