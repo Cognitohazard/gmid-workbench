@@ -4,7 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { atHalfMicron, loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
-import type { SheetDoc } from './types';
+import { ekvTable } from '../demo/ekv.fixtures';
+import { withParams, type SheetDoc } from './types';
 import {
   changedSettings,
   DEFAULT_SETTINGS,
@@ -72,6 +73,26 @@ describe('evaluating under settings', () => {
     );
     // A range end of a design that did not stand is never asked.
     expect(one.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([undefined, undefined]);
+  });
+
+  it('settles a cascode that is short of saturation after six sweeps, and names it', () => {
+    // A low gm/ID in the NMOS cascode and in the diode that biases its gate leaves the cascode
+    // little drain voltage, so the node voltages and the output split change strongly with one another.
+    const doc = withParams(sheet('otas/telescopic-cascode-ota.json'), {
+      gm_id_casc: 7,
+      gm_id_cbn: 9,
+      gm_id_mir: 6,
+    });
+    const six = runSheet(doc, ekvTable(), undefined, REFS, with_({ solveSweeps: 6 }));
+    expect(six.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
+    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(r.verdict).toMatchObject({
+      verdict: 'non-compliant',
+      failed: expect.arrayContaining([
+        expect.objectContaining({ path: ['casc_n'], name: 'region' }),
+      ]),
+    });
   });
 
   it('stops a solve at the evaluation budget it is given, and says how large it was', () => {

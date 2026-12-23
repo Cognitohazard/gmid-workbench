@@ -118,7 +118,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "av0", "vgs"]
+        "provides": ["gm", "av0", "vgs", "gds"]
       },
       "params": { "Ix": "I_fb", "Lx": "L_fb", "gx": "gm_id_fb", "vx": "vds_fb" },
       "nodes": { "d": "out", "g": "x", "s": "gnd", "b": "gnd" }
@@ -179,7 +179,7 @@
       "name": "gm_in",
       "expr": "in__gm",
       "unit": "S",
-      "note": "input follower transconductance (sets the plain-follower output resistance 1/gm_in)"
+      "note": "input follower transconductance (most of what a plain follower presents at its output)"
     },
     {
       "name": "av0_fb",
@@ -189,15 +189,15 @@
     },
     {
       "name": "Rout",
-      "expr": "in__gds/((in__gm + in__gmb)*fb__gm)",
+      "expr": "1/(fb__gm*(in__gm + in__gmb + in__gds)/in__gds + fb__gds)",
       "unit": "ohm",
-      "note": "SSF output resistance: the local loop drives the follower's own output conductance down by the product of the two transconductances. The gds is the INPUT device's — it is the input device whose drain current the loop senses — and the source-body generator adds to gm because the output node is the input device's source. On a sky130 tt realization of this buffer this form lands within 3% of the measured 56 ohm"
+      "note": "SSF output resistance, the inverse of two conductances at the output. The first is the local loop: the input device's current is held, so its drain moves by (gm + gmb + gds)/gds of that device for each volt at the output, and the feedback device turns that into current with its gm. The source-body generator adds to gm because the output node is the input device's source. The second is the feedback device's own gds. Both current sources are ideal, so they add nothing"
     },
     {
       "name": "Rout_plain",
-      "expr": "1/gm_in",
+      "expr": "1/(in__gm + in__gmb + in__gds)",
       "unit": "ohm",
-      "note": "the plain source-follower output resistance, for comparison"
+      "note": "the output resistance of the input device as a plain source follower, for comparison"
     },
     {
       "name": "level_shift",
