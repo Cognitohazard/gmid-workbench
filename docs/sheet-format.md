@@ -502,6 +502,10 @@ the same small engine. It works over flat scalars in the sheet's namespace.
 `> < >= <= == !=`, the logical operators `&& || !`, and the `cond ? a : b` ternary.
 Comparisons and logic are scalar.
 
+Powers read as in a hand equation. A minus sign applies to the whole power, so `-a^2` is `-(a^2)`.
+Stacked powers group from the right, so `2^3^2` is `2^9`, which is 512. An exponent can have a sign,
+as in `a^-2`.
+
 **Engineering-notation literals:** a number glued to an SI/SPICE suffix is rewritten before
 parsing — `100n`, `2p`, `1.5u`, `10meg`, `4k`, `3g`, `2t`. So `gm = "2*pi*GBW*2p"` is legal.
 

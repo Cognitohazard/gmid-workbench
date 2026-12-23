@@ -14,6 +14,7 @@
 
 import { levelEligibility, spelled } from './validate';
 import { currentInto, flattened, placementsOf, unionFind } from './nodes';
+import { printExpr } from './direction';
 import { idealBiasOf, linesOf } from './lines';
 import {
   DEVICE_NAMES,
@@ -280,8 +281,8 @@ function split(
       s.out.selectors.push({ at: s.level, param: root.name });
   }
   if (inner.type === 'BinaryExpression' && inner.operator === '-')
-    return { a: sourceOf(inner.left), b: sourceOf(inner.right), whole: sourceOf(inner) };
-  return { whole: sourceOf(inner) };
+    return { a: printExpr(inner.left), b: printExpr(inner.right), whole: printExpr(inner) };
+  return { whole: printExpr(inner) };
 }
 
 /** A difference of two levels `said` places both ends: `upper` at its first level, `lower` at its
@@ -779,44 +780,6 @@ function proposeLevel(
       };
     }),
   );
-}
-
-type Parsed = NonNullable<ReturnType<typeof parseExpr>>;
-
-/** How tightly a binary operator binds, for rebuilding source with no more parentheses than it
- *  needs; comparisons and logic bind loosest. */
-const PRECEDENCE: Readonly<Record<string, number>> = { '+': 1, '-': 1, '*': 2, '/': 2, '^': 3 };
-const bindOf = (n: Parsed): number =>
-  n.type === 'BinaryExpression'
-    ? (PRECEDENCE[n.operator] ?? 0)
-    : n.type === 'ConditionalExpression'
-      ? -1
-      : 9;
-
-/** The source text of a parsed node, rebuilt: what the draft quotes where it names a level. */
-function sourceOf(n: Parsed): string {
-  switch (n.type) {
-    case 'Literal':
-      return n.raw;
-    case 'Identifier':
-      return n.name;
-    case 'UnaryExpression':
-      return `${n.operator}${bindOf(n.argument) < 9 ? `(${sourceOf(n.argument)})` : sourceOf(n.argument)}`;
-    case 'BinaryExpression': {
-      const p = PRECEDENCE[n.operator] ?? 0;
-      // `-` and `/` do not associate to the right, and `^` does not to the left.
-      const left = bindOf(n.left) < p || (n.operator === '^' && bindOf(n.left) === p);
-      const right =
-        bindOf(n.right) < p ||
-        (bindOf(n.right) === p && (n.operator === '-' || n.operator === '/'));
-      const side = (x: Parsed, wrap: boolean): string => (wrap ? `(${sourceOf(x)})` : sourceOf(x));
-      return `${side(n.left, left)} ${n.operator} ${side(n.right, right)}`;
-    }
-    case 'CallExpression':
-      return `${sourceOf(n.callee)}(${n.arguments.map(sourceOf).join(', ')})`;
-    case 'ConditionalExpression':
-      return `(${sourceOf(n.test)}) ? (${sourceOf(n.consequent)}) : (${sourceOf(n.alternate)})`;
-  }
 }
 
 /** Every block of a tree still carrying a key no format reads (the gate `wiring` of the earlier
