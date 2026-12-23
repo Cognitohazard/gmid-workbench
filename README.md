@@ -8,7 +8,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Iteration is fast, because no simulator is in the loop.** A simulator makes the tables once for each process. After that, the whole circuit is sized and solved again for each new spec, gm/ID or supply voltage. One click also moves the design to another process whose tables are loaded. A finished design is therefore a starting point for the next one, with other goals or other conditions.
 
-**The accuracy comes from the simulator.** The equations use the simulator's own device data, with no hand model in between. On sky130 at the typical corner, the five-transistor OTA of the library agrees with ngspice within 2 % in gain, gain-bandwidth product and thermal noise. [tools/verify/README.md](tools/verify/README.md) gives the comparisons.
+**The accuracy comes from the simulator.** The equations use the simulator's own device data, with no hand model in between. For example, the folded-cascode OTA of the library has 16 transistors. On sky130 at the typical corner, it agrees with ngspice within 3 % in gain, gain-bandwidth product and thermal noise. [tools/verify/README.md](tools/verify/README.md) describes the same comparison for 37 circuits of the library.
 
 **The calculation runs forward, and nothing is sampled at random.** It goes from the targets and choices to the sizes and the results. A check first confirms that the design is fully determined, so each number traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
