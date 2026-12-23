@@ -350,7 +350,7 @@ describe('no length', () => {
 describe('the feasible range of a choice', () => {
   const range = (doc: SheetDoc, name: string) => {
     const { ends, ...r } = feasibleRange(name, doc, device, [TT], () => undefined);
-    return { ...r, ends: ends?.map((e) => ({ ...e, by: e.by?.id })) };
+    return { ...r, ends: ends?.map(({ fails: _, ...e }) => ({ ...e, by: e.by?.id })) };
   };
   /** The amplifier with every length typed, and each of `more` as a choice. */
   const typed = (target: number, checks: SheetCheck[] = [], more: SheetVar[] = []): SheetDoc => {
@@ -369,8 +369,8 @@ describe('the feasible range of a choice', () => {
       [TT],
       () => undefined,
     );
-    expect(ends?.[0]).toEqual({ at: l.value, by: l.by });
-    expect(ends?.[1]).toEqual({ at: l.reasons?.far?.at, by: l.reasons?.far?.by });
+    expect(ends?.[0]).toEqual({ at: l.value, by: l.by, fails: 0.5e-6 });
+    expect(ends?.[1]).toEqual(l.reasons?.far);
     expect(ends?.map((e) => um(e.at))).toEqual([0.615, 1.23]);
   });
 
@@ -520,7 +520,7 @@ describe('the feasible range of a choice', () => {
     const [both] = groupDevices([demo(), demo({}, 'ss')]);
     const keys = [TT, { corner: 'ss', temp: 27 }];
     const { ends } = feasibleRange('gmid', doc, both, keys, () => undefined);
-    expect(ends?.[1]).toEqual({
+    expect(ends?.[1]).toMatchObject({
       at: 16.5,
       by: { id: 'swing', at: { key: TT, rangeEnd: 'high' } },
     });

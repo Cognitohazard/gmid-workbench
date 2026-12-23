@@ -82,20 +82,20 @@ const fineMargin = (m: number): string =>
     : marginText(m);
 
 /** A requirement by the name the sheet gives it. */
-const requirement = (l: Limit, w: FindWords): Line =>
+export const requirement = (l: Limit, w: FindWords): Line =>
   l.id === undefined ? t`no answer` : [nm(checkLabelOf(w.doc, l.id, w.resolve))];
 
-/** Where a limit applies: "at ff · 125 °C, CM_dc = 1.25 V". The condition is named only where
- *  several are checked, and the design's own values are named only where nothing else is. */
-export function limitPlace(l: Limit, w: FindWords): Line {
+/** Where a limit applies, after "at": "ff · 125 °C, CM_dc = 1.25 V". The condition is named only
+ *  where several are checked, and the design's own values are named only where nothing else is. */
+export function placeName(l: Limit, w: FindWords): Line {
   const { key, rangeEnd } = l.at;
   const parts: Line[] = [
     ...(w.keys.length > 1 ? [conditionWords(w.device, key)] : []),
     ...(rangeEnd === undefined ? [] : [[nm(rangeEndNames(w.doc).get(rangeEnd) ?? rangeEnd)]]),
   ];
-  if (!parts.length) return t`at the design point`;
-  return t`at ${parts.reduce((a, b) => t`${a}, ${b}`)}`;
+  return parts.length ? parts.reduce((a, b) => t`${a}, ${b}`) : t`the design point`;
 }
+const limitPlace = (l: Limit, w: FindWords): Line => t`at ${placeName(l, w)}`;
 
 /** Whether a length that no requirement limits is an end of the table, and not of a typed range. */
 const endsAtTable = ({ value, range, prefer }: LengthFound): boolean =>

@@ -673,7 +673,7 @@ class ChoiceSearch {
       // The side of `at` has its end: what fails one step before it. The design passes again in the
       // stretch on the other side of `at`.
       const again = (near === down ? up : down)?.at;
-      const end: End = { ...near, ...(again === undefined ? {} : { again }) };
+      const end: End = { ...near, fails: at, ...(again === undefined ? {} : { again }) };
       return near === down ? [this.#reach(near.at, -1), end] : [end, this.#reach(near.at, 1)];
     }
     const why = this.#why();
@@ -845,12 +845,12 @@ class ChoiceSearch {
     });
   }
 
-  /** `b` for a reader, with its reason at the value `n` where it is that a point has no answer. */
+  /** `b` for a reader. That a point has no answer comes with the reason, at the value `n` or at one
+   *  that was evaluated. */
   limit(b: Blocker, n?: number): Limit {
+    const known = [...this.#seen.values()].flatMap((at) => at[b.point] ?? []);
     const r =
-      n === undefined
-        ? [...this.#seen.values()].find((at) => at[b.point])?.[b.point]
-        : this.#read(n, b.point);
+      n === undefined ? known.find((k) => b.id !== undefined || k.reason) : this.#read(n, b.point);
     return {
       ...(b.id === undefined ? {} : { id: b.id }),
       at: this.probe.points[b.point],
@@ -1178,6 +1178,8 @@ export interface RangeEnd {
   readonly at: number;
   /** What fails one step beyond it. Absent where the range that was searched ends there. */
   readonly by?: Limit;
+  /** The first value beyond it that was tried and fails. */
+  readonly fails?: number;
   /** A value further on where `by` passes again. */
   readonly again?: number;
 }
@@ -1231,9 +1233,10 @@ export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange
   const search = new ChoiceSearch(name, 'min', probe, steps, {});
   const got = search.around(steps.at(p.value));
   if ('why' in got) return { name, searched, none: got };
-  const end = ({ at, by, again }: End): RangeEnd => ({
+  const end = ({ at, by, fails, again }: End): RangeEnd => ({
     at: value(at),
-    ...(by ? { by: search.limit(by, by.id === undefined ? at : undefined) } : {}),
+    ...(by ? { by: search.limit(by) } : {}),
+    ...(fails === undefined ? {} : { fails: value(fails) }),
     ...(again === undefined ? {} : { again: value(again) }),
   });
   return { name, searched, ends: [end(got[0]), end(got[1])] };
