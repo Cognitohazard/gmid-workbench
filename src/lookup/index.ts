@@ -434,12 +434,14 @@ function lengthSlice(table: DeviceTable, L: number): LengthSlice {
 }
 
 /**
- * Maximum gm/ID over the fixed-L slice — the weak-inversion ceiling the device
- * cannot physically exceed. It is the end of the curve that a gm/ID is inverted on, so it
- * reflects exactly the data, not a model assumption.
+ * The lowest and the highest gm/ID over the fixed-L slice: the end of the sweep in strong inversion,
+ * and the weak-inversion ceiling the device cannot physically exceed. They are the ends of the curve
+ * that a gm/ID is inverted on, so they reflect exactly the data, not a model assumption.
  */
-export const gmIdCeiling = (table: DeviceTable, L: number): number =>
-  sliceCurve(table, lengthSlice(table, L), 'gm_id').xmax;
+export function gmIdRange(table: DeviceTable, L: number): readonly [number, number] {
+  const { xmin, xmax } = sliceCurve(table, lengthSlice(table, L), 'gm_id');
+  return [xmin, xmax];
+}
 
 /** A curve over vgs oriented for inversion, and its turns where it is read from strong inversion. */
 export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
