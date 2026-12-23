@@ -357,7 +357,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
       : [few, many].flatMap((g) => (supplies.has(g.node) ? g.terminals : atNode(g.node)));
     const other = both ? 'netlist' : 'sheet';
     const sharing = (who: Line): Line =>
-      t`${who} share a node in the ${n.shared}, and not in the ${other}.`;
+      t`${who} share a node in the ${n.shared}, not in the ${other}.`;
     const heads = [
       sharing(phrased(phrases([...few.terminals, ...many.terminals]))),
       sharing(phrased([...phrases(few.terminals), t`the rest of ${name(n.node)}`])),
@@ -496,7 +496,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
       },
       head: upperFirst(
         d.relation === 'pair' || (of === 'L' && ratioText(d.ratio.sheet) === '1 ×')
-          ? t`${a} and ${b} have the same ${of} in the sheet, and not in the netlist.`
+          ? t`${a} and ${b} have the same ${of} in the sheet, not in the netlist.`
           : t`${of} of ${a} is ${ratioText(d.ratio.sheet)} ${b} in the sheet and ${ratioText(d.ratio.netlist)} ${b} in the netlist.`,
       ),
       sheet: tie ? [code(`${of} = ${tie}`)] : sizes(own, transistorName),

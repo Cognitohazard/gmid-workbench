@@ -143,7 +143,6 @@ export * from './describe';
 export * from './sensitivity';
 export * from './properties';
 export * from './examples';
-export * from './propose';
 export * from './spice';
 export * from './axisreads';
 

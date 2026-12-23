@@ -4,8 +4,8 @@
 * inputs differentially, so v(out) is the differential gain directly. What the sheet reports,
 * to compare with what this deck prints:
 *
-*   Av 53.63 (gm_pair * Rout)   p_out 158.20 kHz (1 / (2 pi Rout CL))   GBW 8.484 MHz (Av * p_out)
-*   p_mir 818.9 MHz   z_mir 1638 MHz   PM 90.77 deg (the output pole and the mirror doublet at GBW)
+*   Av 53.57 (gm_pair * Rout)   p_out 155.67 kHz (1 / (2 pi Rout CL))   GBW 8.340 MHz (Av * p_out)
+*   p_mir 777.2 MHz   z_mir 1554 MHz   PM 90.76 deg (the output pole and the mirror doublet at GBW)
 *
 * f_3db is the output pole, and pm_deg is 180 deg plus the phase at the unity-gain frequency.
 *

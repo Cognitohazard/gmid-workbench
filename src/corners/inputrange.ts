@@ -32,7 +32,7 @@ import {
   type LinedSheet,
   type TransistorLine,
 } from '../sheet/lines';
-import { gateNodesOf } from '../sheet/flat';
+import { flatCircuit } from '../sheet/flat';
 import { wiringOf } from '../sheet/ranges';
 import { partsOf, reach, relationsOf, treeOf } from '../sheet/structure';
 import type { Item, ItemKind, SampleStop, SearchEnd } from '../sheet/states';
@@ -137,10 +137,17 @@ interface Input {
  * differential pair. The relation of the node has that voltage alone on one side, and its other side
  * reads the gate-source voltage of a pair, whose gates sit on two inputs. An input is a wire with a
  * port, or a wire held at that voltage. Undefined where the sheet has no such voltage.
+ *
+ * Undefined too where an ideal current source is the tail of the pair. That source works at any
+ * voltage, so the range would be wider than that of any real tail.
  */
 function inputOf(sheet: LinedSheet): Input | undefined {
   const { ports, levels } = sheet;
   const tree = treeOf(sheet);
+  const { devices, elements } = flatCircuit(tree.levels.values());
+  const ideal = new Set(
+    elements.flatMap(({ element, from, to }) => (element.kind === 'I' ? [from, to] : [])),
+  );
   for (const node of sheet.params) {
     const relation = solvedRelation(node);
     if (!relation) continue;
@@ -153,12 +160,15 @@ function inputOf(sheet: LinedSheet): Input | undefined {
       const reads = reach(tree.reads(given, '').ids, (id) =>
         partsOf(id).kind === 'equation' ? relationsOf(tree.graph).get(id)?.reads : undefined,
       );
-      const gates = [...tree.levels.keys()].flatMap((path) =>
-        reads.has(`d:${path}vgs`) ? (gateNodesOf(tree.levels.values(), blockPath(path)) ?? []) : [],
+      const read = new Set(
+        [...tree.levels.keys()].filter((path) => reads.has(`d:${path}vgs`)).map(blockPath),
       );
+      const pair = devices.flatMap((d) => (read.has(d.name) ? d.wires : []));
+      const gates = new Set(pair.map((w) => w.g));
       const isInput = (w: string): boolean =>
         ports?.includes(w) === true || textOf(levels?.[w]) === name;
-      if (new Set(gates).size > 1 && gates.every(isInput)) return { name, node, given, side };
+      if (gates.size > 1 && [...gates].every(isInput) && !pair.some((w) => ideal.has(w.s)))
+        return { name, node, given, side };
     }
   }
   return undefined;

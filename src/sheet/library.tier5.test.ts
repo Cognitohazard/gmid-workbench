@@ -26,7 +26,6 @@ import {
   vnthM,
   VGS_GMID10_L05,
   cggOf,
-  vgsAtGmId,
   vthDemo,
   sheet as libSheet,
 } from './library.fixtures';
@@ -85,31 +84,31 @@ describe('tier5 goldens: SC settling to OTA spec', () => {
 
 describe('tier5 goldens: Track & hold budget', () => {
   const res = runSheet(loadSheet('track-and-hold-budget.json'), table);
-  // Defaults: vn target 70 uV, C_s 1 pF, gm/ID 5, W_sw 5 um, eps_settle 1e-3.
+  // Defaults: vn target 70 uV, C_s 1 pF, VDD 1.2 V, V_in 0.1 V, W_sw 5 um, eps_settle 1e-3.
 
   it('sets the kT/C sampling floor from the noise target', () => {
     expect(relErr(res.values.C_s_min, (PHYS.k * PHYS.T) / 70e-6 ** 2)).toBeLessThan(1e-9);
     expect(relErr(res.values.N_tau_req, Math.log(1 / 1e-3))).toBeLessThan(1e-9);
   });
 
-  it('sizes the switch width-first at the chosen inversion', () => {
+  it('reads the switch at its width and at the gate drive that the supply leaves', () => {
     expect(res.sizing?.ok).toBe(true);
     expect(relErr(res.values.W, 5e-6)).toBeLessThan(1e-9);
-    expect(relErr(res.values.gm_id, 5)).toBeLessThan(1e-9);
+    expect(res.values.vgs).toBeCloseTo(1.2 - 0.1, 9);
   });
 
   it('charge injection is half the channel charge cgg*(vgs - vth) dumped onto C_s', () => {
     // The overdrive is vgs - vth, read from the sized switch, not V* = 2/(gm/ID): in triode the
     // two part ways (on sky130 tt at these defaults V* reads about 1.9x the overdrive). cgg is
-    // W*L*Cox exactly; vgs is where the demo model's gm/ID is 5 at 0.18 um (interpolated, so 1e-3).
+    // W*L*Cox exactly. The input takes 0.1 V from the gate drive, and the body is 0.1 V below it.
     const L = 0.18e-6;
-    const vov = vgsAtGmId(5, L) - vthDemo(L);
+    const vov = 1.2 - 0.1 - (vthDemo(L) + BODY_FACTOR * 0.1);
     expect(relErr(res.values.dV_qinj, (cggOf(5e-6, L) * vov) / (2 * 1e-12))).toBeLessThan(1e-3);
   });
 
   it('reads the same charge-injection step as the sampling-switch sheet for the same switch', () => {
     const sw = runSheet(
-      withParams(libSheet('stages/sampling-switch.json'), { W_sw: 5e-6, gm_id_on: 5 }),
+      withParams(libSheet('stages/sampling-switch.json'), { W_sw: 5e-6, VDD: 1.2, V_in: 0.1 }),
       table,
     );
     expect(relErr(sw.values.dv_inj, res.values.dV_qinj)).toBeLessThan(1e-12);
@@ -196,9 +195,10 @@ describe('tier5 goldens: StrongARM comparator', () => {
 
 describe('tier5 goldens: Preamp + latch comparator', () => {
   const res = runSheet(loadSheet('preamp-latch-comparator.json'), table);
-  // Defaults: I_pre 60 uA at gm/ID 19, L 0.6 um, vds 0.6 V, R_L 22 kohm, C_p 50 fF.
+  // Defaults: I_pre 60 uA at gm/ID 19, L 0.8 um, R_L 22 kohm, C_p 50 fF, VDD 1.8 V. The outputs
+  // sit one resistor drop below the supply, at 0.48 V, and the pair has what is left above its tail.
   const gm = 6e-5 * 19;
-  const ro = (VA_PER_L * 0.6e-6 + 0.6) / 6e-5;
+  const ro = (VA_PER_L * 0.8e-6 + (1.8 - 6e-5 * 2.2e4) - res.values.V_tail) / 6e-5;
   const Rout = 1 / (1 / 2.2e4 + 1 / ro);
 
   it('sizes the preamp and reports gm and gm/ID exactly', () => {
@@ -208,16 +208,16 @@ describe('tier5 goldens: Preamp + latch comparator', () => {
   });
 
   it('gain and recovery delay both track the same output resistance', () => {
-    expect(relErr(res.values.A_pre, gm * Rout)).toBeLessThan(1e-3);
-    expect(relErr(res.values.tau_pre, Rout * 5e-14)).toBeLessThan(1e-3);
+    // 0.8 um lies between two lengths of the table, so the output resistance is an interpolated one.
+    expect(relErr(res.values.A_pre, gm * Rout)).toBeLessThan(2e-3);
+    expect(relErr(res.values.tau_pre, Rout * 5e-14)).toBeLessThan(2e-3);
   });
 });
 
-// Each sheet's one device is a representative of a circuit that is not drawn here, and the sheet
-// states the region its figures assume: saturation for the transconductor, the pass device, the
-// preamplifier and the comparator and amplifier input devices, triode for the sampling switch.
-// The engine holds each to it with a physical check of its own, `region`, comparing the
-// drain-source voltage the givens state against the device's saturation voltage.
+// Each sheet states the region that its figures assume: saturation for the transconductor, the pass
+// device, the preamplifier and the comparator and amplifier input devices, triode for the sampling
+// switch. The engine holds each to it with a physical check of its own, `region`, comparing the
+// drain-source voltage of the device against its saturation voltage.
 describe('tier5: the regions the application devices declare', () => {
   /** The region each device of a sheet declares, keyed by block name ('' for the sheet's own). */
   const declared = (doc: SheetDoc): Record<string, string> => {
@@ -231,15 +231,19 @@ describe('tier5: the regions the application devices declare', () => {
       (c) => c.id === 'region',
     )!;
 
-  // Per sheet: the declaring device, its region, the drain-source voltage it compares, and the
-  // status at the defaults on this table.
-  const CASES: Record<string, [string, 'saturation' | 'triode', string, 'pass' | 'fail']> = {
-    'gm-c-filter-pole.json': ['', 'saturation', 'vds', 'pass'],
-    'ldo-pass-device-error-amp.json': ['', 'saturation', 'V_dropout', 'fail'],
-    'preamp-latch-comparator.json': ['', 'saturation', 'vds_pre', 'pass'],
-    'sc-settling-to-ota-spec.json': ['in', 'saturation', 'vds_in', 'pass'],
-    'strongarm-comparator.json': ['', 'saturation', 'vds_in', 'pass'],
-    'track-and-hold-budget.json': ['', 'triode', 'vds_test', 'pass'],
+  // Per sheet: the declaring device, its region, the drain-source voltage it compares, written from
+  // the circuit, and the status at the defaults on this table.
+  type Values = Record<string, number>;
+  const CASES: Record<
+    string,
+    [string, 'saturation' | 'triode', (v: Values) => number, 'pass' | 'fail']
+  > = {
+    'gm-c-filter-pole.json': ['', 'saturation', (v) => v.CM_dc - v.V_tail, 'pass'],
+    'ldo-pass-device-error-amp.json': ['', 'saturation', (v) => v.V_dropout, 'fail'],
+    'preamp-latch-comparator.json': ['', 'saturation', (v) => v.V_out - v.V_tail, 'pass'],
+    'sc-settling-to-ota-spec.json': ['in', 'saturation', (v) => v.V_out_dc, 'pass'],
+    'strongarm-comparator.json': ['', 'saturation', (v) => v.VDD - v.dV_int - v.V_tail, 'pass'],
+    'track-and-hold-budget.json': ['', 'triode', (v) => v.vds_test, 'pass'],
   };
 
   it.each(Object.keys(CASES))('%s', (file) => {
@@ -253,7 +257,7 @@ describe('tier5: the regions the application devices declare', () => {
       region === 'triode' ? '<=' : '>=',
       status,
     ]);
-    expect(check.lhsValue).toBe(Math.abs(res.values[vds]));
+    expect(check.lhsValue).toBeCloseTo(vds(res.values), 9);
   });
 
   it('the LDO pass device is held in saturation at the dropout voltage, which this table cannot do', () => {
@@ -276,10 +280,10 @@ describe('tier5: the regions the application devices declare', () => {
   });
 
   it('the track-and-hold switch is held in triode, where its on-resistance figure applies', () => {
-    // Ron = vds_test/id is a triode figure; past the saturation voltage, 0.45 V at gm/ID 5 here,
+    // Ron = vds_test/id is a triode figure; past the saturation voltage, 0.84 V at this gate drive,
     // the device no longer behaves as a resistor and the sheet fails.
     const doc = loadSheet('track-and-hold-budget.json');
-    const res = runSheet(withParams(doc, { vds_test: 0.5 }), table);
+    const res = runSheet(withParams(doc, { vds_test: 0.9 }), table);
     expect(res.checks.find((c) => c.id === 'region')!.status).toBe('fail');
     expect(res.verdict?.verdict).toBe('non-compliant');
   });

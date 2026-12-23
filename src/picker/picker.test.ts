@@ -492,7 +492,7 @@ describe('the search', () => {
 
   // The margin at a cut is an artifact OF the cut. Two budgets on one sheet and one spec give
   // two different "fails by X%" numbers, because the search stopped in two different places: at the
-  // sheet's own choices, the offset is 131% over its target, and after one knob it is 101% over.
+  // sheet's own choices, the offset is 127% over its target, and after one knob it is 98% over.
   // Neither may be read as the design's property — which is why both causes lead with the stop
   // rather than the number.
   it('never lets a margin quoted at a search cut stand as the design property', () => {
@@ -505,8 +505,8 @@ describe('the search', () => {
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.2972, 3);
-    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.9989, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.2714, 3);
+    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.9757, 3);
     for (const [c, at] of [
       [tight, "With the sheet's own choices"],
       [looser, 'There'],
@@ -597,16 +597,17 @@ describe('the search', () => {
     expect(c.cause).toContain('bad@name');
   });
 
-  // On a library sheet: the current-mirror OTA meets every spec where it is sized on the demo
-  // device, and its `cm-hi` range end cannot be answered there (the tail node finds no landing).
+  // On a library sheet: with a gain target of 19, the current-mirror OTA meets every critical spec
+  // where it is sized on the demo device, and its `cm-hi` range end cannot be answered there (the tail node finds no landing).
   // That is the sheet's to report. The picker's candidate is closed with no search at all — one
   // screening evaluation, then the current back-off.
   it('closes a sheet that is feasible where it is sized, whatever its range ends say', () => {
     const f = 'otas/current-mirror-ota.json';
-    const own = runSheet(sheet(f), table, undefined, REFS);
+    const asked = { Av_target: 19 };
+    const own = runSheet(withParams(sheet(f), asked), table, undefined, REFS);
     expect(own.verdict?.verdict).toBe('feasible');
     expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
-    const c = pick(f, ownTargets(f));
+    const c = pick(f, { ...ownTargets(f), ...asked });
     expect(c.verdict).toBe('closed');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.evals).toBe(8);

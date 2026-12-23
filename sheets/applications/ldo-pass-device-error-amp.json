@@ -1,24 +1,34 @@
 {
   "title": "LDO (pass device + error amp)",
-  "description": "A low-dropout regulator sized around its pass device, with the error amplifier represented by its DC gain. The teaching point is the operating point: the dropout spec IS the pass device's $V_{DS}$, so the device is sized at the maximum load current with $V_{DS} = V_{dropout}$, and the device declares that it stays saturated there, which the engine checks as its saturation region. The DC loop gain ($A_{ea}*g_{m,pass}*r_{o,pass}$) sets load regulation ($dV_{out}/dI_{load} \\approx 1/(A_{ea}*g_{m,pass})$) and the low-frequency PSRR; both are estimates that sim signs off. Quiescent current is budgeted directly. Loop stability (phase margin, the output-pole/ESR-zero placement) is sim-only and not modeled here. Design the error amp itself with an OTA sheet to $A_{req}$ = the loop-gain requirement. The sheet declares that it is not a circuit: the pass device's operating point is stated in its givens rather than connected, so the sheet has no ports and nothing is solved.",
-  "polarity": "n",
+  "description": "A low-dropout regulator sized around its PMOS pass device, with the error amplifier represented by its DC gain. The netlist holds the regulator in dropout at full load: the input supply is only $V_{dropout}$ above the output, and the load takes the maximum current. So the dropout voltage is the pass device's $V_{SD}$. The device must stay in saturation there, and the engine checks that. The DC loop gain ($A_{ea}*g_{m,pass}*r_{o,pass}$) sets the load regulation ($dV_{out}/dI_{load} \\approx 1/(A_{ea}*g_{m,pass})$) and the low-frequency PSRR. Both are estimates, and a simulation confirms them. The load is an ideal current. A resistive load in parallel with $r_{o,pass}$ lowers the loop gain. The output returns to the error amplifier directly. A feedback divider lowers the loop gain by its ratio. The error amplifier is not drawn: it drives the gate of the pass device through the port vg, and an ideal source takes its quiescent current from the input supply. The sheet does not cover the stability of the loop, so check the phase margin in a simulation. Use an OTA sheet to design the error amplifier for the loop gain that this sheet needs.",
+  "polarity": "p",
   "params": [
+    {
+      "name": "V_out",
+      "label": "output voltage",
+      "value": 1.6,
+      "unit": "V",
+      "role": "spec",
+      "note": "the regulated output voltage. The input supply sits V_dropout above it, so 1.6 V and 0.2 V of dropout make a 1.8 V input. A lower input leaves the error amplifier less room to pull the gate down",
+      "class": "independent"
+    },
     {
       "name": "V_dropout",
       "label": "dropout voltage",
       "value": 0.2,
       "unit": "V",
       "role": "spec",
-      "note": "dropout voltage; this is the pass device's vds at max load, signed to the table axis",
+      "note": "the smallest input-to-output voltage at which the regulator still works. It is the source-drain voltage of the pass device at full load",
       "class": "independent"
     },
     {
       "name": "I_load_max",
       "label": "maximum load current",
-      "value": 5e-3,
+      "value": 0.005,
       "unit": "A",
       "role": "spec",
-      "note": "maximum load current the pass device carries"
+      "note": "maximum load current, which the pass device carries",
+      "class": "independent"
     },
     {
       "name": "gm_id_pass",
@@ -54,10 +64,11 @@
       "label": "error-amp quiescent current",
       "value": 2e-5,
       "min": 1e-6,
-      "max": 2e-4,
+      "max": 0.0002,
       "unit": "A",
       "role": "choice",
-      "note": "error-amplifier quiescent current"
+      "note": "error-amplifier quiescent current, drawn as an ideal source from the input supply",
+      "class": "independent"
     },
     {
       "name": "I_q_budget",
@@ -70,7 +81,7 @@
     {
       "name": "loadreg_target",
       "label": "load regulation",
-      "value": 5e-2,
+      "value": 0.05,
       "unit": "ohm",
       "role": "spec",
       "note": "load-regulation budget dVout/dIload (output resistance seen by the load)"
@@ -83,13 +94,22 @@
       "displayUnit": "dB",
       "role": "spec",
       "note": "minimum DC loop gain for regulation accuracy"
+    },
+    {
+      "name": "p_sign",
+      "label": "V_DS sign of pass (+1 n-style, −1 signed p)",
+      "value": 1,
+      "unit": "1",
+      "role": "spec",
+      "note": "vds sign of the PMOS table: +1 for an N-style axis, -1 for a signed-PMOS axis",
+      "convention": "axis-sign"
     }
   ],
   "givens": {
     "L": "L_pass",
     "id": "I_load_max",
     "gm_id": "gm_id_pass",
-    "vds": "V_dropout",
+    "vds": "p_sign*V_dropout",
     "region": "saturation"
   },
   "equations": [
@@ -158,5 +178,32 @@
     }
   ],
   "formatVersion": 2,
-  "nodes": "none"
+  "nodes": {
+    "d": "out",
+    "g": "vg",
+    "s": "vin",
+    "b": "vin"
+  },
+  "levels": {
+    "vin": "V_out + V_dropout",
+    "out": "V_out"
+  },
+  "elements": [
+    {
+      "name": "iload",
+      "kind": "I",
+      "between": ["out", "gnd"],
+      "value": "I_load_max"
+    },
+    {
+      "name": "iq",
+      "kind": "I",
+      "between": ["vin", "gnd"],
+      "value": "I_q_ea"
+    }
+  ],
+  "ports": ["vg"],
+  "feedback": {
+    "out": "vg"
+  }
 }

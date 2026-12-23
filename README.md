@@ -358,27 +358,10 @@ wiring (no `formatVersion`) is still read, but a transistor in it is refused unt
 the nodes it sits on, and a solved param with no range is refused until it states one. Running it
 lists exactly what is missing, ahead of anything that follows from it.
 
-The core drafts the wiring from the givens — a draft to correct, since the earlier format never
-said which node a terminal sits on: only a diode connection is certain, and every other join is
-inferred from two terminals written at the same voltage. Resolve a sheet that includes others by
-reference first, so the draft covers its children:
-
-```js
-import {
-  applyWiringProposal,
-  formatWiringProposal,
-  proposeWiring,
-  resolvedSheet,
-} from './dist/index.js';
-
-const tree = resolvedSheet(oldSheet, refs).doc;
-const proposal = proposeWiring(tree);
-console.log(formatWiringProposal(proposal)); // each node marked certain, inferred or unknown
-const copy = applyWiringProposal(tree, proposal); // format version 2; the input is untouched
-```
-
-The copy holds every child inline; to keep a child in its own file, write each block's `doc` back
-to the file its `ref` names.
+Add `"formatVersion": 2`, and write the nodes of each transistor. The `nodes` of a sheet or of a
+block name them, and `levels` gives each node voltage that the designer imposes. A node that only
+one terminal names needs a voltage in `levels`, or a place in `ports`. The
+[sheet format reference](docs/sheet-format.md#wiring-nodes-levels) describes these keys.
 
 ### Breaking changes for core callers
 
@@ -413,6 +396,8 @@ needs to know:
   `elements` and `ports`. A sized device names the nodes it sits on, or the sheet declares
   `"nodes": "none"`; a sheet in the earlier format with a sized device is refused. A block's
   earlier gate `wiring` is read by no format.
+- **The core drafts no wiring.** `proposeWiring`, `applyWiringProposal` and `formatWiringProposal`
+  are removed. Write the nodes of an earlier sheet by hand.
 - **A parent of a child with its own wiring states wiring too.** A sheet that composes a child
   stating its own wiring maps every port the child declares through the block's `ports` (an empty
   map for none).

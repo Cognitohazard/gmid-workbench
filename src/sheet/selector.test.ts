@@ -33,7 +33,7 @@ describe('an axis-sign selector read from its table', () => {
       expect(res.verdict?.verdict, `typed ${typed}`).toBe('non-compliant');
       expect(res.values.ld_sign).toBe(-1);
       // The random offset at one sigma. Three of them exceed the 10 mV that the sheet asks for.
-      expect(res.values.vos).toBeCloseTo(11.43e-3, 4);
+      expect(res.values.vos).toBeCloseTo(11.67e-3, 4);
       expect(res.verdict?.failed.map((f) => f.name)).toEqual(['offset-spec']);
       expect(res.selectors).toEqual([
         {

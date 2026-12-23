@@ -88,10 +88,15 @@ export const REFS: SheetRefIndex = buildSheetRefIndex(libraryEntries());
 // the engine solved — is read on a smooth curve between them. Both ranges reach past everything
 // the library asks for, at its defaults and at every range end: the largest body bias is 0.76 V
 // (the folded cascode's input pair at the top of its common-mode range) and the largest drain-
-// source voltage 1.19 V (the current-mirror OTA's PMOS output device whose drain is the NMOS
-// diode's node, one diode drop above ground under a 1.8 V supply). A library test holds the
-// table to that.
+// source voltage 1.30 V (the StrongARM comparator's input pair, whose drains are 0.2 V below a
+// 1.8 V supply at the end of the integration phase). A library test holds the table to that.
 export const table = generateDemoDevice({
+  vds: { min: 0, max: 1.5, step: 0.05 },
+  vsb: { min: 0, max: 0.9, step: 0.05 },
+});
+
+/** The same device with drain voltages to 1.2 V only, for a test of a read beyond the table. */
+export const shortTable = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
   vsb: { min: 0, max: 0.9, step: 0.05 },
 });
@@ -124,6 +129,19 @@ export const gmbOf = (gm: number): number => BODY_FACTOR * gm;
  *  multiplies the gate's share: gmEff = (1 + boost)·gm + gmb. */
 export const cascodeRout = (roCasc: number, gmCasc: number, roBelow: number, boost = 0): number =>
   roCasc * (1 + ((1 + boost) * gmCasc + gmbOf(gmCasc)) * roBelow) + roBelow;
+
+/** The share of a current at a cascode's source that the cascode passes on, in the form the
+ *  cascoded sheets write it: its gm + gmb + 1/ro over the same sum with 1/roBelow added. The rest
+ *  goes back through roBelow, the resistance under the source. */
+export const cascodeShare = (roCasc: number, gmCasc: number, roBelow: number): number => {
+  const g = gmCasc + gmbOf(gmCasc) + 1 / roCasc;
+  return g / (g + 1 / roBelow);
+};
+
+/** Small-signal current gain of a mirror whose diode device also feels its own gds and the gds of
+ *  the device that drives its node: `gmOut` of the output device over the conductance there. */
+export const mirrorGain = (gmOut: number, gmDiode: number, gdsAtNode: number): number =>
+  gmOut / (gmDiode + gdsAtNode);
 
 /** Gate capacitance of the demo model at a sized width: cgg = W·L·Cox, exact at every
  *  operating point (the model gives cgg no bias dependence at all). The sized W is what the
