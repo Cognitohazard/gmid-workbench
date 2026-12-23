@@ -268,6 +268,42 @@ A sheet read from a file goes through the loader the app uses before anything el
 every level of a composed tree, and lists in `lost` every piece it could not carry over rather than
 dropping it unsaid.
 
+### Reading a SPICE netlist
+
+The core reads the netlist of a circuit as a list of transistors, elements, nodes and sizes. It
+reads the SPICE that ngspice runs and xschem writes. The app has no screen for this yet.
+
+```js
+import { readSpice, spiceCircuit } from './dist/index.js';
+
+const file = readSpice(readFileSync('amp.spice', 'utf8'));
+console.log(file.circuits); // each circuit with its ports and its number of transistors
+const amp = spiceCircuit(file, file.proposed); // the circuit that no other circuit calls
+for (const t of amp.transistors) console.log(t.name, t.nodes, t.W?.value, t.L?.value);
+console.log(amp.unread, amp.questions, amp.notes);
+```
+
+`spiceCircuit` opens each subcircuit that the file defines, so a transistor inside a call has a name
+such as `X1.XM3`. It calculates the parameters, and it gives sizes in metres. `W` and `L` are the
+sizes of one copy, and `W` is the total of all fingers. The number of fingers and the number of
+parallel copies stand beside them.
+
+Each component of the file is in the result, or its line is in `unread` with the reason. When
+`unread` has a line, `complete` is false. A size that depends on a parameter without a value has a
+text and no value, and a note says which parameters are missing. The reader opens no other file, so
+paste the parameters or the subcircuits that an `.include` line names. It does not read `.if`
+blocks, the Spectre and CDL formats, or the digital and behavioural `A` devices of ngspice.
+
+The reader knows the transistors of sky130 and gf180mcu by their model names. A transistor of another
+process can give up to three questions. They ask for the channel type, the unit of `L` and `W`, and
+whether `W` is the width of one finger. To answer them, pass what is known of a model as the third
+argument:
+
+```js
+const known = (model) => (model === 'nch' ? { polarity: 'n', unit: 1, width: 'one-finger' } : undefined);
+spiceCircuit(file, file.proposed, known);
+```
+
 ### Updating a sheet written for an earlier format
 
 The sheet format is still changing, and a sheet written for an earlier version is updated by its

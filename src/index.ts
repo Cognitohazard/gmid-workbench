@@ -17,6 +17,7 @@ export * from './lookup';
 export * from './series';
 export * from './device';
 export * from './sheet';
+export * from './netlist';
 export * from './picker';
 export * from './corners';
 export * from './corners/describe';
