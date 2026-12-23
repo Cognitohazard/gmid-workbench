@@ -798,7 +798,7 @@ group('the aggregate from real runs', () => {
         'At V_tail = 0\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
         'The table holds values of gm/ID from 2.6\u00a0S/A to 29.7\u00a0S/A.',
         'At V_tail = 0.45\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
-        'The table holds values of gm/ID from 2.9\u00a0S/A to 29.7\u00a0S/A.',
+        'The table holds values of gm/ID from 3\u00a0S/A to 29.7\u00a0S/A.',
         'At V_tail = 0.9\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
         'The table holds values of gm/ID from 3.4\u00a0S/A to 29.7\u00a0S/A.',
       ]);

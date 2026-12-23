@@ -227,6 +227,7 @@ export function generateDemoDevice(opts: DemoOptions = {}): DeviceTable {
     grid,
     meta: {
       W,
+      EF: 1,
       temp: 27,
       simulator: 'demo-ekv',
       polarity: { device: 'n', signedInput: false },
@@ -330,6 +331,7 @@ export function toMostabCsv(table: DeviceTable): string {
     ...Object.entries(conditionOf(id)).map(([name, v]) => `# ${name}: ${v}`),
   ];
   if (meta.W != null) lines.push(`# W: ${meta.W}`);
+  if (meta.EF != null) lines.push(`# EF: ${meta.EF}`);
   if (meta.simulator) lines.push(`# simulator: ${meta.simulator}`);
   // The importer records polarity only from this declaration, never from data signs.
   if (meta.polarity) lines.push(`# polarity: ${meta.polarity.device}`);

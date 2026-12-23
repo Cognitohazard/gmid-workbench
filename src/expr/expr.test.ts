@@ -56,6 +56,35 @@ describe('createEngine — functions', () => {
     expect([...r]).toEqual([4, 9, 16]);
   });
 
+  it.each([
+    ['-a^2', -9],
+    ['(-a)^2', 9],
+    ['+a^2', 9],
+    ['--a^2', 9],
+    ['!a^2', 0],
+    ['2^3^2', 512],
+    ['(2^3)^2', 64],
+    ['a^-2', 1 / 9],
+    ['a^-1*6', 2],
+    ['2^-1^2', 0.5],
+    ['-2^-2', -0.25],
+    ['5 - a^2', -4],
+    ['2*-a^2', -18],
+    ['-a^2*2', -18],
+    ['-2k^2', -4e6],
+    ['-sqrt(a + 1)^3', -8],
+    ['- a ^ 2 ^ 1 + 10', 1],
+  ])('reads the power in %s as it is written by hand', (expr, want) => {
+    expect(eng.evaluate(expr, scopeOf({ a: 3 }))).toBeCloseTo(want, 12);
+  });
+
+  it.each(['-', 'a^', '-a^', 'a^-', '2*-'])(
+    'refuses %s, which has no value after its sign',
+    (e) => {
+      expect(() => eng.evaluate(e, scopeOf({ a: 3 }))).toThrow(ExprError);
+    },
+  );
+
   it('par(a,b) = 1/(1/a + 1/b) elementwise', () => {
     const a = new Float64Array([2, 4]);
     const b = new Float64Array([2, 4]);

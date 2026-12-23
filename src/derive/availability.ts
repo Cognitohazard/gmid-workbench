@@ -17,7 +17,7 @@ import {
 } from './index';
 
 /** The metadata header each scalar a definition may read comes from (see metaScalars). */
-const SCALAR_HEADER: Readonly<Record<string, string>> = { w: '# W:' };
+const SCALAR_HEADER: Readonly<Record<string, string>> = { w: '# W:', EF: '# EF:' };
 
 /** One standard quantity on one table: whether the table computes it, by which form, and, where
  *  it does not, the columns and headers it lacks for the quantity's own definition. */
@@ -181,7 +181,8 @@ export function missingInputNotes(table: DeviceTable): { missing: string; messag
     if (a.available) continue;
     for (const m of a.missing) {
       // A base quantity's own absence is the column itself; it takes away only what reads it.
-      if (m === a.key) continue;
+      // Without the flicker slope, what reads it is read at the stand-in and says so.
+      if (m === a.key || m === SCALAR_HEADER.EF) continue;
       lost.set(m, [...(lost.get(m) ?? []), a.key]);
     }
   }

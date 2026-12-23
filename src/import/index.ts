@@ -11,6 +11,7 @@
 import type { DeviceTable, ImportError, ImportHints, ImportResult, QAWarning } from '../types';
 import { mostabHeaderKeys, parseMostabCsv } from '../parse';
 import { REQUIRED_KEYS } from '../namespace';
+import { withGateCapacitance } from '../derive';
 import { canonicalizeTable, validate } from '../qa';
 import { andList } from '../units';
 
@@ -60,7 +61,7 @@ export function importMostab(input: string | Uint8Array, hints?: ImportHints): I
   // declared a signed polarity (meta.polarity.signedInput, set by the parser from
   // `# polarity: p`); otherwise it is a no-op and the QA pass below FLAGS a signed
   // PMOS dump rather than silently folding an undeclared one.
-  const tables = parsed.dataset.tables.map(canonicalizeTable);
+  const tables = parsed.dataset.tables.map((t) => withGateCapacitance(canonicalizeTable(t)));
 
   const warnings = [
     ...parsed.dataset.warnings,

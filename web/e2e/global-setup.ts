@@ -7,6 +7,7 @@ import {
   scaleQuantities,
   signedMirrorDemo,
   toMostabCsv,
+  withColumns,
 } from '../../src/demo/index';
 import { importMostab, type DeviceTable } from '../../src/index';
 import { foldedDemo } from '../../src/lookup/fold.fixtures';
@@ -42,17 +43,24 @@ const COARSE = { vds: { min: 0.3, max: 1.2, step: 0.05 }, vsb: { min: 0, max: 0.
 // between two of its steps are off by more than 1 %, and on the grids above few are.
 const FEW_STEPS = { vds: { min: 0, max: 1.2, step: 0.3 }, vsb: { min: 0, max: 0.9, step: 0.45 } };
 
+/** The demo device with a cgd that holds an overlap of 0.3 fF/µm, so QA reads its gate capacitance
+ *  as the total. */
+function demoDevice(opts: Parameters<typeof generateDemoDevice>[0]): DeviceTable {
+  const t = generateDemoDevice(opts);
+  return withColumns(t, { cgd: 3e-10 * (t.meta.W as number) });
+}
+
 export default function globalSetup(): void {
-  const demo = generateDemoDevice({ vds: VDS, vsb: VSB });
+  const demo = demoDevice({ vds: VDS, vsb: VSB });
   writeFixture(demo, 'demo.mostab.csv');
-  const coarse = generateDemoDevice(COARSE);
+  const coarse = demoDevice(COARSE);
   writeFixture(coarse, 'demo-coarse.mostab.csv');
-  writeFixture(generateDemoDevice(FEW_STEPS), 'demo-few-steps.mostab.csv');
+  writeFixture(demoDevice(FEW_STEPS), 'demo-few-steps.mostab.csv');
   // The same device characterized body-grounded only: three axes, so the bench shows ONE bias
   // slider. For the chart tests whose subject is that slider row, and for the sheet test about
   // a table that lacks a sweep: a sheet with every source at its body runs on it, and one that
   // lifts a source is refused.
-  writeFixture(generateDemoDevice({ vds: VDS }), 'demo-no-vsb.mostab.csv');
+  writeFixture(demoDevice({ vds: VDS }), 'demo-no-vsb.mostab.csv');
   // A SECOND device a sheet can really be sized on, for the tests about choosing between loaded
   // devices: another name, both bias sweeps (both in coarse 0.3 V steps — those tests check
   // which device a block reads, not the numbers to four digits, the bias points they use fall
@@ -62,7 +70,7 @@ export default function globalSetup(): void {
   // transconductance and the thermal noise halve with gm, so the stored noise still gives the
   // stored γ and the table passes its own QA.
   const half = scaleQuantities(
-    generateDemoDevice({
+    demoDevice({
       vds: { min: 0.3, max: 1.2, step: 0.3 },
       vsb: { min: 0, max: 0.9, step: 0.3 },
     }),
@@ -78,14 +86,14 @@ export default function globalSetup(): void {
   );
   // The same device at six lengths (body-grounded, vds in coarse steps), for the viewer's series
   // rules: four lengths to a chart, so the fifth and sixth open a second chart.
-  const six = generateDemoDevice({
+  const six = demoDevice({
     lengths: [180e-9, 250e-9, 350e-9, 500e-9, 1e-6, 2e-6],
     vds: { min: 0.3, max: 1.2, step: 0.3 },
   });
   writeFixture({ ...six, id: { ...six.id, device: 'nmos_six' } }, 'demo-six-l.mostab.csv');
   // The same device at thirteen lengths, spaced as a characterized process has them, at tt and at
   // ss: too many to draw at once, so each length has a button, and the colour scale shows them all.
-  const many = generateDemoDevice({
+  const many = demoDevice({
     lengths: [0.15, 0.165, 0.18, 0.22, 0.25, 0.28, 0.4, 0.5, 0.56, 0.7, 1, 1.4, 2].map(
       (l) => l * 1e-6,
     ),
@@ -141,6 +149,15 @@ export default function globalSetup(): void {
     { ...leavingTriode(coarse), id: { ...coarse.id, device: 'nmos_clean' } },
     'demo-clean.mostab.csv',
   );
+  // The demo device with a cgd that is almost zero where the channel is off, so its gate capacitance
+  // is the channel part alone.
+  writeFixture(
+    {
+      ...withColumns(coarse, { cgd: 1e-14 * (coarse.meta.W as number) }),
+      id: { ...coarse.id, device: 'nmos_channel' },
+    },
+    'demo-channel-cgg.mostab.csv',
+  );
   // Three processes for the process switch, every table from the same oracle. demo_a holds
   // nmos_demo at tt and ss and a signed pmos_demo at tt. demo_b holds the same two device names at
   // tt at half the current per unit width, and a second NMOS, nmos_demo_hv, so moving an NMOS
@@ -171,7 +188,7 @@ export default function globalSetup(): void {
   writeFixture(named(signedMirrorDemo(halfB), 'pmos_demo'), 'proc-b-pmos.mostab.csv', 'demo_b');
   writeFixture(
     named(
-      generateDemoDevice({
+      demoDevice({
         lengths: [1e-6, 2e-6, 4e-6],
         ...COARSE,
       }),

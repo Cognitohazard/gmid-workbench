@@ -24,6 +24,7 @@ import { generateDemoDevice, withoutColumns } from '../demo';
 import {
   runSheet,
   bindingCheck,
+  resolvedSheet,
   validateSheet,
   withParams,
   type SheetDoc,
@@ -67,6 +68,17 @@ const pick = (
     ...(critical === undefined ? {} : { critical }),
     ...(evalBudget === undefined ? {} : { evalBudget }),
   });
+
+/** The fields of the vocabulary that are targets. */
+const TARGETS = SPEC_FIELDS.filter((f) => 'critical' in f).map((f) => f.name);
+
+/** A spec that asks a sheet for its own targets, as a designer who types each of them does. */
+const ownTargets = (file: string): PickerSpec =>
+  Object.fromEntries(
+    sheet(file)
+      .params.filter((p) => TARGETS.some((name) => name === p.name))
+      .map((p) => [p.name, p.value]),
+  );
 
 // The sheets that carry a vocabulary NAME under a different unit — the whole reason the match
 // key is a pair. Both are `vn_target` as an integrated RMS in volts rather than a density:
@@ -133,8 +145,6 @@ describe('the spec vocabulary', () => {
 });
 
 describe('the requirement of a target', () => {
-  const TARGETS = SPEC_FIELDS.filter((f) => 'critical' in f).map((f) => f.name);
-
   // The picker marks the requirement of a typed target as critical or advisory, and finds it by the
   // name of the field alone on one side. A sheet with no such row would search without the target,
   // and one with two would mark only the first.
@@ -161,7 +171,22 @@ describe('the requirement of a target', () => {
     }
   });
 
-  it('takes the mark of the designer over the kind in the sheet, and only where it is named', () => {
+  // A target that the spec does not give is advisory. A critical requirement of a searchable sheet
+  // that is not a target still rejects a design, so each one is named here with its reason.
+  it('is the only critical requirement of a sheet, save the rules it names', () => {
+    const rules: string[] = [];
+    for (const { path, doc } of SEARCHABLE) {
+      const walk = (d: SheetDoc, at: string): void => {
+        rules.push(...d.checks.filter((c) => c.kind === 'spec').map((c) => `${at} ${c.id}`));
+        for (const b of d.blocks ?? []) if (b.doc) walk(b.doc, `${at}/${b.name}`);
+      };
+      walk(markTargets(resolvedSheet(doc, REFS).doc, []), path);
+    }
+    // A loop gain that comes back up to 1 makes the phase margin at the first crossing untrue.
+    expect(rules).toEqual(['multistage/two-stage-cascode-comp-ota loop-gain-peak']);
+  });
+
+  it('takes the mark of the designer over the kind in the sheet', () => {
     const ota = sheet('otas/five-transistor-ota.json');
     const kinds = (d: SheetDoc) => Object.fromEntries(d.checks.map((c) => [c.id, c.kind]));
     const before = kinds(ota);
@@ -174,7 +199,18 @@ describe('the requirement of a target', () => {
       vn_target: true,
       Av_target: false,
     });
-    expect(kinds(marked)).toEqual({ ...before, 'gbw-spec': 'advisory', 'noise-spec': 'spec' });
+    // The targets that are not among the fields are advisory, whatever their mark, and the physical
+    // limits keep their kind.
+    expect(kinds(marked)).toEqual({
+      ...before,
+      'gbw-spec': 'advisory',
+      'noise-spec': 'spec',
+      'gain-spec': 'advisory',
+      'sr-spec': 'advisory',
+      'offset-spec': 'advisory',
+      'pm-spec': 'advisory',
+    });
+    expect(Object.values(before)).toContain('physical');
     // The library sheet is shared, so it is not changed.
     expect(kinds(ota)).toEqual(before);
   });
@@ -264,11 +300,13 @@ describe('spec application', () => {
 });
 
 describe('the search', () => {
+  const CS = 'stages/cascode-cs-amp.json';
+
   // The five-transistor OTA is INFEASIBLE at its shipped defaults on the demo device, binding
-  // `offset-spec` at -64.9%: the Pelgrom offset of the input pair and the mirror load together
-  // comes out at 16.49 mV against a 10 mV target. `vos_target` is the only relaxing field here,
-  // and this spec asks 40 mV. Every other field of the spec is at or below the sheet's own
-  // default, so nothing else in it can be doing the work.
+  // `offset-spec` at -143%: three sigmas of the Pelgrom offset of the input pair and the mirror
+  // load, plus the systematic offset, come out at 24.26 mV against a 10 mV target. `vos_target` is
+  // the only relaxing field here, and this spec asks 40 mV. Every other field of the spec is at or
+  // below the sheet's own default, so nothing else in it can be doing the work.
   const RELAXED: PickerSpec = {
     VDD: 1.8,
     CL: 2e-12,
@@ -288,26 +326,27 @@ describe('the search', () => {
     // ran, which is the point of this golden — the spec closed the sheet, not the search.
     expect(c.evals).toBe(8);
     expect(c.bindingCheck).toBeUndefined();
-    // The bandwidth stops the back-off. GBW is proportional to the tail current here, so the
-    // current is within 1 % of the smallest one that gives 5 MHz.
+    // The bandwidth stops the back-off, at the low end of the common-mode range, where the tail
+    // delivers the least. GBW is proportional to the tail current here, so the current is within
+    // 2 % of the smallest one that gives 5 MHz there.
     expect(Object.keys(c.knobs)).toEqual(['I_tail']);
     expect(c.worstMargin?.id).toBe('gbw-spec');
-    const gbw = runSheet(
+    const low = runSheet(
       withParams(sheet('otas/five-transistor-ota.json'), { ...RELAXED, ...c.knobs }),
       table,
       undefined,
       REFS,
-    ).values.GBW;
+    ).rangeEnds?.find((e) => e.name === 'CM_dc=lo');
+    const gbw = low?.checks.find((k) => k.id === 'gbw-spec')?.lhsValue;
     expect(gbw).toBeGreaterThanOrEqual(5e6);
-    expect(gbw).toBeLessThan(5.05e6);
+    expect(gbw).toBeLessThan(5.1e6);
   });
 
   // The same sheet at the tight spec — which is its shipped default — is the repair case. The
-  // search ranks the knobs against `offset-spec` and moves one of them: the input pair goes
-  // further into weak inversion, to the top of its slider, and that alone closes the sheet.
-  // Stage 2 backs the programmed current off from there until the offset target binds again, at
-  // 18.3 µA. Pinned after the algorithm was frozen; the assertion below re-evaluates that point
-  // standalone rather than trusting the search's own verdict.
+  // search ranks the knobs against `offset-spec` and moves three of them: the input pair goes to
+  // the top of its gm/ID slider, and the pair and the load get longer. Stage 2 then backs the
+  // programmed current off until the bandwidth target binds, at 11.6 µA. The assertion below
+  // re-evaluates that point standalone rather than trusting the search's own verdict.
   it('repairs the five-transistor OTA at its tight spec, and the endpoint stands alone', () => {
     const c = pick('otas/five-transistor-ota.json', {
       VDD: 1.8,
@@ -322,9 +361,11 @@ describe('the search', () => {
     });
     expect(c.verdict).toBe('closed');
     expect(c.specCoverage).toEqual({ consumed: 9, supplied: 9 });
-    expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in']);
-    expect(c.knobs.I_tail).toBeCloseTo(1.83125e-5, 12);
+    expect(Object.keys(c.knobs)).toEqual(['I_tail', 'gm_id_in', 'L_in', 'L_ld']);
+    expect(c.knobs.I_tail).toBeCloseTo(1.15625e-5, 12);
     expect(c.knobs.gm_id_in).toBe(18);
+    expect(c.knobs.L_in).toBeCloseTo(1.69667e-6, 11);
+    expect(c.knobs.L_ld).toBeCloseTo(2e-6, 12);
     expect(c.atRangeFloor).toEqual([]);
     // The knob values above are a SEARCH OUTCOME: where this search lands on this sheet, pinned
     // so a change to either is noticed. They are not derived by hand and say nothing on their
@@ -347,7 +388,7 @@ describe('the search', () => {
   // so nothing but the sheet's own point was ever evaluated, and the cause must say THAT
   // rather than leaving a bare check miss standing as the answer.
   it('reports a starved search as did-not-close, with the budget it was given', () => {
-    const c = pick('stages/cascode-cs-amp.json', {}, 20);
+    const c = pick(CS, ownTargets(CS), 20);
     expect(c.verdict).toBe('did-not-close');
     // The design the search stopped on is the engine's to name: a requirement fails there.
     expect(c.sheetVerdict).toBe('non-compliant');
@@ -377,7 +418,7 @@ describe('the search', () => {
   // case on a real PDK table, where one evaluation costs ~180 ms and a wall-clock budget buys
   // a scan but not a ranking.
   it('falls back to an unranked scan when the budget cannot afford a ranking', () => {
-    const c = pick('stages/cascode-cs-amp.json', {}, 8);
+    const c = pick(CS, ownTargets(CS), 8);
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(true);
     expect(c.evals).toBe(8); // 1 screening + one 7-point scan, no ranking
@@ -396,8 +437,8 @@ describe('the search', () => {
     const run = () => {
       let t = 0;
       return pickTopology(
-        {},
-        { path: 'stages/cascode-cs-amp', doc: sheet('stages/cascode-cs-amp.json') },
+        ownTargets(CS),
+        { path: 'stages/cascode-cs-amp', doc: sheet(CS) },
         table,
         undefined,
         { refs: REFS, msBudget: 10, now: () => (t += 4) },
@@ -422,7 +463,8 @@ describe('the search', () => {
   // clock-cut run reports is therefore a fact about the clock — so its cause must lead with
   // that, and its margin must never stand alone as the design's answer.
   it('closes a sheet under the evaluation cap that a tight clock cuts short', () => {
-    const withEvals = pick('otas/five-transistor-ota.json', {});
+    const f = 'otas/five-transistor-ota.json';
+    const withEvals = pick(f, ownTargets(f));
     expect(withEvals.verdict).toBe('closed');
 
     // 60 ms of a 20-ms-per-read clock: enough to scan, not enough to close. The clock has to be
@@ -431,8 +473,8 @@ describe('the search', () => {
     // search short can stop doing so.
     let t = 0;
     const withClock = pickTopology(
-      {},
-      { path: 'otas/five-transistor-ota', doc: sheet('otas/five-transistor-ota.json') },
+      ownTargets(f),
+      { path: 'otas/five-transistor-ota', doc: sheet(f) },
       table,
       undefined,
       { refs: REFS, msBudget: 60, now: () => (t += 20) },
@@ -449,30 +491,30 @@ describe('the search', () => {
   });
 
   // The margin at a cut is an artifact OF the cut. Two budgets on one sheet and one spec give
-  // two different "fails by X%" numbers, on two different checks, because the search stopped in
-  // two different places: one knob moved, the offset still short by 9.2%; two knobs moved, the
-  // swing short by 5.8%. Neither may be read as the design's property — which is why both causes
-  // lead with the stop rather than the number.
+  // two different "fails by X%" numbers, because the search stopped in two different places: at the
+  // sheet's own choices, the offset is 131% over its target, and after one knob it is 101% over.
+  // Neither may be read as the design's property — which is why both causes lead with the stop
+  // rather than the number.
   it('never lets a margin quoted at a search cut stand as the design property', () => {
-    const tight = pick('otas/telescopic-cascode-ota.json', {}, 36);
-    const looser = pick('otas/telescopic-cascode-ota.json', {}, 46);
+    const f = 'otas/telescopic-cascode-ota.json';
+    const spec = ownTargets(f);
+    const tight = pick(f, spec, 28);
+    const looser = pick(f, spec, 36);
     expect(tight.verdict).toBe('did-not-close');
     expect(looser.verdict).toBe('did-not-close');
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
-    expect(tight.worstMargin?.id).toBe('offset-spec');
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.0915, 3);
-    expect(looser.worstMargin?.id).toBe('swing');
-    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
-    for (const c of [tight, looser]) {
-      expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. There, /);
-      const hand = runSheet(
-        withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
-        table,
-        undefined,
-        REFS,
-      );
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.3143, 3);
+    expect(looser.worstMargin?.marginPct).toBeCloseTo(-1.0143, 3);
+    for (const [c, at] of [
+      [tight, "With the sheet's own choices"],
+      [looser, 'There'],
+    ] as const) {
+      expect(c.worstMargin?.id).toBe('offset-spec');
+      expect(c.cause).toContain(`evaluations. ${at}, offset fails: `);
+      expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. /);
+      const hand = runSheet(withParams(sheet(f), c.knobs), table, undefined, REFS);
       expect(bindingCheck(hand)?.id).toBe(c.worstMargin?.id);
       expect(bindingCheck(hand)?.marginPct).toBeCloseTo(c.worstMargin?.marginPct ?? NaN, 9);
     }
@@ -482,7 +524,7 @@ describe('the search', () => {
   // what stopped the search. Reporting only the constraint reads as though the search had
   // established something about it; reporting only the stop hides what to go and fix.
   it('names both the binding check and the reason the search stopped', () => {
-    const c = pick('stages/cascode-cs-amp.json', {});
+    const c = pick(CS, ownTargets(CS));
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(false);
     expect(c.limit).toBeUndefined();
@@ -516,7 +558,7 @@ describe('the search', () => {
       equations: [],
       checks: [
         { id: 'need', kind: 'spec', lhs: 'k', op: '>=', rhs: '4.5' },
-        { id: 'cap', kind: 'spec', lhs: 'k', op: '<=', rhs: 'Lim' },
+        { id: 'cap', kind: 'physical', lhs: 'k', op: '<=', rhs: 'Lim' },
       ],
       ...(ranged ? { operatingRange: [{ name: 'lo', set: { Lim: 'Lim_lo' } }] } : {}),
     });
@@ -560,10 +602,11 @@ describe('the search', () => {
   // That is the sheet's to report. The picker's candidate is closed with no search at all — one
   // screening evaluation, then the current back-off.
   it('closes a sheet that is feasible where it is sized, whatever its range ends say', () => {
-    const own = runSheet(sheet('otas/current-mirror-ota.json'), table, undefined, REFS);
+    const f = 'otas/current-mirror-ota.json';
+    const own = runSheet(sheet(f), table, undefined, REFS);
     expect(own.verdict?.verdict).toBe('feasible');
     expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
-    const c = pick('otas/current-mirror-ota.json', {});
+    const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.evals).toBe(8);
@@ -575,14 +618,12 @@ describe('the search', () => {
   // is feasible when evaluated by itself. Whether that design then holds across its claimed
   // common-mode range is not something the candidate says anything about.
   it('repairs the telescopic OTA, and the point it reports stands alone', () => {
-    const c = pick('otas/telescopic-cascode-ota.json', {});
+    const f = 'otas/telescopic-cascode-ota.json';
+    const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
-    const hand = runSheet(
-      withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
-      table,
-      undefined,
-      REFS,
-    );
+    expect(Object.keys(c.knobs)).toContain('gm_id_in');
+    const doc = markTargets(sheet(f), c.specApplied);
+    const hand = runSheet(withParams(doc, c.knobs), table, undefined, REFS);
     expect(hand.verdict?.verdict).toBe('feasible');
   });
 
@@ -831,8 +872,9 @@ describe('a critical and an advisory target', () => {
     expect(advisory.sheetVerdict).toBe('feasible');
     // GBW follows the current here, so the design that need not reach it takes far less.
     expect(advisory.I_q!).toBeLessThan(critical.I_q! / 5);
-    expect(advisory.missed).toHaveLength(1);
-    const [miss] = advisory.missed!;
+    const typed = advisory.missed!.filter((m) => m.name);
+    expect(typed).toHaveLength(1);
+    const [miss] = typed;
     expect(miss).toMatchObject({ name: 'GBW_target', id: 'gbw-spec', target: 100e6 });
     expect(miss.marginPct).toBeCloseTo(miss.value / 100e6 - 1, 9);
 
@@ -843,23 +885,56 @@ describe('a critical and an advisory target', () => {
     expect(hand.values.GBW).toBe(miss.value);
   });
 
-  it('are listed the worst first, and only where the designer typed them', () => {
+  it('are listed the worst first', () => {
     const c = pick(OTA, { ...FAST, vn_target: 3e-9 }, undefined, { GBW_target: false });
     expect(c.missed?.map((m) => m.name)).toEqual(['vn_target', 'GBW_target']);
     expect(c.missed![0].marginPct).toBeLessThan(c.missed![1].marginPct);
-    // The sheet has a noise target of its own, which the designer did not ask for.
-    expect(pick(OTA, FAST).missed).toBeUndefined();
     // As critical, the same noise target is what the search works towards.
     const tight = pick(OTA, { ...FAST, vn_target: 3e-9 }, 60, { vn_target: true });
     expect(tight.verdict).toBe('did-not-close');
     expect(tight.missed).toBeUndefined();
   });
 
+  // The degenerated pair asks for a linear range of 0.25 V, an example value that the spec has no
+  // field for. The bandwidth needs a smaller source resistor than that range does. The spec gives an
+  // offset that the pair meets, so the linear range is the largest miss.
+  it('is advisory where the spec does not give it, and the row names it as the sheet’s own', () => {
+    const pair = 'otas/degenerated-differential-pair.json';
+    const spec = { GBW_target: 5e6, vos_target: 0.01 };
+    const c = pick(pair, spec);
+    expect(c.verdict).toBe('closed');
+    expect(c.sheetVerdict).toBe('feasible');
+    const [first, ...rest] = c.missed!;
+    expect(first).toMatchObject({ id: 'linrange-spec', target: 0.25 });
+    expect(first.value).toBeLessThan(0.25);
+    for (const m of [first, ...rest]) expect(m.name).toBeUndefined();
+
+    // At the same point, the sheet with its own kinds is non-compliant, and for that reason.
+    const at = { ...spec, ...c.knobs };
+    const own = runSheet(withParams(sheet(pair), at), table, undefined, REFS);
+    expect(own.verdict?.verdict).toBe('non-compliant');
+    expect(bindingCheck(own)?.id).toBe('linrange-spec');
+
+    // A target that the spec gives comes first, however small its miss.
+    const noisy = pick(pair, { GBW_target: 5e6, vn_target: 2e-8 });
+    expect(noisy.missed!.map((m) => m.name)).toEqual([
+      'vn_target',
+      ...noisy.missed!.slice(1).map(() => undefined),
+    ]);
+    expect(noisy.missed!.length).toBeGreaterThan(1);
+
+    // A physical limit still rejects.
+    const wall = pick(pair, { GBW_target: 3e6, CM_lo: 1.2 }, 1);
+    expect(wall.verdict).toBe('did-not-close');
+    expect(wall.bindingCheck?.id).toBe('cm-not-below');
+  });
+
   it('report an advisory target that gives no number', () => {
     const noCaps = withoutColumns(table, ['cgg', 'cgs', 'cgd', 'cgb', 'cdb', 'cdd', 'css', 'cbb']);
     const c = pick(OTA, { PM_target: 45 }, 1, { PM_target: false }, noCaps);
-    expect(c.missed).toBeUndefined();
     expect(c.notCalculated).toEqual([{ name: 'PM_target', id: 'pm-spec' }]);
+    // The same without a typed value, where the target is the sheet's own.
+    expect(pick(OTA, {}, 1, undefined, noCaps).notCalculated).toEqual([{ id: 'pm-spec' }]);
   });
 });
 
@@ -868,16 +943,12 @@ describe('the current back-off', () => {
   // survive. On the Miller OTA that factor moves I1 alone: the second stage's load is a mirror
   // output of the same bias reference at K2 = 3 times its width, so the stage-2 current follows
   // I1 down by construction, and the 1:3 between the stages is the circuit's, not the search's.
-  // The slew limit stops this back-off, so the test asks for a bandwidth and a systematic offset
-  // that the sheet meets with room at any of these currents.
+  // The slew limit stops this back-off, so the test asks for a bandwidth that the sheet meets with
+  // room at any of these currents.
   it('scales all current choices by a single factor', () => {
-    const doc = withParams(sheet('multistage/two-stage-miller-ota.json'), {
-      GBW_target: 3e6,
-      vos_sys_target: 0.01,
-    });
-    const c = pickTopology({}, { path: 'multistage/two-stage-miller-ota', doc }, table, undefined, {
-      refs: REFS,
-    });
+    const f = 'multistage/two-stage-miller-ota.json';
+    const doc = sheet(f);
+    const c = pick(f, { ...ownTargets(f), GBW_target: 3e6 });
     expect(c.verdict).toBe('closed');
     // What stops the back-off is the stage-1 slew limit: the tail current over Cc against
     // 5 V/us, which the shipped 20 uA would meet at a scale of 0.75 if the tail delivered all
@@ -904,37 +975,59 @@ describe('the current back-off', () => {
     expect(c.atRangeFloor).toEqual([]);
   });
 
-  // At its own targets, the same sheet misses only the systematic offset: the mirror load and the
-  // second stage have different gate-source voltages. The search brings the two gm/ID together, and
-  // then lowers the current until the bandwidth stops it.
-  it('repairs a missed systematic offset, and stops the back-off at the bandwidth', () => {
+  // The same sheet misses the systematic offset that it asks for, because the mirror load and the
+  // second stage have different gate-source voltages. The spec has no field for that target, so
+  // the search leaves the two gm/ID alone, names the miss, and lowers the current to the bandwidth.
+  it('stops at the bandwidth, and leaves a missed target that the spec does not give', () => {
     const f = 'multistage/two-stage-miller-ota.json';
-    const c = pick(f, {});
+    const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
-    expect(Object.keys(c.knobs).sort()).toEqual(['I1', 'gm_id_ld1']);
-    expect(c.knobs.gm_id_ld1).toBeCloseTo(12, 0); // gm_id_s2 is 12
+    expect(Object.keys(c.knobs)).toEqual(['I1']);
     expect(c.worstMargin?.id).toBe('gbw-spec');
+    expect(c.missed?.map((m) => m.id)).toEqual(['systematic-offset']);
     const at = runSheet(withParams(sheet(f), c.knobs), table, undefined, REFS).values;
-    expect(at.vos_sys).toBeLessThan(at.vos_sys_target);
+    expect(c.missed![0].value).toBe(at.vos_sys);
+    expect(at.vos_sys).toBeGreaterThan(at.vos_sys_target);
     expect(at.GBW).toBeGreaterThanOrEqual(5e6);
     expect(at.GBW).toBeLessThan(5.1e6);
   });
 
   // When the back-off runs all the way to the author's slider floor, the current is a bound on
-  // the SEARCH, not the design's answer — the same doctrine as a starved budget. Both of this
-  // sheet's currents land on their authored 4 µA minimum.
+  // the SEARCH, not the design's answer — the same doctrine as a starved budget. The gain of a
+  // follower hardly depends on its current, which lands on its authored 2 µA minimum.
   it('marks a back-off that stopped at the authored floor', () => {
-    const c = pick('multistage/rail-to-rail-input-stage.json', {});
+    const c = pick('stages/source-follower.json', { Av_target: 0.6 });
     expect(c.verdict).toBe('closed');
-    expect(c.knobs).toEqual({ I_n: 4e-6, I_p: 4e-6 });
-    expect(c.atRangeFloor).toEqual(['I_n', 'I_p']);
-    expect(c.I_q).toBeCloseTo(8e-6, 12);
+    expect(c.knobs).toEqual({ I_bias: 2e-6 });
+    expect(c.atRangeFloor).toEqual(['I_bias']);
+    expect(c.currentAtRangeFloor).toBe(true);
+    expect(c.I_q).toBeCloseTo(2e-6, 12);
+  });
+
+  // With nothing critical to reach, the lowest current is only the end of a slider, so each sheet
+  // keeps its own. A supply, a load and an advisory target ask for nothing either.
+  it('runs only where the spec has a critical target', () => {
+    const f = 'otas/five-transistor-ota.json';
+    const spec: PickerSpec = { GBW_target: 3e6 };
+    expect(pick(f, spec).knobs.I_tail).toBeLessThan(2e-5);
+    for (const [asked, critical] of [
+      [{}, {}],
+      [{ VDD: 1.8, CL: 2e-12 }, {}],
+      [spec, { GBW_target: false }],
+      [{ vn_target: 1e-7 }, {}],
+    ] as const) {
+      const c = pick(f, asked, undefined, critical);
+      expect(c.verdict).toBe('closed');
+      expect(c.knobs).toEqual({});
+      expect(c.evals).toBe(1);
+    }
   });
 
   // A sheet whose current is an OUTPUT of the sizing rather than a knob has nothing to back
   // off; that is a no-op, not an error.
   it('is a no-op on a sheet with no current choice', () => {
-    const c = pick('stages/cs-amp-current-source-load.json', {});
+    const f = 'stages/cs-amp-current-source-load.json';
+    const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
     expect(c.knobs).toEqual({});
     expect(c.evals).toBe(1);
@@ -1055,11 +1148,18 @@ describe('reading the results', () => {
       }),
       candidate('not known', { ...at(0.8, 3e-6), notCalculated: [miss] }),
       candidate('meets all', at(0.01, 1e-4)),
+      // The sheet's own target, which the designer did not ask for, moves nothing.
+      candidate('misses its own', {
+        ...at(0.005, 2e-4),
+        missed: [{ id: 'linrange-spec', value: 0.1, target: 0.25, marginPct: -0.6 }],
+        notCalculated: [{ id: 'swing' }],
+      }),
     ];
     for (const key of ['margin', 'current'] as const)
       for (const order of permutations(all))
         expect(titles(rankCandidates(order, key).ranked), key).toEqual([
           'meets all',
+          'misses its own',
           'misses',
           'not known',
           'failed',

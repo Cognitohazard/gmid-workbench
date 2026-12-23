@@ -809,6 +809,15 @@ A missing column is not a data-quality problem, so a table with fewer columns ca
 The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
 missing column costs.
 
+A table can lack the overlap capacitance. The data-quality line then gives the full sentence with the
+fix. The Sizer, and each chart that reads a gate capacitance or fT, show a short mark. A sheet gives
+one warning for each such table and names what reads it. It gives none where nothing reads it.
+
+A table can give no slope of the flicker noise. Each chart that reads `ef` or `fco`, and the noise of
+the Sizer, then show `≈ flicker slope 1 assumed · none in the table`. The mark is muted and starts with
+≈, because the slope is a stand-in and the data is not wrong. A sheet gives one warning, as it does for
+the overlap. The data-quality line stays silent, because the table is complete for every other figure.
+
 ### Header chips
 
 A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does
@@ -908,16 +917,27 @@ Under each target that you type, a `critical` box says if the search must reach 
 as critical, and the input noise starts as advisory. The box replaces the kind that the library sheet
 states for that requirement. An empty field has no box. The supply, the load and the input range have
 no box either, because they are conditions and not targets. The search works towards each critical
-target. `Open` passes the boxes to the new sheet, so that the sheet gives the verdict of the row
-(`markTargets` in `src/picker/index.ts`).
+target.
+
+A target of a sheet that you do not type is advisory. Its value is an example of the library, so it
+never rejects a design. For example, the degenerated pair asks for a linear range of 0.25 V, and the
+Picker has no field for a linear range. The same holds for a field that you leave empty. A physical
+limit, such as saturation, always rejects. A requirement with a fixed limit, such as a loop gain that
+stays below 1, keeps the kind that the sheet states. `Open` passes all of these kinds to the new
+sheet, so that the sheet gives the verdict of the row (`markTargets` in `src/picker/index.ts`). The
+library sheet keeps its own.
+
+The search lowers the current of a design only where you typed a critical target. Without one,
+nothing says how low the current can go, so the search leaves it.
 
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
 You can also sort by current. Feasible sheets then come first, and each group is in order of
-quiescent current. In both orders, a feasible design that misses an advisory target ranks below the
-designs that miss nothing. A design that has no number for such a target ranks there too, because
-nothing shows that it reaches the target. A sheet that reads fewer than two of your fields, or none
+quiescent current. In both orders, a feasible design that misses an advisory target that you typed
+ranks below the designs that reach each typed target. A design that has no number for such a target
+ranks there too, because nothing shows that it reaches the target. A missed target that you did not
+type does not change the order. A sheet that reads fewer than two of your fields, or none
 when you give one, answers a different question. So it goes in a separate table, and it is not
 ranked.
 
@@ -926,20 +946,31 @@ name can carry two quantities, for example a noise density and an integrated noi
 quiescent current reads as a bound, with `≤`, when a current that the search can move sits at the
 lowest value the sheet allows. That value limits the search, so the circuit may need less.
 
+The offset target holds at the number of sigmas in the field after it. While that field is empty, it
+shows `3` in grey, because each library sheet starts at three sigmas (`unset` in `pickerSpec.ts`).
+
 The line under each verdict says how the search ended. A search that reached one of its limits reads
 "search ran out of time" or "search ran out of evaluations", because it left choices untried. The
 verdict above it belongs to the point that the search reached.
 
-In the row of a feasible design, the column "What limits it" starts with the advisory target that the
-design misses, for example `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row
-names the worst and adds a count such as `2 more`, which lists them all when you click it. A target
-with no number reads `noise not calculated, advisory`. The tightest critical requirement follows in
-a muted line. Only the targets that you typed are named, because the sheet has targets of its own
-that you did not ask for.
+In the row of a feasible design, the column "What limits it" has up to three parts, in this order:
+
+1. The advisory target that you typed and that the design misses, for example
+   `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row names the worst and adds
+   a count such as `2 more`, which lists them all when you click it. A target with no number reads
+   `noise not calculated, advisory`.
+2. The tightest critical requirement, for example `tightest: GBW`. It is muted when it follows a
+   missed target.
+3. The count of the library targets that the design misses, for example `✗ 2 library targets missed`.
+   A library target is one that you did not type. The count is a muted button with a dotted underline.
+   A click lists each target under it, for example `noise 60.58 nV/√Hz / 30 nV/√Hz`.
+
+The library targets come last and as a count, because you did not ask for them.
 
 Where the search found no feasible design, the column gives its reason in this order: what ended the
 search, one requirement that fails at the point it reached, then one fix. The advisory targets that
-the point misses follow the reason. The end of the search comes first, because the numbers after it
+the point misses follow the reason, those that you typed and then the count of the library targets.
+The end of the search comes first, because the numbers after it
 belong to that point and move when the limit moves. Where no requirement fails, the reason is the
 sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
 longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The

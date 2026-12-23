@@ -25,6 +25,7 @@ import { DEFAULT_SETTINGS } from './settings';
 import { runSheet, SOLVE_TOL_REL, withParams } from './index';
 import { isHardCheck, type SheetDoc, type SheetResult } from './types';
 import {
+  atHalfMicron,
   table,
   relErr,
   va,
@@ -283,7 +284,7 @@ describe('tier-3: which devices each OTA needs saturated', () => {
 });
 
 describe('tier-3 goldens: differential pair + tail', () => {
-  const res = runSheet(sheet('differential-pair-tail.json'), table, undefined, REFS);
+  const res = runSheet(atHalfMicron('otas/differential-pair-tail.json'), table, undefined, REFS);
   // Defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 10, input gm/ID 12,
   // L 0.5 µm, V_out 0.9, CM_dc 1.05 (placed so the tail stays honestly saturated on a 1.8 V
   // process); the tail node is constrained to CM_dc.
@@ -358,19 +359,26 @@ describe('tier-3 goldens: differential pair + tail', () => {
   it('the common-mode gain is read off the tail device where it sits', () => {
     // The tail copies its reference's saturation current I_tail/(1 + vgs(10)/VA), and
     // gds = idSat/VA in the demo model, so its gds is I_tail/(VA + vgs(10)) whatever the tail
-    // node is. Over twice the pair's gm = 12 × (I_tail/2) × tailRatio, the programmed current
-    // and the reference's gate voltage both cancel: Acm = 1/(12·(VA + V_tail)) = 0.028711.
-    expect(relErr(res.values.Acm, 1 / (12 * (va(L) + vTail)))).toBeLessThan(1e-3);
+    // node is: 20 µA/3.110063 V = 6.4307 µS. The tail node follows the input by
+    // gm/(gm + gmb) = 1/(1 + BODY_FACTOR), and half of the tail's current flows in each 3 µS load:
+    // Acm = 6.4307/(2·3·1.2) = 0.89316.
+    const gdsTail = I_TAIL / (va(L) + VGS_GMID10_L05);
+    expect(relErr(res.values.Acm, gdsTail / (2 * 3e-6 * (1 + BODY_FACTOR)))).toBeLessThan(1e-3);
     expect(relErr(res.values.CMRR, res.values.Av / res.values.Acm)).toBeLessThan(1e-12);
   });
 });
 
 describe('tier-3 goldens: degenerated differential pair', () => {
-  const doc = sheet('degenerated-differential-pair.json');
+  // The numbers are worked out with the pair at gm/ID 14. The demo table gives it an offset of about
+  // 4.2 mV at three sigmas there, so the target is loosened to suit.
+  const doc = withParams(sheet('degenerated-differential-pair.json'), {
+    gm_id_in: 14,
+    vos_target: 5e-3,
+  });
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: the bias reference programmed to I_tail = 22 µA at gm/ID 14 and 0.5 µm, the tail
-  // device on its gate, the pair at gm/ID 14 and L 2 µm with R_s 12 kΩ in each source, V_out 0.9,
-  // CM_dc 1.15. The two resistors meet at the tail node, which is the variable the common mode is
+  // The other values are the defaults: the bias reference programmed to I_tail = 22 µA at gm/ID 14
+  // and 0.5 µm, the tail device on its gate, the pair at L 2 µm with R_s 12 kΩ in each source,
+  // V_out 0.9, CM_dc 1.15. The two resistors meet at the tail node, which is the variable the common mode is
   // solved through; the pair's source sits one resistor drop above it.
   const I_TAIL = 22e-6;
   const R_S = 12000;
@@ -428,8 +436,10 @@ describe('tier-3 goldens: degenerated differential pair', () => {
     expect(res.values.I_q).toBe(res.values.tail__id);
   });
 
-  it('offset improves by exactly the degeneration factor', () => {
-    expect(relErr(res.values.vos / res.values.vos_undeg, 1 / nDeg)).toBeLessThan(1e-3);
+  it('the offset of the pair reaches the input in full', () => {
+    // At equal currents the two resistor drops cancel, so neither R_s nor n_deg is in the offset.
+    const { avt, abeta, in__W, vos } = res.values;
+    expect(relErr(vos, Math.hypot(avt, abeta / 14) / Math.sqrt(in__W * L_IN))).toBeLessThan(1e-12);
   });
 
   it('input noise takes the device at its gate and the resistor through the source', () => {
@@ -495,7 +505,7 @@ describe('tier-3 goldens: degenerated differential pair', () => {
 });
 
 describe('tier-3 goldens: telescopic cascode OTA', () => {
-  const doc = sheet('telescopic-cascode-ota.json');
+  const doc = atHalfMicron('otas/telescopic-cascode-ota.json');
   const res = runSheet(doc, table, undefined, REFS);
   // Defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 10, the tail device on its
   // gate, gm/ID in 14 / casc 10 / mir 13, all L 0.5 µm; V_out 0.9, the tail node constrained so
@@ -824,10 +834,13 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
 });
 
 describe('tier-3 goldens: folded cascode OTA', () => {
-  const doc = sheet('folded-cascode-ota.json');
+  // The numbers are worked out with the pair at gm/ID 14. The demo table needs a smaller pair for
+  // the same gm/ID than silicon does, so its offset is about 28 mV at three sigmas, and the target
+  // is loosened to suit.
+  const doc = withParams(sheet('folded-cascode-ota.json'), { gm_id_in: 14, vos_target: 30e-3 });
   const res = runSheet(doc, table, undefined, REFS);
-  // Defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 8 and 0.5 µm, the tail
-  // device on its gate, gm/ID in 14 / casc 10 / cs 8; the cascodes at 0.5 µm, the input pair, the
+  // The other values are the defaults: the bias reference programmed to I_tail = 20 µA at gm/ID 8
+  // and 0.5 µm, the tail device on its gate, gm/ID casc 10 / cs 8; the cascodes at 0.5 µm, the input pair, the
   // folding sources and the output mirror at 1 µm; V_out 0.9, the tail node constrained so CM_in
   // lands on CM_dc 1.05. The folding sources sit on a PMOS bias line derived from the reference:
   // an NMOS mirror output at K_p = 0.5 times the reference's width sinks its current from a PMOS
@@ -1060,6 +1073,21 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // few tens of microvolts, so the closed form is met to 5e-2 of that half millivolt.
     expect(res.values.vos_sys).toBe(Math.abs(res.values.inr__vgs - res.values.in__vgs));
     expect(relErr(res.values.vos_sys, Math.abs(rest.delta))).toBeLessThan(5e-2);
+  });
+
+  it('random offset counts the pair, the output mirror and the two folding sources', () => {
+    // Each pair of transistors has hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L) between its two gates.
+    // The mirror and the folding sources reach the input through gm over the pair's gm.
+    const v = res.values;
+    const pair = (W: number, len: number, gmId: number): number =>
+      Math.hypot(v.avt, v.abeta / gmId) / Math.sqrt(W * len);
+    const input = Math.hypot(
+      pair(v.in__W, L_IN, v.in__gm / v.in__id),
+      pair(v.in__W, L_IN, v.inr__gm / v.inr__id),
+    );
+    const mirror = (pair(v.nmir_r__W, L_CS, 8) * v.nmir_r__gm) / v.gm_pair;
+    const fold = (pair(v.pcs__W, L_CS, v.pcs__gm / v.pcs__id) * v.pcs__gm) / v.gm_pair;
+    expect(relErr(v.vos, Math.hypot(input / Math.SQRT2, mirror, fold))).toBeLessThan(1e-12);
   });
 
   it('the supply carries the two folding branches, and the tail current runs through them', () => {
@@ -1837,9 +1865,9 @@ describe('tier-3 goldens: inverter-based OTA', () => {
   const vovP = 1.8 - vIn - vthDemo(L);
   const gmIdP = 2 / vovP;
   const gmTot = I_BIAS * (10 + gmIdP); // 200 µS + 52.40 µS
-  /** Pelgrom, written out: sigma(vos) of a pair is sqrt(2)·hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L). */
+  /** Pelgrom, written out: sigma(vos) of a pair is hypot(A_VT, A_beta/(gm/ID))/sqrt(W·L). */
   const sigma = (W: number, gmId: number): number =>
-    (Math.SQRT2 * Math.hypot(res.values.avt, res.values.abeta / gmId)) / Math.sqrt(W * L);
+    Math.hypot(res.values.avt, res.values.abeta / gmId) / Math.sqrt(W * L);
   const hardFails = (r: SheetResult): string[] =>
     r.checks.filter((c) => isHardCheck(c.kind) && c.status === 'fail').map((c) => c.id);
 
@@ -1958,7 +1986,7 @@ describe('tier-3 goldens: inverter-based OTA', () => {
     // carries the current in a sixteenth of its width. So the composite gm/ID is 12.62, where two
     // devices in moderate inversion would give 20 or more, and the gain is 21.45 against a target
     // of 30; and the narrow PMOS has the mismatch of a small device, which puts the offset at
-    // 13.7 mV against a budget of 8 mV even at its one-fifth weight. The defaults are a design for
+    // 9.7 mV at one sigma even at its one-fifth weight, so 29 mV at three, against a target of 8 mV. The defaults are a design for
     // a process whose thresholds nearly fill the supply, and are not moved to close here.
     expect(res.verdict?.verdict).toBe('non-compliant');
     expect(hardFails(res)).toEqual(['gain-spec', 'offset-spec']);
@@ -1971,8 +1999,8 @@ describe('tier-3 goldens: inverter-based OTA', () => {
       (sigma(res.values.n__W, 10) * 10) / (10 + gmIdP),
       (sigma(res.values.p__W, gmIdP) * gmIdP) / (10 + gmIdP),
     );
-    expect(relErr(offset.marginPct, 1 - vos / 8e-3)).toBeLessThan(1e-3); // −71.7 %
-    expect(offset.marginPct).toBeLessThan(-0.5);
+    expect(relErr(offset.marginPct, 1 - (3 * vos) / 8e-3)).toBeLessThan(1e-3); // −264 %
+    expect(offset.marginPct).toBeLessThan(-2);
     // Every other check holds, the PMOS's saturation among them.
     expect(res.checks.filter((c) => c.status === 'fail').map((c) => c.id)).toEqual([
       'gain-spec',

@@ -17,9 +17,15 @@ import {
   tableFallbacks,
   identityNotes,
 } from './index';
-import type { Axis, Grid } from '../types';
+import type { Axis, DeviceTable, Grid } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import { BODY_FACTOR, generateDemoDevice, scaleQuantities, withoutColumns } from '../demo';
+import {
+  BODY_FACTOR,
+  generateDemoDevice,
+  scaleQuantities,
+  withColumns,
+  withoutColumns,
+} from '../demo';
 import { makeGrid } from '../grid';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
 
@@ -324,7 +330,7 @@ describe('γ from the table where it carries thermal noise, the default where it
   it('declares every fallback so that it is the form a table lacking exactly its columns uses', () => {
     // A table holding every base quantity except a fallback's `without` columns, and every metadata
     // scalar, picks that fallback: the declaration and the selection agree for every quantity.
-    const all = new Set([...BASE_QUANTITIES.map((q) => q.key), 'T', 'UT']);
+    const all = new Set([...BASE_QUANTITIES.map((q) => q.key), 'T', 'UT', 'EF']);
     for (const q of DERIVED_QUANTITIES) {
       for (const f of q.fallbacks ?? []) {
         const has = (n: string): boolean => all.has(n) && !f.without.includes(n) && n !== q.key;
@@ -444,6 +450,28 @@ describe('an identity field the table did not declare', () => {
     expect(noiseLabel(noiseSource(noCorner.grid), tableFallbacks(noCorner))).toBe(
       'γ from the table · corner tt (assumed) · at 27\u00a0°C (assumed)',
     );
+  });
+});
+
+describe('the slope of the flicker noise', () => {
+  const dev = generateDemoDevice();
+  const { EF: _ef, ...stated } = dev.meta;
+  const none: DeviceTable = { ...dev, meta: stated };
+  const at = (t: DeviceTable, key: string) =>
+    (evalColumn(t.grid, compileExpr(key), metaScalars(t.meta)) as Float64Array)[40];
+  const ratio = at(dev, 'sfl') / at(dev, 'sth');
+
+  it('comes from a column, then the # EF: header, then 1, and the corner is read through it', () => {
+    expect(at(none, 'fco')).toBeCloseTo(ratio, 6);
+    const header = { ...dev, meta: { ...dev.meta, EF: 0.8 } };
+    expect(at(header, 'fco') / ratio ** (1 / 0.8)).toBeCloseTo(1, 12);
+    expect(at(withColumns(header, { ef: 1.25 }), 'fco') / ratio ** (1 / 1.25)).toBeCloseTo(1, 12);
+  });
+
+  it('is 1 at every point of a table that states none, with or without flicker noise', () => {
+    expect(at(none, 'ef')).toBe(1);
+    expect(at(withoutColumns(none, ['sfl']), 'ef')).toBe(1);
+    expect(at({ ...dev, meta: { ...dev.meta, EF: 0.8 } }, 'ef')).toBe(0.8);
   });
 });
 

@@ -470,6 +470,15 @@ def deck(net: dict, pl: dict) -> str:
         else:
             lines.append(f"let r_rout = mag(v({out['single']}))[0]")
         lines.append("print r_rout")
+        if stim and "pair" in out and any(f["name"] == "Acm" for f in net["figures"]):
+            lines += [
+                "alter izp acmag = 0",
+                "alter izn acmag = 0",
+                "alter vcm acmag = 1",
+                "ac dec 10 1 100",
+                f"let r_acm = mag(v({out['pair'][0]}))[0]",
+                "print r_acm",
+            ]
     lines += [".endc", ".end", ""]
     return "\n".join(x for x in lines if x is not None)
 

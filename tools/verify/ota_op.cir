@@ -1,6 +1,7 @@
-* 5T OTA from sheets/otas/five-transistor-ota.json at its sky130 tt 27C defaults: operating point
+* 5T OTA from sheets/otas/five-transistor-ota.json at half-micron sizes, sky130 tt 27C: operating point
 *
-* The sheet evaluated at its shipped defaults on the sky130 tt 27 C tables: the bias reference,
+* The sheet evaluated at gm_id_in 12, gm_id_ld 8 and L_in = L_ld = 0.5 um, with its shipped
+* defaults for the rest, on the sky130 tt 27 C tables: the bias reference,
 * tail and pair on sky130_fd_pr__nfet_01v8, both mirror-load devices on sky130_fd_pr__pfet_01v8
 * (ld_sign = -1). VDD 1.8 V, CL 2 pF, programmed current 20 uA, CM_dc 1.1 V, V_out_dc 0.9 V,
 * every length 0.5 um. What the sheet reports, to compare with what this deck prints:

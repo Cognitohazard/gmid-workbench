@@ -229,7 +229,7 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // Relax the offset target so the design holds where it was sized, and claim a common-mode
   // range whose upper end no tail-node position reaches.
   const vos = sp.locator('.svar[data-param="vos_target"] .num');
-  await vos.fill('20m');
+  await vos.fill('30m');
   await vos.press('Enter');
   const hi = sp.locator('.svar[data-param="CM_hi"] .num');
   await hi.fill('1.7');
@@ -280,7 +280,7 @@ test('over several conditions the feasible headline says each open corner once p
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
   for (const [name, v] of [
-    ['vos_target', '20m'],
+    ['vos_target', '30m'],
     ['CM_hi', '1.7'],
   ]) {
     const f = sp.locator(`.svar[data-param="${name}"] .num`);
@@ -472,7 +472,7 @@ test('a sized design that complies with a corner open gives its values and names
   // whose upper end no tail-node position reaches.
   for (const [name, v] of [
     ['Av_target', '15'],
-    ['vos_target', '20m'],
+    ['vos_target', '30m'],
     ['CM_hi', '1.7'],
   ]) {
     const f = sp.locator(`.svar[data-param="${name}"] .num`);

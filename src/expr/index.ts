@@ -15,9 +15,37 @@ import { ExprError } from '../types';
 import { CONSTANTS } from '../constants';
 import { asciiMinus, parseEng } from '../units';
 
-// Register '^' as a right-handed power operator. jsep is a module singleton;
-// adding the same op twice is idempotent, so this is safe at module load.
-jsep.addBinaryOp('^', 11);
+// Powers read as a designer writes them: `2^3^2` is 2^(3^2), and a sign before a power applies to
+// the whole power, so `-a^2` is -(a^2). jsep has no power operator, and it applies a sign to the one
+// token after it. So '^' is added as an operator that groups from the right, and a hook reads the
+// power after a sign first. jsep is a module singleton that registers a plugin once per name and
+// overwrites an operator with the same one, so this is safe at each load of the module.
+const POWER = '^';
+jsep.addBinaryOp(POWER, 11, true);
+jsep.plugins.register({
+  name: 'signed-power',
+  init() {
+    jsep.hooks.add('gobble-token', function (env) {
+      const operator = this.char;
+      if (operator !== '-' && operator !== '+' && operator !== '!') return;
+      this.index++;
+      const argument = gobblePower(this);
+      if (!argument) this.throwError('missing unaryOp argument');
+      env.node = { type: 'UnaryExpression', operator, argument, prefix: true };
+    });
+  },
+});
+
+/** Reads one token and the powers after it, or nothing where no token follows. */
+function gobblePower(parser: jsep.HookScope): jsep.PossibleExpression {
+  const base = parser.gobbleToken();
+  parser.gobbleSpaces();
+  if (!base || parser.char !== POWER) return base;
+  parser.index++;
+  const exponent = gobblePower(parser);
+  if (!exponent) return parser.throwError(`Expected expression after ${POWER}`);
+  return { type: 'BinaryExpression', operator: POWER, left: base, right: exponent };
+}
 
 // --- minimal jsep AST shapes (we only touch the node kinds we emit) ----------
 
@@ -79,7 +107,12 @@ const FUNCTION_NAMES: ReadonlySet<string> = new Set([...UNARY_FNS, ...VARIADIC_F
  */
 const REGISTERED: Record<
   string,
-  { arity: number; impl: (...args: number[]) => number; units: FunctionUnits }
+  {
+    arity: number;
+    impl: (...args: number[]) => number;
+    units: FunctionUnits;
+    arityHelp?: string;
+  }
 > = {};
 
 /** The units a registered function works in: the unit of each argument, absent for one that takes
@@ -97,12 +130,14 @@ export const functionUnits = (name: string): FunctionUnits | undefined =>
 /** Register a named scalar domain function. Collisions with any existing function,
  *  or re-registration with a different shape, throw — a silent override could change
  *  the meaning of saved author expressions. Idempotent for identical re-registration
- *  (module double-loading in tests). */
+ *  (module double-loading in tests). `arityHelp` is a sentence that follows the error of a call with
+ *  another number of arguments. */
 export function registerExprFunction(
   name: string,
   arity: number,
   impl: (...args: number[]) => number,
   units: FunctionUnits,
+  arityHelp?: string,
 ): void {
   const existing = REGISTERED[name];
   if (existing) {
@@ -112,7 +147,7 @@ export function registerExprFunction(
   if (FUNCTION_NAMES.has(name)) {
     throw new ExprError(`registerExprFunction: "${name}" is a built-in function name`);
   }
-  REGISTERED[name] = { arity, impl, units };
+  REGISTERED[name] = { arity, impl, units, arityHelp };
 }
 
 // --- eng-notation literal preprocessing --------------------------------------
@@ -370,7 +405,10 @@ function evalNode(node: Node, scope: Scope, constants: Record<string, number>): 
       const reg = REGISTERED[fn];
       if (reg) {
         if (args.length !== reg.arity) {
-          throw new ExprError(`${fn}() takes exactly ${reg.arity} arguments, got ${args.length}`);
+          const help = reg.arityHelp ? `. ${reg.arityHelp}` : '';
+          throw new ExprError(
+            `${fn}() takes exactly ${reg.arity} arguments, got ${args.length}${help}`,
+          );
         }
         const nums = args.map((a, i) => asScalar(a, `${fn}() argument ${i + 1}`));
         try {

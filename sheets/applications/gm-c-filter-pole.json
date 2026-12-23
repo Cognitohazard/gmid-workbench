@@ -146,7 +146,7 @@
     },
     {
       "name": "vn_int",
-      "expr": "noise_rms(vnth_m^2, fco_est, f_lo, f_hi)",
+      "expr": "noise_rms(vnth_m^2, fco_est, f_lo, f_hi, 1)",
       "unit": "V",
       "note": "integrated input noise over the band: thermal floor plus a 1/f tail with corner fco_est"
     },

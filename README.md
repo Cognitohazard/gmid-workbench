@@ -33,10 +33,11 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
   noise, offset, common-mode range) and every amplifier and buffer sheet in the library is
   searched against it on the loaded device: which design-types close, at what quiescent
   current, with which choices, and what binds each one. You mark each target as critical or
-  advisory, and a result names each advisory target that it misses. Results carry their own
-  disclosures — how much of your spec each sheet could use, whether the search ran out of
-  budget rather than the design failing, and whether a reported current is really the author's
-  slider floor. Picking a result opens it as a new design sheet with the values found.
+  advisory, and a target that you do not type is advisory. A result names each advisory target
+  that it misses. Results carry their own disclosures — how much of your spec each sheet could
+  use, whether the search ran out of budget rather than the design failing, and whether a
+  reported current is really the author's slider floor. Picking a result opens it as a new
+  design sheet with the values found.
 - **Noise and mismatch** — input-referred thermal noise, 4kTγ·(gm + gmb) referred through gm
   (from the table's stored noise when it carries it, else a γ = 1.0 estimate, and the result
   says which, and says so too when a table without `gmb` leaves the body-effect term out),
@@ -138,7 +139,7 @@ PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
 PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
 ```
 
-It needs only Python, ngspice, and a fetched PDK. See
+It needs only Python, ngspice 47, and a fetched PDK. See
 [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) for the exact PDK builds, device
 list, and reproduction details.
 
@@ -154,8 +155,8 @@ as m copies of W/m, where m is W/W<sub>char</sub> rounded to a whole number and 
 least 1, so the total is the sized W. Cross-check decks and measured numbers live in
 [tools/verify/](tools/verify/README.md). The thermal-noise density reads the
 table's own drain noise (`sth`) where the table carries it — the tables the
-generator produces do, and the five-transistor OTA then reads about 28 nV/√Hz
-against its simulated 28.24 — and falls back to γ = 1.0 where it does not, which
+generator produces do, and the five-transistor OTA then reads 24.3 nV/√Hz,
+as simulated — and falls back to γ = 1.0 where it does not, which
 understates a device that runs
 hotter (in simulation sky130's NMOS sits at about γ = 1.6 at gm/ID 12 once its body effect is
 separated out); every result says which it used. It is thermal noise only, and flicker can dominate far past the
@@ -428,6 +429,9 @@ needs to know:
 - **Derived figures moved.** Body effect counts in the thermal-noise floor, and cascode output
   resistance, margins, noise and capacitance formulas were corrected against simulation. Sizing and
   operating points are unchanged; figures derived from them may differ.
+- **The noise over a band needs the slope of the flicker noise.** `noise_rms`, and `integratedNoise`
+  of the core, take the slope as their fifth argument. A call with four arguments gives no number and
+  says what to add. Add `ef` of the device whose corner the call reads, for example `M1__ef`.
 - **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
   block reports no sizing and no checks instead of a design sized on its own defaults. A finding
   that follows from a block whose outputs were withheld is not listed. The block's own finding is,

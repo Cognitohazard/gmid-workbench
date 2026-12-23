@@ -279,6 +279,7 @@ export function generateEkvDevice(opts: EkvOptions = {}): DeviceTable {
     grid,
     meta: {
       W,
+      EF: 1,
       temp: tempC,
       simulator: 'demo-ekv-full',
       polarity: { device: 'n', signedInput: false },

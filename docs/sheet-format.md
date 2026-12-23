@@ -303,7 +303,8 @@ Once sized, the operating point is merged into the namespace as flat scalars: `g
 `id`, `W`, `vgs`, `vstar`, `cgg`, the intrinsic gain `av0`, the thermal-noise density `vnth_m`
 (read from the table's own noise where it stores it; see
 [Body effect and noise-model defaults](#body-effect-and-noise-model-defaults)), the stored noise
-PSDs `svth`/`svfl`, the flicker corner `fco`, the gm/ID `ceiling`,
+PSDs `svth`/`svfl`, the flicker corner `fco`, the slope `ef` of the flicker noise (1, with a
+warning, where the table gives none), the gm/ID `ceiling`,
 and so on — every base and derived quantity the table supports, reported at the **sized
 width** (see [The width contract](#the-width-contract)). Equations and checks read these by name.
 
@@ -502,6 +503,10 @@ the same small engine. It works over flat scalars in the sheet's namespace.
 `> < >= <= == !=`, the logical operators `&& || !`, and the `cond ? a : b` ternary.
 Comparisons and logic are scalar.
 
+Powers read as in a hand equation. A minus sign applies to the whole power, so `-a^2` is `-(a^2)`.
+Stacked powers group from the right, so `2^3^2` is `2^9`, which is 512. An exponent can have a sign,
+as in `a^-2`.
+
 **Engineering-notation literals:** a number glued to an SI/SPICE suffix is rewritten before
 parsing — `100n`, `2p`, `1.5u`, `10meg`, `4k`, `3g`, `2t`. So `gm = "2*pi*GBW*2p"` is legal.
 
@@ -560,13 +565,13 @@ stores a `gamma` column of its own is read from that column instead, as every st
 and against `gm + gmb` like the rest: a column built against `gm` alone reads high by
 `1 + gmb/gm`, and QA compares it with `sth` where both are stored (`gamma-vs-sth`).
 A table with neither gets the default, 1.0. A simulation of sky130 bears the default out for
-neither device once the body effect is separated out: at the five-transistor OTA's bias points
+neither device once the body effect is separated out: at the bias points of the reference decks,
 the PMOS load reads 0.81 and the NMOS pair 1.63 (1.00 and 1.95 against `gm` alone; see
 [tools/verify](../tools/verify/README.md)). The textbook long-channel value 2/3 describes no table
 anyone ships here, and for a noise *floor* an optimistic assumption is the dangerous direction. On
 the sky130 tables the generator writes, which carry `sth`, the five-transistor OTA's
-input-referred thermal density reads about 28 nV/√Hz against 28.24 nV/√Hz simulated, where the
-1.0 default reads 25.0 (22.7 with the body effect left out as well).
+input-referred thermal density reads 24.3 nV/√Hz, as simulated, where the 1.0 default reads 22.2
+(20.1 with the body effect left out as well).
 
 On a table without `gmb`, γ is read back as `sth/(4*k*T*gm)`, which carries the body factor
 `1 + gmb/gm`, and `svth_m` and `vnth_m` are read as `4*k*T*gamma/gm` and `sqrt(4*k*T*gamma/gm)`.
@@ -594,12 +599,15 @@ cannot):
 
 | Call | Returns |
 |-|-|
-| `noise_rms(sth, fc, fLo, fHi)` | Total input-referred RMS noise [V] over the band `[fLo, fHi]`, from a white thermal PSD `sth` [V²/Hz] plus a 1/f tail with corner `fc` [Hz]. |
+| `noise_rms(sth, fc, fLo, fHi, ef)` | Total input-referred RMS noise [V] over the band `[fLo, fHi]`, from a white thermal PSD `sth` [V²/Hz] plus a flicker tail with corner `fc` [Hz]. The tail falls as `1/f^ef`, so `fc` and `ef` come from the same device, for example `M1__fco` and `M1__ef`. For a corner that you type as an estimate, an `ef` of 1 is the usual choice. |
 | `pelgrom_vos(avt, abeta, W, L, gm_id)` | Pelgrom input offset σ(Vos) [V] of a matched pair at the sized geometry. |
 | `pelgrom_irel(avt, abeta, W, L, gm_id)` | Pelgrom current spread σ(ΔI/I) [1] of one device. |
 
 `avt` is the Pelgrom threshold coefficient [V·m] and `abeta` the current-factor coefficient
-[m]. These σ scale as 1/√(W·L), so pass the **sized** `W` and `L`.
+[m]. Both describe the difference between the two devices of a matched pair, so a pair has
+σ(ΔV_th) = `avt`/√(W·L), and one device has 1/√2 of that. Some PDK model files give the spread of
+one device instead. Multiply such a value by √2 before you type it. These σ scale as 1/√(W·L), so
+pass the **sized** `W` and `L`.
 
 ## Checks (`checks`)
 
@@ -645,6 +653,12 @@ The Picker also has a `critical` box for each target that you type, and it write
 requirement that the target belongs to. It finds that requirement by the name of the parameter, which
 stands alone on one side. So write `GBW >= GBW_target`, and not `GBW / GBW_target >= 1`. Give each
 target one such requirement.
+
+In a search of the Picker, each other target of the sheet is advisory, because nobody typed it. The
+Picker reads a requirement as a target when it is not `physical` and its right side reads only
+parameters with the role `spec`, for example `linrange >= linrange_target`. So write the target on
+the right. A requirement with a fixed limit, for example `loop_peak <= 1`, keeps its kind and can
+reject the design.
 
 If an advisory requirement gives no number, for example because the table lacks a column, it decides
 nothing either. The same is true for an equation that only advisory requirements read. A mistake in

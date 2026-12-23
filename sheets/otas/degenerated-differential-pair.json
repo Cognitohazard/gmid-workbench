@@ -1,6 +1,6 @@
 {
   "title": "Degenerated differential pair",
-  "description": "A source-degenerated differential pair: a resistor $R_s$ in each source lifts the linear input range and improves offset at the cost of transconductance. The effective transconductance is $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$; the degeneration factor $n_{deg} = 1 + (g_m + g_{mb})*R_s$ divides GBW and the input offset while the ~1-decade linear range extends to about $V^* + (I_{tail}/2)*R_s$. The two resistors meet at the tail node, and the tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and each side of the pair carries half of what the tail delivers there. Entered from the COMMON MODE: the tail node $V_{tail}$ is the one free bias variable, solved by a design constraint so that the produced $CM_{in} = V_s + V_{GS}$ equals $CM_{dc}$. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the voltage the undrawn load sets. The device's source node sits one resistor drop above the tail node, $V_s = V_{tail} + I_D*R_s$ — its FULL elevation above the bulk, tail lift and resistor drop together — and both bias coordinates follow from it ($v_{sb} = V_s$, $v_{ds} = V_{out} - V_s$), so the body effect is charged in full rather than only the resistor's few tens of millivolts. The resistor drop comes out of the tail device's drain-source voltage, so the low end of the common-mode range is where that device leaves saturation, and a check says so. Degeneration also raises each device's output resistance, to $r_o (1 + (g_m + g_{mb}) R_s) + R_s$, and the output resistance and the gain into the estimated load conductance count it.",
+  "description": "A source-degenerated differential pair: a resistor $R_s$ in each source lifts the linear input range at the cost of transconductance. It does not reduce the input offset. The effective transconductance is $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$; the degeneration factor $n_{deg} = 1 + (g_m + g_{mb})*R_s$ divides GBW, while the ~1-decade linear range extends to about $V^* + (I_{tail}/2)*R_s$. The two resistors meet at the tail node, and the tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and each side of the pair carries half of what the tail delivers there. Entered from the COMMON MODE: the tail node $V_{tail}$ is the one free bias variable, solved by a design constraint so that the produced $CM_{in} = V_s + V_{GS}$ equals $CM_{dc}$. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the voltage the undrawn load sets. The device's source node sits one resistor drop above the tail node, $V_s = V_{tail} + I_D*R_s$ — its FULL elevation above the bulk, tail lift and resistor drop together — and both bias coordinates follow from it ($v_{sb} = V_s$, $v_{ds} = V_{out} - V_s$), so the body effect is charged in full rather than only the resistor's few tens of millivolts. The resistor drop comes out of the tail device's drain-source voltage, so the low end of the common-mode range is where that device leaves saturation, and a check says so. Degeneration also raises each device's output resistance, to $r_o (1 + (g_m + g_{mb}) R_s) + R_s$, and the output resistance and the gain into the estimated load conductance count it.",
   "polarity": "n",
   "params": [
     {
@@ -53,7 +53,7 @@
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
-      "note": "input-referred thermal density budget, set above the 32.5 nV/rtHz floor measured on a sky130 tt realization of this pair rather than above the gamma-model estimate — a budget that only clears the model is not a budget. The degeneration resistor's own 4kT*R_s is the linearity price: at the default 12 kOhm it is most of the power, and the equation, reading the devices' own noise from a sky130 tt table, lands near 32.5 nV/rtHz"
+      "note": "input-referred thermal density budget, set above the 32.2 nV/rtHz floor measured on a sky130 tt realization of this pair rather than above the gamma-model estimate — a budget that only clears the model is not a budget. The degeneration resistor's own 4kT*R_s is the linearity price: at the default 12 kOhm it is most of the power, and the equation, reading the devices' own noise from a sky130 tt table, lands near 32.1 nV/rtHz"
     },
     {
       "name": "vos_target",
@@ -61,7 +61,15 @@
       "value": 3e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma"
+      "note": "the largest input offset, at the typed number of sigmas. The gate area of the pair sets it, so a tighter target needs a larger pair"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "gds_load_est",
@@ -77,7 +85,7 @@
       "value": 1.05,
       "unit": "V",
       "role": "spec",
-      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (the sweep put the widest closing range at 1.03-1.31 V on sky130 tt at the shipped choices). The low end is where the tail node falls under about 0.2 V: the tail device then delivers less, the resistor drop shrinks, and the linear-range target is the first to go. The axis checks the ENDPOINT; the interior is the sweep's to show",
+      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (on sky130 tt at the shipped choices the widest closing range is 0.99-1.54 V; above it the gain misses its target). The low end is where the tail node falls under about 0.2 V: the tail device then delivers less, the resistor drop shrinks, and the linear-range target is the first to go. The axis checks the ENDPOINT; the interior is the sweep's to show",
       "class": "independent"
     },
     {
@@ -126,7 +134,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -134,7 +142,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "I_tail",
@@ -155,18 +163,18 @@
       "max": 50000,
       "unit": "ohm",
       "role": "choice",
-      "note": "per-side degeneration resistance; (gm + gmb)*R_s sets the linearization and offset improvement",
+      "note": "per-side degeneration resistance; (gm + gmb)*R_s sets the linearization",
       "class": "independent"
     },
     {
       "name": "gm_id_in",
       "label": "gm/ID of in",
-      "value": 14,
+      "value": 14.5,
       "min": 6,
       "max": 18,
       "unit": "1/V",
       "role": "choice",
-      "note": "input-pair inversion; high gm/ID makes degeneration more effective (larger (gm + gmb)*R_s)"
+      "note": "input-pair inversion; high gm/ID makes degeneration more effective (larger (gm + gmb)*R_s). A higher gm/ID also widens the pair, which lowers its offset, and it takes some of the linear range"
     },
     {
       "name": "gm_id_tail",
@@ -342,7 +350,7 @@
       "name": "n_deg",
       "expr": "1 + (in__gm + in__gmb)*R_s",
       "unit": "1",
-      "note": "degeneration factor; Gm, GBW, and vos all scale by 1/n_deg. The source node carries the source-body generator's current through the same resistor, so gmb degenerates alongside gm — on a sky130 tt realization of this pair that takes the factor from 2.68 to 3.07 and lines Gm_eff and GBW up with the measured transfer instead of leaving them ~11% high. The device's own gds returns to the source node too, but at these impedances it is worth under 1% of the factor and is left out"
+      "note": "degeneration factor; Gm and GBW scale by 1/n_deg. The source node carries the source-body generator's current through the same resistor, so gmb degenerates alongside gm — on a sky130 tt realization of this pair that takes the factor from 2.75 to 3.09 and lines Gm_eff and GBW up with the measured transfer instead of leaving them ~11% high. The device's own gds returns to the source node too, but at these impedances it is worth under 1% of the factor and is left out"
     },
     {
       "name": "Gm_eff",
@@ -376,16 +384,16 @@
       "note": "single-ended linear range ~ V* + I*R_s (V* = 2/(gm/ID)), with I the current the input device carries — half of what the tail delivers"
     },
     {
-      "name": "vos_undeg",
+      "name": "vos",
       "expr": "pelgrom_vos(avt, abeta, in__W, L_in, gm_id_in)",
       "unit": "V",
-      "note": "the un-degenerated Pelgrom offset of the input pair"
+      "note": "random offset, 1 sigma: the offset of the input pair. Degeneration does not reduce it. When the two sides carry equal currents, the drops across the two resistors cancel, so the difference between the two gate-source voltages reaches the input in full. The mismatch between the resistors adds to the offset and is left out"
     },
     {
-      "name": "vos",
-      "expr": "vos_undeg/n_deg",
+      "name": "vos_max",
+      "expr": "n_sigma*vos",
       "unit": "V",
-      "note": "degeneration divides the offset by n_deg (the gm-mismatch term is linearized away)"
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "vn_in",
@@ -459,7 +467,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

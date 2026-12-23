@@ -35,6 +35,8 @@ export interface SpecFieldView {
   readonly siUnit: string;
   /** What the field means, from the core. */
   readonly note: string;
+  /** What an empty field uses, where every searchable sheet starts from one number. */
+  readonly unset?: string;
   /** True when the display unit scales the value, so the field says what it passes on. */
   readonly converted: boolean;
   /** The field again where it is a target, which the designer marks as critical or advisory, with
@@ -47,6 +49,14 @@ function relationOf(doc: SheetDoc, name: string): '≥' | '≤' | '' {
   const c = requirementOf(doc, name);
   if (!c) return '';
   return (c.op === '>=') === (c.rhs.trim() === name) ? '≥' : '≤';
+}
+
+/** The number of sigmas that every searchable sheet with an offset target starts from. */
+function sharedSigmas(): string | undefined {
+  const typed = SEARCHABLE_SHEETS.flatMap((s) =>
+    s.doc.params.filter((p) => p.name === 'n_sigma').map((p) => p.value),
+  );
+  return new Set(typed).size === 1 ? String(typed[0]) : undefined;
 }
 
 export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
@@ -66,6 +76,7 @@ export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
     unit: shownUnit(f.unit, p?.displayUnit),
     siUnit: f.unit,
     note: f.note,
+    unset: f.name === 'n_sigma' ? sharedSigmas() : undefined,
     // A prefix written into the unit (nV/√Hz for V/√Hz) reads the same number either way, so only
     // a display unit that changes the number gets a line.
     converted: c !== undefined && p?.displayUnit?.slice(1) !== f.unit,

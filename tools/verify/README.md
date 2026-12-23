@@ -1,7 +1,8 @@
 # Simulation cross-checks for table-driven sizing
 
-Two kinds of ngspice check live here, both against the shipped sky130 gm/ID tables
-(`data/pdk/sky130/`, characterized at W = 1 µm) and the compact models they were simulated from:
+Three kinds of ngspice check live here. The first two are against the shipped sky130 gm/ID tables
+(`data/pdk/sky130/`, characterized at W = 1 µm) and the compact models they were simulated from.
+The third needs only the models:
 
 - **The library re-verified from its wiring** (below): every library sheet that is a circuit is
   evaluated on the tables, its wiring is written out as an ngspice deck with nothing driven but
@@ -9,6 +10,8 @@ Two kinds of ngspice check live here, both against the shipped sky130 gm/ID tabl
   simulation. Run it after changing a sheet, the sizing or the wiring check.
 - **Reference decks** (further down): a handful of hand-written decks for one device and for the
   five-transistor OTA, which measure what the tables and one sheet can and cannot be trusted for.
+- **Capacitances against AC** (at the end): the sums that the table generator stores, compared with
+  an AC analysis of each device.
 
 A library-wide check run in July 2026 drove every bias gate from an ideal voltage source at the
 value the sheet computed. That checks each transistor against its table at the sheet's own
@@ -104,6 +107,7 @@ the gain the sheet reads (`boost__av0`), driving the cascode gates from the node
 | `vos_sys` | the input difference the servo settles at | 10 % or 0.5 mV |
 | The current a held wire's source supplies | a current hold's injected current, a held supply's current | 5 % of the largest current on the wire |
 | `Av` | the low-frequency gain magnitude (1 Hz) | 10 % |
+| `Acm` | the gain from the common mode of the inputs to one output (1 Hz) | 10 % |
 | `GBW` | the low-frequency gain times the −3 dB frequency | 10 % |
 | `PM` | 180° less the phase lost from 1 Hz to the unity-gain crossing | 5° |
 | `vn_in` | the thermal part of the input-referred density at 1 kHz: the total less every device's flicker term | 10 % |
@@ -134,8 +138,8 @@ Why these bands:
 
 ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every sheet at its
 defaults (no range end, no other corner). All 37 library sheets that are circuits produced a deck
-and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 412 of
-the 414 figures compared are within their band, and 36 sheets have every figure within band. Half of
+and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 413 of
+the 415 figures compared are within their band, and 36 sheets have every figure within band. Half of
 the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.8 %.
 
 The switched-capacitor settling sheet is one of the sheets that are not circuits. Its feedback
@@ -145,10 +149,11 @@ voltage. Its simulated gm is 5.3067 mS, against 5.3072 mS on the sheet. Its gate
 227.65 fF in simulation and on the sheet. So the solved `beta` of 0.18331 holds for the simulated
 device. The sheet's settling figures are not simulated.
 
-The deck generated for the five-transistor OTA agrees with the hand-written reference decks below to
-0.05 % (tail current 18.081 µA, offset 4.776 mV against their 4.777, gain 53.53, unity-gain
-frequency 8.33 MHz, thermal noise 28.44 nV/√Hz; those decks round the widths to five figures),
-which is the check that the generator writes the circuit those decks were written for.
+The hand-written reference decks below hold the five-transistor OTA at half-micron sizes, smaller
+than its defaults. The deck generated at those sizes agrees with them to 0.05 % (tail current 18.081
+µA, offset 4.776 mV against their 4.777, gain 53.53, unity-gain frequency 8.33 MHz, thermal noise
+28.44 nV/√Hz; those decks round the widths to five figures), which is the check that the generator
+writes the circuit those decks were written for.
 
 | Sheet | Within band | Partly pinned | Held inside | Out of band |
 | ----- | ----------- | ------------- | ----------- | ----------- |
@@ -167,15 +172,15 @@ which is the check that the generator writes the circuit those decks were writte
 | `mirrors-bias/widlar-current-source` | 6/6 | — | — | — |
 | `multistage/class-ab-output-monticelli` | 5/5 | gn, gp | — | — |
 | `multistage/fd-telescopic-ota` | 30/30 | vbp | — | — |
-| `multistage/fd-two-stage-ota` | 21/21 | vbp | — | — |
+| `multistage/fd-two-stage-ota` | 23/23 | vbp | — | — |
 | `multistage/flipped-voltage-follower` | 6/6 | — | — | — |
 | `multistage/stage2-current-source-load` | 2/2 | vb | — | — |
 | `multistage/super-source-follower` | 6/6 | — | — | — |
 | `multistage/two-stage-cascode-comp-ota` | 24/24 | vcas | — | — |
-| `multistage/two-stage-miller-ota` | 20/20 | — | — | — |
+| `multistage/two-stage-miller-ota` | 21/21 | — | — | — |
 | `otas/current-mirror-ota` | 24/24 | — | — | — |
 | `otas/degenerated-differential-pair` | 15/15 | — | — | — |
-| `otas/differential-pair-tail` | 13/13 | — | — | — |
+| `otas/differential-pair-tail` | 14/14 | — | — | — |
 | `otas/five-transistor-ota` | 18/18 | — | — | — |
 | `otas/folded-cascode-ota` | 34/34 | — | — | — |
 | `otas/gain-boosted-cascode-ota` | 22/24 | bi, vgn, vgp | a, b, bo | — |
@@ -258,7 +263,9 @@ warnings; that is expected with these models.
   each, then sweeps the gate to show how far the fingered and single-finger devices
   depart from the copies.
 - `ota_op.cir` / `ota_ac.cir` / `ota_noise.cir` — the five-transistor OTA of
-  `sheets/otas/five-transistor-ota.json` at its shipped defaults: an ideal 20 µA into a
+  `sheets/otas/five-transistor-ota.json` at half-micron sizes: gm/ID 12 for the input pair and
+  8 for the load, and 0.5 µm for every length. The sheet's own defaults are larger devices,
+  because its offset target needs them. The circuit is an ideal 20 µA into a
   diode-connected bias reference, the tail device on that reference's gate, the input
   pair, and a PMOS mirror load (diode side and output side), with CL = 2 pF and
   VDD = 1.8 V. The three decks share one circuit and differ only in the analysis:
@@ -271,12 +278,12 @@ warnings; that is expected with these models.
 ### How the OTA decks follow the sheet
 
 The decks carry numbers copied from one evaluation of the sheet, so they have to be
-re-derived when the sheet's defaults or the tables change. Evaluate the sheet with
-`runSheet` ("Scripting the core" in the repository README shows how) on the
-`sky130_fd_pr__nfet_01v8` tt 27 °C table, with the `ldr` and `ld` blocks read from the
-`sky130_fd_pr__pfet_01v8` tt 27 °C table (give both blocks a `device` key and pass a
-resolver that maps it to that table) and the `ld_sign` parameter set to −1, because that
-table is exported signed. Then copy from the result's values:
+re-derived when the tables change. Evaluate the sheet at `gm_id_in` 12, `gm_id_ld` 8 and
+`L_in` and `L_ld` 0.5 µm with `runSheet` ("Scripting the core" in the repository README
+shows how) on the `sky130_fd_pr__nfet_01v8` tt 27 °C table, with the `ldr` and `ld`
+blocks read from the `sky130_fd_pr__pfet_01v8` tt 27 °C table (give both blocks a
+`device` key and pass a resolver that maps it to that table) and the `ld_sign` parameter
+set to −1, because that table is exported signed. Then copy from the result's values:
 
 - `bias__W`, `in__W`, `ldr__W` (in µm) to the `m=` of XMB/XMT, XM1/XM2 and XM3/XM4 in
   all three OTA decks, with `CM_dc` on VCM, `V_out_dc` on VREF and `I_tail` on IB. The
@@ -310,13 +317,13 @@ ngspice-42; sky130A as built by open_pdks `c6d73a35` (the version directory that
 
 #### The sheet against the simulated OTA
 
-The sheet draws the OTA at rest, the state the servo puts the decks in: the output held at
-`V_out_dc`, the two inputs apart by the offset that takes. The two pair devices are one width. The
-mirror's current error `mir_err` splits the tail current between them. The output-side device
-carries `(1 + mir_err)/2` of it, and the diode-side device the rest. The sheet solves `mir_err`
-from Kirchhoff's current law at the output. The systematic offset `vos_sys` is the difference of
-the two devices' gate-source voltages. So every row below is compared directly, in one state, with
-nothing forced:
+The sheet here is evaluated at the sizes of the decks. It draws the OTA at rest, the state the servo
+puts the decks in: the output held at `V_out_dc`, the two inputs apart by the offset that takes. The
+two pair devices are one width. The mirror's current error `mir_err` splits the tail current between
+them. The output-side device carries `(1 + mir_err)/2` of it, and the diode-side device the rest.
+The sheet solves `mir_err` from Kirchhoff's current law at the output. The systematic offset
+`vos_sys` is the difference of the two devices' gate-source voltages. So every row below is compared
+directly, in one state, with nothing forced:
 
 | Quantity                                           | Sheet              | Simulated          | Difference      |
 | -------------------------------------------------- | ------------------ | ------------------ | --------------- |
@@ -445,3 +452,15 @@ tables store for each device, which is the simulator's own:
   density is 1.39 µV/√Hz at 1 kHz, 200 nV/√Hz at 100 kHz and still 30.5 nV/√Hz at
   100 MHz. Alone, the nfet's flicker corner is 14.5 MHz and the pfet's 0.51 MHz at
   these gate areas. Treat table-derived noise as a floor, not a budget.
+
+## Capacitances against AC
+
+The table generator adds up each total capacitance from the operating-point outputs of BSIM4.
+`cap_ac.py` computes the same totals from an AC analysis at 1 MHz. It does so for every device of
+both PDKs, at the shortest and the longest length, at 20 bias points and two body biases:
+
+    PDK_ROOT=/path/to/pdks python3 tools/verify/cap_ac.py --ngspice /path/to/ngspice
+
+It takes a few seconds and prints the largest difference of each column as a part of `cgg`. It
+fails if a gate column differs by more than 0.01 %, or a drain or source column by more than 0.1 %.
+With ngspice-47, the largest differences are 0.006 % and 0.08 %.

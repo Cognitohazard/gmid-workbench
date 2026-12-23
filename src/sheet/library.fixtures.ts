@@ -11,7 +11,13 @@ import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX } from '../demo';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
 import { buildSheetRefIndex, type SheetRefEntry, type SheetRefIndex } from './resolve';
 import { gdsOf } from './library.math';
-import { isHardCheck, type SheetDoc, type SheetResult, type SizingReport } from './types';
+import {
+  isHardCheck,
+  withParams,
+  type SheetDoc,
+  type SheetResult,
+  type SizingReport,
+} from './types';
 import type { DeviceTable } from '../types';
 
 export { VA_PER_L, BODY_FACTOR };
@@ -45,6 +51,18 @@ export function loadLibrary(): LibrarySheet[] {
 export function sheet(path: string): SheetDoc {
   return JSON.parse(readFileSync(join(SHEETS_DIR, path), 'utf8')) as SheetDoc;
 }
+
+/** The sizes at which the tests work out their numbers for three OTA sheets. The shipped sizes
+ *  follow the offset target of each sheet, so they can change while these numbers stay. */
+const HALF_MICRON = {
+  'otas/five-transistor-ota.json': { gm_id_in: 12, gm_id_ld: 8, L_in: 0.5e-6, L_ld: 0.5e-6 },
+  'otas/differential-pair-tail.json': { gm_id_in: 12, L_in: 0.5e-6 },
+  'otas/telescopic-cascode-ota.json': { gm_id_in: 14, L_in: 0.5e-6 },
+} as const;
+
+/** One of those three sheets at its half-micron sizes. */
+export const atHalfMicron = (path: keyof typeof HALF_MICRON): SheetDoc =>
+  withParams(sheet(path), HALF_MICRON[path]);
 
 /** The library keyed the way the app keys it: `group/name`, extension dropped. That id is what
  *  a `ref` names, what the picker reports, and what the curation lists are written in, so a

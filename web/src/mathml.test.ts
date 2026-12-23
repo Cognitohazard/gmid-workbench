@@ -70,13 +70,15 @@ describe('equationHtml', () => {
     expect(drawn('a - (b + c)*d')).toBe('a−(b+c)d');
     expect(drawn('(a*b)^2')).toBe('(a·b)^[2]');
     expect(drawn('(a/b)^2')).toBe('([a / b])^[2]');
-    expect(drawn('a^2^3')).toBe('(a^[2])^[3]');
+    expect(drawn('(a^2)^3')).toBe('(a^[2])^[3]');
+    expect(drawn('a^2^3')).toBe('a^[2^[3]]');
     expect(drawn('exp(a)^2')).toBe('(e^[a])^[2]');
     expect(drawn('gm_id^2')).toBe('(g_m/I_D)^[2]');
     expect(drawn('gm_id*(a + b)')).toBe('g_m/I_D·(a+b)');
     // The engine squares −a here, and it negates the square there.
-    expect(drawn('-a^2')).toBe('(−a)^[2]');
-    expect(drawn('-(a^2)')).toBe('−a^[2]');
+    expect(drawn('(-a)^2')).toBe('(−a)^[2]');
+    expect(drawn('-a^2')).toBe('−a^[2]');
+    expect(drawn('a^-b^2')).toBe('a^[−b^[2]]');
     expect(drawn('a*-b')).toBe('a(−b)');
     expect(drawn('a + -b*c')).toBe('a+(−b·c)');
     expect(drawn('-a + b')).toBe('−a+b');
