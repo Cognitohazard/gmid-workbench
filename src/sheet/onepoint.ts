@@ -37,16 +37,17 @@ type Range = readonly [number, number];
 export interface SizedCircuit extends DrivenCircuit {
   /** The table that a transistor is read from, and its length. */
   readonly sizedOn: (device: FlatDevice) => { readonly table: DeviceTable; readonly L: number };
-  /** The voltages that a node can have here: equal ends where its voltage is known. It is read only
-   *  where the current of a whole table does not move as the rule needs. */
-  readonly reach: (node: string) => Range;
+  /** The voltages that a node can have here, ground included: equal ends where its voltage is known, and
+   *  undefined where nothing bounds it. The answer holds inside these voltages. */
+  readonly reach: (node: string) => Range | undefined;
 }
 
 /** Why a circuit isn't shown to have at most one operating point. */
 export type OnePointReason =
   /** The sheet has no netlist, or these transistors name no nodes. */
   | { readonly kind: 'no-netlist'; readonly devices: readonly string[] }
-  /** Nothing sets the voltage of these nodes. */
+  /** Nothing sets the voltage of these nodes, such as a gate with no source on it, or two nodes that
+   *  only a resistor joins to each other. */
   | { readonly kind: 'open'; readonly nodes: readonly string[] }
   /** The wiring allows a state in which no current flows through the nodes, because each of them can
    *  be at the voltage of the source node that `at` gives. V_GS is then 0 for every transistor there.
@@ -69,9 +70,10 @@ export interface WrongWay {
   readonly axis: string;
 }
 
-/** The answer. Where it is shown, the circuit has at most one operating point inside the voltages of
- *  `checks` at which no transistor conducts backward. It doesn't cover two points that both hold the same
- *  transistor at exactly V_DS = 0, because its gate has no effect there. */
+/** The answer. Where it is shown, the circuit has at most one operating point at which every voltage is
+ *  inside `reach` and inside the tables, and no transistor conducts backward. It doesn't cover two points
+ *  that both hold the same transistor at exactly V_DS = 0, because its gate has no effect there. `checks`
+ *  has what the tables show for it. */
 export type OnePoint =
   | { readonly shown: true; readonly checks: readonly PlacedCheck[] }
   | { readonly shown: false; readonly reason: OnePointReason };
@@ -112,6 +114,9 @@ export function atMostOnePoint(circuit: SizedCircuit): OnePoint {
     const own = group.map((u) => matching.get(u)!);
     const products = determinant(rows, own, group);
     if (!products) return not({ kind: 'too-many', nodes: nodes(group) });
+    // With no product left, the balances leave a voltage of the group free, whatever the slopes are.
+    if ([...products.values()].every((c) => Math.abs(c) <= ROUNDING))
+      return not({ kind: 'open', nodes: nodes(group) });
     if (!oneSign(products)) {
       const at = withoutCurrent(circuit, own, nodes(group));
       return not(at ? { kind: 'no-current', at } : { kind: 'both-signs', nodes: nodes(group) });
@@ -212,7 +217,7 @@ function withoutCurrent(
   };
   const volts = (w: string): number => {
     const h = sourceAt(w);
-    return h === undefined ? NaN : reach(h)[0];
+    return h === undefined ? NaN : (reach(h)?.[0] ?? NaN);
   };
   const forward = channels.every(({ polarity, nodes: { d, s } }) =>
     polarity === 'p' ? volts(d) <= volts(s) : volts(d) >= volts(s),
@@ -231,11 +236,15 @@ function withoutCurrent(
 type Moves =
   { readonly checks: readonly TableCheckRecord[] } | { readonly why: TableReason | WrongWay };
 
+/** The range of a node above itself. */
+const ZERO: Range = [0, 0];
+
 /** What the whole table of a transistor shows at one length, by channel type and length. */
 const WHOLE = new WeakMap<DeviceTable, Map<string, Moves>>();
 
-/** Whether the current of the placement `on` rises with V_GS and V_DS and falls with V_SB: in its whole
- *  table at its length, or else in the part of it that the circuit can reach. */
+/** Whether the current of the placement `on` rises with V_GS and V_DS and falls with V_SB, in the part
+ *  of its table that the circuit can reach. That part holds fewer points than the whole table. The
+ *  answer for the whole table is kept, because it holds for every circuit. */
 function currentMoves(
   { sizedOn, reach }: SizedCircuit,
   device: FlatDevice,
@@ -243,64 +252,64 @@ function currentMoves(
 ): Moves {
   const { table, L } = sizedOn(device);
   const { polarity } = device.line;
-  let byLength = WHOLE.get(table);
-  if (!byLength) WHOLE.set(table, (byLength = new Map()));
+  const signs = signsOf(polarity, axesOf(table));
+  if (typeof signs === 'string')
+    return { why: { kind: 'wrong-way', device: device.name, axis: 'vgs' } };
+  // Whether the current must rise along each axis, as the table states it. For an n-channel transistor
+  // it rises with the voltage of the gate, the drain and the body above the source.
+  const n = polarity === 'p' ? -1 : 1;
+  const rises = { vgs: n * signs.m > 0, vds: n * signs.m > 0, vsb: n * signs.k > 0 };
+
+  let isWhole = true;
+  const box: Partial<Record<keyof typeof rises, Range>> = {};
+  for (const [axis, w, sign] of [
+    ['vgs', on.g, signs.m],
+    ['vds', on.d, signs.m],
+    ['vsb', on.b, signs.k],
+  ] as const) {
+    if (!isSwept(table.grid, axis)) continue;
+    const values = axisOf(table.grid, axis)!;
+    let [lo, hi] = [values[0], values[values.length - 1]];
+    // No transistor conducts backward.
+    if (axis === 'vds') [lo, hi] = rises.vds ? [Math.max(lo, 0), hi] : [lo, Math.min(hi, 0)];
+    const [v, s] = w === on.s ? [ZERO, ZERO] : [reach(w), reach(on.s)];
+    const ends = v && s ? [sign * (v[0] - s[1]), sign * (v[1] - s[0])] : [lo, hi];
+    const part = [Math.max(lo, Math.min(...ends)), Math.min(hi, Math.max(...ends))] as const;
+    // Where the table holds none of these voltages, there is nothing to narrow it to.
+    const narrow = part[0] <= part[1] && (part[0] > lo || part[1] < hi);
+    box[axis] = narrow ? part : [lo, hi];
+    if (narrow) isWhole = false;
+  }
+
+  let kept = WHOLE.get(table);
+  if (!kept) WHOLE.set(table, (kept = new Map()));
   const key = `${polarity ?? 'n'} ${L}`;
-  let whole = byLength.get(key);
-  if (!whole) byLength.set(key, (whole = movesIn(device.name, polarity, table, L)));
-  if ('checks' in whole)
-    return { checks: whole.checks.map((c) => ({ ...c, device: device.name })) };
-  const part = movesIn(device.name, polarity, table, L, (w) => reach(on[w]));
-  return 'checks' in part ? part : { why: { ...whole.why, device: device.name } };
+  const whole = kept.get(key);
+  if (whole && (isWhole || 'checks' in whole)) return named(whole, device.name);
+  const found = movesIn(device.name, table, L, box, rises);
+  if (isWhole) kept.set(key, found);
+  return found;
 }
 
-/** The same in one part of a table: between the voltages that `reach` gives each terminal, or in all of
- *  it. V_DS is zero or above in both. */
+/** An answer that is kept for a table, for the transistor `device`. */
+const named = (found: Moves, device: string): Moves =>
+  'checks' in found
+    ? { checks: found.checks.map((c) => ({ ...c, device })) }
+    : { why: { ...found.why, device } };
+
+/** Whether the current moves the way that `rises` gives along each axis, in one part of a table. */
 function movesIn(
   device: string,
-  polarity: 'n' | 'p' | undefined,
   table: DeviceTable,
   L: number,
-  reach?: (terminal: 'd' | 'g' | 's' | 'b') => Range,
+  { vgs, ...bias }: Partial<Record<'vgs' | 'vds' | 'vsb', Range>>,
+  rises: Readonly<Record<string, boolean>>,
 ): Moves {
-  const { grid } = table;
-  const signs = signsOf(polarity, axesOf(table));
-  if (typeof signs === 'string') return { why: { kind: 'wrong-way', device, axis: 'vgs' } };
-  // The way along each axis on which the voltage that opens the channel, or V_SB, gets larger.
-  const n = polarity === 'p' ? -1 : 1;
-  const more = { vgs: n * signs.m, vds: n * signs.m, vsb: -n * signs.k };
-  const range = (axis: keyof typeof more, a: 'g' | 'd' | 'b', sign: 1 | -1): Range | undefined => {
-    const values = axisOf(grid, axis);
-    if (!values || values.length < 2) return undefined;
-    let lo = values[0];
-    let hi = values[values.length - 1];
-    if (axis === 'vds') [lo, hi] = more.vds > 0 ? [Math.max(lo, 0), hi] : [lo, Math.min(hi, 0)];
-    if (reach) {
-      const [v, s] = [reach(a), reach('s')];
-      const ends = [sign * (v[0] - s[1]), sign * (v[1] - s[0])];
-      const [from, to] = [Math.max(lo, Math.min(...ends)), Math.min(hi, Math.max(...ends))];
-      // Where the table holds none of these voltages, there is nothing to narrow it to.
-      if (from <= to) [lo, hi] = [from, to];
-    }
-    return [lo, hi];
-  };
-  const vgs = range('vgs', 'g', signs.m)!;
-  const vds = range('vds', 'd', signs.m);
-  const vsb = range('vsb', 'b', signs.k);
-  const found = idAcrossBox({
-    device,
-    table,
-    L,
-    diode: false,
-    bias: { ...(vds ? { vds } : {}), ...(vsb ? { vsb } : {}) },
-    vgs,
-    offAtZeroVds: true,
-  });
+  if (!vgs) return { why: { kind: 'wrong-way', device, axis: 'vgs' } };
+  const found = idAcrossBox({ device, table, L, diode: false, bias, vgs, offAtZeroVds: true });
   if (!found.shown) return { why: found.reason };
-  for (const [axis, { way, strict }] of Object.entries(found.ways)) {
-    const rises = axis === 'vsb' ? more.vsb < 0 : more[axis as 'vgs' | 'vds'] > 0;
-    if (!strict || way !== (rises ? 'rising' : 'falling'))
+  for (const [axis, { way, strict }] of Object.entries(found.ways))
+    if (!strict || way !== (rises[axis] ? 'rising' : 'falling'))
       return { why: { kind: 'wrong-way', device, axis } };
-  }
   return { checks: found.checks };
 }

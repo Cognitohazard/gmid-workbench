@@ -248,6 +248,14 @@ describe('the wiring', () => {
     expect(reasonOf(atMostOnePoint(sized(pair, ['vdd'])))).toMatchObject({ kind: 'open' });
   });
 
+  it('names the nodes that float together, with no path to a source', () => {
+    for (const between of ['n x x y gnd', 'R x y']) {
+      const flat = flatOf({ d: 'n a a gnd gnd', bias: 'R vdd a', between });
+      const r = atMostOnePoint(sized(flat, ['vdd']));
+      expect(reasonOf(r)).toEqual({ kind: 'open', nodes: expect.arrayContaining(['x', 'y']) });
+    }
+  });
+
   it('needs one balance for each unknown and lets one more be there', () => {
     const diode = flatOf({ m: 'n a a gnd gnd', r: 'R vdd a' });
     expect(reasonOf(atMostOnePoint(sized(diode, ['vdd'])))).toBe('shown');
@@ -348,15 +356,33 @@ describe('the tables', () => {
   const mirror = (t: DeviceTable, at: Record<string, readonly [number, number]> = {}): OnePoint =>
     atMostOnePoint(sized(MIRROR, ['vdd', 'b'], [], { sizedOn: () => ({ table: t, L: 1e-6 }), at }));
 
-  it('are read whole, and the answer keeps the voltages that it holds in', () => {
-    const r = mirror(made(good));
+  it('are read where the circuit can reach, and the answer keeps these voltages', () => {
+    const r = mirror(made(good), { a: [0, 1.2], b: [0.4, 0.4], s: [0, 0.3] });
     expect(r.shown && r.checks).toMatchObject([
-      { placed: 'ref', device: 'ref', L: 1e-6 },
-      { placed: 'out', device: 'out', L: 1e-6 },
+      { placed: 'ref', L: 1e-6, moving: { vgs: [0, 1.2], vds: [0, 1.2] } },
+      { placed: 'out', L: 1e-6, moving: { vds: [expect.closeTo(0.1), 0.4], vsb: [0, 0.3] } },
     ]);
   });
 
-  it('are read again where the circuit can reach, if the current dips somewhere', () => {
+  it('are read at a V_SB of 0 where the body is on the source node', () => {
+    // V_SB would make the current rise here, but it can't move.
+    const own = flatOf({ m: 'n b a s s', r: 'R s gnd' });
+    const rises = made((g, d, b) => good(g, d, 0.8 - b));
+    const on = { sizedOn: () => ({ table: rises, L: 1e-6 }) };
+    expect(reasonOf(atMostOnePoint(sized(own, ['a', 'b'], [], on)))).toBe('shown');
+  });
+
+  it('are read whole where nothing bounds a voltage', () => {
+    const free = { sizedOn: () => ({ table: made(good), L: 1e-6 }), reach: () => undefined };
+    const r = atMostOnePoint(sized(MIRROR, ['vdd', 'b'], [], free));
+    const whole = { vgs: [0, 1.8], vds: [0, 1.8] };
+    expect(r.shown && r.checks).toMatchObject([
+      { placed: 'ref', device: 'ref', moving: whole },
+      { placed: 'out', device: 'out', moving: { ...whole, vsb: [0, expect.closeTo(0.8)] } },
+    ]);
+  });
+
+  it('can dip where the circuit does not reach', () => {
     const low = { a: [0, 1.2], b: [0.4, 0.4], s: [0, 0.4] } as const;
     expect(reasonOf(mirror(made(dips), low))).toBe('shown');
     // With the output at the supply, V_DS reaches the dip.
