@@ -242,6 +242,6 @@ describe('the full circuit searches in the structural analysis order', () => {
       ],
     };
     expect(ownSets(doc, 'size')).toEqual([['P'], ['R']]);
-    expect(searchOrder(doc)).toEqual([['P', 'R']]);
+    expect(searchOrder(doc)).toEqual([['P', 'R', 'c.Q']]);
   });
 });

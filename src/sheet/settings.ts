@@ -46,13 +46,11 @@ export interface Settings {
    */
   readonly solveSweeps: number;
   /**
-   * The evaluations one composed tree may spend, counted per evaluation of any document in it — a
-   * probe of a three-child sheet costs four, less any child whose inputs the probe did not move,
-   * which is read back from earlier in the tree and costs none. A search costs a few tens of
-   * evaluations, a set that depends on each other a few searches per sweep, and a child solves
-   * inside every evaluation of its parent, so nesting multiplies: the ceiling is there so a deep
-   * tree of solved params stops with a reason instead of running for minutes. The library's
-   * costliest tree (the folded-cascode OTA, at the sky130 process conditions) spends about 850.
+   * The evaluations the searches of one tree may spend. One evaluation calculates the sheet and all
+   * its blocks once. A search costs a few tens of evaluations and a set that depends on each other
+   * a few searches per sweep, and a search inside a search multiplies the two: the ceiling is there
+   * so a deep tree of solved params stops with a reason instead of running for minutes. The
+   * library's costliest tree (the telescopic-cascode OTA, on sky130) spends about 110.
    */
   readonly solveEvaluations: number;
   /**

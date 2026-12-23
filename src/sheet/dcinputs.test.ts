@@ -563,10 +563,10 @@ describe('hold — the solve order is checked on the document a range end really
     ).toEqual([['V_a'], ['V_tail']]);
   });
 
-  it('refuses nothing across levels: a child solves its own inside every probe of its parent', () => {
+  it('refuses nothing across levels: a param of the sheet and one of its block can read each other', () => {
     // The parent constrains P against the child's Q; the child constrains Q against X/2; the parent
-    // wires X = P. Each level's plan holds only its own solved params, so neither the sheet as
-    // authored nor its fixed-hardware form has anything to refuse.
+    // wires X = P. The two are one set of the one list of searches. The fixed-hardware form finds X
+    // from its hold instead, so there Q no longer reads P. Neither has anything to refuse.
     const doc: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -595,8 +595,8 @@ describe('hold — the solve order is checked on the document a range end really
       ],
     };
     expect(errors(doc)).toEqual([]);
-    expect(searchOrder(doc)).toEqual([['P']]);
-    expect(searchOrderOfLines(cornerCheckShape(linesOf(doc)))).toEqual([['P']]);
+    expect(searchOrder(doc)).toEqual([['P', 'c.Q']]);
+    expect(searchOrderOfLines(cornerCheckShape(linesOf(doc)))).toEqual([['c.X'], ['c.Q'], ['P']]);
   });
 
   it('counts a held expression among the expressions a sheet reads', () => {
@@ -1063,8 +1063,8 @@ describe('exprRoots — the residual reading', () => {
 
   it("reads its own level as it is solved: a parent's override there is a number, not an edge", () => {
     // m's drain level vd is overridden by the parent as V_out - V_tail, and V_tail is the
-    // parent's constrained node — but m is solved inside every probe of V_tail, with vd already a
-    // number, so vd is a root of m's level and V_tail is no edge of it.
+    // parent's constrained node — but a relation of m is read with a value for each param of m, so
+    // vd is a root of m's level and V_tail is no edge of it.
     const r = exprRoots(constrainedTail(), 'm', 'vd', residual('vs'));
     expect(r.constraints).toEqual([]);
     expect(r.roots.unclassified).toEqual(['m.vd']);
@@ -1073,8 +1073,8 @@ describe('exprRoots — the residual reading', () => {
   it("crosses a child's solved param, provided or read through its device: the child solves it", () => {
     // k publishes its constrained source node V_s, and foo — none of k's params or equations, so a
     // column of the table read at k's operating point, which rests on the whole of k's givens,
-    // whose vsb is V_s. k solves V_s inside every evaluation of this level, so the walk crosses
-    // its relation instead of stopping: it is no unknown beside V_p.
+    // whose vsb is V_s. V_s follows from its own relation, so the walk crosses that relation instead
+    // of stopping: it is no unknown beside V_p.
     const doc = overriding({ ...constrainedSource(), provides: ['foo', 'V_s'] }, 'vd');
     const param = exprRoots(doc, '', 'k__V_s', residual('V_p'));
     expect(param.constraints).toEqual([]);
@@ -1223,7 +1223,7 @@ describe('exprRoots — the residual reading', () => {
     // k constrains its source node V_s and provides vgs and id, not vth; nope names nothing; pi is
     // a constant, not a name. A name that resolves to nothing could stand for anything, so the
     // relation depends on every other solved param of its own level: here the parent's W_p.
-    // k's V_s is no such param — k solves it inside every probe of this level.
+    // k's V_s is a param of another level, so it is no such param.
     const doc = overriding(constrainedSource(), 'vd');
     doc.params.push({
       name: 'W_p',

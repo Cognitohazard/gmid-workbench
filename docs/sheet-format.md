@@ -1798,10 +1798,10 @@ each trial value of one, a bracketed search finds the other (see
 [A pair found by a search inside a search](#a-pair-found-by-a-search-inside-a-search)). Three or
 more that read each other are settled only by repeating their searches a fixed number of times
 (six sweeps by default, below), and a set still moving after them is reported, not iterated
-further. Nested solves also share one evaluation budget for the whole
-composed tree (10 000 evaluations of any document in it, by default), since a parent's every probe
-re-solves each child and the cost would otherwise multiply with depth; a solve that runs out of it
-says so, and says that it was not shown to be unsolvable.
+further. All the searches of a sheet and its blocks share one budget, 10 000 evaluations by default,
+because a search inside a search multiplies the cost. One evaluation calculates the sheet and all its
+blocks once. A solve that uses up the budget says so, and says that it was not shown to be
+unsolvable.
 
 ### Solver settings
 
@@ -1903,14 +1903,15 @@ in the range, the relation has the same sign at both ends of what evaluates. The
 root only if a halving lands between two of them. The root that it returns depends only on the range
 and the relation. To choose between several roots, type a range that holds only the one you want.
 
-A point inside the bracket can also give no number. For example, a child's own solve finds nothing
-in a band of values. A sign change across the bracket is evidence of a root, so the search steps
-round that point. It halves from the point toward each end of the bracket in turn, and goes on in a
-half that still changes sign. When neither half does, the two points that it found still bracket the
-crossing, and halving can have stepped over a stretch that evaluates. The search then looks between
-them once more. If a later probe falls inside the same stretch and neither half changes sign again,
-the crossing is out of reach. The result is then that the solve did not settle, never that no
-solution exists. It names the stretch where the points that the search tried give no number.
+A point inside the bracket can also give no number. For example, it moves a solved parameter of a
+block, and the search for that parameter finds nothing in a band of values. A sign change across the
+bracket is evidence of a root, so the search steps round that point. It halves from the point toward
+each end of the bracket in turn, and goes on in a half that still changes sign. When neither half
+does, the two points that it found still bracket the crossing, and halving can have stepped over a
+stretch that evaluates. The search then looks between them once more. If a later probe falls inside
+the same stretch and neither half changes sign again, the crossing is out of reach. The result is
+then that the solve did not settle, never that no solution exists. It names the stretch where the
+points that the search tried give no number.
 
 ### Holding a width, solving the length
 
@@ -2121,7 +2122,7 @@ fraction of the author's span, wherever the root is found.
 about the design — the circuit can put the node nowhere the search did not look — only where both
 ends of that search read the design: each end is an end of the range itself, and neither end read a
 device beyond its table or had one refused. An end stepped in past a stretch that does not evaluate —
-a device read beyond its table there, a gap in the data, a block's own solve finding nothing — leaves
+a device read beyond its table there, a gap in the data, a search in a block that finds nothing — leaves
 the stretch beyond it unread; the verdict is then undetermined, and the message says why. The outcome
 carries this as `endsRead`.
 
@@ -2157,7 +2158,7 @@ error that names the parameter:
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
 | no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
-| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 6 times, and they still moved. …` |
+| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 6 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
 on each block's report, for that sheet's own solved parameters — `{ kind: "settled" }`,
@@ -2171,7 +2172,8 @@ relation does not single the parameter out) and whether both ends read the desig
 design is sized — it does not evaluate, or a current balance does not read zero — is
 `{ kind: "declaration-false", param }`: no search failed, the declaration is false there. Each
 failure carries its `message`, the same words as the error. `solve` is absent on a run with nothing
-to solve. Beside it, `ranges` lists each of the sheet's own solved parameters with the range it was
+to solve, and where a parameter was not searched because it waits on a block that failed: that block
+says why. Beside it, `ranges` lists each of the sheet's own solved parameters with the range it was
 searched in and where that came from (below).
 
 A failed solve leaves no number for what it did not find. Each solved parameter a failure names,
@@ -2182,7 +2184,7 @@ to. A device whose givens read one is not sized, a block whose override reads on
 and a check that reads one is `na`, neither pass nor fail. None of these is a finding of its own: a
 `sheet-follow-on` line says how many values, requirements and transistors wait on each parameter
 that was not found, and the item of each names what it waits on. The same holds inside
-a composed block: its report withholds what its own failed search did not find, and its parent
+a composed block: its report withholds what was not found of its own parameters, and its parent
 withholds what it reads from the block, as following from the block.
 
 Which parameters a failure names, by outcome: `no-solution` — the parameter searched;
@@ -2388,13 +2390,18 @@ and a relation that reads its parameter only through another member — one the 
 move while the others stand still — cannot be searched at all: pair each parameter with a relation
 it moves.
 
-#### Solved parameters of a child
+#### Solved parameters of a block
 
-A child solves its own parameters inside every probe of its parent, which is exact, so a parent's
-design constraint over a child's is solved even when the child's relation reads the parent's
-parameter: `P + Q = 1` above and `Q = P/2` below land on `P = 2/3`, `Q = 1/3`. A child whose own
-solve failed at a probe publishes nothing there, so the parent's relation does not evaluate at that
-point rather than steering by the numbers a failed solve left behind.
+A block is a part of the circuit like any other, so the sheet at the top searches for every solved
+parameter, also for those inside its blocks. A block searches for nothing itself. The order of the
+searches follows from which parameter reads which, not from the sheet that holds it. A block's
+report still carries the values found for its own parameters, and how their searches ended.
+
+Parameters of a sheet and of a block can read each other. At each trial value of the sheet's
+parameter, the engine then searches for the block's parameters again. So `P + Q = 1` in the sheet and
+`Q = P/2` in the block give `P = 2/3` and `Q = 1/3`. Where the search in the block finds nothing at a
+trial value, the block publishes nothing. The relation in the sheet then gives no number at that
+value.
 
 ### A declared simplification (`simplifications`)
 
@@ -2427,9 +2434,10 @@ under.
 
 Where a declaration covers a tree that solves something, a run of the sheet does three things:
 
-1. it solves the simplified circuit on an evaluation budget of its own, the sheet's own solved
-   parameters one at a time, in the order the structural analysis gives under the simplification
-   that covers the sheet (`analyzeStructure` with `assume`). Every relation is read again after the
+1. it solves the simplified circuit on an evaluation budget of its own. It searches the sheet's own
+   solved parameters one at a time, in the order the structural analysis gives under the
+   simplification that covers the sheet (`analyzeStructure` with `assume`). The parameters inside its
+   blocks take their places in the same order. Every relation is read again after the
    last search; one that no longer holds means the order missed a dependency, and the simplified
    values are not used (`order-failed`). Where the declarations leave parameters that read each
    other, nothing is searched (`not-separated`), and the report names the simplification that,

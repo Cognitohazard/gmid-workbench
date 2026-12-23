@@ -14,6 +14,10 @@ vi.mock('./structure', async (importOriginal) => {
       const sets = real.searchOrderOfLines(...a);
       return a[1]?.length ? [...sets].reverse() : sets;
     },
+    searchPlan: (...a: Parameters<typeof real.searchPlan>) => {
+      const steps = real.searchPlan(...a);
+      return a[1].length ? [...steps].reverse() : steps;
+    },
   };
 });
 
