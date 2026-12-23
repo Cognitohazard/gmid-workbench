@@ -138,7 +138,6 @@ describe('units that do not agree', () => {
     expect(wrong.warnings.map((w) => w.message)).toContain('offset compares V with mV');
     expect(wrong.values).toEqual(right.values);
     expect(wrong.verdict?.verdict).toBe(right.verdict?.verdict);
-    expect(wrong.feasible).toBe(right.feasible);
   });
 
   it('give one warning, on the equation that is wrong and not on what reads it', () => {

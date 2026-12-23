@@ -41,9 +41,9 @@ import {
   namesOf,
   rangePoints,
   regionRequirement,
+  solvedRelation,
   splitProvide,
 } from '../sheet/types';
-import { solvedRelation } from '../sheet/validate';
 import { answered, evaluateHeld, heldAt, type HeldDesign, type HeldOptions } from './held';
 import type { CharacterizedDevice, DeviceLookup } from './index';
 
