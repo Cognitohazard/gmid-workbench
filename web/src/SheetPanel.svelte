@@ -166,7 +166,6 @@
     axisUnit,
     escapeHtml,
     declaredWords,
-    qFormula,
     qLabel,
     mathText,
     mathPlain,
@@ -208,6 +207,7 @@
     type Marked,
   } from './errorHost.svelte';
   import { gapText, typeset } from './errortext';
+  import Equation from './Equation.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import Why from './Why.svelte';
@@ -1084,18 +1084,12 @@
    *  is a name reads as written. */
   const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
   const OP_SYM: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
-  const shortRelation = (r: CheckResult): string | undefined => {
+  const shortRelation = (r: CheckResult): { words: string; limit: string } | undefined => {
     const c = cfg.checks.find((q) => q.id === r.id);
     if (!c || IDENT.test(c.lhs.trim())) return undefined;
-    const rhs = c.rhs.trim();
-    const limit = IDENT.test(rhs)
-      ? qFormula(rhs)
-      : Number.isFinite(Number(rhs)) && rhs !== ''
-        ? escapeHtml(checkSideText(rr.doc, r.id, Number(rhs)))
-        : qFormula(rhs);
-    return `${escapeHtml(checkLabelOf(rr.doc, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
+    return { words: `${checkLabelOf(rr.doc, r.id)} ${OP_SYM[c.op] ?? c.op}`, limit: c.rhs.trim() };
   };
-  const checkRelationHtml = (r: CheckResult): string => shortRelation(r) ?? qFormula(r.text);
+  const isNumber = (text: string): boolean => text !== '' && Number.isFinite(Number(text));
   /** A named segment as the panel reads it: a check of this sheet by its label. */
   const segLabel = (seg: Line[number]): string =>
     seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
@@ -3894,6 +3888,16 @@
     >{/if}
 {/snippet}
 
+<!-- What a check compares: its label against its limit where its left side is a formula, else the
+     relation as the sheet writes it. -->
+{#snippet relation(r: CheckResult)}
+  {@const short = shortRelation(r)}
+  {#if !short}<Equation expr={r.text} />{:else}{short.words}
+    {#if isNumber(short.limit)}{checkSideText(rr.doc, r.id, Number(short.limit))}{:else}<Equation
+        expr={short.limit}
+      />{/if}{/if}
+{/snippet}
+
 {#snippet line(l: MarkedLine)}
   {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
         mark={seg.mark}
@@ -3990,7 +3994,7 @@
           </label>
         {:else}
           <span class="bx ro" title={CONTROL_HELP.givensBias}
-            >{@html qLabel(ax)} = <code>{@html qFormula(decl ?? '')}</code></span
+            >{@html qLabel(ax)} = <Equation expr={decl ?? ''} /></span
           >
         {/if}
       {/each}
@@ -4202,7 +4206,7 @@
       {#if c && Object.keys(c.provides).length}
         <div class="prov" title={CONTROL_HELP.provide}>
           {#each Object.entries(c.provides) as [k, v]}<code
-              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}<ErrorMark
+              >{@html qLabel(joinProvide(c.name, k))}={provideText(k, v)}<ErrorMark
                 mark={blockMark(k, v)}
                 about="{k} of {at}"
               /></code
@@ -5130,7 +5134,7 @@
                           data-check-sub={r.id}
                         >
                           <td role={ROLE.cell} class="name rsub" colspan="4"
-                            ><span class="m req rrel">{@html checkRelationHtml(r)}</span
+                            ><span class="m req rrel">{@render relation(r)}</span
                             >{#if w || (r.status === 'na' && r.detail)}<span
                                 class="rsworst"
                                 class:neg={worstFails}
@@ -5162,7 +5166,7 @@
                                   {r.detail}
                                 </p>{/if}
                               {#if shortRelation(r)}<p class="snote sname">
-                                  relation <code class="m">{@html qFormula(r.text)}</code>
+                                  relation <Equation expr={r.text} />
                                 </p>{/if}
                               <p class="snote sname">scripting name <code>{r.id}</code></p>
                             </td>
@@ -5840,18 +5844,29 @@
                   { what: qLabel(eq.name), unit: eq.unit },
                 )}
                 <div class="srow" data-item={itemKey({ kind: 'value', path: [], name: eq.name })}>
-                  <span class="seq"
-                    ><b>{@html qLabel(eq.name)}</b> = {@html qFormula(eq.expr)} =
+                  <div class="seq">
+                    <span class="seqn"
+                      ><span><b>{@html qLabel(eq.name)}</b> =</span>
+                      <Equation expr={eq.expr} /></span
+                    >
                     {#if noNumber(eq.name)}
                       <span class="sval v-none" title={itemTitle(valueItem(eq.name))}
                         >— {VERDICT_WORDS['not-calculated']}</span
                       >
                     {:else}
-                      <span class="sval"
-                        >{formatDisplay(res.values[eq.name], eq.unit, undefined, false, true)}</span
-                      ><ErrorMark {mark} about={eq.name} />
-                    {/if}</span
-                  >
+                      <span
+                        ><span class="sval"
+                          >{formatDisplay(
+                            res.values[eq.name],
+                            eq.unit,
+                            undefined,
+                            false,
+                            true,
+                          )}</span
+                        ><ErrorMark {mark} about={eq.name} /></span
+                      >
+                    {/if}
+                  </div>
                   <ErrorReason {mark} />
                   {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
                 </div>
@@ -7137,11 +7152,26 @@
     padding: var(--s-0) 0;
     border-bottom: 1px solid var(--rule);
   }
+  /* The equation, and its value in a column of its own. */
   .seq {
-    font-family: var(--mono);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--s-3);
+    align-items: baseline;
+    max-width: 48rem; /* on a wide screen the value stays near its equation */
     color: var(--ink);
   }
+  /* An equation too long for the line of its name takes the next line. */
+  .seqn {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .seqn :global(.eqbox) {
+    margin-left: var(--s-2);
+  }
   .seq .sval {
+    font-family: var(--mono);
     font-weight: 600;
   }
   .v-none {

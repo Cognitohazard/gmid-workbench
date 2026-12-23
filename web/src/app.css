@@ -48,8 +48,8 @@
   /* The soft shadow under a popover */
   --shadow: rgb(0 0 0 / 0.12);
 
-  /* Families: words in the system UI face, every value, unit and expression in monospace. The
-     operating system ships both, so the offline build carries no font file. */
+  /* Families: words and equations in the system UI face, every value and unit in monospace. The
+     operating system ships both. */
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -380,6 +380,46 @@ input[aria-invalid='true'] {
   max-width: 22rem;
   text-align: left;
   color: var(--muted);
+}
+
+/* ---------- An expression in typeset form (mathml.ts, Equation.svelte) */
+/* Only the brackets, bars, root and parallel sign, which grow with what they hold. Some computers
+   have no font with such signs. tools/equation_signs_font.py makes the file. */
+@font-face {
+  font-family: 'Equation Signs';
+  src: url('./fonts/equation-signs.woff2') format('woff2');
+}
+/* The font of the signs also gives the distances in roots, fractions and scripts. The names, digits
+   and small signs are in the font of the interface. Safari draws no minus at all when the first font
+   lacks one. */
+math {
+  font-family: 'Equation Signs', var(--sans);
+}
+math :is(mi, mn, mtext, mo:not([stretchy='true'])) {
+  font-family: var(--sans), 'Equation Signs';
+}
+/* A fraction inside a fraction keeps the size of the text, because a smaller one is hard to read.
+   One depth for every part also stops Firefox from changing the size of a subscript set below. */
+math * {
+  math-style: normal;
+  math-depth: 0;
+}
+math mfrac > * {
+  padding: 1px 2px;
+}
+math :is(msub, msup) > :nth-child(2) {
+  font-size: 0.78em;
+}
+math mtd {
+  padding: 1px 0;
+  text-align: left;
+}
+math .cases mtd + mtd {
+  padding-left: 1em;
+}
+/* Text that is no expression, as typed. */
+.eqn code {
+  overflow-wrap: anywhere;
 }
 
 /* ---------- The table error beside a number, and the reason it opens (ErrorMark, ErrorReason). */
