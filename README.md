@@ -39,10 +39,9 @@ npm run build      # writes web/dist/index.html, with everything inline
 
 Open `web/dist/index.html` in a browser. The file also works on another machine, because it needs no server and no network.
 
-**The app starts with no tables.** Drag mostab CSV files onto the app, or use **Load tables**. Load one file for each device, corner and temperature. There are three ways to make tables:
+**The app starts with no tables.** Drag mostab CSV files onto the app, or use **Load tables**. Load one file for each device, corner and temperature. There are two ways to make tables:
 
 - Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
-- Convert a medwatt or mosplot `.npz` file with `tools/medwatt2mostab.py` (see [Converting a medwatt or mosplot file](#converting-a-medwatt-or-mosplot-file)).
 - Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
 
 **Then open a view.** The app has four views. **Viewer** plots the tables. **Sizer** sizes one transistor from two requirements. **Sheets** opens a design sheet from the library or from a file. **Picker** searches the library for a topology that meets a given specification.
@@ -54,22 +53,6 @@ A mostab file is a UTF-8 CSV file with a block of `# key: value` metadata lines 
 **The importer checks each table and repairs nothing.** gm and gds are derivatives, so they are very sensitive to the quality of the sweep. The importer checks the grid, the `vgs` step, monotonicity, units and signs, and it shows each problem as a warning. A PMOS table can have signed values. The importer changes the value columns to magnitudes, records the polarity, and keeps the signs of the swept axes.
 
 **A design sheet needs a table that covers the bias that it asks for.** Each device on a sheet states its drain voltage, so a sheet needs a `vds` sweep, or a table taken at that exact voltage. A source above the body needs a `vsb` sweep. A table with no `vds` column still plots and sizes a single device. [What each use needs](docs/mostab-format.md#what-each-use-needs) gives the full list.
-
-### Converting a medwatt or mosplot file
-
-`tools/medwatt2mostab.py` converts a medwatt or mosplot `.npz` lookup table to mostab CSV, with one file for each transistor model:
-
-```sh
-uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle table.npz -o out/
-```
-
-The conversion runs outside the browser only. A `.npz` file of this kind holds a pickled Python dict, and Python can run arbitrary code when it loads one. The converter therefore refuses to run without `--trust-pickle`. Give that flag only for a file that you made or trust.
-
-The converter writes a corner and a temperature only when the file states them, or when you give them (`--corner ss --temp -40`). If neither is stated, the app reads the table as `tt` at 27 °C and says so wherever it uses the table. A stated temperature above 200 is read as kelvin and converted. A temperature that is not a number is written as stated, and the app reports it. The converter keeps each other single value from `device_parameters` as a `# key: value` line. It names on the console each entry that it cannot keep. The converter has a self-test:
-
-```sh
-uv run --with numpy python3 tools/test_medwatt2mostab.py
-```
 
 ### Tables from an open PDK
 
