@@ -270,7 +270,8 @@ check. For a feasible design, the sentence names the tightest requirement, with 
 and its margin. That requirement tells you how much room the design has left. It is the tightest one
 over every point that the panel checked, so the sentence also names its end of the operating range,
 for example `at CM_dc = 1.35 V`. When the design point is feasible and a requirement fails at a
-corner, the sentence names that requirement. The sentence does not name a physical limit there.
+corner, the sentence names that requirement. The sentence does not name a physical limit there. Over several conditions, the sentence gives the count of the compliant
+corners instead.
 
 If a corner is undetermined, the sentence names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
@@ -404,9 +405,13 @@ table stores short lengths closer together. Each mark has one meaning:
 **The line under the bar names the requirement that sets the length** (`.sfound`), for example
 `gain sets it`. Over several conditions it also names the condition. After a search that an edit
 started, it gives the earlier length, for example `was 500 nm`. In the checks table, that requirement
-says `sets L of ld` (`.rsets`). A found length on its limit takes no warning colour, because the
+says `sets L of ld` (`.rsets`). Only a requirement of the sheet itself has a row that can say so. The
+saturation of a transistor in a block has none, so only the line under the bar names it. A found length on its limit takes no warning colour, because the
 preferred end puts it there. A found length shows every digit that it has, because the drawing grid
 can need a fourth or fifth one.
+
+When a typed range sets the length, the line reads `your range sets it`. When the table ends first,
+it reads `no requirement limits it`.
 
 **The reasons open from `why`** (`LengthWhy.svelte`). They are a large bar that names each limit, the
 sentences of the result, and a table. The table gives what each requirement allows and its margin at
@@ -427,17 +432,29 @@ search while its stored length belongs to its inputs.
 - The sentence under the head row says what is being found, and at which length the numbers are.
 - The length stands in a dashed box, with `finding · 6 tried · stop` under it.
 - The SPICE export and Copy results refuse, and give that reason.
+- `stop`, `find again` and `why` are one button whose word changes, so the keyboard focus stays on it.
 - The found length and the verdict come first. The limit on the other side follows, and that part of
   the bar is hatched until then.
 
 After `stop`, the line reads `out of date · find again`. The verdict is then the one at the length on
-the screen, and the sentence under the head row says that this length is out of date.
+the screen, and the sentence under the head row says that this length is out of date. The SPICE
+export refuses, and tells you to find the length again or to choose `typed`.
+
+**A chart says at which found length it is.** A sweep, a map and the sensitivities keep the found
+length, because a search at each point takes seconds. An edit finds it again, so the design after the
+edit can differ from the chart. A line above the chart gives the length and says so
+(`[data-kept-lengths]`). The first sentence of the result starts with it, for example `With L of ld at
+345 nm, the sheet is feasible for …`. A sweep or a map of the length itself has neither, because it
+keeps no length.
 
 **Two lengths have an order.** Their lines read `1st · gain sets it` and `2nd · gain sets it`. The open
 reasons let you change the order, and the length that a later one has while an earlier one is found.
+When no length is found, the reasons name the typed length of each later one, and the fix offers to
+start it at a different length. They never say that one works, because none was tried.
 While the first search runs, the line of the second says what it waits for.
 
-**When no length passes, the value reads `none` and the verdict is undetermined.** The bar shows the
+**When no length passes, the value reads `none` and the verdict is undetermined.** A length that waits
+for one that was not found reads `—`, because no search ran for it. For a conflict, the bar shows the
 two limits with a dashed gap between them, and the verdict sentence names both requirements. Each
 value that needs the length says `Not calculated, because no L of ld was found.`
 

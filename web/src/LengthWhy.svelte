@@ -79,15 +79,17 @@
       : ''}
   </p>
   {#if found}
-    <LengthBar
-      name={label}
-      prefer={param.prefer ?? 'min'}
-      {found}
-      {value}
-      range={undefined}
-      {words}
-      large
-    />
+    {#if found.range}
+      <LengthBar
+        name={label}
+        prefer={param.prefer ?? 'min'}
+        {found}
+        {value}
+        range={undefined}
+        {words}
+        large
+      />
+    {/if}
     <div data-found-lines>
       {#each foundLines(found, words) as l, k (k)}<p>{@render words_(l)}</p>{/each}
     </div>

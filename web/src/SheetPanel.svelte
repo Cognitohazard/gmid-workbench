@@ -186,8 +186,11 @@
   import {
     gapSentences,
     hatchedSentences,
+    keptSentence,
+    keptWhileMoved,
     whyLines,
     windowSentences,
+    type KeptLength,
     type Sentence,
   } from './sweepwords';
   import { commitEng, fieldMark, fieldText, pct, valueText } from './eng';
@@ -1226,7 +1229,14 @@
     const item = itemAt(result?.items, { kind: 'requirement', path: [], name: id });
     if (item?.status !== 'withheld' || !item.on.every((o) => o.frame === undefined && o.unfound))
       return undefined;
-    const names = item.on.flatMap((o) => ('name' in o ? [paramLabelOf(cfg, o.name)] : []));
+    // A length that waits for an earlier one is told by that one, which the search did not find.
+    const missing = (name: string): string => {
+      const none = lengths.of(name)?.none;
+      return none?.why === 'waits' ? missing(none.on) : name;
+    };
+    const names = [
+      ...new Set(item.on.flatMap((o) => ('name' in o ? [paramLabelOf(cfg, missing(o.name))] : []))),
+    ];
     return `Not calculated, because no ${andWords(names)} was found.`;
   };
   /** Each length of the sheet that can be given to the search, with the devices that have it. */
@@ -2566,6 +2576,24 @@
     }
     return out;
   };
+  /** The found lengths that every sample of a sweep or a map keeps, because the search does not run
+   *  again at each value, and what is said of them. They are read from the sheet that it was made
+   *  from. */
+  const keptBy = (
+    job: { doc: SheetDoc; param: string; param2?: string } | undefined,
+  ): { lengths: KeptLength[]; note: string } => {
+    const held = lengths.order.flatMap((n) => {
+      const p = job?.doc.params.find((q) => q.name === n);
+      const value = (p && finds(p) ? p.found?.value : p?.value) ?? NaN;
+      if (n === job?.param || n === job?.param2 || !Number.isFinite(value)) return [];
+      return [{ name: paramLabelOf(cfg, n), value, current: value === shownParam(n)?.value }];
+    });
+    const current = lengths.state === 'found' && held.every((l) => l.current);
+    return { lengths: held, note: held.length ? keptSentence(held, current) : '' };
+  };
+  const sweepKept = $derived(keptBy(sweptAnswer?.answered.job));
+  const mapKept = $derived(keptBy(swept2Answer?.answered.job));
+  const probeKept = $derived(shot ? keptBy({ doc: shot.doc, param: '' }).lengths : []);
   /** How the sentences under the chart name what the sweep holds. */
   const sweepNames = $derived({
     param: activeLabel,
@@ -2573,6 +2601,7 @@
     check: checkIdText,
     hardware,
     sizedAt: swept ? condText(swept.base) : '',
+    kept: sweepKept.lengths,
   });
   const windowNote = $derived(
     swept && sweepWindows ? windowSentences(swept, sweepWindows, uncalculated, sweepNames) : [],
@@ -2833,7 +2862,14 @@
       return refused(
         'A length is being found; the netlist is written once the design is calculated.',
       );
-    if (outdatedText) return refused(outdatedText);
+    if (outdatedText)
+      return refused(
+        `${outdatedText} ${
+          givenLengths.length > 1
+            ? 'Find the lengths again, or choose “typed” to keep these.'
+            : 'Find the length again, or choose “typed” to keep this one.'
+        }`,
+      );
     if (evaluator.busy('run'))
       return refused('The sheet is being evaluated; the netlist is written once it is done.');
     if (!result) return refused('The sheet was not evaluated at this condition.');
@@ -3497,7 +3533,9 @@
   {@const shown = given
     ? foundAt !== undefined && Number.isFinite(foundAt)
       ? lengthField(foundAt)
-      : 'none'
+      : found?.none?.why === 'waits'
+        ? '—'
+        : 'none'
     : notFound(p) || sel?.from === 'conflict'
       ? '—'
       : fieldText(
@@ -3667,27 +3705,34 @@
           : ''}
       {@const text =
         finding ?? `${found ? lineText(setByText(found, findWords)) : 'found'}${earlierHere}`}
-      {@const acts = finding === undefined || searching || lengths.state === 'stopped'}
+      <!-- One button whose word changes, so that it keeps the keyboard focus. -->
+      {@const act =
+        lengths.state === 'stopped'
+          ? ('again' as const)
+          : searching
+            ? ('stop' as const)
+            : finding === undefined
+              ? ('why' as const)
+              : undefined}
       <span class="rng sfound" class:busy={lengths.state === 'finding'} data-found={p.name}
-        >{`${place}${text}${acts ? ' · ' : ''}`}{#if searching}<button
+        >{`${place}${text}${act ? ' · ' : ''}`}{#if act}<button
             type="button"
             class="lact"
-            data-find-stop
-            onclick={lengths.stop}>stop</button
-          >{:else if lengths.state === 'stopped'}<button
-            type="button"
-            class="lact"
-            data-find-again
-            onclick={lengths.again}>find again</button
-          >{:else if finding === undefined}<button
-            type="button"
-            class="lact"
-            aria-expanded={opened.has(`length:${p.name}`)}
-            data-length-toggle={p.name}
+            data-find-stop={act === 'stop' ? '' : undefined}
+            data-find-again={act === 'again' ? '' : undefined}
+            data-length-toggle={act === 'why' ? p.name : undefined}
+            aria-expanded={act === 'why' ? opened.has(`length:${p.name}`) : undefined}
             onclick={() => {
+              if (act === 'stop') return lengths.stop();
+              if (act === 'again') return lengths.again();
               toggleOpen(`length:${p.name}`);
               if (!found) lengths.explain();
-            }}>{opened.has(`length:${p.name}`) ? '▾' : '▸'} why</button
+            }}
+            >{act === 'stop'
+              ? 'stop'
+              : act === 'again'
+                ? 'find again'
+                : `${opened.has(`length:${p.name}`) ? '▾' : '▸'} why`}</button
           >{/if}</span
       >
     {:else if isSweepable(p)}
@@ -5481,8 +5526,12 @@
               {cornersWords}”.
             </div>
           {/if}
+          {#if mapKept.note}
+            <div class="scap" data-kept-lengths>{mapKept.note}</div>
+          {/if}
           <SweepMap
             map={swept2}
+            kept={mapKept.lengths}
             xName={paramLabelOf(cfg, active)}
             yName={paramLabelOf(cfg, active2)}
             design={{
@@ -5545,6 +5594,9 @@
               the
               {cornersWords}”.
             </div>
+          {/if}
+          {#if sweepKept.note}
+            <div class="scap" data-kept-lengths>{sweepKept.note}</div>
           {/if}
           <div class="schart">
             <div class="scy" data-axis-title="y">
@@ -5688,6 +5740,9 @@
           >
         </span>
       </div>
+      {#if probeKept.length}
+        <p class="feas" data-kept-lengths>{keptWhileMoved(probeKept)}</p>
+      {/if}
       {#if sens && focusCheck}
         <SensitivityView
           rows={sens}

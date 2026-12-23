@@ -24,7 +24,14 @@ import {
   type Line,
   type SheetDoc,
 } from '../sheet';
-import type { AllowedBy, FindRange, LengthFound, Limit, NoLength } from './index';
+import {
+  findOrderOf,
+  type AllowedBy,
+  type FindRange,
+  type LengthFound,
+  type Limit,
+  type NoLength,
+} from './index';
 
 /** What the words of a result name their items from. */
 export interface FindWords {
@@ -90,12 +97,16 @@ export function limitPlace(l: Limit, w: FindWords): Line {
   return t`at ${parts.reduce((a, b) => t`${a}, ${b}`)}`;
 }
 
+/** Whether a length that no requirement limits is an end of the table, and not of a typed range. */
+const endsAtTable = ({ value, range, prefer }: LengthFound): boolean =>
+  !range || Math.abs((value ?? NaN) - range.table[prefer === 'min' ? 0 : 1]) < range.grid;
+
 /** What sets a length, or why there is none, in the few words under its bar: "gain sets it at ff ·
- *  125 °C", "gain and saturation of inr conflict", "no requirement limits it". */
+ *  125 °C", "gain and saturation of inr conflict", "your range sets it". */
 export function setByText(l: LengthFound, w: FindWords): Line {
   const n = l.none;
   if (!n) {
-    if (!l.by) return t`no requirement limits it`;
+    if (!l.by) return endsAtTable(l) ? t`no requirement limits it` : t`your range sets it`;
     const at = w.keys.length > 1 ? t` at ${conditionWords(w.device, l.by.at.key)}` : [];
     return l.by.id === undefined
       ? t`the lengths before it have no answer${at}`
@@ -153,15 +164,39 @@ function needs(a: AllowedBy, w: FindWords): Line {
     : t`${requirement(a, w)} needs ${length} or ${side}`;
 }
 
-/** A requirement the length hardly moves, and what to change instead. */
-const hardly = (l: Limit, span: readonly [number, number], w: FindWords): Line[] => [
-  t`Over all lengths, the margin of ${requirement(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`,
-  t`Change another choice to raise that margin.`,
-];
+/** That the length hardly moves the margin of a requirement. */
+const hardly = (l: Limit, span: readonly [number, number], w: FindWords): Line =>
+  t`Over all lengths, the margin of ${requirement(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`;
+
+/** What a search that found nothing says of the lengths found after this one, which it had at their
+ *  typed values: the values, and the end of a fix that types another. No other value was tried, so
+ *  neither says that one gives a length. */
+function later(l: LengthFound, w: FindWords): { was: Line[]; start?: Line } {
+  const order = findOrderOf(w.doc);
+  const names = order.slice(order.indexOf(l.name) + 1);
+  if (!names.length) return { was: [] };
+  const at = names.map(
+    (n, i) =>
+      t`${nm(paramLabelOf(w.doc, n))} ${i ? '' : 'was '}at ${lengthText(l.beside[n] ?? NaN)}`,
+  );
+  const one = names.length === 1;
+  return {
+    was: [t`In this search, ${andLines(at)}, the ${one ? 'length' : 'lengths'} you typed.`],
+    start: one
+      ? t`start ${nm(paramLabelOf(w.doc, names[0]))} at a different length`
+      : t`start one of these at a different length`,
+  };
+}
 
 /** Why a search found nothing, in sentences that end with what to change. */
 function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
   const name = nm(paramLabelOf(w.doc, l.name));
+  const { was, start } = later(l, w);
+  /** The fix, last: what to change, or where to start a length that is found later. */
+  const fix = (change: string, listed = change): Line[] => [
+    ...was,
+    start ? t`${listed}, or ${start}.` : t`${change}.`,
+  ];
   switch (n.why) {
     case 'conflict': {
       const weak = [n.near, n.far].find((a) => a.id !== undefined && hardlyMoves(a.span));
@@ -169,14 +204,17 @@ function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
       return [
         opening(t`${needs(n.near, w)}, and ${needs(n.far, w)}.`),
         ...(weak
-          ? hardly(weak, weak.span, w)
+          ? [hardly(weak, weak.span, w), ...fix('Change another choice to raise that margin')]
           : [
               ...(n.short !== undefined && n.short < 0 && at !== undefined
                 ? [
                     t`At ${lengthText(at)}, the ${requirement(n.near, w)} misses its limit by ${marginText(-n.short).slice(1)} ${limitPlace(n.near, w)}.`,
                   ]
                 : []),
-              t`Change one of these two requirements, or another choice.`,
+              ...fix(
+                'Change one of these two requirements, or another choice',
+                'Change one of these two requirements or another choice',
+              ),
             ]),
       ];
     }
@@ -186,27 +224,37 @@ function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
           t`${requirement(n.by, w)} fails ${limitPlace(n.by, w)} at every length that was tried.`,
         ),
         ...(hardlyMoves(n.span)
-          ? hardly(n.by, n.span, w)
+          ? [hardly(n.by, n.span, w), ...fix('Change another choice to raise that margin')]
           : [
               t`Its best margin is ${marginText(n.best.marginPct)}, at ${lengthText(n.best.at)}.`,
-              t`Change this requirement, or another choice.`,
+              ...fix(
+                'Change this requirement, or another choice',
+                'Change this requirement or another choice',
+              ),
             ]),
       ];
     case 'no-answer':
       return [
         t`The design has no answer ${limitPlace(n.by, w)} at any length that was tried.`,
         ...(n.by.reason ?? []),
+        ...(start ? [...was, upperFirst(t`${start}, or change another choice.`)] : []),
       ];
-    case 'no-length':
-      return n.table
-        ? [
-            t`The range of ${name} holds no length that the table holds and that can be drawn.`,
-            t`The table holds ${lengthText(n.table[0])} to ${lengthText(n.table[1])}.`,
-          ]
-        : [
-            t`The table of a device with this length holds no lengths.`,
-            t`Type a value for ${name}.`,
-          ];
+    case 'no-length': {
+      if (!n.table)
+        return [
+          t`The table of a device with this length holds no lengths.`,
+          t`Type a value for ${name}.`,
+        ];
+      const [lo, hi] = n.table;
+      const { min = lo, max = hi } = w.doc.params.find((p) => p.name === l.name)?.range ?? {};
+      return [
+        t`The range of ${name} holds no length that the table holds and that can be drawn.`,
+        // A range inside the table is shorter than one step of the drawing grid.
+        min <= hi && max >= lo
+          ? t`Type a wider range.`
+          : t`Type a range between ${lengthText(lo)} and ${lengthText(hi)}.`,
+      ];
+    }
     case 'waits':
       return [
         t`${name} is found after ${nm(paramLabelOf(w.doc, n.on))}, and no value was found for that.`,
@@ -238,11 +286,12 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
   const lines: Line[] = [];
   if (by) lines.push(t`${lead} passes ${every}.`, ...oneStep(l, range, by, w));
   else {
-    const end = l.prefer === 'min' ? 0 : 1;
-    const of = Math.abs(value - range.table[end]) < range.grid ? 'the table' : 'the range';
+    const table = endsAtTable(l);
     lines.push(
-      t`${lead} is the ${PREFERRED[l.prefer]} length of ${of}, and it passes ${every}.`,
-      t`To get a ${other[l.prefer]} length, write a requirement or type a range.`,
+      t`${lead} is the ${PREFERRED[l.prefer]} length of ${table ? 'the table' : 'the range'}, and it passes ${every}.`,
+      ...(table
+        ? [t`To get a ${other[l.prefer]} length, write a requirement or type a range.`]
+        : []),
     );
   }
   for (const u of unmoved)
@@ -258,12 +307,16 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
       far.by.id === undefined
         ? t`At ${lengthText(from)}, the design has no answer.`
         : t`At ${lengthText(from)}, the ${requirement(far.by, w)} fails again.`,
-      t`At ${lengthText(far.again)} that is no longer so, and some ${other[l.prefer]} lengths can pass.`,
-      t`To find one of those, ${l.prefer === 'min' ? 'start' : 'end'} the range at ${lengthText(far.again)}.`,
+      far.by.id === undefined
+        ? t`At ${lengthText(far.again)}, the design has an answer again.`
+        : t`At ${lengthText(far.again)}, the ${requirement(far.by, w)} passes again.`,
+      t`The ${far.by.id === undefined ? '' : 'other '}requirements were not checked there.`,
+      t`To search the ${other[l.prefer]} lengths, ${l.prefer === 'min' ? 'start' : 'end'} the range at ${lengthText(far.again)}.`,
     );
   }
   for (const a of reasons?.allowed ?? [])
-    if (a.id !== undefined && hardlyMoves(a.span)) lines.push(...hardly(a, a.span, w));
+    if (a.id !== undefined && hardlyMoves(a.span))
+      lines.push(hardly(a, a.span, w), t`Change another choice to raise that margin.`);
   if (range.gridAssumed)
     lines.push(
       t`No table states its drawing grid, so the search assumes ${lengthText(range.grid)}.`,

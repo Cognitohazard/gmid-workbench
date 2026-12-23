@@ -70,8 +70,16 @@ test('a length is found from the requirements, with its reasons, and typed again
   await expect(from).toHaveAttribute('placeholder', '180 n');
   await from.fill('600n');
   await from.press('Enter');
-  await expect(line(sp, 'L_ld')).toContainText('no requirement limits it · was\u00a0380\u00a0nm');
+  await expect(line(sp, 'L_ld')).toContainText('your range sets it · was\u00a0380\u00a0nm');
   await expect(value(sp, 'L_ld')).toHaveValue('600 n');
+  // A range past the table holds no length, so there is no bar of it.
+  await from.fill('5u');
+  await from.press('Enter');
+  await expect(value(sp, 'L_ld')).toHaveValue('none');
+  await expect(why.locator('[data-found-lines]')).toContainText(
+    'Type a range between 180\u00a0nm and 2\u00a0µm.',
+  );
+  await expect(why.locator('[data-length-bar]')).toHaveCount(0);
   await from.fill('');
   await from.press('Enter');
   await expect(value(sp, 'L_ld')).toHaveValue('380 n');
@@ -117,7 +125,9 @@ test('while a length is searched the numbers carry no verdict, and a stopped sea
     el.dispatchEvent(new Event('change', { bubbles: true }));
     while (!document.querySelector('[data-find-stop]'))
       await new Promise((r) => requestAnimationFrame(r));
-    document.querySelector<HTMLButtonElement>('[data-find-stop]')!.click();
+    const stop = document.querySelector<HTMLButtonElement>('[data-find-stop]')!;
+    stop.focus();
+    stop.click();
   });
   await expect(line(sp, 'L_ld')).toHaveText('out of date · find again');
   await expect(value(sp, 'L_ld')).toHaveValue('380 n');
@@ -127,8 +137,10 @@ test('while a length is searched the numbers carry no verdict, and a stopped sea
   // The verdict is then the one of the design at that length.
   await expect(verdict).not.toHaveAttribute('data-verdict', 'not-calculated');
 
-  await sp.locator('[data-find-again]').click();
+  // The netlist is refused, with the way out. Then the keyboard goes on from the button it was on.
+  await sp.locator('[data-find-again]').press('Enter');
   await expect(line(sp, 'L_ld')).toContainText('offset sets it');
+  await expect(sp.locator('[data-length-toggle="L_ld"]')).toBeFocused();
   await expect(sp.locator('[data-out-of-date]')).toHaveCount(0);
 });
 
@@ -196,10 +208,58 @@ test('two lengths are found one after the other, in the order the designer sets'
   );
   await expect(why.locator('[data-find-start="L_in"]')).toHaveValue('500 n');
 
+  // Where the first is not found, the second waits for it, and the reasons name its typed value.
+  await type(sp, 'vos_target', '10m');
+  await expect(line(sp, 'L_in')).toHaveText('2nd · waits for L of ld · ▸ why');
+  await expect(value(sp, 'L_ld')).toHaveValue('none');
+  await expect(value(sp, 'L_in')).toHaveValue('—');
+  await expect(why.locator('[data-found-lines]')).toContainText(
+    'In this search, L of in was at 500\u00a0nm, the length you typed.',
+  );
+  await expect(sp.locator('[data-check-sub="gain-spec"]')).toContainText(
+    'Not calculated, because no L of ld was found.',
+  );
+  await type(sp, 'vos_target', '20m');
+  await expect(value(sp, 'L_ld')).toHaveValue('380 n');
+
   await why.locator('[data-find-place]').selectOption('1');
   await expect(line(sp, 'L_in')).toHaveText(/^1st · .* why$/);
   await expect(line(sp, 'L_ld')).toHaveText(/^2nd · .* why$/);
   await expect(why.locator('[data-find-start]')).toHaveCount(0);
+});
+
+test('a sweep, a map and the sensitivities say at which found length they are', async ({
+  page,
+}) => {
+  const sp = await ota(page);
+  await list(sp, 'L_ld').selectOption('min');
+  await expect(line(sp, 'L_ld')).toContainText('offset sets it');
+  const kept = sp.locator('[data-kept-lengths]:visible');
+  const stays =
+    'L of ld stays at 380\u00a0nm here, the length found for the design as set. After an edit, it is found again.';
+
+  await sheetTab(sp, 'sweep');
+  await sp.locator('.swsel select').selectOption('I_tail');
+  await expect(kept).toHaveText(stays, { timeout: 30_000 });
+  await expect(sp.locator('[data-sweep-window]')).toContainText(
+    /^With L of ld at 380\u00a0nm, the sheet is feasible for /,
+  );
+  // A sweep of the length itself keeps no length.
+  await sp.locator('.swsel select').selectOption('L_ld');
+  await expect(sp.locator('[data-sweep-window]')).toContainText(
+    /^The sheet is feasible for L of ld /,
+    {
+      timeout: 30_000,
+    },
+  );
+  await expect(kept).toHaveCount(0);
+
+  await sheetTab(sp, 'sensitivity');
+  await sp.locator('.sensb').click();
+  await expect(kept).toHaveText(
+    'When another choice changes, L of ld stays at 380\u00a0nm. After an edit, it is found again.',
+    { timeout: 30_000 },
+  );
 });
 
 test('a click on the map types a length that was found, and undo gives it back to the search', async ({

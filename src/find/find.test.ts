@@ -168,8 +168,9 @@ describe('the length it finds', () => {
     expect(l.tried.map((t) => um(t.at))).toEqual([0.15, 0.18, 0.25, 0.35, 0.5]);
     expect(said(doc, l).slice(2)).toEqual([
       'At 405 nm, the dip fails again.',
-      'At 700 nm that is no longer so, and some longer lengths can pass.',
-      'To find one of those, start the range at 700 nm.',
+      'At 700 nm, the dip passes again.',
+      'The other requirements were not checked there.',
+      'To search the longer lengths, start the range at 700 nm.',
     ]);
   });
 
@@ -194,6 +195,11 @@ describe('the length it finds', () => {
     const l = one(amp(gainAt(100 * nm), [], { range }));
     expect([um(l.value), um(l.range?.lo), um(l.range?.hi)]).toEqual([0.305, 0.305, 0.9]);
     expect(um(one(amp(gainAt(100 * nm), [], { range, value: 1.7e-6 })).value)).toBe(0.305);
+    const doc = amp(gainAt(100 * nm), [], { range });
+    expect(lineText(setByText(l, words(doc)))).toBe('your range sets it');
+    expect(said(doc, l)).toEqual([
+      '305 nm is the shortest length of the range, and it passes every requirement.',
+    ]);
   });
 
   it('is on the coarsest grid that a table gives, or on 5 nm where none does', () => {
@@ -322,7 +328,10 @@ describe('no length', () => {
     const doc = amp(gainAt(612 * nm), [], { range: { min: 3e-6 } });
     const l = one(doc);
     expect(l.none).toMatchObject({ why: 'no-length' });
-    expect(said(doc, l)[1]).toBe('The table holds 150 nm to 2 µm.');
+    expect(said(doc, l)[1]).toBe('Type a range between 150 nm and 2 µm.');
+    // A range inside the table that is shorter than a step of the grid.
+    const narrow = amp(gainAt(612 * nm), [], { range: { min: 301 * nm, max: 304 * nm } });
+    expect(said(narrow, one(narrow))[1]).toBe('Type a wider range.');
   });
 });
 
@@ -400,6 +409,12 @@ describe('several lengths', () => {
     const [a, b] = find(doc).lengths;
     expect(a.none?.why).toBe('never');
     expect(b.none).toEqual({ why: 'waits', on: 'L_x' });
+    // The first was searched with the second at its typed value, which the reasons say.
+    expect(said(doc, a).slice(-2)).toEqual([
+      'In this search, L of y was at 500 nm, the length you typed.',
+      'Change this requirement or another choice, or start L of y at a different length.',
+    ]);
+    expect(said(doc, b)).toHaveLength(1);
     expect(lineText(setByText(b, words(doc)))).toBe('waits for L of x');
   });
 });
