@@ -84,7 +84,7 @@
     else if (!reasons.far) steps.push(['allowed', here, end]);
     else {
       const { at: last, fails, again } = reasons.far;
-      const stop = again === undefined ? end : at(fails);
+      const stop = again === undefined ? end : at(fails ?? again);
       steps.push(['allowed', here, at(last)], ['removed', at(last), stop], ['open', stop, end]);
     }
     return steps

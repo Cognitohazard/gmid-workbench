@@ -1,0 +1,701 @@
+// One transistor calculated from its table: what its line states, as numbers, in, and its operating
+// point and its size out. The bias axes of the table are collapsed to the stated voltages, then the
+// device is sized from the two quantities that the line binds (sizeDevice). A transistor that cannot
+// be sized gives nothing, and its report says why. Pure; zero DOM.
+
+import { LookupRangeError, SizingQuantityError } from '../types';
+import type { AxisGap, DeviceTable, OutsideTable, QAWarning } from '../types';
+import { DERIVED_FORMS, fallbackMessage, noiseSource, readerNotes } from '../derive';
+import {
+  AXIS_DEFAULT_BIAS,
+  affixedColumn,
+  engineNameReason,
+  passthroughKeys,
+  passthroughName,
+} from '../namespace';
+import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
+import { fixTable } from '../series';
+import { offHull } from '../grid';
+import { reportsDerived, storedKeys } from '../lookup';
+import { diodeGrid } from '../read';
+import { gapsMessage, noTableMessage, outsideMessage } from './describe';
+import type { TransistorLine } from './lines';
+import { msg } from './scalar';
+import { widthInvariant } from './structure';
+import { BIAS_AXES, OWN_DEVICE, sheetScalars, statesDrain, type SizingReport } from './types';
+
+/** How far a diode-connected device's drain voltage may sit from its gate voltage, relative to
+ *  the gate voltage, before the difference is the table's hull rather than interpolation. */
+const HULL_SNAP = 1e-6;
+
+/** How far a stated bias may sit from the one value a table was taken at and still be that
+ *  value: float rounding at volt scale, the allowance a swept axis's ends are read with. */
+const HULL_SNAP_V = 1e-9;
+
+/**
+ * The table a device is sized on, as slices kept for the next sizing that reads the same ones: along
+ * the diode diagonal (diodeFolded) for a device that is diode-connected, then at the bias point
+ * (atBias). A slice computes a column when it is asked for, from points kept with the stored table
+ * (see read/), so a solver probe at a new drain voltage computes only what it reads.
+ *
+ * Each cache is held weakly by the table it was cut from, so it goes with that table. The bias cache
+ * is also bounded, least recently used first out, because a solver probe asks for a new drain
+ * voltage each time. Its hits are mostly devices sized one after another at the same point (the two
+ * sides of a pair), so a short memory keeps nearly all of them.
+ */
+const AT_BIAS = new WeakMap<DeviceTable, Map<string, DeviceTable>>();
+const AT_BIAS_CAP = 16;
+
+/** `make()`, remembered under `key` among the at most `cap` entries `caches` keeps for `owner`;
+ *  the least recently used is dropped first. */
+function remembered<K, T>(
+  caches: WeakMap<DeviceTable, Map<K, T>>,
+  owner: DeviceTable,
+  key: K,
+  cap: number,
+  make: () => T,
+): T {
+  let m = caches.get(owner);
+  if (!m) caches.set(owner, (m = new Map()));
+  const hit = m.get(key);
+  if (hit !== undefined) {
+    // Re-insert so insertion order tracks recency and the cap evicts the coldest entry.
+    m.delete(key);
+    m.set(key, hit);
+    return hit;
+  }
+  if (m.size >= cap) m.delete(m.keys().next().value as K);
+  const out = make();
+  m.set(key, out);
+  return out;
+}
+
+/** The table sliced at each `[axis, value]`. */
+const atBias = (t: DeviceTable, steps: readonly (readonly [string, number])[]): DeviceTable =>
+  steps.length === 0
+    ? t
+    : remembered(AT_BIAS, t, steps.map(([a, v]) => `${a}=${v}`).join('|'), AT_BIAS_CAP, () =>
+        fixTable(t, Object.fromEntries(steps)),
+      );
+
+/** The table along the diode diagonal. Carries the fold's own clamp report along with the table,
+ *  so a caller cannot hold one without the other. */
+const DIODE_FOLD = new WeakMap<DeviceTable, { table: DeviceTable; clamped: boolean }>();
+function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
+  let fold = DIODE_FOLD.get(t);
+  if (!fold) {
+    const f = diodeGrid(t.grid);
+    DIODE_FOLD.set(t, (fold = { table: { ...t, grid: f.grid }, clamped: f.clamped }));
+  }
+  return fold;
+}
+
+/**
+ * One thing a device's givens use that its table does not sweep: the reason in words, and the
+ * sweep a table would need to answer it.
+ *
+ * A table that sweeps an axis can be read anywhere along it. One that does not was taken at a
+ * single point, and a device is sized on it only if that is the point its givens state:
+ *
+ *  - an axis with ONE value says where the table was taken;
+ *  - no axis at all says nothing — except body bias, where a table with no `vsb` column is taken
+ *    as characterized with the source tied to the body (the namespace default, vsb = 0).
+ *
+ * Anything else is REFUSED rather than read from the table as it stands: the numbers would belong
+ * to a different operating point than the one written down, and a warning beside them does not
+ * make them right.
+ */
+/** What a table that does not sweep `axis` holds on it: the one value it was taken at, or, with no
+ *  column, the default the importer reads it at, where the axis has one. */
+function heldOn(table: DeviceTable, axis: string): Pick<AxisGap, 'held' | 'noColumn'> {
+  const own = table.grid.axes.find((a) => a.name === axis);
+  if (own) return { held: [own.values[0], own.values[0]] };
+  const def = AXIS_DEFAULT_BIAS.get(axis);
+  return { noColumn: true, ...(def === undefined ? {} : { held: [def, def] as const }) };
+}
+
+/**
+ * Whether `v` is the one point `at` a table was taken at on an axis it does not sweep — equal
+ * beyond float rounding only. A voltage rounds at volt scale wherever the table sits: a supply
+ * expression such as `3.3 - 1.1*3` lands 4e-16 below zero and is still a source at the body, on
+ * a table taken at vsb = 0 as on any other. A length has no such floor (a micron is 1e-6), so it
+ * is held to its own magnitude (see offHull).
+ */
+const takenAt = (axis: string, at: number, v: number): boolean =>
+  axis === 'l' ? !offHull([at], v) : Math.abs(v - at) <= HULL_SNAP_V * Math.max(1, Math.abs(at));
+
+/**
+ * A given that states `v` on an axis its table does NOT sweep: undefined — the device is sized
+ * there, silently — when `v` is the point the table was taken at, else what is missing.
+ */
+function unsweptGiven(table: DeviceTable, axis: string, v: number): AxisGap | undefined {
+  const own = table.grid.axes.find((a) => a.name === axis);
+  const at = own ? own.values[0] : AXIS_DEFAULT_BIAS.get(axis);
+  if (at !== undefined && takenAt(axis, at, v)) return undefined;
+  return { axis, asked: v, ...heldOn(table, axis) };
+}
+
+/** Why a transistor is not sized: what its report carries beside the message. */
+type Refusal = Pick<
+  SizingReport,
+  'needs' | 'outside' | 'unswept' | 'gaps' | 'notPositive' | 'unresolved' | 'given' | 'loop'
+> & { readonly error: string };
+
+/** A table collapsed to one bias point. */
+interface Biased {
+  readonly table: DeviceTable;
+  /** The coordinate of each bias axis, and which of them the line does not state. */
+  readonly bias: Record<string, number>;
+  readonly assumed: string[];
+  /** The stated bias voltages that lie beyond the table: the device is not sized on them. */
+  readonly outside: OutsideTable[];
+  /** A diode connection folded the vds axis: whether the vgs sweep leaves the characterized vds range
+   *  somewhere, so that part of the diagonal reads the table's edge, and that vds range. */
+  readonly diode?: { readonly clamped: boolean; readonly range: [number, number] };
+}
+
+/** The number that a line states for a quantity, or undefined where its statement gives none. */
+export type Stated = (quantity: string) => number | undefined;
+
+/**
+ * The table of a transistor at its bias point. A voltage that the line states wins. An axis that the
+ * line does not state takes the namespace default where the table characterizes that point, and the
+ * report says that it was assumed. With neither, the line has to state it. The drain voltage has no
+ * default and is never left out: a line that states neither a `vds` nor a diode connection is
+ * refused on any table (statesDrain).
+ *
+ * A voltage stated on an axis that the table does not sweep is held against the one point that the
+ * table was taken at, and the device is sized there or refused (AxisGap). `lacking` arrives with what
+ * the table was already found to lack, so that one device is refused in one message.
+ */
+function biased(
+  line: TransistorLine,
+  table: DeviceTable,
+  { stated, bySimplification = false, wired = false }: BiasInput,
+  lacking: AxisGap[],
+): Biased | Refusal {
+  let t = table;
+  const bias: Record<string, number> = {};
+  /** The axes the line must state, with what the table holds on each. */
+  const needs: AxisGap[] = [];
+  const assumed: string[] = [];
+  const outside: OutsideTable[] = [];
+  let diode: Biased['diode'];
+  // The slices are taken once every axis has been read (atBias), in the order they are found
+  // here; slicing one bias axis leaves the others as they were, so each is read off `t` the same.
+  const steps: [string, number][] = [];
+  const slice = (axis: string, [lo, hi]: readonly [number, number], v: number): void => {
+    const applied = v < lo ? lo : v > hi ? hi : v;
+    steps.push([axis, applied]);
+    bias[axis] = applied;
+  };
+  const ends = (values: ArrayLike<number>): [number, number] => [
+    values[0],
+    values[values.length - 1],
+  ];
+  // A diode connection is resolved BEFORE the per-axis loop: it collapses vds without being
+  // given a coordinate, because the wiring supplies one that moves with vgs. The applied value
+  // then varies across the slice, so `bias.vds` would be a single number that is true nowhere —
+  // the report says "diode" instead, which is the whole content of the operating point here.
+  if (line.diode === true) {
+    const live = t.grid.axes.find((a) => a.name === 'vds' && a.values.length > 1);
+    if (live) {
+      const fold = diodeFolded(t);
+      // Where the vgs sweep runs past the characterized vds range the fold reads the table's
+      // edge. That is a fact about the table, not about this device: whether the device's own
+      // point lies there is known only once it is sized, and is said there (sizeTransistor).
+      diode = { clamped: fold.clamped, range: ends(live.values) };
+      t = fold.table;
+    } else lacking.push({ axis: 'vds', diode: true, ...heldOn(t, 'vds') });
+  }
+
+  // Every sized device states its drain voltage, whatever its table holds: a table that sweeps
+  // vds cannot be collapsed without one, and a table taken at one drain voltage, or with no vds
+  // column, would size the device from whatever point it happens to hold. So the omission is the
+  // author's to fix on all three, and `vds` is asked for like any other axis left to declare.
+  const drain = !statesDrain({ vds: line.states.vds?.expr, diode: line.diode });
+
+  for (const axis of BIAS_AXES) {
+    // The connection already fixed it — or nothing states it, which is said below.
+    if (axis === 'vds' && (line.diode === true || drain)) continue;
+    const own = t.grid.axes.find((a) => a.name === axis);
+    const live = own && own.values.length > 1 ? own : undefined;
+    const def = AXIS_DEFAULT_BIAS.get(axis);
+    if (line.states[axis] !== undefined || (wired && axis === 'vsb')) {
+      const v = stated(axis);
+      if (v === undefined) return unreadGiven(axis);
+      if (!live) {
+        // Nothing to slice: the table was taken at one point on this axis. Where the given
+        // states that point there is nothing to do and nothing to say; anywhere else the device
+        // is refused, because the table as it stands would answer for a different bias.
+        const refused = unsweptGiven(t, axis, v);
+        if (refused) lacking.push(refused);
+        continue;
+      }
+      // sliceGrid clamps to the hull, so a value past it would be read at the table's edge: the
+      // device is not sized there at all (`outside`). Beyond float rounding only: an expression
+      // landing a few ULP outside the axis reads the end node it was aiming at, which is no read
+      // beyond the table.
+      slice(axis, ends(live.values), v);
+      if (offHull(live.values, v))
+        outside.push({ device: OWN_DEVICE, quantity: axis, asked: v, held: ends(live.values) });
+    } else if (live) {
+      // Undeclared, but the table has this axis live. An axis the namespace gives a safe default
+      // (vsb = 0, body-grounded) takes it — but ONLY when the table characterizes that point: if
+      // the default is outside the swept range, it is not honest (slice would silently clamp to the
+      // nearest slice), so fail closed like vds and make the author pin a real value.
+      const [lo, hi] = ends(live.values);
+      if (def !== undefined && lo <= def && def <= hi) {
+        slice(axis, [lo, hi], def);
+        // Assumed, not authored — reported rather than warned; see SizingReport.assumed.
+        assumed.push(axis);
+      } else needs.push({ axis, held: [lo, hi] });
+    } else if (def !== undefined) {
+      // Undeclared, and nothing to slice. The default an undeclared axis takes is a claim about
+      // the operating point like any other, so it is held against the one value the table was
+      // taken at: a table characterized at vsb = 0.3 on every row does not answer for a source
+      // at the body, and reading it as if it did would size the device somewhere nobody wrote
+      // down. The author states the value — the same fail-closed path a sweep that leaves the
+      // default out takes above. (The drain voltage has no default, and never gets here unstated.)
+      //
+      // Where the table was taken at the default — one node there, or no column, which the
+      // importer reads as characterized there — the device is sized at it, and that is the same
+      // assumption a table sweeping the axis makes: reported as assumed, at the point it was read.
+      if (own && !takenAt(axis, own.values[0], def)) {
+        needs.push({ axis, ...heldOn(t, axis) });
+      } else {
+        bias[axis] = own ? own.values[0] : def;
+        assumed.push(axis);
+      }
+    }
+  }
+  return (
+    biasRefusal(lacking, drain ? [{ axis: 'vds' }, ...needs] : needs, bySimplification) ?? {
+      table: atBias(t, steps),
+      bias,
+      assumed,
+      outside,
+      ...(diode ? { diode } : {}),
+    }
+  );
+}
+
+const unreadGiven = (given: string): Refusal => ({
+  error: `given ${given} did not resolve to a finite number`,
+  given,
+});
+
+/**
+ * Why a device's operating point cannot be placed on its table, once every axis has been read:
+ * what the table lacks (`lacking`), and what the givens must state (`needs`): the drain voltage they
+ * leave out (see statesDrain), and any other axis left to declare. Undefined when nothing stands
+ * in the way.
+ */
+function biasRefusal(
+  lacking: readonly AxisGap[],
+  needs: readonly AxisGap[],
+  bySimplification: boolean,
+): Refusal | undefined {
+  // What the table lacks comes first: no declaration the author could add would make it answer.
+  // An axis that still needs declaring rides along as data, so the fix for it stays on offer.
+  const gaps = [...(lacking.length ? lacking : needs)];
+  if (!gaps.length) return undefined;
+  return {
+    error: gapsMessage(gaps, lacking.length > 0, bySimplification),
+    gaps,
+    ...(lacking.length ? { unswept: lacking.map((g) => g.axis) } : {}),
+    ...(needs.length ? { needs: needs.map((g) => g.axis) } : {}),
+  };
+}
+
+/** Where a sized device sits relative to its saturation edge: the drain-source voltage its givens
+ *  state (signed, in the table's axis convention) and the sizing's own vdsat. Either is absent
+ *  when the sizing has none to give — no vdsat column, a device that did not size. */
+export interface RegionPoint {
+  vds?: number;
+  vdsat?: number;
+}
+
+/** What sets the voltages of a transistor beside its line. */
+type BiasInput = Pick<TransistorInput, 'stated' | 'bySimplification' | 'wired'>;
+
+/** What a transistor is calculated from beside its line. */
+export interface TransistorInput {
+  readonly table: DeviceTable | undefined;
+  readonly stated: Stated;
+  /** One small-signal property taken larger, everything else about the device held. */
+  readonly perturb?: SizeQuery['perturb'];
+  /** The device is read on its diode diagonal because a declared simplification says so, not
+   *  because it is diode-connected. */
+  readonly bySimplification?: boolean;
+  /** The netlist places the device, so it gives V_SB where the line states none. */
+  readonly wired?: boolean;
+  /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
+  readonly unresolved?: SizingReport['unresolved'];
+  /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
+   *  table gives it. */
+  readonly columns?: TableNames['columns'];
+}
+
+/** One transistor as sized: its report, and, where it is sized, what it gives. */
+export interface Sized {
+  readonly report: SizingReport;
+  /** The point its region check reads: from the statements and the sizing rather than from the
+   *  sheet's values, where a param or an equation of the same name could stand in for them. */
+  readonly point: RegionPoint;
+  /** Every quantity at its point and size, each by the name the sheet reads it by. */
+  readonly quantities?: Readonly<Record<string, number>>;
+  /** The sizer's own notes about this device, where it is sized. */
+  readonly notes?: readonly string[];
+}
+
+const refuse = ({ error, ...why }: Refusal): Sized => ({
+  report: { ok: false, W: NaN, L: NaN, vgs: NaN, id: NaN, error, ...kept(why) },
+  point: {},
+});
+
+/** A transistor that waits on itself, with the quantities on the loop: not read, and not sized. */
+export const onLoop = (loop: readonly string[]): Sized =>
+  refuse({
+    error: 'its operating point or its size depends on itself, and nothing solves the loop',
+    loop,
+  });
+
+/** A device read beyond its table: one error naming each read, generated from its record, and the
+ *  records themselves on the report (SizingReport.outside). */
+const beyond = (outside: readonly OutsideTable[]): Sized =>
+  refuse({
+    error: outside.map(outsideMessage).join(' '),
+    outside: outside.map((r) => ({ ...r, device: OWN_DEVICE })),
+  });
+
+/** A transistor read on its table: the table at its bias point, and what the sizer gives there. */
+interface OnTable {
+  readonly table: DeviceTable;
+  readonly at: Biased & { readonly L: number };
+  readonly res: SizeResult;
+}
+
+/** Reads one transistor on its table from the quantities `bound` gives, or says why it is not read.
+ *  A device that a statement puts beyond its table is not sized, and nothing is read on the table's
+ *  edge in its place. */
+function readOn(
+  line: TransistorLine,
+  { table, perturb, unresolved, ...bias }: TransistorInput,
+  bound: () => Partial<SizeQuery> | Refusal,
+): OnTable | Sized {
+  if (!table)
+    return refuse(
+      unresolved
+        ? { error: noTableMessage(undefined, unresolved), unresolved }
+        : { error: 'no device to size against' },
+    );
+  const problem = bindProblem(boundBy(line));
+  if (problem) return refuse({ error: `givens ${problem}` });
+
+  const at = placed(line, table, bias);
+  if ('error' in at) {
+    const refused = refuse(at);
+    if (bias.bySimplification && at.unswept?.includes('vds'))
+      refused.report.bySimplification = true;
+    return refused;
+  }
+  if (at.outside.length) return beyond(at.outside);
+
+  const q = bound();
+  if ('error' in q) return refuse(q);
+  let res: SizeResult;
+  try {
+    res = sizeDevice({ ...q, table: at.table, L: at.L, ...(perturb ? { perturb } : {}) });
+  } catch (e) {
+    // A target the inverse lookup cannot reach on this slice — a gm/ID past the ceiling, a
+    // current or transconductance the density sweep does not hold at this width — is a read
+    // beyond the table like any other: the record of what was asked and what the slice reaches.
+    if (e instanceof LookupRangeError)
+      return beyond([
+        { device: OWN_DEVICE, quantity: e.key, asked: e.target, held: [e.min, e.max] },
+      ]);
+    let m = msg(e);
+    // The lookup's "extra non-degenerate axis" error is accurate but not actionable in
+    // sheet vocabulary — point the author at the fix.
+    if (m.includes('non-degenerate axis'))
+      m += ' — declare the operating point in the givens to collapse the axis';
+    return refuse({
+      error: `sizing failed: ${m}`,
+      ...(e instanceof SizingQuantityError
+        ? { notPositive: { quantity: e.quantity, value: e.value } }
+        : {}),
+    });
+  }
+  // A gate voltage the givens bind past the table's vgs sweep is read at its edge by the sizer,
+  // which says so (SizeResult.outside); the sheet does not keep such a sizing.
+  if (res.outside.length) return beyond(res.outside);
+  // A diode connection is read on the vds = vgs diagonal. Where the gate voltage this device
+  // landed on lies past the characterized vds range, the fold read the table's edge instead: the
+  // folded table's own `vds` column says which drain voltage the point was taken at. Judged for
+  // this device's point alone — a table whose vgs sweep merely starts below its first vds value
+  // says nothing about a diode that settles well inside the range.
+  const vdsRead = res.quantities.vds;
+  if (
+    at.diode?.clamped &&
+    Number.isFinite(vdsRead) &&
+    Math.abs(vdsRead - res.vgs) > HULL_SNAP * Math.max(1, Math.abs(res.vgs))
+  )
+    return beyond([{ device: OWN_DEVICE, quantity: 'vds', asked: res.vgs, held: at.diode.range }]);
+  return { table, at, res };
+}
+
+/** The two quantities a line binds, in the order the sizer names them. */
+const boundBy = (line: TransistorLine): (typeof BINDABLE)[number][] =>
+  BINDABLE.filter((k) => line.states[k] !== undefined);
+
+/** Size one transistor from what its line states: the one path for a sheet's own and for each named
+ *  one. */
+export function sizeTransistor(line: TransistorLine, input: TransistorInput): Sized {
+  const { stated, columns } = input;
+  const read = readOn(line, input, () => {
+    const q: Partial<SizeQuery> = {};
+    for (const k of boundBy(line)) {
+      const v = stated(k);
+      if (v === undefined) return unreadGiven(k);
+      q[k] = v;
+    }
+    return q;
+  });
+  if (!('res' in read)) return read;
+  const { table, at, res } = read;
+
+  const passed = new Set(res.passthrough);
+  const nameOf = (k: string): string | undefined => (passed.has(k) && columns ? columns.get(k) : k);
+  const quantities: Record<string, number> = {};
+  for (const [k, v] of Object.entries(res.quantities)) {
+    const name = nameOf(k);
+    if (name !== undefined) quantities[name] = v;
+  }
+  const passthrough = res.passthrough.map(nameOf).filter((n): n is string => n !== undefined);
+  const { device } = table.id;
+  const report: SizingReport = {
+    ok: true,
+    W: res.W,
+    L: at.L,
+    W0: res.quantities.w0,
+    vgs: res.vgs,
+    id: res.id,
+    gmIds: [res.floor, res.ceiling],
+    noise: noiseSource(table.grid),
+    ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
+    ...(res.readerNotes.length
+      ? { readerNotes: { table: device, notes: readerNotes(table, `table ${device}`) } }
+      : {}),
+    ...(res.perturbed ? { perturbed: res.perturbed } : {}),
+    ...(passthrough.length ? { passthrough } : {}),
+    ...(Object.keys(at.bias).length ? { bias: at.bias } : {}),
+    ...(at.assumed.length ? { assumed: at.assumed } : {}),
+  };
+  // The notes about fallback forms are a fact about the table, like `noise`, so they are carried
+  // beside it on the report, once per device rather than once per warning list. So are the readout
+  // figures it could not compute, which a sheet reads only where it names them.
+  const fellBack = new Set([
+    ...res.fallbacks.map(fallbackMessage),
+    ...res.unavailable,
+    ...res.readerNotes.map((n) => n.note),
+  ]);
+  return {
+    report,
+    quantities: { ...quantities, ceiling: res.ceiling, feasible: res.feasible ? 1 : 0 },
+    // The drain voltage the region check compares: the one the givens STATE, which the table holds
+    // (a stated drain voltage it does not hold was refused above). On a diode diagonal the folded
+    // table's own column is the drain voltage.
+    point: {
+      vds: line.diode !== true && line.states.vds ? stated('vds') : at.diode && res.quantities.vds,
+      vdsat: res.quantities.vdsat,
+    },
+    notes: res.warnings.filter((m) => !fellBack.has(m)),
+  };
+}
+
+/** A refusal without the lists that hold nothing. */
+const kept = (why: Omit<Refusal, 'error'>): Omit<Refusal, 'error'> =>
+  Object.fromEntries(
+    Object.entries(why).filter(([, v]) => v !== undefined && !(Array.isArray(v) && !v.length)),
+  );
+
+/** The table of a transistor at its bias point, with its length, or why it has none. */
+function placed(
+  line: TransistorLine,
+  table: DeviceTable,
+  input: BiasInput,
+): (Biased & { readonly L: number }) | Refusal {
+  const L = input.stated('L');
+  if (L === undefined) return unreadGiven('L');
+  // A table taken at ONE length says which: a device is sized on it at that length and refused
+  // at any other, like a bias on an axis the table does not sweep (see AxisGap). A table with no
+  // length axis at all records no length anywhere, so there is nothing to hold the given against;
+  // the lookup refuses that table in its own words.
+  const lacking: AxisGap[] = [];
+  const lAxis = table.grid.axes.find((a) => a.name === 'l');
+  if (lAxis?.values.length === 1) {
+    const refused = unsweptGiven(table, 'l', L);
+    if (refused) lacking.push(refused);
+  }
+  const at = biased(line, table, input, lacking);
+  if ('error' in at) return at;
+  // A length beyond the ones the table holds is a read beyond the table, like a stated bias beyond
+  // its sweep: refused before anything is sized on the table's edge.
+  const outside = [...at.outside];
+  if (lAxis && lAxis.values.length > 1 && offHull(lAxis.values, L))
+    outside.unshift({
+      device: OWN_DEVICE,
+      quantity: 'l',
+      asked: L,
+      held: [lAxis.values[0], lAxis.values[lAxis.values.length - 1]],
+    });
+  return { ...at, L, outside };
+}
+
+/** What places the operating point of a transistor: a quantity that does not scale with its width,
+ *  such as gm/ID or V_GS, or its current or its gm for each metre of width. */
+export type Placement = { readonly [quantity: string]: number } | undefined;
+
+/** What places the operating point that a line states: the one quantity it binds that does not scale
+ *  with the width, or the ratio of the two that do. */
+export function placement(line: TransistorLine, stated: Stated): Placement {
+  const free = boundBy(line).find(widthInvariant);
+  if (free !== undefined) {
+    const v = stated(free);
+    return v === undefined ? undefined : { [free]: v };
+  }
+  const W = stated('W');
+  const scaled = boundBy(line).find((k) => k !== 'W');
+  const v = scaled === undefined ? undefined : stated(scaled);
+  return W === undefined || v === undefined ? undefined : { [`${scaled}_w`]: v / W };
+}
+
+/**
+ * The operating point of a transistor alone: every quantity that does not depend on its width. It
+ * needs the length, the bias and what places the point (`at`), and neither a width nor a current.
+ * Where the point cannot be read on the table, the report says why.
+ */
+export function operatingPoint(
+  line: TransistorLine,
+  at: NonNullable<Placement>,
+  input: TransistorInput,
+): Sized {
+  const [quantity, value] = Object.entries(at)[0];
+  // Any width gives the same point: the width that the table was taken at reads its columns as they
+  // stand.
+  const W = input.table?.meta.W ?? 1e-6;
+  const read = readOn(line, input, () =>
+    quantity.endsWith('_w')
+      ? { W, [quantity.slice(0, -'_w'.length)]: value * W }
+      : { W, [quantity]: value },
+  );
+  if (!('res' in read)) return read;
+  const { quantities, ceiling, feasible } = read.res;
+  return {
+    report: { ok: true, W: NaN, L: read.at.L, vgs: read.res.vgs, id: NaN },
+    point: {},
+    quantities: {
+      ...Object.fromEntries(Object.entries(quantities).filter(([k]) => widthInvariant(k))),
+      ceiling,
+      feasible: feasible ? 1 : 0,
+    },
+  };
+}
+
+/** What a sheet reads a transistor's table by. */
+export interface TableNames {
+  /** Whether the sizing gives a quantity of the name. A quantity that the table has no column for
+   *  is not given. */
+  readonly gives: ReadonlySet<string>;
+  /** The name the sheet reads each pass-through column by, by the name the table gives it; undefined
+   *  for one that it cannot read. */
+  readonly columns: ReadonlyMap<string, string | undefined>;
+  /** What the sheet is told of a column it reads by another name, or not at all. */
+  readonly notes: readonly QAWarning[];
+}
+
+const GIVEN = new WeakMap<DeviceTable, ReadonlySet<string>>();
+
+/** The names that the sizing of a device gives on a table, pass-through columns aside. */
+function namesGiven(table: DeviceTable): ReadonlySet<string> {
+  let given = GIVEN.get(table);
+  if (!given) {
+    const passed = new Set(passthroughKeys(table.grid).map(passthroughName));
+    const read = new Set([
+      ...storedKeys(table).filter((k) => !passed.has(k) && !BIAS_AXES.includes(k)),
+      ...Object.keys(sheetScalars(table.meta)),
+    ]);
+    const held = (n: string): boolean => read.has(n) || n === 'EF';
+    given = new Set([
+      ...read,
+      ...[...DERIVED_FORMS.keys()].filter((k) => reportsDerived(k, held)),
+      ...['ef', 'id_w', 'gm', 'gm_id', 'id', 'W', 'w0', 'ceiling', 'feasible'],
+    ]);
+    GIVEN.set(table, given);
+  }
+  return given;
+}
+
+/**
+ * The names a sheet reads the quantities of one of its transistors by. `used` holds the names that
+ * the sheet gives a meaning of its own.
+ *
+ * A pass-through column never replaces a name the sheet already means something by, and is never
+ * replaced by one: an expression constant or a scalar the sizing writes (the sizing already reports
+ * such a column under its affixed name, see passthroughName), a param, a child's provide, or an
+ * equation. Otherwise a column called `k` would replace Boltzmann's constant in every equation, on
+ * this table and no other. Such a column is read under its affixed name, `table__<column>`, and a
+ * warning names it, so the sheet's meaning of the name stands and the column stays readable. Only
+ * where the affixed name is taken as well is the column left out, with a warning saying so.
+ */
+export function tableNames(
+  line: TransistorLine,
+  table: DeviceTable,
+  used: ReadonlySet<string>,
+): TableNames {
+  const folded =
+    line.diode === true && table.grid.axes.some((a) => a.name === 'vds' && a.values.length > 1);
+  const selector = BINDABLE.filter((k) => line.states[k] !== undefined);
+  const gives = new Set([...namesGiven(table), ...selector, ...(folded ? ['vds'] : [])]);
+  const columns = new Map<string, string | undefined>();
+  const notes: QAWarning[] = [];
+  const note = (column: string, message: string): void =>
+    void notes.push({
+      rule: 'sheet-passthrough',
+      severity: 'warning',
+      message,
+      location: 'givens',
+      symbol: column,
+    });
+  for (const column of passthroughKeys(table.grid)) {
+    const name = passthroughName(column);
+    const why =
+      name === column
+        ? used.has(name)
+          ? `the sheet already defines "${column}"`
+          : undefined
+        : engineNameReason(column);
+    const to = name === column && why !== undefined ? affixedColumn(column) : name;
+    if (why === undefined) columns.set(name, name);
+    else if (!used.has(to)) {
+      columns.set(name, to);
+      note(
+        column,
+        `the table's "${column}" column is read as "${to}": ${why}, which keeps its meaning`,
+      );
+    } else {
+      columns.set(name, undefined);
+      const both =
+        name === column
+          ? `the sheet already defines both "${column}" and "${to}"`
+          : `${why}, and the sheet already defines "${to}"`;
+      note(
+        column,
+        `the table's "${column}" column is not read: ${both} — rename the column in the export ` +
+          `to read it`,
+      );
+    }
+  }
+  return { gives, columns, notes };
+}

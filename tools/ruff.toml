@@ -1,5 +1,5 @@
 # Lint config for the tools/ scripts. A dedicated ruff.toml (not a pyproject.toml) so
-# `uv run --with numpy python3 tools/x.py` never mistakes tools/ for a Python project.
+# `uv run python3 tools/x.py` never mistakes tools/ for a Python project.
 
 [lint]
 # Pyflakes/pycodestyle + bugbear, simplify, and blind-except (so the one deliberate

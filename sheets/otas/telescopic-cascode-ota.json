@@ -1,6 +1,6 @@
 {
   "title": "Telescopic cascode OTA",
-  "description": "A single-ended telescopic cascode, drawn at rest: an input pair, an input (NMOS) cascode, a load (PMOS) cascode and a cascoded current-mirror load stacked between the rails, plus the tail and the bias reference it copies. The feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirror is the low-voltage kind: its two devices share a gate, and that gate is the diode side's output node — the drain of the diode side's PMOS cascode, where its NMOS cascode's drain meets it — so that node sits one mirror $V_{GS}$ below the supply while the output sits at $V_{out,dc}$. The two sides of the stack therefore do not sit at the same voltages, and every device is drawn on its own side. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error; the pair's two transistors are one width, each carrying its own share of what the tail delivers; each cascode carries the current of the pair transistor under it; the mirror's diode side carries the diode-side current, and its output side shares its gate and width, so what it returns to the output is read from the table at its own drain voltage. The share is solved so that the currents at the output node balance, and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. Cascoding multiplies each side's output resistance by about the cascode's own gain, so $A_v = g_{m,pair} * R_{out}$ with $R_{out}$ = par(NMOS side, PMOS side) and each side's $R_{out} = r_{o,casc}(1 + (g_m + g_{mb})_{casc} r_o) + r_o$, $r_o$ that of the device it cascodes, all read on the output side. That is the topology's headline: the highest single-stage gain per unit current, bought with output-swing headroom — the four stacked $V_{dsat}$ plus the tail eat the rail. The stack is parameterized by its NODES, not by per-device drops: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$; the cascode gates are bias lines both sides share, each drawn with the branch that sets it. The NMOS cascode gate is the top of a stacked replica bias: a diode on ground whose drop places the node under the cascode, with a device at the cascode's inversion level stacked on it; the PMOS cascode gate is a diode-connected PMOS at a low inversion level, one strong-inversion $|V_{GS}|$ below the supply. Both carry their own programmed currents. All four nodes under the cascodes are solved under those gates by design constraints: the output side's $V_a$ (pair drain / NMOS-cascode source) and $V_b$ (mirror drain / PMOS-cascode source), and the diode side's two. The choices that place them are the bias branches' inversion levels, and wherever the design is held the gates move with the devices, as silicon's do. Every device $V_{DS}$ is then a subtraction between adjacent nodes and every source-above-bulk device carries its true body bias. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. The cascode-pole and settling behaviour is estimate-grade; sim owns sign-off.",
+  "description": "A single-ended telescopic cascode, drawn at rest: an input pair, an input (NMOS) cascode, a load (PMOS) cascode and a cascoded current-mirror load stacked between the rails, plus the tail and the bias reference it copies. The feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirror is the low-voltage kind: its two devices share a gate, and that gate is the diode side's output node — the drain of the diode side's PMOS cascode, where its NMOS cascode's drain meets it — so that node sits one mirror $V_{GS}$ below the supply while the output sits at $V_{out,dc}$. The two sides of the stack therefore do not sit at the same voltages, and every device is drawn on its own side. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error; the pair's two transistors are one width, each carrying its own share of what the tail delivers; each cascode carries the current of the pair transistor under it; the mirror's diode side carries the diode-side current, and its output side shares its gate and width, so what it returns to the output is read from the table at its own drain voltage. The share is solved so that the currents at the output node balance, and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. Cascoding multiplies each side's output resistance by about the cascode's own gain, so $A_v = G_{m,out} * R_{out}$, where $G_{m,out}$ is the part of the pair's transconductance that the cascode passes, with $R_{out}$ = par(NMOS side, PMOS side) and each side's $R_{out} = r_{o,casc}(1 + (g_m + g_{mb})_{casc} r_o) + r_o$, $r_o$ that of the device it cascodes, all read on the output side. That is the topology's headline: the highest single-stage gain per unit current, bought with output-swing headroom — the four stacked $V_{dsat}$ plus the tail eat the rail. The stack is parameterized by its NODES, not by per-device drops: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$; the cascode gates are bias lines both sides share, each drawn with the branch that sets it. The NMOS cascode gate is the top of a stacked replica bias: a diode on ground whose drop places the node under the cascode, with a device at the cascode's inversion level stacked on it; the PMOS cascode gate is a diode-connected PMOS at a low inversion level, one strong-inversion $|V_{GS}|$ below the supply. Both carry their own programmed currents. All four nodes under the cascodes are solved under those gates by design constraints: the output side's $V_a$ (pair drain / NMOS-cascode source) and $V_b$ (mirror drain / PMOS-cascode source), and the diode side's two. The choices that place them are the bias branches' inversion levels, and wherever the design is held the gates move with the devices, as silicon's do. Every device $V_{DS}$ is then a subtraction between adjacent nodes and every source-above-bulk device carries its true body bias. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. The cascode-pole and settling behaviour is estimate-grade; sim owns sign-off.",
   "polarity": "n",
   "params": [
     {
@@ -27,7 +27,7 @@
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
-      "note": "unity-gain bandwidth target into the 2 pF load: a single-stage OTA with a 20 uA tail at moderate inversion lands in the high single-digit megahertz. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target into the 2 pF load: a single-stage OTA with a 20 uA tail at moderate inversion lands near 10 MHz. An example, to be replaced with the design's own spec"
     },
     {
       "name": "SR_target",
@@ -45,7 +45,7 @@
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
-      "note": "input-referred thermal density budget. The equation (pair plus load mirror) reads each device's noise from the tables where they carry it: near 27.1 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, just over this budget. No simulated floor exists for this topology"
+      "note": "input-referred thermal density budget. The equation (pair plus load mirror) reads each device's noise from the tables where they carry it: 24.6 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, in simulation too, just under this budget"
     },
     {
       "name": "vos_target",
@@ -53,7 +53,15 @@
       "value": 8e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma; half-micron devices at these currents put the Pelgrom spread near 6.5 mV with a generic coefficient — shrinking this budget is what forces area"
+      "note": "the largest input offset: the random offset at the typed number of sigmas, plus the systematic offset. The gate areas of the pair and the mirror set the random part, so a tighter target needs larger devices"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "swing_target",
@@ -69,7 +77,7 @@
       "value": 0.95,
       "unit": "V",
       "role": "spec",
-      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (the sweep put the widest closing range at 0.92-1.21 V on a sky130 tt realization with the PMOS devices on the pfet table, at the shipped choices: below it the tail device leaves saturation, above it the gain falls short). The axis checks the ENDPOINT; the interior is the sweep's to show",
+      "note": "input CM range the application presents, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (the sweep put the widest closing range at 0.86-1.22 V on a sky130 tt realization with the PMOS devices on the pfet table, at the shipped choices: below it the tail device leaves saturation, above it the gain falls short). The axis checks the ENDPOINT; the interior is the sweep's to show",
       "class": "independent"
     },
     {
@@ -173,7 +181,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -181,7 +189,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "sign_p",
@@ -206,7 +214,7 @@
     {
       "name": "gm_id_in",
       "label": "gm/ID of in",
-      "value": 14,
+      "value": 16,
       "min": 6,
       "max": 18,
       "unit": "1/V",
@@ -236,7 +244,7 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 0.5e-6,
+      "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -292,12 +300,22 @@
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3.8,
+      "value": 4.5,
       "min": 2.5,
       "max": 10,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the PMOS cascode gate one large |V_GS| below the supply, and the output-side load cascode's source, V_b, that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and raises V_b"
+      "note": "inversion level of the PMOS cascode bias diode: a strong-inversion level puts the PMOS cascode gate one large |V_GS| below the supply, and the output-side load cascode's source, V_b, that cascode's gate-source voltage above it. A lower gm/ID lowers the gate and V_b with it. The default leaves the diode side's NMOS cascode just saturated on a sky130 table at the fast corner and -40 °C"
+    },
+    {
+      "name": "L_cbp",
+      "label": "L of cbp",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
@@ -352,7 +370,7 @@
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbp" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_cbp", "gm_id_ref": "gm_id_cbp" },
       "ports": { "vdd": "vdd", "vb": "vcp" }
     },
     {
@@ -840,7 +858,25 @@
       "name": "gm_pair",
       "expr": "(inr__gm*mir__gm/mirr__gm + in__gm)/2",
       "unit": "S",
-      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current, which its cascode passes up unchanged: the diode-side half reaches the output through the load mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
+      "note": "the pair's transconductance, before the cascode nodes take their share. Each pair transistor turns half the differential input into current, which goes into its cascode's source: the diode-side half reaches the output through the load mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
+    },
+    {
+      "name": "k_a",
+      "expr": "(casc_n__gm + casc_n__gmb + 1/casc_n__ro)/(casc_n__gm + casc_n__gmb + 1/casc_n__ro + 1/in__ro)",
+      "unit": "1",
+      "note": "the share of the pair's signal current that the NMOS cascode takes at its source. The current divides between the conductance into that source, gm + gmb + 1/ro, and the gds of the pair transistor under it. The diode side loses about the same share"
+    },
+    {
+      "name": "k_b",
+      "expr": "(casc_p__gm + casc_p__gmb + 1/casc_p__ro)/(casc_p__gm + casc_p__gmb + 1/casc_p__ro + 1/mir__ro)",
+      "unit": "1",
+      "note": "the share of the load mirror's noise current that the PMOS cascode takes at its source. The rest returns through the gds of the mirror's output device"
+    },
+    {
+      "name": "Gm_out",
+      "expr": "k_a*gm_pair",
+      "unit": "S",
+      "note": "output transconductance: the part of the pair's signal current that reaches the output. The load mirror takes no further share. Its diode device's own gds moves the shared gate by as much as the output device's gds takes under its cascode"
     },
     {
       "name": "Rout_n",
@@ -862,11 +898,16 @@
     },
     {
       "name": "Av",
-      "expr": "gm_pair*Rout",
+      "expr": "Gm_out*Rout",
       "unit": "V/V",
-      "note": "single-stage telescopic gain: the pair's transconductance into the output resistance, both sides of which are read at the output node"
+      "note": "single-stage telescopic gain: the transconductance that reaches the output into the output resistance, both sides of which are read at the output node"
     },
-    { "name": "GBW", "expr": "gm_pair/(2*pi*CL)", "unit": "Hz" },
+    {
+      "name": "GBW",
+      "expr": "Gm_out/(2*pi*CL)",
+      "unit": "Hz",
+      "note": "the transconductance that reaches the output over 2π times the load. The drain capacitance of the output devices is left out"
+    },
     {
       "name": "SR",
       "expr": "tail__id/CL",
@@ -875,27 +916,33 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (mirr__vnth_m*mir__gm/gm_pair)^2 + (mir__vnth_m*mir__gm/gm_pair)^2)",
+      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (mirr__vnth_m^2 + mir__vnth_m^2)*(k_b*mir__gm/Gm_out)^2)",
       "unit": "V/sqrt(Hz)",
-      "note": "both pair transistors and both mirror devices, each at its own density: a pair transistor's noise is in series with its own input, so it enters as it is; a mirror device's is a current at the output, referred back through the pair's transconductance. The diode side's noise current reaches the output through the load mirror, as the diode side's half of the signal does in gm_pair, so its gm is multiplied by the mirror's gain gm_mir/gm_mirr, which leaves gm_mir. Each side is read separately because the two sides sit at different drain voltages. The cascodes add little (they carry the same current at low gm relative to the pair)"
+      "note": "both pair transistors and both mirror devices, each at its own density: a pair transistor's noise is in series with its own input, so it enters as it is; a mirror device's is a current at the source of the PMOS cascode, which passes the share k_b of it to the output, referred back through Gm_out. The diode side's noise current reaches the output through the load mirror, as the diode side's half of the signal does in gm_pair, so its gm is multiplied by the mirror's gain gm_mir/gm_mirr, which leaves gm_mir. Each side is read separately because the two sides sit at different drain voltages. The cascodes add little (they carry the same current at low gm relative to the pair)"
     },
     {
       "name": "vos",
-      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, mirr__W, L_mir, gm_id_mir)*mirr__gm/gm_pair)^2)",
+      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, mirr__W, L_mir, gm_id_mir)*k_b*mirr__gm/Gm_out)^2)",
       "unit": "V",
-      "note": "random offset, 1 sigma: the input pair's offset plus the mirror pair's offset referred through the pair's transconductance. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at the diode side, whose width the output side copies"
+      "note": "random offset, 1 sigma: the input pair's offset plus the mirror pair's offset, referred to the input along the path that the mirror's noise takes in vn_in. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at the diode side, whose width the output side copies"
     },
     {
       "name": "vos_sys",
       "expr": "abs(inr__vgs - in__vgs)",
       "unit": "V",
-      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The mirror's output side sits at V_b and its diode side at the diode side's own node, so the two return different currents, and the pair's two transistors carry different shares; the cascodes shield the pair's drains, so the two drains differ only by the difference between the two NMOS cascodes' gate-source voltages. Reported only; no check reads it"
+      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. The mirror's output side sits at V_b and its diode side at the diode side's own node, so the two return different currents, and the pair's two transistors carry different shares; the cascodes shield the pair's drains, so the two drains differ only by the difference between the two NMOS cascodes' gate-source voltages. The offset target counts it in full, on top of the random offset"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos + vos_sys",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset, plus the systematic offset"
     },
     {
       "name": "swing",
       "expr": "2*min(V_out_dc - (V_a + casc_n__vdsat), (V_b - casc_p__vdsat) - V_out_dc)",
       "unit": "V",
-      "note": "peak-to-peak output swing the PLACED nodes actually leave, symmetric about the output DC: the output can fall to V_a plus the NMOS cascode's vdsat and rise to V_b minus the PMOS cascode's — the idealized stacked-vdsat budget read ~3x optimistic once the nodes were explicit. The bias branches place both nodes: raise gm_id_cbn to lower V_a and lower gm_id_cbp to raise V_b, which widens it"
+      "note": "peak-to-peak output swing the PLACED nodes actually leave, symmetric about the output DC: the output can fall to V_a plus the NMOS cascode's vdsat and rise to V_b minus the PMOS cascode's — the idealized stacked-vdsat budget read ~3x optimistic once the nodes were explicit. The bias branches place both nodes: raise gm_id_cbn to lower V_a and raise gm_id_cbp to raise V_b, which widens it"
     },
     {
       "name": "cgg_in",
@@ -948,7 +995,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

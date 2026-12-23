@@ -2,8 +2,9 @@
 // equations to look at again. The app and a script read the same words, and each name of the sheet or
 // of the file is a segment of its own. No sentence says that an equation is right or wrong.
 
+import { namesOf } from '../expr';
 import { andLines, lineText, nm, quantityText, t, upperFirst, type Line } from '../sheet/describe';
-import { PATH_SEP, namesOf, splitProvide, type SheetDoc } from '../sheet/types';
+import { PATH_SEP, splitProvide, type SheetDoc } from '../sheet/types';
 import {
   blocksOfComponent,
   deviceOfName,
@@ -356,7 +357,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
       : [few, many].flatMap((g) => (supplies.has(g.node) ? g.terminals : atNode(g.node)));
     const other = both ? 'netlist' : 'sheet';
     const sharing = (who: Line): Line =>
-      t`${who} share a node in the ${n.shared}, and not in the ${other}.`;
+      t`${who} share a node in the ${n.shared}, not in the ${other}.`;
     const heads = [
       sharing(phrased(phrases([...few.terminals, ...many.terminals]))),
       sharing(phrased([...phrases(few.terminals), t`the rest of ${name(n.node)}`])),
@@ -495,7 +496,7 @@ export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] 
       },
       head: upperFirst(
         d.relation === 'pair' || (of === 'L' && ratioText(d.ratio.sheet) === '1 ×')
-          ? t`${a} and ${b} have the same ${of} in the sheet, and not in the netlist.`
+          ? t`${a} and ${b} have the same ${of} in the sheet, not in the netlist.`
           : t`${of} of ${a} is ${ratioText(d.ratio.sheet)} ${b} in the sheet and ${ratioText(d.ratio.netlist)} ${b} in the netlist.`,
       ),
       sheet: tie ? [code(`${of} = ${tie}`)] : sizes(own, transistorName),

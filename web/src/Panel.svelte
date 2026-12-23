@@ -13,6 +13,8 @@
     parseSI,
     asciiMinus,
     noiseSource,
+    expressionReadsNoted,
+    readerNotes,
     readsGamma,
     linearScaleText,
     tableFallbacks,
@@ -31,6 +33,7 @@
     type CursorInfo,
     type Marker,
   } from './chart';
+  import ReaderMark from './ReaderMark.svelte';
   import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
@@ -192,6 +195,17 @@
       ? `noise: ${per[0].label}`
       : `noise: ${per.map((p) => `${p.device}: ${p.label}`).join('; ')}`;
   });
+  // What each table drawn owes to a chart that reads a gate capacitance or the flicker slope, itself
+  // or through a quantity such as fT.
+  const tableNotes = $derived(
+    cfg.render === 'sheet'
+      ? []
+      : tablesAll.flatMap((t) =>
+          readerNotes(t)
+            .filter((n) => [cfg.yExpr, cfg.xExpr].some((src) => expressionReadsNoted(n.about, src)))
+            .map((said) => ({ said, name: tablesAll.length > 1 ? deviceKey(t) : undefined })),
+        ),
+  );
   const overlaid = $derived(overlays.length > 0);
   // Dash by device: the primary (table 0) is always solid; overlays cycle dash-only patterns so
   // no overlay can ever render solid and be mistaken for the active device (even at table 4, 8…).
@@ -1080,6 +1094,10 @@
   {#if noiseNote}<p class="pnote" title={CONTROL_HELP.noiseSource} data-noise-note>
       {noiseNote}
     </p>{/if}
+  {#each tableNotes as { said, name } (`${said.about} ${name}`)}
+    {#if said.about === 'flicker-slope'}<p class="pnote wrap"><ReaderMark {said} {name} /></p>
+    {:else}<p class="pwarn wrap">! <ReaderMark {said} {name} /></p>{/if}
+  {/each}
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}
       {#if note}<p class="pwarn" title={note}>
@@ -1387,7 +1405,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pwarn.wrap {
+  .pwarn.wrap,
+  .pnote.wrap {
     white-space: normal;
   }
   /* A chart that cannot be drawn is a value that was not calculated: the faint italic of .v-none,

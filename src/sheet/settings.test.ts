@@ -2,9 +2,10 @@
 // defaulted where absent, and — at their defaults — the numbers every golden is pinned at.
 
 import { describe, expect, it } from 'vitest';
-import { loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { atHalfMicron, loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
-import type { SheetDoc } from './types';
+import { ekvTable } from '../demo/ekv.fixtures';
+import { withParams, type SheetDoc } from './types';
 import {
   changedSettings,
   DEFAULT_SETTINGS,
@@ -74,8 +75,44 @@ describe('evaluating under settings', () => {
     expect(one.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([undefined, undefined]);
   });
 
+  it('settles a cascode that is short of saturation after six sweeps, and names it', () => {
+    // A low gm/ID in the NMOS cascode and in the diode that biases its gate leaves the cascode
+    // little drain voltage, so the node voltages and the output split change strongly with one another.
+    const doc = withParams(sheet('otas/telescopic-cascode-ota.json'), {
+      gm_id_casc: 7,
+      gm_id_cbn: 9,
+      gm_id_mir: 6,
+    });
+    const six = runSheet(doc, ekvTable(), undefined, REFS, with_({ solveSweeps: 6 }));
+    expect(six.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
+    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    expect(r.solve).toEqual({ kind: 'settled' });
+    expect(r.verdict).toMatchObject({
+      verdict: 'non-compliant',
+      failed: expect.arrayContaining([
+        expect.objectContaining({ path: ['casc_n'], name: 'region' }),
+      ]),
+    });
+  });
+
   it('stops a solve at the evaluation budget it is given, and says how large it was', () => {
-    const res = runSheet(sheet('otas/folded-cascode-ota.json'), table, undefined, REFS, {
+    // Four pairs, each found by a search inside a search.
+    const params = [1, 2, 3, 4].flatMap((i) => [
+      { name: `A${i}`, value: 1, min: 0, max: 10, solve: [`A${i}*A${i} + B${i}`, '18'] },
+      { name: `B${i}`, value: 1, min: 0, max: 10, solve: [`B${i}*B${i} + A${i}`, '8'] },
+    ]);
+    const doc: SheetDoc = {
+      title: 'four pairs',
+      polarity: 'n',
+      params: params.map(({ solve: [lhs, rhs], ...p }) => ({
+        ...p,
+        designConstraint: { lhs, rhs },
+      })),
+      equations: [],
+      checks: [],
+    };
+    expect(runSheet(doc, table).solve).toEqual({ kind: 'settled' });
+    const res = runSheet(doc, table, undefined, undefined, {
       settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 },
     });
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
@@ -97,7 +134,7 @@ describe('evaluating under settings', () => {
   });
 
   it('marks a pass amber under a wider near-miss margin', () => {
-    const doc = sheet('otas/five-transistor-ota.json');
+    const doc = atHalfMicron('otas/five-transistor-ota.json');
     const status = (r: ReturnType<typeof runSheet>): string | undefined =>
       r.checks.find((c) => c.id === 'gain-spec')?.status;
     const at = runSheet(doc, table, undefined, REFS);
@@ -160,7 +197,7 @@ describe('evaluating under settings', () => {
     expect(lax.warnings.some((w) => w.message.startsWith('The wiring does not close'))).toBe(false);
     // A current-balance tolerance of zero raises the rounding residual the 0.1 % default leaves
     // in the data unraised.
-    const five = sheet('otas/five-transistor-ota.json');
+    const five = atHalfMicron('otas/five-transistor-ota.json');
     const balance = (s?: Partial<Settings>): number =>
       runSheet(five, table, undefined, REFS, s ? with_(s) : {}).warnings.filter((w) =>
         /do not balance/.test(w.message),

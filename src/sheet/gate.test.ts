@@ -8,7 +8,8 @@ import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
-import { heldDocument } from './lines.fixtures';
+import { heldDocument, heldShape } from './lines.fixtures';
+import { resolvedSheet } from './resolve';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
 
@@ -329,7 +330,9 @@ describe('the structure gate', () => {
     } as SheetDoc;
     const res = runSheet(doc, table);
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(sheetItem(res)).toMatchObject({
+    // The finding is on the item of I, and no search of I ran.
+    expect(item(res, 'I')).toMatchObject({
+      kind: 'search',
       status: 'failed',
       cause: {
         kind: 'not-determined',
@@ -346,9 +349,7 @@ describe('the structure gate', () => {
         },
       },
     });
-    expect(item(res, 'I')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });
-    // No search ran: none failed on its own.
-    expect(res.items?.some((i) => i.kind === 'search' && i.status === 'failed')).toBe(false);
+    expect(sheetItem(res)?.status).toBe('ok');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       'Nothing determines I, since no relation moves with it. Give I a relation that moves with ' +
         'it, or type its value.',
@@ -372,8 +373,8 @@ describe('the structure gate', () => {
     // repeats word for word and the result keeps once.
     const errors = res.warnings.filter((w) => w.severity === 'error');
     expect(errors.map((w) => w.message)).toEqual([
-      'param "x": its relation q - (2) does not read x, so it cannot single x out — write the ' +
-        'relation in terms of the param it solves',
+      'Nothing determines x, since no relation moves with it. Give x a relation that moves with ' +
+        'it, or type its value.',
     ]);
     // x was not searched: no search reads the same value everywhere and reports that.
     expect(
@@ -407,8 +408,8 @@ describe('the structure gate', () => {
     };
     for (const r of [runSheet(two), evaluateSheet(two)]) {
       expect(
-        r.warnings.filter((w) => w.severity === 'error').map((w) => w.message.slice(0, 9)),
-      ).toEqual(['param "x"', 'param "y"']);
+        r.warnings.filter((w) => w.severity === 'error').map((w) => w.message.slice(0, 20)),
+      ).toEqual(['Nothing determines x', 'Nothing determines y']);
       expect(r.verdict?.failed.map((f) => [f.kind, f.name])).toEqual([
         ['search', 'x'],
         ['search', 'y'],
@@ -444,7 +445,9 @@ describe('the structure gate', () => {
     ).toEqual([['search', 'failed', 'not-determined']]);
     expect(res.verdict?.verdict).toBe(base.verdict?.verdict);
     expect(
-      res.warnings.filter((w) => w.severity === 'error' && w.message.startsWith('param "zz"')),
+      res.warnings.filter(
+        (w) => w.severity === 'error' && w.message.startsWith('Nothing determines zz'),
+      ),
     ).toHaveLength(1);
   });
 
@@ -501,20 +504,19 @@ describe('the structure gate', () => {
     expect(res.structure).toBeUndefined();
     const [end] = res.rangeEnds ?? [];
     expect(end.verdict?.verdict).toBe('undetermined');
-    expect(end.items?.find((i) => i.kind === 'sheet' && !i.path.length)).toMatchObject({
+    expect(end.items?.find((i) => i.kind === 'search' && i.name === 'G')).toMatchObject({
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'under', structure: [{ names: ['G'] }] } },
     });
     expect(end.items?.find((i) => i.name === 'gg')?.status).toBe('withheld');
-    // The held document read as written (the engine's reading) and the sheet read in verify mode
-    // (the analysis's own rewrite of a sized design) find the same.
-    const held = heldDocument(doc, res).doc;
-    const asHeld = analyzeStructure(held);
-    const verify = analyzeStructure(doc, { mode: 'verify' });
-    expect({ over: asHeld.over, under: asHeld.under }).toEqual({
-      over: verify.over,
-      under: verify.under,
+    // The shape that validation reads before a run has the same problem as the held design.
+    const held = analyzeStructure(heldDocument(doc, res).doc);
+    const shape = analyzeStructure(heldShape(doc));
+    expect({ over: held.over, under: held.under }).toEqual({
+      over: shape.over,
+      under: shape.under,
     });
+    expect(held.under).toEqual(['p:G']);
   });
 
   it('gives a script the result the app gets', () => {
@@ -531,14 +533,16 @@ describe('the structure gate', () => {
   });
 
   it('finds nothing on any library sheet, at the design point or held', () => {
-    for (const { file, doc } of loadLibrary())
-      for (const mode of ['size', 'verify'] as const) {
-        const r = analyzeStructure(doc, { refs: REFS, mode });
+    for (const { file, doc } of loadLibrary()) {
+      const read = resolvedSheet(doc, REFS).doc;
+      for (const d of [read, heldShape(read)]) {
+        const r = analyzeStructure(d);
         expect(
           { over: r.over, under: r.under, cycles: r.cycles, unresolved: r.unresolved },
-          `${file} ${mode}`,
+          file,
         ).toEqual({ over: [], under: [], cycles: [], unresolved: [] });
       }
+    }
     for (const { file, doc } of loadLibrary()) {
       const res = runSheet(doc, table, undefined, REFS);
       expect(res.structure, file).toBeUndefined();

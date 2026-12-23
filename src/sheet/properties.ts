@@ -6,11 +6,12 @@
 // change of gds moves the operating point, and that is not in these numbers. Pure, deterministic,
 // never throws.
 
-import { createEngine } from '../expr';
 import { DERIVED_FORMS } from '../derive';
 import { SMALL_SIGNAL_KEYS } from '../namespace';
 import type { DeviceTable } from '../types';
-import { evaluateSheet, operatingPointOf, type DeviceResolver } from './eval';
+import type { DeviceResolver } from './circuit';
+import { evaluateSheet } from './eval';
+import { operatingPointOf } from './report';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
 import { incompleteReason, outsideMessage } from './describe';
@@ -20,7 +21,6 @@ import {
   engineSolved,
   OWN_DEVICE,
   outsideIn,
-  solvedRelation,
   solvedValuesIn,
   treeCheckResults,
   withoutRange,
@@ -28,6 +28,8 @@ import {
   type SheetBlockReport,
   type SheetResult,
 } from './types';
+import { linesOf } from './lines';
+import { partsOf, reach, relationsOf, treeOf, type StructureRelation } from './structure';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
@@ -299,18 +301,6 @@ function sizedDevices(
   return out;
 }
 
-/** An engine with no constants, for the names an expression reads. */
-const NAMES = createEngine({});
-
-/** The names one expression reads, or none where it does not parse. */
-function namesOf(expr: string): readonly string[] {
-  try {
-    return NAMES.compile(expr).names;
-  } catch {
-    return [];
-  }
-}
-
 /** The device quantities that read a small-signal property: the properties themselves and every
  *  derived quantity any of whose forms reads one, directly or through another. */
 const SMALL_SIGNAL_READERS: ReadonlySet<string> = (() => {
@@ -327,34 +317,20 @@ const SMALL_SIGNAL_READERS: ReadonlySet<string> = (() => {
 })();
 
 /**
- * Each solved value anywhere in the tree whose own relation reads a small-signal property — a
- * device's directly, or through the sheet's equations, or through a block's provided value — by
- * path (`amp.L_x`). Held in this view, such a value would move with the property in the hardware.
+ * Each solved value anywhere in the tree whose own relation reads a small-signal property, by path
+ * (`amp.L_x`): a transistor's directly, or through equations and what one sheet gives another. Held
+ * in this view, such a value would move with the property in the hardware.
  */
-export function solvedReads(doc: SheetDoc, path = ''): string[] {
-  const out: string[] = [];
-  const reads = (d: SheetDoc, name: string, seen: Set<string>): boolean => {
-    if (seen.has(name)) return false;
-    seen.add(name);
-    if (SMALL_SIGNAL_READERS.has(name)) return true;
-    const eq = d.equations?.find((e) => e.name === name);
-    if (eq) return namesOf(eq.expr).some((n) => reads(d, n, seen));
-    const sep = name.indexOf('__');
-    if (sep > 0) {
-      const child = d.blocks?.find((b) => b.name === name.slice(0, sep))?.doc;
-      if (child) return reads(child, name.slice(sep + 2), new Set());
-    }
-    return false;
+function solvedReads(doc: SheetDoc): string[] {
+  const { graph } = treeOf(linesOf(doc));
+  const solves = (x: StructureRelation | undefined): boolean => x?.kind === 'constraint';
+  const reads = (id: string): readonly string[] => {
+    const by = relationsOf(graph).get(id);
+    return partsOf(id).kind === 'device' || solves(by) ? [] : (by?.reads ?? []);
   };
-  for (const p of doc.params) {
-    if (!engineSolved(p)) continue;
-    const rel = solvedRelation(p);
-    if (!rel) continue;
-    const seen = new Set<string>();
-    if ([...namesOf(rel.lhs), ...namesOf(rel.rhs)].some((n) => reads(doc, n, seen)))
-      out.push(childPath(path, p.name));
-  }
-  for (const b of doc.blocks ?? [])
-    if (b.doc) out.push(...solvedReads(b.doc, childPath(path, b.name)));
-  return out;
+  const small = (id: string): boolean =>
+    partsOf(id).kind === 'device' && SMALL_SIGNAL_READERS.has(partsOf(id).name);
+  return graph.relations
+    .filter((x) => solves(x) && [...reach(x.reads, reads)].some(small))
+    .map((x) => x.about);
 }

@@ -40,9 +40,10 @@ export interface TableMeta {
   readonly simulator?: string;
   readonly date?: string;
   readonly polarity?: Polarity;
-  readonly AVT?: number; // Pelgrom threshold-mismatch constant [V·m]
-  readonly ABETA?: number; // Pelgrom current-factor constant [m]
+  readonly AVT?: number; // Pelgrom threshold-mismatch coefficient of a matched pair [V·m]
+  readonly ABETA?: number; // Pelgrom current-factor coefficient of a matched pair [m]
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
+  readonly EF?: number; // slope of the flicker noise along frequency: S(f) = S(1 Hz)/f^EF
   readonly drawingGrid?: number; // step a length can be drawn in [m]
   /**
    * The identity fields the importer filled in because the file did not declare them: `device`
@@ -55,6 +56,13 @@ export interface TableMeta {
    * Absent when nothing was filled in.
    */
   readonly filled?: readonly FilledField[];
+  /**
+   * What the importer found the gate capacitance columns (`cgg`, `cgs`, `cgd`) to hold: `channel`
+   * where they leave out the overlap at the gate's edges, so every figure read from them is off
+   * (see gateCapacitance). Absent where they hold the total, and where the table cannot show it,
+   * which QA says.
+   */
+  readonly gateCapacitance?: 'channel';
   /** The condition dimensions of the import that the file did not declare and that have no fill,
    *  so the table's condition leaves them out and QA warns. Absent when none was left out. */
   readonly unset?: readonly string[];
@@ -150,10 +158,10 @@ export interface QAWarning {
 
 /**
  * What one error finding is about, by its kind:
- *  - `decision`: the sheet's statements leave values without one decision (`missing`), a solved
- *    or held param without a range to search in (`range`), with two
- *    (`twice`), or in a loop no statement solves (`loop`); the names it is about. `sizes` where the
- *    value is a typed voltage that carries no class: the devices whose sizing reads it.
+ *  - `decision`: the sheet's statements leave values without one decision (`missing`), or a solved
+ *    param with a relation that does not move with it (`unmoved`), a solved or held param without a
+ *    range to search in (`range`), or a param with two (`twice`); the names it is about. `sizes`
+ *    where the value is a typed voltage that carries no class: the devices whose sizing reads it.
  *  - `netlist`: a problem of the netlist check, and the wires and devices it names.
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
  *    writes it (absent where the field is missing), and for a field that maps names (a block's
@@ -162,7 +170,7 @@ export interface QAWarning {
 export type FindingAbout =
   | {
       readonly kind: 'decision';
-      readonly decision: 'missing' | 'range' | 'twice' | 'loop';
+      readonly decision: 'missing' | 'unmoved' | 'range' | 'twice';
       readonly names: readonly string[];
       readonly sizes?: readonly string[];
     }
@@ -378,6 +386,9 @@ export interface DerivedFallback {
   readonly expr: string;
   /** What reading the quantity this way costs, in a clause the note ends with. */
   readonly says: string;
+  /** Set where most results on a table do not read the quantity: the note is then given only where
+   *  something reads it (see readerNotes), and not on each sizing. */
+  readonly whereRead?: true;
 }
 
 /** Definition of a derived quantity as an expression over the base namespace. */

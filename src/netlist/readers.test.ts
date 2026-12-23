@@ -9,17 +9,33 @@ import { equationsAt } from './readers';
 const doc = {
   title: 'readers',
   polarity: 'n',
-  params: [{ name: 'I', value: 1e-6, unit: 'A', role: 'spec' }],
+  params: [
+    { name: 'I', value: 1e-6, unit: 'A', role: 'spec' },
+    { name: 'C_load', value: 1e-12, unit: 'F', role: 'spec' },
+  ],
   givens: {},
   blocks: [
+    {
+      name: 'other',
+      doc: {
+        title: 'other',
+        polarity: 'n',
+        params: [],
+        givens: {},
+        provides: ['gds'],
+        equations: [],
+        checks: [],
+      },
+    },
     {
       name: 'm',
       params: { g: '2*other__gds' },
       doc: {
         title: 'm',
         polarity: 'n',
-        params: [],
+        params: [{ name: 'g', value: 1e-6, unit: 'S', role: 'spec' }],
         givens: {},
+        provides: ['gm', 'vgs', 'cdb', 'Rout'],
         equations: [
           { name: 'Rout', expr: '1/gds' },
           { name: 'half', expr: 'Rout/2' },

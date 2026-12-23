@@ -53,7 +53,7 @@ test('headroom: one row gives the transistor closest to its limit in mV, and ope
   // The line under the title gives the same number, and its name opens the row.
   const line = sp.locator('[data-verdict-sentence]');
   await expect(line).toContainText(
-    /^\s*Feasible at tt\s+tightest GBW \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
+    /^\s*Feasible at tt\s+tightest phase margin \+\d+\u00a0%\s+least headroom tail\s+\d+\u00a0mV\s*$/,
   );
   const least = line.locator('[data-least-headroom]');
   await expect(least).toHaveAttribute('title', /CM_dc\s=\s900\u00a0mV/);

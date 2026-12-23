@@ -238,6 +238,7 @@ describe('validate: recognized headers it could not read', () => {
       AVT: '5m',
       abeta: '1%um',
       FCO: '2meg',
+      EF: '0',
       polarity: 'pmos4',
       type: 'core',
     });
@@ -246,11 +247,13 @@ describe('validate: recognized headers it could not read', () => {
       ['AVT', 'info'],
       ['abeta', 'info'],
       ['FCO', 'info'],
+      ['EF', 'warning'],
       ['polarity', 'warning'],
       ['type', 'warning'],
     ]);
     expect(got[0].message).toContain('read at 27\u00a0°C');
-    expect(got[4].message).toContain('declares no polarity');
+    expect(got[4].message).toContain('flicker noise is taken to fall as 1/f');
+    expect(got[5].message).toContain('declares no polarity');
   });
 
   it('says the temperature header could not be read, not that there was none', () => {
@@ -511,10 +514,17 @@ describe('validate: gds along vds', () => {
 
   it('says nothing about a check the demo table can run', () => {
     const swept = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.05 } });
-    expect(validate(swept).some((x) => x.rule === 'not-checked')).toBe(false);
+    // It stores no cgd, so what its cgg holds is the one thing left open.
+    const overlap = [
+      'cgd',
+      'not checked: whether cgg, cgs and cgd include the overlap capacitance — ' +
+        'the table has no cgd column',
+    ];
+    expect(skipped(swept)).toEqual([overlap]);
     // The default demo device sweeps no vds, so the check of gds along vds is the one it cannot run.
     expect(skipped(generateDemoDevice())).toEqual([
       ['vds', NOT_CHECKED + 'the table has no vds axis'],
+      overlap,
     ]);
   });
 });
@@ -754,6 +764,22 @@ describe('validate: the bias sweeps a table does not carry', () => {
 });
 
 describe('validate: deepened sign / noise / gamma checks', () => {
+  it('flags a flicker slope no device has, from its column or its header', () => {
+    const cols = { gm: [1e-3, 1e-3, 1e-3], id: [1e-3, 2e-3, 3e-3] };
+    const vgs = [axis('vgs', [0.1, 0.2, 0.3])];
+    const said = (t: DeviceTable) =>
+      validate(t)
+        .filter((x) => x.rule === 'ef-range')
+        .map((x) => [x.severity, x.message.split(',')[0]]);
+    expect(said(makeTable(vgs, { ...cols, ef: [0.9, 1.1, 0.8] }))).toEqual([]);
+    expect(said(makeTable(vgs, { ...cols, ef: [0.9, 11, 0.8] }))).toEqual([
+      ['warning', 'the flicker slope ef has 1 value(s) outside [0.5'],
+    ]);
+    const plain = makeTable(vgs, cols);
+    expect(said({ ...plain, meta: { ...plain.meta, EF: 0.9 } })).toEqual([]);
+    expect(said({ ...plain, meta: { ...plain.meta, EF: 9 } })).toHaveLength(1);
+  });
+
   it('flags a negative gds value', () => {
     const t = makeTable([axis('vgs', [0.1, 0.2, 0.3])], {
       gm: [1e-3, 1e-3, 1e-3],

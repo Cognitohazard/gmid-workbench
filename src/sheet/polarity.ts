@@ -4,7 +4,7 @@
 // bound to that device, and the run says so. A binding the designer wrote is never changed.
 
 import type { DeviceTable, QAWarning } from '../types';
-import { MAX_BLOCK_DEPTH, PATH_SEP, type SheetDoc } from './types';
+import { MAX_BLOCK_DEPTH, PATH_SEP, sameStructure, type SheetDoc } from './types';
 import {
   belowOf,
   formatOf,
@@ -127,7 +127,9 @@ export function bindLinesByPolarity(
         : { ...member, device, doc: inner };
     });
   };
-  return { doc: walk(sheet, parent, '', 0), bound, open };
+  const doc = walk(sheet, parent, '', 0);
+  if (doc !== sheet) sameStructure(doc, sheet);
+  return { doc, bound, open };
 }
 
 /** The process a table declares (`# pdk:`), as the bench groups devices by it. */

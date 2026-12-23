@@ -7,10 +7,12 @@
 
 import {
   devicePropertySensitivities,
+  feasibleRange,
   foundFor,
   inputRanges,
   projectingResolver,
   runConditions,
+  searchedRanges,
   searchLengths,
   sameCondition,
   sheetSensitivities,
@@ -26,6 +28,7 @@ import {
   type ConditionSweep,
   type DeviceLookup,
   type DeviceTable,
+  type FeasibleRange,
   type FindProgress,
   type FindResult,
   type InputRange,
@@ -38,11 +41,13 @@ import {
   type SheetRefIndex,
   type SheetSensitivity,
   type SheetSweep2,
+  type SearchedRange,
   type PropertySensitivities,
   type TableErrorOf,
 } from '@gmid/mostab-core';
 
-interface FindJob<K> {
+/** A job at every condition of a run. */
+interface RunJob<K> {
   kind: K;
   doc: SheetDoc;
   keys: ConditionKey[];
@@ -60,8 +65,11 @@ interface FindJob<K> {
  *    given a different `base`, sized at `base` and held there (`sweepAtCondition`);
  *  - `sweep2`: the 2-D feasibility map at one condition — like `sweep`, it checks the operating
  *    range only when `range` says so (the panel's switch, off by default);
- *  - `sens`: the sensitivity readout at one condition — how each check and each result moves with
- *    each decision of the designer;
+ *  - `sens`: how each check and each result moves with each choice of the designer, at one condition
+ *    (`sheetSensitivities`);
+ *  - `searched`: where the feasible range of each choice is looked for, at the conditions of the run
+ *    (`searchedRanges`). It takes one evaluation at most;
+ *  - `feasible`: the feasible range of one choice at those conditions (`feasibleRange`);
  *  - `props`: how each result leans on each small-signal property of each device, at one
  *    condition, with the design held;
  *  - `errors`: how far the results at one condition can be off because of the spacing of the table
@@ -74,9 +82,11 @@ interface FindJob<K> {
  * Every job carries the solver settings it runs under, so a changed setting is a different job.
  */
 export type SheetJob =
-  | { kind: 'run'; doc: SheetDoc; keys: ConditionKey[]; base?: ConditionKey; settings: Settings }
-  | FindJob<'find'>
-  | FindJob<'findwhy'>
+  | RunJob<'run'>
+  | RunJob<'find'>
+  | RunJob<'findwhy'>
+  | RunJob<'searched'>
+  | (RunJob<'feasible'> & { param: string })
   | {
       kind: 'sweep';
       doc: SheetDoc;
@@ -106,8 +116,6 @@ export type SheetJob =
       doc: SheetDoc;
       at: ConditionKey;
       check?: string;
-      /** The knobs to probe; every choice knob where absent. */
-      params?: readonly string[];
       settings: Settings;
     }
   | { kind: 'props'; doc: SheetDoc; at: ConditionKey; settings: Settings }
@@ -146,6 +154,8 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'run':
     case 'find':
     case 'findwhy':
+    case 'searched':
+    case 'feasible':
       return job.base ? [...job.keys, job.base] : [...job.keys];
     case 'sweep':
     case 'errors':
@@ -164,6 +174,8 @@ export interface JobResults {
   run: ConditionRun[];
   find: FindResult;
   findwhy: FindResult;
+  searched: Map<string, SearchedRange | undefined>;
+  feasible: FeasibleRange;
   sweep: ConditionSweep | null;
   sweep2: SheetSweep2 | null;
   sens: SheetSensitivity[] | null;
@@ -210,6 +222,12 @@ export function runJob(
         searched = searchLengths(...asked, { settings, onProgress });
       return job.kind === 'find' ? searched.result : searched.reasons();
     }
+    case 'searched':
+      return searchedRanges(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
+    case 'feasible':
+      return feasibleRange(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
+        settings,
+      });
     case 'sweep': {
       const t = at(job.at);
       if (!t) return null;
@@ -251,7 +269,6 @@ export function runJob(
             refs,
             settings,
             ...(job.check !== undefined ? { check: job.check } : {}),
-            ...(job.params ? { params: job.params } : {}),
           })
         : null;
     }

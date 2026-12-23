@@ -1,6 +1,6 @@
 {
   "title": "5T OTA",
-  "description": "The five-transistor OTA, biased from the TAIL NODE and entered from the COMMON MODE, and drawn at rest: the feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. Internally the tail node is the one free bias variable: the pair's source sits at $V_{tail}$, so both of its transistors have $V_{tail}$ as their body bias and a drain-source voltage measured up from it — to the output on one side, to the load's diode node on the other — and every device is read straight out of the table. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares that reference's gate and width, so what it delivers is $I_{tail}$ less the mirror's drain-voltage error; the pair's two transistors are one width, each carrying its own part of what the tail delivers, so the two add up to it; the load's diode side carries the diode-side transistor's current; and the load mirror's output side shares its diode side's gate, so what it returns to the output is read from the table at its own drain voltage. The mirror's current error is the one thing solved besides the tail node: a design constraint solves it so that the currents at the output node balance — the output-side transistor takes exactly what the mirror's output side returns, so the pair's two currents differ by exactly the mirror's error in amperes, $I_{mir,err}$. Wherever the output does not sit one load $V_{GS}$ below the supply, the mirror's two sides and the pair's two drains sit at different voltages, the mirror's error is not zero, and the two pair transistors need different gate-source voltages for their currents. That difference is the input offset the feedback has to apply to hold the output, and the sheet reports it directly as the systematic offset. Held fixed and asked about at another process condition, the design therefore moves as the silicon would — one programmed current, with every other device following it through a shared gate or a shared node. Externally the designer types the common mode the application presents: $CM_{in}$, the tail node plus the mean of the two gate-source voltages, rises monotonically with the tail node, so a second design constraint has the engine search $V_{tail}$ inside its stated range until the produced common mode equals $CM_{dc}$ — a search that keeps the answer enclosed and owes nothing to a starting guess. Every bias gate is drawn — the tail device on the bias reference's gate, the mirror's output side on its diode side's — so the only ports are the two input gates, which the application drives. Sweep $CM_{dc}$ to trace the common-mode axis. Gain falls as the common mode rises, because lifting the tail node squeezes the pair's own $v_{ds}$, but it is the pair's diode-side transistor, whose drain sits one load $V_{GS}$ below the supply, that runs out first: its saturation check ends the usable common-mode range while the gain still has room (on a sky130 tt realization at 1.40 V, where the gain is 34.9 against 15).",
+  "description": "The five-transistor OTA, biased from the TAIL NODE and entered from the COMMON MODE, and drawn at rest: the feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. Internally the tail node is the one free bias variable: the pair's source sits at $V_{tail}$, so both of its transistors have $V_{tail}$ as their body bias and a drain-source voltage measured up from it — to the output on one side, to the load's diode node on the other — and every device is read straight out of the table. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares that reference's gate and width, so what it delivers is $I_{tail}$ less the mirror's drain-voltage error; the pair's two transistors are one width, each carrying its own part of what the tail delivers, so the two add up to it; the load's diode side carries the diode-side transistor's current; and the load mirror's output side shares its diode side's gate, so what it returns to the output is read from the table at its own drain voltage. The mirror's current error is the one thing solved besides the tail node: a design constraint solves it so that the currents at the output node balance — the output-side transistor takes exactly what the mirror's output side returns, so the pair's two currents differ by exactly the mirror's error in amperes, $I_{mir,err}$. Wherever the output does not sit one load $V_{GS}$ below the supply, the mirror's two sides and the pair's two drains sit at different voltages, the mirror's error is not zero, and the two pair transistors need different gate-source voltages for their currents. That difference is the input offset the feedback has to apply to hold the output, and the sheet reports it directly as the systematic offset. Held fixed and asked about at another process condition, the design therefore moves as the silicon would — one programmed current, with every other device following it through a shared gate or a shared node. Externally the designer types the common mode the application presents: $CM_{in}$, the tail node plus the mean of the two gate-source voltages, rises monotonically with the tail node, so a second design constraint has the engine search $V_{tail}$ inside its stated range until the produced common mode equals $CM_{dc}$ — a search that keeps the answer enclosed and owes nothing to a starting guess. Every bias gate is drawn — the tail device on the bias reference's gate, the mirror's output side on its diode side's — so the only ports are the two input gates, which the application drives. Sweep $CM_{dc}$ to trace the common-mode axis. Gain falls as the common mode rises, because lifting the tail node squeezes the pair's own $v_{ds}$, but it is the pair's diode-side transistor, whose drain sits one load $V_{GS}$ below the supply, that runs out of headroom first. As it nears the edge of saturation, the systematic offset grows, so the offset target ends the usable common-mode range while the gain still has room (on a sky130 tt realization above 1.42 V, where the gain is 48 against 15).",
   "polarity": "n",
   "params": [
     {
@@ -34,7 +34,7 @@
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
-      "note": "unity-gain bandwidth target into the 2 pF load: a single-stage OTA with a 20 uA tail at moderate inversion lands in the high single-digit megahertz. An example, to be replaced with the design's own spec"
+      "note": "unity-gain bandwidth target into the 2 pF load: a single-stage OTA with a 20 uA tail at moderate inversion lands near 10 MHz. An example, to be replaced with the design's own spec"
     },
     {
       "name": "SR_target",
@@ -52,7 +52,7 @@
       "unit": "V/sqrt(Hz)",
       "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
-      "note": "input-referred thermal density budget, set above the 28 nV/rtHz floor a sky130 tt realization of this OTA shows in simulation. The equation reads each device's noise from the tables where they carry it and lands at 28.4 nV/rtHz on that realization; the gamma = 1 estimate a table without stored noise gets, body effect included, would read 25.0 nV/rtHz at the same operating points. Clearing only the estimate is how a spec looks closable and is not; tighten this and the sweep shows what the noise really costs"
+      "note": "input-referred thermal density budget, set above the 24.3 nV/rtHz floor a sky130 tt realization of this OTA shows in simulation. The equation reads each device's noise from the tables where they carry it and lands at 24.3 nV/rtHz on that realization; the gamma = 1 estimate a table without stored noise gets, body effect included, would read 22.2 nV/rtHz at the same operating points. Clearing only the estimate is how a spec looks closable and is not; tighten this and the sweep shows what the noise really costs"
     },
     {
       "name": "vos_target",
@@ -60,7 +60,15 @@
       "value": 10e-3,
       "unit": "V",
       "role": "spec",
-      "note": "input offset budget, 1 sigma. Half-micron devices at 20 uA are SMALL (about 1.8 um x 0.5 um here), so the generic Pelgrom coefficient puts the spread near 9 mV — offset is the 5T's area tax, and shrinking this budget is what forces bigger devices. The systematic part is reported as its own equation and is not charged against this budget"
+      "note": "the largest input offset: the random offset at the typed number of sigmas, plus the systematic offset. The gate areas of the pair and the mirror set the random part, so a tighter target needs larger devices"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "CM_lo",
@@ -68,7 +76,7 @@
       "value": 1.0,
       "unit": "V",
       "role": "spec",
-      "note": "input CM range the application presents, low end. The CM_dc operating axis re-evaluates the whole sheet here, so this claim is CHECKED at every evaluation, on the design this run produced — the sweep shows the widest range that would close (from 0.96 V up to 1.39 V on a sky130 tt realization at the shipped choices: below it the tail device leaves saturation, and above it the pair's diode-side transistor does). The axis checks the ENDPOINT; the interior is the sweep's to show",
+      "note": "input CM range the application presents, low end. The CM_dc operating axis re-evaluates the whole sheet here, so this claim is CHECKED at every evaluation, on the design this run produced — the sweep shows the widest range that would close (from 0.86 V up to 1.42 V on a sky130 tt realization at the shipped choices: below it the tail device leaves saturation, and above it the offset passes its target). The axis checks the ENDPOINT; the interior is the sweep's to show",
       "class": "independent"
     },
     {
@@ -114,7 +122,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -122,7 +130,7 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "V_tail",
@@ -160,7 +168,7 @@
     {
       "name": "gm_id_in",
       "label": "gm/ID of in",
-      "value": 12,
+      "value": 16,
       "min": 6,
       "max": 18,
       "unit": "1/V",
@@ -170,7 +178,7 @@
     {
       "name": "gm_id_ld",
       "label": "gm/ID of ld",
-      "value": 8,
+      "value": 13,
       "min": 4,
       "max": 14,
       "unit": "1/V",
@@ -190,7 +198,7 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 0.5e-6,
+      "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -199,7 +207,7 @@
     {
       "name": "L_ld",
       "label": "L of ld",
-      "value": 0.5e-6,
+      "value": 0.6e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -370,7 +378,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "W", "vnth_m", "cgg"]
+        "provides": ["gm", "vgs", "W", "vnth_m", "cgg", "gds"]
       },
       "params": {
         "I_side": "tail__id*(1 - mir_err)/2",
@@ -435,7 +443,7 @@
         },
         "equations": [],
         "checks": [],
-        "provides": ["gm", "vgs", "vdsat", "id", "vnth_m", "cgg"]
+        "provides": ["gm", "vgs", "vdsat", "id", "vnth_m", "cgg", "gds"]
       },
       "params": {
         "W_i": "in__W",
@@ -507,16 +515,22 @@
       "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two pair transistors' gate-source voltages, the voltage the two inputs sit about. It rises monotonically with the tail node — which is why the design constraint that places the tail node from $CM_{dc}$ is a well-posed one-unknown search"
     },
     {
+      "name": "Ai",
+      "expr": "ld__gm/(ldr__gm + ldr__gds + inr__gds)",
+      "unit": "1",
+      "note": "small-signal current gain of the load mirror: its output device's $g_m$ over the conductance of its diode node, which is the diode device's $g_m$ and gds and the gds of the pair transistor on it"
+    },
+    {
       "name": "gm_pair",
-      "expr": "(inr__gm*ld__gm/ldr__gm + in__gm)/2",
+      "expr": "(inr__gm*Ai + in__gm)/2",
       "unit": "S",
-      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the mirror load, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
+      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the mirror load, at the current gain Ai, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
     },
     {
       "name": "Rout",
-      "expr": "1/(in__gds + ld__gds)",
+      "expr": "1/(ld__gds + in__gds*(1 + Ai)/2)",
       "unit": "ohm",
-      "note": "the resistance this OTA presents at its output — the two output-node conductances in parallel, the output-side pair transistor's and the mirror output device's, both read at $V_{out,dc}$. The gain below assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
+      "note": "the resistance this OTA presents at its output: the mirror output device's conductance in parallel with that of the output-side pair transistor, both read at $V_{out,dc}$. The current that the output drives through the pair transistor's gds enters the tail node and returns half through each pair transistor. The diode-side half comes back to the output through the mirror, at the gain Ai, so that gds counts (1 + Ai)/2 times. The gain below assumes a capacitive load, so nothing here models a resistive one; this equation is what a composing parent checks its own loading against"
     },
     {
       "name": "Av",
@@ -562,9 +576,9 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (ldr__vnth_m*ld__gm/gm_pair)^2 + (ld__vnth_m*ld__gm/gm_pair)^2)",
+      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + (ldr__vnth_m*ldr__gm*Ai/gm_pair)^2 + (ld__vnth_m*ld__gm/gm_pair)^2)",
       "unit": "V/sqrt(Hz)",
-      "note": "both pair transistors and both mirror devices contribute, each at its own density: vn_inr^2 + vn_in^2 + (vn_ldr*gm_ld/gm_pair)^2 + (vn_ld*gm_ld/gm_pair)^2. A pair transistor's noise is in series with its own input, so it enters as it is; a mirror device's is a current at the output, referred back through the pair's transconductance. The diode side's noise current reaches the output through the mirror, as the diode side's half of the signal does in gm_pair, so its gm_ldr is multiplied by the mirror's gain gm_ld/gm_ldr, which leaves gm_ld. Each side of the pair and of the mirror is read separately because the two sides sit at different drain voltages; counting all four devices is the simulation-verified two-sided total"
+      "note": "both pair transistors and both mirror devices contribute, each at its own density: vn_inr^2 + vn_in^2 + (vn_ldr*gm_ldr*Ai/gm_pair)^2 + (vn_ld*gm_ld/gm_pair)^2. A pair transistor's noise is in series with its own input, so it enters as it is; a mirror device's is a current at the output, referred back through the pair's transconductance. The diode side's noise current reaches the output through the mirror, as the diode side's half of the signal does in gm_pair, so its gm_ldr is multiplied by the mirror's gain Ai. Each side of the pair and of the mirror is read separately because the two sides sit at different drain voltages; counting all four devices is the simulation-verified two-sided total"
     },
     {
       "name": "vos",
@@ -582,7 +596,13 @@
       "name": "vos_sys",
       "expr": "abs(inr__vgs - in__vgs)",
       "unit": "V",
-      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. Two differences are in it, both read from the table. The mirror's output side shares the diode side's gate but sits at $V_{DD} - V_{out,dc}$ while the diode side sits at its own diode drop, so it returns a different current than the diode side carries, and the output-side transistor has to carry that current instead of an even share. The pair's two transistors share a width and a source but not a drain — the diode-side drain sits one load $V_{GS}$ below the supply and the output-side drain at $V_{out,dc}$ — so even at equal currents they would need different gate-source voltages. The two differences always push the same way, and both are zero when the output sits one load $V_{GS}$ below the supply. Reported only; no check reads it"
+      "note": "input-referred systematic offset — the difference of the two pair transistors' gate-source voltages at rest, read directly: the input offset the feedback holding the output at $V_{out,dc}$ has to apply. Two differences are in it, both read from the table. The mirror's output side shares the diode side's gate but sits at $V_{DD} - V_{out,dc}$ while the diode side sits at its own diode drop, so it returns a different current than the diode side carries, and the output-side transistor has to carry that current instead of an even share. The pair's two transistors share a width and a source but not a drain — the diode-side drain sits one load $V_{GS}$ below the supply and the output-side drain at $V_{out,dc}$ — so even at equal currents they would need different gate-source voltages. The two differences always push the same way, and both are zero when the output sits one load $V_{GS}$ below the supply. The offset target counts it in full, on top of the random offset"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos + vos_sys",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset, plus the systematic offset"
     },
     {
       "name": "tail_headroom",
@@ -650,7 +670,7 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target"
     },

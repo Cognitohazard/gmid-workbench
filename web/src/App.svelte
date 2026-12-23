@@ -16,6 +16,7 @@
     tableFallbacks,
     noiseSource,
     readsGamma,
+    withGateCapacitance,
     unreadHeader,
     formatQuantity,
     temperatureText,
@@ -356,8 +357,9 @@
           skip(key, raw, 'not a readable table', importedAt);
           continue;
         }
-        // A table stored before the importer recorded what it filled in says what it can.
-        const dt = withRecordedFill(raw);
+        // A table stored before the importer recorded what it filled in, or what its gate
+        // capacitance columns hold, says what it can.
+        const dt = withGateCapacitance(withRecordedFill(raw));
         const uid = tableUid(dt);
         found.add(uid);
         if (have.has(uid)) {

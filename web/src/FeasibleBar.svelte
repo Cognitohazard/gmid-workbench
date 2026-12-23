@@ -1,0 +1,124 @@
+<script lang="ts">
+  // The feasible range of a choice, on a bar over the range where it was looked for. Clear is
+  // feasible, grey is not, and hatched was not calculated. A bracket is a limit, and an end without one
+  // is an end of the bar. Two limits that cross face away from each other, with a gap between them.
+  import type { FeasibleRange, SearchedRange } from '@gmid/mostab-core';
+  import BarTrack from './BarTrack.svelte';
+  let {
+    spoken,
+    value,
+    typed,
+    searched,
+    range,
+    ask,
+    onAsk,
+  }: {
+    /** The bar in words, for a reader who does not see it. */
+    spoken: string;
+    /** The present value. */
+    value: number;
+    /** Whether the designer typed it, and not a search. */
+    typed: boolean;
+    /** The range that the bar covers, where it is known. */
+    searched: SearchedRange | undefined;
+    /** Undefined while it is not calculated. */
+    range: FeasibleRange | undefined;
+    /** What a click on the bar does while the range is not calculated. Undefined where it does nothing. */
+    ask: string | undefined;
+    onAsk: () => void;
+  } = $props();
+
+  const END_WORDS = {
+    range: 'end of your range',
+    table: 'end of the table',
+    sweep: 'end of the sweep range',
+  } as const;
+
+  /** A value as a place on the bar, in percent. */
+  const at = (v: number): number => {
+    if (!searched) return 50;
+    const { lo, hi, scale } = searched;
+    const part = scale === 'log' ? Math.log(v / lo) / Math.log(hi / lo) : (v - lo) / (hi - lo);
+    return Math.min(Math.max(100 * part, 0), 100);
+  };
+  type Span = { kind: 'removed' | 'allowed' | 'open' | 'gap'; from: number; to: number };
+  const conflict = $derived(range?.none?.why === 'conflict' ? range.none : undefined);
+  const gap = $derived(
+    conflict && ([at(conflict.far.to ?? NaN), at(conflict.near.from ?? NaN)] as const),
+  );
+  const spans = $derived.by((): Span[] => {
+    if (!searched || !range) return [{ kind: 'open', from: 0, to: 100 }];
+    if (gap)
+      return [
+        { kind: 'removed', from: 0, to: gap[0] },
+        { kind: 'gap', from: gap[0], to: gap[1] },
+        { kind: 'removed', from: gap[1], to: 100 },
+      ];
+    if (!range.ends) return [{ kind: 'removed', from: 0, to: 100 }];
+    const [lo, hi] = range.ends;
+    // Beyond an end, the limit was asked up to the value where it passes again, and no further.
+    const beyond = ({ again, fails }: typeof lo, end: number): number =>
+      again === undefined ? end : at(fails ?? again);
+    const [low, high] = [beyond(lo, 0), beyond(hi, 100)];
+    return (
+      [
+        { kind: 'open', from: 0, to: low },
+        { kind: 'removed', from: low, to: at(lo.at) },
+        { kind: 'allowed', from: at(lo.at), to: at(hi.at) },
+        { kind: 'removed', from: at(hi.at), to: high },
+        { kind: 'open', from: high, to: 100 },
+      ] satisfies Span[]
+    ).filter((s) => s.to > s.from);
+  });
+  const brackets = $derived.by(() => {
+    if (gap)
+      return [
+        { x: gap[0], opens: 'left' as const },
+        { x: gap[1], opens: 'right' as const },
+      ];
+    const [lo, hi] = range?.ends ?? [];
+    return [
+      ...(lo?.by ? [{ x: at(lo.at), opens: 'right' as const }] : []),
+      ...(hi?.by ? [{ x: at(hi.at), opens: 'left' as const }] : []),
+    ];
+  });
+  /** What stands at each end of the bar where no requirement ends the range before it. */
+  const free = $derived([0, 1].map((k) => searched && range?.ends && !range.ends[k].by));
+</script>
+
+<div class="fbar" data-feasible-bar={range ? '' : 'open'}>
+  <BarTrack {spoken} {spans} {brackets} here={searched && at(value)} {typed} />
+  {#if ask !== undefined}
+    <button type="button" class="over" aria-label={ask} title={ask} onclick={onAsk}></button>
+  {:else}
+    {#each free as f, k (k)}
+      {#if f && searched}<span class="end" class:hi={k === 1} title={END_WORDS[searched.ends[k]]}
+        ></span>{/if}
+    {/each}
+  {/if}
+</div>
+
+<style>
+  .fbar {
+    --removed: var(--tint);
+    --bracket: var(--ink);
+    position: relative;
+    /* Half the diamond, so it is whole at both ends. */
+    padding: 0 0.5rem;
+  }
+  .over {
+    position: absolute;
+    inset: -0.25rem 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .end {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 1.25rem;
+  }
+  .end.hi {
+    inset: 0 0 0 auto;
+  }
+</style>

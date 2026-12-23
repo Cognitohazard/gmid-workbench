@@ -1,28 +1,12 @@
 # Updating a sheet or a script for the current format
 
-This page tells you what to change in a sheet file or a Node script that was written for an earlier format. [docs/sheet-format.md](sheet-format.md) specifies the current format. [Scripting the core](../README.md#scripting-the-core) shows how to run the core from Node. The examples on this page use `refs`, an index of the sheet library that `buildSheetRefIndex` makes.
+This page tells you what to change in a sheet file or a Node script that was written for an earlier format. [docs/sheet-format.md](sheet-format.md) specifies the current format. [Scripting the core](../README.md#scripting-the-core) shows how to run the core from Node.
 
 ## Add the wiring to a sheet without a format version
 
 The tool still reads a sheet that has no `formatVersion`. It refuses each transistor in that sheet until the sheet names the nodes of the transistor. It also refuses each solved param that has no range. When you run the sheet, the result lists each missing item first, before anything that depends on it.
 
-The core can draft the wiring from the givens of the sheet. Treat the draft as a starting point that you correct. Only a diode connection is certain. The core infers each other connection from two terminals that the sheet writes at the same voltage. If the sheet includes other sheets by reference, resolve it first, so that the draft covers the children too.
-
-```js
-import {
-  applyWiringProposal,
-  formatWiringProposal,
-  proposeWiring,
-  resolvedSheet,
-} from './dist/index.js';
-
-const tree = resolvedSheet(oldSheet, refs).doc; // oldSheet is the sheet that you update
-const proposal = proposeWiring(tree);
-console.log(formatWiringProposal(proposal)); // each node marked certain, inferred or unknown
-const copy = applyWiringProposal(tree, proposal); // format version 2; the input is untouched
-```
-
-The copy holds each child inline. To keep a child in its own file, write the `doc` of each block back to the file that its `ref` names.
+To update the sheet, add `"formatVersion": 2` and write the nodes of each transistor. The `nodes` of a sheet or of a block name them, and `levels` gives each node voltage that you impose. A node that only one terminal names needs a voltage in `levels` or a place in `ports`. [Wiring](sheet-format.md#wiring-nodes-levels) describes these keys. No function of the core drafts the wiring, so a script cannot call `proposeWiring`, `applyWiringProposal` or `formatWiringProposal`.
 
 ## Required statements in a sheet
 
@@ -34,11 +18,13 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 **Say what sets the gate of a device in a corner check.** A device can have a gate voltage and a current but no width. In a corner check, the tool keeps its width and current, unless a `hold` balances its current. Validation gives the warning `sheet-ideal-current` when the sheet does not say which, except for a diode connection.
 
+**Give the slope of the flicker noise to a noise over a band.** `noise_rms`, and `integratedNoise` of the core, take the slope as their fifth argument. A call with four arguments gives no number, and the message says what to add. Add the `ef` of the device whose corner the call reads, for example `M1__ef`.
+
 **Check the outputs that you read from a library sheet.** The library draws bias references and cascode bias branches as child sheets. It also has no `provides` entries that nothing reads. If your sheet reads an output of a library sheet by reference, check that the name exists.
 
 ## Results in a script
 
-**A result has one verdict.** Read `verdict.verdict` of a result, where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. A script that tests `feasible` for true now tests `verdict.verdict === 'feasible'`. A sheet with a mistyped name in an equation, or with a voltage classed `assumed`, reads `undetermined`. The other results change as follows:
+**A result has one verdict.** Read `verdict.verdict` of a result, where an earlier script reads `feasible`, `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. A script that tests `feasible` for true now tests `verdict.verdict === 'feasible'`. A sheet with a mistyped name in an equation, or with a voltage classed `assumed`, reads `undetermined`. The screen shows the same word, except for a sheet that validation refuses. The screen shows `not calculated` for that sheet, and `runSheet` still gives a verdict. The other results change as follows:
 
 - A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant` for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A fourth word, `no-operating-point`, means that the tool proved that there is none. A point that was not calculated has no `verdict`. This field also replaces the function `pointState`.
 - A block has `verdict` where it is sized and `sizedVerdict` in a corner check, in place of `feasible`.
@@ -53,12 +39,16 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 **Derived figures follow the current formulas.** The thermal-noise floor includes the body effect. The formulas for cascode output resistance, margins, noise and capacitance agree with simulation. Sizing and operating points do not depend on these formulas, but figures derived from them can differ from an earlier run.
 
-**A block with failed inputs is not evaluated.** If an override of a block does not resolve, the block reports no sizing and no checks. A finding that follows from a withheld block carries the path of that block as `cause`. An info line `sheet-follow-on` comes first in the list. A finding that validation and evaluation give in the same words appears once.
+**A device of a circuit is calculated at the voltages of its nodes.** Its `vds`, `vsb` and `vgs` are differences of node voltages, and `bias` in its sizing report holds them. The sizes follow the nodes. If a voltage in the givens does not agree with the nodes, the wiring check reports the difference. If the givens state no `vsb`, the nodes give it, and `assumed` does not list `vsb`. Read `bias`, `vgs` and `id` of `sizing` where an earlier script reads `terminals` or the type `DevicePoint`. Give `runCaveats` the result alone.
+
+**A block with failed inputs is not evaluated.** If an override of a block does not resolve, the block reports no sizing and no checks. The exception is a voltage of a device that its nodes give. A finding that follows from a withheld block carries the path of that block as `cause`. An info line `sheet-follow-on` comes first in the list. A finding that validation and evaluation give in the same words appears once.
 
 **A failed search leaves no number.** Read `withheld` to find each solved param that a failed search did not find. Each such param, and each value that reads it, is missing from `values`. A script that reads one from `values` gets `undefined`. A check that reads one is `na`, and the report of a block does the same for its own search. The tool still searches each param that does not depend on the failure, and it evaluates everything that the failure does not touch.
 
 **A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the verdict of the point is `undetermined`. It is `non-compliant` only when a critical requirement that does not read the device fails. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. In a corner check, the point is also `undetermined` when a device needs a gate voltage outside its table to carry its current.
 
 **Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
+
+**Functions that say what a value depends on have new names.** Call `typedVoltages(doc)` in place of `dcInputs(doc)`. It lists the voltages classed `assumed` and the voltages with no class, each with every transistor that they feed. Call `exprProvenance(doc, level, expr)` in place of `exprRoots`. Its `cycles` list only the loops that no search closes, so an entry has no `closed`. Read the field `solvedReads` of `devicePropertySensitivities` in place of the function `solvedReads`. Call `namesOf(expr)` in place of `identifiersOf` and `expressionReads`.
 
 **Load a sheet file with `sanitizeSheet` from the core.** It brings earlier key names up to date. It names a check that has no id `check-<n>` by default.

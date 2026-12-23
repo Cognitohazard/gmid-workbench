@@ -13,7 +13,7 @@ import {
 } from '../types';
 import {
   foldNote,
-  gmIdCeiling,
+  gmIdRange,
   lookup,
   lookupByGmId,
   lookupByQuantity,
@@ -31,6 +31,9 @@ import {
   fallbackMessage,
   widthHeaderText,
   metaScalars,
+  readerNotes,
+  readsNoted,
+  type ReaderNote,
   pointScope,
   tableFallbacks,
   unavailableText,
@@ -82,6 +85,8 @@ export interface SizeResult {
   W: number;
   vgs: number;
   feasible: boolean;
+  /** The lowest and the highest gm/ID that the table gives at this length (gmIdRange). */
+  floor: number;
   ceiling: number;
   /**
    * Every base + derived quantity at the operating point, describing the SIZED device:
@@ -113,6 +118,10 @@ export interface SizeResult {
    * and temperature were declared.
    */
   fallbacks: FallbackNote[];
+  /** What the table owes to each reader of some figures (see readerNotes). A note about a figure of
+   *  the sizer's readout is also in `warnings`. A design sheet leaves it out there and says it where
+   *  a part of the sheet reads such a figure. */
+  readerNotes: ReaderNote[];
   /** The readout figures (SIZER_READOUT) this table cannot compute, each as the sentence that says
    *  which column it needs. They are also in `warnings`; a caller that does not show the readout
    *  (a design sheet) leaves them out, as it does the fallback notes. */
@@ -424,7 +433,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     }
   }
 
-  const ceiling = gmIdCeiling(q.table, L);
+  const [floor, ceiling] = gmIdRange(q.table, L);
   const feasible = gm_id <= ceiling;
   const vgs = point.vgs;
   // A device where the table gives one gm/ID at several gate voltages is said to be there, however
@@ -468,7 +477,9 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // reads it re-derived from the same scaled bases, each by the form this table reads it by.
   // Pass-through columns stay out of that scope.
   const scaledScope = pointScope(bases);
-  const quantities: Record<string, number> = { ...bases, ...passthrough };
+  // The header of the slope is read as the quantity `ef`, and is not reported beside it.
+  const { EF: _header, ...reported } = bases;
+  const quantities: Record<string, number> = { ...reported, ...passthrough };
   // Which derived quantities this point reports is decided without evaluating any: the names
   // `bases` holds are the ones a forward lookup reads (see reportsDerived).
   const has = (n: string): boolean => Object.prototype.hasOwnProperty.call(bases, n);
@@ -477,10 +488,18 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     if (stored(key)) continue; // kept as read, above
     quantities[key] = scaledScope.resolve(key) as number;
   }
+  // The slope of the flicker noise is a value of every device: a table that states none is read at
+  // the stand-in, which its note says where something reads it.
+  quantities.ef ??= scaledScope.resolve('ef') as number;
   // Which of those forms are not the definition is one fact about the table, said on every sizing
   // — and so is a temperature the table did not declare, which kT was taken at.
   const fallbacks = tableFallbacks(q.table);
   warnings.push(...fallbacks.map(fallbackMessage));
+  // The readout shows fT, and its noise over a band reads the corner fco.
+  const notes = readerNotes(q.table);
+  for (const { about, note } of notes)
+    if (['ft', 'fco'].some((key) => quantities[key] !== undefined && readsNoted(about, key)))
+      warnings.push(note);
   // A figure the readout shows that the table cannot compute is said, in the words the app shows
   // beside it, never left as an empty value.
   const unavailable: string[] = [];
@@ -543,12 +562,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     W,
     vgs,
     feasible,
+    floor,
     ceiling,
     quantities,
     passthrough: Object.keys(passthrough),
     warnings,
     unavailable,
     fallbacks,
+    readerNotes: notes,
     outside,
     ...(perturbed ? { perturbed } : {}),
   };
@@ -611,25 +632,41 @@ export function thermalNoise(gm: number, gamma?: number, tempC?: number, gmb?: n
 
 /**
  * Total input-referred noise (RMS, [V]) integrated over the band [fLo, fHi], from a
- * white thermal floor plus a 1/f flicker tail. Flicker is parameterized by its corner
- * `fc` — the frequency where flicker equals thermal — so S(f) = Sth·(1 + fc/f). Then
- *   ∫ S df = Sth·[(fHi − fLo) + fc·ln(fHi/fLo)].
+ * white thermal floor plus a flicker tail that falls as 1/f^ef. Flicker is parameterized
+ * by its corner `fc` — the frequency where flicker equals thermal — and its slope `ef`, so
+ * S(f) = Sth·(1 + (fc/f)^ef). Then
+ *   ∫ S df = Sth·[(fHi − fLo) + fc^ef·(fHi^(1−ef) − fLo^(1−ef))/(1−ef)],
+ * whose last term is fc·ln(fHi/fLo) at a slope of 1. It is evaluated in the form that stays
+ * exact near that slope, where the quotient is 0/0.
  * `sth` is the thermal PSD [V²/Hz] (= thermalNoise(gm)²). The corner is a process/bias
  * quantity supplied by the user (or table metadata); it is width-INDEPENDENT because
- * both Sth and the flicker PSD scale as 1/W. Requires sth ≥ 0, fc ≥ 0, and
+ * both Sth and the flicker PSD scale as 1/W. Requires sth ≥ 0, fc ≥ 0, ef > 0 and
  * 0 < fLo < fHi — violated preconditions throw rather than silently returning
  * NaN/Infinity (fLo = 0 would make the flicker integral diverge).
  */
-export function integratedNoise(sth: number, fc: number, fLo: number, fHi: number): number {
+export function integratedNoise(
+  sth: number,
+  fc: number,
+  fLo: number,
+  fHi: number,
+  ef: number,
+): number {
   if (!(sth >= 0)) throw new Error(`integratedNoise: sth must be >= 0, got ${sth}`);
   if (!(fc >= 0)) throw new Error(`integratedNoise: fc must be >= 0, got ${fc}`);
+  if (!(ef > 0) || !Number.isFinite(ef))
+    throw new Error(`integratedNoise: ef must be finite and > 0, got ${ef}`);
   if (!(fLo > 0) || !(fHi > fLo) || !Number.isFinite(fLo) || !Number.isFinite(fHi)) {
     throw new Error(`integratedNoise: require 0 < fLo < fHi (finite), got fLo=${fLo}, fHi=${fHi}`);
   }
-  return Math.sqrt(sth * (fHi - fLo + fc * Math.log(fHi / fLo)));
+  const span = Math.log(fHi / fLo);
+  const z = (1 - ef) * span;
+  const tail =
+    fc === 0 ? 0 : fc * (fc / fLo) ** (ef - 1) * span * (z === 0 ? 1 : Math.expm1(z) / z);
+  return Math.sqrt(sth * (fHi - fLo + tail));
 }
 
-/** Pelgrom matching coefficients (SI): A_Vth in V·m, A_β dimensionless·m. */
+/** Pelgrom matching coefficients (SI): A_Vth in V·m, A_β dimensionless·m. Both are defined for the
+ *  DIFFERENCE between the two devices of a matched pair: σ(ΔVth) = A_Vth/√(W·L). */
 export interface MismatchCoeffs {
   avth: number;
   abeta: number;
@@ -637,20 +674,22 @@ export interface MismatchCoeffs {
 
 /** Random-mismatch budget for a sized device, evaluated at its operating point. */
 export interface MismatchResult {
-  sigmaVth: number; // σ(ΔVth) of one device [V] — the area-set threshold spread
-  sigmaBeta: number; // σ(Δβ/β) of one device [1] — current-factor spread
+  sigmaVth: number; // σ(Vth) of one device [V] — the area-set threshold spread
+  sigmaBeta: number; // σ(β)/β of one device [1] — current-factor spread
   sigmaVos: number; // σ(Vos) of a matched pair, input-referred [V]
   sigmaIrel: number; // σ(ΔI/I) of ONE device at fixed VGS [1]; a mirror PAIR is √2 larger
 }
 
 /**
  * Pelgrom random-mismatch budget. σ scales as 1/√(W·L) — bigger area averages out
- * more grains — so the sized geometry sets matching, NOT the gm/ID bias. gm/ID
+ * more grains — so the sized geometry sets matching, NOT the gm/ID bias. The coefficients
+ * describe a pair, and its two devices spread independently, so one device carries 1/√2 of
+ * the pair's spread: σ(Vth) = A_Vth/√(2·W·L), and the same for β. gm/ID
  * couples the two: it refers the β-spread to the input as ΔI/gm = (Δβ/β)/(gm/ID)
  * — exact at any inversion level, not a square-law approximation — and amplifies
  * the Vth-spread into current spread. So:
- *   σ(Vos,pair) = √2 · √( σ(ΔVth)² + (σ(Δβ/β)/(gm/ID))² )   — input offset of a pair
- *   σ(ΔI/I)     = √( (gm/ID · σ(ΔVth))² + σ(Δβ/β)² )         — mirror current spread
+ *   σ(Vos,pair) = √2 · √( σ(Vth)² + (σ(β)/β/(gm/ID))² )   — input offset of a pair
+ *   σ(I)/I      = √( (gm/ID · σ(Vth))² + (σ(β)/β)² )       — current spread of one device
  * High gm/ID (low Vov) shrinks the offset's β term but grows current spread: the
  * matching-vs-bias trade the methodology makes visible. Pure; no table needed.
  * Requires W > 0, L > 0, gm_id > 0, and non-negative coefficients — violated
@@ -663,7 +702,7 @@ export function mismatch(W: number, L: number, gm_id: number, c: MismatchCoeffs)
   if (!(c.avth >= 0) || !(c.abeta >= 0)) {
     throw new Error(`mismatch: coefficients must be >= 0, got avth=${c.avth}, abeta=${c.abeta}`);
   }
-  const rtArea = Math.sqrt(W * L);
+  const rtArea = Math.sqrt(2 * W * L); // one device of the pair
   const sigmaVth = c.avth / rtArea;
   const sigmaBeta = c.abeta / rtArea;
   return {
@@ -680,10 +719,13 @@ export function mismatch(W: number, L: number, gm_id: number, c: MismatchCoeffs)
 // (noise_rms, pelgrom_vos, pelgrom_irel) instead of re-typing Pelgrom or the band
 // integral per sheet — re-typed copies drift, calls cannot. Names are prefixed by
 // domain so they cannot shadow plausible equation/param names.
-registerExprFunction('noise_rms', 4, integratedNoise, {
-  args: [undefined, 'Hz', 'Hz', 'Hz'],
-  result: 'sqrt(arg1*Hz)',
-});
+registerExprFunction(
+  'noise_rms',
+  5,
+  integratedNoise,
+  { args: [undefined, 'Hz', 'Hz', 'Hz', '1'], result: 'sqrt(arg1*Hz)' },
+  'The fifth is the slope of the flicker noise, such as ef or M1__ef',
+);
 registerExprFunction(
   'pelgrom_vos',
   5,

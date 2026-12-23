@@ -14,9 +14,10 @@ import {
   spiceNode,
   spiceText,
 } from './spice';
+import { withColumns } from '../demo';
 import { parseEng } from '../units';
 import { widthCopies } from '../device';
-import { REFS, sheet, table } from './library.fixtures';
+import { notACircuit, REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
 import type { NetlistDevice } from './spice';
 
@@ -24,6 +25,16 @@ const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
   const doc = resolveSheetRefs(sheet(path), REFS).doc;
   return { doc, res: runSheet(doc, table) };
 };
+
+/** A sized device whose sheet says that it is not a circuit, with one figure. */
+const NOT_A_CIRCUIT: SheetDoc = notACircuit({
+  title: 'one device in no circuit',
+  polarity: 'n',
+  params: [],
+  givens: { L: '0.5e-6', id: '10e-6', gm_id: '12', vds: '0.6' },
+  equations: [{ name: 'A0', expr: 'gm/gds' }],
+  checks: [],
+});
 
 describe('sizedNetlist', () => {
   it('lists every device of a composed sheet on the top sheet’s nodes, with the sizing’s geometry', () => {
@@ -114,15 +125,16 @@ describe('sizedNetlist', () => {
   });
 
   it('gives a sheet that is not a circuit its figures and nothing else', () => {
-    const { doc, res } = run('applications/gm-c-filter-pole.json');
-    const net = sizedNetlist(doc, res);
+    const res = runSheet(NOT_A_CIRCUIT, table);
+    const net = sizedNetlist(NOT_A_CIRCUIT, res);
     expect(net.circuit).toBe(false);
     expect(net.noCircuit).toBe(
       'The sheet is declared as not a circuit (nodes: none). Give its nodes to ' +
         'write a netlist.',
     );
     expect(net.devices).toEqual([]);
-    expect(net.figures.length).toBe(doc.equations.length);
+    expect(net.figures).toEqual([{ name: 'A0', value: res.values.A0, expr: 'gm/gds' }]);
+    expect(res.values.A0).toBeGreaterThan(0);
   });
 
   it('marks a device that did not size, with no geometry to give a simulator', () => {
@@ -201,8 +213,8 @@ describe('the value of a capacitor', () => {
       elements: doc.elements!.map((e) => (e.name === 'CL' ? { ...e, kind, value } : e)),
     };
   };
-  const drawn = (doc: SheetDoc, name: string) => {
-    const res = runSheet(doc, table);
+  const drawn = (doc: SheetDoc, name: string, t = table) => {
+    const res = runSheet(doc, t);
     return { res, value: sizedNetlist(doc, res).elements.find((e) => e.name === name)!.value };
   };
 
@@ -220,6 +232,17 @@ describe('the value of a capacitor', () => {
     expect(errors(cg)).toEqual([]);
     const own = drawn(cg, 'CL');
     expect(own.value).toBe(own.res.values.CL + own.res.values.cgg);
+  });
+
+  it('reads a table column that a block provides, which the sheet of the block does not define', () => {
+    const doc = loaded('otas/five-transistor-ota.json', 'CL + in__cpar');
+    const pair = doc.blocks!.find((b) => b.name === 'in')!;
+    pair.doc = { ...pair.doc!, provides: [...pair.doc!.provides!, 'cpar'] };
+    expect(errors(doc)).toEqual([]);
+    const own = withColumns(table, { cpar: table.grid.quantities.get('cgg')! });
+    const { res, value } = drawn(doc, 'CL', own);
+    expect(res.values.in__cpar).toBeGreaterThan(0);
+    expect(value).toBe(res.values.CL + res.values.in__cpar);
   });
 
   it('follows what a parent passes to a block: its own value, or a quantity of another block', () => {
@@ -517,8 +540,7 @@ describe('spiceText', () => {
     expect(text).toMatch(/^\* Mself is not sized: /m);
     expect(cards(text).map((c) => c[0])).toEqual(['Iib', 'Vvdd']);
 
-    const filter = run('applications/gm-c-filter-pole.json');
-    const flat = spiceText(sizedNetlist(filter.doc, filter.res));
+    const flat = spiceText(sizedNetlist(NOT_A_CIRCUIT, runSheet(NOT_A_CIRCUIT, table)));
     expect(cards(flat)).toEqual([]);
     expect(flat).toContain('not a circuit');
   });

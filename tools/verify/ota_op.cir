@@ -1,6 +1,7 @@
-* 5T OTA from sheets/otas/five-transistor-ota.json at its sky130 tt 27C defaults: operating point
+* 5T OTA from sheets/otas/five-transistor-ota.json at half-micron sizes, sky130 tt 27C: operating point
 *
-* The sheet evaluated at its shipped defaults on the sky130 tt 27 C tables: the bias reference,
+* The sheet evaluated at gm_id_in 12, gm_id_ld 8 and L_in = L_ld = 0.5 um, with its shipped
+* defaults for the rest, on the sky130 tt 27 C tables: the bias reference,
 * tail and pair on sky130_fd_pr__nfet_01v8, both mirror-load devices on sky130_fd_pr__pfet_01v8
 * (ld_sign = -1). VDD 1.8 V, CL 2 pF, programmed current 20 uA, CM_dc 1.1 V, V_out_dc 0.9 V,
 * every length 0.5 um. What the sheet reports, to compare with what this deck prints:
@@ -15,7 +16,9 @@
 *
 *   V_tail 269.53 mV   tail__id = I_q 18.081 uA   mir_err -0.008000   I_mir_err -144.65 nA
 *   vos_sys 4.7678 mV
-*   in__gds 1.3173 uS   ld__gds 0.6708 uS   Rout 503.01 kohm   gm_pair 106.61 uS   Av 53.63
+*   in__gds 1.3173 uS   ld__gds 0.6708 uS   inr__gds 2.0083 uS   ldr__gds 0.5838 uS
+*   Ai 0.9518 = ld__gm/(ldr__gm + ldr__gds + inr__gds)   gm_pair 104.80 uS = (inr__gm*Ai + in__gm)/2
+*   Rout 511.18 kohm = 1/(ld__gds + in__gds*(1 + Ai)/2)   Av 53.57 = gm_pair*Rout
 *
 * The sheet draws the OTA at rest, the state this deck puts it in: the output held at V_out_dc,
 * the two inputs apart by the offset that takes. The split of the tail current is solved so the
@@ -72,11 +75,13 @@ let gm_tail = @m.xmt.msky130_fd_pr__nfet_01v8[gm]
 let gds_tail = @m.xmt.msky130_fd_pr__nfet_01v8[gds]
 let id_in1 = @m.xm1.msky130_fd_pr__nfet_01v8[id]
 let gm_in1 = @m.xm1.msky130_fd_pr__nfet_01v8[gm]
+let gds_in1 = @m.xm1.msky130_fd_pr__nfet_01v8[gds]
 let id_in2 = @m.xm2.msky130_fd_pr__nfet_01v8[id]
 let gm_in2 = @m.xm2.msky130_fd_pr__nfet_01v8[gm]
 let gds_in2 = @m.xm2.msky130_fd_pr__nfet_01v8[gds]
 let id_ldr = @m.xm3.msky130_fd_pr__pfet_01v8[id]
 let gm_ldr = @m.xm3.msky130_fd_pr__pfet_01v8[gm]
+let gds_ldr = @m.xm3.msky130_fd_pr__pfet_01v8[gds]
 let id_ld = @m.xm4.msky130_fd_pr__pfet_01v8[id]
 let gm_ld = @m.xm4.msky130_fd_pr__pfet_01v8[gm]
 let gds_ld = @m.xm4.msky130_fd_pr__pfet_01v8[gds]
@@ -86,16 +91,19 @@ print id_bias gm_bias gm_bias/id_bias v(nb)
 echo "== tail (XMT): on the reference's gate, vds is V_tail = v(tail)"
 print id_tail id_tail/id_bias gm_tail gm_tail/id_tail gds_tail v(tail)
 echo "== pair, diode side (XM1, the sheet's inr)"
-print id_in1 gm_in1 gm_in1/id_in1 v(inp)-v(tail) v(n1)-v(tail)
+print id_in1 gm_in1 gm_in1/id_in1 gds_in1 v(inp)-v(tail) v(n1)-v(tail)
 echo "== pair, output side (XM2, the sheet's in)"
 print id_in2 gm_in2 gm_in2/id_in2 gds_in2 v(inn)-v(tail) v(out)-v(tail)
 echo "== load, diode side (XM3, the sheet's ldr)"
-print id_ldr gm_ldr gm_ldr/id_ldr v(n1)-v(vdd)
+print id_ldr gm_ldr gm_ldr/id_ldr gds_ldr v(n1)-v(vdd)
 echo "== load, output side (XM4, the sheet's ld)"
 print id_ld gm_ld gm_ld/id_ld gds_ld v(out)-v(vdd)
 echo "== output held at V_out_dc, and what it costs"
 print v(out) v(os) id_ldr-id_ld id_in2-id_in1
-echo "== small-signal estimate from the output-node conductances"
-print 1/(gds_in2+gds_ld) gm_in2/(gds_in2+gds_ld)
+echo "== the sheet's gain equations with the simulated gm and gds: Ai, gm_pair, Rout, Av"
+let ai = gm_ld/(gm_ldr+gds_ldr+gds_in1)
+let gm_pair = (gm_in1*ai+gm_in2)/2
+let rout = 1/(gds_ld+gds_in2*(1+ai)/2)
+print ai gm_pair rout gm_pair*rout
 .endc
 .end

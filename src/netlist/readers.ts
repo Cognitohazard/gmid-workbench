@@ -2,8 +2,20 @@
 // node, these are the expressions to look at again. The list says nothing about whether an expression
 // is right, and it cannot name one that is missing.
 
+import { namesOf } from '../expr';
 import { DERIVED_QUANTITIES } from '../namespace';
-import { PATH_SEP, childPath, joinProvide, namesOf, type SheetDoc } from '../sheet/types';
+import { isLine, linesOf } from '../sheet/lines';
+import {
+  givenBy,
+  partsOf,
+  reach,
+  relationsOf,
+  treeOf,
+  type Level,
+  type SheetTree,
+  type StructureRelation,
+} from '../sheet/structure';
+import { PATH_SEP, type SheetDoc } from '../sheet/types';
 import { blocksOfComponent, deviceOfName, type TerminalAt } from './compare';
 
 /** An expression of the sheet, by what it gives. */
@@ -42,73 +54,65 @@ function quantitiesAt(terminal: TerminalAt['terminal']): (name: string) => boole
   return (q) => own(q) || derived.has(q) || (terminal !== 'g' && q === 'id');
 }
 
-/** An expression with the full name of what it gives and of everything that it reads. */
+/** An expression of the sheet, with the quantity that it gives and those that it reads, by their ids in
+ *  the graph of the sheet. */
 interface Entry {
-  reader: Reader;
-  gives?: string;
-  reads: readonly string[];
+  readonly reader: Reader;
+  readonly gives?: string;
+  readonly reads: readonly string[];
 }
 
-/** Every expression of a sheet and its blocks. A full name carries the names of the blocks above it, as
- *  a name does that a block provides: `Rout` of block `s1` is `s1__Rout` at the top. */
-function entriesOf(doc: SheetDoc): Entry[] {
-  const out: Entry[] = [];
-  const visit = (d: SheetDoc, block: string, prefix: string): void => {
-    const add = (
-      kind: Reader['kind'],
-      name: string,
-      exprs: readonly (string | undefined)[],
-      gives?: string,
-      at = block,
-      label?: string,
-    ): void => {
-      const reads = exprs.flatMap((e) => namesOf(e)).map((n) => prefix + n);
-      if (reads.length)
-        out.push({
-          reader: { kind, name, ...(label ? { label } : {}), block: at },
-          reads,
-          ...(gives ? { gives } : {}),
-        });
-    };
-    for (const p of d.params) {
-      const c = p.designConstraint;
-      add('value', p.name, [p.solveFor, c?.lhs, c?.rhs], prefix + p.name, block, p.label);
-    }
-    for (const b of d.blocks ?? []) {
-      const inner = prefix + joinProvide(b.name, '');
-      const path = childPath(block, b.name);
-      for (const [k, e] of Object.entries(b.params ?? {})) {
-        const { label } = b.doc?.params.find((p) => p.name === k) ?? {};
-        add('input', k, [e], inner + k, path, label);
-      }
-      if (b.doc) visit(b.doc, path, inner);
-    }
-    for (const e of d.equations) add('value', e.name, [e.expr], prefix + e.name);
-    for (const c of d.checks) add('check', c.label ?? c.id, [c.lhs, c.rhs]);
-  };
-  visit(doc, '', '');
-  return out;
-}
+/** The path of a level as a reader names it, `''` for the sheet itself. */
+const blockOf = (lv: Level): string => lv.path.slice(0, -PATH_SEP.length);
 
-/** What the full name of anything in a block starts with. */
-const prefixOf = (blocks: readonly string[]): string =>
-  blocks.map((b) => joinProvide(b, '')).join('');
+/** Every expression of a sheet and its blocks that gives a value, and every check, in the order of the
+ *  file. */
+function entriesOf(tree: SheetTree): Entry[] {
+  const given = (kind: StructureRelation['kind'], lv: Level): Entry[] =>
+    tree.graph.relations
+      .filter((x) => x.kind === kind && x.level === lv.path)
+      .map((x) => {
+        const gives = givenBy(x);
+        const { name } = partsOf(gives);
+        const label = kind !== 'equation' && lv.params.find((p) => p.name === name)?.label;
+        return {
+          reader: {
+            kind: kind === 'override' ? 'input' : 'value',
+            name,
+            ...(label ? { label } : {}),
+            block: blockOf(lv),
+          },
+          gives,
+          reads: Object.values(x.binds ?? {}),
+        };
+      });
+  const visit = (lv: Level): Entry[] => [
+    ...given('constraint', lv),
+    ...[...lv.kids.values()].flatMap((kid) => [...given('override', kid), ...visit(kid)]),
+    ...given('equation', lv),
+    ...(isLine(lv.at) ? [] : lv.at.checks).map((c): Entry => ({
+      reader: { kind: 'check', name: c.label ?? c.id, block: blockOf(lv) },
+      reads: [c.lhs, c.rhs].flatMap((e) => tree.reads(e, lv.path).ids),
+    })),
+  ];
+  return visit(tree.levels.get('') as Level);
+}
 
 /** The sheet of a block, by the names of the blocks that lead to it. */
 export const sheetAt = (doc: SheetDoc, blocks: readonly string[]): SheetDoc | undefined =>
   blocks.reduce<SheetDoc | undefined>((d, b) => d?.blocks?.find((x) => x.name === b)?.doc, doc);
 
-/** The names of the values that an element of the sheet takes, by full name. A value that a block is
- *  given as one name of its parent is that name too. */
-function valuesOf(doc: SheetDoc, element: string, entries: readonly Entry[]): string[] {
+/** The quantities that an element of the sheet takes its value from. A value that a block is given as
+ *  one name of its parent is that quantity too. */
+function valuesOf(doc: SheetDoc, tree: SheetTree, element: string): ReadonlySet<string> {
   const { blocks, name } = blocksOfComponent(element);
   const value = sheetAt(doc, blocks)?.elements?.find((e) => e.name === name)?.value;
-  const out = namesOf(value).map((n) => prefixOf(blocks) + n);
-  for (const n of out) {
-    const given = entries.find((e) => e.reader.kind === 'input' && e.gives === n);
-    if (given?.reads.length === 1) out.push(given.reads[0]);
-  }
-  return out;
+  const relations = relationsOf(tree.graph);
+  return reach(tree.reads(value, blocks.map((b) => b + PATH_SEP).join('')).ids, (id) => {
+    const given = relations.get(id);
+    const from = given?.kind === 'override' ? Object.values(given.binds ?? {}) : [];
+    return from.length === 1 ? from : undefined;
+  });
 }
 
 /**
@@ -116,27 +120,25 @@ function valuesOf(doc: SheetDoc, element: string, entries: readonly Entry[]): st
  * there. A sheet that reads none of them gives an empty list, which is an answer of its own.
  */
 export function equationsAt(doc: SheetDoc, at: readonly TerminalAt[]): Readers {
-  const entries = entriesOf(doc);
-  const tests = at.map(({ part, terminal }): ((full: string) => boolean) => {
+  const tree = treeOf(linesOf(doc));
+  const entries = entriesOf(tree);
+  const tests = at.map(({ part, terminal }): ((id: string) => boolean) => {
     if (terminal === 'end') {
-      const names = new Set(valuesOf(doc, part, entries));
-      return (n) => names.has(n);
+      const values = valuesOf(doc, tree, part);
+      return (id) => values.has(id);
     }
-    const prefix = prefixOf(deviceOfName(part).split(PATH_SEP).filter(Boolean));
+    const device = deviceOfName(part);
     const belongs = quantitiesAt(terminal);
-    return (n) => n.startsWith(prefix) && belongs(n.slice(prefix.length));
+    return (id) => {
+      const { kind, path, name } = partsOf(id);
+      return kind === 'device' && path === (device && `${device}${PATH_SEP}`) && belongs(name);
+    };
   });
-  const direct = entries.filter((e) => e.reads.some((n) => tests.some((t) => t(n))));
-  const seen = new Set(direct);
-  const given = new Set(direct.flatMap((e) => (e.gives ? [e.gives] : [])));
-  for (let more = true; more;) {
-    more = false;
-    for (const e of entries)
-      if (!seen.has(e) && e.reads.some((n) => given.has(n))) {
-        seen.add(e);
-        if (e.gives) given.add(e.gives);
-        more = true;
-      }
-  }
-  return { direct: direct.map((e) => e.reader), later: seen.size - direct.length };
+  const direct = entries.filter((e) => e.reads.some((id) => tests.some((t) => t(id))));
+  const given = reach(
+    direct.flatMap((e) => e.gives ?? []),
+    (id) => entries.flatMap((e) => (e.gives && e.reads.includes(id) ? [e.gives] : [])),
+  );
+  const later = entries.filter((e) => !direct.includes(e) && e.reads.some((id) => given.has(id)));
+  return { direct: direct.map((e) => e.reader), later: later.length };
 }

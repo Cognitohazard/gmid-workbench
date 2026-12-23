@@ -1,5 +1,5 @@
 import type { BaseQuantity, DerivedQuantity, Grid } from './types';
-import { CONSTANTS, GAMMA_DEFAULT_LABEL } from './constants';
+import { CONSTANTS, FLICKER_SLOPE_DEFAULT, GAMMA_DEFAULT_LABEL } from './constants';
 
 /**
  * The canonical base quantities — the stored vocabulary. This is the *namespace*
@@ -63,6 +63,9 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
   // table carries it, and is GAMMA_DEFAULT where it does not (see the `gamma` definition below).
   // `gmb` above is what separates the body effect out of the channel noise (Sid = 4kTγ·(gm + gmb)).
   { key: 'gamma', unit: '1', required: false },
+  // slope of the flicker noise, S(f) = sfl/f^ef: a stored column wins, then the table's `# EF:`
+  // header, then FLICKER_SLOPE_DEFAULT (see the `ef` definition below).
+  { key: 'ef', unit: '1', required: false },
   { key: 'igd', unit: 'A', required: false, perWidth: true },
   { key: 'igs', unit: 'A', required: false, perWidth: true },
 ];
@@ -137,8 +140,9 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   { key: 'ro', expr: '1/gds', unit: 'ohm' },
   { key: 'ft', label: 'Transit frequency', expr: 'gm/(2*pi*cgg)', unit: 'Hz' },
   { key: 'vstar', label: 'Overdrive voltage V*', expr: '2*id/gm', unit: 'V' }, // = 2 / (gm/id)
-  { key: 'gm_cgd', expr: 'gm/cgd', unit: 'rad/s' },
-  { key: 'cgd_cgg', expr: 'cgd/cgg', unit: '1' },
+  // cgd keeps the sign of its export (see BASE_QUANTITIES), which says nothing about its size.
+  { key: 'gm_cgd', expr: 'gm/abs(cgd)', unit: 'rad/s' },
+  { key: 'cgd_cgg', expr: 'abs(cgd)/cgg', unit: '1' },
   { key: 'gmb_gm', expr: 'gmb/gm', unit: '1' },
   { key: 'ft_eff', expr: '(gm/id)*(gm/(2*pi*cgg))', unit: 'Hz/V' }, // (gm/ID)·fT FOM
   { key: 'av0_ft', expr: '(gm/gds)*(gm/(2*pi*cgg))', unit: 'Hz' }, // gain·fT FOM
@@ -194,10 +198,24 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // are MEASURED-only, resolvable solely when the table carries `sfl`.
   { key: 'svfl', expr: 'sfl/(gm^2)', unit: 'V^2/Hz' }, // input-referred flicker PSD @1Hz (data)
   { key: 'vnfl', expr: 'sqrt(sfl)/gm', unit: 'V/sqrt(Hz)' }, // input-referred flicker density @1Hz (data)
-  // Flicker corner: the frequency where the 1/f tail equals the thermal floor.
-  // Since S_fl(f) = sfl/f and S_th = sth, they cross at f = sfl/sth — drain or
+  // The slope of the flicker noise. `EF` is the table's header (see metaScalars), as `T` is.
+  {
+    key: 'ef',
+    expr: 'EF',
+    unit: '1',
+    fallbacks: [
+      {
+        without: ['EF'],
+        expr: String(FLICKER_SLOPE_DEFAULT),
+        says: 'the flicker noise is taken to fall as 1/f',
+        whereRead: true,
+      },
+    ],
+  },
+  // Flicker corner: the frequency where the flicker tail equals the thermal floor.
+  // Since S_fl(f) = sfl/f^ef and S_th = sth, they cross at f = (sfl/sth)^(1/ef) — drain or
   // input-referred (both PSDs divide by gm²), data-only (needs sth and sfl).
-  { key: 'fco', expr: 'sfl/sth', unit: 'Hz' },
+  { key: 'fco', expr: '(sfl/sth)^(1/ef)', unit: 'Hz' },
 ];
 
 const DERIVED_KEYS: ReadonlySet<string> = new Set(DERIVED_QUANTITIES.map((q) => q.key));
@@ -304,7 +322,8 @@ export function quantityLabel(key: string): string | undefined {
 }
 
 /** The unit of each name a sizing writes that is no base or derived quantity: the sized width, under
- *  its two names, the length it was sized at, and SIZING_SCALARS. */
+ *  its two names, the length it was sized at, and SIZING_SCALARS. `EF` is the header that the
+ *  definition of `ef` reads. */
 const SIZING_UNITS: Readonly<Record<string, string>> = {
   W: 'm',
   w: 'm',
@@ -312,6 +331,7 @@ const SIZING_UNITS: Readonly<Record<string, string>> = {
   w0: 'm',
   ceiling: '1/V',
   feasible: '1',
+  EF: '1',
 };
 
 /** The flicker-noise densities, each given at 1 Hz, with the power of that 1 Hz in it. An expression

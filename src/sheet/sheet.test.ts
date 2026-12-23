@@ -32,11 +32,10 @@ import {
   bindingCheck,
   limitingCheck,
   tightestRequirement,
-  rangeEndCheck,
   sheetSensitivities,
   withParams,
   isHardCheck,
-  SOLVE_EVALUATIONS,
+  DEFAULT_SETTINGS,
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
   SWEEP_POINTS,
@@ -99,6 +98,40 @@ function boundDoc(overrides: Partial<SheetDoc> = {}): SheetDoc {
  *  empty, which leaves the drain voltage out. */
 const given = (bias: Record<string, unknown>, overrides: Partial<SheetDoc> = {}): SheetDoc =>
   boundDoc({ givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', ...bias }, ...overrides });
+
+/** Sheets inside one another, `levels` deep. Each has one solved param that reads the one below it,
+ *  and that one reads what this sheet sets for it (`input`). So each is searched again at every trial
+ *  value of the one above. */
+const nest = (levels: number, input = 'X', k = 0): SheetDoc => {
+  const inner = k < levels - 1;
+  const reads = inner ? `(c${k}__X*0.5 + IN*0.3)` : '(0.2 + IN/3)';
+  return {
+    title: `L${k}`,
+    polarity: 'n',
+    params: [
+      { name: 'IN', value: 0.5 },
+      {
+        name: 'X',
+        value: 0,
+        min: 0,
+        max: 1,
+        designConstraint: {
+          lhs: 'exp(4*X) + X^3',
+          rhs: `exp(4*${reads}*0.9) + (${reads}*0.9)^3`,
+        },
+      },
+    ],
+    blocks: inner
+      ? [{ name: `c${k}`, doc: nest(levels, input, k + 1), params: { IN: input } }]
+      : [],
+    equations: [],
+    checks: [],
+    provides: ['X'],
+  };
+};
+
+/** A budget that a deep nest uses up in a short time. */
+const fewer = { ...DEFAULT_SETTINGS, solveEvaluations: 1000 };
 
 describe('evaluateSheet — spec-first givens', () => {
   it('sizes from a given fT through a sheet, matching sizeDevice exactly', () => {
@@ -566,8 +599,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
   });
 
   it('solves a loop inside a composed child', () => {
-    // evalBlocks recurses through evaluateNode, so a child's own solved param must be found
-    // without the parent knowing anything about it.
+    // The search for a param inside a block needs nothing from the parent: it settles as the
+    // block's sheet does alone.
     const parent: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -586,22 +619,12 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
   });
 
   it('bounds nested solves with one evaluation budget for the whole tree', () => {
-    // A parent's every probe re-solves its child, so nested solves multiply: a search of a
-    // cubic costs about eight probes, and eight levels of them would cost 8^8. With a shared
+    // Each level is searched again at every trial value of the one above it, so a nest multiplies:
+    // a search costs about eight evaluations, and eight levels of them would cost 8^8. With one
     // budget the nest fails closed, quickly, and says the budget ran out rather than that any
     // level has no solution.
-    const leaf = (): SheetDoc => ({
-      title: 'leaf',
-      polarity: 'n',
-      params: [{ name: 'x', value: 1, min: 0, max: 2, solveFor: 'y' }],
-      equations: [{ name: 'y', expr: '0.1*x^3 + 1' }],
-      checks: [],
-      provides: ['y'],
-    });
-    let doc = leaf();
-    for (let i = 0; i < 7; i++) doc = { ...leaf(), blocks: [{ name: `c${i}`, doc }] };
     const t0 = performance.now();
-    const res = evaluateSheet(doc, dev);
+    const res = evaluateSheet(nest(8), dev, undefined, { settings: fewer });
     expect(performance.now() - t0).toBeLessThan(5000);
     expect(res.verdict?.verdict).toBe('undetermined');
     const messages = solveErrors(res);
@@ -609,7 +632,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     for (const m of messages) {
       expect(m).toMatch(
         new RegExp(
-          `The engine stopped after ${SOLVE_EVALUATIONS} calculations, because it reached`,
+          `The engine stopped after ${fewer.solveEvaluations} calculations, because it reached`,
         ),
       );
     }
@@ -649,7 +672,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     );
     expect(
       res.warnings.some((w) =>
-        /override "x" sets a param the child SOLVES — the engine searches it in its own range, so the override is ignored/.test(
+        /override "x" sets a param the child SOLVES — the tool finds it from the child, so the override is ignored/.test(
           w.message,
         ),
       ),
@@ -945,7 +968,7 @@ describe('the noise & matching example', () => {
     // Integrated input noise == core integratedNoise on the thermal PSD — which the
     // sizing already reports at the SIZED width — and the intensive flicker corner fco.
     // (svth·fco == svfl, so the flicker term matches too.)
-    const expectedVn = integratedNoise(v.svth, v.fco, v.f_lo, v.f_hi);
+    const expectedVn = integratedNoise(v.svth, v.fco, v.f_lo, v.f_hi, v.ef);
     expect(v.vn_int / expectedVn).toBeCloseTo(1, 12);
     // Input offset == core Pelgrom mismatch().sigmaVos at the sized geometry.
     const m = mismatch(v.W, v.L, v.gm_id, { avth: v.avt, abeta: v.abeta });
@@ -1150,10 +1173,10 @@ describe('thermal noise from the table when it carries it, and the result says w
 
 // The five-transistor OTA on the sky130 tables the generator writes (data/pdk is not committed,
 // so this runs only where the tables have been generated). Simulated, the OTA's input-referred
-// thermal floor is 28.24 nV/√Hz, and the nfet's own effective γ at the pair's bias point is 1.95
-// where the pfet's at the load's is 1.00 (tools/verify/README.md), both against gm alone. The
-// γ = 1 estimate, body effect counted, reads 25.0 nV/√Hz; reading the tables' own thermal noise
-// has to land near the simulation.
+// thermal floor is 24.26 nV/√Hz, and the nfet's own effective γ at the pair's bias point is 1.90
+// where the pfet's at the load's is 0.92, both against gm alone. The γ = 1 estimate, body effect
+// counted, reads 22.2 nV/√Hz; reading the tables' own thermal noise has to land near the
+// simulation.
 const SKY130 = fileURLToPath(new URL('../../data/pdk/sky130', import.meta.url));
 const skyTable = (name: string): string =>
   join(SKY130, `sky130_fd_pr__${name}__tt__27C.mostab.csv`);
@@ -1184,15 +1207,15 @@ describe.skipIf(!existsSync(skyTable('nfet_01v8')) || !existsSync(skyTable('pfet
       expect(res.verdict?.verdict).toBe('feasible');
       expect(new Set(noiseSourcesIn(res).map((d) => d.source))).toEqual(new Set(['measured']));
       const v = res.values;
-      expect(v.vn_in).toBeGreaterThan(26.5e-9);
-      expect(v.vn_in).toBeLessThan(29.5e-9);
+      expect(v.vn_in).toBeGreaterThan(23.3e-9);
+      expect(v.vn_in).toBeLessThan(25.3e-9);
       // Each device type at its own bias point, as an effective γ against kT/gm.
       const gammaOf = (block: string): number =>
         (v[`${block}__vnth_m`] ** 2 * v[`${block}__gm`]) / (4 * PHYS.k * PHYS.T);
       expect(gammaOf('in')).toBeGreaterThan(1.8);
       expect(gammaOf('in')).toBeLessThan(2.1);
-      expect(gammaOf('ld')).toBeGreaterThan(0.9);
-      expect(gammaOf('ld')).toBeLessThan(1.1);
+      expect(gammaOf('ld')).toBeGreaterThan(0.8);
+      expect(gammaOf('ld')).toBeLessThan(1);
     });
   },
 );
@@ -1814,6 +1837,19 @@ describe('validateSheet — composition', () => {
       'c reads kdi__gm, and the sheet has no block named kdi. ' +
         'Correct the name of the block, or change c.',
     ]);
+  });
+
+  it("does not ask for a value that the block provides, such as a constant's name", () => {
+    // The name k is the Boltzmann constant, so the block has no value of its own to give for it.
+    const doc: SheetDoc = {
+      title: 't',
+      polarity: 'n',
+      params: [],
+      equations: [{ name: 'a', expr: 'kid__k' }],
+      checks: [],
+      blocks: [{ name: 'kid', doc: boundDoc({ provides: ['gm', 'k'] }) }],
+    };
+    expect(validateSheet(doc).filter((x) => x.rule === 'sheet-provide-coverage')).toEqual([]);
   });
 
   it('says so when a sheet with no givens claims to expose a name that does not exist', () => {
@@ -2974,7 +3010,7 @@ describe('composition semantics (ratified)', () => {
     expect(validateSheet(doc).some((w) => w.rule === 'sheet-block-param')).toBe(false);
   });
 
-  it('a FORWARD sibling reference fails closed at eval and is named statically by the validator', () => {
+  it('a block can read a block that the file lists after it', () => {
     const doc: SheetDoc = {
       title: 'p',
       polarity: 'n',
@@ -2986,17 +3022,14 @@ describe('composition semantics (ratified)', () => {
         { name: 'a', doc: leaf('I_bias') },
       ],
     };
-    const res = runSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.blocks?.[0].verdict?.verdict).toBe(undefined);
-    expect(
-      validateSheet(doc).some(
-        (w) => w.rule === 'sheet-block-param' && /document order/.test(w.message),
-      ),
-    ).toBe(true);
+    const res = evaluateSheet(doc, dev);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.a__id).toBeCloseTo(20e-6, 12);
+    expect(res.values.b__id).toBeCloseTo(10e-6, 12);
+    expect(validateSheet(doc).filter((w) => w.rule === 'sheet-block-param')).toEqual([]);
   });
 
-  it('a child referencing the parent SIZED device fails closed (reverse coupling stays off)', () => {
+  it('a child reads the width of the device that its parent sizes', () => {
     const doc: SheetDoc = {
       title: 'p',
       polarity: 'n',
@@ -3011,8 +3044,8 @@ describe('composition semantics (ratified)', () => {
       blocks: [{ name: 'c', doc: leaf('I_bias'), params: { I_bias: 'W * 1e-3' } }],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.blocks?.[0].verdict?.verdict).toBe('undetermined'); // W is sized AFTER children — not in scope
-    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.values.c__id).toBeCloseTo(res.values.W * 1e-3, 15);
   });
 
   it('duplicate block names are skipped fail-closed even via the unvalidated entrypoint', () => {
@@ -3080,21 +3113,18 @@ describe('composition semantics (ratified)', () => {
 
 describe('a solve starved by a SIBLING is not accused of failing', () => {
   // The evaluation budget is shared so nesting cannot multiply the work without bound. The cost
-  // of that is real: a solve that NESTS another re-solves the child on every one of its own
-  // probes, and the product can spend the pool before a later sibling probes at all. What must
-  // not happen is the innocent sibling being told IT has no solution — an author would go and
-  // rewrite a sheet that is fine.
-  const solved = (name: string, blocks?: SheetDoc['blocks']): SheetDoc => ({
-    title: name,
+  // of that is real: where a sheet and its blocks read each other, each is searched again at every
+  // probe of the one above it, and the product can spend the pool before a later sibling probes at
+  // all. What must not happen is the innocent sibling being told IT has no solution — an author
+  // would go and rewrite a sheet that is fine.
+  const victimDoc: SheetDoc = {
+    title: 'victim',
     polarity: 'n',
     params: [{ name: 'x', value: 1, min: 0, max: 2, solveFor: 'fx' }],
     equations: [{ name: 'fx', expr: '0.1*x^3 + 1' }],
     checks: [],
     provides: ['fx'],
-    ...(blocks ? { blocks } : {}),
-  });
-  let eater = solved('eater');
-  for (let i = 0; i < 6; i++) eater = solved('eater', [{ name: `sub${i}`, doc: eater }]);
+  };
 
   const res = evaluateSheet(
     {
@@ -3104,12 +3134,14 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
       equations: [],
       checks: [],
       blocks: [
-        { name: 'eater', doc: eater },
+        { name: 'eater', doc: nest(7), params: { IN: '0.5' } },
         // Alone this lands in a handful of probes.
-        { name: 'victim', doc: solved('victim') },
+        { name: 'victim', doc: victimDoc },
       ],
     },
     dev,
+    undefined,
+    { settings: fewer },
   );
   const victim = res.warnings.find(
     (w) => w.rule === 'sheet-solve' && w.message.startsWith('block "victim"'),
@@ -3127,15 +3159,12 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
   });
 
   it('solves alone', () => {
-    expect(evaluateSheet(solved('victim'), dev).verdict?.verdict).toBe('feasible');
+    expect(evaluateSheet(victimDoc, dev).verdict?.verdict).toBe('feasible');
   });
 
-  it('is evaluated again, and told the budget ran out, when it was read back earlier at plenty', () => {
-    // The same child, with the same inputs, before and after the eater. The first is evaluated;
-    // the second could be read back, but the budget can no longer pay for what evaluating it
-    // costs, so it is evaluated again and stops where a fresh evaluation stops — reading the
-    // first result back would report a solve this tree has no budget left to make.
-    const victim = solved('victim');
+  it('is told the budget ran out where the same block before the eater settled', () => {
+    // The same sheet twice, before and after the eater. Each block has a param of its own, which is
+    // searched for on its own.
     const twice = evaluateSheet(
       {
         title: 'root',
@@ -3144,12 +3173,14 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
         equations: [],
         checks: [],
         blocks: [
-          { name: 'first', doc: victim },
-          { name: 'eater', doc: eater },
-          { name: 'again', doc: victim },
+          { name: 'first', doc: victimDoc },
+          { name: 'eater', doc: nest(7), params: { IN: '0.5' } },
+          { name: 'again', doc: victimDoc },
         ],
       },
       dev,
+      undefined,
+      { settings: fewer },
     );
     const said = (name: string) =>
       twice.warnings.filter(
@@ -3165,38 +3196,12 @@ describe('a solve starved by a SIBLING is not accused of failing', () => {
 });
 
 describe('a composed child read back from its tree', () => {
-  // A parent search evaluates its blocks again on every probe; a block whose inputs did not move
-  // is read back from what the tree evaluated before, and reading it back costs no evaluation.
-  // A child whose input is the parent's own solved param is asked for again at the points a
-  // search probes first, whichever parent search asks — so a nest of four of them, which used to
-  // spend the whole budget, now settles on the evaluations it actually makes.
-  const level = (k: number): SheetDoc => {
-    const reads = k < 3 ? `(c${k}__X*0.5 + IN*0.3)` : '(0.2 + IN/3)';
-    return {
-      title: `L${k}`,
-      polarity: 'n',
-      params: [
-        { name: 'IN', value: 0.5 },
-        {
-          name: 'X',
-          value: 0,
-          min: 0,
-          max: 1,
-          designConstraint: {
-            lhs: 'exp(4*X) + X^3',
-            rhs: `exp(4*${reads}*0.9) + (${reads}*0.9)^3`,
-          },
-        },
-      ],
-      blocks: k < 3 ? [{ name: `c${k}`, doc: level(k + 1), params: { IN: 'X' } }] : [],
-      equations: [],
-      checks: [],
-      provides: ['X'],
-    };
-  };
-
+  // The params of a block are found again at each trial value of a parent param that they read. The
+  // values found follow from the params they read alone, so where those stand as they did before, the
+  // values are read back instead of searched for. Without that, a nest of four spends the whole
+  // budget.
   it('settles a nest that re-asks its children the same questions, every level verified', () => {
-    const res = evaluateSheet(level(0), dev);
+    const res = evaluateSheet(nest(4), dev);
     expect(res.solve).toEqual({ kind: 'settled' });
     expect(res.verdict?.verdict).toBe('feasible');
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
@@ -3718,12 +3723,12 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(Math.abs(res.values.y - (2 + 0.01 * x))).toBeLessThanOrEqual(1e-5);
   });
 
-  /** x - (c*x - s*y + 1) and y - (s*x + c*y + 1), with c = 0.9 cos 0.9 and s = 0.9 sin 0.9, and
+  /** x - (c*x - s*y + 1) and y - (s*x + c*y + 1), with c = 0.9 cos 1.35 and s = 0.9 sin 1.35, and
    *  where `z` is set, a third param z = 1 + 0.001*y that y reads by 0.001*z. Each one-unknown
-   *  search moves its own unknown by s/(1 - c), about 1.6 times the other's last move, so repeated
+   *  search moves its own unknown by s/(1 - c), about 1.1 times the other's last move, so repeated
    *  sweeps grow instead of settling. */
-  const C = 0.9 * Math.cos(0.9);
-  const S = 0.9 * Math.sin(0.9);
+  const C = 0.9 * Math.cos(1.35);
+  const S = 0.9 * Math.sin(1.35);
   const rotating = (z: boolean): SheetDoc => ({
     title: 'rotating',
     polarity: 'n',
@@ -3765,7 +3770,8 @@ describe('constrained params — a one-unknown search inside the stated range', 
   });
 
   it('reports a set of three too strongly dependent to settle, naming them and the last move', () => {
-    // A set of more than two is settled by repeated sweeps. These grow instead of settling.
+    // A set of more than two is settled by repeated sweeps. These grow by about a fifth in each
+    // sweep instead of settling, so they are still inside their ranges after the last one.
     // Outcome 3: the members did not settle, never a value presented as an answer.
     const res = evaluateSheet(rotating(true), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -3821,7 +3827,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
 
   it("solves a parent's and a child's design constraints that depend on each other, across levels", () => {
     // Wire A = P and the child's Q = P/2 reads the parent's unknown while the parent's
-    // P = 1 - Q reads the child's. The child solves Q inside every probe of P, which is exact:
+    // P = 1 - Q reads the child's. Q is found again at every trial value of P, which is exact:
     // P + P/2 = 1, so P = 2/3 and Q = 1/3. Nothing is refused, in validation or in evaluation.
     const doc = nested('P');
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
@@ -3970,16 +3976,10 @@ describe('solved params — what the search guarantees', () => {
     for (const v of [-0.9, 0, 2.9, 100]) expect(at(v)).toBe(answer);
   });
 
-  it("verifies the answer it returns, in the param's terms: a dependency the plan could not see is reported, never returned settled", () => {
-    // The param `gm` is overwritten by the sized device's own gm (10 x I) once the device is
-    // sized, so A's relation exp(20*A) = exp(10 + 50*gm) reads the device — which reads I — while
-    // the structural plan reads the param and sees no edge from A to I. A is searched first, with
-    // I at the middle of its range (5.05e-5 A, so A lands at 0.5 + 50*5.05e-4/20 = 0.50126); I
-    // then lands at 2e-5 A, which moves A's root to 0.5005. A is 7.6e-4 of its range off — and
-    // the relation, an exponential, reads about 3.4e2 there against a whole-range spread of
-    // 4.9e8, which a tolerance in the relation's own units would wave through. In the param's
-    // terms (its slope at the root times 1e-6 of its range, about 0.45) it is far off, and the
-    // solve says it did not settle instead of returning it.
+  it('finds the current of a device before a param that reads its gm, where a param of the sheet is also named gm', () => {
+    // The relation exp(20*A) = exp(10 + 50*gm) reads the gm of the sized device, which is 10 x I and
+    // not the typed param. So I is found first, at 2e-5 A, although A comes first in the file, and A
+    // is 0.5 + 50*2e-4/20 = 0.5005.
     const doc: SheetDoc = {
       title: 'shadow',
       polarity: 'n',
@@ -4000,13 +4000,9 @@ describe('solved params — what the search guarantees', () => {
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
-    expect(solve).toEqual([
-      expect.stringMatching(
-        /^When the engine checked the solution, the two sides for A differed by 3\d\d\.$/,
-      ),
-    ]);
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.values.I).toBeCloseTo(2e-5, 9);
+    expect(Math.abs(res.values.A - 0.5005)).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
   it("settles a dependent pair to its root in the param's terms, even on a steep relation", () => {
@@ -4046,13 +4042,11 @@ describe('solved params — what the search guarantees', () => {
     expect(Math.abs(res.values.b - (0.3 + 0.01 * a))).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
-  it('settles a set that needs five sweeps, inside the fixed six', () => {
-    // a = 0.05 + k(b - 0.5) and b = 0.95 + k(a - 0.5) with k = 0.2236: each sweep shrinks what is
-    // left by k^2 = 0.05, from a start about 0.4 of the range off. Five sweeps settle it; the
-    // fixed SOLVE_SWEEPS leaves that margin over the library's worst case of four.
+  it('finds a pair in which each value moves the other by a fifth of its own move', () => {
+    // a = 0.05 + k(b - 0.5) and b = 0.95 + k(a - 0.5) with k = 0.2236.
     const k = 0.2236;
     const doc: SheetDoc = {
-      title: 'five sweeps',
+      title: 'a pair',
       polarity: 'n',
       params: [
         {
@@ -4082,45 +4076,32 @@ describe('solved params — what the search guarantees', () => {
   });
 
   it('reads the slope at an exact root from just beside it, not from the bracket around it', () => {
-    // A's relation 100(A - r)^3 + 0.01(A - r) is hit exactly at A = r = 0.5 by the search's first
-    // halving, while the bracket still spans half the range — across it the slope is 25, at the
-    // root it is 0.01. r reads the shadowed `gm` (10 x I, see the verification test), which I
-    // then moves, so r ends 1.0e-4 lower and A sits that far off its root. By the slope at the
-    // root that is far outside A's tolerance and the solve says it did not settle; by the slope
-    // across the bracket it would pass, and a design 1e-4 of the range off would read settled.
-    const I0 = (1e-6 + 1e-4) / 2; // where I sits while A is searched: the middle of its range
+    // The relation 100(A - B)^3 + 0.01(A - B) is hit exactly at A = B = 0.5 by the first halving of
+    // the search, while the bracket still spans half the range. Across it the slope is 25, and at the
+    // root it is 0.01. B then moves by 1e-4. By the slope at the root, that leaves A far outside its
+    // tolerance, and A is searched again. By the slope across the bracket, A would pass where it is.
+    const p = (name: string, lhs: string, rhs: string): SheetVar => ({
+      name,
+      value: 0,
+      min: 0,
+      max: 1,
+      designConstraint: { lhs, rhs },
+    });
     const doc: SheetDoc = {
       title: 'exact root',
       polarity: 'n',
       params: [
-        { name: 'L', value: 0.5e-6 },
-        { name: 'gm', value: 1 },
-        { name: 'I0', value: I0 },
-        {
-          name: 'A',
-          value: 0,
-          min: 0,
-          max: 1,
-          designConstraint: { lhs: '100*(A - r)^3 + 0.01*(A - r)', rhs: '0' },
-        },
-        { name: 'I', value: 0, min: 1e-6, max: 1e-4, designConstraint: { lhs: 'I*1e5', rhs: '2' } },
+        p('A', '100*(A - B)^3 + 0.01*(A - B)', '0'),
+        p('B', '2*B', '1.0002 + 0.001*(C - 0.5)'),
+        p('C', '2*C', '1 + 0.001*(A - 0.5)'),
       ],
-      givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
-      equations: [{ name: 'r', expr: '0.5 + (gm - 10*I0)/3' }],
+      equations: [],
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    // A did not verify, so it has no answer to show: withheld, as its own cause. I verified where
-    // it landed, and keeps that value.
-    expect(res.values.A).toBeUndefined();
-    expect(res.withheld?.A).toBe('A');
-    expect(res.values.I).toBeCloseTo(2e-5, 9);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
-      expect.stringMatching(
-        /^When the engine checked the solution, the two sides for A differed by 1\.02e-6\.$/,
-      ),
-    ]);
+    expect(res.solve).toEqual({ kind: 'settled' });
+    expect(res.values.B).toBeCloseTo(0.5001, 6);
+    expect(Math.abs(res.values.A - res.values.B)).toBeLessThanOrEqual(2 * SOLVE_TOL_REL);
   });
 
   it('settles a solvable set the same way whichever member the document lists first', () => {
@@ -4487,9 +4468,9 @@ describe('solved params — what the search guarantees', () => {
     const res = evaluateSheet(one('x', 0, 0, 1, 1), dev);
     expect(res.warnings).toEqual([]);
     const doc = one('x', 0, 0, 1);
-    doc.params[0].designConstraint = { lhs: 'x', rhs: 'T/2 + 5' };
+    doc.params[0].designConstraint = { lhs: '2*x', rhs: 'T/2 + 5' };
     const msg = evaluateSheet(doc, dev).warnings.find((w) => w.rule === 'sheet-solve')?.message;
-    expect(msg).toContain('The constraint of x is x = T/2 + 5.');
+    expect(msg).toContain('The constraint of x is 2*x = T/2 + 5.');
   });
 
   it('validation refuses a relation that does not read the param it solves', () => {
@@ -4501,8 +4482,8 @@ describe('solved params — what the search guarantees', () => {
         .filter((w) => w.severity === 'error')
         .map((w) => w.message),
     ).toEqual([
-      'param "x": its relation y - (T) does not read x, so it cannot single x out — write the ' +
-        'relation in terms of the param it solves',
+      'Nothing determines x, since no relation moves with it. Give x a relation that moves with ' +
+        'it, or type its value.',
     ]);
     // A relation that reads x, even one that cancels it, is left to the search, which says so.
     const cancels = one('x - x + T', 1, 0, 1);
@@ -4628,37 +4609,12 @@ describe('a solve reads only a child whose own solve landed', () => {
   });
 
   it('reports a budget that runs out in a nested chain as the budget, at every level', () => {
-    // Four levels, each solving X with a relation that reads its child's X; the child's input is
-    // the parent's X. The nesting multiplies past the shared budget. Every level says that the engine
-    // reached its limit, and none says that it found no solution, though
-    // the children it read stopped publishing when they ran out. The child's input carries a trace
-    // of the parent's own input, so no child input recurs from one search to the next: a child
-    // result read back would charge nothing, and the nest has to cost what it costs evaluated.
-    const level = (k: number): SheetDoc => {
-      const reads = k < 3 ? `(c${k}__X*0.5 + IN*0.3)` : '(0.2 + IN/3)';
-      return {
-        title: `L${k}`,
-        polarity: 'n',
-        params: [
-          { name: 'IN', value: 0.5 },
-          {
-            name: 'X',
-            value: 0,
-            min: 0,
-            max: 1,
-            designConstraint: {
-              lhs: 'exp(4*X) + X^3',
-              rhs: `exp(4*${reads}*0.9) + (${reads}*0.9)^3`,
-            },
-          },
-        ],
-        blocks: k < 3 ? [{ name: `c${k}`, doc: level(k + 1), params: { IN: 'X + IN/1000' } }] : [],
-        equations: [],
-        checks: [],
-        provides: ['X'],
-      };
-    };
-    const res = evaluateSheet(level(0), dev);
+    // Four levels, each solving X with a relation that reads its child's X. The nesting multiplies
+    // past the shared budget. Every level says that the engine reached its limit, and none says that
+    // it found no solution, though the children it read stopped publishing when they ran out. The
+    // child's input carries a trace of the parent's own input, so no child input recurs from one
+    // search to the next, and no answer found before is read back.
+    const res = evaluateSheet(nest(4, 'X + IN/1000'), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
     // The levels below each ran out inside the top's probes; the top's own X was not found, so the
     // block that reads it is not evaluated in the result, and what its probes said of it is not
@@ -5139,8 +5095,7 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(res.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['non-compliant', 'compliant']);
     // Nothing binds where the design was sized, so the feasibility question names no check...
     expect(bindingCheck(res)).toBeUndefined();
-    // ...and the range end's failure is named with its end, or by asking that run itself.
-    expect(rangeEndCheck(res)?.id).toBe('lo@node-floor');
+    // ...and the run of the range end names what fails there.
     expect(bindingCheck(res.rangeEnds![0])?.id).toBe('node-floor');
   });
 
@@ -5156,7 +5111,6 @@ describe('operating range — the sized design asked at each range end, apart fr
     expect(res.rangeEnds?.[0].error).toMatch(/^No value of x from 0 to 10 makes y equal to/);
     // no failing CHECK anywhere — the cause is the solve, so there is no check to name
     expect(bindingCheck(res)).toBeUndefined();
-    expect(rangeEndCheck(res)).toBeUndefined();
     // the failed range end does not leak error warnings into the base result
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
   });
@@ -5540,7 +5494,6 @@ describe('limitingCheck — the check closest to breaking', () => {
     expect(res.rangeEnds![0].checks[0].status).toBe('na');
     expect(limitingCheck(res)?.id).toBe('ceiling');
     expect(bindingCheck(res)).toBeUndefined();
-    expect(rangeEndCheck(res)).toBeUndefined();
   });
 
   it('has nothing to name when every hard check is na', () => {
@@ -6011,8 +5964,11 @@ describe('a block whose inputs failed', () => {
     for (const name of ['a', 'b']) {
       const r = res.blocks?.find((x) => x.name === name);
       expect(r?.verdict?.verdict, name).toBe(undefined);
-      expect(r?.sizing, name).toBeUndefined();
-      expect(r?.checks, name).toEqual([]);
+      expect(r?.sizing?.ok, name).toBe(false);
+      expect(
+        r?.checks.map((c) => c.status),
+        name,
+      ).toEqual(['na', 'na']);
       expect(r?.provides, name).toEqual({});
     }
     // Nothing was sized for a or b, so nothing about their sizing is reported.
@@ -6035,9 +5991,10 @@ describe('a block whose inputs failed', () => {
     const waiting = res.warnings.filter((w) => w.rule === 'sheet-follow-on');
     expect(res.warnings.slice(0, waiting.length)).toEqual(waiting);
     expect(waiting.map((w) => w.message)).toEqual([
-      '1 value, 3 requirements and 1 transistor are not calculated, because the statements do ' +
-        'not determine G in block m.',
-      '2 blocks are not calculated, because the statements do not determine I in block m.',
+      '1 value, 1 requirement and 2 blocks are not calculated, because the statements do not ' +
+        'determine I in block m.',
+      '2 requirements and 1 transistor are not calculated, because the statements do not ' +
+        'determine G in block m.',
     ]);
   });
 

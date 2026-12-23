@@ -42,7 +42,7 @@
       "rhs": "ceiling"
     }
   ],
-  "provides": ["W", "vgs", "id"],
+  "provides": ["W", "vgs", "id", "gm_id"],
   "formatVersion": 2,
   "nodes": { "d": "vb", "g": "vb", "s": "gnd", "b": "gnd" },
   "elements": [{ "name": "iref", "kind": "I", "between": ["vdd", "vb"], "value": "I_ref" }],

@@ -56,7 +56,7 @@ A mostab file is a UTF-8 CSV file with a block of `# key: value` metadata lines 
 
 ### Tables from an open PDK
 
-`tools/gen_gmid.py` generates tables from the SkyWater sky130 and GlobalFoundries gf180mcu open PDKs. It needs only Python, ngspice and a copy of the PDK. It runs plain `ngspice -b` and writes 11 devices at 3 process corners and 3 temperatures, which is 99 tables:
+`tools/gen_gmid.py` generates tables from the SkyWater sky130 and GlobalFoundries gf180mcu open PDKs. It needs only Python, ngspice 47 and a copy of the PDK. It runs plain `ngspice -b` and writes 11 devices at 3 process corners and 3 temperatures, which is 99 tables:
 
 ```sh
 PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk

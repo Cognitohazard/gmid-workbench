@@ -46,6 +46,10 @@ async function otaOnPmos(page: Page): Promise<Locator> {
     expect(value).toBeTruthy();
     await sel.selectOption(value!);
   }
+  // A length that one of the processes does not hold.
+  const length = sp.locator('[data-param="L_in"] input.num');
+  await length.fill('500n');
+  await length.press('Enter');
   return sp;
 }
 

@@ -1,8 +1,26 @@
 {
   "title": "StrongARM comparator",
-  "description": "A dynamic StrongARM latch budgeted through the integration phase, where all the analog action lives. One input device is sized at the integration-phase current so the sheet ends in silicon; the integration time follows from charging the output node $C_{int}$ to $\\Delta V_{int}$, the input-referred noise is the $kT/C$-style thermal floor of that integration, the offset is the Pelgrom spread of the input pair, and the decision time adds a regeneration time constant $\\tau_{reg} = C_{int}/g_{m,latch}$. Every closed form here is estimate-grade: dynamic comparators are sim-verified for offset, noise, and metastability, and this sheet only budgets. $\\gamma$ is the thermal-noise factor, read from the table's own noise where it carries it and 1.0 otherwise, and the channel's noise is $\\gamma(g_m + g_{mb})$, the body effect included where the table has a $g_{mb}$ column. The sheet declares that it is not a circuit: the input device's drain voltage during integration is stated rather than connected, so the sheet has no ports and nothing is solved.",
+  "description": "A dynamic StrongARM latch budgeted through its integration phase. The netlist holds the end of that phase. The input pair is on, and it has pulled the drain nodes p and q from the supply down by $\\Delta V_{int}$. The precharge switches and the cross-coupled latch devices carry no current until then, so the netlist leaves them out. An ideal source stands for the clocked tail switch. The nodes p and q still move at this instant, so each is held at its voltage, and the $V_{DS}$ of the pair is its value at this instant. The current that the pair takes from a held node is the current that discharges $C_{int}$. The integration time follows from discharging $C_{int}$ by $\\Delta V_{int}$, the input-referred noise is the $kT/C$-style thermal floor of that integration, and the offset is the Pelgrom spread of the input pair. The decision time adds a regeneration time constant $\\tau_{reg} = C_{int}/g_{m,latch}$. Every closed form here is an estimate, so confirm the offset, the noise and the metastability in a simulation. $\\gamma$ is the thermal-noise factor, read from the table's own noise where it carries it and 1.0 otherwise, and the channel's noise is $\\gamma(g_m + g_{mb})$, with the body effect where the table has a $g_{mb}$ column.",
   "polarity": "n",
   "params": [
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent",
+      "note": "supply, to which the nodes p and q are precharged"
+    },
+    {
+      "name": "CM_dc",
+      "label": "input CM",
+      "value": 0.9,
+      "unit": "V",
+      "role": "spec",
+      "note": "the input common mode of the comparator. What the gate-source voltage of the pair leaves of it is the voltage across the tail switch",
+      "class": "independent"
+    },
     {
       "name": "C_int",
       "label": "integrating capacitor",
@@ -17,17 +35,19 @@
       "value": 0.2,
       "unit": "V",
       "role": "spec",
-      "note": "voltage built on C_int during integration before regeneration takes over"
+      "note": "voltage by which the pair discharges C_int before the regeneration takes over",
+      "class": "independent"
     },
     {
       "name": "I_int",
       "label": "integration current",
       "value": 2e-5,
       "min": 2e-6,
-      "max": 2e-4,
+      "max": 0.0002,
       "unit": "A",
       "role": "choice",
-      "note": "input-device current during the integration phase"
+      "note": "current of each input device during the integration phase; the tail switch carries twice this current",
+      "class": "independent"
     },
     {
       "name": "gm_id_in",
@@ -42,20 +62,25 @@
     {
       "name": "L_in",
       "label": "L of in",
-      "value": 5e-7,
+      "value": 6e-7,
       "min": 1.8e-7,
       "max": 2e-6,
       "unit": "m",
       "role": "choice"
     },
     {
-      "name": "vds_in",
-      "label": "V_DS of in",
-      "value": 0.6,
+      "name": "V_tail",
+      "label": "tail node",
+      "value": 0.15,
+      "min": 0.02,
+      "max": 1.0,
       "unit": "V",
-      "role": "spec",
-      "note": "input-device drain bias during integration, signed to the table axis. Stated by the designer: during integration the drain is a discharging node above a moving tail, not a settled DC voltage, and the precharge switches, the clocked tail switch and the latch that set it are not on this sheet",
-      "class": "independent"
+      "role": "choice",
+      "designConstraint": {
+        "lhs": "CM_in",
+        "rhs": "CM_dc"
+      },
+      "note": "the tail node, which the engine finds: it searches between min and max until the pair needs exactly the input common mode CM_dc. It is also the voltage across the tail switch"
     },
     {
       "name": "avt",
@@ -63,7 +88,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT from the PDK"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -71,20 +96,28 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta from the PDK"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "vos_target",
       "label": "offset",
-      "value": 1e-2,
+      "value": 0.01,
       "unit": "V",
       "role": "spec",
-      "note": "input-referred offset budget, 1 sigma"
+      "note": "the largest input-referred offset, at the typed number of sigmas"
+    },
+    {
+      "name": "n_sigma",
+      "label": "offset sigmas",
+      "value": 3,
+      "unit": "1",
+      "role": "spec",
+      "note": "the number of standard deviations of the random offset that the offset target has to hold; when the check passes at 3, at least 99.7% of the parts are within the target"
     },
     {
       "name": "noise_target",
       "label": "noise budget",
-      "value": 1e-3,
+      "value": 0.001,
       "unit": "V",
       "role": "spec",
       "note": "input-referred noise budget, RMS"
@@ -92,7 +125,7 @@
     {
       "name": "gm_latch_est",
       "label": "latch gm",
-      "value": 1e-3,
+      "value": 0.001,
       "unit": "S",
       "role": "spec",
       "note": "regeneration transconductance estimate of the cross-coupled latch; sim refines it"
@@ -126,10 +159,17 @@
     "L": "L_in",
     "id": "I_int",
     "gm_id": "gm_id_in",
-    "vds": "vds_in",
+    "vds": "VDD - dV_int - V_tail",
+    "vsb": "V_tail",
     "region": "saturation"
   },
   "equations": [
+    {
+      "name": "CM_in",
+      "expr": "V_tail + vgs",
+      "unit": "V",
+      "note": "the input common mode that the pair needs at this tail node. The engine moves the tail node until this equals CM_dc"
+    },
     {
       "name": "t_int",
       "expr": "C_int*dV_int/I_int",
@@ -146,7 +186,13 @@
       "name": "vos",
       "expr": "pelgrom_vos(avt, abeta, W, L_in, gm_id_in)",
       "unit": "V",
-      "note": "input-pair Pelgrom offset at the sized geometry"
+      "note": "input-pair Pelgrom offset at the sized geometry, 1 sigma"
+    },
+    {
+      "name": "vos_max",
+      "expr": "n_sigma*vos",
+      "unit": "V",
+      "note": "the offset that the target limits: n_sigma standard deviations of the random offset"
     },
     {
       "name": "tau_reg",
@@ -185,10 +231,10 @@
       "id": "offset-spec",
       "label": "offset",
       "kind": "spec",
-      "lhs": "vos",
+      "lhs": "vos_max",
       "op": "<=",
       "rhs": "vos_target",
-      "note": "input-pair offset under budget"
+      "note": "input-pair offset at n_sigma, under its target"
     },
     {
       "id": "noise-spec",
@@ -210,5 +256,44 @@
     }
   ],
   "formatVersion": 2,
-  "nodes": "none"
+  "nodes": [
+    {
+      "d": "p",
+      "g": "vinp",
+      "s": "tail",
+      "b": "gnd"
+    },
+    {
+      "d": "q",
+      "g": "vinn",
+      "s": "tail",
+      "b": "gnd"
+    }
+  ],
+  "levels": {
+    "vinp": "CM_dc",
+    "vinn": "CM_dc",
+    "p": "VDD - dV_int",
+    "q": "VDD - dV_int"
+  },
+  "elements": [
+    {
+      "name": "itail",
+      "kind": "I",
+      "between": ["tail", "gnd"],
+      "value": "2*I_int"
+    },
+    {
+      "name": "Cint_p",
+      "kind": "C",
+      "between": ["p", "gnd"],
+      "value": "C_int"
+    },
+    {
+      "name": "Cint_q",
+      "kind": "C",
+      "between": ["q", "gnd"],
+      "value": "C_int"
+    }
+  ]
 }

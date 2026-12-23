@@ -79,6 +79,16 @@ export function solveFailureOf(c: Cause): SolveFailure {
         message,
       };
     case 'not-determined':
+      if (c.data.beyond)
+        return {
+          kind: 'no-solution',
+          unknown: c.data.names[0],
+          range: [...c.data.beyond.wires],
+          message,
+          from: 'wiring',
+          because: 'no-crossing',
+          endsRead: true,
+        };
       return {
         kind: 'not-settled',
         unknowns: [...c.data.names],

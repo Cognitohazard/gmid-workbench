@@ -22,7 +22,7 @@ import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } f
 import { unreadHeader } from '../parse';
 import { storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
-import { createEngine } from '../expr';
+import { createEngine, namesOf } from '../expr';
 
 // Compile each standard derived definition once, shared across all calls.
 const ENGINE = createEngine();
@@ -167,7 +167,8 @@ export interface FallbackNote {
  * Every derived quantity this grid computes by a fallback, in namespace order — decided once per
  * table, by its columns (and `scalars`, its metadata; see metaScalars). A base quantity the table
  * stores (a `gamma` column) is read as stored and owes no note; a quantity it cannot compute by
- * any form is not read at all, so it owes none either. Omit `scalars` and a form reading the width
+ * any form is not read at all, so it owes none either. A fallback whose note is owed only where
+ * something reads the quantity is left to readerNotes. Omit `scalars` and a form reading the width
  * is judged as if the table had none (see tableScope).
  */
 export function derivedFallbacks(grid: Grid, scalars: Record<string, number> = {}): FallbackNote[] {
@@ -176,7 +177,7 @@ export function derivedFallbacks(grid: Grid, scalars: Record<string, number> = {
   for (const quantity of DERIVED_FORMS.keys()) {
     if (BASE_KEYS.has(quantity) && grid.quantities.has(quantity)) continue;
     const f = derivedForm(quantity, has)?.fallback;
-    if (f) out.push({ quantity, missing: f.without, form: f.expr, says: f.says });
+    if (f && !f.whereRead) out.push({ quantity, missing: f.without, form: f.expr, says: f.says });
   }
   return out;
 }
@@ -328,39 +329,30 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
   ].join(' · ');
 }
 
-/** The same grammar with no name taken as a constant: its `names` are every identifier an
- *  expression reads — `gamma` among them, which the shared engine counts as the constant. */
-const EVERY_NAME = createEngine({});
-
-/** Whether a name is `gamma` or a derived quantity some form of which reads it — a fact about
- *  the static namespace, so decided once per name. */
-const THROUGH_GAMMA = new Map<string, boolean>();
-function throughGamma(name: string): boolean {
-  if (name === 'gamma') return true;
-  let hit = THROUGH_GAMMA.get(name);
-  if (hit === undefined) {
-    hit =
-      DERIVED_FORMS.get(name)?.some((f) =>
-        EVERY_NAME.compile(f.compiled.src).names.some(throughGamma),
-      ) ?? false;
-    THROUGH_GAMMA.set(name, hit);
-  }
-  return hit;
+/** A test of whether a name is one of `roots` or a derived quantity some form of which reads one —
+ *  a fact about the static namespace, so decided once per name. */
+export function derivedFrom(roots: readonly string[]): (name: string) => boolean {
+  const known = new Map<string, boolean>(roots.map((r) => [r, true]));
+  const reads = (name: string): boolean => {
+    let hit = known.get(name);
+    if (hit === undefined) {
+      hit = DERIVED_FORMS.get(name)?.some((f) => namesOf(f.compiled.src).some(reads)) ?? false;
+      known.set(name, hit);
+    }
+    return hit;
+  };
+  return reads;
 }
+
+const throughGamma = derivedFrom(['gamma']);
 
 /**
  * Whether an expression reads the thermal-noise factor γ: `gamma` itself, or a derived quantity
  * defined through it (the γ-model keys svth_m and vnth_m). What such an expression gives is the
  * table's own noise or the estimate depending on the table (noiseSource), so wherever it is shown
- * it has to say which. An expression that does not compile reads nothing.
+ * it has to say which.
  */
-export function readsGamma(src: string): boolean {
-  try {
-    return EVERY_NAME.compile(src).names.some(throughGamma);
-  } catch {
-    return false;
-  }
-}
+export const readsGamma = (src: string): boolean => namesOf(src).some(throughGamma);
 
 const FORM_ORDER: readonly string[] = [...DERIVED_FORMS.keys()];
 
@@ -412,14 +404,16 @@ export function evalColumn(
  * Scalar device-metadata exposed to the expression scope as named identifiers:
  * the characterization width `meta.W` → `w` (so width-relative quantities like
  * `id/w` resolve on tables that store width as metadata rather than a column),
- * and the table temperature `meta.temp` → `T`/`UT` overrides (so the γ-model
+ * the table temperature `meta.temp` → `T`/`UT` overrides (so the γ-model
  * noise quantities and any temperature-aware author math evaluate at the table's
- * characterization temperature, not the 27 °C engine default). A stored column
- * of the same name still wins — it is resolved before scalars in tableScope.
+ * characterization temperature, not the 27 °C engine default), and the slope of the
+ * flicker noise `meta.EF` → `EF`, which the definition of `ef` reads. A stored column of the same name still wins — it
+ * is resolved before scalars in tableScope.
  */
 export function metaScalars(meta: TableMeta): Record<string, number> {
   const s: Record<string, number> = { ...thermalScalars(meta.temp) };
   if (meta.W !== undefined && Number.isFinite(meta.W)) s.w = meta.W;
+  if (meta.EF !== undefined) s.EF = meta.EF;
   return s;
 }
 
@@ -459,3 +453,5 @@ export function deriveColumn(
 }
 
 export * from './availability';
+export * from './capacitance';
+export * from './readernotes';

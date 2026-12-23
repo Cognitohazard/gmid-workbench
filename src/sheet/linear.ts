@@ -1,7 +1,6 @@
-// A small normal form for sheet expressions, for the two places that compare expressions by what
-// they say rather than by how they are spelled: the degree-of-freedom count of the DC wiring walk
-// (nodes.ts), which needs each relation as a linear form over params and device quantities, and
-// the wiring proposal (propose.ts), which matches node levels written in different words.
+// A small normal form for sheet expressions, for the places that compare expressions by what they
+// say rather than by how they are spelled: the voltages of the nodes (voltages.ts, forms.ts), whose
+// statements are linear forms over params and device quantities.
 //
 // An expression becomes a polynomial over FACTORS: a factor is an atom the caller names (a param,
 // a device quantity) or an opaque term (a function call, a quotient by something that is not a
@@ -22,7 +21,7 @@ type Node = ExprNode;
 export type Poly = Map<string, number>;
 
 /** The factors a monomial key stands for (see Poly): no factor spelling starts with `[`. */
-const factorsOf = (key: string): string[] =>
+export const factorsOf = (key: string): string[] =>
   key === '' ? [] : key.startsWith('[') ? (JSON.parse(key) as string[]) : [key];
 
 /** The key of a monomial with these factors. */
@@ -37,9 +36,9 @@ const keyOf = (factors: readonly string[]): string => {
  *  in evaluation) and an opaque unresolved term otherwise. */
 export type Resolver = (name: string) => Poly | undefined;
 
-// Parses by source string. A parse is read-only to every reader here (normalize, selectorRoot and
-// the proposal's sourceOf only walk it), so one per distinct source is shared; the sources are a
-// document's own expressions, a small author-fixed set.
+// Parses by source string. A parse is read-only to every reader here (normalize and selectorRoot
+// only walk it), so one per distinct source is shared; the sources are a document's own
+// expressions, a small author-fixed set.
 const PARSE_CACHE = new Map<string, Node | null>();
 
 /** Parse an expression as the engine does — an engineering-notation literal (`100m`) is a number —
@@ -80,15 +79,21 @@ export function add(a: Poly, b: Poly, k = 1): Poly {
 /** The polynomial k·a. */
 export const scale = (a: Poly, k: number): Poly => add(new Map(), a, k);
 
-/** Past this many monomials a product is not expanded further: it becomes one opaque term. */
+/** Past this many monomials a product in an expression is not expanded further: it becomes one opaque
+ *  term. */
 const MAX_MONOMIALS = 64;
 
-function mul(a: Poly, b: Poly): Poly | undefined {
-  let out: Poly = new Map();
+/** The polynomial a·b, or undefined where it has more than `most` monomials. */
+export function mul(a: Poly, b: Poly, most = MAX_MONOMIALS): Poly | undefined {
+  const out: Poly = new Map();
   for (const [ma, ca] of a)
-    for (const [mb, cb] of b)
-      out = add(out, new Map([[keyOf([...factorsOf(ma), ...factorsOf(mb)]), ca * cb]]));
-  return out.size > MAX_MONOMIALS ? undefined : out;
+    for (const [mb, cb] of b) {
+      const key = keyOf([...factorsOf(ma), ...factorsOf(mb)]);
+      const c = (out.get(key) ?? 0) + ca * cb;
+      if (c === 0) out.delete(key);
+      else out.set(key, c);
+    }
+  return out.size > most ? undefined : out;
 }
 
 /** The constant a polynomial is, or undefined when it carries any other monomial. */

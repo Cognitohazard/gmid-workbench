@@ -36,7 +36,7 @@
     {
       "name": "L",
       "label": "length",
-      "value": 1e-6,
+      "value": 1.7e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
@@ -59,7 +59,7 @@
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
-      "note": "Pelgrom A_VT from the PDK"
+      "note": "Pelgrom A_VT of a matched pair, from the PDK"
     },
     {
       "name": "abeta",
@@ -67,23 +67,23 @@
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
-      "note": "Pelgrom A_beta from the PDK"
+      "note": "Pelgrom A_beta of a matched pair, from the PDK"
     },
     {
       "name": "err_target",
-      "label": "gain-error budget",
+      "label": "current error",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
-      "note": "systematic (lambda) error budget; cascode the mirror if this cannot close"
+      "note": "the largest error of the output current: the random error at the typed number of sigmas, plus the systematic error. A longer L lowers both parts, and a cascode removes most of the systematic part"
     },
     {
-      "name": "match_target",
-      "label": "mismatch budget",
-      "value": 0.05,
+      "name": "n_sigma",
+      "label": "mismatch sigmas",
+      "value": 3,
       "unit": "1",
       "role": "spec",
-      "note": "1-sigma random ratio-error budget"
+      "note": "the number of standard deviations of the random error that the current error has to hold; when the check passes at 3, at least 99.7% of the mirrors are within the target"
     }
   ],
   "blocks": [
@@ -112,7 +112,7 @@
     },
     {
       "name": "irel_ref",
-      "expr": "pelgrom_irel(avt, abeta, ref__W, L, gm_id_m)",
+      "expr": "pelgrom_irel(avt, abeta, ref__W, L, ref__gm_id)",
       "unit": "1"
     },
     {
@@ -126,6 +126,12 @@
       "expr": "sqrt(irel_ref^2 + irel_out^2)",
       "unit": "1",
       "note": "random 1-sigma error of the K:1 ratio; the K-times-larger output device contributes 1/sqrt(K) of the reference spread"
+    },
+    {
+      "name": "err_max",
+      "expr": "n_sigma*sigma_ratio + abs(sys_err)",
+      "unit": "1",
+      "note": "the current error that the target limits: n_sigma standard deviations of the random error, plus the systematic error"
     },
     {
       "name": "Rout",
@@ -145,20 +151,12 @@
       "rhs": "ceiling"
     },
     {
-      "id": "systematic-error",
-      "label": "systematic error",
+      "id": "current-error",
+      "label": "current error",
       "kind": "spec",
-      "lhs": "abs(sys_err)",
+      "lhs": "err_max",
       "op": "<=",
       "rhs": "err_target"
-    },
-    {
-      "id": "random-matching",
-      "label": "random mismatch",
-      "kind": "spec",
-      "lhs": "sigma_ratio",
-      "op": "<=",
-      "rhs": "match_target"
     }
   ],
   "provides": ["Rout"],

@@ -1,0 +1,40 @@
+// Small circuits for the tests, written as a SPICE netlist is. Outside the vitest glob, and not
+// exported from the package.
+
+import type { FlatCircuit, FlatDevice, FlatElement, FlatSheet } from './flat';
+
+/** A flat circuit from one entry for each part. A transistor is its channel type and its drain, gate,
+ *  source and body nodes, such as `n out in gnd gnd`, or a list of such entries for one transistor
+ *  placed several times. A component is its kind and its two nodes, such as `R vdd out`, and `idle`
+ *  after them marks a resistor with no direct current. Only the fields that the wiring needs are
+ *  there. */
+export function flatOf(
+  parts: Record<string, string | readonly string[]>,
+  ports: readonly string[] = [],
+): FlatCircuit {
+  const doc = { ports } as unknown as FlatSheet['doc'];
+  const sheet = { inst: '', doc, rename: (w: string) => w } as FlatSheet;
+  const devices: FlatDevice[] = [];
+  const elements: FlatElement[] = [];
+  for (const [name, part] of Object.entries(parts)) {
+    const entries = (typeof part === 'string' ? [part] : part).map((e) => e.split(' '));
+    const [kind, from, to, last] = entries[0];
+    if (kind === 'n' || kind === 'p')
+      devices.push({
+        name,
+        line: { polarity: kind } as FlatDevice['line'],
+        at: {} as FlatDevice['at'],
+        wires: entries.map(([, d, g, s, b]) => ({ d, g, s, b })),
+        inst: '',
+      });
+    else
+      elements.push({
+        sheet,
+        element: { name, kind, between: [from, to], value: '1' } as FlatElement['element'],
+        from,
+        to,
+        idle: last === 'idle',
+      });
+  }
+  return { sheets: [sheet], devices, unwired: [], levels: [], elements };
+}

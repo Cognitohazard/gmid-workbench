@@ -24,6 +24,36 @@ import {
 
 const SCREENS = 'e2e/__screens__';
 
+/** One device in no circuit. The sheet states no body bias, so the device is sized at the default,
+ *  with the source at the body, and the result records that default as assumed. */
+const DEFAULT_BODY_BIAS = {
+  title: 'One device in no circuit',
+  polarity: 'n',
+  formatVersion: 2,
+  nodes: 'none',
+  params: [
+    { name: 'L_d', value: 5e-7, unit: 'm' },
+    { name: 'I_d', value: 1e-5, unit: 'A' },
+    { name: 'gm_id_d', value: 12, unit: '1/V' },
+    { name: 'V_ds', value: 0.6, unit: 'V', class: 'independent' },
+  ],
+  givens: { L: 'L_d', id: 'I_d', gm_id: 'gm_id_d', vds: 'V_ds' },
+  equations: [
+    { name: 'A0', expr: 'gm/gds' },
+    { name: 'f_t', expr: 'gm/(2*pi*cgg)', unit: 'Hz' },
+  ],
+  checks: [{ id: 'gain', kind: 'spec', lhs: 'A0', op: '>=', rhs: '1' }],
+};
+
+/** Imports a sheet document from a file, as the Load button does. */
+async function importSheet(page: Page, doc: object): Promise<void> {
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'sheet.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(doc)),
+  });
+}
+
 test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, persist', async ({
   page,
 }) => {
@@ -452,7 +482,8 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
 
   // A device whose givens leave the body bias out is sized at the default the table was taken
   // at, and the bias is marked as assumed, as it is on a table that sweeps it.
-  await pickSheet(sp, 'Gm-C filter pole');
+  await importSheet(page, DEFAULT_BODY_BIAS);
+  await pickSheet(sp, DEFAULT_BODY_BIAS.title);
   await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('.sbindrow .sbias')).toContainText(/vsb 0\s*V\?/);
 
@@ -1937,7 +1968,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   await expect(chips.nth(0)).not.toHaveAttribute('data-verdict', 'not-calculated');
 });
 
-test('design sheet: an undetermined verdict withholds the sensitivity readout, and says why', async ({
+test('design sheet: an undetermined verdict withholds the changes and the ranges, and says why', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -1976,96 +2007,19 @@ test('design sheet: an undetermined verdict withholds the sensitivity readout, a
     'undetermined',
   );
 
-  // Both tools say why they do not run, and a click takes no ranking.
+  // The table of the choices stands, with one reason for all that it can't show.
   await sheetTab(sp, 'sensitivity');
   const why =
     'The verdict is undetermined, so no design stands to measure here. The lines under the verdict say why, and what to change.';
-  for (const b of ['.sensb', '.propb']) {
-    await expect(sp.locator(b)).toHaveAttribute('aria-disabled', 'true');
-    await expect(sp.locator(b)).toHaveAttribute('title', why);
-  }
-  await sp.locator('.sensb').click({ force: true });
-  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
+  await expect(sp.locator('[data-no-changes]')).toHaveText(why);
+  const find = sp.locator('[data-find-ranges]');
+  await expect(find).toHaveAttribute('aria-disabled', 'true');
+  await find.click({ force: true });
+  await expect(sp.locator('[data-range]')).toHaveText(['not calculated', 'not calculated']);
+  await expect(sp.locator('[data-change]:not(:empty)')).toHaveCount(0);
+  await expect(sp.locator('[data-all-results]')).toHaveCount(0);
+  await expect(sp.locator('[data-device-properties]')).toHaveCount(0);
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity-undetermined.png`, fullPage: true });
-  expect(errors).toEqual([]);
-});
-
-test('design sheet: the sensitivity readout ranks the choices that move the binding check', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.on('pageerror', (e) => errors.push(String(e)));
-
-  await page.goto('/');
-  await loadDemo(page);
-  await addSheet(page);
-  const sp = page.locator('.grid .panel').last();
-
-  // Nothing is computed until asked: every knob costs two full re-evaluations, so the readout
-  // must never ride along with the badge.
-  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
-
-  await sheetTab(sp, 'sensitivity');
-  await sp.locator('.sensb').click();
-  const sens = sp.locator('[data-sensitivity-view]');
-  await expect(sens).toBeVisible();
-  // The default example fails `headroom` at gm/ID = 12 (V* ≈ 167 mV under a 200 mV floor), so
-  // that is the check the knobs are ranked against — the same one the badge names.
-  await expect(sens.locator('.cap')).toContainText('headroom');
-
-  // One row per design knob, ranked by how far it moves that margin over a common fractional
-  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L or on the over-design
-  // of GBW, so gm_id leads, and L's cell for headroom reads a faint zero rather than an empty one.
-  const rows = sens.locator('tbody tr');
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
-  await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
-  await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
-  // The limiting requirement leads the requirement columns, after the Probe column and the knob's
-  // own three; which way to turn the knob closes the row.
-  await expect(sens.locator('thead th').first()).toHaveText('Probe');
-  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
-  await expect(sens.locator('thead th').last()).toHaveText('Helps the limit');
-  // Ranked by the size of the limiting margin's change for the step up, largest first.
-  const steps = await sens
-    .locator('[data-margin-step]')
-    .evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-margin-step'))));
-  expect(steps).toEqual([...steps].sort((a, b) => b - a));
-  // It fails here, so its columns are tinted as failing; L does nothing to headroom, and says so
-  // with a faint zero rather than an empty cell.
-  await expect(sens).toHaveClass(/failing/);
-  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
-
-  // The Probe column chooses the knobs: every knob is ticked, an unticked one keeps its row as
-  // not probed and the probe is taken again without it, and ticking it brings its numbers back.
-  await expect(sens.locator('[data-probe]')).toHaveCount(3);
-  await expect(sens.locator('[data-probe="L"]')).toBeChecked();
-  await sens.locator('[data-probe="L"]').uncheck();
-  const off = sens.locator('tr[data-knob="L"][data-unprobed]');
-  await expect(off).toContainText('not probed', { timeout: 30_000 });
-  await expect(sens.locator('tr[data-knob="gm_id"] [data-margin-step]')).toHaveText(/^[+−]/);
-  await sens.locator('[data-probe="L"]').check();
-  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00', {
-    timeout: 30_000,
-  });
-  await expect(off).toHaveCount(0);
-  // Closing the readout while a probe is being taken stops it: the table does not come back.
-  await sens.locator('[data-probe="L"]').uncheck();
-  await sp.locator('.sensb').click();
-  await expect(sens).toHaveCount(0);
-  await expect(sp.locator('.sensb')).toHaveText('sensitivities');
-  await expect(sens).toHaveCount(0);
-  await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
-
-  // It is a snapshot of one operating point: moving the design retires it rather than letting a
-  // stale ranking describe a sheet that has changed underneath it.
-  await sheetTab(sp, 'design');
-  const gmId = sp.locator('.svar[data-param="gm_id"] .num');
-  await gmId.fill('8');
-  await gmId.blur();
-  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
-
   expect(errors).toEqual([]);
 });
 
@@ -2598,12 +2552,13 @@ test('copy results: the pasted numbers carry the verdict and what they rest on',
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   // Its device leaves the body bias to the default, which the result records as assumed.
-  await pickSheet(sp, 'Gm-C filter pole');
+  await importSheet(page, DEFAULT_BODY_BIAS);
+  await pickSheet(sp, DEFAULT_BODY_BIAS.title);
   await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await copyResults(sp);
   const text = await page.evaluate(() => navigator.clipboard.readText());
   const lines = text.split('\n');
-  expect(lines[0]).toBe('# Gm-C filter pole');
+  expect(lines[0]).toBe(`# ${DEFAULT_BODY_BIAS.title}`);
   expect(lines[1]).toMatch(/^# (in)?feasible/);
   expect(lines).toContain("# rests on: vsb left at its default: this sheet's own device");
   // The values follow the comment lines, one name and value per line.
@@ -2993,7 +2948,7 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
   expect(errors).toEqual([]);
 });
 
-test('design sheet: results by decision and by device property, each taken on request', async ({
+test('design sheet: results by choice and by device property, each in a list that opens', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -3006,15 +2961,17 @@ test('design sheet: results by decision and by device property, each taken on re
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
 
-  // Neither view is computed until it is asked for.
+  // Neither is calculated while its tab is closed.
   await expect(sp.locator('[data-decisions-view]')).toHaveCount(0);
   await expect(sp.locator('[data-properties-view]')).toHaveCount(0);
 
-  // The decisions view: a row per result, a column per decision, each cell a signed number with
-  // the sentence behind it under the pointer.
+  // The results by choice: a row for each result, a column for each choice, each cell a signed number
+  // with the sentence behind it under the pointer.
   await sheetTab(sp, 'sensitivity');
-  await sp.getByRole('button', { name: 'sensitivities' }).click();
   const decisions = sp.locator('[data-decisions-view]');
+  await expect(sp.locator('[data-all-results] > summary')).toHaveText(/^All \d+ results$/);
+  await expect(decisions).toBeHidden();
+  await sp.locator('[data-all-results] > summary').click();
   await expect(decisions).toBeVisible();
   await expect(decisions.locator('thead th', { hasText: 'gm/ID' })).toBeVisible();
   const filled = decisions.locator('td:not(.none)').first();
@@ -3025,7 +2982,7 @@ test('design sheet: results by decision and by device property, each taken on re
   );
 
   // The device-property view says what it is, beside the table, not only under the pointer.
-  await sp.locator('[data-properties-button]').click();
+  await sp.locator('[data-device-properties] > summary').click();
   const props = sp.locator('[data-properties-view]');
   await expect(props).toBeVisible();
   await expect(props.locator('[data-properties-statement]')).toContainText(
@@ -3035,18 +2992,19 @@ test('design sheet: results by decision and by device property, each taken on re
   await expect(props.locator('td:not(.none):not(.zero)').first()).toHaveText(/^[+\u2212]\d+\.\d\d/);
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity-views.png`, fullPage: true });
 
-  // A change to the design retires both readouts.
-  await sheetTab(sp, 'design');
-  const gm = sp.locator('.svar[data-param="gm_id"]').locator('.num');
-  await gm.fill('13');
-  await gm.blur();
-  await expect(sp.locator('[data-decisions-view]')).toHaveCount(0);
-  await expect(sp.locator('[data-properties-view]')).toHaveCount(0);
+  // After a change to the design, both follow it.
+  const numbers = (view: Locator) => view.locator('tbody').first().innerText();
+  const before = [await numbers(decisions), await numbers(props)];
+  await sp.locator('[data-choice="gm_id"] .num').fill('16');
+  await sp.locator('[data-choice="gm_id"] .num').press('Enter');
+  await expect.poll(() => numbers(decisions)).not.toBe(before[0]);
+  await expect.poll(() => numbers(props)).not.toBe(before[1]);
+  await expect(decisions).not.toHaveClass(/outdated/);
 
   expect(errors).toEqual([]);
 });
 
-test('design sheet: decisions read two decimals and readable names, and an empty cell opens its reason on a click', async ({
+test('design sheet: the results by choice read two decimals and readable names, and an empty cell opens its reason on a click', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -3080,7 +3038,7 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Zero result');
   await sheetTab(sp, 'sensitivity');
-  await sp.getByRole('button', { name: 'sensitivities' }).click();
+  await sp.locator('[data-all-results] > summary').click();
   const decisions = sp.locator('[data-decisions-view]');
   await expect(decisions).toBeVisible();
 
@@ -3124,10 +3082,9 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   await empty.locator('summary').press('Enter');
   await expect(reason).toBeHidden();
 
-  // So does an empty cell of the sensitivity table: z is zero at the design, so its check has no
+  // So does an empty cell of the table of the choices: z is zero at the design, so its check has no
   // relative change.
-  const sens = sp.locator('[data-sensitivity-view]');
-  const sensEmpty = sens.locator('tr[data-knob="x"] [data-empty-cell]').first();
+  const sensEmpty = sp.locator('tr[data-choice="x"] [data-change="z-max"]');
   await expect(sensEmpty.locator('details p')).toBeHidden();
   await sensEmpty.locator('summary').focus();
   await page.keyboard.press('Enter');
@@ -3253,13 +3210,13 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     'gm/ID of in = 20 lies outside its sweep range 6 to 18',
   );
   await expect(gmidNum).toHaveValue('20');
-  await gmidNum.fill('12');
+  await gmidNum.fill('16');
   await gmidNum.press('Enter');
 
   // A value changed in this session reads as changed.
   const vos = sp.locator('.svar[data-param="vos_target"]');
   await expect(vos).not.toHaveClass(/changed/);
-  await vos.locator('.num').fill('20m');
+  await vos.locator('.num').fill('30m');
   await vos.locator('.num').press('Enter');
   await expect(vos).toHaveClass(/changed/);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');

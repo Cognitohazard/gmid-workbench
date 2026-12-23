@@ -5,7 +5,7 @@
 // identities, which the engine checks for DC consistency after sizing and never solves — no
 // level derived from it is fed back into the design. Pure data; zero DOM imports.
 
-import type { AxisGap, OutsideTable, QAWarning } from '../types';
+import type { AxisGap, OutsideTable, QAWarning, TableMeta } from '../types';
 import type {
   DesignVerdict,
   SizedVerdict,
@@ -17,7 +17,13 @@ import type {
   WithheldOn,
 } from './states';
 import type { StructureFinding } from './gate';
-import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
+import {
+  compileExpr,
+  metaScalars,
+  type FallbackNote,
+  type NoiseSource,
+  type ReaderNote,
+} from '../derive';
 import {
   BASE_KEYS,
   BASE_QUANTITIES,
@@ -26,7 +32,7 @@ import {
   namespaceUnit,
 } from '../namespace';
 import { BINDABLE } from '../device';
-import { additiveCoefficient, createEngine } from '../expr';
+import { additiveCoefficient, namesOf } from '../expr';
 import { CONSTANTS } from '../constants';
 import { UNIT_SPACE, andList, formatQuantity } from '../units';
 
@@ -48,35 +54,8 @@ export function parses(expr: string): boolean {
   }
 }
 
-/** An engine with no constants: its names are every identifier an expression reads, a constant's
- *  name included. */
-const ALL_NAMES = createEngine({});
-const ALL_NAMES_CACHE = new Map<string, readonly string[]>();
-
 /** Whether `name` is one of the named constants (constants.ts). */
 export const isConstantName = (name: string): boolean => Object.hasOwn(CONSTANTS, name);
-
-/**
- * The names an expression looks up in the sheet's scope, as the evaluator reads it: every free
- * identifier, a constant's name included. The evaluator reads the sheet's scope first and the
- * constants after it, so a sheet name that is also a constant's (a param `k`, an equation `T`)
- * is the sheet's, and a reader of the expression depends on it. A constant's name the sheet does
- * not define is the constant: a caller that resolves names says so with isConstantName rather
- * than calling it undefined. None when the expression is not a string or does not parse.
- */
-export function namesOf(expr: unknown): readonly string[] {
-  if (typeof expr !== 'string') return [];
-  let names = ALL_NAMES_CACHE.get(expr);
-  if (names === undefined) {
-    try {
-      names = ALL_NAMES.compile(expr).names;
-    } catch {
-      names = [];
-    }
-    ALL_NAMES_CACHE.set(expr, names);
-  }
-  return names;
-}
 
 /**
  * A named scalar design input. `min`/`max` bound the GUI slider only. `role`
@@ -101,11 +80,10 @@ export interface SheetVar {
    *  for a gain in V/V, `V/µs` for a slew rate in V/s. The engine still reads `unit`. */
   displayUnit?: string;
   /**
-   * Marks this param as SOLVED FOR the value it must agree with, closing a bias loop the
-   * composition DAG cannot express. Children evaluate in document order and can only read
-   * earlier siblings, so a real circuit's cyclic bias (a mirror device's drain sits on the node
-   * its own current sets) has to be cut somewhere; the author cuts it with a param, and this
-   * field says what the param stands for. The engine then chooses the param so that
+   * Marks this param as SOLVED FOR the value it must agree with, closing a bias loop. Each value is
+   * calculated after what it reads, so a real circuit's cyclic bias (a mirror device's drain sits on
+   * the node its own current sets) has to be cut somewhere; the author cuts it with a param, and
+   * this field says what the param stands for. The engine then chooses the param so that
    * `param - solveFor` reads zero, instead of leaving a human to retune the slider until an
    * advisory check goes green.
    *
@@ -138,7 +116,7 @@ export interface SheetVar {
    * `value` is only the displayed default; the solved value replaces it. A constrained param is not
    * sweepable (sweep the spec on the other side of the constraint instead). A sheet may solve
    * several params; ones that depend on each other are settled by repeating the one-unknown
-   * searches a fixed number of times (see searchOrder in structure.ts, and SOLVE_SWEEPS in eval.ts).
+   * searches a fixed number of times (see searchSets in structure.ts, and SOLVE_SWEEPS in eval.ts).
    *
    * `held` is set by the engine, never authored: it marks the constraint a corner check
    * generates from a `hold` (see below), and validation refuses a document that writes it.
@@ -184,7 +162,7 @@ export interface SheetVar {
    * difference is what a result sized under them is worth, which is why an assumed input is
    * listed with the result of a run (SheetResult.assumptions).
    *
-   * A third class, solved, is DERIVED and never written (see dcInputs): the param that
+   * A third class, solved, is DERIVED and never written (see classOf in depends.ts): the param that
    * carries a `designConstraint` or a `solveFor` is solved by construction — the names its relation
    * reads are not thereby solved — and authoring it is a validation error. Absence is legal for a
    * param that never reaches a device's sizing; a voltage param that does and carries no class is
@@ -462,8 +440,8 @@ export function constraintIssue(
 }
 
 /**
- * One named author expression (an intermediate `let` or an output), evaluated in
- * document order against earlier values + the sized device's quantities + constants.
+ * One named author expression (an intermediate `let` or an output), calculated after what it reads:
+ * params, other equations, what the blocks provide, the sized device's quantities and constants.
  * Mirrors a DerivedQuantity {key, expr, unit} — one definition, no hand-rolled formula.
  */
 export interface SheetEquation {
@@ -698,13 +676,12 @@ export interface SheetCheck {
  * overrides the child's param VALUES with expressions evaluated in the PARENT's scope,
  * so a parent budget flows down (e.g. a shared length or current) — this is also the
  * customization channel for a ref'd child, whose internals belong to the library
- * sheet. Children evaluate in DOCUMENT ORDER, and each override resolves against the
- * parent scope as built so far: parent params, constants, and the provides of EARLIER
- * siblings — so a later block can carry a value an earlier block derived (a cascode
- * branch taking the input pair's sized current). A forward reference (or a reference
- * to the parent's own sized device, which is sized AFTER the children) fails closed as
- * undeclared. `device` names the device table the child sizes against (by id); absent
- * ⇒ the child inherits the parent's table.
+ * sheet. An override can read whatever an equation of the parent can, wherever the file has it: the
+ * parent's params and equations, what any other block provides, and the quantities of the parent's
+ * own device. So a block can carry a value that another block derives (a cascode branch taking the
+ * input pair's sized current). Values that read each other have no order, so they are withheld.
+ * `device` names the device table the child sizes against (by id); absent ⇒ the child inherits the
+ * parent's table.
  *
  * The child exposes its `provide`d names to the parent as flat scalars `name__key`
  * (the engine has no member access, so the join is a `__` separator — neither the block
@@ -866,13 +843,6 @@ export function torn(p: SheetVar): p is SheetVar & { solveFor: string } {
   return typeof p.solveFor === 'string' && p.solveFor !== '';
 }
 
-/** The relation that solves `p`, as one expression that reads zero at the answer: `lhs - rhs` for
- *  a design constraint, the param less the value it names for a solveFor. */
-export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
-  if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
-  return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
-}
-
 /** A param the ENGINE resolves rather than the author setting — torn or constrained, both found by
  *  the same one-unknown search. The one predicate for every surface that renders "solved, not set": read-only
  *  fields, slider suppression. (`sweepable` keeps its own structural test on purpose: it must
@@ -1009,21 +979,24 @@ export const splitProvide = (name: string): [string, string] | undefined => {
 export const providedNames = (u: SheetBlock): string[] =>
   (u.doc?.provides ?? []).map((k) => joinProvide(u.name, k));
 
-/** The scope prefix of a chain of blocks from the top down: each name joined by PROVIDE_SEP, so a
- *  name at the end of the chain reads `a__b__name` from the top. */
-export const providePrefix = (chain: readonly { name: string }[]): string =>
-  chain.map((b) => joinProvide(b.name, '')).join('');
-
 /** A block path one level down: `path` joined to `name` with PATH_SEP, or `name` at the top. */
 export const childPath = (path: string, name: string): string =>
   path ? `${path}${PATH_SEP}${name}` : name;
 
-/** The table scalars a sizing re-reads into its scope beside the device quantities (metaScalars).
- *  Read off metaScalars itself rather than listed again. The probe must supply EVERY metadata
+/** The scalars of a table that a sheet reads by their own names: those of metaScalars without the
+ *  slope of the flicker noise. The slope belongs to one device, so a sheet reads it as the quantity
+ *  `ef` of that device, and a sheet with no transistor of its own has none. */
+export function sheetScalars(meta: TableMeta): Record<string, number> {
+  const { EF: _slope, ...scalars } = metaScalars(meta);
+  return scalars;
+}
+
+/** The table scalars a sizing re-reads into its scope beside the device quantities (sheetScalars).
+ *  Read off sheetScalars itself rather than listed again. The probe must supply EVERY metadata
  *  field, because the key set follows the fields present: thermalScalars yields nothing for a
  *  missing temp and `w` needs `W`, so a slimmer probe would silently shrink the set. */
 export const META_PUBLISHED: ReadonlySet<string> = new Set(
-  Object.keys(metaScalars({ W: 1, temp: 27 })),
+  Object.keys(sheetScalars({ W: 1, temp: 27 })),
 );
 
 /** Every name a sized device puts in its sheet's scope: the namespace quantities, the selectors,
@@ -1061,13 +1034,14 @@ export function withParams<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   return out;
 }
 
-/** Documents that differ from another only in their params' typed values, by that other: the
- *  structural analysis reads no value, so the two share one report (structureOf in structure.ts),
- *  and one conversion to transistor lines (linesOf in lines.ts). */
+/** Documents that differ from another only in their params' typed values or in the tables their blocks
+ *  are bound to, by that other. The structural analysis reads neither, so the two share one graph
+ *  (treeOf in structure.ts) and one conversion to transistor lines (linesOf in lines.ts). */
 const SAME_STRUCTURE = new WeakMap<object, object>();
 
-/** Record that `derived` differs from `origin` only in its params' typed values: a block's document
- *  with the values its parent sets, a sweep's sample, a range end's sized design at that end. */
+/** Record that `derived` differs from `origin` only in its params' typed values, as a block's document
+ *  with the values its parent sets, a sweep's sample and a range end's sized design at that end do, or
+ *  in the tables its blocks are bound to. */
 export function sameStructure<D extends object>(derived: D, origin: D): void {
   SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
 }
@@ -1303,7 +1277,7 @@ export interface SheetDoc {
   /**
    * The document format. Absent: the earlier format, which knows none of the keys below — a
    * document in it is still read, but a sized device in it is refused until it is migrated, since
-   * every device names its wiring (see wiringRefusal; a script drafts the migration with proposeWiring and applyWiringProposal).
+   * every device names its wiring (see wiringRefusal).
    * `2`: the format with a netlist — `nodes`, `levels`, `elements`, `ports`, `analyses`,
    * `feedback` and a param's `convention`. Any other number is a format this app does not read: such a document is
    * refused at import, and a stored copy is kept as it was stored and not evaluated. Stated per
@@ -1422,6 +1396,9 @@ export interface ExpressionSite {
   /** What the value is, in a sentence: `Rout`, `I_D of in`, `node out`. */
   readonly what: string;
   readonly unit: SiteUnit;
+  /** Whether it is read before the sizing of the sheet's transistor, as a statement of that
+   *  transistor and what the sheet sets for a block are. */
+  readonly beforeSizing?: true;
   /** The equation or the check that the place is, where it is one. */
   readonly equation?: SheetEquation;
   readonly check?: SheetCheck;
@@ -1463,12 +1440,12 @@ export function expressionSites(doc: SheetDoc): ExpressionSite[] {
     const p = entries(of?.params).find((q) => q.name === name);
     return p ? needed(p.unit) : { kind: 'none' };
   };
-  if (doc.givens) {
-    for (const [k, v] of Object.entries(doc.givens)) {
-      if (givenIsExpression(k) && typeof v === 'string')
-        add('givens', k, needed(namespaceUnit(k)), v);
+  const beforeSizing = true;
+  for (const [k, v] of Object.entries(doc.givens ?? {}))
+    if (givenIsExpression(k) && typeof v === 'string') {
+      const unit = needed(namespaceUnit(k));
+      out.push({ exprs: [v], location: 'givens', what: k, unit, beforeSizing });
     }
-  }
   for (const p of entries(doc.params)) {
     const relation = `relation of ${p.name}`;
     if (constrained(p))
@@ -1487,8 +1464,10 @@ export function expressionSites(doc: SheetDoc): ExpressionSite[] {
     out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
   }
   for (const u of entries(doc.blocks))
-    for (const [k, v] of Object.entries(u.params ?? {}))
-      add(u.name, `${k} of ${u.name}`, ofParam(u.doc, k), v);
+    for (const [k, v] of Object.entries(u.params ?? {})) {
+      const [what, unit] = [`${k} of ${u.name}`, ofParam(u.doc, k)];
+      out.push({ exprs: [v], location: u.name, what, unit, beforeSizing });
+    }
   for (const e of entries(doc.operatingRange))
     for (const [k, v] of Object.entries(e.set ?? {}))
       add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
@@ -1534,9 +1513,6 @@ export interface SheetBlockReport {
   blocks?: SheetBlockReport[];
   /** This block's own held expressions at this run (see SheetResult.holdValues). */
   holdValues?: Record<string, number>;
-  /** The block's device as the parent's wiring walk reads it — present where the parent's block
-   *  names the wires it sits on (see SheetResult.terminals). */
-  terminals?: DevicePoint;
   /** The block's own wiring check, where it has one (see SheetResult.nodes). */
   nodes?: NodesReport;
   /** The block's imposed levels and element values, where its wiring joins its parent's walk (see
@@ -1575,41 +1551,6 @@ export interface SheetBlockReport {
 export interface WiringValues {
   levels: Record<string, number>;
   elements: Record<string, number>;
-}
-
-/**
- * What the DC wiring walk reads of one sized device: its operating point as the sizing and the
- * givens state it, in the table's axis convention, and what maps that onto physical terminal
- * voltages. The drain and body voltages are the ones the givens STATE, not a value a table that
- * does not reach them was read at — the walk checks the circuit the author wrote, and a clamp is
- * reported where it happens.
- */
-export interface DevicePoint {
-  /** The sized gate-source voltage, in the table's axis convention. */
-  vgs: number;
-  /** The drain-source voltage the givens state; the gate-source voltage for a diode connection. */
-  vds: number;
-  /** The source-body voltage the givens state, or 0 where they leave it to its default. */
-  vsb: number;
-  /** The drain current, a magnitude like every value column. */
-  id: number;
-  /** The small-signal sensitivities that turn a voltage residual into a current estimate. */
-  gm?: number;
-  gds?: number;
-  gmb?: number;
-  /** The direction of the table's vgs axis: +1 where it holds no negative value, -1 where it holds
-   *  no positive one (a signed p export); absent where it holds both. */
-  axis?: 1 | -1;
-  /** The direction of the table's vsb axis, read on its own: +1 where it holds no negative value —
-   *  a magnitude, the body above the source for a p device, the source above the body for an n
-   *  one, whatever the vgs axis does (a signed p export can store vgs and vds negative and vsb
-   *  positive) — and -1 where it holds a negative value, a signed axis that follows the vgs one.
-   *  +1 for a table with no vsb axis, where the stated vsb is 0. */
-  bodyAxis: 1 | -1;
-  polarity: 'n' | 'p';
-  /** Present where the device's document declares no polarity (or one that is neither n nor p):
-   *  `polarity` is then n by default, and the walk's notes say so. */
-  polarityAssumed?: true;
 }
 
 /** The outcome of a sheet's DC wiring check. `not-applicable` is a sheet that declares
@@ -1919,6 +1860,9 @@ export interface SizingReport {
   W0?: number;
   vgs: number;
   id: number;
+  /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
+   *  device is read at. Present on a sizing that succeeded. */
+  gmIds?: readonly [number, number];
   /** The operating-point coordinates the table was sliced at before sizing (per bias
    *  axis, signed) — declared in the givens, or defaulted for body bias. Absent when the
    *  table needed no reduction. Makes the sizing bias visible in reports. */
@@ -1938,6 +1882,9 @@ export interface SizingReport {
   unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
   /** A sizing that failed because the expression of a given gives no number: which given. */
   given?: string;
+  /** A device that is not sized because a value its givens read follows from the device itself, and no
+   *  search closes the loop: the quantities on it, by their paths. */
+  loop?: readonly string[];
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
@@ -1972,6 +1919,10 @@ export interface SizingReport {
    *  Like `noise`, a fact about the table, carried on the sizing so a result says which of its
    *  rows rest on a lesser form. Present on a sizing that succeeded and fell back somewhere. */
   fallbacks?: FallbackNote[];
+  /** What the table this device was sized on owes to each reader of some figures, with the table (see
+   *  readerNotes). A run says each one once for each table, where something reads such a figure
+   *  (readerWarnings). Absent where the table owes nothing. */
+  readerNotes?: { table: string; notes: ReaderNote[] };
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };
@@ -2001,8 +1952,8 @@ export interface SheetResult {
    * The params classed `assumed` whose value reaches at least one device's sizing, anywhere in
    * the tree — the levels this design was sized under rather than solved for. Qualified by block
    * path below the top sheet (`stage1.V_out`) and in document order, so the list is stable across
-   * evaluations. Empty when the sheet assumes nothing. A doc-level fact from the same walk the
-   * `sheet-dc-inputs` rule makes (see dcInputs), attached where a whole sheet is run — runSheet
+   * evaluations. Empty when the sheet assumes nothing. A doc-level fact, which the
+   * `sheet-dc-inputs` rule reads too (see typedVoltages), attached where a whole sheet is run — runSheet
    * and the condition runs — once per document rather than per evaluation. ABSENT on a bare
    * evaluateSheet result and on every inner one (a child, a solver probe, a range-end run): not
    * computed there, which is not the same as assuming nothing.
@@ -2015,9 +1966,6 @@ export interface SheetResult {
    * this value. Absent when the sheet holds nothing; a child's own are on its report.
    */
   holdValues?: Record<string, number>;
-  /** This sheet's own device as its parent's wiring walk reads it (see DevicePoint). Present only
-   *  where the parent's block names the wires the device sits on. */
-  terminals?: DevicePoint;
   /** The sheet's DC wiring check (see NodesReport). Absent on a sheet that declares no wiring, and on
    *  one whose wiring joins its parent's walk (its parent's report covers it). */
   nodes?: NodesReport;
@@ -2259,7 +2207,7 @@ export type SolveOutcome =
       /** Whether both ends of the stretch searched read the design: each is an end of the range
        *  itself, and neither read a device beyond its table or had one refused. An end stepped in
        *  past a stretch that did not evaluate — a device read beyond its table there, one refused,
-       *  a block's own solve finding nothing — leaves the stretch beyond it unread. */
+       *  a param of a block found by no search — leaves the stretch beyond it unread. */
       endsRead: boolean;
     }
   | { kind: 'not-settled'; unknowns: string[]; why: NotSettledWhy; message: string }
@@ -2303,7 +2251,7 @@ export interface SolveRange {
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];
-  /** The wires whose level the param is, where it is one (see solvedWiring); absent for a param
+  /** The wires whose level the param is, where it is one (see wiringOf); absent for a param
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
   /** The wiring's range, where one was read: its ends, and the wire that sets each — the highest
@@ -2339,17 +2287,6 @@ const isSolveFailure = (o: SolveOutcome | undefined): o is SolveFailure =>
 /** The params a failed solve names. */
 export const failedParams = (f: SolveFailure): string[] =>
   f.kind === 'no-solution' ? [f.unknown] : f.kind === 'not-settled' ? f.unknowns : [f.param];
-
-/** The solved params of this sheet that its own failed solve did not find, which its withheld
- *  record names as causes (see SheetResult.withheld). Empty where its solve did not fail. */
-export function unfoundIn(res: {
-  solve?: SolveOutcome;
-  withheld?: Readonly<Record<string, string>>;
-}): Set<string> {
-  if (!isSolveFailure(res.solve) || !res.withheld) return new Set();
-  const named = new Set(failedParams(res.solve));
-  return new Set(Object.values(res.withheld).filter((c) => named.has(c)));
-}
 
 /**
  * Why a solved param was not searched:

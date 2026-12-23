@@ -87,9 +87,13 @@ export interface NotReadData {
   readonly stage?: 'validation';
 }
 
-/** A read beyond a device's table, with the value on the sheet that sets the quantity it asked
- *  for, where that is one value the designer types. */
-export type OutsideTableData = OutsideTable & { readonly setBy?: string };
+/** A read beyond a device's table, with what sets the quantity it asked for: the value on the sheet,
+ *  where that is one value the designer types, or the nodes, for a voltage between two of them. Ground
+ *  is left out of the nodes, because its voltage does not change. */
+export type OutsideTableData = OutsideTable & {
+  readonly setBy?: string;
+  readonly nodes?: readonly string[];
+};
 
 /** A sheet whose decisions do not determine one design: one missing, one made twice, a level it
  *  marks as assumed, or a choice given to the search with no value found for it (`not-found`).
@@ -101,6 +105,7 @@ export interface NotDeterminedData {
     | 'decision-twice'
     | 'assumed-level'
     | 'range-outside'
+    | 'beyond-wires'
     | 'netlist'
     | 'loop'
     | 'operating-range'
@@ -119,6 +124,13 @@ export interface NotDeterminedData {
     readonly search: readonly [number, number];
     readonly wires: readonly [number, number];
   }[];
+  /** For a node voltage that its own relation gives beyond the range that the nodes around it permit:
+   *  the value, and that range. */
+  readonly beyond?: {
+    readonly value: number;
+    readonly unit?: string;
+    readonly wires: readonly [number, number];
+  };
   /** For a value that more than one statement sets: each value, and the fields that set it. */
   readonly statements?: readonly {
     readonly name: string;

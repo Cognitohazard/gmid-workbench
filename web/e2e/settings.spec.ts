@@ -19,7 +19,7 @@ const SCREENS = 'e2e/__screens__';
 /** Each setting, a value other than its default that it can take, and the default as shown. */
 const SETTINGS: [key: string, value: string, byDefault: string][] = [
   ['solveTolRel', '1e-5', '1e-6'],
-  ['solveSweeps', '4', '6'],
+  ['solveSweeps', '4', '20'],
   ['solveEvaluations', '5000', '10000'],
   ['inwardSteps', '30', '50'],
   ['kclTolRel', '0.002', '1e-3'],
@@ -102,7 +102,7 @@ test('settings: a value past a limit is refused with the limit, and the old valu
   const dlg = await openSettings(page, 'solver');
   for (const [key, value, kept, why] of [
     ['solveTolRel', '1e-30', '1e-6', 'the lowest value is '],
-    ['solveSweeps', '100000', '6', 'the highest value is '],
+    ['solveSweeps', '100000', '20', 'the highest value is '],
     ['evalBudget', '0', '200', 'the lowest value is '],
   ] as const) {
     const row = dlg.locator(`[data-setting="${key}"]`);

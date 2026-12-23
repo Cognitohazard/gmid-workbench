@@ -46,7 +46,14 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
   vdsat: 'Saturation voltage (V).',
   l: 'Channel length (m) — the usual family axis. Longer L = more gain, less speed.',
   w: 'Channel width (m).',
-  cgg: 'Total gate capacitance (F).',
+  cgg: 'Total gate capacitance (F), with the overlap capacitance.',
+  cgs: 'Gate-source capacitance (F), with the overlap at the source edge of the gate.',
+  cgd: 'Gate-drain capacitance (F), with the overlap at the drain edge of the gate.',
+  cdd: 'Total drain capacitance (F): the channel, the overlap and the drain junction. The junction is that of the drain area the table was made with.',
+  css: 'Total source capacitance (F): the channel, the overlap and the source junction. The junction is that of the source area the table was made with.',
+  cjd: 'Junction capacitance from drain to body (F), a part of C_dd.',
+  cjs: 'Junction capacitance from source to body (F), a part of C_ss.',
+  ef: 'Slope of the flicker noise along frequency: S(f) = S(1\u00a0Hz)/f^EF. Where the table gives none it is 1, and the result says so.',
 };
 
 /** Controls and workflow concepts, keyed by an arbitrary control id. */
@@ -74,7 +81,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   nominal:
     'The condition this bench means by “nominal”, starred on its chip. Sheets evaluate there by default and the topology picker always searches there. Marked as chosen by the rule when the tt-at-27\u00a0°C rule picked it and nothing has been designated — designate it to pin that choice, so a later import cannot move it; clear a designation to hand the choice back to the rule.',
   cornerSelection:
-    'Which corners every sheet on this bench is asked about — one selection, shared by the corner run, the sweep, the map and the sensitivity view, so they never disagree about what a corner is. A corner is a condition, alone or at one point of the sheet’s operating range. Every run fixes ONE condition and evaluates the whole composition there — the primary device and every named block — because a verdict assembled from a fast input pair and a slow tail describes a chip that does not exist. sizing condition only = the condition the design is sized at; chosen conditions = the ones you tick (a condition no longer loaded stays listed, and is answered as not evaluated); all conditions = every condition loaded for this device. With several it is one design: sized at one condition and checked, unchanged, at the others. Untick an operating axis to keep its parameter at its design value at every corner, or a named end to leave it out.',
+    'Which corners every sheet on this bench is asked about — one selection, shared by the corner run, the sweep, the map and the range of each choice, so they never disagree about what a corner is. A corner is a condition, alone or at one point of the sheet’s operating range. Every run fixes ONE condition and evaluates the whole composition there — the primary device and every named block — because a verdict assembled from a fast input pair and a slow tail describes a chip that does not exist. sizing condition only = the condition the design is sized at; chosen conditions = the ones you tick (a condition no longer loaded stays listed, and is answered as not evaluated); all conditions = every condition loaded for this device. With several it is one design: sized at one condition and checked, unchanged, at the others. Untick an operating axis to keep its parameter at its design value at every corner, or a named end to leave it out.',
   cornerBase:
     'Where the design is sized — the nominal condition unless you pick another. At every other condition the selection asks about, that same hardware is checked — widths, lengths, currents and gate biases fixed, the operating point re-settled — and the panel reports whether it still complies there.',
   cornerAxes:
@@ -101,7 +108,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it, or, on the two-parameter map, colours each cell. The curve has a gap, and a cell is grey, where the result has no value. The sentences under the chart or the map give the reason. A result that the reason does not touch keeps its value there.',
   wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring partly checked” means that it found nothing, but it could not compare the placements of a device. The notes on the Details tab name the device and the reason. “wiring not checked” means the run had no sized design to check.`,
   cornerOneAtATime:
-    'Only where a single condition is asked about and the design is sized there. A design plane and a choice ranking are statements about one operating point the design was sized at: there is no single such point while several conditions are on screen, and hardware sized at another condition was not free to choose its widths there.',
+    'Only where a single condition is asked about and the design is sized there. A design plane is a statement about one operating point the design was sized at: there is no single such point while several conditions are on screen, and hardware sized at another condition was not free to choose its widths there.',
   sheet:
     'Load a design sheet — a small example or a curated library topology — with variables, author equations, and pass/fail checks with margins, sized on the active device.',
   assumptions:
@@ -112,13 +119,12 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   blockTakesRow:
     'The requirements of this block hold at this condition. The block is part of the sized design, so its card shows the verdict of that design. The lines under the verdict badge of the sheet say why.',
   analysisUndetermined: `The verdict is ${VERDICT_WORDS.undetermined}, so no design stands to measure here. The lines under the verdict say why, and what to change.`,
-  sensitivity: `This ranks the design choices by how far one small step of each moves the tightest requirement's margin. It is taken when you ask, and cleared when you change the design.`,
+  findRanges:
+    'Finds, for each choice, the values at which every critical requirement holds while the other choices stay as they are.',
   decisionsView:
-    'How each result of the sheet moves with each decision you made. Each cell is the percent change of the result for a 1\u00a0% larger decision, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
+    'How each result of the sheet moves with each choice you made. Each cell is the percent change of the result for a 1\u00a0% larger choice, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
   propertiesView:
     'Which property of which transistor each formula leans on, and how hard. Each cell is the percent change of a result when one small-signal property of one device is 1\u00a0% larger and everything else is kept as it is: the sizing, every voltage and current, every solved value. It reads the formulas only. A real change of a property also moves the operating point, and that is not in these numbers. A solved value, and a requirement on voltages or regions, is not shown as a row: no property moves it here, and a 0 would say the hardware does not care. One sizing placed twice moves in both places together.',
-  devicePropertiesButton:
-    'Read which device property each formula leans on: two evaluations of the design for each property of each device, taken when you ask and retired when the design changes.',
   evaluating:
     'This sheet is evaluated in the background, so the page stays responsive while it runs. The numbers on screen are the last finished answer and update when the next one arrives; an edit made in the meantime cancels the run it makes out of date.',
   sheetSweep: `This sweeps one value across its range and plots each requirement's margin at one condition. The sentence under the chart says where the sheet is ${VERDICT_WORDS.feasible}, or where the hardware sized at another condition is ${VERDICT_WORDS.compliant}.`,
@@ -173,16 +179,16 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   foundLength:
     'This length is found from the requirements of the sheet, so it takes no typing. To type it, choose “typed” in the list beside it.',
   solvedParam:
-    'The engine solves this value, so you cannot type it or sweep it. It stands for a result that the sheet calculates later, for example in a bias loop. The engine searches between the minimum and the maximum until the value and that result agree.',
+    'The tool finds this value, so you cannot type it or sweep it. It stands for a result of the sheet, for example in a bias loop. Where that result does not depend on this value, the tool calculates it. Otherwise it searches between the minimum and the maximum until the two agree.',
   constrainedParam:
-    'The engine solves this value, so you cannot type it or sweep it. At this value the constraint of the parameter holds. For example, the tail voltage puts the input common mode at CM_dc. The engine searches between the minimum and the maximum first. For a node voltage, it then searches the rest of the range that the node can take. To move this value, change the other side of the constraint.',
+    'The tool finds this value, so you cannot type it or sweep it. At this value the constraint of the parameter holds. For example, the tail voltage puts the input common mode at CM_dc. Where the constraint gives the value directly, the tool calculates it. Otherwise it searches between the minimum and the maximum first. For a node voltage, it then searches the rest of the range that the node can take. To move this value, change the other side of the constraint.',
   constraintNotMet:
     'The engine found no value for this parameter, so none is shown. The lines under the verdict say why, and what to change.',
   operatingRange: `Each chip checks this fixed design at one corner of the operating range: a corner of its axes, or a named end. A ${VERDICT_WORDS.compliant} corner meets every critical requirement and every physical limit. A ${VERDICT_WORDS['non-compliant']} corner fails one, and the chip names it. At an ${VERDICT_WORDS.undetermined} corner the engine has no answer, and a corner that is ${VERDICT_WORDS['not-calculated']} was not run. The chip says why.`,
   paramRole:
     'spec = the requirement (supply, load, targets) an adopter retargets freely; choice = the author’s decisions (gm/ID, L, bias current) tuned to meet it.',
   foundGroup:
-    'Values that nobody types: a search finds each one, for example the voltage of the tail node. The line under a value gives the range that was searched.',
+    'Nobody types these values. The tool finds each one, for example the voltage of the tail node. Where a search found the value, the line under it gives the range that was searched.',
   exampleSpec:
     'The specification this sheet opens with — supply, load and the targets it is checked against. Each target is a plausible number for a circuit of this class, chosen so the example evaluates; it is not a requirement of the circuit or of any application. Replace every one with your design’s own before reading a verdict as yours.',
   worstAt: `This is where the requirement comes closest to failing, or fails worst, over every corner measured. Only corners where the engine calculated every value are read.`,
@@ -206,9 +212,10 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Where the thermal-noise figures come from: “measured” reads γ from the drain noise the table stores (sth), “γ from the table” from its own gamma column, and “estimated” uses γ = 1.0 because it stores neither — which can be well under the real noise of a short-channel NMOS (about 60\u00a0% of the power for sky130’s at gm/ID 12). The channel’s noise is 4kTγ·(gm + gmb). “No gmb column” names the figures that had to leave the body-effect term out: still the table’s own noise where γ is measured, since γ then carries the term, but low by the factor 1 + gmb/gm in power where γ is the estimate; a stored gamma column is right there only if it was built against gm alone. “At 27\u00a0°C (assumed)” means the table declares no temperature (# temp:), so kT is taken at the 27\u00a0°C default. Hover a sheet’s noise line for each fallback in full.',
   passthrough:
     'Columns the table carries that the format has no name for, which the sheet reads under their own names — or as table__<name> where the sheet already uses the name (a param, an equation, a block’s value, a constant such as k), so the sheet’s meaning stands and the column stays readable. Each is read as characterized — at the characterization width w0, not rescaled to the sized width W, because nothing says how it scales. Where one is per unit of width, scale it yourself with W/w0.',
-  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (sfl/sth at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
+  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (the frequency where the two are equal at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
   band: 'Integration band [f_lo, f_hi] (Hz) for the total RMS input-referred noise.',
-  matching: 'Pelgrom mismatch budget on the sized geometry: σ(V_th), pair offset, and σ(I)/I.',
+  matching:
+    'Pelgrom mismatch budget on the sized geometry: σ(V_th) of one device, the offset of a matched pair, and σ(I)/I of one device.',
   // topology picker (design-type search)
   picker:
     'Which design-type to start from. Type the spec you have — supply, load, gain, bandwidth, slew, noise, offset, common-mode range — and every amplifier and buffer sheet in the library is searched against it on the active device: does it close, at what quiescent current, with which settings of its choices, and what binds it. A screening instrument, not an optimizer — it finds starting points that close and names their costs; the design still happens in the sheet. It answers whether a design closes, and nothing more. Whether a design you pick then holds across its operating range, or at other process conditions, is checked on its own sheet, where that one design is held fixed. Each field is optional: an empty box means "not my requirement", and the sheet keeps its own default.',
@@ -223,9 +230,9 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'How many of the fields you typed this sheet actually has a parameter for and treats as a requirement you set. A sheet that consumed two of your ten is answering a smaller question than one that consumed ten, so the two are not comparable and are never ranked against each other. Hover for what was dropped and why — including a field whose name matches but whose unit does not (a noise density is not an integrated RMS), and one the sheet chooses for itself rather than taking from you.',
   copies:
     'The table is characterized at one width, and sizing scales it by width. A single wide device does not scale that way: it can be off by tens of percent in moderate inversion. Build the width as this many copies in parallel, each the sized W divided by the count, so the total is the sized W. The count is the sized W over the table width, rounded. Each copy then differs a little from the table width, by the percentage shown. The SPICE export writes the same copies.',
-  avth: 'Pelgrom V_th matching coefficient A_Vth (mV·µm): σ(V_th) ≈ A_Vth/√(W·L). Read from the device\u2019s # AVT: header when it has one; otherwise a generic placeholder, said beside the field — replace it with your PDK\u2019s measured value.',
+  avth: 'Pelgrom V_th matching coefficient A_Vth (mV·µm) of a matched pair: σ(ΔV_th) ≈ A_Vth/√(W·L). One device has 1/√2 of that. If your PDK gives the spread of one device, multiply it by √2. Read from the device\u2019s # AVT: header when it has one; otherwise a generic placeholder, said beside the field — replace it with your PDK\u2019s measured value.',
   abeta:
-    'Pelgrom current-factor matching coefficient A_β (%·µm): σ(Δβ/β) ≈ A_β/√(W·L). Read from the device\u2019s # ABETA: header when it has one; otherwise a generic placeholder, said beside the field — replace it with your PDK\u2019s measured value.',
+    'Pelgrom current-factor matching coefficient A_β (%·µm) of a matched pair: σ(Δβ/β) ≈ A_β/√(W·L). One device has 1/√2 of that. If your PDK gives the spread of one device, multiply it by √2. Read from the device\u2019s # ABETA: header when it has one; otherwise a generic placeholder, said beside the field — replace it with your PDK\u2019s measured value.',
 };
 
 /** The solver settings page: each setting's name, the unit its value is in (none for a count or a

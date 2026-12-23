@@ -11,6 +11,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { PHYS } from '../constants';
+import { BODY_FACTOR } from '../demo';
 import { runSheet, withParams, SOLVE_TOL_REL } from './index';
 import { isHardCheck, type SheetDoc, type SheetResult } from './types';
 import {
@@ -21,6 +22,8 @@ import {
   gmbOf,
   cggOf,
   par,
+  cascodeRout,
+  cascodeShare,
   gdsOf,
   stage2Rout,
   sheet as libSheet,
@@ -237,13 +240,13 @@ describe('tier1 goldens: Source-degenerated CS amp', () => {
 describe('tier1 goldens: Cascode CS amp', () => {
   const res = runSheet(sheet('cascode-cs-amp.json'), table, undefined, REFS);
   // Defaults: I_bias 20 uA shared, gm/ID in 12 / casc 10 / load 8, all L 0.5 um, V_out 0.9.
-  // VA = 2.5. The cascode's gate is a bias diode at gm/ID 3 on the same length, so it sits at
-  // vgs(3), and the node under the cascode is solved under it: the cascode, at gm/ID 10 with its
+  // VA = 2.5. The cascode's gate is a bias diode at gm/ID 3 and 2 um, so it sits at vgs(3) on
+  // that length, and the node under the cascode is solved under it: the cascode, at gm/ID 10 with its
   // source at the node, needs vgs(10) plus BODY_FACTOR times the node, so the node is
-  // (vgs(3) - vgs(10))/1.2 = 0.4026 V. vds: in V_x, casc 0.9 - V_x, load 0.9.
+  // (vgs(3) - vgs(10))/1.2 = 0.4220 V. vds: in V_x, casc 0.9 - V_x, load 0.9.
   const I = 20e-6;
   const VA = VA_PER_L * 0.5e-6;
-  const gate = vgsAtGmId(3);
+  const gate = vgsAtGmId(3, 2e-6);
   const vx = sourceNodeUnder(gate, VGS_GMID10_L05);
 
   it('the cascode device carries the input branch current', () => {
@@ -267,16 +270,32 @@ describe('tier1 goldens: Cascode CS amp', () => {
     expect(relErr(res.values.av0, 10 * (VA + 0.9 - res.values.V_x))).toBeLessThan(2e-3);
   });
 
-  it('gain is the input gm into the full cascoded output resistance', () => {
+  it('gain is the transconductance that reaches the output into the cascoded output resistance', () => {
     const V_X = res.values.V_x;
     const inGm = 12 * I;
-    const inGds = I / (VA + V_X);
-    const gdsCasc = I / (VA + 0.9 - V_X);
-    const av0Casc = 10 * (VA + 0.9 - V_X);
-    const RoutCasc = (1 / inGds) * (1 + av0Casc) + 1 / gdsCasc;
-    const loadGds = I / (VA + 0.9);
-    const Rout = 1 / (1 / RoutCasc + loadGds);
-    expect(relErr(res.values.Av, inGm * Rout)).toBeLessThan(2e-3);
+    const roIn = (VA + V_X) / I;
+    const roCasc = (VA + 0.9 - V_X) / I;
+    const roLoad = (VA + 0.9) / I;
+    const Rout = par(cascodeRout(roCasc, 10 * I, roIn), roLoad);
+    // The cascode takes 97.3 % of the input device's signal current at its source, and the rest
+    // returns through that device's gds. The gain, the bandwidth and the load's noise read what
+    // reaches the output.
+    const share = cascodeShare(roCasc, 10 * I, roIn);
+    const gmOut = share * inGm;
+    const v = res.values;
+    expect(relErr(v.k_casc, share)).toBeLessThan(1e-3);
+    expect(relErr(v.Rout, Rout)).toBeLessThan(2e-3);
+    expect(relErr(v.Av, gmOut * Rout)).toBeLessThan(2e-3);
+    expect(relErr(v.GBW, gmOut / (2 * Math.PI * 2e-12))).toBeLessThan(1e-3);
+    const vn = Math.hypot(vnthM(inGm), (vnthM(8 * I) * 8 * I) / gmOut);
+    expect(relErr(v.vn_in, vn)).toBeLessThan(1e-3);
+    // Which quantities each row reads, exactly.
+    const seen = v.gm + v.gmb + v.gds;
+    expect(relErr(v.k_casc, seen / (seen + v.in__gds))).toBeLessThan(1e-12);
+    expect(relErr(v.Gm_out, v.k_casc * v.in__gm)).toBeLessThan(1e-12);
+    expect(relErr(v.Av, v.Gm_out * v.Rout)).toBeLessThan(1e-12);
+    const lifted = (1 + (v.gm + v.gmb) / v.in__gds) / v.gds;
+    expect(relErr(v.Rout_casc, lifted + 1 / v.in__gds)).toBeLessThan(1e-12);
   });
 
   it('input capacitance is the input device gate, and nothing the cascode adds', () => {
@@ -593,7 +612,7 @@ describe('tier1 goldens: CMOS inverter amplifier', () => {
 
 describe('tier1 goldens: Sampling switch', () => {
   const res = runSheet(sheet('sampling-switch.json'), table);
-  // Defaults: W_sw 10 um, L 0.18 um, gm_id_on 3.5, vds_test 0.05, C_s 1 pF. The
+  // Defaults: VDD 1.8 V, V_in 0.6 V, W_sw 10 um, L 0.18 um, vds_test 0.05, C_s 1 pF. The
   // width is given directly, so cgg = W*L*Cox is exact (Cox = 0.01).
   const Wsw = 10e-6;
   const L = 0.18e-6;
@@ -603,8 +622,23 @@ describe('tier1 goldens: Sampling switch', () => {
     expect(relErr(res.values.cgg, Wsw * L * 0.01)).toBeLessThan(1e-9);
   });
 
-  it('the width-first givens still land gm/id at the target gm_id_on', () => {
-    expect(relErr(res.values.gm / res.values.id, 3.5)).toBeLessThan(1e-9);
+  it('the gate drive is what the supply leaves above the input, and the body is at ground', () => {
+    // Read from the nodes: the gate at VDD, the source at V_in, the drain 50 mV above it.
+    expect(res.values.vgs).toBeCloseTo(1.8 - 0.6, 9);
+    expect(res.sizing!.bias!.vsb).toBeCloseTo(0.6, 9);
+    expect(res.sizing!.bias!.vds).toBeCloseTo(0.05, 9);
+  });
+
+  it('the on-resistance rises with the input, and the charge injection falls', () => {
+    // 0.2 V more input takes 0.2 V from the gate drive and adds body effect to the threshold. On
+    // the simple test device the threshold rises by BODY_FACTOR times the body bias, so the
+    // overdrive is known in closed form.
+    const at = (V_in: number) =>
+      runSheet(withParams(sheet('sampling-switch.json'), { V_in }), table).values;
+    const step = (V_in: number) =>
+      (cggOf(Wsw, L) * (1.8 - V_in - vthDemo(L) - BODY_FACTOR * V_in)) / (2 * 1e-12);
+    for (const V_in of [0.6, 0.8]) expect(relErr(at(V_in).dv_inj, step(V_in))).toBeLessThan(1e-3);
+    expect(at(0.8).Ron).toBeGreaterThan(at(0.6).Ron);
   });
 
   it('sampled noise is the kT/C RMS voltage', () => {
@@ -729,12 +763,13 @@ describe('tier1: the regions the stage devices declare', () => {
 
   it('the switch is held in triode: a drain-source voltage past its saturation voltage fails it', () => {
     // The on-resistance is vds_test over the current, which is a triode figure only while the
-    // drain-source voltage stays under the saturation voltage — 0.62 V here, at gm/ID 3.5. At
-    // vds_test 0.7 V the device is no longer a switch, and the sheet says so.
+    // drain-source voltage stays under the saturation voltage, which is 0.72 V here. At vds_test
+    // 0.8 V the device is no longer a switch, and the sheet says so.
     const doc = sheet('sampling-switch.json');
-    const at = runSheet(withParams(doc, { vds_test: 0.7 }), table);
+    const at = runSheet(withParams(doc, { vds_test: 0.8 }), table);
     const check = at.checks.find((c) => c.id === 'region')!;
-    expect([check.status, check.lhsValue]).toEqual(['fail', 0.7]);
+    expect(check.status).toBe('fail');
+    expect(check.lhsValue).toBeCloseTo(0.8, 9);
     expect(at.verdict?.verdict).toBe('non-compliant');
   });
 });

@@ -25,6 +25,8 @@ import {
   DERIVED_FORMS,
   derivedFallbacks,
   derivedForm,
+  CAPACITANCE_FIX,
+  gateCapacitance,
   metaScalars,
   noiseLabel,
   noiseSource,
@@ -75,6 +77,11 @@ const VGS_STEP_TOL = 1e-6;
  *  as a percentage, or a wrong-model γ≈10) without flagging valid deep-submicron γ. */
 const GAMMA_LO = 0.4;
 const GAMMA_HI = 4.0;
+
+/** Plausible range for the slope EF of the flicker noise along frequency. Measured devices and the
+ *  models of the open PDKs lie between about 0.7 and 1.3, so a value outside is an error. */
+const EF_LO = 0.5;
+const EF_HI = 2.0;
 
 /** How far apart, as a ratio, a stored γ column and the γ the stored sth gives may sit at the
  *  full-drive point before QA says so (rule `gamma-vs-sth`). The body factor 1 + gmb/gm a column
@@ -214,7 +221,7 @@ function fmtL(lValue: number): string {
 }
 
 /** Count column entries matching a predicate (shared by the cheap sign/positivity checks). */
-function countWhere(col: Float64Array, pred: (x: number) => boolean): number {
+function countWhere(col: ArrayLike<number>, pred: (x: number) => boolean): number {
   let n = 0;
   for (let i = 0; i < col.length; i++) if (pred(col[i])) n++;
   return n;
@@ -455,6 +462,9 @@ export function validate(table: DeviceTable): QAWarning[] {
   // judged by their own checks (noise-psd, gamma-range), which already flag a zero.
   out.push(...zeroColumns(table));
 
+  // --- gate capacitance columns that leave out the overlap capacitance ---
+  out.push(...gateCapacitanceFindings(table));
+
   // --- magnitude / positivity checks ---
   // gm and gds are reported as magnitudes; a self-capacitance (cgg, cdd, css, cbb) and a
   // junction capacitance must be non-negative. A signed PMOS dump trips these until
@@ -545,6 +555,20 @@ export function validate(table: DeviceTable): QAWarning[] {
       });
     }
   }
+
+  // The slope of the flicker noise, from its column or its header: every figure at a frequency other
+  // than 1 Hz is read through it.
+  const slopes = q.get('ef') ?? (table.meta.EF === undefined ? [] : [table.meta.EF]);
+  const offSlope = countWhere(slopes, (x) => Number.isFinite(x) && (x < EF_LO || x > EF_HI));
+  if (offSlope > 0)
+    out.push({
+      rule: 'ef-range',
+      severity: 'warning',
+      message:
+        `the flicker slope ef has ${offSlope} value(s) outside [${EF_LO}, ${EF_HI}], so the 1/f ` +
+        `corner and the noise over a band are probably wrong`,
+      location: 'ef',
+    });
 
   // --- the γ the stored thermal noise implies, read at full drive ---
   // Every thermal-noise figure on a table that stores `sth` is read from it (see noiseSource), so a
@@ -856,6 +880,33 @@ function zeroColumns(table: DeviceTable): QAWarning[] {
 }
 
 /**
+ * A table whose `cgg`, `cgs` and `cgd` hold the channel part alone (see gateCapacitance), or one
+ * that cannot show whether they do.
+ */
+function gateCapacitanceFindings(table: DeviceTable): QAWarning[] {
+  const found = gateCapacitance(table);
+  if (!found || found.holds === 'total') return [];
+  if (found.holds === 'unknown')
+    return [
+      notChecked(
+        'whether cgg, cgs and cgd include the overlap capacitance',
+        found.column,
+        found.why,
+      ),
+    ];
+  return [
+    {
+      rule: 'channel-capacitance',
+      severity: 'warning',
+      message:
+        'cgd is almost 0 at the smallest vgs and the largest vds, so cgg, cgs and cgd leave out ' +
+        `the overlap capacitance. They read low, and fT reads high. ${CAPACITANCE_FIX}`,
+      location: 'cgg',
+    },
+  ];
+}
+
+/**
  * A check `validate` could not run because the table lacks what it reads (`column`, and `why` in
  * words): an information finding, so a skipped check is never read as a passed one.
  */
@@ -992,6 +1043,11 @@ const HEADER_READING: Readonly<
     expected: 'a number in Hz (2e6, not 2meg)',
     unread: 'the sizer does not read it as the 1/f corner',
     severity: 'info',
+  },
+  EF: {
+    expected: 'a number above zero (0.9)',
+    unread: 'flicker noise is taken to fall as 1/f, and every sizing on the table says so',
+    severity: 'warning',
   },
   drawingGrid: {
     expected: 'a number of metres above zero (5e-9, not 5n)',

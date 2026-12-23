@@ -686,6 +686,7 @@ function wayAlong(
     if (idx[d] === box[axis][1]) continue;
     const a = id[at];
     const b = id[at + step];
+    if (a === 0 && b === 0) continue;
     const move = stepWay(a, b);
     if (move > 0) {
       rising++;
@@ -743,6 +744,10 @@ function diagonalReach(
 export interface IdForward extends IdBox {
   /** The gate voltage's range (equal ends where it does not move). */
   readonly vgs: readonly [number, number];
+  /** Lets id be 0 where vds is 0. A transistor carries no current there, so two points that both hold
+   *  0 are not compared along the other axes. Without it, such a point is refused as any other one
+   *  where id is not positive. */
+  readonly offAtZeroVds?: boolean;
 }
 
 /**
@@ -771,8 +776,11 @@ export function idAcrossBox(inp: IdForward): IdWays {
   const vbox = box.vgs;
   const reach = diagonalReach(inp, b.vgs[vbox[0]], b.vgs[vbox[1]]);
   if (reach) return reach;
+  const dVds = inp.offAtZeroVds ? b.grid.axes.findIndex((a) => a.name === 'vds') : -1;
+  const off = (idx: readonly number[], id: number): boolean =>
+    dVds >= 0 && id === 0 && b.grid.axes[dVds].values[idx[dVds]] === 0;
   for (const { idx, at } of cells(b.grid, box))
-    if (!(b.id[at] > 0))
+    if (!(b.id[at] > 0) && !off(idx, b.id[at]))
       return notShown({
         kind: 'table-id-not-positive',
         device: inp.device,

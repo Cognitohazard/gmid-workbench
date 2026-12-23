@@ -241,6 +241,13 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     );
   });
 
+  it('a search whose relation reads one of the transistors past their tables: that transistor alone', () => {
+    // The tail transistor is outside its table too, at the low end. The input voltage does not read it.
+    expect(
+      fixOfItem(run('otas/gain-boosted-cascode-ota.json'), failed('no-crossing', 'V_tail')),
+    ).toBe('Load a table of transistor in that holds drain-source voltages below 0.3\u00a0V.');
+  });
+
   it('a set whose members read each other: the simplification that finds them apart', () => {
     expect(
       fixOfItem(run('otas/telescopic-cascode-ota.json'), failed('cannot-evaluate', 'V_tail')),
@@ -303,16 +310,16 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     }
   });
 
-  it('names none where the points a search tried fail on different transistors: no one change is shown to clear them', () => {
+  it('names no table where the points a search tried fail on different transistors: no one table is shown to clear them', () => {
     const { item, items } = find(
-      run('otas/gain-boosted-cascode-ota.json'),
-      failed('cannot-evaluate', 'V_tail'),
+      run('multistage/two-stage-cascode-comp-ota.json'),
+      failed('cannot-evaluate', 'V_casco'),
     );
     const text = describeItem(item, [], { list: items });
-    expect(text.fixText).toBeUndefined();
+    expect(text.fixText).toMatch(/^Declare drain effects ignored/);
     // Its own lines say why: the points tried fail on more than one part.
     expect(text.lines.join(' ')).toMatch(
-      /At V_tail = .*transistor \w+ asks .*At V_tail = .*transistor \w+ asks/,
+      /At V_casco = .*transistor \w+ asks .*At V_casco = .*transistor \w+ asks/,
     );
   });
 
@@ -497,11 +504,11 @@ describe('a run that gives no design', () => {
   };
 
   it('lists an error, on the finding that the others follow from', () => {
-    // Every error of this evaluation follows from the structure of the sheet.
+    // Every other error of this evaluation follows from the transistor that states no drain voltage.
     const noDrain = broken('stages/cs-amp-diode-load.json', (d) => {
       delete (block(d, 'in').doc!.givens as { vds?: string }).vds;
     });
-    expect(errorsOf(noDrain)).toEqual(['sheet-structure levels.vdd']);
+    expect(errorsOf(noDrain)).toEqual(['sheet-givens in.givens']);
     // The search that failed is one of three searched together, and only the first is reported.
     const noInput = broken('multistage/two-stage-cascode-comp-ota.json', (d) => {
       const casc = block(d, 'casc');
@@ -592,11 +599,15 @@ describe('the verdict over a block that cannot be read', () => {
 
   it('lists the block that cannot be sized, and not the hold that waits on it through the device', () => {
     const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
-    const doc = {
-      ...d,
-      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'no-vds' } : b)),
-    };
-    const res = runSheet(doc, table, (b) => (b === 'no-vds' ? generateDemoDevice() : undefined));
+    const devices = (b: string) => (b === 'no-vds' ? generateDemoDevice() : undefined);
+    const blocks = d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'no-vds' } : b));
+    // The gate voltage of a transistor at a stated gm/ID does not depend on its current, so the hold
+    // has a value although the current is not known. One at a stated width needs the current.
+    const atRatio = runSheet({ ...d, blocks }, table, devices);
+    expect(atRatio.items?.find((i) => i.name === 'V_x')?.status).toBe('ok');
+    const { gm_id: _, ...givens } = d.givens!;
+    const doc = { ...d, givens: { ...givens, W: '1e-5' }, blocks };
+    const res = runSheet(doc, table, devices);
     const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatch(/^Transistor cs cannot be sized\. /);
@@ -680,8 +691,8 @@ describe('the verdict over a block that cannot be read', () => {
   });
 
   it('withholds a reader on the block, for every reason a block is not evaluated', () => {
-    // One case for each reason evalBlocks withholds a block's outputs on it: the solve must see the
-    // same blocks as not evaluated (someBlockUnread), or the reader is searched on nothing.
+    // One case for each reason a block is not evaluated: the solve must leave a param that reads the
+    // block alone in each of them, or the param is searched on nothing.
     const child: SheetDoc = {
       title: 'child',
       polarity: 'n',
@@ -726,10 +737,24 @@ describe('the verdict over a block that cannot be read', () => {
         'a device that does not resolve',
         parentWith([{ name: 'b', doc: child, device: 'nowhere' }]),
       ],
+      [
+        'a channel type with no device loaded',
+        parentWith([
+          {
+            name: 'b',
+            doc: { ...child, polarity: 'p', givens: { L: '1e-6', gm_id: '15', W: '1e-6' } },
+          },
+        ]),
+      ],
     ];
+    const n: DeviceTable = {
+      ...table,
+      meta: { ...table.meta, polarity: { device: 'n', signedInput: false } },
+    };
+    const none = Object.assign(() => undefined, { byPolarity: () => [] });
     for (const [why, doc] of cases) {
       // A nested sheet's items are listed at the top under its path.
-      const res = evaluateSheet(doc, table);
+      const res = evaluateSheet(doc, n, none);
       const items = res.items ?? [];
       // Never searched on nothing: no search of s reports that it did not settle.
       expect(
@@ -986,7 +1011,8 @@ describe('the verdict over a block that cannot be read', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
     const searches = (res.items ?? []).filter((i) => i.kind === 'search' && !i.path.length);
     expect(searches.length).toBeGreaterThan(1);
-    for (const s of searches) expect(s.status).toBe('withheld');
+    // The n-channel transistors alone set V_a, so it is found.
+    for (const s of searches) expect(s.status, s.name).toBe(s.name === 'V_a' ? 'ok' : 'withheld');
   });
 
   it('names the block first, and what reads its outputs waits on it rather than failing', () => {

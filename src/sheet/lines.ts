@@ -4,29 +4,31 @@
 // the transistor sits on, and what the designer states about it, in the names of that sheet.
 //
 // linesOf converts a document, and writtenOf gives the document back. The modules that calculate
-// read the lines. The checks of what the designer wrote (validation, the wiring proposal, the
-// comparison with a schematic) read the document. A line keeps the values of its small sheet
-// under their own names (`entries`), because the results and the messages name them.
+// read the lines. The checks of what the designer wrote (validation, the comparison with a
+// schematic) read the document. A line keeps the values of its small sheet under their own names
+// (`entries`), because the results and the messages name them.
 //
 // Pure: no conversion changes its document. Zero DOM.
 
+import { namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import {
   DEVICE_NAMES,
   FORMAT_VERSION,
   GIVENS_KEYS,
   META_PUBLISHED,
+  constrained,
   engineSolved,
   givenIsExpression,
   holds,
   isConstantName,
   isObject,
   joinProvide,
-  namesOf,
   parses,
   sameStructure,
   splitProvide,
   structureOrigin,
+  torn,
   type DeviceNodes,
   type SheetBlock,
   type SheetCheck,
@@ -35,6 +37,7 @@ import {
   type SheetGivens,
   type SheetVar,
 } from './types';
+import type { RelationField } from './states';
 
 // ---------------------------------------------------------------------------------------------
 // The form
@@ -47,6 +50,9 @@ export interface Statement {
   /** The same expression as the file writes it, in the names of the line's entries. For a sheet's
    *  own transistor the two are one text. */
   readonly written: string;
+  /** The level whose names `written` reads, as a path prefix (`''`, `amp.`), where that is not the
+   *  transistor's own: a drain voltage that a simplification declared above it types. */
+  readonly at?: string;
 }
 
 /** One transistor of a sheet. */
@@ -98,8 +104,8 @@ export const ownLine = (sheet: LinedSheet): TransistorLine | undefined =>
 
 const MEMBERS = new WeakMap<LinedSheet, readonly Member[]>();
 
-/** The named transistors and the blocks of a sheet in the file's order, which is the order they are
- *  evaluated in. The report of each is at the same index. */
+/** The named transistors and the blocks of a sheet in the file's order. The report of each is at the
+ *  same index. */
 export function membersOf(sheet: LinedSheet): readonly Member[] {
   let members = MEMBERS.get(sheet);
   if (!members) {
@@ -191,6 +197,60 @@ export function passedTo(member: Member, name: string): string | undefined {
   return typeof src === 'string' && p && !engineSolved(p) ? src : undefined;
 }
 
+/** A statement that a value is searched for: the two sides are equal at the value of the param `open`. */
+export interface SolvedStatement {
+  readonly lhs: string;
+  readonly rhs: string;
+  readonly open: string;
+  /** How the sheet writes it. A `hold` is a design constraint in a corner check. */
+  readonly field: RelationField;
+}
+
+/** The statement that solves `p`: the two sides of a design constraint, or the param and the value it
+ *  names for a solveFor. */
+export function solvedRelation(p: SheetVar): SolvedStatement | undefined {
+  if (constrained(p)) {
+    const { lhs, rhs, held } = p.designConstraint;
+    return { lhs, rhs, open: p.name, field: held ? 'hold' : 'designConstraint' };
+  }
+  return torn(p) ? { lhs: p.name, rhs: p.solveFor, open: p.name, field: 'solveFor' } : undefined;
+}
+
+/**
+ * `doc` without the typed value of the param `out`, and with the statement that `lhs` equals `rhs` in its
+ * place; `open` is the param that is then searched for. Where a statement that finds another param is
+ * `out` alone on one side, the other side gives `out`, so it becomes an equation and that param is open.
+ * Else `out` itself is.
+ */
+export function replaceTyped(
+  doc: LinedSheet,
+  out: string,
+  { lhs, rhs }: Pick<SolvedStatement, 'lhs' | 'rhs'>,
+): { doc: LinedSheet; open: string } {
+  const [gives] = doc.params.flatMap((p) => {
+    const said = solvedRelation(p);
+    if (said?.lhs.trim() === out) return [{ open: p.name, expr: said.rhs }];
+    return said?.rhs.trim() === out ? [{ open: p.name, expr: said.lhs }] : [];
+  });
+  const open = gives?.open ?? out;
+  const unit = doc.params.find((p) => p.name === out)?.unit;
+  const params = doc.params.flatMap(({ solveFor, ...p }) => {
+    if (p.name === open) return [{ ...p, designConstraint: { lhs, rhs } }];
+    return p.name === out ? [] : [{ ...p, ...(solveFor !== undefined ? { solveFor } : {}) }];
+  });
+  const equations = gives
+    ? [...doc.equations, { name: out, expr: gives.expr, ...(unit ? { unit } : {}) }]
+    : doc.equations;
+  return { doc: { ...doc, params, equations }, open };
+}
+
+/** What a solved param equals where its relation says so in one step: the other side, for each side of
+ *  the relation that is the param alone. */
+export function assignments(p: SheetVar): string[] {
+  const { lhs, rhs } = solvedRelation(p) ?? { lhs: '', rhs: '' };
+  return [...(lhs.trim() === p.name ? [rhs] : []), ...(rhs.trim() === p.name ? [lhs] : [])];
+}
+
 /** The names a member puts in the scope of its sheet (see providedNames). */
 export function namesProvided(member: Member): string[] {
   const at = belowOf(member);
@@ -207,6 +267,15 @@ export function formatOf(doc: { formatVersion?: unknown }): 'earlier' | 2 | 'unk
   const v = doc.formatVersion;
   return v === undefined ? 'earlier' : v === FORMAT_VERSION ? 2 : 'unknown';
 }
+
+/** The bias-axis givens — the expressions a selector multiplies. */
+export const AXIS_GIVENS = ['vgs', 'vds', 'vsb'] as const;
+
+/** Whether `p`, a param of the sheet, is a declared axis-sign selector (format version 2 only). */
+export const isSelector = (
+  doc: Pick<SheetDoc, 'formatVersion'>,
+  p: SheetVar | undefined,
+): boolean => !!p && p.convention === 'axis-sign' && formatOf(doc) === 2;
 
 /** The placements a `nodes` value carries — one, or a list — read without trusting its shape:
  *  undefined for `"none"`, for absence, and for anything that is not an object or a list of them.
@@ -596,7 +665,7 @@ export function balancedBy(sheet: LinedSheet, p: SheetVar): string[] {
  * (`givens`, for a hold that reads `vgs`) or a block's (`<block>__vgs`) — the first such name the
  * hold reads. Undefined for a param with no hold, for a hold that balances a current (see
  * balancedBy), and for one that reads no gate-source voltage. One statement of the rule, read by
- * validation (which wires a hold may be held on) and by the wiring proposal (which it drafts).
+ * validation (which wires a hold may be held on) and by the corner check.
  */
 export function idealBiasOf(sheet: LinedSheet, p: SheetVar): string | undefined {
   if (balancedBy(sheet, p).length) return undefined;

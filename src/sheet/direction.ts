@@ -117,13 +117,15 @@ const PRECEDENCE: Readonly<Record<string, number>> = {
   '/': 10,
   '^': 11,
 };
+/** A sign binds looser than a power and tighter than a product: `-a ^ 2` is -(a ^ 2). */
+const SIGN = 10.5;
 
 /** `n` written back as source, with only the parentheses its structure needs. */
 export function printExpr(n: ExprNode): string {
   const wrap = (child: ExprNode, min: number): string => {
     const s = printExpr(child);
     const p = child.type === 'BinaryExpression' ? (PRECEDENCE[child.operator] ?? 0) : 99;
-    return p < min ? `(${s})` : s;
+    return p < min || child.type === 'ConditionalExpression' ? `(${s})` : s;
   };
   switch (n.type) {
     case 'Literal':
@@ -131,14 +133,16 @@ export function printExpr(n: ExprNode): string {
     case 'Identifier':
       return n.name;
     case 'UnaryExpression':
-      return `${n.operator}${wrap(n.argument, 12)}`;
+      return `${n.operator}${wrap(n.argument, SIGN)}`;
     case 'BinaryExpression': {
       const p = PRECEDENCE[n.operator] ?? 0;
-      // Every operator is left-associative, '^' included (2 ^ 3 ^ 2 is 64): a right operand of
-      // equal precedence needs parentheses.
-      const left = p;
-      const right = p + 1;
-      return `${wrap(n.left, left)} ${n.operator} ${wrap(n.right, right)}`;
+      // A power groups from the right (2 ^ 3 ^ 2 is 512) and every other operator from the left, so
+      // the operand on the other side needs parentheses at equal precedence. A sign in front of the
+      // base of a power would apply to the whole power.
+      if (n.operator !== '^') return `${wrap(n.left, p)} ${n.operator} ${wrap(n.right, p + 1)}`;
+      const base =
+        n.left.type === 'UnaryExpression' ? `(${printExpr(n.left)})` : wrap(n.left, p + 1);
+      return `${base} ^ ${wrap(n.right, p)}`;
     }
     case 'CallExpression':
       return `${printExpr(n.callee)}(${n.arguments.map(printExpr).join(', ')})`;

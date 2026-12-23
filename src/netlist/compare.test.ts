@@ -157,7 +157,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
     expect(counts(r)).toEqual({ nodes: 1 });
     expect(r.nodeDifferences[0]).toMatchObject({ shared: 'sheet', node: 'o1', between: ['Rz'] });
     expect(heads(c, r)).toEqual([
-      'Cc and the rest of o1 share a node in the sheet, and not in the netlist.',
+      'Cc and the rest of o1 share a node in the sheet, not in the netlist.',
     ]);
   });
 
@@ -211,7 +211,7 @@ describe('one change in the netlist of the two-stage OTA', () => {
     const width = change(['tail 0 nmos W=0.688728u', 'tail 0 nmos W=0.9u']);
     expect(width.sizeDifferences.map((d) => [d.relation, d.of])).toEqual([['pair', 'W']]);
     expect(heads(c, width)).toEqual([
-      'in and ino have the same W in the sheet, and not in the netlist.',
+      'in and ino have the same W in the sheet, not in the netlist.',
     ]);
   });
 

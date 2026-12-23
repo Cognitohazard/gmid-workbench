@@ -18,7 +18,7 @@ import {
   withParams,
 } from './types';
 export { sweepable } from './types';
-import { MARGIN_PCT_CAP } from './eval';
+import { MARGIN_PCT_CAP } from './quantity';
 import type {
   CheckKind,
   CheckResult,
@@ -32,7 +32,8 @@ import type {
   SweepCurve,
   SweepWindow,
 } from './types';
-import { dcInputs, validateSheet } from './validate';
+import { typedVoltages } from './depends';
+import { validateSheet } from './validate';
 import {
   isLine,
   belowOf,
@@ -82,23 +83,21 @@ export * from './load';
 export * from './overrides';
 export * from './labels';
 export * from './headroom';
-// Named rather than `export *`: these two modules, and structure.ts below, also export what takes a
+// Named rather than `export *`: these modules, and structure.ts below, also export what takes a
 // sheet with its transistors as lines (see lines.ts), a form that is not public API.
 export {
   AMBER_BAND,
-  MARGIN_PCT_CAP,
-  MARGIN_SNAP_REL,
-  SOLVE_EVALUATIONS,
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
   channelLookup,
   evaluateSheet,
-  operatingPointOf,
   withVerdict,
-  type BindingNamer,
-  type DeviceResolver,
   type EvaluateOptions,
 } from './eval';
+export { MARGIN_PCT_CAP } from './quantity';
+export { MARGIN_SNAP_REL } from './checks';
+export { operatingPointOf } from './report';
+export type { BindingNamer, DeviceResolver } from './circuit';
 export {
   bindDeclaredPolarity,
   polarityBindingNote,
@@ -108,31 +107,23 @@ export {
   type OpenPolarity,
   type PolarityBinding,
 } from './polarity';
-// Named rather than `export *`: validate.ts also exports reachedGivens, for a test that holds it
-// and dcInputs to the same reach, and that is not public API.
 export {
-  configEligibility,
-  dcInputs,
   exprProvenance,
-  exprRoots,
-  levelEligibility,
-  validateSheet,
-  type DcInputs,
+  typedVoltages,
   type ExprProvenance,
-  type ExprRoots,
   type RootClass,
-  type RootsPolicy,
-} from './validate';
+  type TypedVoltages,
+} from './depends';
+export { configEligibility, levelEligibility, validateSheet } from './validate';
 export { inWordsOfCause, tellsFinding } from './items';
 export { unitsNotCheckedText } from './units';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
-// constants the DC wiring walk reports against. The walk itself runs inside every
+// constants the wiring check reports against. The check itself runs inside every
 // evaluation (see SheetResult.nodes).
+export { CLOSURE_NOTE, NO_ANSWER_NOTE } from './wiring';
 export {
-  CLOSURE_NOTE,
   KCL_TOL_REL,
   NODE_TOL,
-  NO_ANSWER_NOTE,
   carriedBlockWiring,
   carriedConvention,
   carriedDocWiring,
@@ -152,7 +143,6 @@ export * from './describe';
 export * from './sensitivity';
 export * from './properties';
 export * from './examples';
-export * from './propose';
 export * from './spice';
 export * from './axisreads';
 
@@ -230,7 +220,7 @@ export function runSheet(
   // which every evaluation passes through, and noted on its result.
   const r = resolvedSheet(doc, refs);
   const pre = [...r.warnings, ...validateSheet(r.doc)];
-  const assumptions = dcInputs(r.doc).assumed;
+  const assumptions = typedVoltages(r.doc).assumed;
   const res = evaluateSheet(r.doc, table, resolveDevice, {
     assumed: assumptions,
     settings: opts.settings,
@@ -473,28 +463,6 @@ export function tightestRequirement(res: RunChecks): NamedMargin | undefined {
  */
 export function limitingCheck(res: RunChecks): NamedMargin | undefined {
   return worstBy(ownChecks(res), isMeasurable);
-}
-
-/**
- * The worst failing hard check among the range-end runs, named with its range end
- * (`cm-lo@sr-spec`) — what keeps a feasible design from complying, in the id form the
- * sensitivity readout takes. `undefined` when no range end has a failing check, which includes
- * every end the engine did not calculate or calculated only in part (endMeasured): those
- * carry no check outcomes to name.
- */
-export function rangeEndCheck(res: {
-  rangeEnds?: readonly RangeEndReport[];
-}): NamedMargin | undefined {
-  // Each end is read as rangeEndMargin reads it: its verdict says what the sized design is there,
-  // its run is complete, and the requirement's own margin may be read.
-  let worst: NamedMargin | undefined;
-  for (const e of res.rangeEnds ?? []) {
-    if (!endMeasured(e)) continue;
-    const found = worstBy(ownChecks(e), isFailing);
-    if (found && (!worst || found.marginPct < worst.marginPct))
-      worst = { ...found, id: `${e.name}${RANGE_END_SEP}${found.id}` };
-  }
-  return worst;
 }
 
 /** One sample of a sweep, as the caller that evaluated it reads it: the evaluation (absent where
@@ -933,17 +901,13 @@ export {
   STRUCTURE_ASSUMPTIONS,
   analyzeStructure,
   decomposeGraph,
-  identifiersOf,
-  sameStructure,
   searchOrder,
-  structureOrigin,
   summarizeStructure,
   widthInvariant,
   type Decomposition,
   type RelationKind,
   type StructureAssumption,
   type StructureGraph,
-  type StructureMode,
   type StructureOptions,
   type StructureRelation,
   type StructureReport,

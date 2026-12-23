@@ -5,14 +5,14 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
-import { REFS, loadLibrary, sheet, table, twoWayVgs } from './library.fixtures';
+import { atHalfMicron, REFS, loadLibrary, table, twoWayVgs } from './library.fixtures';
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem, lineText, verdictText } from './describe';
 import type { DeviceTable } from '../types';
 import type { SheetDoc } from './types';
 
 const pmos = signedMirrorDemo(table);
-const ota = sheet('otas/five-transistor-ota.json');
+const ota = atHalfMicron('otas/five-transistor-ota.json');
 
 /** The 5T OTA with its load mirror on `load`, and ld_sign typed as `typed`. */
 function otaOn(load: DeviceTable, typed: number) {
@@ -32,8 +32,8 @@ describe('an axis-sign selector read from its table', () => {
       const res = otaOn(pmos, typed);
       expect(res.verdict?.verdict, `typed ${typed}`).toBe('non-compliant');
       expect(res.values.ld_sign).toBe(-1);
-      // The systematic offset, against the 10 mV the sheet asks for.
-      expect(res.values.vos).toBeCloseTo(16.16e-3, 4);
+      // The random offset at one sigma. Three of them exceed the 10 mV that the sheet asks for.
+      expect(res.values.vos).toBeCloseTo(11.67e-3, 4);
       expect(res.verdict?.failed.map((f) => f.name)).toEqual(['offset-spec']);
       expect(res.selectors).toEqual([
         {
@@ -245,6 +245,21 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
     };
     const res = evaluateSheet(doc, table, (id) => (id === 'b' ? pmos : undefined));
     expect(res.selectors?.[0]).toMatchObject({ name: 's', from: 'table', value: 1 });
+  });
+
+  it('counts no transistor whose channel type has no loaded table', () => {
+    // Only the n-channel table is loaded, so the load mirror is not sized and ld_sign keeps the value
+    // that the sheet types.
+    const resolve = Object.assign((id: string) => (id === 'n' ? table : undefined), {
+      byPolarity: (p: 'n' | 'p') => (p === 'n' ? ['n'] : []),
+      nameOf: (id: string) => id,
+    });
+    const res = runSheet(ota, table, resolve, REFS);
+    expect(res.warnings.map((w) => w.message)).toContain(
+      'Block ld is not calculated, because no p-channel device is loaded. Load a p-channel table.',
+    );
+    expect(res.selectors).toEqual([{ name: 'ld_sign', from: 'declared', value: 1, devices: [] }]);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-selector')).toEqual([]);
   });
 
   it('reads one value where both tables run one way', () => {

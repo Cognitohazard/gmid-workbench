@@ -6,14 +6,26 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 
+/** The graphs of simplified circuits. The full circuit keeps its own order. */
+const simplified = vi.hoisted(() => new WeakSet<object>());
+vi.mock('./circuit', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./circuit')>();
+  return {
+    ...real,
+    openCircuit: (...a: Parameters<typeof real.openCircuit>) => {
+      const circuit = real.openCircuit(...a);
+      if (a[0].circuit === 'simplified') simplified.add(circuit.graph);
+      return circuit;
+    },
+  };
+});
 vi.mock('./structure', async (importOriginal) => {
   const real = await importOriginal<typeof import('./structure')>();
   return {
     ...real,
-    // Under a simplification only: the full circuit keeps its own order.
-    searchOrderOfLines: (...a: Parameters<typeof real.searchOrderOfLines>) => {
-      const sets = real.searchOrderOfLines(...a);
-      return a[1]?.length ? [sets.flat()] : sets;
+    searchSets: (...a: Parameters<typeof real.searchSets>) => {
+      const sets = real.searchSets(...a);
+      return simplified.has(a[0]) ? [sets.flat()] : sets;
     },
   };
 });

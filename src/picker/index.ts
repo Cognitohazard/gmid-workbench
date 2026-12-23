@@ -13,9 +13,9 @@
 // clock — is INJECTED (PickerOptions.now), so a test can bound the search by evaluations alone
 // and get the same answer on every machine.
 
+import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
-import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
 import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
@@ -25,7 +25,6 @@ import {
   bindingCheck,
   choiceKnobs,
   clampMargin,
-  childPath,
   cloneDoc,
   finds,
   deviceName,
@@ -34,12 +33,10 @@ import {
   limitingCheck,
   marginOf,
   MARGIN_PCT_CAP,
-  formatOf,
   measurable,
   noiseSourcesIn,
   outsideIn,
   PATH_SEP,
-  placementsOf,
   refusedIn,
   resolvedSheet,
   runSheet,
@@ -155,8 +152,13 @@ export const SPEC_FIELDS = [
   {
     name: 'vos_target',
     unit: 'V',
-    note: 'input-referred offset target (Pelgrom sigma)',
+    note: 'holds at the number of sigmas beside it, plus the systematic offset',
     critical: true,
+  },
+  {
+    name: 'n_sigma',
+    unit: '1',
+    note: 'standard deviations of the random offset that the offset target holds',
   },
   { name: 'PM_target', unit: 'deg', note: 'required phase margin', critical: true },
   { name: 'CM_lo', unit: 'V', note: 'lowest input common mode that must work' },
@@ -167,10 +169,8 @@ export const SPEC_FIELDS = [
 export type SpecName = (typeof SPEC_FIELDS)[number]['name'];
 
 /** A field of the vocabulary that is a target (SpecField.critical). */
-export type TargetName = Extract<
-  (typeof SPEC_FIELDS)[number],
-  { readonly critical: boolean }
->['name'];
+type TargetField = Extract<(typeof SPEC_FIELDS)[number], { readonly critical: boolean }>;
+export type TargetName = TargetField['name'];
 
 /** Which targets are critical, as the designer marks them. One that is absent is as its field
  *  starts (SpecField.critical). */
@@ -178,7 +178,8 @@ export type CriticalTargets = Partial<Record<TargetName, boolean>>;
 
 /** The designer's spec: any subset of the vocabulary. An absent (or non-finite) field means
  *  "not my requirement" — the sheet keeps its authored default rather than being pushed to
- *  some neutral value the picker invented. */
+ *  some neutral value the picker invented. Where that default is a target, it is advisory, so an
+ *  example value of the library never rejects a design (markTargets). */
 export type PickerSpec = Partial<Record<SpecName, number>>;
 
 /** A spec field the sheet had no use for, and the reason — ignorance is disclosed, never
@@ -193,11 +194,12 @@ export interface SpecMismatch {
 // The result shape
 // ---------------------------------------------------------------------------------------
 
-/** An advisory target of the spec that a design misses. */
+/** An advisory target that a design misses. */
 export interface MissedTarget {
-  /** The field of the spec. */
-  name: TargetName;
-  /** The requirement of the sheet that the field is the target of (requirementOf). */
+  /** The field of the spec that gives the target. Absent where the spec gives none, so the target
+   *  is the sheet's own. */
+  name?: TargetName;
+  /** The requirement of the sheet that compares with the target. */
   id: string;
   /** What the design reaches, and the target. */
   value: number;
@@ -267,11 +269,12 @@ export interface PickerCandidate {
    *  the sheet's `I_q` interface equation, or its `I_q` param on the one topology that publishes
    *  the quantity as a parameter instead. Absent when the sheet does not publish one. */
   I_q?: number;
-  /** The advisory targets of the spec that the reported point misses, the worst first. They do not
-   *  stop a search from closing, so a closed candidate can carry them. Absent when it misses none. */
+  /** The advisory targets that the reported point misses: those of the spec, then the sheet's own,
+   *  each group the worst first. They do not stop a search from closing, so a closed candidate can
+   *  carry them. Absent when it misses none. */
   missed?: MissedTarget[];
-  /** The advisory targets of the spec that give no number at the reported point. Absent when each
-   *  gives one. */
+  /** The advisory targets that give no number at the reported point, in the same order. Absent when
+   *  each gives one. */
   notCalculated?: Pick<MissedTarget, 'name' | 'id'>[];
   /** Spec fields this sheet consumed, by name. */
   specApplied: string[];
@@ -357,7 +360,8 @@ export interface PickerOptions {
   /** The tolerances and caps every evaluation of the search runs under (see Settings). */
   settings?: Settings;
   /** Which targets of the spec are critical. It replaces the kind that the sheet states for the
-   *  requirement of each target that the spec supplies (markTargets). */
+   *  requirement of each target that the spec supplies. Every other target is advisory
+   *  (markTargets). */
   critical?: CriticalTargets;
   /** Per-sheet wall-clock cap, honoured only when `now` is supplied. */
   msBudget?: number;
@@ -643,25 +647,56 @@ export function requirementOf(
   );
 }
 
-/** `doc` with the requirement of each target among `fields` marked critical or advisory, in place of
- *  the kind that the sheet states. The search and the sheet that a result opens as both read it. */
+/**
+ * The targets of a sheet, those that `fields` give before the sheet's own. A target of the sheet's
+ * own is a requirement whose right side reads only parameters that the sheet takes as given (role
+ * `spec`), for example `linrange >= linrange_target`. A requirement with a fixed limit, such as a
+ * loop gain that stays below 1, is a rule of the circuit and not a target.
+ */
+function targetsOf(
+  doc: SheetDoc,
+  fields: readonly string[],
+): { check: SheetCheck; field?: TargetField }[] {
+  // A sheet is searched only after it validates, but it is read here before that.
+  if (!Array.isArray(doc.checks) || !Array.isArray(doc.params)) return [];
+  const typed = SPEC_FIELDS.flatMap((field) => {
+    if (!('critical' in field) || !fields.includes(field.name)) return [];
+    const check = requirementOf(doc, field.name);
+    return check ? [{ check, field }] : [];
+  });
+  const given = new Set(doc.params.filter((p) => p?.role === 'spec').map((p) => p.name));
+  const own = doc.checks.filter((c) => {
+    if (!c || c.kind === 'physical' || c.op === '==' || typed.some((t) => t.check === c))
+      return false;
+    const reads = namesOf(c.rhs);
+    return reads.length > 0 && reads.every((n) => given.has(n));
+  });
+  return [...typed, ...own.map((check) => ({ check }))];
+}
+
+/**
+ * `doc` with each target marked critical or advisory, in place of the kind that the sheet states. A
+ * target among `fields` is as the designer marks it. Every other target is advisory, because its
+ * value is an example of the library and nobody asked for it. The search and the sheet that a
+ * result opens as both read it.
+ */
 export function markTargets(
   doc: SheetDoc,
   fields: readonly string[],
   critical: CriticalTargets = {},
 ): SheetDoc {
-  const kinds = new Map<SheetCheck, SheetCheck['kind']>();
-  for (const f of SPEC_FIELDS) {
-    if (!('critical' in f) || !fields.includes(f.name)) continue;
-    const c = requirementOf(doc, f.name);
-    if (c) kinds.set(c, (critical[f.name] ?? f.critical) ? 'spec' : 'advisory');
-  }
+  const kinds = new Map<SheetCheck, SheetCheck['kind']>(
+    targetsOf(doc, fields).map(({ check, field }) => [
+      check,
+      field && (critical[field.name] ?? field.critical) ? 'spec' : 'advisory',
+    ]),
+  );
   if (kinds.size === 0) return doc;
   return { ...doc, checks: doc.checks.map((c) => ({ ...c, kind: kinds.get(c) ?? c.kind })) };
 }
 
-/** The advisory targets among `fields` that a run misses, the worst first, and those that give no
- *  number. */
+/** The advisory targets that a run misses and those that give no number, in the order that
+ *  PickerCandidate states. */
 function missedTargetsOf(
   res: SheetResult,
   doc: SheetDoc,
@@ -669,21 +704,20 @@ function missedTargetsOf(
 ): Pick<PickerCandidate, 'missed' | 'notCalculated'> {
   const missed: MissedTarget[] = [];
   const notCalculated: Pick<MissedTarget, 'name' | 'id'>[] = [];
-  for (const f of SPEC_FIELDS) {
-    if (!('critical' in f) || !fields.includes(f.name)) continue;
-    const c = requirementOf(doc, f.name);
-    if (!c) continue;
+  for (const { check: c, field } of targetsOf(doc, fields)) {
     const own = (i: { path: readonly string[]; name: string }): boolean =>
       i.path.length === 0 && i.name === c.id;
+    const named = { ...(field ? { name: field.name } : {}), id: c.id };
     const miss = res.verdict?.missed?.find(own)?.cause.data;
     if (miss) {
-      const [value, target] = c.rhs.trim() === f.name ? [miss.lhs, miss.rhs] : [miss.rhs, miss.lhs];
-      missed.push({ name: f.name, id: c.id, value, target, marginPct: miss.marginPct });
+      const [value, target] =
+        c.lhs.trim() === field?.name ? [miss.rhs, miss.lhs] : [miss.lhs, miss.rhs];
+      missed.push({ ...named, value, target, marginPct: miss.marginPct });
     } else if (res.verdict?.notCalculated?.some(own)) {
-      notCalculated.push({ name: f.name, id: c.id });
+      notCalculated.push(named);
     }
   }
-  missed.sort((a, b) => a.marginPct - b.marginPct);
+  missed.sort((a, b) => Number(!a.name) - Number(!b.name) || a.marginPct - b.marginPct);
   return {
     ...(missed.length ? { missed } : {}),
     ...(notCalculated.length ? { notCalculated } : {}),
@@ -1013,24 +1047,6 @@ export interface RunCaveats {
   items: number;
 }
 
-/**
- * The devices of `doc`, named as devicesIn names them, whose every placement ties the source to
- * the body. Their body bias is zero by the wiring, so a sizing that read it at its default
- * assumed nothing. The wires a device sits on are its own document's `nodes`, else its
- * composing block's, in the netlist format (as the wiring walk reads them).
- */
-function bodyTied(doc: SheetDoc): Set<string> {
-  const out = new Set<string>();
-  const walk = (d: SheetDoc, byBlock: unknown, path: string): void => {
-    const ps = (formatOf(d) === 2 ? placementsOf(d.nodes) : undefined) ?? placementsOf(byBlock);
-    if (ps?.every((p) => typeof p.s === 'string' && p.s === p.b)) out.add(path || 'givens');
-    for (const b of d.blocks ?? [])
-      if (b?.doc) walk(b.doc, blockWires(d, b), childPath(path, b.name));
-  };
-  walk(doc, undefined, '');
-  return out;
-}
-
 /** `axis → devices` as one sentence per axis, the devices named as findings name them. */
 function byAxis(
   pairs: readonly (readonly [string, string])[],
@@ -1046,16 +1062,17 @@ function byAxis(
  * What one run's answer rests on that its document did not state, each a sentence: the devices
  * whose noise figures are the γ estimate, or read by a lesser form, or under a corner or a
  * temperature their table did not declare (SizingReport.noise and fallbacks, in the noise line's
- * words, grouped by what they say); bias axes left at their defaults (SizingReport.assumed) —
- * except a body bias the wiring of `doc`, the document the run evaluated, ties to zero; the DC
+ * words, grouped by what they say); bias axes left at their defaults (SizingReport.assumed); the DC
  * inputs the design was sized under (SheetResult.assumptions); reads a device was asked beyond its
  * table and so was not sized (SizingReport.outside); devices sized on a
  * table of the other polarity, or read as n-channel because their sheet's polarity cannot be read
- * (the run's `sheet-polarity` warnings). Empty when the run
+ * (the run's `sheet-polarity` warnings); tables read for a gate capacitance of which they hold only
+ * the channel part, or for a flicker slope that they do not give (its `sheet-channel-capacitance`
+ * and `sheet-flicker-slope` warnings). Empty when the run
  * rests on none of them. A device whose noise is its table's own, by its definition, owes no
  * sentence.
  */
-export function runCaveats(res: SheetResult, doc?: SheetDoc): RunCaveats {
+export function runCaveats(res: SheetResult): RunCaveats {
   const sentences: string[] = [];
   let items = 0;
   const byLabel = new Map<string, string[]>();
@@ -1066,12 +1083,7 @@ export function runCaveats(res: SheetResult, doc?: SheetDoc): RunCaveats {
     items++;
   }
   for (const [label, devices] of byLabel) sentences.push(`noise: ${label} — ${devices.join(', ')}`);
-  const tied = doc ? bodyTied(doc) : new Set<string>();
-  const defaulted = devicesIn(res, (s, at) =>
-    (s.assumed ?? [])
-      .filter((axis) => !(axis === 'vsb' && tied.has(at)))
-      .map((axis) => [at, axis] as const),
-  );
+  const defaulted = devicesIn(res, (s, at) => (s.assumed ?? []).map((axis) => [at, axis] as const));
   sentences.push(...byAxis(defaulted, (axis) => `${axis} left at its default`));
   items += defaulted.length;
   if (res.assumptions?.length) {
@@ -1100,6 +1112,15 @@ export function runCaveats(res: SheetResult, doc?: SheetDoc): RunCaveats {
       `sized on a table of the other polarity (n-channel data for a p-channel device, or the reverse), so its figures are not that device's: ${otherPolarity.join(', ')} — load a table of the right polarity and bind each to it`,
     );
     items += otherPolarity.length;
+  }
+  for (const [rule, says] of [
+    ['sheet-channel-capacitance', 'no overlap capacitance, so cgg reads low and fT reads high'],
+    ['sheet-flicker-slope', 'no flicker slope, so a slope of 1 is assumed'],
+  ]) {
+    const tables = res.warnings.flatMap((w) => (w.rule === rule ? [w.symbol ?? ''] : []));
+    if (!tables.length) continue;
+    sentences.push(`${says}: table ${tables.join(', ')}`);
+    items += tables.length;
   }
   if (unreadPolarity.length) {
     sentences.push(
@@ -1203,9 +1224,14 @@ export function pickTopology(
     verdict = closes(res) ? 'closed' : 'did-not-close';
   }
 
+  // The lowest current is an answer only where a critical target of the spec asks for something that
+  // the current pays for. Without one, a back-off would end at the lowest slider value on every
+  // sheet, so the design keeps the sheet's own current.
+  const asked = targetsOf(start, applied).some((t) => t.field && t.check.kind === 'spec');
+
   // A sheet refused for a validation error gets its one screening evaluation and nothing more,
   // whatever that evaluation reads.
-  if (!invalid.length && closes(res) && !meter.exhausted) {
+  if (asked && !invalid.length && closes(res) && !meter.exhausted) {
     const relaxed = backOff(doc, table, resolveDevice, refs, settings, meter);
     if (relaxed.res) {
       doc = relaxed.doc;
@@ -1249,9 +1275,7 @@ export function pickTopology(
   const targets = refused.length ? {} : missedTargetsOf(res, doc, applied);
   const iq = res.values['I_q'];
   // A refused candidate reports no point, so nothing rests on one.
-  const caveats = refused.length
-    ? { sentences: [], items: 0 }
-    : runCaveats(res, resolvedSheet(doc, refs).doc);
+  const caveats = refused.length ? { sentences: [], items: 0 } : runCaveats(res);
   return {
     path: sheet.path,
     title: doc.title,
@@ -1323,8 +1347,9 @@ export interface PickerRanking {
  * that one IS full coverage, and with none supplied there is nothing to be short of.
  *
  * A closed candidate that misses an advisory target of the spec, or gives no number for one, sits
- * below those that meet every target, whatever the key: it is a design, but it is not all that the
- * designer asked for.
+ * below those that meet every target of the spec, whatever the key: it is a design, but it is not
+ * all that the designer asked for. A missed target of the sheet's own moves nothing, because the
+ * designer did not ask for it.
  *
  * Candidates that did not close sit below feasible ones whatever the key: what failed and why is
  * worth reading, but it is not a ranking against designs that closed. Under the margin key the
@@ -1343,14 +1368,15 @@ export interface PickerRanking {
  */
 /**
  * The group a candidate's verdict puts it in, in reading order: 0 feasible (the search closed),
- * 1 feasible with an advisory target that is missed or not calculated, 2 non-compliant,
+ * 1 feasible with an advisory target of the spec that is missed or not calculated, 2 non-compliant,
  * 3 infeasible (proved), 4 undetermined or never evaluated. A search that did
  * not close and carries no engine verdict reads as non-compliant only when the engine gave none
  * because none was asked of it (a synthetic candidate); a sheet that could not be searched has
  * no point to judge, and groups with the undetermined.
  */
 function verdictGroup(c: PickerCandidate): number {
-  if (c.verdict === 'closed') return c.missed || c.notCalculated ? 1 : 0;
+  if (c.verdict === 'closed')
+    return [...(c.missed ?? []), ...(c.notCalculated ?? [])].some((t) => t.name) ? 1 : 0;
   if (c.sheetVerdict === 'infeasible') return 3;
   if (c.sheetVerdict === 'undetermined' || c.verdict === 'could-not-be-searched') return 4;
   return 2;

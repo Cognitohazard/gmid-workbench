@@ -12,12 +12,19 @@ import { givesValue, unreadValues } from './items';
 import { OPEN_RULINGS, sizedVerdictOf, isComplete, marginReadable, verdictOf } from './states';
 import { heldDocument } from './lines.fixtures';
 import { incompleteText, standardProblems } from './describe';
-import { stands, withoutRange, type CheckResult, type SheetDoc, type SheetResult } from './types';
-import { loadLibrary, namedEnds, sheet, table, REFS } from './library.fixtures';
+import {
+  stands,
+  withoutRange,
+  withParams,
+  type CheckResult,
+  type SheetDoc,
+  type SheetResult,
+} from './types';
+import { atHalfMicron, loadLibrary, namedEnds, table, REFS } from './library.fixtures';
 import { withoutColumns } from '../demo';
 
 // The sheet's common-mode range as two named ends, the form these readers were written against.
-const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
+const ota = namedEnds(atHalfMicron('otas/five-transistor-ota.json'));
 /** Every requirement made advisory, so that none fails and decides the verdict. */
 const soft = (d: SheetDoc): SheetDoc => ({
   ...d,
@@ -362,9 +369,10 @@ group('a range end', () => {
 });
 
 group('a requirement that cannot be evaluated', () => {
-  // A requirement that reads a name no entry declares gives no number, beside one that fails.
+  // A requirement that reads a name no entry declares gives no number, beside one that fails: the
+  // offset is 46 mV at three sigmas, and 28 mV at the top of the gm/ID slider.
   const na: SheetDoc = {
-    ...ota,
+    ...withParams(ota, { vos_target: 30e-3 }),
     checks: [
       ...ota.checks,
       { id: 'reads-nothing', kind: 'spec', lhs: 'undeclared_name', op: '>=', rhs: '0' },

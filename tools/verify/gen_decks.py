@@ -386,6 +386,8 @@ def deck(net: dict, pl: dict) -> str:
                 f"vref ref 0 dc {num(pl['drive'][pl['servo']]['level'])}",
                 f"gsv 0 os ref {pl['servo']} 1u",
                 "csv os 0 1",
+                # As for the common-mode loop: the search starts from the sheet's own input level.
+                ".nodeset v(os)=0",
             ]
         else:
             lines.append(f"vos os 0 dc {num(diff)}")
@@ -470,6 +472,15 @@ def deck(net: dict, pl: dict) -> str:
         else:
             lines.append(f"let r_rout = mag(v({out['single']}))[0]")
         lines.append("print r_rout")
+        if stim and "pair" in out and any(f["name"] == "Acm" for f in net["figures"]):
+            lines += [
+                "alter izp acmag = 0",
+                "alter izn acmag = 0",
+                "alter vcm acmag = 1",
+                "ac dec 10 1 100",
+                f"let r_acm = mag(v({out['pair'][0]}))[0]",
+                "print r_acm",
+            ]
     lines += [".endc", ".end", ""]
     return "\n".join(x for x in lines if x is not None)
 

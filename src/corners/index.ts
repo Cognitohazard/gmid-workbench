@@ -92,6 +92,7 @@ import type {
   SheetBlockReport,
   SheetDoc,
   SheetRefIndex,
+  RangeEndReport,
   SheetResult,
   SheetSweep,
   Settings,
@@ -105,7 +106,7 @@ import {
   SWEEP_POINTS,
   bindingCheck,
   clampMargin,
-  dcInputs,
+  typedVoltages,
   headroomOver,
   limitingCheck,
   marginOf,
@@ -138,7 +139,7 @@ import {
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
-import { unwalkedReport } from '../sheet/nodes';
+import { unwalkedReport } from '../sheet/wiring';
 import {
   evaluateLines,
   inheritedPolarityWarnings,
@@ -947,7 +948,7 @@ function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
     ...(errors.length
       ? { items: withFindings([], errors, resolved.doc, 'validation', { uncovered: true }) }
       : {}),
-    assumptions: dcInputs(resolved.doc).assumed,
+    assumptions: typedVoltages(resolved.doc).assumed,
     // The tree is already resolved, so this walk adds no warnings of its own.
     bindings: blockers.length ? [] : namedBindings(resolved.doc).bindings,
   };
@@ -1119,6 +1120,8 @@ export interface ProbedPoint {
   readonly checks: ReadonlyMap<string, CheckResult>;
   /** The run the point was read from: where it has no answer, it says why. */
   readonly run: ConditionRun;
+  /** What the run reports at the point, where it was evaluated. */
+  readonly report?: SheetResult | RangeEndReport;
 }
 
 /** One sheet asked one checked point at a time (see pointProbe). */
@@ -1133,6 +1136,9 @@ export interface PointProbe {
   /** The design with the params in `set` at those values, asked at `point` alone. */
   at(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
 }
+
+/** How many sets of values a pointProbe keeps the design of. */
+const DESIGNS_KEPT = 4;
 
 /**
  * The checked points of runConditions asked one at a time, for a search that rejects most of its
@@ -1185,7 +1191,9 @@ export function pointProbe(
       return held && !('issue' in held) ? run(here, key, held, end) : own;
     };
   };
-  let last: { readonly id: string; readonly at: ReturnType<typeof designAt> } | undefined;
+  /** The designs at the last sets of values, the oldest first: a search asks one value about one
+   *  point, tries others, and comes back to it for the other points. */
+  const designs = new Map<string, ReturnType<typeof designAt>>();
 
   return {
     doc: prepared.doc,
@@ -1203,8 +1211,11 @@ export function pointProbe(
     },
     at: (set, point) => {
       const id = JSON.stringify(set);
-      if (last?.id !== id) last = { id, at: designAt(set) };
-      const made = last.at(point);
+      const design = designs.get(id) ?? designAt(set);
+      designs.delete(id);
+      designs.set(id, design);
+      if (designs.size > DESIGNS_KEPT) designs.delete(designs.keys().next().value as string);
+      const made = design(point);
       const { rangeEnd } = point;
       const end = made.result?.rangeEnds?.find((e) => e.name === rangeEnd);
       const report = rangeEnd === undefined ? made.result : end;
@@ -1218,6 +1229,7 @@ export function pointProbe(
           ? treeCheckResults({ checks: report.checks, blocks: report.blocks })
           : new Map(),
         run: made,
+        ...(report ? { report } : {}),
       };
     },
   };

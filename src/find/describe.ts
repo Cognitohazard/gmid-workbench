@@ -8,29 +8,33 @@
 // Pure; zero DOM.
 
 import type { ConditionKey } from '../types';
-import { UNIT_SPACE } from '../units';
+import { UNIT_SPACE, formatDisplay } from '../units';
 import { conditionWords } from '../corners/describe';
 import type { CharacterizedDevice } from '../corners';
 import {
   andLines,
   checkLabelOf,
-  marginText,
+  checkMarginText,
   nm,
   paramLabelOf,
   quantityText,
   rangeEndNames,
   t,
   upperFirst,
+  type CheckMargin,
   type Line,
   type SheetDoc,
+  type SheetVar,
 } from '../sheet';
 import {
   findOrderOf,
   type AllowedBy,
+  type FeasibleRange,
   type FindRange,
   type LengthFound,
   type Limit,
-  type NoLength,
+  type MarginSpan,
+  type NoValue,
 } from './index';
 
 /** What the words of a result name their items from. */
@@ -49,7 +53,8 @@ export interface FindWords {
  *  length can cure. */
 const HARDLY_MOVES = 0.05;
 
-const hardlyMoves = (span: readonly [number, number]): boolean => span[1] - span[0] < HARDLY_MOVES;
+const hardlyMoves = ([low, high]: MarginSpan): boolean =>
+  high.marginPct - low.marginPct < HARDLY_MOVES;
 
 /** A length with every digit it has: "505 nm", "1.035 µm". */
 export const lengthText = (l: number): string => quantityText(l, 'm', 9);
@@ -76,26 +81,26 @@ const opening = (l: Line): Line => {
 };
 
 /** A margin of a requirement that the length hardly moves, with the digit that shows how little. */
-const fineMargin = (m: number): string =>
-  Math.abs(m) < 0.1
-    ? `${m < 0 ? '−' : '+'}${Math.abs(m * 100).toFixed(1)}${UNIT_SPACE}%`
-    : marginText(m);
+const fineMargin = (m: CheckMargin): string =>
+  !m.region && Math.abs(m.marginPct) < 0.1
+    ? `${m.marginPct < 0 ? '−' : '+'}${Math.abs(m.marginPct * 100).toFixed(1)}${UNIT_SPACE}%`
+    : checkMarginText(m);
 
 /** A requirement by the name the sheet gives it. */
-const requirement = (l: Limit, w: FindWords): Line =>
+export const limitName = (l: Limit, w: FindWords): Line =>
   l.id === undefined ? t`no answer` : [nm(checkLabelOf(w.doc, l.id, w.resolve))];
 
-/** Where a limit applies: "at ff · 125 °C, CM_dc = 1.25 V". The condition is named only where
- *  several are checked, and the design's own values are named only where nothing else is. */
+/** Where a limit applies, after "at": "ff · 125 °C, CM_dc = 1.25 V". The condition is named only
+ *  where several are checked, and the design's own values are named only where nothing else is. */
 export function limitPlace(l: Limit, w: FindWords): Line {
   const { key, rangeEnd } = l.at;
   const parts: Line[] = [
     ...(w.keys.length > 1 ? [conditionWords(w.device, key)] : []),
     ...(rangeEnd === undefined ? [] : [[nm(rangeEndNames(w.doc).get(rangeEnd) ?? rangeEnd)]]),
   ];
-  if (!parts.length) return t`at the design point`;
-  return t`at ${parts.reduce((a, b) => t`${a}, ${b}`)}`;
+  return parts.length ? parts.reduce((a, b) => t`${a}, ${b}`) : t`the design point`;
 }
+const atPlace = (l: Limit, w: FindWords): Line => t`at ${limitPlace(l, w)}`;
 
 /** Whether a length that no requirement limits is an end of the table, and not of a typed range. */
 const endsAtTable = ({ value, range, prefer }: LengthFound): boolean =>
@@ -110,15 +115,15 @@ export function setByText(l: LengthFound, w: FindWords): Line {
     const at = w.keys.length > 1 ? t` at ${conditionWords(w.device, l.by.at.key)}` : [];
     return l.by.id === undefined
       ? t`the lengths before it have no answer${at}`
-      : t`${requirement(l.by, w)} sets it${at}`;
+      : t`${limitName(l.by, w)} sets it${at}`;
   }
   switch (n.why) {
     case 'conflict':
       return n.near.id === undefined || n.far.id === undefined
         ? t`no length passes`
-        : t`${requirement(n.near, w)} and ${requirement(n.far, w)} conflict`;
+        : t`${limitName(n.near, w)} and ${limitName(n.far, w)} conflict`;
     case 'never':
-      return t`${requirement(n.by, w)} fails at every length`;
+      return t`${limitName(n.by, w)} fails at every length`;
     case 'no-answer':
       return t`no length has an answer`;
     case 'no-length':
@@ -137,9 +142,9 @@ export function noLengthClause(l: LengthFound, w: FindWords): Line {
     case 'conflict':
       return n.near.id === undefined || n.far.id === undefined
         ? t`no tried ${name} gives a design that passes`
-        : t`no tried ${name} meets both ${requirement(n.near, w)} and ${requirement(n.far, w)}`;
+        : t`no tried ${name} meets both ${limitName(n.near, w)} and ${limitName(n.far, w)}`;
     case 'never':
-      return t`${requirement(n.by, w)} fails at every tried ${name}`;
+      return t`${limitName(n.by, w)} fails at every tried ${name}`;
     case 'no-answer':
       return t`the design has no answer at any tried ${name}`;
     case 'no-length':
@@ -161,12 +166,12 @@ function needs(a: AllowedBy, w: FindWords): Line {
   const length = l === undefined ? '' : lengthText(l);
   return a.id === undefined
     ? t`the design has an answer only at ${length} or ${side}`
-    : t`${requirement(a, w)} needs ${length} or ${side}`;
+    : t`${limitName(a, w)} needs ${length} or ${side}`;
 }
 
 /** That the length hardly moves the margin of a requirement. */
-const hardly = (l: Limit, span: readonly [number, number], w: FindWords): Line =>
-  t`Over all lengths, the margin of ${requirement(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`;
+const hardly = (l: Limit, span: MarginSpan, w: FindWords): Line =>
+  t`Over all lengths, the margin of ${limitName(l, w)} moves only from ${fineMargin(span[1])} to ${fineMargin(span[0])}.`;
 
 /** What a search that found nothing says of the lengths found after this one, which it had at their
  *  typed values: the values, and the end of a fix that types another. No other value was tried, so
@@ -189,7 +194,7 @@ function later(l: LengthFound, w: FindWords): { was: Line[]; start?: Line } {
 }
 
 /** Why a search found nothing, in sentences that end with what to change. */
-function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
+function noLengthLines(n: NoValue, l: LengthFound, w: FindWords): Line[] {
   const name = nm(paramLabelOf(w.doc, l.name));
   const { was, start } = later(l, w);
   /** The fix, last: what to change, or where to start a length that is found later. */
@@ -206,9 +211,9 @@ function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
         ...(weak
           ? [hardly(weak, weak.span, w), ...fix('Change another choice to raise that margin')]
           : [
-              ...(n.short !== undefined && n.short < 0 && at !== undefined
+              ...(n.short && n.short.marginPct < 0 && at !== undefined
                 ? [
-                    t`At ${lengthText(at)}, the ${requirement(n.near, w)} misses its limit by ${marginText(-n.short).slice(1)} ${limitPlace(n.near, w)}.`,
+                    t`At ${lengthText(at)}, the ${limitName(n.near, w)} misses its limit by ${checkMarginText(n.short).slice(1)} ${atPlace(n.near, w)}.`,
                   ]
                 : []),
               ...fix(
@@ -220,13 +225,11 @@ function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
     }
     case 'never':
       return [
-        opening(
-          t`${requirement(n.by, w)} fails ${limitPlace(n.by, w)} at every length that was tried.`,
-        ),
+        opening(t`${limitName(n.by, w)} fails ${atPlace(n.by, w)} at every length that was tried.`),
         ...(hardlyMoves(n.span)
           ? [hardly(n.by, n.span, w), ...fix('Change another choice to raise that margin')]
           : [
-              t`Its best margin is ${marginText(n.best.marginPct)}, at ${lengthText(n.best.at)}.`,
+              t`Its best margin is ${checkMarginText(n.best)}, at ${lengthText(n.best.at)}.`,
               ...fix(
                 'Change this requirement, or another choice',
                 'Change this requirement or another choice',
@@ -235,7 +238,7 @@ function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
       ];
     case 'no-answer':
       return [
-        t`The design has no answer ${limitPlace(n.by, w)} at any length that was tried.`,
+        t`The design has no answer ${atPlace(n.by, w)} at any length that was tried.`,
         ...(n.by.reason ?? []),
         ...(start ? [...was, upperFirst(t`${start}, or change another choice.`)] : []),
       ];
@@ -266,8 +269,8 @@ function noLengthLines(n: NoLength, l: LengthFound, w: FindWords): Line[] {
 function oneStep(l: LengthFound, range: FindRange, by: Limit, w: FindWords): Line[] {
   const step = t`One ${lengthText(range.grid)} step ${wanted[l.prefer]}, `;
   return by.id === undefined
-    ? [t`${step}the design has no answer ${limitPlace(by, w)}.`, ...(by.reason ?? [])]
-    : [t`${step}the ${requirement(by, w)} fails ${limitPlace(by, w)}.`];
+    ? [t`${step}the design has no answer ${atPlace(by, w)}.`, ...(by.reason ?? [])]
+    : [t`${step}the ${limitName(by, w)} fails ${atPlace(by, w)}.`];
 }
 
 /** What a result claims, in sentences: that the length passes where it was evaluated and what fails
@@ -298,7 +301,7 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
   }
   for (const u of unmoved)
     lines.push(
-      opening(t`${requirement(u, w)} fails ${limitPlace(u, w)}, whatever the length is.`),
+      opening(t`${limitName(u, w)} fails ${atPlace(u, w)}, whatever the length is.`),
       t`Change this requirement, or another choice.`,
     );
   const far = reasons?.far;
@@ -308,10 +311,10 @@ export function foundLines(l: LengthFound, w: FindWords): Line[] {
     lines.push(
       far.by.id === undefined
         ? t`At ${lengthText(from)}, the design has no answer.`
-        : t`At ${lengthText(from)}, the ${requirement(far.by, w)} fails again.`,
+        : t`At ${lengthText(from)}, the ${limitName(far.by, w)} fails again.`,
       far.by.id === undefined
         ? t`At ${lengthText(far.again)}, the design has an answer again.`
-        : t`At ${lengthText(far.again)}, the ${requirement(far.by, w)} passes again.`,
+        : t`At ${lengthText(far.again)}, the ${limitName(far.by, w)} passes again.`,
       t`The ${far.by.id === undefined ? '' : 'other '}requirements were not checked there.`,
       t`To search the ${other[l.prefer]} lengths, ${l.prefer === 'min' ? 'start' : 'end'} the range at ${lengthText(far.again)}.`,
     );
@@ -355,7 +358,7 @@ export interface AllowedRow {
 }
 
 const endMargin = (a: AllowedBy, end: 0 | 1): string =>
-  (hardlyMoves(a.span) ? fineMargin : marginText)(a.ends[end] ?? NaN);
+  (hardlyMoves(a.span) ? fineMargin : checkMarginText)(a.ends[end] ?? { marginPct: NaN });
 
 /** The rows of the table of reasons: what each requirement allows around the found length, or the two
  *  that conflict. */
@@ -364,9 +367,32 @@ export function allowedRows(l: LengthFound, w: FindWords): AllowedRow[] {
   return rows
     .filter((a) => a.id !== undefined)
     .map((a) => ({
-      name: requirement(a, w),
-      place: limitPlace(a, w),
+      name: limitName(a, w),
+      place: atPlace(a, w),
       allows: allowsText(a, l.prefer),
       margins: [endMargin(a, 0), endMargin(a, 1)],
     }));
+}
+
+/** A value of a choice as its range gives it: a length with every digit it has, and any other value
+ *  with four digits, in its display unit where it has one. */
+const choiceText = (v: number, p: SheetVar | undefined): string =>
+  p?.unit === 'm' ? lengthText(v) : formatDisplay(v, p?.unit, p?.displayUnit, true, true);
+
+/** The feasible range of the choice `p` in numbers, with the unit once where both ends have the same:
+ *  "265 nm to 1.72 µm", "180 to 515 nm". Two requirements whose ends cross both stand there: "none
+ *  found · ≤ 620 nm, ≥ 2.99 µm". Not a proof, so it never says that there is none. */
+export function feasibleText(r: FeasibleRange, p: SheetVar | undefined): string {
+  if (r.none?.why === 'conflict') {
+    const [below, above] = [r.none.far.to, r.none.near.from];
+    // The two values stay on one line.
+    const limits = [`≤ ${choiceText(below ?? NaN, p)}`, `≥ ${choiceText(above ?? NaN, p)}`];
+    return `none found · ${limits.join(', ').replaceAll(' ', UNIT_SPACE)}`;
+  }
+  if (r.none) return 'none found';
+  if (!r.ends) return 'no range given';
+  const [lo, hi] = r.ends.map((e) => choiceText(e.at, p));
+  const unit = hi.slice(hi.lastIndexOf(UNIT_SPACE));
+  const shared = hi.includes(UNIT_SPACE) && lo.endsWith(unit);
+  return `${shared ? lo.slice(0, -unit.length) : lo} to ${hi}`;
 }

@@ -76,6 +76,7 @@ interface ParsedMeta {
   AVT?: number;
   ABETA?: number;
   FCO?: number;
+  EF?: number;
   drawingGrid?: number;
   /** Declared device type from a `# polarity:`/`# type:` line, NOT sniffed from
    *  data signs or the device NAME — only an explicit, authoritative declaration. */
@@ -115,6 +116,7 @@ export const HEADER_NAMES = {
   AVT: ['avt'],
   ABETA: ['abeta'],
   FCO: ['fco'],
+  EF: ['ef'],
   drawingGrid: ['drawing_grid'],
   polarity: ['polarity', 'type'],
 } as const;
@@ -206,6 +208,12 @@ function applyMetaLine(line: string, meta: ParsedMeta): void {
     case 'FCO': {
       const v = num();
       if (v !== undefined) meta.FCO = v;
+      break;
+    }
+    case 'EF': {
+      const v = num();
+      if (v !== undefined && v > 0) meta.EF = v;
+      else if (v !== undefined) unread();
       break;
     }
     case 'drawingGrid': {
@@ -715,6 +723,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   if (meta.AVT !== undefined) mutMeta.AVT = meta.AVT;
   if (meta.ABETA !== undefined) mutMeta.ABETA = meta.ABETA;
   if (meta.FCO !== undefined) mutMeta.FCO = meta.FCO;
+  if (meta.EF !== undefined) mutMeta.EF = meta.EF;
   if (meta.drawingGrid !== undefined) mutMeta.drawingGrid = meta.drawingGrid;
   // A declared P device is in the raw signed convention, so flag it for the
   // magnitude fold; a declared N device is recorded with nothing to fold.

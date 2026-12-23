@@ -46,7 +46,7 @@ describe('the unit of an expression', () => {
     ['k*T/q', 'V'],
     ['par(Rout, 1/gm)', 'ohm'],
     ['max(V, 0.05)', 'V'],
-    ['noise_rms(vn2, f, f, f)', 'V'],
+    ['noise_rms(vn2, f, f, f, gm*Rout)', 'V'],
     ['20*log10(gm*Rout)', '1'],
     ['atan(gm/gds)*180/pi', '1'],
     ['V > 0 ? I : 2*I', 'A'],

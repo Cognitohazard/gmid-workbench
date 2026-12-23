@@ -1,6 +1,7 @@
 // The item list of a run and the verdicts that it gives, over every library sheet at its defaults and
 // at each sweepable parameter's ends, and over sheets made to fail in each way a search can.
 
+import { namesOf } from '../expr';
 import { describe, it, expect } from 'vitest';
 import { marginText, millivoltText } from './quantity';
 import { generateDemoDevice } from '../demo';
@@ -13,14 +14,22 @@ import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  namesOf,
   sweepable,
   type SheetBlock,
   type SheetBlockReport,
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { loadLibrary, namedEnds, sheet, table, twoWayVgs, REFS } from './library.fixtures';
+import {
+  atHalfMicron,
+  loadLibrary,
+  namedEnds,
+  sheet,
+  shortTable,
+  table,
+  twoWayVgs,
+  REFS,
+} from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 
@@ -300,7 +309,15 @@ describe('every run gives a sound item list, and a range end a verdict where it 
         {
           name: 'c',
           doc: doc(
-            [{ name: 'x', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'x', rhs: '5' } }],
+            [
+              {
+                name: 'x',
+                value: 0.5,
+                min: 0,
+                max: 1,
+                designConstraint: { lhs: '2*x', rhs: '10' },
+              },
+            ],
             {
               provides: ['x'],
             },
@@ -429,7 +446,7 @@ describe('an item that gives no number', () => {
   });
 
   it('withholds the region requirement of a device that was not sized on that device', () => {
-    const d = withParams(sheet('applications/gm-c-filter-pole.json'), { gm_id: 12 * 0.2 });
+    const d = withParams(sheet('stages/cs-amp-resistive-load.json'), { gm_id: 2.4 });
     const res = runSheet(d, table, undefined, REFS);
     const device = res.items?.find((i) => i.kind === 'device' && i.path.length === 0);
     expect(device?.status).toBe('failed');
@@ -589,7 +606,7 @@ describe('a pair found by a search inside a search, with no solution in its rang
   it('is not a proof where the inner member has no physical range', () => {
     // mir_err is a current ratio, not a node voltage, so the engine searched only its range on the
     // sheet. A root of the pair outside that range is not ruled out.
-    const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
+    const d = withParams(namedEnds(atHalfMicron('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
     const res = runSheet(d, table, undefined, REFS);
     const tail = res.items?.find((i) => i.name === 'V_tail' && i.status === 'failed');
     expect(tail).toMatchObject({
@@ -975,7 +992,7 @@ describe('the items of the second audit', () => {
       (i) => i.kind === kind && i.name === name && i.path.join('/') === path.join('/'),
     );
   const tail = namedEnds(sheet('otas/differential-pair-tail.json'));
-  const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
+  const ota = namedEnds(atHalfMicron('otas/five-transistor-ota.json'));
 
   it('keeps two netlist findings on one item, in the order raised', () => {
     const d = clone(tail);
@@ -1832,8 +1849,8 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
 
   it('a block whose requirement fails is non-compliant, on that requirement', () => {
     const d = sheet('applications/sc-settling-to-ota-spec.json');
-    const p = d.params.find((q) => q.name === 'vds_in') as { value: number };
-    const res = runSheet(withParams(d, { vds_in: p.value * 0.2 }), table, undefined, REFS);
+    const p = d.params.find((q) => q.name === 'V_out_dc') as { value: number };
+    const res = runSheet(withParams(d, { V_out_dc: p.value * 0.2 }), table, undefined, REFS);
     const b = blockAt(res, ['in']);
     expect(ownItem(b)?.status).toBe('ok');
     expect(b?.verdict?.verdict).toBe('non-compliant');
@@ -1950,7 +1967,7 @@ describe('a block read in its own list names its transistor as its parent does',
     expect(describeItem(device as Item, ['ref_casc']).lines).toEqual([
       'Transistor ref_casc cannot be sized.',
       'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
-      'The sheet asks for a source-body voltage of 0.679\u00a0V.',
+      'The sheet asks for a source-body voltage of 0.686\u00a0V.',
     ]);
     expect(lineTexts(verdictText(block!.verdict!, ['ref_casc']))).toEqual([
       'The verdict is undetermined, because transistor ref_casc cannot be sized.',
@@ -1960,7 +1977,7 @@ describe('a block read in its own list names its transistor as its parent does',
   it('a transistor outside its table: the verdict of its block names the transistor', () => {
     const res = runSheet(
       withParams(sheet('stages/cmos-inverter-amp.json'), { V_out: 1.5 }),
-      table,
+      shortTable,
       undefined,
       REFS,
     );
