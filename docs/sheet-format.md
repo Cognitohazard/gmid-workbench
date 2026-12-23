@@ -1684,8 +1684,9 @@ sheet never reads infeasible (`noSolutionCause` in `src/sheet/states.ts`).
 A circuit with a moving node can still have a netlist, because the sheet can describe the circuit at
 one instant. The sheet holds the moving node in `levels`, at its voltage at that instant. The static
 currents at that node do not balance, and the difference is the current that charges the capacitor
-there. The wiring check asks for no balance at a node that the sheet holds. Switched, clocked and
-regenerating circuits all have such nodes. These sheets are examples:
+there. At a node that the sheet holds, the wiring check warns only where currents both arrive and
+leave and do not balance. Switched, clocked and regenerating circuits all have moving nodes. These
+sheets are examples:
 
 - `sheets/stages/sampling-switch.json` holds the output 50 mV above the input, near the end of the
   settling.
@@ -2991,7 +2992,8 @@ each end. The range is a result: it changes no number, no check and no verdict.
 A sheet has an input range when it solves a node for a typed input voltage. The relation of the solved
 node has a typed voltage alone on one side, for example `CM_in = CM_dc`. Its other side reads the
 gate-source voltage of a pair of devices, and the gates of the pair sit on two inputs. An input is a
-node with a port, or a node that `levels` holds at that typed voltage.
+node with a port, or a node that `levels` holds at that typed voltage. A pair with an ideal current
+source on its source node has no input range, because that source works at any voltage.
 
 ### How it is calculated
 

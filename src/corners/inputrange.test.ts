@@ -145,7 +145,6 @@ function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
       ? [{ at: end.value, device: end.by.device, out: i === 0 ? -1e-3 : 1e-3 }]
       : [],
   );
-  if (!ends.length) return [];
   const operatingRange = ends.flatMap(({ at, out }, i) => [
     { name: `in${i}`, set: { [input]: String(at - out) } },
     { name: `out${i}`, set: { [input]: String(at + out) } },
@@ -158,8 +157,8 @@ function aroundEnds(doc: SheetDoc, { input, low, high }: InputRange) {
   const outAt = (point: string): string[] => {
     expect(verdicts.get(point)).toMatch(/^(non-)?compliant$/);
     return [...treeCheckResults(run.result!)].flatMap(([id, c]) =>
-      id.startsWith(`${point}@`) && /(^|[@.])region$/.test(id) && c.margin < 0
-        ? [id.slice(point.length + 1, -'.region'.length) || 'givens']
+      id.startsWith(`${point}@`) && id.endsWith('.region') && c.margin < 0
+        ? [id.slice(point.length + 1, -'.region'.length)]
         : [],
     );
   };
@@ -447,6 +446,22 @@ describe('a sheet without an answer', () => {
     expect(rangesOf({ ...doc, blocks: [tail, { ...input, nodes }] })).toEqual([]);
   });
 
+  it('has no input range where an ideal current source is the tail', () => {
+    // The source works at any voltage, so the sheet cannot say where a real tail stops working.
+    const doc = pair();
+    const ideal: SheetDoc = {
+      ...doc,
+      blocks: [doc.blocks![1]],
+      elements: [{ name: 'itail', kind: 'I', between: ['tail', 'gnd'], value: '2e-5' }],
+      ports: ['vdd'],
+    };
+    expect(rangesOf(ideal)).toEqual([]);
+    expect(inputVoltage(ideal, REFS)).toBeUndefined();
+    expect(runConditions(ideal, demo, [TT], none, REFS)[0].result?.verdict?.verdict).toBe(
+      'feasible',
+    );
+  });
+
   it('says what failed where the sheet has no sized design', () => {
     const r = rangeOf(pair({ CM: 3 }));
     expect(r.low).toEqual(r.high);
@@ -457,9 +472,12 @@ describe('a sheet without an answer', () => {
 
 describe('the library', () => {
   const sheets = loadLibrary();
-  const ranged = sheets.filter(({ doc }) => doc.params.some((p) => p.name === 'CM_dc'));
+  const ranged = sheets.filter(
+    ({ doc }) =>
+      doc.params.some((p) => p.name === 'CM_dc') && !doc.elements?.some((e) => e.kind === 'I'),
+  );
 
-  it('has an input range on each amplifier with a typed input voltage, and on no other sheet', () => {
+  it('has an input range on each amplifier with a tail transistor, and on no other sheet', () => {
     const files = ranged.map((s) => s.file);
     const found = sheets.filter(({ doc }) => rangesOf(doc).length > 0);
     expect(found.map((s) => s.file)).toEqual(files);
@@ -488,20 +506,12 @@ describe('the library', () => {
     });
   });
 
-  // The sheets where no transistor sets an end. An ideal source stands for each tail, so it has no
-  // saturation limit, and the pair itself stays in saturation up to the highest input voltage.
-  const NO_TRANSISTOR_LIMIT = [
-    'applications/gm-c-filter-pole.json',
-    'applications/strongarm-comparator.json',
-    'multistage/rail-to-rail-input-stage.json',
-  ];
-
   it.each(ranged.map((s) => [s.file, s.doc] as const))(
     '%s: the saturation checks flip at each end, and agree with the asked range',
-    (file, doc) => {
+    (_, doc) => {
       const r = rangeOf(doc);
       const probed = aroundEnds(doc, r);
-      expect(probed.length > 0).toBe(!NO_TRANSISTOR_LIMIT.includes(file));
+      expect(probed.length).toBeGreaterThan(0);
       for (const end of probed) {
         expect(end.inside).toEqual([]);
         expect(end.outside).toContain(end.device);
