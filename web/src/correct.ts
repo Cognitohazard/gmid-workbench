@@ -7,7 +7,7 @@ import { qLabel } from './labels';
 
 /** The message under the field, as safe HTML: "L is 0.5 m. The table has 150 nm to 2 µm." */
 export function outsideText(
-  o: TypedOutside,
+  o: Pick<TypedOutside, 'quantity' | 'value' | 'held' | 'reads'>,
   { unit, displayUnit }: { unit?: string; displayUnit?: string },
 ): string {
   const text = (x: number): string =>

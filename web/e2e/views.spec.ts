@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { confirmImport, loadDemo, deviceDetails } from './helpers';
+import { confirmImport, loadDemo, deviceDetails, sizingFields, typeSizing } from './helpers';
 
 // The chrome above the content: the QA summary, the app's view tabs, and Load as a button.
 
@@ -246,32 +246,18 @@ test('between a phone and a desktop the QA strip stays one line, and a long devi
   await qa.screenshot({ path: 'e2e/__screens__/qa-strip-400-long-name.png' });
 });
 
-test('the views are 32 px tabs; the sizer and the picker each take the full width', async ({
-  page,
-}) => {
+test('the views are 32 px tabs, and the picker takes the full width', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
   await loadDemo(page);
   const tabs = page.locator('[role="tablist"][aria-label="views"]');
-  await expect(tabs.getByRole('tab')).toHaveText(['Viewer', 'Sizer', 'Sheets', 'Picker']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Viewer', 'Sheets', 'Picker']);
   expect((await tabs.boundingBox())!.height).toBe(32);
   await expect(page.locator('[data-view="viewer"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#pane-viewer')).toBeVisible();
 
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await expect(sizer).toBeVisible();
-  await expect(page.locator('#pane-viewer')).toBeHidden();
-  // Full width: the sizer spans the window, not a drawer beside the charts.
-  expect((await sizer.boundingBox())!.width).toBeGreaterThan(1200);
-  // Its header names the device beside L. The viewer's row is not shown: the sizer's own Bias
-  // fields are the bias it reads, once.
-  await expect(sizer.locator('[data-sizer-device]')).toHaveText('nmos_demo · tt · 27 °C');
-  await expect(page.locator('[data-viewbar]')).toHaveCount(0);
-  await expect(sizer.locator('.bax input').first()).toBeVisible();
-
   // Arrow keys move between views, and focus follows.
-  await page.locator('[data-view="sizer"]').focus();
+  await page.locator('[data-view="viewer"]').focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('[data-view="sheets"]')).toBeFocused();
   await page.keyboard.press('ArrowRight');
@@ -284,13 +270,12 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   await expect(page.locator('[data-view="viewer"]')).toBeFocused();
   await expect(page.locator('#pane-viewer')).toBeVisible();
 
-  // What a view holds survives a look at another: a typed sizing is still there (the sizer keeps
-  // its problem in this browser while its view is not shown).
-  await page.locator('[data-view="sizer"]').click();
-  await sizer.getByPlaceholder('1/V').fill('15');
+  // What a view holds survives a look at another: a typed transistor is still there.
+  await typeSizing(page, { gm_id: '15' });
+  await page.locator('[data-view="sheets"]').click();
+  await expect(page.locator('#pane-viewer')).toBeHidden();
   await page.locator('[data-view="viewer"]').click();
-  await page.locator('[data-view="sizer"]').click();
-  await expect(sizer.getByPlaceholder('1/V')).toHaveValue('15');
+  await expect(sizingFields(page).locator('[data-bind="gm_id"] input')).toHaveValue('15');
 });
 
 test('Load is a button in the tab order that opens the file chooser', async ({ page }) => {

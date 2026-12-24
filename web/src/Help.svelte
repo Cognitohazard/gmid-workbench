@@ -5,7 +5,7 @@
   // one-line native tooltip, suppressed while the bubble is open so the two never stack.
   //
   // The bubble is a NATIVE popover, not an absolutely-positioned child: help icons sit inside
-  // scrolling panels (.sizer, .sheet, the panel grid) whose overflow would clip an in-flow
+  // scrolling panels (.col, .sheet, the panel grid) whose overflow would clip an in-flow
   // bubble. The top layer is immune to that and brings light dismiss with it. The cost is manual
   // placement — the top layer is not laid out relative to the trigger — so the bubble is placed
   // against the trigger's rect on open and dismissed on scroll/resize rather than chasing a
@@ -14,7 +14,7 @@
   // CONSUMER CONSTRAINT: this renders a <button>, which is a labelable element — placed inside a
   // <label> before the input, it would become the label's implicit control and steal the
   // click/name association. Inside a label, either put it after the input or give the label an
-  // explicit for/id pair (see Sizer.svelte).
+  // explicit for/id pair (see SizingFields.svelte).
   let { text }: { text: string } = $props();
 
   const id = $props.id();

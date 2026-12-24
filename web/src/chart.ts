@@ -55,6 +55,10 @@ export interface ChartData {
   /** The words of each end label, where shorter than the line's label (the value alone, where the
    *  legend names the quantity too); absent ⇒ the line's label. */
   endLabelText?: readonly string[];
+  /** How each end label is written on a chart where one line stands out from the others: `own` in
+   *  bold in its line's colour, `other` in muted ink, both without the swatch, because the place tells
+   *  them apart. Absent ⇒ ink beside a swatch of the line. */
+  endLabelLook?: readonly ('own' | 'other')[];
   /** Optional per-line dash pattern (uPlot `[on, off]`); null/absent ⇒ a solid line.
    *  Used to distinguish overlaid devices (solid = primary, dashed = overlays). */
   lineDash?: (number[] | null)[];
@@ -66,8 +70,9 @@ export interface ChartData {
    *  otherwise flatten every other curve against the axis. Keeps the DATA true — the caller
    *  hands over real values and states the window, rather than pre-clamping the numbers. */
   yRange?: readonly [number, number];
-  /** Vertical reference marks (e.g. the sized gm/ID); drawn as solid muted rules with a label. */
-  marks?: readonly { x: number; label?: string }[];
+  /** One point set apart from the lines, such as a sized transistor on its curve: an open circle in
+   *  the accent colour, with its words beside it. */
+  point?: { x: number; y: number; label: string };
   /** Spans of X the chart must not be read across (e.g. where the engine could not calculate the
    *  design): hatched behind the lines, with a label where it fits. */
   spans?: readonly ChartSpan[];
@@ -175,6 +180,7 @@ export function checkLineStyles(kinds: readonly CheckLineKind[]): LineStyle[] {
 /** The chart's colours, read from the tokens on its container at each build. */
 interface Ink {
   ink: string;
+  accent: string;
   muted: string;
   rule: string;
   bg: string;
@@ -210,7 +216,7 @@ export class ChartAdapter {
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
   private clipNotes: ChartData['clipNotes'];
-  private tok: Ink = { ink: '', muted: '', rule: '', bg: '', fail: '' };
+  private tok: Ink = { ink: '', accent: '', muted: '', rule: '', bg: '', fail: '' };
   private strips: ChartData['yStrips'];
   private aspect: ChartData['plotAspect'];
   private envelope: ChartData['envelope'];
@@ -226,7 +232,6 @@ export class ChartAdapter {
   private limitsAt: number | null = null;
   private tip: HTMLDivElement | null = null;
   private resolve: (c: string) => string = (c) => c;
-  private marks: readonly { x: number; label?: string }[] = [];
   private xLog = false;
   private yLog = false;
   private plain = { x: false, y: false };
@@ -274,7 +279,6 @@ export class ChartAdapter {
     this.clipNotes = data.clipNotes;
     this.takeShape(data);
     this.plain = { x: !!data.xPlain, y: !!data.yPlain };
-    this.marks = data.marks ?? [];
     const eff = effLog(data);
     this.xLog = eff.x;
     this.yLog = eff.y;
@@ -351,7 +355,6 @@ export class ChartAdapter {
     // Tick words are made only when a scale moves, so a change of form alone rebuilds.
     const samePlain = this.plain.x === !!data.xPlain && this.plain.y === !!data.yPlain;
     this.plain = { x: !!data.xPlain, y: !!data.yPlain };
-    this.marks = data.marks ?? [];
     this.xLog = eff.x;
     this.yLog = eff.y;
     this.yRange = data.yRange;
@@ -514,7 +517,7 @@ export class ChartAdapter {
     // uPlot paints axis labels/ticks/grid on the canvas with its own (light-theme)
     // defaults, ignoring `color-scheme`. Resolve the colour tokens on the container so the
     // chart tracks light/dark like the rest of the UI: tick labels in the muted ink, grid and
-    // ticks in the rule colour, the zero line and marks in ink, series from their own tokens.
+    // ticks in the rule colour, the zero line in ink, series from their own tokens.
     // (Re-read on every rebuild, which a theme change triggers.)
     const cs = getComputedStyle(this.el);
     const tok = (name: string) => cs.getPropertyValue(name).trim() || cs.color;
@@ -524,6 +527,7 @@ export class ChartAdapter {
     };
     this.tok = {
       ink: tok('--ink'),
+      accent: tok('--accent'),
       muted: tok('--muted'),
       rule: tok('--rule'),
       bg: tok('--bg'),
@@ -705,16 +709,16 @@ export class ChartAdapter {
             this.drawZero(self);
           },
         ],
-        // The reference marks and end labels re-draw on every paint (they live on the
+        // The point and the end labels re-draw on every paint (they live on the
         // canvas, so a zoom/refit repositions them for free). The hooks read their data live —
-        // updating marks or spans needs no rebuild, just a redraw.
+        // updating the point or the spans needs no rebuild, just a redraw.
         draw: [
           (self: uPlot) => {
             this.fit(self);
             this.publishShape(self);
             this.drawBreaks(self);
             this.drawMarkers(self);
-            this.drawMarks(self);
+            this.drawPoint(self);
             this.drawSegmentTicks(self);
             this.drawBounds(self);
             const shown = this.drawEndLabels(self);
@@ -795,6 +799,12 @@ export class ChartAdapter {
   /** The words of line `i`'s end label. */
   private endText(i: number): string {
     return this.lastData.endLabelText?.[i] ?? this.lastData.lineLabels[i] ?? '';
+  }
+
+  /** Where the words of line `i`'s end label start after its swatch, in CSS px: at once where the
+   *  chart sets one line apart (endLabelLook). */
+  private endIndent(i: number): number {
+    return this.lastData.endLabelLook?.[i] ? 0 : 16;
   }
 
   /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
@@ -1331,42 +1341,71 @@ export class ChartAdapter {
     ctx.restore();
   }
 
-  /** Dashed vertical rules in ink with a small label, e.g. "sized" at the bound gm/ID. */
-  private drawMarks(self: uPlot): void {
-    if (!this.marks.length) return;
-    const { ctx } = self;
-    const scale = self.scales.x;
+  /**
+   * The point set apart from the lines: an open circle on its place, and its words beside it in bold
+   * ink. The words take the corner of the circle that the fewest lines cross, and keep the end labels
+   * off. Its place in CSS px and its words are published on the chart's element (data-point), so a
+   * test can hold the point to its line.
+   */
+  private drawPoint(self: uPlot): void {
+    this.el.dataset.point = '';
+    const p = this.lastData.point;
+    const { x: xs, y: ys } = self.scales;
+    if (!p || xs.min == null || xs.max == null || ys.min == null || ys.max == null) return;
+    // A log scale has no place for a value that is not positive.
+    if (!(p.x >= xs.min && p.x <= xs.max && p.y >= ys.min && p.y <= ys.max)) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const x = self.valToPos(p.x, 'x', true);
+    const y = self.valToPos(p.y, 'y', true);
     ctx.save();
-    // A solid muted rule: inside a chart a dash pattern only tells series apart.
-    ctx.strokeStyle = this.tok.muted;
-    ctx.fillStyle = this.tok.muted;
-    ctx.lineWidth = devicePixelRatio;
-    ctx.font = `${END_LABEL_FONT_PX * devicePixelRatio}px system-ui, sans-serif`;
+    ctx.font = `600 ${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    for (const m of this.marks) {
-      if (scale.min == null || scale.max == null || m.x < scale.min || m.x > scale.max) continue;
-      const x = self.valToPos(m.x, 'x', true);
-      const top = self.bbox.top;
-      ctx.globalAlpha = 0.7;
-      ctx.beginPath();
-      ctx.moveTo(x, top);
-      ctx.lineTo(x, top + self.bbox.height);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      if (m.label) {
-        const lx = x + 4 * devicePixelRatio;
-        ctx.fillText(m.label, lx, top + 12 * devicePixelRatio);
-        const w = ctx.measureText(m.label).width;
-        this.reserved.push({
-          x0: lx,
-          x1: lx + w,
-          y0: top + devicePixelRatio,
-          y1: top + 15 * devicePixelRatio,
-        });
-      }
+    ctx.textBaseline = 'middle';
+    const w = ctx.measureText(p.label).width;
+    const half = 7 * dpr;
+    const paths = this.drawnPaths(self);
+    const spots = [-1, 1].flatMap((side) =>
+      [-1, 1].map((up) => {
+        const from = side > 0 ? x + 10 * dpr : x - 10 * dpr - w;
+        const cy = y + up * 14 * dpr;
+        return { x0: from, x1: from + w, y0: cy - half, y1: cy + half };
+      }),
+    );
+    // Right of the circle and above it first, where a reader looks, and always inside the plot.
+    const inside = [spots[2], spots[3], spots[0], spots[1]].filter(
+      (b) =>
+        b.x0 >= bbox.left &&
+        b.x1 <= bbox.left + bbox.width &&
+        b.y0 >= bbox.top &&
+        b.y1 <= bbox.top + bbox.height,
+    );
+    const crossed = (b: LabelBox): number => paths.filter((l) => pathHitsBox(l, b)).length;
+    const box = inside.reduce<LabelBox | undefined>(
+      (best, b) => (best && crossed(best) <= crossed(b) ? best : b),
+      undefined,
+    );
+    ctx.beginPath();
+    ctx.arc(x, y, 5.5 * dpr, 0, 2 * Math.PI);
+    ctx.fillStyle = this.tok.bg;
+    ctx.fill();
+    ctx.setLineDash([]); // the last curve can have left its dash
+    ctx.lineWidth = 2.4 * dpr;
+    ctx.strokeStyle = this.tok.accent;
+    ctx.stroke();
+    this.reserved.push({ x0: x - half, x1: x + half, y0: y - half, y1: y + half });
+    if (box) {
+      const cy = (box.y0 + box.y1) / 2;
+      ctx.lineWidth = 4 * dpr;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = this.tok.bg;
+      ctx.strokeText(p.label, box.x0, cy);
+      ctx.fillStyle = this.tok.ink;
+      ctx.fillText(p.label, box.x0, cy);
+      this.reserved.push(box);
     }
     ctx.restore();
+    this.el.dataset.point = JSON.stringify({ x: x / dpr, y: y / dpr, label: p.label });
   }
 
   /**
@@ -1449,6 +1488,11 @@ export class ChartAdapter {
       ctx.restore();
       return w;
     };
+    const look = (i: number) => this.lastData.endLabelLook?.[i];
+    const nameFont = (i: number): string => (look(i) === 'own' ? `600 ${font}` : font);
+    const nameWidth = (i: number): number => widthIn(this.endText(i), nameFont(i));
+    /** What a label takes beside its words: the swatch and the space around it. */
+    const wide = (i: number): number => (this.endIndent(i) + 4) * dpr;
 
     // Everything is placed before anything is drawn, so a fall back to the legend leaves no mark.
     // Inside the plot each label takes the nearest spot to its anchor, along its edge's first row or
@@ -1500,11 +1544,10 @@ export class ChartAdapter {
     const place = (e: (typeof edge)[number]): { at: Spot; two: boolean } | null => {
       const exit = { x: e.exitX, y: e.exitY };
       if (!e.clip) {
-        const one = spot(exit, 20 * dpr + ctx.measureText(this.endText(e.i)).width, e.up);
+        const one = spot(exit, wide(e.i) + nameWidth(e.i), e.up);
         return one ? { at: one, two: false } : null;
       }
-      const w2 =
-        20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
+      const w2 = wide(e.i) + Math.max(nameWidth(e.i), widthIn(e.clip, smallFont));
       const two = spot(exit, w2, e.up, 2);
       return two ? { at: two, two: true } : null;
     };
@@ -1578,6 +1621,7 @@ export class ChartAdapter {
       ctx.globalAlpha = 1;
     };
     const swatch = (i: number, x: number, y: number): void => {
+      if (look(i)) return;
       const dash = this.dashAt(i);
       ctx.strokeStyle = this.colorAt(i);
       ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
@@ -1589,9 +1633,16 @@ export class ChartAdapter {
     };
     /** Words on a halo of the ground colour, legible over the grid beneath; muted in the smaller
      *  type for a clip. */
-    const words = (text: string, x: number, y: number, small = false, color?: string): void => {
+    const words = (
+      text: string,
+      x: number,
+      y: number,
+      small = false,
+      color?: string,
+      face?: string,
+    ): void => {
       ctx.save();
-      if (small) ctx.font = smallFont;
+      if (small || face) ctx.font = face ?? smallFont;
       ctx.textAlign = 'left';
       ctx.lineWidth = 3 * dpr;
       ctx.setLineDash([]);
@@ -1600,6 +1651,12 @@ export class ChartAdapter {
       ctx.fillStyle = color ?? (small ? this.tok.muted : this.tok.ink);
       ctx.fillText(text, x, y);
       ctx.restore();
+    };
+    /** A line's name, after its swatch. */
+    const nameAt = (i: number, text: string, x: number, y: number): void => {
+      const own = look(i) === 'own';
+      const color = own ? this.colorAt(i) : look(i) ? this.tok.muted : undefined;
+      words(text, x + this.endIndent(i) * dpr, y, false, color, nameFont(i));
     };
     const placed: {
       name: string;
@@ -1692,7 +1749,13 @@ export class ChartAdapter {
         continue;
       }
       if (note) {
-        words(fitSmall(clip ?? ''), x0 + 16 * dpr, y, true, ticked ? this.colorAt(i) : undefined);
+        words(
+          fitSmall(clip ?? ''),
+          x0 + this.endIndent(i) * dpr,
+          y,
+          true,
+          ticked ? this.colorAt(i) : undefined,
+        );
         const named = placed[placed.length - 1];
         if (named) named.noteY = y / dpr;
         continue;
@@ -1715,8 +1778,7 @@ export class ChartAdapter {
       const route = lane ? [...lane, x0 - 2 * dpr, y] : [right, exitY, x0 - 2 * dpr, y];
       if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
-      ctx.fillStyle = this.tok.ink;
-      ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
+      nameAt(i, fitText(ctx, this.endText(i), maxText), x0, y);
       placed.push({
         name: this.endText(i),
         clip,
@@ -1727,15 +1789,19 @@ export class ChartAdapter {
         ...(ticked ? { ticked: true, noteColor: this.colorAt(i) } : {}),
       });
     }
-    for (const { e, at, two } of inside) {
+    // A label set left of its exit is joined at its right end, clear of its own words. Every leader is
+    // drawn before the words, so none runs over the name of another line.
+    const joined = inside.map((l) => ({
+      ...l,
+      route: insideLeader({ x: l.e.exitX, y: l.e.exitY }, l.at.from, l.at.box.x1, l.at.y, dpr),
+    }));
+    for (const { e, route } of joined) if (route) leaderTo(e.i, ...route);
+    for (const { e, at, two, route } of joined) {
       const { from, y, box } = at;
-      // A label set left of its exit is joined at its right end, clear of its own words.
-      const route = insideLeader({ x: e.exitX, y: e.exitY }, from, box.x1, y, dpr);
       const leader = route !== null;
-      if (route) leaderTo(e.i, ...route);
       swatch(e.i, from, y);
-      words(two ? this.endText(e.i) : named(e.i, e.clip), from + 16 * dpr, y);
-      if (two && e.clip) words(e.clip, from + 16 * dpr, y + gap, true);
+      nameAt(e.i, two ? this.endText(e.i) : named(e.i, e.clip), from, y);
+      if (two && e.clip) words(e.clip, from + this.endIndent(e.i) * dpr, y + gap, true);
       placed.push({
         name: named(e.i, e.clip),
         clip: e.clip,
@@ -1905,7 +1971,7 @@ export class ChartAdapter {
   }
 
   /** Every line drawn in the plot, in canvas pixels: each shown series as one polyline per
-   *  unbroken run of values, the zero line and the vertical marks. */
+   *  unbroken run of values, and the zero line. */
   private drawnPaths(self: uPlot): DrawnPath[] {
     const xs = self.data[0];
     const out: number[][] = [];
@@ -1924,18 +1990,12 @@ export class ChartAdapter {
       }
       if (run.length >= 4) out.push(run);
     }
-    const { left, top, width, height } = self.bbox;
+    const { left, width } = self.bbox;
     const ys = self.scales.y;
     if (!this.yLog && ys.min != null && ys.max != null && ys.min < 0 && ys.max > 0) {
       const y = self.valToPos(0, 'y', true);
       out.push([left, y, left + width, y]);
     }
-    const xsc = self.scales.x;
-    for (const m of this.marks)
-      if (xsc.min != null && xsc.max != null && m.x >= xsc.min && m.x <= xsc.max) {
-        const x = self.valToPos(m.x, 'x', true);
-        out.push([x, top, x, top + height]);
-      }
     return out.map(drawnPath);
   }
 

@@ -42,8 +42,8 @@
   import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
-  import { PICK_MAX, familyFraction, isLogFamily, middleValue, openingValues } from './familyscale';
-  import { axisUnit, isPlainQuantity, qLabel, qPlain, quantityUnit } from './labels';
+  import { PICK_MAX, familyFraction, isLogFamily, middleValue, openingFamily } from './familyscale';
+  import { axisUnit, isPlainQuantity, qLabel, qPlain, quantityUnit, titleUnit } from './labels';
   import { fieldMark, valueText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
@@ -57,7 +57,7 @@
     clampLegendCount,
     defaultScale,
     deviceKey,
-    GM_ID,
+    LENGTH_AXIS,
     MAX_SLOTS,
     UNRESTORED_SHEET,
     tableUid,
@@ -65,10 +65,10 @@
     type LegendConfig,
     type Scale,
   } from './dashboard';
+  import type { Sizing } from './sizing.svelte';
   import { UNREAD, unread } from './tablevalues.svelte';
-  import { sizeMark } from './sizemark.svelte';
 
-  let ovMenu = $state<HTMLDetailsElement>();
+  let menu = $state<HTMLDetailsElement>();
   interface OverlayChoice {
     key: string;
     label: string;
@@ -92,7 +92,9 @@
     valuesFor,
     bench,
     sweep,
-    sharedBias,
+    bias,
+    sizing,
+    lengths = [],
     cfg,
     families,
     options,
@@ -109,7 +111,12 @@
     valuesFor: (t: AnyTable) => DeviceTable | undefined;
     bench: Bench;
     sweep: string;
-    sharedBias: Record<string, number>;
+    /** Where the axes that this chart does not draw are held. */
+    bias: Record<string, number>;
+    /** The transistor of the Viewer: a chart draws its length and its point. */
+    sizing?: Sizing;
+    /** The other lengths that a chart draws beside the one of the transistor. */
+    lengths?: readonly number[];
     cfg: Panel;
     families: string[];
     options: { value: string; label: string; formula?: string }[];
@@ -249,12 +256,10 @@
   // beside the legend.
   const family = $derived(families.includes(cfg.family) ? cfg.family : '');
 
-  // Pin every shared-bias axis except this panel's own family (which fans into the
+  // Pin every axis of the bias except this panel's own family (which fans into the
   // curves); the sweep axis is consumed by overlayCurvesXY itself. A panel whose
   // family sits on a bias slider simply ignores that slider — by omission.
-  const pinned = $derived(
-    Object.fromEntries(Object.entries(sharedBias).filter(([k]) => k !== family)),
-  );
+  const pinned = $derived(Object.fromEntries(Object.entries(bias).filter(([k]) => k !== family)));
 
   // Sheets receive the UNREDUCED table and own their operating point per block: each block's givens
   // declare its vds/vsb (or the panel's per-block bias control writes one), and body bias
@@ -274,6 +279,9 @@
     return cfg.legend?.mode === 'sample' ? 'sample' : 'colorbar';
   });
 
+  /** The length of the transistor, on a chart with one curve for each length. */
+  const ownLength = $derived(family === LENGTH_AXIS ? sizing?.L : undefined);
+
   // The overlaid family of curves across the primary + any overlay devices, on one shared X
   // lattice. A degenerate X or bad expression yields no curves and a message, and the plot area
   // is cleared. Overlays are drawn only where the curves are picked one by one: the colour scale and
@@ -287,7 +295,17 @@
     if (!primary) return { ov: null, err: unread.has(tableUid(device)) ? UNREAD : null };
     try {
       const tables = mode === 'discrete' ? tablesAll : [primary];
-      const ov = overlayCurvesXY(tables, cfg.xExpr, cfg.yExpr, sweep, family || null, pinned);
+      const ov = overlayCurvesXY(
+        tables,
+        cfg.xExpr,
+        cfg.yExpr,
+        sweep,
+        family || null,
+        pinned,
+        0,
+        ownLength,
+        xLog,
+      );
       // Nothing drawable (a degenerate single device, or every table failed) is a blocking
       // message; a partial failure (some tables drew) surfaces per-table below instead.
       const err = ov.lines.length === 0 ? (ov.notes.find((n) => n) ?? null) : null;
@@ -314,24 +332,17 @@
    * The family values this panel draws, by series slot. The stored slots hold where they name
    * values this device sweeps (a value it does not sweep leaves its slot empty, so no other value
    * changes hue); where they name none, the chart opens with four values spread over the family of
-   * the bench's own table (openingValues), so an overlay does not change them; an overlay's values
-   * only fill the places that a family of fewer than four leaves. Trailing empty slots are dropped,
-   * so a second chart closes when its last value is switched off.
+   * the bench's own table (openingFamily). Trailing empty slots are dropped, so a second chart closes
+   * when its last value is switched off.
    */
   function resolveSlots(name: string, values: ArrayLike<number>): (number | null)[] {
     const have = new Set(Array.from(values));
     const stored = cfg.slots?.map((v) => (v !== null && have.has(v) ? v : null));
-    const opening = (): number[] => {
-      const own = new Set(device.grid.axes.find((a) => a.name === name)?.values);
-      const mine = Array.from(values).filter((v) => own.has(v));
-      const others = Array.from(values).filter((v) => !own.has(v));
-      const first = openingValues(name, mine, SERIES.length);
-      const room = SERIES.length - first.length;
-      return room > 0 && others.length
-        ? [...first, ...others.slice(0, room)].sort((a, b) => a - b)
-        : first;
-    };
-    const out = stored && stored.some((v) => v !== null) ? stored : opening();
+    const own = device.grid.axes.find((a) => a.name === name)?.values ?? [];
+    const out: (number | null)[] =
+      stored && stored.some((v) => v !== null)
+        ? stored
+        : openingFamily(name, Array.from(values), Array.from(own), SERIES.length);
     while (out.length && out[out.length - 1] === null) out.pop();
     return out;
   }
@@ -397,6 +408,34 @@
     return [lo - pad, hi + pad];
   }
 
+  // Whether each chart drew its end labels; where it did not, its own key is shown under it.
+  let labelsShown = $state<boolean[]>([]);
+  /** The curve of the transistor's own length. */
+  const OWN_LOOK: LineLook = { color: 'var(--accent)', dash: null, marker: null, width: 2 };
+  /** The look of the `k`-th other length: a thin quiet line, named at its end. Where the ends cannot
+   *  tell the lengths apart, because a chart is too narrow for the names or because each length has a
+   *  curve for every table, each takes a marker, which the key names. */
+  const lengthLook = (k: number, dash: number[] | null): LineLook => ({
+    color: 'var(--faint)',
+    dash,
+    marker: overlaid || labelsShown.includes(false) ? SLOT_MARKER[k % SLOT_MARKER.length] : null,
+    width: 1.25,
+  });
+
+  /** The sized transistor on this chart, at the width of the table as the curves are. A chart along
+   *  another axis than vgs holds one gate voltage, which is the transistor's where one is sized. */
+  const point = $derived.by((): ChartData['point'] => {
+    const read = sizing?.readAt;
+    const x = read?.(cfg.xExpr);
+    const y = read?.(cfg.yExpr);
+    if (!x || !y) return undefined;
+    const value = formatQuantity(y.value, quantityUnit(cfg.yExpr), 3);
+    const W = primary?.meta.W;
+    const label =
+      y.perWidth && W !== undefined ? `${value} for W ${formatQuantity(W, 'm')}` : value;
+    return { x: x.value, y: y.value, label };
+  });
+
   // Produces the drawn lines, their colours (family value → colour on the shared scale), their
   // dashes (device → dash), and the meta behind each drawn line (load-bearing for hover).
   const display = $derived.by(() => {
@@ -418,12 +457,26 @@
 
     // A picked family is drawn by series slot (see resolveSlots): each value switched on holds a
     // slot, which fixes its hue, dash and marker and the chart it sits in, four to a chart.
+    // Lengths are not slotted: the one of the transistor is set apart, and the others are named at
+    // their ends (lengthLook).
+    const own = ov.famName === LENGTH_AXIS ? ownLength : undefined;
+    const isOwn = (m: OverlayLine): boolean => own !== undefined && m.famValue === own;
+    const byLength = mode === 'discrete' && ov.famName === LENGTH_AXIS;
+    const others = byLength
+      ? Array.from(ov.famValues).filter((v) => v !== own && lengths.includes(v))
+      : [];
     const slots =
-      mode === 'discrete' && ov.famName !== '' ? resolveSlots(ov.famName, ov.famValues) : null;
+      mode === 'discrete' && ov.famName !== '' && !byLength
+        ? resolveSlots(ov.famName, ov.famValues)
+        : null;
     const slotOf = new Map<number, number>(
       (slots ?? []).flatMap((v, k) => (v === null ? [] : [[v, k] as const])),
     );
-    const drawn = slots ? keep.filter((k) => slotOf.has(ov.meta[k].famValue)) : keep;
+    const drawn = slots
+      ? keep.filter((k) => slotOf.has(ov.meta[k].famValue))
+      : byLength
+        ? keep.filter((k) => isOwn(ov.meta[k]) || others.includes(ov.meta[k].famValue))
+        : [...new Set([...keep, ...ov.meta.flatMap((m, k) => (isOwn(m) ? [k] : []))])];
     const drawnMeta = drawn.map((k) => ov.meta[k]);
     // Beyond a small family, the four series hues tell at most four values apart; more than that
     // drawn at once take the colormap by value, so no two curves share a colour.
@@ -470,6 +523,8 @@
     /** Each drawn line's look: by its slot where the family is slotted, with the overlay's dash in
      *  place of the slot's where devices are overlaid (the dash then tells the device). */
     const styleOf = (m: OverlayLine, pos: number): LineLook => {
+      if (isOwn(m)) return { ...OWN_LOOK, dash: dashFor(m.tableIndex) };
+      if (byLength) return lengthLook(others.indexOf(m.famValue), dashFor(m.tableIndex));
       const k = slotOf.get(m.famValue);
       if (k === undefined)
         return { color: colourOf(m, pos), dash: dashFor(m.tableIndex), marker: null, width: 1.5 };
@@ -479,10 +534,6 @@
     const lineColors = looks.map((l) => l.color);
     const lines = drawn.map((k) => Array.from(ov.lines[k], (v) => (Number.isFinite(v) ? v : null)));
     const lineLabels = drawnMeta.map(labelOf);
-    // The sized operating point, marked on every gm/ID-axis chart while the sizer holds a
-    // solution — the tradeoff curves and the bound point stay one picture.
-    const marks =
-      cfg.xExpr === GM_ID && sizeMark.gmId != null ? [{ x: sizeMark.gmId, label: 'sized' }] : [];
     const data: ChartData = {
       x: Array.from(ov.x),
       lines,
@@ -491,15 +542,17 @@
       lineDash: looks.map((l) => l.dash),
       xLog,
       yLog,
-      marks,
       xPlain: isPlainQuantity(cfg.xExpr),
       yPlain: isPlainQuantity(cfg.yExpr),
     };
-    // One chart per four slots; a chart whose slots are all off is not drawn. Several charts
-    // share one y range, so the same value sits at the same height in each.
+    // One chart per four slots, or per four lengths beside the one of the transistor, which is in each.
+    // A chart whose slots are all off is not drawn. Several charts share one y range, so the same value
+    // sits at the same height in each.
+    const placeOf = (v: number): number => (byLength ? others.indexOf(v) : (slotOf.get(v) ?? 0));
     const chartOf = (i: number): number =>
-      slots ? Math.floor((slotOf.get(drawnMeta[i].famValue) ?? 0) / SERIES.length) : 0;
-    const groupIds = [...new Set(drawnMeta.map((_, i) => chartOf(i)))].sort((p, q) => p - q);
+      slots || byLength ? Math.floor(placeOf(drawnMeta[i].famValue) / SERIES.length) : 0;
+    const placed = drawnMeta.flatMap((m, i) => (isOwn(m) ? [] : [chartOf(i)]));
+    const groupIds = placed.length ? [...new Set(placed)].sort((p, q) => p - q) : [0];
     // Log is decided once for the panel, as the chart would decide it for all its lines together:
     // only where every line is positive. Several charts then agree, and a shared range never cuts
     // a line off on an axis that fell back to linear.
@@ -507,26 +560,33 @@
       yLog && lines.every((ln) => ln.every((v) => v == null || v > 0) && ln.some((v) => v != null));
     const yRange = groupIds.length > 1 ? sharedRange(lines, panelYLog) : undefined;
     const groups = groupIds.map((g) => {
-      const idx = drawnMeta.map((_, i) => i).filter((i) => chartOf(i) === g);
+      // The transistor's own curve is drawn last, over the others.
+      const idx = [
+        ...drawnMeta.flatMap((m, i) => (!isOwn(m) && chartOf(i) === g ? [i] : [])),
+        ...drawnMeta.flatMap((m, i) => (isOwn(m) ? [i] : [])),
+      ];
       const gd: ChartData = {
         x: data.x,
         lines: idx.map((i) => lines[i]),
         lineLabels: idx.map((i) => lineLabels[i]),
         lineColors: idx.map((i) => lineColors[i]),
         lineDash: idx.map((i) => looks[i].dash),
-        ...(slots
+        lineWidth: idx.map((i) => looks[i].width),
+        ...(slots || byLength
           ? {
-              lineWidth: idx.map((i) => looks[i].width),
               lineMarker: idx.map((i) => looks[i].marker),
               // The primary device's curve of each value carries the value's label.
               endLabels: idx.map((i) => drawnMeta[i].tableIndex === 0),
               endLabelText: idx.map((i) => formatQuantity(drawnMeta[i].famValue, famUnit)),
             }
           : {}),
+        ...(byLength
+          ? { endLabelLook: idx.map((i) => (isOwn(drawnMeta[i]) ? 'own' : 'other')) }
+          : {}),
         xLog,
         yLog: panelYLog,
         ...(yRange ? { yRange } : {}),
-        marks,
+        ...(point ? { point } : {}),
         xPlain: data.xPlain,
         yPlain: data.yPlain,
       };
@@ -535,7 +595,7 @@
     // A ticked table with no curve at the values switched on is named, so it is not taken for one
     // that lies under another.
     const undrawn =
-      overlaid && slots
+      overlaid && (slots || byLength)
         ? tablesAll.flatMap((tb, t) =>
             ov.notes[t] || drawnMeta.some((m) => m.tableIndex === t)
               ? []
@@ -552,6 +612,7 @@
       lineColors,
       drawnMeta,
       slots,
+      byLength,
       famName: ov.famName,
       famValues: Array.from(ov.famValues),
       famUnit,
@@ -663,9 +724,8 @@
   /** The line that says why the buttons switched off cannot be used while every place is taken. */
   const fullNoteId = $props.id();
 
-  // Whether each chart drew its end labels; where it did not, its own key is shown under it.
-  let labelsShown = $state<boolean[]>([]);
   const onChartLabels = (chart: number, shown: boolean): void => {
+    if (labelsShown[chart] === shown) return;
     const next = [...labelsShown];
     next[chart] = shown;
     labelsShown = next;
@@ -707,7 +767,7 @@
   }
   /** An axis title as plain text, as the page shows it: the quantity, its unit, and the log tag. */
   const axisText = (expr: string, log: boolean): string => {
-    const u = quantityUnit(expr);
+    const u = titleUnit(expr);
     return `${qPlain(expr)}${u ? ` (${u})` : ''}${log ? ', log' : ''}`;
   };
   function savePNG(): void {
@@ -890,33 +950,31 @@
 
 <!-- A clickable axis title that doubles as the linear⇄log toggle. `eff` is the scale the chart
      actually drew (a log request downgrades to linear on non-positive data); `requested` only
-     drives the explanatory tail so the toggle never looks broken. -->
-{#snippet axisTitle(
-  which: 'x' | 'y',
-  prefix: string,
-  expr: string,
-  requested: boolean,
-  eff: boolean,
-)}
+     drives the explanatory tail so the toggle never looks broken. The y title is the unit alone,
+     because the quantity is picked beside it. -->
+{#snippet axisTitle(which: 'x' | 'y', expr: string, requested: boolean, eff: boolean)}
+  {@const unit = titleUnit(expr)}
+  {@const words = [
+    which === 'x' ? qLabel(expr) : '',
+    unit,
+    eff ? 'log' : which === 'y' && !unit ? 'linear' : '',
+  ].filter(Boolean)}
   <button
     type="button"
     class="axlabel"
+    data-axis={which}
     onclick={() => toggleScale(which)}
-    title="{prefix} scale: {eff ? 'log' : 'linear'}{requested && !eff
+    title="{which.toUpperCase()} scale: {eff ? 'log' : 'linear'}{requested && !eff
       ? ' (log needs positive data)'
-      : ''} — click or right-click the axis to toggle"
-    >{@html qLabel(expr)}{#if quantityUnit(expr)}&nbsp;({quantityUnit(expr)}){/if}{#if eff}<span
-        class="logtag">, log</span
-      >{/if}</button
+      : ''} — click or right-click the axis to toggle">{@html words.join(', ')}</button
   >
 {/snippet}
 
 <!-- One axis control: a dropdown of computable quantities + a "ƒx custom…" entry that
-     swaps to a field for a typed expression. -->
+     swaps to a field for a typed expression. The unit of y stands after it. -->
 {#snippet axis(which: 'x' | 'y', label: string)}
   {@const expr = which === 'y' ? cfg.yExpr : cfg.xExpr}
   {@const custom = (which === 'y' ? yCustom : xCustom) || !optionValues.has(expr)}
-  <span class="axl">{label}</span>
   {#if custom}
     <ExpressionField
       value={expr}
@@ -936,169 +994,179 @@
       onPick={(v) => onPickAxis(which, v)}
     />
   {/if}
+  {#if which === 'y'}{@render axisTitle('y', expr, yLog, effScale.y)}{/if}
   {#if QUANTITY_HELP[expr]}<Help text={QUANTITY_HELP[expr]} />{/if}
 {/snippet}
 
-<!-- The overlay menu closes on Escape and on a press outside it, as a menu does. -->
+<!-- The menu closes on a press outside it and on Escape, which closes an open list in it first. -->
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape' && ovMenu?.open) {
-      ovMenu.open = false;
-      ovMenu.querySelector('summary')?.focus();
+    if (e.key === 'Escape' && menu?.open && !menu.querySelector('[aria-expanded="true"]')) {
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
     }
   }}
   onpointerdown={(e) => {
-    if (ovMenu?.open && !(e.target instanceof Node && ovMenu.contains(e.target)))
-      ovMenu.open = false;
+    if (menu?.open && !(e.target instanceof Node && menu.contains(e.target))) menu.open = false;
   }}
 />
 
 <div
   class="panel"
+  class:chart={cfg.render !== 'sheet'}
   class:many={shownGroups.length > 1}
   class:tall={!!display?.slots && display.famValues.length > LARGE_FAMILY}
 >
-  <!-- A sheet's own header carries its close button; the tools row is a chart's. -->
-  <div class="ptools" hidden={cfg.render === 'sheet'}>
-    {#if cfg.render !== 'sheet'}
-      {@render axis('y', 'Y')}
-      {@render axis('x', 'X')}
-      <select
-        class="fam"
-        value={cfg.family}
-        onchange={(e) => onChange({ family: (e.currentTarget as HTMLSelectElement).value })}
-        title="family axis"
-      >
-        <option value="">(none)</option>
-        {#each families as f}<option value={f}>{f}</option>{/each}
-        {#if cfg.family && !family}<option value={cfg.family}>{cfg.family} (not swept here)</option
-          >{/if}
-      </select>
-      <Help text={CONTROL_HELP.family} />
-      <!-- How a family of many values is drawn — in the toolbar (not its own row) so it never
-         steals height from the plot. Up to PICK_MAX values, the button switches between picked
-         curves and every curve on the colour scale; above that, between the colour scale and a
-         sampled subset (N + includes). -->
-      {#if built.ov && built.ov.famName !== '' && famCount > LARGE_FAMILY && famCount <= PICK_MAX}
-        {@const lg = cfg.legend ?? { count: 8, include: [] }}
-        <span class="plegend">
-          <button
-            class="rm"
-            onclick={() =>
-              onChange({ legend: { ...lg, mode: mode === 'colorbar' ? 'pick' : 'colorbar' } })}
-            title={mode === 'colorbar'
-              ? 'show a button for each value, and draw the ones you switch on'
-              : `draw all ${famCount} curves in one chart, colored by value`}
-            >{mode === 'colorbar' ? 'pick curves' : 'all curves'}</button
-          >
-        </span>
-      {:else if built.ov && built.ov.famName !== '' && famCount > PICK_MAX}
-        {@const lg = cfg.legend ?? { mode: 'colorbar' as const, count: 8, include: [] }}
-        <span class="plegend">
-          <button
-            class="rm"
-            onclick={() =>
-              onChange({ legend: { ...lg, mode: lg.mode === 'sample' ? 'colorbar' : 'sample' } })}
-            title="many curves: a colour scale + colorbar, or a sampled subset with a legend"
-            >{lg.mode === 'sample' ? 'sample' : 'colorbar'}</button
-          >
-          {#if lg.mode === 'sample'}
-            <label
-              >N
-              <input
-                class="num"
-                type="number"
-                min="2"
-                max="32"
-                value={lg.count}
-                onchange={(e) =>
-                  onChange({
-                    legend: {
-                      ...lg,
-                      count: clampLegendCount(+(e.currentTarget as HTMLInputElement).value),
-                    },
-                  })}
-              /></label
-            >
-            <input
-              class="inc"
-              placeholder="include e.g. 0.5, 0.7"
-              title="family values to always show"
-              use:fieldMark={lg.include}
-              value={lg.include
-                .map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' '))
-                .join(', ')}
-              onchange={(e) => commitIncludes(e.currentTarget, lg)}
-            />
-            <span class="of">{built.ov.famValues.length} total</span>
-          {/if}
-        </span>
-      {/if}
-      <span class="acts">
-        {#if overlayMenu.length > 0}
-          <details class="ovmenu" data-overlay-menu bind:this={ovMenu}>
-            <summary class="rm" aria-label="overlay another table…" title={CONTROL_HELP.overlay}
-              >overlay…</summary
-            >
-            <div class="ovlist">
-              {#each overlayMenu as g (g.key)}
-                <div class="ovgroup">
-                  <span class="ovdev">{g.label}</span>
-                  {#if g.all}
-                    <label class="ovitem" data-overlay-all title={CONTROL_HELP.cornerOverlay}
-                      ><input type="checkbox" checked={g.all.on} onchange={g.all.toggle} /> every condition</label
-                    >
-                  {/if}
-                  {#each g.items as it (it.key)}
-                    <label
-                      class="ovitem"
-                      class:fixed={it.fixed}
-                      data-overlay-item
-                      data-condition={it.condition}
-                      data-overlay-fixed={it.fixed ? '' : undefined}
-                      title={it.fixed}
-                      ><input
-                        type="checkbox"
-                        checked={it.on}
-                        use:disabledWhy={it.fixed ? { reason: it.fixed, inline: true } : null}
-                        onchange={it.toggle}
-                      />
-                      {it.label}</label
-                    >
-                  {/each}
-                </div>
-              {/each}
-            </div>
-          </details>
-        {/if}
-        {#if cfg.render === 'chart' && display}
-          <button
-            class="rm csv"
-            onclick={copyCSV}
-            title="copy the plotted curves — x plus one column per curve, paste-ready"
-            >{csvCopied ? 'copied ✓' : 'csv'}</button
-          >
-          <button class="rm png" onclick={savePNG} title="download this chart as a PNG image"
-            >png</button
-          >
-        {/if}
-        <button
-          class="rm"
-          onclick={() => onChange({ render: cfg.render === 'chart' ? 'table' : 'chart' })}
-          title="switch chart / table">{cfg.render === 'chart' ? 'table' : 'chart'}</button
-        >
-        <button class="rm" onclick={onRemove} title="remove panel">×</button>
-      </span>
-    {/if}
-  </div>
-
+  <!-- A sheet has its own header. -->
   {#if cfg.render !== 'sheet'}
-    <div class="phead" data-chart-head>
-      <span class="ptitle">{chartTitle}</span>
-      <span class="pslice"
-        >{deviceText}{#each sliceParts as p (p.k)}&nbsp;·
-          {@html qLabel(p.k)}{` ${p.v}`}{/each}</span
-      >
+    <div class="phead">
+      {@render axis('y', 'Y')}
+      <details class="pmenu" data-chart-menu bind:this={menu}>
+        <summary class="btn quiet" aria-label="options of this chart" title="options of this chart"
+          >•••</summary
+        >
+        <div class="plist">
+          <!-- What the chart plots and the slice of the table it is read at. An exported image carries
+               both. -->
+          <p class="pabout" data-chart-head>
+            <b class="ptitle">{chartTitle}</b>
+            <span class="pslice"
+              >{deviceText}{#each sliceParts as p (p.k)}&nbsp;·
+                {@html qLabel(p.k)}{` ${p.v}`}{/each}</span
+            >
+          </p>
+          <div class="prow"><span class="axl">X axis</span>{@render axis('x', 'X')}</div>
+          <div class="prow">
+            <span class="axl">Curves for each</span>
+            <select
+              class="fam"
+              value={cfg.family}
+              onchange={(e) => onChange({ family: (e.currentTarget as HTMLSelectElement).value })}
+              title="family axis"
+            >
+              <option value="">(none)</option>
+              {#each families as f}<option value={f}>{f}</option>{/each}
+              {#if cfg.family && !family}<option value={cfg.family}
+                  >{cfg.family} (not swept here)</option
+                >{/if}
+            </select>
+            <Help text={CONTROL_HELP.family} />
+          </div>
+          <!-- How a family of many values is drawn. Up to PICK_MAX values, the button switches between
+               picked curves and every curve on the colour scale; above that, between the colour scale
+               and a sampled subset (N + includes). -->
+          {#if built.ov && built.ov.famName !== '' && famCount > LARGE_FAMILY && famCount <= PICK_MAX}
+            {@const lg = cfg.legend ?? { count: 8, include: [] }}
+            <div class="prow plegend">
+              <button
+                class="btn"
+                onclick={() =>
+                  onChange({ legend: { ...lg, mode: mode === 'colorbar' ? 'pick' : 'colorbar' } })}
+                title={mode === 'colorbar'
+                  ? 'show a button for each value, and draw the ones you switch on'
+                  : `draw all ${famCount} curves in one chart, colored by value`}
+                >{mode === 'colorbar' ? 'pick curves' : 'all curves'}</button
+              >
+            </div>
+          {:else if built.ov && built.ov.famName !== '' && famCount > PICK_MAX}
+            {@const lg = cfg.legend ?? { mode: 'colorbar' as const, count: 8, include: [] }}
+            <div class="prow plegend">
+              <button
+                class="btn"
+                onclick={() =>
+                  onChange({
+                    legend: { ...lg, mode: lg.mode === 'sample' ? 'colorbar' : 'sample' },
+                  })}
+                title="many curves: a colour scale + colorbar, or a sampled subset with a legend"
+                >{lg.mode === 'sample' ? 'sample' : 'colorbar'}</button
+              >
+              {#if lg.mode === 'sample'}
+                <label
+                  >N
+                  <input
+                    class="num"
+                    type="number"
+                    min="2"
+                    max="32"
+                    value={lg.count}
+                    onchange={(e) =>
+                      onChange({
+                        legend: {
+                          ...lg,
+                          count: clampLegendCount(+(e.currentTarget as HTMLInputElement).value),
+                        },
+                      })}
+                  /></label
+                >
+                <input
+                  class="inc"
+                  placeholder="include e.g. 0.5, 0.7"
+                  title="family values to always show"
+                  use:fieldMark={lg.include}
+                  value={lg.include
+                    .map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' '))
+                    .join(', ')}
+                  onchange={(e) => commitIncludes(e.currentTarget, lg)}
+                />
+                <span class="of">{built.ov.famValues.length} total</span>
+              {/if}
+            </div>
+          {/if}
+          {#if overlayMenu.length > 0}
+            <div class="ovmenu" data-overlay-menu>
+              <span class="axl" title={CONTROL_HELP.overlay}>Overlay on every chart</span>
+              <div class="ovlist">
+                {#each overlayMenu as g (g.key)}
+                  <div class="ovgroup">
+                    <span class="ovdev">{g.label}</span>
+                    {#if g.all}
+                      <label class="ovitem" data-overlay-all title={CONTROL_HELP.cornerOverlay}
+                        ><input type="checkbox" checked={g.all.on} onchange={g.all.toggle} /> every condition</label
+                      >
+                    {/if}
+                    {#each g.items as it (it.key)}
+                      <label
+                        class="ovitem"
+                        class:fixed={it.fixed}
+                        data-overlay-item
+                        data-condition={it.condition}
+                        data-overlay-fixed={it.fixed ? '' : undefined}
+                        title={it.fixed}
+                        ><input
+                          type="checkbox"
+                          checked={it.on}
+                          use:disabledWhy={it.fixed ? { reason: it.fixed, inline: true } : null}
+                          onchange={it.toggle}
+                        />
+                        {it.label}</label
+                      >
+                    {/each}
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          <div class="prow">
+            {#if cfg.render === 'chart' && display}
+              <button
+                class="btn csv"
+                onclick={copyCSV}
+                title="copy the plotted curves — x plus one column per curve, paste-ready"
+                >{csvCopied ? 'copied ✓' : 'csv'}</button
+              >
+              <button class="btn png" onclick={savePNG} title="download this chart as a PNG image"
+                >png</button
+              >
+            {/if}
+            <button
+              class="btn"
+              onclick={() => onChange({ render: cfg.render === 'chart' ? 'table' : 'chart' })}
+              title="switch chart / table">{cfg.render === 'chart' ? 'table' : 'chart'}</button
+            >
+            <button class="btn" onclick={onRemove} title="remove panel">remove</button>
+          </div>
+        </div>
+      </details>
     </div>
   {/if}
   {#if built.err}<p class="perr v-none" title={built.err}>— not calculated: {built.err}</p>{/if}
@@ -1216,7 +1284,6 @@
     {/if}
   {:else if cfg.render === 'chart'}
     <div class="plotwrap">
-      <div class="ylabel">{@render axisTitle('y', 'Y', cfg.yExpr, yLog, effScale.y)}</div>
       <div class="charts" class:two={shownGroups.length > 1} bind:this={el}>
         {#each shownGroups as g, gi (gi)}
           <div
@@ -1236,7 +1303,7 @@
             />
             <!-- This chart's own key, where its curves are not labelled at their ends (or where
                  overlaid devices need their dashes named). -->
-            {#if display?.slots && (!labelsShown[gi] || overlaid)}
+            {#if (display?.slots || display?.byLength) && (!labelsShown[gi] || overlaid)}
               <div class="ckey" data-chart-key>
                 {#each g.idx as i (i)}<span
                     >{@render sw(display.looks[i])}{display.data.lineLabels[i]}</span
@@ -1266,7 +1333,7 @@
         </div>
       {/if}
     </div>
-    <div class="xlabel">{@render axisTitle('x', 'X', cfg.xExpr, xLog, effScale.x)}</div>
+    <div class="xlabel">{@render axisTitle('x', cfg.xExpr, xLog, effScale.x)}</div>
   {:else if display?.data}
     <div class="ptable">
       <table>
@@ -1305,7 +1372,7 @@
               : undefined,
           )}{fmt(p.value, quantityUnit(cfg.yExpr))}</span
         >{/each}
-    {:else if !display?.slots}
+    {:else if !display?.slots && !display?.byLength}
       {#each seriesKey as s}<span class="key">{@render sw(s.look)}{s.label}</span>{/each}
     {/if}
   </div>
@@ -1326,24 +1393,14 @@
   .panel.tall {
     min-height: 350px;
   }
-  .ptools {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.3rem;
-    font-family: var(--mono);
-    font-size: calc(0.8rem * var(--text-scale));
-  }
-  /* The panel's actions sit at the right and wrap together, so none is left alone on a row. */
-  .acts {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    margin-left: auto;
+  /* A chart stands on the ground of the page, under its header. */
+  .panel.chart {
+    border: 0;
+    border-radius: 0;
+    padding: 0;
   }
   .axl {
-    color: var(--faint);
-    font-weight: 600;
+    color: var(--muted);
   }
   .tiny {
     padding: 0 0.3rem;
@@ -1354,38 +1411,56 @@
     font: inherit;
     field-sizing: content;
   }
-  .ovmenu {
+  /* The menu of the chart, at the right end of its header. */
+  .pmenu {
     position: relative;
+    margin-left: auto;
   }
-  .ovmenu > summary {
+  .pmenu > summary {
     list-style: none;
+    padding: 0 0.375rem;
+    letter-spacing: 1px;
+    color: var(--muted);
   }
-  .ovmenu > summary::-webkit-details-marker {
+  .pmenu > summary::-webkit-details-marker {
     display: none;
   }
-  .ovlist {
+  .plist {
     position: absolute;
     right: 0;
     top: calc(100% + 4px);
     z-index: 5;
-    min-width: 16rem;
-    max-height: 22rem;
-    overflow: auto;
-    padding: 0.4rem 0.6rem;
+    display: grid;
+    gap: var(--s-2);
+    width: 22rem;
+    padding: var(--s-3);
     background: var(--bg);
     border: 1px solid var(--field-edge);
     border-radius: 6px;
     box-shadow: 0 4px 14px var(--shadow);
   }
-  /* On a phone the list spans the window, so it never opens past the left edge. */
+  /* On a phone the menu spans the window, so it never opens past the left edge. */
   @media (max-width: 600px) {
-    .ovlist {
+    .plist {
       position: fixed;
       left: 16px;
       right: 16px;
       top: auto;
-      min-width: 0;
+      width: auto;
     }
+  }
+  .pabout {
+    margin: 0;
+  }
+  .prow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+  }
+  .ovlist {
+    max-height: 14rem;
+    overflow: auto;
   }
   .ovitem.fixed {
     color: var(--muted);
@@ -1505,9 +1580,6 @@
     /* min-width:0 lets the charts shrink below the uPlot canvas's current width when the column
        count grows (else a chart sized in 1-col can't shrink back and overflows its neighbor). */
     min-width: 0;
-    /* room for the rotated Y-axis label strip; tracks the axis-title font so a larger title
-       can't overlap the plot. */
-    margin-left: calc(var(--font-axis-title) + 0.5rem);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: minmax(0, 1fr);
@@ -1531,34 +1603,6 @@
     color: var(--muted);
     font-weight: 600;
     margin-right: 0.15rem;
-  }
-  .schip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    flex: none;
-    height: 1.3rem;
-    padding: 0 0.45rem;
-    border: 1px solid var(--rule);
-    border-radius: 0.65rem;
-    background: var(--bg);
-    color: var(--muted);
-    font: inherit;
-    font-family: var(--sans);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .schip.on {
-    border-color: var(--ink);
-    color: var(--ink);
-  }
-  .schip:disabled,
-  .schip:global([aria-disabled='true']) {
-    cursor: not-allowed;
-  }
-  .schip:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
   }
   .snote {
     color: var(--faint);
@@ -1611,27 +1655,15 @@
     font-size: var(--font-axis-title);
     color: var(--muted);
   }
-  .ylabel {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: calc(var(--font-axis-title) + 0.5rem);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--font-axis-title);
-    color: var(--muted);
-  }
-  .ylabel .axlabel {
-    transform: rotate(-90deg);
-    white-space: nowrap;
-  }
   .xlabel {
-    text-align: center;
+    text-align: right;
     font-size: var(--font-axis-title);
     color: var(--muted);
-    padding-top: 0.05rem;
+    margin-top: -0.375rem; /* the canvas keeps some ground under its ticks */
+  }
+  /* The title ends where the plot does, before the title of the colour scale. */
+  .plotwrap:has(.cbar) + .xlabel {
+    margin-right: 5rem;
   }
   /* Axis titles double as the linear⇄log toggle; reset the button chrome so they read as labels. */
   .axlabel {
@@ -1647,20 +1679,22 @@
   }
   .phead {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.1rem 0.6rem;
-    padding: 0.15rem 0 0.1rem;
+    align-items: center;
+    gap: var(--s-1);
+    padding-bottom: 3px;
     border-bottom: 1px solid var(--rule);
     margin-bottom: 0.2rem;
-    font-size: calc(0.8rem * var(--text-scale));
+    font: var(--t-row);
+    font-size: calc(0.8125rem * var(--text-scale));
+  }
+  .phead > .axlabel {
+    color: var(--muted);
   }
   .ptitle {
-    font-weight: 600;
+    display: block;
     color: var(--ink);
   }
   .pslice {
-    margin-left: auto;
     color: var(--muted);
   }
   .cell {
