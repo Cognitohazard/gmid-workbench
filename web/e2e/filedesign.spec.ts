@@ -177,6 +177,32 @@ test('Enter goes on to the next field that is left to set', async ({ page }) => 
   await expect(field('L of M1')).toBeFocused();
 });
 
+test('a bias current can be left to the tool, unless it must work over a range', async ({
+  page,
+}) => {
+  const { design, line, row, field, type } = await openOta(page);
+  const bias = row('elements.0');
+  await type('bias current', '');
+  await line.getByRole('button', { name: 'bias current' }).click();
+  await design.getByRole('option', { name: /^find/ }).click();
+  await expect(field('bias current')).toHaveValue('find');
+  await line.getByRole('button', { name: 'range of bias current' }).click();
+  await expect(field('Lowest bias current')).toBeFocused();
+
+  await type('bias current', '10u');
+  await bias.getByRole('button', { name: '+ range' }).click();
+  await type('Highest bias current', '12u');
+  await field('bias current').fill('');
+  await field('bias current').press('Enter');
+  await field('bias current').click();
+  await expect(design.getByRole('listbox')).toHaveText('It must work over a range, so type it.');
+  // The list has no entry, so the keys leave the field as it is.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(field('bias current')).toHaveValue('');
+  await expect(field('Highest bias current')).toHaveValue('12 µ');
+});
+
 test('the name of an empty field opens the list of what else can set it', async ({ page }) => {
   const { design, line, field, row } = await openOta(page);
   const list = design.getByRole('listbox');
@@ -290,6 +316,7 @@ test('what sets a transistor is picked in its row, and a tie goes with one click
   const mirrors = design.getByRole('region', { name: 'Transistors' });
   await mirrors.getByRole('button', { name: 'untie' }).last().click();
   await expect(row('transistors.5')).not.toContainText('as M6');
+  await expect(field('L of M5')).toBeFocused();
   await expect(field('L of M5')).toHaveValue('500 n');
 });
 

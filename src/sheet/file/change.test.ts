@@ -285,6 +285,41 @@ describe('typing a value', () => {
     );
   });
 
+  it('makes a bias current a choice when the tool finds it', () => {
+    const bias = (over: Partial<FileParam> = {}): FileSheet =>
+      sheet({
+        params: [{ name: 'I_b', owner: 'spec', value: 1e-5, unit: 'A', ...over } as FileParam],
+        elements: [
+          { name: 'Ib', kind: 'I', between: ['gnd', 'in'], value: 'I_b', testbench: true },
+          { name: 'Il', kind: 'I', between: ['out', 'gnd'], value: 1e-3, testbench: true },
+        ],
+        transistors: [
+          { ...M1, d: 'in' },
+          { ...M1, name: 'M2', d: 'tail' },
+          { ...M1, name: 'M3', d: 'out', g: 'a', s: 'tail' },
+          { ...M1, name: 'M4', d: 'vdd', g: 'b', s: 'tail' },
+        ],
+        ports: ['vdd', 'in', 'out', 'a', 'b'],
+      });
+    const at = ['elements', 0, 'value'];
+    const found = { name: 'I_b', owner: 'choice', value: 'find', unit: 'A' };
+    expect(made(typeValue(bias(), at, 'find')).params).toEqual([found]);
+    const open = sheet({ ...bias(), params: undefined, elements: [bias().elements![0]] });
+    const plain = made(setKey(open, at, 1e-5));
+    expect(made(typeValue(plain, at, 'find')).params).toEqual([{ ...found, name: 'Ib' }]);
+    // A number leaves it a choice, until it is one that the design must work over.
+    const typed = made(typeValue(made(typeValue(bias(), at, 'find')), at, '20u'));
+    expect(typed.params).toEqual([{ ...found, value: 2e-5 }]);
+    const ranged = made(typeValue(typed, ['params', 0, 'operatingRange', 'max'], '30u'));
+    expect(ranged.params).toEqual([
+      { ...found, owner: 'spec', value: 2e-5, operatingRange: { max: 3e-5 } },
+    ]);
+    expect(refused(typeValue(ranged, at, 'find'))).toBe('It must work over a range, so type it.');
+    // The application sets a load current and a supply.
+    expect(refused(typeValue(bias(), ['elements', 1, 'value'], 'find'))).toMatch(/is given/);
+    expect(refused(typeValue(ota(), ['imposed', 'vdd'], 'find'))).toMatch(/is given/);
+  });
+
   it('keeps a number with a range, a label or a note', () => {
     const file = ota();
     const field = ['transistors', 1, 'gm_id'];
@@ -1244,6 +1279,8 @@ describe('the factor of a width that is taken from another transistor', () => {
     expect(widthOf(typedFactor(mirror, '1'))).toBe('M1.W');
     expect(widthOf(typedFactor(mirror, ' '))).toBe('M1.W');
     expect(widthOf(typedFactor(mirror, 'k + 1'))).toBe('(k + 1)*M1.W');
+    for (const text of ['0', '-2'])
+      expect(refused(typeFactor(mirror, 1, text))).toBe('The ratio must be above 0.');
     expect(refused(typeFactor(mirror, 1, '2 V'))).not.toBe('');
     expect(refused(typeFactor(mirror, 0, '2'))).not.toBe('');
   });
@@ -1251,7 +1288,10 @@ describe('the factor of a width that is taken from another transistor', () => {
   it('has a name where the tool finds it, because its range belongs to it', () => {
     expect(widthOf(found)).toBe('m_M2*M1.W');
     expect(found.params).toEqual([mirror.params![0], factor]);
-    const ranged = made(typeValue(found, ['params', 1, 'range', 'min'], '1'));
+    const lowest = ['params', 1, 'range', 'min'];
+    for (const change of [typeValue(found, lowest, '0'), typeFactor(found, 1, '-1')])
+      expect(refused(change)).toBe('The ratio must be above 0.');
+    const ranged = made(typeValue(found, lowest, '1'));
     expect(ranged.params![1]).toEqual({ ...factor, range: { min: 1 } });
     // A number then takes the place of the word, and an empty field makes the two widths equal.
     expect(typedFactor(ranged, '3').params![1]).toMatchObject({ name: 'm_M2', value: 3 });

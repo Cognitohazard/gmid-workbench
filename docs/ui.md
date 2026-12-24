@@ -605,7 +605,9 @@ A field has one of three states, and one function decides it for every group (`s
 - `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
   takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
   and …`, which are left to set while they are empty. If something else sets the value, that
-  stands under it, for example `V(out) sets it`.
+  stands under it, for example `V(out) sets it`. A supply, a reference and a load take no `find`, because
+  the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
+  says so.
 
 Blue means only what is left to set. A field that you opened yourself and that the design can do without
 is plain. An empty supply that no result needs says `no result needs it`.
