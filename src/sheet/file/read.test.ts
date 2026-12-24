@@ -727,8 +727,11 @@ describe('the check of a file', () => {
       { name: 'M2', nodes, leftOut: 'transistor' },
       { name: 'M2', nodes, leftOut: 'transistor' },
       { name: 'C1', nodes: { 0: 'out', 1: 'x' }, leftOut: 'capacitor' },
-      { name: 'entry 3 of elements', nodes: { 0: 'x', 1: 'gnd' }, leftOut: 'other' },
-      { name: 'a', nodes: { i: 'x' }, leftOut: 'other' },
+      {
+        ...{ name: 'entry 3 of elements', unnamed: true },
+        ...{ nodes: { 0: 'x', 1: 'gnd' }, leftOut: 'component' },
+      },
+      { name: 'a', nodes: { i: 'x' }, leftOut: 'block' },
     ]);
   });
 

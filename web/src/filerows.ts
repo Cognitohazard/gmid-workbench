@@ -1078,6 +1078,9 @@ const kindOf = (file: FileSheet, path: Path): RequirementRow['kind'] => ({
 
 /** The item that leads to `to`, with the name that the core has for the place. */
 function itemNamed(place: Place, to: string): Item {
+  const { sheet, list, name, key } = place;
+  if (key === undefined && ['transistors', 'elements', 'blocks'].includes(list))
+    return { nameHtml: escapeHtml(name ? sheet + name : `an entry of ${list}`), to };
   const { what, of } = placeWords(place);
   if (of !== undefined) return { quantityHtml: qLabel(what), nameHtml: escapeHtml(of), to };
   const node = sheetFile.nodeOfVoltage(what);

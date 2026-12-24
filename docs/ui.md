@@ -657,7 +657,8 @@ hold:
 - A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
   it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
   and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
-  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Without a
+  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Where the entry
+  of a part has a mistake, it names the part, as in `waits for M1`. Without a
   table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
   it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
   there`.

@@ -392,6 +392,30 @@ describe('a sheet file with something missing', () => {
     `);
   });
 
+  it('names the part whose entry has a mistake', () => {
+    const wrong = (name: string) =>
+      ota().transistors!.map((t) => (t.name === name ? { ...t, type: 'q' } : t));
+    expect(cells(shown(ota({ transistors: wrong('M1') })), 'gain', 'V(tail)', 'M3.W', 'V(vdd)'))
+      .toMatchInlineSnapshot(`
+      [
+        "gain: waits for M1",
+        "V(tail): waits for M1",
+        "M3.W: waits for M1",
+        "V(vdd): 1.8 V",
+      ]
+    `);
+    const noValue = [{ name: 'R1', kind: 'R', between: ['out', 'gnd'], value: '' }];
+    const now = shown(ota({ elements: noValue }));
+    expect(cells(now, 'V(out)', 'mixed', 'M1.W')).toMatchInlineSnapshot(`
+      [
+        "V(out): waits for R1",
+        "mixed: waits for R1",
+        "M1.W: waits for R1",
+      ]
+    `);
+    expect(requirement(now, 'gain')).toMatchInlineSnapshot(`"waits for R1"`);
+  });
+
   it('names what nothing defines, and says which currents have no way out of a node', () => {
     const undefinedSupply = shown(ota({ imposed: { ...ota().imposed, vdd: 'nope' } }));
     expect(cells(undefinedSupply, 'V(vdd)', 'V(x)', 'M3.vds')).toMatchInlineSnapshot(`

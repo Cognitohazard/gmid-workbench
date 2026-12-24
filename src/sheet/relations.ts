@@ -34,6 +34,7 @@ import {
   type LineEntry,
   type LinedSheet,
   type LinedVar,
+  type PartEntry,
   type TransistorLine,
 } from './lines';
 import {
@@ -213,6 +214,8 @@ export class Relations {
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
   readonly tree: SheetTree;
+  /** Whether a part of the sheet or of its blocks is left out for a mistake. */
+  private readonly hasMistake: boolean;
   private readonly quantities = new Map<Level, Set<string>>();
 
   constructor(written: LinedSheet) {
@@ -230,6 +233,9 @@ export class Relations {
       }),
     );
     const levels = [...this.tree.levels.values()];
+    this.hasMistake = levels.some(
+      ({ at }) => !isLine(at) && at.unsupported?.some((x) => x.leftOut),
+    );
     for (const lv of levels) this.values(lv);
     for (const lv of levels) if (!isLine(lv.at)) this.required(lv, lv.at);
     const isCircuit = statesWiring(sheet) && sheet.nodes !== 'none';
@@ -315,6 +321,19 @@ export class Relations {
     const all = [...new Set(exprs.flatMap((expr) => this.tree.undefinedIn(expr, path)))];
     const names = all.filter((name) => !this.tree.leftOutAt(path + name));
     if (all.length) this.unread.set(id, { at, names });
+  }
+
+  /** The entries with a mistake that a relation needs: those of the parts that its expressions read, and of
+   *  the parts on the node whose capacitance it gives. */
+  mistakesIn({ id, said = [], parts }: Relation): PartEntry[] {
+    if (!this.hasMistake) return [];
+    const read = said.flatMap(({ expr, at }) =>
+      this.tree.undefinedIn(expr, at).flatMap((name) => this.tree.leftOutAt(at + name) ?? []),
+    );
+    const on = parts
+      ? this.unsupported.filter(({ nodes }) => nodes.some((w) => capacitanceId(w) === id))
+      : [];
+    return [...read, ...on.flatMap(({ entry }) => entry ?? [])];
   }
 
   /** A quantity of a transistor, as an unknown. */
