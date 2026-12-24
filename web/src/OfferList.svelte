@@ -7,6 +7,8 @@
     readonly meaningHtml?: string;
     /** What stands at the right of its line, such as its unit or its value. */
     readonly detail?: string;
+    /** Whether that place is hatched, because the design has no value there yet. */
+    readonly isOpen?: boolean;
     /** Whether a line separates it from the entry before it. */
     readonly isApart?: boolean;
   }
@@ -68,7 +70,7 @@
   bind:this={list}
 >
   {#if headingHtml}<li class="heading" role="presentation">{@html headingHtml}</li>{/if}
-  {#each offers as { key, nameHtml, meaningHtml, detail, isApart }, i (key)}
+  {#each offers as { key, nameHtml, meaningHtml, detail, isOpen, isApart }, i (key)}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <li
       id="{id}-{i}"
@@ -81,7 +83,9 @@
     >
       <span class="name">{@html nameHtml}</span>
       <span class="meaning">{@html meaningHtml ?? ''}</span>
-      <span class="detail">{detail ?? ''}</span>
+      <span class="detail"
+        >{#if isOpen}<span class="hatch"></span>{:else}{detail ?? ''}{/if}</span
+      >
     </li>
   {/each}
 </ul>

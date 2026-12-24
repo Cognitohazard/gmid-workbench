@@ -7,6 +7,7 @@ export {
   add,
   remove,
   rename,
+  replaceMissing,
   setKey,
   typeEquation,
   typeRequirement,
@@ -24,7 +25,7 @@ export {
 } from '../count';
 export type { LinedSheet } from '../lines';
 export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
-export { fieldAt, ownName, unitsIn, unitsOfNumber } from './fields';
+export { fieldAt, fieldsOf, ownName, unitsIn, unitsOfNumber } from './fields';
 export {
   FILE_VERSION,
   QUANTITIES,
@@ -53,5 +54,12 @@ export {
   type TiedKind,
   type WidthTie,
 } from './ties';
-export { readTyped } from './typed';
+export {
+  lineReader,
+  type LineKind,
+  type LineReader,
+  type MissingName,
+  type ReadableName,
+} from './reads';
+export { readEquation, readRequirement, readTyped, type Refused } from './typed';
 export { writeSheet } from './write';

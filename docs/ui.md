@@ -579,7 +579,8 @@ Each tab label shows the state of its tab after a dot, for example "Sweep · inp
 
 A sheet in format version 3 holds its circuit, so its Design tab has one row for each part
 (`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
-equations. The right column has these groups:
+equations, which are [typed as lines](#the-lines-of-a-sheet-with-a-circuit). The right column has
+these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
@@ -1065,7 +1066,8 @@ field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversion
 ### A typed expression
 
 A designer types an expression in one line, and `ExpressionField.svelte` reads it while it is still a
-text. The Viewer uses this field for the custom quantity of a chart axis.
+text. The Viewer uses this field for the custom quantity of a chart axis, and the Design tab uses it for
+the [lines of a sheet with a circuit](#the-lines-of-a-sheet-with-a-circuit).
 
 A list completes the name at the cursor. It opens at the second letter of a name, or directly after a
 dot. Each entry gives the name, its meaning and its unit. The meaning is the label of the quantity in
@@ -1095,13 +1097,101 @@ itself, because only the designer knows what the line means. These are the messa
 | `gm \|\| gds`        | Conductances in parallel add.                        | `use gm + gds`             |
 | `ro \|\| gm`         | \|\| is for resistances only.                        | none                       |
 | `sqrt gm`            | Put what sqrt reads in brackets.                     | none                       |
+| `4kT`                | A \* is missing.                                     | `add it`                   |
+| `2,5*gm`             | A decimal has a point.                               | `use 2.5`                  |
+| `gm**2`              | A power is written ^.                                | `use gm^2`                 |
+| `3 % 2`              | % can't be used here.                                | none                       |
 | `ft`, without `cgg`  | ft needs the cgg column, which this table lacks.     | none                       |
 
 The name on a button is the nearest name that the field can read (`meantName` in
 `src/expr/typing.ts`). A name that differs only in its case, `_` or `.` comes first, then one with a
-doubled letter, then one that is one or two letters away. If two names are equally near, the message
+doubled letter, then one that is one or two letters away. A node with exactly the typed name comes
+before all of these, so `VIN` becomes `V(VIN)` beside a source `Vin`. If two names are equally near, the message
 has no button. The brackets for `||` are the ones that put resistances in parallel, by the units of
 the names. If more than two places for them do, the message has no button.
+
+`add it` puts each missing `*` in, so `4kT` becomes `4*k*T`. `1,000` can be one or a thousand, so its
+message has no button. Any sign that the tool doesn't calculate has the message of `%`.
+
+### The lines of a sheet with a circuit
+
+In the [Design tab of a sheet with a circuit](#the-design-tab-of-a-sheet-with-a-circuit), the designer
+types each requirement and each equation as one line (`Requirements.svelte`, `Equations.svelte`). The field is the one of a typed
+expression, with the same list, keys, messages and buttons (`SheetLine.svelte`). Each list ends in an
+empty line, with an example in grey: `gain >= 40 dB` and `gain = M1.gm*Rout`.
+
+**A design can be written from the top down.** A name that nothing defines yet is not a mistake. It gets
+an empty line in the equations, under the equation that reads it, and it counts as `left to set`.
+After Enter, the cursor goes to the next empty line. So `T0 = beta*A_ea` is followed by `beta`, and then
+by `A_ea`. If the new name is nearly one that the sheet has, the empty line has the button `use Rout`.
+A name with another first letter or another digit is a different quantity, so it gets no button.
+
+**The file keeps a line with a mistake.** The line counts as `to correct` and stays open as text with
+its message. Only the values that read it are hatched. A line that the file can't have stays in its
+field with the reason, for example a second equation for `Rout`. Escape, or an empty field that you
+leave, gives the old text back.
+
+**One number on an equation line is a value,** such as `CL = 10 pF`. It gets a field under `Other
+values`, below the equations. If the name is a component without a value, the number goes into the field
+of that component.
+
+**An equation shows typeset, and a click opens its text.** The name that it defines is bold there. If
+only that name changes, it changes everywhere in the sheet. If the expression changes too, the line is
+another equation, and the old name keeps an empty line while something reads it.
+
+**The sign of a requirement opens its text,** because the row has the limit in a field of its own. The
+sign has the accent colour and the height of a field, and a screen reader gets `change T0`. The name in
+the row leads to the equation or the field that gives the result.
+
+**An empty text and Enter remove a line.** `Undo` brings it back.
+
+**A click on a name puts it into the line that has the cursor.** This holds for the name of a
+transistor, a node and a component. After a transistor and its dot, the list opens with the quantities.
+Without a cursor in a line, a click on the name opens the form of that part.
+
+In the list, each name has its value in the design at the right. Without a value, the place is hatched.
+The list offers `headroom` only on a requirement line. These messages occur only in a line of a sheet:
+
+| Typed                                               | Message                                         | Button                         |
+| --------------------------------------------------- | ----------------------------------------------- | ------------------------------ |
+| `2*M1.gmm`                                          | M1 has no gmm.                                  | `use M1.gm`                    |
+| `M1*2`                                              | M1 needs a quantity, such as M1.ro.             | none                           |
+| `V(out) + M1.id`                                    | V plus A.                                       | none                           |
+| `2*10 pF`                                           | A unit stands only beside a single number.      | `use 2*10p`                    |
+| `M9.gm`, and there is no M9                         | M9 is not defined.                              | none, or the nearest name      |
+| `10 mega`                                           | 10 mega is not a number.                        | none                           |
+| `x = 2*x`                                           | x reads itself.                                 | none                           |
+| `a = b + 1` and `b = 2*a`                           | a and b read each other.                        | none                           |
+| `M8 = 3`                                            | M8 is a transistor.                             | none                           |
+| `M1.gm = 3`                                         | Type it in the row of M1.                       | none                           |
+| `V(out) = 1.5`                                      | Type the voltage at the node.                   | none                           |
+| `Rout = 2*x`, and Rout has an equation              | Rout is defined already.                        | none                           |
+| `CL = 10 pF`, and CL has a value                    | CL is 4.7 µF already.                           | `use 10 pF`                    |
+| `headroom <= 50 mV`                                 | Headroom needs a lower limit.                   | `use headroom >= 50 mV`        |
+| `M2.headroom >= 0.1`, and M2 is placed as M1        | M2 has the headroom of M1. Write M1.headroom.   | `use M1.headroom >= 0.1`       |
+
+**Equations that read each other have one message,** at the first of them. Each of them has the red
+field, and `to correct` counts them once. If the loop goes through a transistor, there is no message,
+because the calculation can search for the value.
+
+**An expression in a field gets the same check as a line.** This holds for each value of a transistor, a
+component, a node and a source, and for the ratio of a mirror. The field is red, and the message stands
+under its row with its button. If the unit of the expression is another one than that of the field, the
+message names both. For `M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` A new name gets its
+empty line in the equations.
+
+**A limit is shown with a prefix also where its unit is not known.** So `GBW >= 10M` reads `10 M`. The unit
+stands beside it as soon as an equation gives one, for example `Hz` from `GBW = M1.gm/(2*pi*C1)`. The
+signs `=>` and `=<` are read as `>=` and `<=`.
+
+**A requirement can hold at the design point and fail at another one.** Its row then shows the value and
+the margin of the point where it is worst, and names that point. The value at the design point stands
+below in grey. So a cross never stands beside a number that is good. If the requirement holds
+everywhere, the row shows the design point, and the smallest margin stands below with its point. The row
+of the headroom also names the transistor that has the least, as in `M9 has the least`.
+
+On a phone, the result and the margin of a requirement stand under its name and its limit. A long
+equation has the line below its name, and its value stands under it. A message has a line of its own.
 
 ### The feasible range of each choice
 

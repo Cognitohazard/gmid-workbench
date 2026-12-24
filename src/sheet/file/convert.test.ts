@@ -584,6 +584,20 @@ describe('the sheets of the blocks', () => {
     expect(file!.sheets![0].sheet.transistors!.map((t) => t.name)).toEqual(['ref']);
   });
 
+  it('give the length and the width of a transistor by one name each', () => {
+    const own = { params: [], blocks: undefined, givens: { L: '1e-6', gm_id: '12', id: '1e-5' } };
+    const equations = [{ name: 'gate', expr: 'w*l' }];
+    const inner = old({ ...own, equations, provides: ['l', 'w', 'gate'] });
+    const read = [{ name: 'x', expr: '2*b__l + b__w + b__gate' }];
+    const { file } = convert(
+      old({ params: [], blocks: [{ name: 'b', doc: inner }], equations: read }),
+    );
+    const [{ sheet }] = file!.sheets!;
+    expect(sheet.provides).toEqual(['M1.L', 'M1.W', 'gate']);
+    expect(sheet.equations?.[0].expr).toBe('M1.W*M1.L');
+    expect(file!.equations?.[0].expr).toBe('2*b.M1.L + b.M1.W + b.gate');
+  });
+
   it('get each value under its new name, also one with the name of a key that holds text', () => {
     const params = { I_ref: 'I1', note: 'a__W', width: 'a__W' };
     const sheet = { ...changed, params: [...changed.params, { name: 'note', value: 1 }] };
