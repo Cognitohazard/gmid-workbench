@@ -371,12 +371,13 @@ function foundIn(
   /** Whether a statement of a transistor leads to a value that is still to pick, so it sets nothing alone. */
   const isOpen = (r: Relation): boolean =>
     r.at!.list !== 'required' && settled.wayFrom(r).some((other) => picked.includes(other));
-  const setBy = new Map<string, Relation>();
+  const setBy = new Map<string, Relation | undefined>();
   const pairs = marks.flatMap(({ id }) =>
     giversOf(id, all, settled).map((giver) => ({ id, ...giver })),
   );
   for (const { id, r } of pairs.sort(bestFirst))
-    if (!setBy.has(id) && ![...setBy.values()].includes(r) && !isOpen(r)) setBy.set(id, r);
+    if (!setBy.has(id) && ![...setBy.values()].includes(r))
+      setBy.set(id, isOpen(r) ? undefined : r);
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
     choices: picked.length,

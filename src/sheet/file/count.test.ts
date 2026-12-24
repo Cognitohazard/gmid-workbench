@@ -498,6 +498,16 @@ describe('a value that the tool finds', () => {
     expect(foundIn(withKeys(ota, 'params', 'I_tail', { value: FIND, range }))).toEqual({
       'params/I_tail/value': undefined,
     });
+    // A gate voltage follows from the gm/ID that is still to pick, and not from the length beside it.
+    const tail = {
+      ...circuit({}, [['m1', 'vdd', 'vb', 'gnd', { ...POINT, gm_id: 'gm_id_tail' }]]),
+      params: [{ name: 'gm_id_tail', owner: 'choice', value: FIND }],
+    };
+    expect(countOf(tail)).toEqual({ ...RIGHT, choices: 1 });
+    expect(foundIn(tail as unknown as FileSheet)).toEqual({
+      'params/gm_id_tail/value': undefined,
+      'imposed/vb': undefined,
+    });
   });
 
   it('is one too many at a node whose voltage follows from its currents', () => {
