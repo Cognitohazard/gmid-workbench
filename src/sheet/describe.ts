@@ -3023,6 +3023,8 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
       return t`${n} names no device, and more than one is loaded`;
     case 'incompatible':
       return t`the tables of ${n} do not sweep the same axes`;
+    case 'other-type':
+      return t`${n} has a table of the other channel type`;
   }
 };
 
@@ -3624,6 +3626,10 @@ const UNRESOLVED_TEXT: Record<
   'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),
   ambiguous: (d) => deviceProblemText('ambiguous', d, t`this condition`),
   incompatible: (d) => deviceProblemText('incompatible', d, t`this condition`),
+  'other-type': (d, _, blocks = 1) => [
+    t`the table of ${d} is of the other channel type`,
+    t`Give ${blocks > 1 ? 'them' : 'it'} a device of ${blocks > 1 ? 'their' : 'its'} own channel type.`,
+  ],
 };
 
 /** What is wrong with a loaded device at a condition (`at`), and its one fix: the one wording the

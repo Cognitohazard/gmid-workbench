@@ -32,13 +32,14 @@ export interface ItemRef {
 // used for why something did not evaluate).
 
 /** Why a device a block names gives no table here: none of it is loaded; it is loaded, with no
- *  table at this condition; two loaded tables claim the condition; or its tables do not sweep the
- *  same axes. */
+ *  table at this condition; two loaded tables claim the condition; its tables do not sweep the
+ *  same axes; or its table is of the other channel type than the transistor states. */
 export type UnresolvedDevice =
   | 'not-loaded'
   | 'not-at-condition'
   | 'ambiguous'
   | 'incompatible'
+  | 'other-type'
   /** A block that declares its channel type and names no device, where no device of that type is
    *  loaded in the process the run is about (see bindDeclaredPolarity). */
   | 'no-type'

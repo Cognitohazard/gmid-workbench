@@ -10,6 +10,7 @@ import { noTableMessage } from './describe';
 import {
   belowOf,
   formatOf,
+  inNamesOfSheet,
   isLine,
   isSelector,
   namesProvided,
@@ -147,11 +148,15 @@ function blockRead(
     });
   }
   const bound = block.device === undefined ? table : resolveDevice?.(block.device);
-  if (block.device !== undefined && !bound)
+  // A transistor in the names of its sheet states its channel type, and the wiring reads it that
+  // way. A table of the other type gives the numbers of a different device.
+  const stated = isLine(block) && inNamesOfSheet(block) ? block.polarity : undefined;
+  const type = bound?.meta.polarity?.device;
+  if (block.device !== undefined && (!bound || (stated && type && stated !== type)))
     return noTable({
       binding: block.device,
       name: resolveDevice?.nameOf?.(block.device) ?? block.device,
-      problem: resolveDevice?.whyNot?.(block.device) ?? 'not-loaded',
+      problem: bound ? 'other-type' : (resolveDevice?.whyNot?.(block.device) ?? 'not-loaded'),
     });
   const { params } = placeOf(at);
   const notParams = Object.keys(block.params ?? {}).filter(
