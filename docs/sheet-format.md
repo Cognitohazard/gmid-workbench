@@ -1301,9 +1301,12 @@ finger of their table, because the table then describes wider transistors. For e
 three of them at most and counts the rest. The second one names two transistors that are drawn to match
 and have different finger widths. The ratio of their currents is then not the ratio of their widths.
 
-A sheet that you make from a SPICE netlist takes the finger width from it, where a loaded table has
-that width. For example, `W=8u nf=2` gives a finger width of 4 µm. Where no table has it, the sheet
-states no finger width, and a warning names the model with both widths.
+A sheet that you make from a SPICE netlist takes the finger width of the tables that describe the
+transistor. For example, `W=8u nf=2` has fingers of 4 µm. The sheet gets the nearest finger width of
+the loaded tables, if it is within 20 % of 4 µm. It also gets it if no other number of fingers is
+nearer to it: one finger of 1.4 µm is read on tables for 1 µm. In all other cases, the sheet states no
+finger width, and a warning names the model with both widths. Without tables, the sheet gets the finger
+width of the netlist.
 
 ### Naming a block's device
 

@@ -600,7 +600,7 @@ ${MODELS}`;
 
   const withTables = (text: string, ...widths: number[]): FromNetlist =>
     sheetFromNetlist(text, { facts: () => ({ kind: 'mos', fingers: widths }) });
-  const text = pairOnMirror(PAIR, PAIR, 'W=1u', 'W=5u nf=1');
+  const text = pairOnMirror(PAIR, PAIR, 'W=1u', 'W=5u nf=1 m=4');
 
   it('stays out where no table has it, and a warning says so', () => {
     const warnings = (result: FromNetlist): string[] =>
@@ -630,6 +630,24 @@ ${MODELS}`;
       'nch: 1 µm to 5 µm in the netlist, and it has no table. ' +
         'Load tables for fingers of 1 µm to 5 µm.',
     ]);
+  });
+
+  it('is that of a near table, or of one that no other number of fingers brings nearer', () => {
+    const found = (size: string, ...widths: number[]): [unknown, number] => {
+      const result = withTables(pairOnMirror('W=1u', 'W=1u', 'W=1u', size), ...widths);
+      const file = sheetOf(result);
+      const name = sized(file).at(-1)!.Wf ?? file.Wf;
+      return [
+        name === undefined ? undefined : valueOf(file, String(name)),
+        result.otherFingers.length,
+      ];
+    };
+    // The netlist that the tool writes draws 25.2 µm as 24 fingers of 1.05 µm, and 1.4 µm as one finger.
+    expect(found('W=1.05u m=24', 1e-6)).toEqual([1e-6, 0]);
+    expect(found('W=1.4u', 1e-6)).toEqual([1e-6, 0]);
+    expect(found('W=1.4u m=4', 1e-6)).toEqual([undefined, 1]);
+    expect(found('W=0.4u', 1e-6)).toEqual([undefined, 1]);
+    expect(found('W=8u nf=2', 1e-6, 3.5e-6, 5e-6)).toEqual([3.5e-6, 0]);
   });
 
   it('gives the number of fingers with the width of the netlist', () => {

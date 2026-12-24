@@ -12,7 +12,7 @@
 
 import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANT_LABELS } from '../../constants';
-import { fingerText, isSameFinger } from '../../finger';
+import { fingerOfTables, fingerText, isSameFinger } from '../../finger';
 import { amount, over, same, times } from '../../netlist/amount';
 import { keyOf, spiceCircuit } from '../../netlist/circuit';
 import {
@@ -525,8 +525,8 @@ const fingerIn = ({ W, fingers }: Transistor): number | undefined =>
     ? rounded(W.value / fingers.value)
     : undefined;
 
-/** The finger width of each transistor for which the sheet can have it: the netlist states it, and a table
- *  of its model has it, where the finger widths of its tables are known (`loaded`). */
+/** The finger width of each transistor for which the sheet can have it: the netlist states it. Where the
+ *  finger widths of the tables of its model are known (`loaded`), it is that of the tables that describe it. */
 function fingersIn(
   transistors: readonly Transistor[],
   loaded: (model: string) => readonly number[] | undefined,
@@ -535,7 +535,9 @@ function fingersIn(
   for (const t of transistors) {
     const [width, tables] = [fingerIn(t), loaded(t.model)];
     if (width === undefined) continue;
-    if (!tables || tables.some((w) => isSameFinger(w, width))) found.set(t, width);
+    const nf = t.fingers.value! * (t.copies.value ?? 1);
+    const own = tables ? fingerOfTables(width * nf, nf, tables) : width;
+    if (own !== undefined) found.set(t, own);
   }
   return found;
 }
@@ -564,7 +566,7 @@ export function otherFingers(
     if (!model || !W || !nf || Wf !== undefined || ('Wf' in t && t.Wf !== undefined)) continue;
     const width = rounded(W / nf);
     const tables = loaded(t, model);
-    if (!tables || tables.some((w) => isSameFinger(w, width))) continue;
+    if (!tables || fingerOfTables(W, nf, tables) !== undefined) continue;
     const { netlist = [] } = found.get(model.toLowerCase()) ?? {};
     const all = [...new Set([...netlist, width])].sort((a, b) => a - b);
     found.set(model.toLowerCase(), { model, netlist: all, tables });

@@ -1648,11 +1648,12 @@ These things go with the new sheet until the page loads again:
 - Undo takes the sheet back after the last change is taken back, and it shows the sheet from before.
 - `take W from the netlist` stands beside `+ transistor` while no transistor has a size. It fills in
   the widths, so the sheet calculates the circuit as the netlist has it.
-- A line under the heading `Transistors` names each model whose fingers in the netlist have a width
-  that none of its tables has, such as `! Fingers differ from the netlist: nch`. The loaded tables then
-  describe another transistor, so the numbers of the sheet are not those of the netlist. A click opens
-  both widths and what to do. The line goes when a table with that width is loaded. A finger width that
-  a table has is taken into the sheet as a value, and it stands under `Other values`.
+- A line under the heading `Transistors` names each model whose tables describe another transistor than
+  the netlist draws, such as `! Fingers differ from the netlist: nch`. [The sheet format](sheet-format.md#the-finger-width)
+  says how near the two finger widths have to be. The numbers of the sheet are then not those of the
+  netlist. A click opens both widths and what to do. The line goes when a table for such fingers is
+  loaded. Without this line, the finger width of the tables is taken into the sheet as a value, and it
+  stands under `Other values`.
 - Details lists the lines that were not read under `Not read`. What the reader says about the other lines
   follows under the name of the file, and the label of the tab counts both. These notes never open the
   screen of the import, because no answer to them is needed.

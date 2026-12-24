@@ -26,6 +26,7 @@ import {
   type NetlistElement,
   type SizedNetlist,
 } from '../sheet/spice';
+import { FINGER_TOL } from '../finger';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { unwiredDevices } from '../sheet/nodes';
 import type { LinedSheet } from '../sheet/lines';
@@ -249,10 +250,6 @@ export interface CompareOptions {
 /** From how far apart two ratios are different. A layout grid of 5 nm moves a width of 0.5 µm by
  *  1 %. */
 const RATIO_TOL = 0.01;
-/** From how far apart two finger widths make another transistor. A schematic can hold older sizes, and a
- *  whole number of fingers moves their width too. On sky130 at L = 0.5 µm, a finger that is 20 % wider
- *  carries 1 % to 5 % more current for each micrometre of its width. */
-const FINGER_TOL = 0.2;
 /** Where a transistor of the sheet has no partner, the share of its transistors that those without a
  *  partner on both sides may come to. Above it, the netlist is another circuit. */
 const MAX_LEFT = 1 / 2;
