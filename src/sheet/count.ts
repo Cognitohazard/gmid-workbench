@@ -386,7 +386,10 @@ function giverOf(
   { settledBy, wayFrom }: Settled,
 ): Relation | undefined {
   const by = settledBy(id);
-  const way = by ? wayFrom(by).filter((r) => all.statements.includes(r)) : [];
+  // A transistor that has the value in one of its fields takes it from there.
+  const isGiving = (r: Relation): boolean =>
+    all.statements.includes(r) && (r.at!.list === 'required' || !r.reads.includes(id));
+  const way = by ? wayFrom(by).filter(isGiving) : [];
   return (
     way.find((r) => r.at!.list === 'required' && !isHeld(r.at!, all)) ??
     way.find((r) => r.at!.list === 'transistors' && r.at!.key !== 'L' && !isTie(r)) ??

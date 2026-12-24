@@ -450,6 +450,20 @@ describe('a value that the tool finds', () => {
     expect(foundIn(gate)).toEqual({ 'imposed/g1': 'transistors/m1/gm_id' });
   });
 
+  it('is not set by the transistor that has it in a field', () => {
+    const stage = {
+      ...circuit({ g1: 0.6, g2: 1.2 }, [
+        ['m1', 'x', 'g1', 'gnd', { W: 1e-6 }],
+        ['m2', 'vdd', 'g2', 'x', { gm_id: 12, id: 'id_m2' }],
+      ]),
+      params: [{ name: 'id_m2', owner: 'choice', value: FIND, range }],
+    };
+    expect(countOf(stage)).toEqual(RIGHT);
+    expect(foundIn(stage as unknown as FileSheet)).toEqual({
+      'params/id_m2/value': 'transistors/m1/W',
+    });
+  });
+
   it('is set by the goal where nothing on the way to it states a value', () => {
     expect(foundIn(withKeys(ota, 'params', 'I_tail', { value: FIND, range }))).toEqual({
       'params/I_tail/value': undefined,

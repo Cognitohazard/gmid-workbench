@@ -209,6 +209,11 @@ export const typeValue = (file: FileSheet, path: EntryPath, text: string): Chang
 /** The keys of a value that say no more than what was typed in its field. */
 const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displayUnit'];
 
+/** Why the tool finds no spec: a supply, a load, a limit or a voltage that the design must reach. */
+const IS_GIVEN: Refused = {
+  refused: "This value is given, so the tool can't find it. Type a number.",
+};
+
 /** The sheet with a typed text in the field at `path`, or why it can't be there. What the tool found
  *  before no longer counts. */
 function withTyped(before: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
@@ -227,6 +232,7 @@ function withTyped(before: FileSheet, path: EntryPath, text: string): FileSheet 
   const isComponent = path[0] === 'elements';
   const own = definition && ownName(file, path, field);
   if (isMark && path[0] === 'imposed') return withoutUnread(withEntry(file, path, FIND), own);
+  if (isMark && (param ?? field).owner === 'spec') return IS_GIVEN;
   const isKept =
     own !== undefined &&
     (isComponent ||
@@ -262,8 +268,12 @@ function withTyped(before: FileSheet, path: EntryPath, text: string): FileSheet 
 function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
   if (text.trim() === '') return withEntry(file, path, undefined);
   const param = path.slice(0, 2);
-  if (text.trim() === FIND && path[0] === 'params' && path[2] === 'value')
-    return withEntry(file, param, withNumber(at(file, param) as FileParam, { value: FIND }));
+  if (text.trim() === FIND && path[0] === 'params' && path[2] === 'value') {
+    const present = at(file, param) as FileParam;
+    return present.owner === 'spec'
+      ? IS_GIVEN
+      : withEntry(file, param, withNumber(present, { value: FIND }));
+  }
   const units = unitsOfNumber(file, path);
   const typed = units ? readTyped(text, units) : { expression: text.trim() };
   if ('refused' in typed) return typed;
@@ -413,6 +423,7 @@ export function typeRequirement(file: FileSheet, line: string, row?: EntryPath):
 
   // The limit of another result, or on its other side, is another value.
   const { units } = resultsOf(file)(lhs);
+  if (limit === FIND) return IS_GIVEN;
   const typed: Exclude<Typed, TypedNumber> | TypedValue =
     limit === '' ? {} : readTyped(limit, units);
   if ('refused' in typed) return typed;

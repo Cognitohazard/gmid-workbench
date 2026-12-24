@@ -251,14 +251,21 @@ describe('typing a value', () => {
   });
 
   it('refuses the mark where the number is not a choice of the designer', () => {
+    const given = "This value is given, so the tool can't find it. Type a number.";
     const only = 'find stands only as the value of a choice or as the voltage of a node.';
     const file = made(typeRequirement(made(typeValue(two, ['imposed', 'in'], '0.6')), 'A0 >= 40'));
     const equation = made(typeEquation(file, 'A0 = 2*3'));
+    const between: [string, string] = ['x', 'gnd'];
+    const load = { name: 'CL', kind: 'C', between, value: 1e-12, testbench: true } as const;
     for (const change of [
       typeValue(file, ['params', 0, 'value'], 'find'),
       typeValue(file, ['checks', 0, 'rhs'], 'find'),
       typeValue(file, ['required', 'V(out)'], 'find'),
       typeRequirement(file, 'A1 >= find'),
+      typeValue(sheet({ elements: [load] }), ['elements', 0, 'value'], 'find'),
+    ])
+      expect(refused(change)).toBe(given);
+    for (const change of [
       typeEquation(file, 'A1 = 2*find'),
       typeValue(equation, ['equations', 0, 'expr'], 'find'),
     ])
