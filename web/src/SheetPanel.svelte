@@ -1660,7 +1660,8 @@
     await tick();
     const field = inSheet('data-field', id);
     await showRow(field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id));
-    field?.focus({ preventScroll: true });
+    // The cursor comes from the Viewer too, so it doesn't stay in what is hidden now.
+    (field ?? inSheet('data-opens', id))?.focus({ preventScroll: true });
   }
   /** The same as a click in the field, which also opens the list of an empty one. A transistor without a
    *  table or a node has no field for it, so its form opens. */
@@ -2366,8 +2367,12 @@
     },
     tableOf: (transistor) => tableOfTransistor(transistor),
     goTo: (to, { opensForm = false } = {}) => {
-      if (to === undefined) viewer?.showSheet(id);
-      else void (opensForm ? clickField : goToField)(to);
+      void (opensForm ? clickField : goToField)(to);
+    },
+    goBack: (transistor) => {
+      viewer?.showSheet(id);
+      [tab, side] = ['design', 'design'];
+      void tick().then(() => inSheet('data-curves', transistor)?.focus());
     },
   };
   $effect(() => (file && !refusal ? viewer?.publish(id, viewedSheet) : undefined));

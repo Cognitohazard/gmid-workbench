@@ -4,6 +4,7 @@
   // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
   // what sets it.
   import { feasibleText, formatQuantity, paramLabelOf } from '@gmid/mostab-core';
+  import { tick } from 'svelte';
   import { limitsOf, spokenRange } from './choicerange';
   import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
   import ErrorMark from './ErrorMark.svelte';
@@ -14,7 +15,7 @@
   import Help from './Help.svelte';
   import ReaderMark from './ReaderMark.svelte';
   import LimitName from './LimitName.svelte';
-  import { fieldMark, fieldText } from './eng';
+  import { fieldMark, fieldText, unitBeside } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
   import { markOf, noValueWords } from './filerows';
@@ -93,6 +94,13 @@
     if (point.isPending && follows) return sizing.valueOf(q);
     return point.numberOf(q) ?? (follows ? sizing.valueOf(q) : undefined);
   };
+  let root = $state<HTMLElement>();
+  /** A typed equation takes the field away. What stands in its place then has the focus. */
+  async function keepFocus(q: string): Promise<void> {
+    await tick();
+    if (document.activeElement === document.body)
+      root?.querySelector<HTMLElement>(`[data-of="${q}"] button.set`)?.focus();
+  }
   const isChosen = (q: string): boolean => point.valueOf(q).field !== undefined;
 </script>
 
@@ -116,6 +124,7 @@
   {@const v = sizing.valueOf(k)}
   {@const mark = st === 'solved' ? sizing.markOf(k, v, qLabel(k), BIND_UNIT[k]) : undefined}
   {@const missing = sizing.missingOf(k)}
+  {@const solved = st === 'solved' && v !== undefined ? bindText(k, v) : ''}
   <div class="row" data-bind={k} data-state={st}>
     <label for="sz-{k}"
       >{@html qLabel(k)}{#if k === 'W' && r}{@render verdict()}{/if}</label
@@ -125,7 +134,7 @@
         <input
           id="sz-{k}"
           class:own={k === 'W'}
-          value={v === undefined ? '' : bindText(k, v)}
+          value={solved}
           placeholder="—"
           readonly
           title={v === undefined && missing
@@ -143,7 +152,7 @@
       {/if}
       <ErrorMark {mark} about={NAME[k]} />
     </span>
-    <span class="u">{BIND_UNIT[k]}</span>
+    <span class="u">{unitBeside(solved, BIND_UNIT[k])}</span>
     {#if st === 'typed' || st === 'bad'}
       <button
         class="btn quiet rel"
@@ -188,18 +197,14 @@
 <!-- A quantity that only the tool works out: always read-only. -->
 {#snippet outField(label: string, unit: string, v: number | undefined, key: string)}
   {@const mark = sizing.markOf(key, v, label, unit)}
+  {@const text = v === undefined ? '' : fieldText(v, unit)}
   <div class="row" data-out={key}>
     <label for="sz-out-{key}">{@html label}</label>
     <span class="fld solved">
-      <input
-        id="sz-out-{key}"
-        value={v === undefined ? '' : fieldText(v, unit)}
-        placeholder="—"
-        readonly
-      />
+      <input id="sz-out-{key}" value={text} placeholder="—" readonly />
       <ErrorMark {mark} about={key} />
     </span>
-    <span class="u">{unit}</span>
+    <span class="u">{unitBeside(text, unit)}</span>
   </div>
   <ErrorReason {mark} />
 {/snippet}
@@ -223,6 +228,11 @@
   {@const { host, values } = sheet!}
   {@const { field, number, choice, setBy, to } = point.valueOf(q)}
   {@const value = values.valueFor(`${entry!.row.name}.${q}`)}
+  {@const v = field ? undefined : numberOf(q)}
+  {@const isTried = q === GM_ID && point.tried !== undefined}
+  {@const text = isTried
+    ? fieldText(point.tried!, '1/V')
+    : (field?.text ?? (v === undefined ? '' : fieldText(v, q === GM_ID ? '1/V' : unitOf(q))))}
   <div class="row" class:pending={point.isPending} data-of={q}>
     <span
       >{@html qLabel(
@@ -232,15 +242,15 @@
     {#if field}
       <span class="choice"
         ><FileField
-          view={q === GM_ID && point.tried !== undefined
-            ? { ...field, text: fieldText(point.tried, '1/V') }
-            : field}
+          view={{ ...field, text }}
           isWrong={host.rows!.messages.has(field.id)}
-          onType={(text) => host.type(field.path, text)}
+          onType={(typed) => {
+            void keepFocus(q);
+            return host.type(field.path, typed);
+          }}
         /></span
       >
     {:else}
-      {@const v = numberOf(q)}
       {@const mark = point.isPending ? undefined : markOf(value)}
       <span class="fld"
         ><button
@@ -249,14 +259,11 @@
           class:own={q === 'W'}
           title={v === undefined ? `${setBy}, and it is ${noValueWords(value)}.` : `${setBy}.`}
           onclick={() => sheet!.goTo(to)}
-          >{#if v === undefined}<span class="hatch"></span>{:else}{fieldText(
-              v,
-              q === GM_ID ? '1/V' : unitOf(q),
-            )}{/if}</button
+          >{#if v === undefined}<span class="hatch"></span>{:else}{text}{/if}</button
         ><ErrorMark {mark} about={qPlain(q)} /></span
       >
     {/if}
-    <span class="u">{unitOf(q)}</span>
+    <span class="u">{unitBeside(text, unitOf(q))}</span>
   </div>
   {#if field}
     {@const message = host.rows!.messages.get(field.id)}
@@ -305,7 +312,7 @@
   </div>
 {/snippet}
 
-<aside class="sizing" aria-label="Operating point and size">
+<aside class="sizing" aria-label="Operating point and size" bind:this={root}>
   {#if sheet && entry}
     {@const { row, scaled } = entry}
     <section>

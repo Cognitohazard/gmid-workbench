@@ -120,6 +120,7 @@
     reseatDashboard,
     canPlot,
     deviceKey,
+    tableNameParts,
     tableNames,
     tableConditionText,
     tableUid,
@@ -234,8 +235,12 @@
   const overlays = $derived(overlayIdx.map((i) => tables[i]?.table).filter((d) => d !== undefined));
   // ── The transistor of an open sheet that the Viewer shows. Its table is the one that the sheet reads,
   // and the device of the bench stays as it is, because a change of it would change the sheets.
+  let transistorSelect = $state<HTMLSelectElement>();
   const sheetViewer = new SheetViewer({
-    viewer: () => setView('viewer'),
+    viewer: () => {
+      setView('viewer');
+      void tick().then(() => transistorSelect?.focus());
+    },
     sheet: (id) => {
       const at = dashboard?.sheets.findIndex((p) => p.id === id) ?? -1;
       if (at < 0) return;
@@ -250,13 +255,6 @@
   /** The other tables on its charts. The design on a sheet is at one condition. */
   const viewerOverlays = $derived(viewed ? [] : overlays);
   const viewerTables = $derived(viewerTable ? [viewerTable, ...viewerOverlays] : []);
-  /** The device of the transistor, as the list of the devices names it. */
-  const viewedDevice = $derived.by(() => {
-    const own = viewerTable && deviceOf(tableUid(viewerTable));
-    const at = own ? devices.indexOf(own) : -1;
-    return at < 0 ? undefined : deviceOptions(devices)[at].label;
-  });
-
   /** The values of the tables that the Viewer shows. The views stay mounted, so its tables stay while
    *  another view is shown. */
   const valuesFor = shownTables(
@@ -2877,6 +2875,7 @@
           title={CONTROL_HELP.viewedTransistor}
           onchange={(e) => sheetViewer.pick(e.currentTarget.value)}
           data-transistor-select
+          bind:this={transistorSelect}
         >
           <option value="">none</option>
           {#each sheetViewer.entries as { key, label } (key)}<option value={key}>{label}</option
@@ -2886,7 +2885,13 @@
     {/if}
     {#if viewed}
       {@const { sheet } = viewed}
-      {#if viewedDevice}<span class="vdev" data-viewed-device>{viewedDevice}</span>{/if}
+      {#if viewerTable}
+        {@const { device: name, rest } = tableNameParts(viewerTable)}
+        <span class="vdev" data-viewed-device
+          ><span class="vname">{name}</span>{#if rest}<span class="vrest">&nbsp;· {rest}</span
+            >{/if}</span
+        >
+      {/if}
       <div class="vline">{@render sheet.line()}</div>
       <span class="vlinks">
         {#if !sheet.isCurrent && sheet.result}<span class="vbusy" role="status">updating…</span
@@ -2901,7 +2906,7 @@
             : { reason: 'no change to take back', inline: true }}
           onclick={() => sheet.host.undo()}>undo</button
         >
-        <button type="button" class="link" data-back-to-sheet onclick={() => sheet.goTo()}
+        <button type="button" class="link" data-back-to-sheet onclick={() => sheetViewer.back()}
           >back to sheet</button
         >
       </span>
@@ -3321,6 +3326,14 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  .vdev {
+    display: flex;
+    min-width: 0;
+  }
+  .vname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .vlinks {
     display: flex;
     gap: var(--s-3);
@@ -3358,8 +3371,6 @@
     .ofsheet .vdev {
       order: 2;
       flex: 1;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     .ofsheet .vlinks {
       order: 3;

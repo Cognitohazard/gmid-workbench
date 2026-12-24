@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, N_TABLE, open, OTA, P_TABLE, table, whole, type Opened } from './circuit';
+import { inPanel, N_TABLE, OTA, P_TABLE, table, whole, type Opened } from './circuit';
 import {
   confirmImport,
   dashMenu,
@@ -8,6 +8,7 @@ import {
   showView,
   sizingFields,
   sweepAlong,
+  open,
 } from './helpers';
 
 // A transistor of an open sheet in the Viewer. Its name in the sheet leads there. The numbers are the
@@ -77,6 +78,8 @@ test('the name of a transistor opens its curves at the point that the sheet calc
 
   await expect(field(page, 'gm_id')).toHaveValue('12');
   await expect(field(page, 'l')).toHaveValue('500 n');
+  // The list has the cursor, so the keyboard goes on from there.
+  await expect(list(page)).toBeFocused();
   // The unit stands beside the field here, and behind the prefix in the sheet.
   await expect(number(page, 'W')).toHaveText(W.replace(/m$/, ''));
   await expect(number(page, 'vds')).toHaveText(vds.replace(/V$/, ''));
@@ -110,8 +113,41 @@ test('a value that is not a choice names what sets it, and leads there', async (
   await design.locator('[data-curves="M5"]').click();
   await expect(list(page).locator('option:checked')).toHaveText('M6, M5 · OTA with a circuit');
   await expect(page.locator('[data-scaled]')).toHaveText(/^W of M5 is [\d.]+\u00a0.m\.$/);
+  // The way back leads to the name that was clicked.
   await back(page).click();
-  await expect(design).toBeVisible();
+  await expect(design.locator('[data-curves="M5"]')).toBeFocused();
+});
+
+test('a wrong text stays in its field with its message, and an equation takes the field away', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await view(page, 'M1');
+  await type(page, 'gm_id', 'abc +');
+  await expect(field(page, 'gm_id')).toHaveValue('abc +');
+  await expect(field(page, 'gm_id')).toHaveClass(/wrong/);
+  await expect(sizingFields(page)).toContainText('Expected expression after +.');
+  await page.screenshot({ path: `${SCREENS}/sheet-viewer-wrong.png` });
+  await undo(page).click();
+  await expect(field(page, 'gm_id')).toHaveValue('12');
+
+  await type(page, 'gm_id', 'M3.gm_id');
+  await expect(number(page, 'gm_id')).toHaveText('8');
+  await expect(number(page, 'gm_id')).toHaveAttribute('title', 'The equation M3.gm_id sets it.');
+  await expect(number(page, 'gm_id')).toBeFocused();
+  await settled(page);
+  await pointOnCurve(charts(page).first());
+  expect(errors).toEqual([]);
+});
+
+test('the Viewer names the one condition of the curves, where the bench has several', async ({
+  page,
+}) => {
+  const ss = (text: string): string => text.replace('# corner: tt', '# corner: ss');
+  const tables = [N_TABLE, P_TABLE].flatMap((name) => [table(name), table(name, ss)]);
+  await view(page, 'M1', whole(), tables);
+  await expect(page.locator('[data-viewed-device]')).toHaveText(/^nmos_demo\s· tt$/);
 });
 
 test('a click on the bar calculates the feasible range of a choice, on the curves too', async ({
@@ -214,6 +250,8 @@ test('a click on another curve takes its length', async ({ page }) => {
   await gain.hover({ position: { x: x - 1, y } });
   await expect(page.locator('[data-take-length]')).toBeVisible();
   expect(await gain.boundingBox()).toEqual(box);
+  const cursor = () => gain.locator('.u-over').evaluate((e) => getComputedStyle(e).cursor);
+  expect(await cursor()).toBe('pointer');
   await gain.click({ position: { x: x - 1, y } });
   await expect(field(page, 'l')).toHaveValue('1 µ');
   await settled(page);

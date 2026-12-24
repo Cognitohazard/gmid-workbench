@@ -987,13 +987,16 @@ the first transistor.
 
 **The numbers are those of the sheet.** The table, its condition, V_DS and V_SB come from the result of
 the sheet, and the charts are held there. The point then lies on the curve, because both are one read of
-the table. The device that the header selects stays as it is, because a change of it would change the
-sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
-`SheetPanel.svelte`), so you see what a change does to the requirements.
+the table. The name of the table stands beside the list, with its one condition. The device that the
+header selects stays as it is, because a change of it would change the sheets. The line under the title of
+the sheet stands above the charts too (`verdictLine` in `SheetPanel.svelte`), so you see what a change does
+to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
 names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
-fields are those of the sheet, so they take the same expressions and give the same messages.
+fields are those of the sheet, so they take the same expressions and give the same messages. A text with a
+mistake stays in its field, in red. An equation such as `M3.gm_id` takes the field away, because the value
+is then no choice.
 
 **The feasible range of each choice stands under its field, as in the Sensitivity tab.** A click on the
 hatched bar starts the search, and the two places share the result. On the charts, a wide band in the
@@ -1005,13 +1008,17 @@ they show.
 **You can move the point along its curve.** gm/ID moves in steps of 0.1 S/A, and the numbers in the
 fields follow. The sheet is calculated when you release the point, so its line and its numbers change
 then. The arrow keys move the point by 0.1 S/A, and with Shift by 1 S/A. Escape puts it back. A click on
-another curve gives the transistor that length, and the line under the chart says so while you point at
-the curve. Each move is one change of the sheet, and `undo` above the charts takes it back. Where the change
-before is the import of the sheet, this `undo` is off, because it would close the sheet.
+another curve gives the transistor that length. The pointer is a hand on such a curve, and the line under
+the chart says what the click does. Each move is one change of the sheet, and `undo` above the charts takes
+it back. Where the change before is the import of the sheet, this `undo` is off, because it would close the
+sheet.
 
 A transistor without a size has its fields, and its charts have no point. A note says which voltages the
 charts are held at. A transistor without a table has no charts. Its page then leads to `Load tables` and to
 its form in the sheet.
+
+The cursor of the keyboard goes with the view. From the name it goes to the list `Transistor`, and `back to
+sheet` brings it to the name again.
 
 On a phone the line of the sheet stands between the list and the links, and the fields come before the
 charts.

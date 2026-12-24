@@ -32,6 +32,7 @@
     onScale,
     onEndLabels,
     onLine,
+    takesLine = false,
     move,
     gmIdAt,
     host = $bindable(),
@@ -45,6 +46,8 @@
     onEndLabels?: (shown: boolean) => void;
     /** Takes a click on a curve. */
     onLine?: (line: number) => void;
+    /** Whether a click where the pointer is now does something. */
+    takesLine?: boolean;
     /** What moves the point of the chart, where the designer can move it. */
     move?: PointMove;
     /** The gm/ID of the transistor's curve at a place along x. */
@@ -89,7 +92,7 @@
 </script>
 
 <div class="wrap">
-  <div class="pchart" bind:this={host}></div>
+  <div class="pchart" class:takes={takesLine} bind:this={host}></div>
   {#if move && place}
     <div
       class="handle"
@@ -134,6 +137,9 @@
   }
   .pchart {
     height: 100%;
+  }
+  .takes :global(.u-over) {
+    cursor: pointer;
   }
   .handle {
     position: absolute;

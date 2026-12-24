@@ -100,6 +100,12 @@ describe('a value', () => {
     expect(found.setBy).toMatch(/(finds|sets) it$/);
   });
 
+  it('keeps a text with a mistake in its field', () => {
+    const { value } = opened(stating('M3', { gm_id: 'abc +' }));
+    expect(value('M3', 'gm_id').field?.text).toBe('abc +');
+    expect(value('M3', 'gm_id').choice).toBeUndefined();
+  });
+
   it('has an empty field for a value that is left to set', () => {
     const { value } = opened(stating('M1', { gm_id: undefined }));
     expect(value('M1', 'gm_id').field?.isLeft).toBe(true);

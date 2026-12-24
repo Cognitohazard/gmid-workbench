@@ -3,7 +3,7 @@
 //
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
-import { GROUND, andList, nodeVoltageName, sheetFile, type LinedSheet } from '@gmid/mostab-core';
+import { GROUND, andList, nodeVoltageName, sheetFile } from '@gmid/mostab-core';
 import { GM_ID, LENGTH_AXIS } from './dashboard';
 import {
   balancesOfCurrent,
@@ -81,11 +81,13 @@ const OF_POINT = [GM_ID, 'vstar', 'ft'];
 
 /** The value `quantity` of a transistor, by the name that the tables have for it. */
 export function viewedValue(
-  { file, lines }: Pick<CountedFile, 'file' | 'lines'>,
-  { notes, itemFor }: Pick<FileRows, 'notes' | 'itemFor'>,
+  counted: Pick<CountedFile, 'file' | 'lines'>,
+  rows: Pick<FileRows, 'notes' | 'messages' | 'itemFor'>,
   row: TransistorRow,
   quantity: string,
 ): ViewedValue {
+  const { file } = counted;
+  const { itemFor } = rows;
   const own = idOf(row.path);
   const setBy = (names: readonly string[], to = own): ViewedValue => ({
     setBy: `${andList(names)} ${names.length > 1 ? 'set' : 'sets'} it`,
@@ -103,9 +105,9 @@ export function viewedValue(
   if (quantity === LENGTH_AXIS)
     return typeof length === 'string'
       ? setBy([length], rowOf(file, length))
-      : fieldValue(file, lines, notes, length);
+      : fieldValue(counted, rows, length);
   const field = stated.find((s) => s.quantity === quantity)?.field;
-  if (field) return fieldValue(file, lines, notes, field);
+  if (field) return fieldValue(counted, rows, field);
 
   if (quantity === 'W' && width) {
     const { of, factor } = width;
@@ -129,11 +131,11 @@ export function viewedValue(
   return setBy(['L', ...all.map((q) => (q === 'W' ? q : qPlain(q)))]);
 }
 
-/** What stands in a field of a row: a number that the designer chooses, or what gives the value. */
+/** What stands in a field of a row: a number that the designer chooses, or what gives the value. A text
+ *  with a mistake stays in its field, beside its message. */
 function fieldValue(
-  file: sheetFile.FileSheet,
-  lines: LinedSheet,
-  notes: FileRows['notes'],
+  { file, lines }: Pick<CountedFile, 'file' | 'lines'>,
+  { notes, messages }: Pick<FileRows, 'notes' | 'messages'>,
   field: FieldView,
 ): ViewedValue {
   const { id, state, path } = field;
@@ -142,7 +144,7 @@ function fieldValue(
     const by = note?.by && htmlPlain(note.by.nameHtml);
     return { setBy: by ? `${by} ${note.says}` : 'The tool finds it', to: note?.by?.to ?? id };
   }
-  if (state === 'typed' && field.number === undefined)
+  if (state === 'typed' && field.number === undefined && !messages.has(id))
     return { setBy: `The equation ${field.text} sets it`, to: id };
   const definition = sheetFile.entryOf(file, 'value', sheetFile.at(file, path));
   const said = sheetFile.at(file, definition ? [...definition, 'value'] : path);

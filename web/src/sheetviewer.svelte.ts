@@ -35,9 +35,10 @@ export interface ViewedSheet {
   readonly tableError: Snippet;
   /** The table of a transistor at the condition that the sheet shows. */
   tableOf(transistor: string): AnyTable | undefined;
-  /** Shows the sheet, at a row or a field of its Design tab. With `opensForm`, the form of a transistor
-   *  opens there. */
-  goTo(id?: string, options?: { opensForm?: boolean }): void;
+  /** Shows a row or a field of its Design tab. With `opensForm`, the form of a transistor opens there. */
+  goTo(id: string, options?: { opensForm?: boolean }): void;
+  /** Shows the sheet, with the cursor on the name of a transistor. */
+  goBack(transistor: string): void;
 }
 
 export interface Viewed {
@@ -104,6 +105,11 @@ export class SheetViewer {
   pick(key: string): void {
     const [sheet, name] = key ? (JSON.parse(key) as string[]) : [];
     this.#picked = key ? { sheet, name } : undefined;
+  }
+
+  /** Shows the sheet of the transistor that was picked, with the cursor on its name. */
+  back(): void {
+    if (this.#picked) this.shown?.sheet.goBack(this.#picked.name);
   }
 
   /** Shows a transistor of an open sheet in the Viewer. */

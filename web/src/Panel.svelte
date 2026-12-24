@@ -1372,6 +1372,7 @@
               onScale={(eff) => gi === 0 && (effScale = eff)}
               onEndLabels={(shown) => onChartLabels(gi, shown)}
               onLine={(k) => clickLine(g.idx[k])}
+              takesLine={cursorAt?.chart === gi && lengthOfLine(cursor?.focusedLine) !== undefined}
               {move}
               gmIdAt={(x) => (cfg.xExpr === GM_ID ? x : sizing?.gmIdWhere(cfg.xExpr, x))}
             />
