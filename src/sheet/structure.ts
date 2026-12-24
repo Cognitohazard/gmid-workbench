@@ -539,7 +539,9 @@ class Builder {
 
   /** Takes out a quantity of each transistor where nothing reads it. */
   dropUnread(q: string): void {
-    const read = new Set(this.relations.flatMap((x) => x.reads.filter((id) => id !== x.determines)));
+    const read = new Set(
+      this.relations.flatMap((x) => x.reads.filter((id) => id !== x.determines)),
+    );
     for (const lv of this.levels) {
       const id = `d:${lv.path}${q}`;
       if (!this.unknowns.has(id) || read.has(id)) continue;

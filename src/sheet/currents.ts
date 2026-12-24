@@ -128,11 +128,7 @@ export class FlowSystem {
 
   /** What the whole system gives from the `known` values. `amounts` and `ratios` have each current that
    *  something gives already, as that says it. */
-  given(
-    known: Known,
-    amounts: ReadonlyMap<string, Poly>,
-    ratios: Flows['currents'],
-  ): Flows {
+  given(known: Known, amounts: ReadonlyMap<string, Poly>, ratios: Flows['currents']): Flows {
     const rows = [...this.laws, ...this.rows(known, amounts, ratios)];
     const isOpen = (row: Row): boolean => [...row.keys()].some((x) => x !== '' && !known.has(x));
     const rank = (x: string): string => this.rank(x, known);
@@ -154,7 +150,8 @@ export class FlowSystem {
       const ratio = times(a[0][1], b[0][1], -1);
       const reads = [...this.sums.termsOf(ratio)];
       const isShare = this.lines.some((l) => reads.includes(l.density));
-      if (isShare && !reads.some((x) => this.columns.has(x))) densities.set(density, new Map([['', ratio]]));
+      if (isShare && !reads.some((x) => this.columns.has(x)))
+        densities.set(density, new Map([['', ratio]]));
     }
     return { currents, densities };
   }
@@ -174,11 +171,7 @@ export class FlowSystem {
   }
 
   /** The rows of the transistors, and those of the currents that something gives already. */
-  private rows(
-    known: Known,
-    amounts: ReadonlyMap<string, Poly>,
-    ratios: Flows['currents'],
-  ): Row[] {
+  private rows(known: Known, amounts: ReadonlyMap<string, Poly>, ratios: Flows['currents']): Row[] {
     /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
      *  number is a known value like any other. */
     const equal = (x: string, form: Poly | undefined): Row[] => {
@@ -229,8 +222,9 @@ export class FlowSystem {
     const found = new Map(before);
     for (const given of rows) {
       const row = this.put(given, found);
-      // One value alone would be zero, so the row says something about its coefficient instead.
-      if (row.size < 2) continue;
+      // Where one value alone is left, a sum of current densities times it is zero. The sum is then
+      // zero, not the value, and the row says something about the current densities.
+      if (row.size === 1 && [...row.values()][0].of.size) continue;
       const [own] = [...row.keys()]
         .flatMap((x) => (x === '' ? [] : [[x, rank(x)] as const]))
         .filter(([, at]) => at !== undefined)

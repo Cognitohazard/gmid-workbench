@@ -9,12 +9,18 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX } from '../demo';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
-import { buildSheetRefIndex, type SheetRefEntry, type SheetRefIndex } from './resolve';
+import {
+  buildSheetRefIndex,
+  resolveSheetRefs,
+  type SheetRefEntry,
+  type SheetRefIndex,
+} from './resolve';
 import { gdsOf } from './library.math';
 import {
   isHardCheck,
   withParams,
   type SheetDoc,
+  type SheetNodes,
   type SheetResult,
   type SizingReport,
 } from './types';
@@ -74,6 +80,30 @@ export function libraryEntries(): SheetRefEntry[] {
 /** Ref index over the whole curated library — what the web app builds from its bundled
  *  sheets; library goldens resolve against it. */
 export const REFS: SheetRefIndex = buildSheetRefIndex(libraryEntries());
+
+/** A sheet without its netlist: the same relations between the same transistors, which hold as
+ *  equations alone. No current then follows from Kirchhoff's current law, so each split of a
+ *  current that the sheet solves for is found by a search, together with the node voltages that
+ *  depend on it. A transistor that its wires connect as a diode says so in its givens. */
+export const unwired = (doc: SheetDoc): SheetDoc => withoutNodes(resolveSheetRefs(doc, REFS).doc);
+
+function withoutNodes(doc: SheetDoc, placed?: SheetNodes): SheetDoc {
+  const { nodes, ports: _ports, levels: _levels, elements: _elements, ...rest } = doc;
+  delete rest.feedback;
+  const at = nodes && nodes !== 'none' ? nodes : placed;
+  const isDiode = !!doc.givens && !!at && [at].flat().every((n) => n.g === n.d);
+  return {
+    ...rest,
+    formatVersion: 2,
+    nodes: 'none',
+    ...(isDiode ? { givens: { ...doc.givens!, diode: true } } : {}),
+    ...(doc.blocks && {
+      blocks: doc.blocks.map(({ nodes: on, ports: _p, ...b }) =>
+        b.doc ? { ...b, doc: withoutNodes(b.doc, on) } : b,
+      ),
+    }),
+  };
+}
 
 // The 4-D [l, vds, vsb, vgs] demo table shared by every golden; the 0.05 V vds step keeps
 // declared operating points on-grid where goldens want to be tight.

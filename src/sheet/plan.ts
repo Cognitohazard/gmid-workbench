@@ -400,7 +400,11 @@ export function chooseGivers(
   if (shares.length && !flows.isBalanced(amounts, ratios)) return undefined;
   for (const { id, term } of shares) {
     for (const { id: of, expr } of over) {
-      const form = add(sym.srcIn(expr.src, expr.at, expr.place, false), atomPoly(terms.get(of)!), -1);
+      const form = add(
+        sym.srcIn(expr.src, expr.at, expr.place, false),
+        atomPoly(terms.get(of)!),
+        -1,
+      );
       const how = zeroOf(form, term, ids);
       if (!how || !has(how) || said.has(id)) continue;
       said.set(id, how);

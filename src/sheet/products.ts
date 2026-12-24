@@ -2,8 +2,6 @@
 // widths of transistors. A sum in a product stays one factor of it, so what two values share cancels in
 // their quotient. The quotient then reads only what it depends on. Pure; zero DOM.
 
-import { factorsOf, type Poly } from './linear';
-
 /** A number times powers of factors. A factor is a term, or a sum by its spelling. A zero has the number
  *  0 and no factors. */
 export interface Product {
@@ -85,11 +83,6 @@ export class Sums {
     const name = `(${parts.map((t) => `${Number(t.k.toPrecision(12))}*${spell(t)}`).join(' + ')})`;
     if (!this.parts.has(name)) this.parts.set(name, parts);
     return times(all, productOf([name]));
-  }
-
-  /** A form over named terms. */
-  from(form: Poly): Product {
-    return this.of([...form].map(([key, k]) => productOf(factorsOf(key), k)));
   }
 
   /** The terms that a product reads. */

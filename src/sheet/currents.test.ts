@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { flatOf } from './circuit.fixtures';
-import { currentLaws, currentsFrom } from './currents';
+import { FlowSystem, currentLaws } from './currents';
 
 const plain = (row: ReadonlyMap<string, number>) =>
   Object.fromEntries([...row].sort(([x], [y]) => (x < y ? -1 : 1)));
@@ -11,9 +11,9 @@ const plain = (row: ReadonlyMap<string, number>) =>
 /** What the rows of a circuit give from the currents `known`. */
 const given = (parts: Record<string, string>, known: readonly string[], ports: string[] = []) =>
   Object.fromEntries(
-    [...currentsFrom(currentLaws(flatOf(parts, ports)), (id) => known.includes(id))].map(
-      ([id, sum]) => [id, plain(sum)],
-    ),
+    [
+      ...new FlowSystem(currentLaws(flatOf(parts, ports)), [], new Map()).sumsFrom(new Set(known)),
+    ].map(([id, sum]) => [id, plain(sum)]),
   );
 
 describe("Kirchhoff's current law at each node", () => {
