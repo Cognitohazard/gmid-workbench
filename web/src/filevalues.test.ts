@@ -244,12 +244,10 @@ describe('a sheet file with something missing', () => {
     });
     const [item] = now.rows.toCorrect;
     const message = now.rows.messages.get(item.to)!;
-    expect([htmlPlain(message.html), ...message.fixes.map((f) => htmlPlain(f.html))])
-      .toMatchInlineSnapshot(`
-      [
-        "L is 0.5 m. The table has 180 nm to 2 µm.",
-        "use 0.5 µm",
-      ]
-    `);
+    const words = [message.html, ...message.fixes.map((f) => f.html)];
+    expect(words.map((html) => htmlPlain(html).replaceAll('\u00a0', ' '))).toEqual([
+      'L is 0.5 m. The table has 180 nm to 2 µm.',
+      'use 0.5 µm',
+    ]);
   });
 });
