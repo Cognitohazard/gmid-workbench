@@ -2,11 +2,16 @@
 // one too many or missing is named by its entry in the file.
 
 import { describe, expect, it } from 'vitest';
-import { countStatements, type CountOptions, type StatementPlace } from '../count';
+import {
+  countStatements,
+  type CountOptions,
+  type StatementCount,
+  type StatementPlace,
+} from '../count';
 import { REFS } from '../library.fixtures';
 import { convertSheet } from './convert';
 import { example } from './file.fixtures';
-import type { FileSheet } from './form';
+import { FIND, type FileSheet } from './form';
 import { sheetFromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
 import { pathOf, readSheet } from './read';
@@ -15,15 +20,16 @@ interface Counted {
   /** The first statement to clear in each conflict, and then the others. */
   readonly tooMany: string[][];
   readonly left: string[];
+  /** The empty fields whose value something gives already, and the statement that gives it. */
+  readonly given: Record<string, string[]>;
   readonly noRange: string[];
+  readonly choices: number;
 }
 
 /** The count of a file, with the way to each entry. An entry of a list has its name in place of its
  *  index. */
-function countOf(file: unknown, options?: CountOptions): Counted {
-  const { lines, findings } = readSheet(file);
-  expect(findings).toEqual([]);
-  const way = (at: StatementPlace): string => {
+function wayIn(file: unknown): (at: StatementPlace) => string {
+  return (at) => {
     let within: unknown = file;
     return pathOf(file as FileSheet, at)!
       .map((key) => {
@@ -33,14 +39,26 @@ function countOf(file: unknown, options?: CountOptions): Counted {
       })
       .join('/');
   };
-  const { tooMany, left, noRange } = countStatements(lines!, options);
+}
+function counted(file: unknown, options?: CountOptions): StatementCount {
+  const { lines, findings } = readSheet(file);
+  expect(findings).toEqual([]);
+  return countStatements(lines!, options);
+}
+function countOf(file: unknown, options?: CountOptions): Counted {
+  const way = wayIn(file);
+  const { tooMany, left, noRange, choices } = counted(file, options);
   return {
     tooMany: tooMany.map(({ statements }) => statements.map(way)),
-    left: left.map(({ at }) => way(at)),
+    left: left.flatMap(({ at, givenBy }) => (givenBy ? [] : way(at))),
+    given: Object.fromEntries(
+      left.flatMap(({ at, givenBy }) => (givenBy ? [[way(at), givenBy.map(way)]] : [])),
+    ),
     noRange: noRange.map(way),
+    choices,
   };
 }
-const RIGHT: Counted = { tooMany: [], left: [], noRange: [] };
+const RIGHT: Counted = { tooMany: [], left: [], given: {}, noRange: [], choices: 0 };
 
 type Entries = 'params' | 'transistors' | 'elements' | 'equations' | 'blocks';
 /** An example with some keys of an entry changed. One that is undefined goes. */
@@ -97,11 +115,12 @@ describe('a statement that is missing', () => {
 
   it('is the voltage of the supply, whatever else could set it', () => {
     const { vdd: _, ...imposed } = ota.imposed!;
-    const open = { value: undefined, range: { min: 1e-6, max: 1e-4 } };
-    for (const required of [ota.required!, { ...ota.required, 'in.gm': 1e-3 }]) {
-      const file = withKeys({ ...ota, imposed, required }, 'params', 'I_tail', open);
-      expect(countOf(file)).toEqual({ ...RIGHT, left: ['imposed/vdd'] });
-    }
+    const open = { value: FIND, range: { min: 1e-6, max: 1e-4 } };
+    const isOpen = (required: FileSheet['required']) =>
+      countOf(withKeys({ ...ota, imposed, required }, 'params', 'I_tail', open));
+    expect(isOpen(ota.required)).toEqual({ ...RIGHT, left: ['imposed/vdd'], choices: 1 });
+    const settled = isOpen({ ...ota.required, 'in.gm': 1e-3 });
+    expect(settled).toEqual({ ...RIGHT, left: ['imposed/vdd'] });
     // Two statements on one diode don't give it.
     const { tooMany, left } = countOf(
       withKeys({ ...ota, imposed }, 'transistors', 'ldr', { W: 1e-5 }),
@@ -137,11 +156,10 @@ describe('a statement that is one too many', () => {
     const { tooMany } = countOf(file);
     expect(tooMany).toHaveLength(1);
     expect(tooMany[0][0]).toBe('required/V(VOUT)');
-    // One of the resistors can stay open instead. The voltages then give it without a search.
+    // The tool can find one of the resistors instead. The voltages give it without a search.
     expect(tooMany[0]).toEqual(expect.arrayContaining(['params/R1/value', 'params/R2/value']));
     expect(countStatements(readSheet(file).lines!).tooMany[0].balances).toContain('VFB');
-    const open = withKeys(file, 'params', 'R1', { value: undefined });
-    expect(countOf(open)).toEqual(RIGHT);
+    expect(countOf(withKeys(file, 'params', 'R1', { value: FIND }))).toEqual(RIGHT);
   });
 
   it('is a third quantity of a transistor, with the others that can go', () => {
@@ -219,21 +237,22 @@ describe('ideal sources', () => {
   });
 });
 
-describe('an open choice', () => {
+describe('a choice that the tool finds', () => {
   const open = (name: string, required: object = {}, keys: object = {}) =>
     countOf(
       withKeys(
         { ...ota, required: { ...ota.required, ...required } as Record<string, number> },
         'params',
         name,
-        { value: undefined, range: undefined, ...keys },
+        { value: FIND, range: undefined, ...keys },
       ),
     );
 
   it('is still to set, unless it has a range or is a length, a gm/ID or a voltage', () => {
-    expect(open('I_tail').left).toEqual(['params/I_tail/value']);
-    expect(open('I_tail', {}, { range: { min: 1e-6, max: 1e-4 } })).toEqual(RIGHT);
-    for (const name of ['L_in', 'gm_id_in']) expect(open(name)).toEqual(RIGHT);
+    expect(open('I_tail')).toEqual({ ...RIGHT, left: ['params/I_tail/value'] });
+    const picked = { ...RIGHT, choices: 1 };
+    expect(open('I_tail', {}, { range: { min: 1e-6, max: 1e-4 } })).toEqual(picked);
+    for (const name of ['L_in', 'gm_id_in']) expect(open(name)).toEqual(picked);
   });
 
   it('needs a range only where the width of a transistor decides it', () => {
@@ -307,16 +326,17 @@ describe('the parts of a circuit', () => {
 });
 
 type Drawn = [name: string, d: string, g: string, s: string, keys: object];
-/** N-channel transistors between nodes, and resistors as `[from, to, value]`. */
+/** N-channel transistors between nodes, and resistors as `[from, to, value]`. The tool finds the voltage
+ *  of each gate that has none in `imposed`. */
 const circuit = (
-  imposed: object,
+  imposed: Record<string, number>,
   drawn: Drawn[],
   resistors: [string, string, string | number][] = [],
 ) => ({
   formatVersion: 3,
   title: 'small circuit',
   ports: ['vdd', 'g1', 'g2', 'g3', 's'],
-  imposed: { vdd: 1.8, ...imposed },
+  imposed: { vdd: 1.8, ...Object.fromEntries(drawn.map(([, , g]) => [g, FIND])), ...imposed },
   transistors: drawn.map(([name, d, g, s, keys]) => ({
     ...{ name, type: 'n', d, g, s, b: 'gnd', L: 5e-7 },
     ...keys,
@@ -367,14 +387,117 @@ describe('a small circuit with a typed current', () => {
     expect(typed.tooMany.map((conflict) => conflict.sort())).toEqual([
       ['transistors/m1/id', 'transistors/m2/id'],
     ]);
-    expect(typed.left).toHaveLength(1);
+    // Without that current, the goal picks the voltage between the two.
+    expect(typed.choices).toBe(1);
   });
 
   it('gets the voltage of a port from a required voltage of its transistor', () => {
     const file = circuit({ g1: 1.4 }, [['m1', 'vdd', 'g1', 's', { W: 1e-6 }]]);
     expect(countOf(file).left).toEqual(['imposed/s']);
-    for (const left of ['V(s)', 'V(g1) - V(s)', 'm1.vgs', 'm1.vds', 'm1.vsb'])
-      expect(countOf({ ...file, required: { [left]: 0.6 } }), left).toEqual(RIGHT);
+    expect(countOf({ ...file, required: { 'V(s)': 0.6 } })).toEqual(RIGHT);
+    for (const left of ['V(g1) - V(s)', 'm1.vgs', 'm1.vds', 'm1.vsb']) {
+      const required = { [left]: 0.6 };
+      const given = { 'imposed/s': [`required/${left}`] };
+      expect(countOf({ ...file, required }), left).toEqual({ ...RIGHT, given });
+      const imposed = { ...file.imposed, s: FIND };
+      expect(countOf({ ...file, imposed, required }), left).toEqual(RIGHT);
+    }
+  });
+});
+
+describe('an empty field', () => {
+  const { feedback: _, ...open } = { ...ota, required: { ...ota.required!, 'V(out)': 0.9 } };
+
+  it('is left to set, also where the sheet gives its value already', () => {
+    // A typed V(out) gives the voltage at which the pair balances.
+    const given = { 'imposed/vinn': ['required/V(out)'] };
+    expect(countOf(open)).toEqual({ ...RIGHT, given });
+    const imposed = { ...open.imposed, vinn: FIND };
+    expect(countOf({ ...open, imposed })).toEqual(RIGHT);
+  });
+
+  it('names each other place that would do once, and not itself', () => {
+    const { 'V(out)': _out, ...required } = open.required;
+    const file = { ...open, required };
+    const { left } = counted(file);
+    const way = wayIn(file);
+    expect(left.map(({ at }) => way(at))).toEqual(['imposed/vinn']);
+    const instead = left[0].instead.map(way);
+    expect(instead).toContain('required/V(out)');
+    expect(instead).not.toContain('imposed/vinn');
+    expect(new Set(instead).size).toBe(instead.length);
+  });
+
+  it('is not the voltage of a supply that nothing reads', () => {
+    const file = { ...ota, ports: [...ota.ports!, 'vsub'] };
+    expect(countOf(file)).toEqual(RIGHT);
+  });
+});
+
+describe('a value that the tool finds', () => {
+  const foundIn = (file: FileSheet): Record<string, string | undefined> => {
+    const way = wayIn(file);
+    const { found } = counted(file);
+    return Object.fromEntries(found.map(({ at, setBy }) => [way(at), setBy && way(setBy)]));
+  };
+  const range = { min: 1e-6, max: 1e-4 };
+
+  it('is set by a requirement first, and then by what a transistor states', () => {
+    const file = withKeys(ota, 'params', 'I_tail', { value: FIND, range });
+    const required = { ...file.required, 'in.gm': 1e-3 };
+    expect(foundIn({ ...file, required })).toEqual({ 'params/I_tail/value': 'required/in.gm' });
+    const gate = circuit({}, [['m1', 'vdd', 'g1', 'gnd', POINT]]) as unknown as FileSheet;
+    expect(foundIn(gate)).toEqual({ 'imposed/g1': 'transistors/m1/gm_id' });
+  });
+
+  it('is set by the goal where nothing on the way to it states a value', () => {
+    expect(foundIn(withKeys(ota, 'params', 'I_tail', { value: FIND, range }))).toEqual({
+      'params/I_tail/value': undefined,
+    });
+  });
+
+  it('is one too many at a node whose voltage follows from its currents', () => {
+    const file = { ...ota, imposed: { ...ota.imposed, mir: FIND } };
+    expect(countOf(file).tooMany).toEqual([['imposed/mir']]);
+    expect(counted(file).tooMany[0].balances).toEqual(['mir']);
+  });
+
+  it('can take the place of an input in a conflict, or else of a component', () => {
+    const findIn = (file: unknown) =>
+      counted(file).tooMany.map(({ find }) => find && wayIn(file)(find));
+    const { feedback: _, ...conflict } = { ...ota, imposed: { ...ota.imposed, vinn: 'V_cm' } };
+    const params = [...ota.params!, { name: 'V_cm', owner: 'spec', value: 0.9 } as const];
+    expect(findIn({ ...conflict, params })).toEqual(['imposed/vinn']);
+    // Each end of an operating range is the choice of the designer.
+    const operatingRange = { min: 0.8, max: 1 };
+    const swept = params.map((p) => (p.name === 'V_cm' ? { ...p, operatingRange } : p));
+    const names = findIn({ ...conflict, params: swept });
+    expect(names).not.toContain('imposed/vinn');
+    const follower = circuit({ g1: 0.8 }, [['m1', 'vdd', 'g1', 'x', POINT]], [['x', 'gnd', 1e4]]);
+    expect(findIn(follower)).toEqual(['imposed/g1']);
+    expect(findIn({ ...follower, params, imposed: { vdd: 1.8, g1: 'V_cm' } })).toEqual([
+      'imposed/g1',
+    ]);
+    const inRange = { ...follower, params: swept, imposed: { vdd: 1.8, g1: 'V_cm' } };
+    expect(findIn(inRange)).toEqual(['elements/R1/value']);
+  });
+});
+
+describe('a forgotten supply', () => {
+  it('is named behind the resistor that joins it to an output', () => {
+    const file = circuit({ g1: 0.6 }, [['m1', 'x', 'g1', 'gnd', POINT]], [['vdd', 'x', 3e4]]);
+    const { vdd: _, ...imposed } = file.imposed as Record<string, number>;
+    expect(countOf({ ...file, imposed }).left).toEqual(['imposed/vdd']);
+    // It can be at the end of more than one resistor.
+    const chain = circuit(
+      { g1: 0.6 },
+      [['m1', 'x', 'g1', 'gnd', POINT]],
+      [
+        ['x', 'y', 1e4],
+        ['y', 'top', 2e4],
+      ],
+    );
+    expect(countOf(chain).left).toEqual(['imposed/top']);
   });
 });
 
@@ -420,9 +543,9 @@ describe('an equation that sets nothing', () => {
   });
 
   it('does not hide that a current is missing', () => {
-    const open = withEquation(series({ gm_id: 12 }), ['m1.id/m2.id', '1']);
-    expect(open.tooMany).toEqual([['required/m1.id/m2.id']]);
-    expect(open.left).toHaveLength(1);
+    const { tooMany, choices } = withEquation(series({ gm_id: 12 }), ['m1.id/m2.id', '1']);
+    expect(tooMany).toEqual([['required/m1.id/m2.id']]);
+    expect(choices).toBe(1);
   });
 
   it('names each number that can go instead, such as the value of a resistor', () => {
@@ -446,6 +569,7 @@ describe('an equation that sets nothing', () => {
     const nodes = Object.fromEntries(inner.ports.map((port) => [port, port]));
     const outer = (required: object, within: object) => ({
       ...circuit({ g1: 0.6 }, []),
+      imposed: { vdd: 1.8, g1: 0.6, g2: FIND },
       required,
       blocks: [{ name: 'a', ref: 'inner', ports: nodes }],
       sheets: [{ name: 'inner', sheet: { ...inner, required: within } }],
@@ -469,14 +593,14 @@ describe('an equation that sets nothing', () => {
 });
 
 describe('two transistors on one gate and one source', () => {
-  const pair = (a: object, b: object) =>
+  const pair = (a: object, b: object, L_b: number | typeof FIND = 5e-7) =>
     countOf({
       ...circuit({ g1: 0.6 }, [
         ['tail', 'x', 'g1', 'gnd', { W: 2e-6 }],
         ['a', 'vdd', 'g2', 'x', a],
         ['b', 'vdd', 'g2', 'x', b],
       ]),
-      params: [{ name: 'L_b', owner: 'choice', range: { min: 2e-7, max: 2e-6 } }],
+      params: [{ name: 'L_b', owner: 'choice', value: L_b }],
     });
   const { gm_id, id } = POINT;
 
@@ -489,7 +613,9 @@ describe('two transistors on one gate and one source', () => {
   });
 
   it('can have a second gm/ID that finds a length', () => {
-    expect(pair(POINT, { gm_id, id, L: 'L_b' })).toEqual(RIGHT);
+    const b = { gm_id, id, L: 'L_b' };
+    expect(pair(POINT, b).tooMany).toHaveLength(1);
+    expect(pair(POINT, b, FIND)).toEqual(RIGHT);
   });
 
   it('get no drain voltage from a gm/ID', () => {

@@ -45,12 +45,15 @@ import {
   unitsOfNumber,
   withEquation,
   withExpression,
+  withFieldNames,
   withLimits,
   withNamed,
   withNumber,
   withoutUnread,
+  type TypedValue,
 } from './fields';
 import {
+  FIND,
   reservedName,
   type FileCheck,
   type FileElement,
@@ -186,12 +189,15 @@ export const setKey = (file: FileSheet, path: EntryPath, value: unknown): Change
   isGone(file, path) ? GONE : changed(file, withEntry(file, path, value), path);
 
 /**
- * Puts what a designer typed into the field at `path`: a number with a prefix and a unit, or an
- * expression. An empty text clears the field.
+ * Puts what a designer typed into the field at `path`: a number with a prefix and a unit, an expression,
+ * or `find`, with which the tool finds the number. An empty text clears the field.
  *
  * A number gets a name in `params` (typed.ts). Where the field reads a value that has a name already,
  * the number goes there, so everything else that reads it follows. A field that is cleared first gets
- * a value of its own.
+ * a value of its own. `find` stands where the number would stand, and at a node that is fed from outside
+ * it stands in `imposed` itself.
+ *
+ * A quantity of a transistor that is cleared is no longer stated, and neither is a required voltage.
  *
  * An expression takes the place of the number in the field. The name of the number stays, as an
  * equation, where something else reads it, such as a transistor that is tied to this one. It also stays
@@ -201,21 +207,26 @@ export const typeValue = (file: FileSheet, path: EntryPath, text: string): Chang
   isGone(file, path) ? GONE : changed(file, withTyped(file, path, text), path);
 
 /** The keys of a value that say no more than what was typed in its field. */
-const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displayUnit', 'found'];
+const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displayUnit'];
 
-/** The sheet with a typed text in the field at `path`, or why it can't be there. */
-function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
+/** The sheet with a typed text in the field at `path`, or why it can't be there. What the tool found
+ *  before no longer counts. */
+function withTyped(before: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
+  const file = withEntry(before, ['found'], undefined);
   const field = fieldAt(file, path);
   if (!field) return withoutName(file, path, text);
 
   const definition = entryOf(file, 'value', at(file, path));
   const param = definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
-  const typed: Typed | Partial<TypedNumber> =
-    text.trim() === '' ? {} : readTyped(text, param?.unit === undefined ? field : unitsIn(param));
+  const isMark = text.trim() === FIND;
+  const units = param?.unit === undefined ? field : unitsIn(param);
+  const typed: Exclude<Typed, TypedNumber> | TypedValue =
+    text.trim() === '' ? {} : isMark ? { value: FIND } : readTyped(text, units);
   if ('refused' in typed) return typed;
 
   const isComponent = path[0] === 'elements';
   const own = definition && ownName(file, path, field);
+  if (isMark && path[0] === 'imposed') return withoutUnread(withEntry(file, path, FIND), own);
   const isKept =
     own !== undefined &&
     (isComponent ||
@@ -223,8 +234,12 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
       keysOf(param).some((key) => !TYPED_KEYS.includes(key)));
 
   if (!('expression' in typed)) {
-    const isCleared = !('value' in typed) && !isKept && !isComponent && path[0] !== 'checks';
-    if (isCleared) return withoutUnread(withEntry(file, path, undefined), own);
+    const isStatement = path[0] === 'transistors' || path[0] === 'required';
+    const isEmptied = isKept || isComponent || path[0] === 'checks';
+    if (!('value' in typed) && (isStatement || !isEmptied)) {
+      const next = withoutUnread(withEntry(file, path, undefined), own);
+      return withFieldNames(next, [own]);
+    }
     return param
       ? withEntry(file, definition!, withNumber(param, typed))
       : withNamed(file, path, field, typed);
@@ -246,6 +261,9 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
  *  or an expression, such as that of an equation. */
 function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
   if (text.trim() === '') return withEntry(file, path, undefined);
+  const param = path.slice(0, 2);
+  if (text.trim() === FIND && path[0] === 'params' && path[2] === 'value')
+    return withEntry(file, param, withNumber(at(file, param) as FileParam, { value: FIND }));
   const units = unitsOfNumber(file, path);
   const typed = units ? readTyped(text, units) : { expression: text.trim() };
   if ('refused' in typed) return typed;
@@ -257,7 +275,6 @@ function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet 
   }
   const next = withEntry(file, path, typed.value);
   if (path[0] !== 'params') return next;
-  const param = path.slice(0, 2);
   const { value } = at(next, param) as { value?: number };
   const number = withNumber(at(next, param) as FileParam, { value, units: typed.units });
   return withEntry(next, param, number);
@@ -396,7 +413,8 @@ export function typeRequirement(file: FileSheet, line: string, row?: EntryPath):
 
   // The limit of another result, or on its other side, is another value.
   const { units } = resultsOf(file)(lhs);
-  const typed: Typed | Partial<TypedNumber> = limit === '' ? {} : readTyped(limit, units);
+  const typed: Exclude<Typed, TypedNumber> | TypedValue =
+    limit === '' ? {} : readTyped(limit, units);
   if ('refused' in typed) return typed;
   const oldField = fieldAt(file, rhs);
   const old = oldField && ownName(file, rhs, oldField);
@@ -488,7 +506,9 @@ export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Ch
   }
   if (replaced) return changed(file, withEntry(replaced, [...row, 'name'], name), row);
   const definition = entryOf(file, 'value', name);
-  const isOpen = definition?.[0] === 'params' && at(file, [...definition, 'value']) === undefined;
+  const isOpen =
+    definition?.[0] === 'params' &&
+    [undefined, FIND].includes(at(file, [...definition, 'value']) as string | undefined);
   const next = isOpen
     ? withEquation(file, name, expr)
     : appended(file, 'equations', { name, expr });
@@ -525,7 +545,7 @@ function typeNumber(
   const entry = by && at(next, by);
   const present = by ? (at(entry, ['value']) ?? at(entry, ['expr'])) : at(next, path);
   const typed = changed(file, withTyped(next, path, text), path);
-  if (present === undefined) return typed;
+  if (present === undefined || present === FIND) return typed;
   const { unit: of, displayUnit } = by ? unitsIn(entry) : field!;
   const shown =
     typeof present === 'number' ? formatDisplay(present, of, displayUnit, false, true) : present;

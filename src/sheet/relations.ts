@@ -4,7 +4,7 @@
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
 import { nodeOfName, nodeVoltageName } from '../expr';
-import { nodeRules, type NodeCurrent } from './balances';
+import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
 import {
   flatCircuit,
@@ -134,6 +134,14 @@ export class Relations {
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
    *  and that no statement names. */
   readonly missing: StatementPlace[] = [];
+  /** The nodes that are fed from outside, or that only gates connect to, and that have no voltage yet. */
+  readonly empty = new Map<string, StatementPlace>();
+  /** The nodes whose voltage the tool finds. */
+  readonly toFind = new Map<string, StatementPlace>();
+  /** The values that are those of components of this sheet, such as `RS` of a resistor. */
+  readonly ofComponents = new Set<string>();
+  /** The values that have an operating range. */
+  readonly ranged: ReadonlySet<string>;
   /** The values with a number. */
   readonly fixed = new Map<string, number>();
   /** The values that are an operating point: a length, a gm/ID or a voltage. */
@@ -152,6 +160,7 @@ export class Relations {
   constructor(sheet: LinedSheet) {
     this.tree = treeOf(sheet);
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
+    this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
     this.regulated = new Set(
       Object.keys(sheet.feedback ?? {}).map((node) => nodeVoltageName(node)),
     );
@@ -161,7 +170,7 @@ export class Relations {
     const isCircuit = statesWiring(sheet) && sheet.nodes !== 'none';
     if (isCircuit) this.circuit(levels);
     for (const lv of levels) if (lv.line) this.transistor(lv, lv.line, isCircuit);
-    this.sources();
+    this.sources(levels);
     for (const [lv, all] of this.quantities) this.table(lv, all);
     this.pointsAround(levels);
   }
@@ -297,9 +306,12 @@ export class Relations {
     const enter = (w: string, kind: NodeKind): void =>
       void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
     const loose = looseNodes(levels);
+    const feeds = feedsThroughResistors(flat, () => 1);
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
-      const isBalanced = rule === 'balanced' && !loose.has(w);
+      const feed = feeds.get(w);
+      const isFed = feed === undefined ? rule !== 'balanced' : feed === w;
+      const isBalanced = !isFed && !loose.has(w);
       enter(w, isBalanced ? 'balanced' : 'fed');
       if (!isBalanced) continue;
       const reads = currents.map(currentId);
@@ -341,9 +353,30 @@ export class Relations {
     }
   }
 
-  /** What each node that is fed from outside still needs. No law gives its voltage, so a statement has to
-   *  name it, by itself or as an end of a transistor voltage. */
-  private sources(): void {
+  /** What each node that is fed from outside still needs. A sheet states its voltage, or says that the tool
+   *  finds it. No law gives the voltage of a supply, so without a statement that names it, by itself or as
+   *  an end of a transistor voltage, it is missing in any case. */
+  private sources(levels: readonly Level[]): void {
+    for (const lv of levels)
+      for (const name of isLine(lv.at) ? [] : (lv.at.toFind ?? [])) {
+        const w = wireAt(lv, name);
+        // The sheet around a block sets the port that it joins.
+        if (this.nodes.get(w)?.sheet === lv.path)
+          this.toFind.set(w, { sheet: lv.path, list: 'imposed', name });
+      }
+    /** The nodes that a statement gives as they are. */
+    const stated = new Set([
+      ...this.known.flatMap(({ reads }) => reads),
+      ...this.statements.flatMap(({ at, reads, said = [] }) =>
+        at?.list === 'imposed'
+          ? [reads[0]]
+          : at?.list === 'required'
+            ? said.flatMap(({ expr, binds }) =>
+                nodeOfName(expr.replace(/\s/g, '')) === undefined ? [] : Object.values(binds),
+              )
+            : [],
+      ),
+    ]);
     const read = new Set(this.laws.flatMap((law) => law.reads));
     const named = new Set([...this.statements, ...this.known].flatMap((r) => r.reads));
     // The law of a V_GS that equals an earlier one names that one, so the last law goes first.
@@ -351,9 +384,12 @@ export class Relations {
       if (id.startsWith('w:') && named.has(reads[0])) for (const end of reads) named.add(end);
     for (const [w, { kind, sheet, name }] of this.nodes) {
       const id = nodeId(w);
-      if (kind !== 'fed' || !read.has(id) || named.has(id)) continue;
-      this.missing.push({ sheet, list: 'imposed', name });
-      this.laws.push({ id: `s:${w}`, reads: [id] });
+      if (kind === 'balanced' || !read.has(id) || this.toFind.has(w)) continue;
+      const at: StatementPlace = { sheet, list: 'imposed', name };
+      if (kind === 'fed' && !named.has(id)) {
+        this.missing.push(at);
+        this.laws.push({ id: `s:${w}`, reads: [id] });
+      } else if (!stated.has(id) && !this.driven.has(w)) this.empty.set(w, at);
     }
   }
 
@@ -368,6 +404,7 @@ export class Relations {
       typeof element.value === 'number'
         ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
         : undefined;
+    if (path === '' && Object.hasOwn(said.binds, value)) this.ofComponents.add(said.binds[value]);
     const across = add(voltage(from), voltage(to), -1);
     if (idle) this.laws.push({ id, reads: ends(from, to), form: across });
     else if (element.kind === 'R')

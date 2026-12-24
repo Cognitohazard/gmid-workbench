@@ -559,14 +559,16 @@ function levelProblems(ctx: LintContext): void {
   const levels: unknown = ctx.doc.levels;
   if (levels !== undefined && !isObject(levels))
     err('The key levels is not well formed. Give each node its voltage there.', 'levels');
-  for (const [w, e] of Object.entries(isObject(levels) ? levels : {})) {
+  const { toFind = [] } = ctx.doc;
+  const found = toFind.map((w): [string, unknown] => [w, undefined]);
+  for (const [w, e] of [...Object.entries(isObject(levels) ? levels : {}), ...found]) {
     if (w === GROUND) {
       err(`levels: "${GROUND}" is the reference at 0 and is not listed`, 'levels');
       continue;
     }
     if (ctx.badWire(w, 'levels', 'levels')) continue;
     ctx.imposed.add(w);
-    if (typeof e !== 'string' || !parses(e))
+    if (!toFind.includes(w) && (typeof e !== 'string' || !parses(e)))
       err(`levels "${w}": the node voltage must be an expression that parses`, 'levels');
     if (!ctx.touches.has(w) && !ctx.ports.has(w))
       err(
