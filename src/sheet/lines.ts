@@ -406,7 +406,6 @@ export function inSaturation(sheet: LinedSheet, path = ''): InSaturation[] {
     ...membersOf(sheet).flatMap((m): InSaturation[] => {
       const device = path + m.name;
       if (isLine(m)) return isInSaturation(m) ? [{ device, line: m }] : [];
-      if (m.placed !== undefined) return [];
       return m.doc ? inSaturation(m.doc, device + PATH_SEP) : [{ device }];
     }),
   ];
