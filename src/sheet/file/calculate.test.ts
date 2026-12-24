@@ -1502,6 +1502,18 @@ it('names the voltage that a transistor waits for, where its search finds none',
   `);
 });
 
+it('names the voltage that was not found where a transistor waits for another one', () => {
+  const { path, doc } = libraryEntries().find((e) => e.path === 'otas/folded-cascode-ota')!;
+  const { lines } = readSheet(converted(path, doc));
+  const [low] = evaluateLines(lines!, table, undefined, { settings }).rangeEnds!;
+  // The search for the drain voltage of the input pair fails, so its tail voltage is not calculated either.
+  for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])
+    expect([name, noValueText(low.items!, name)]).toEqual([
+      name,
+      'Not calculated, because no value was found for V(fold).',
+    ]);
+});
+
 describe('a column that only the table of a transistor has', () => {
   const file = ota({
     equations: [

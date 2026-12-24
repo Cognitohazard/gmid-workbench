@@ -1045,7 +1045,8 @@ const resolveIn = (items: readonly Item[], path: string): Item[] =>
     i.status === 'withheld' &&
     (i.path.length === 0 ||
       (i.kind === 'sheet' && i.path.length === 1) ||
-      i.on.some((o) => o.frame === 'parent'))
+      // An item of a block can wait on one of this sheet, such as a node voltage.
+      i.on.some((o) => o.frame === 'parent' || !o.path.length))
       ? {
           ...i,
           on: distinct(
