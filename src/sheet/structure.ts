@@ -82,6 +82,7 @@ import {
 } from './flat';
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
+import { balanceLaws, lineLaw } from './laws';
 import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
@@ -101,6 +102,7 @@ import { ranksOf } from './place';
 import { productOf } from './products';
 import { finest } from './ratios';
 import { hasRange, Relations } from './relations';
+import type { Law } from './states';
 import {
   STATEMENT_KINDS,
   currentTerm,
@@ -510,6 +512,8 @@ class Builder {
   readonly unmet: Equality[] = [];
   /** The values that the choice searches for, by the path of the sheet that each belongs to. */
   readonly searches = new Map<string, LinedVar[]>();
+  /** What each value that the choice finds has to meet, by its unknown. */
+  readonly laws = new Map<string, Law>();
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -948,8 +952,9 @@ function table(
     if (stated >= 0) {
       const [{ expr = '', at = '', binds = {}, scalars }] = b.relations.splice(stated, 1);
       const own = nameFor(id, new Set([...Object.keys(binds), ...Object.keys(scalars ?? {})]));
+      const law = lineLaw(id.slice('d:'.length), expr);
       if (!widths.has(id))
-        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars });
+        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars, law });
     }
     const reads =
       chosen && isByOwnSize(x, chosen)
@@ -1013,7 +1018,10 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
         label: name,
         expr: { src: current, at: idAt, place: givenPlace(at, 'id') },
       });
-    const form = width === undefined ? {} : { width: sym.srcIn(width, widthAt, undefined, false) };
+    const form =
+      width === undefined
+        ? {}
+        : { width: sym.srcIn(width, widthAt, undefined, false), typed: width };
     lines.push({
       id,
       W,
@@ -1087,6 +1095,7 @@ function openOf(
         b: low,
         sign: 1,
         said: said_,
+        sides: [left.expr, right.expr],
         form,
         kind,
         inst: x.at,
@@ -1101,7 +1110,7 @@ function openOf(
         label,
         expr: { src, at, place: id },
       });
-    } else equal.push({ sides: [left, right], form });
+    } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr) });
   }
   const searchOf = (wire: string): Share => {
     const { sheet, name } = shared.nodes.get(wire) ?? { sheet: '', name: wire };
@@ -1121,7 +1130,7 @@ function openOf(
   const rankOf = placesIn(shared, flat, values);
   return {
     ...required,
-    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf },
+    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf, flat },
   };
 }
 
@@ -1417,6 +1426,12 @@ function largestGroup(
  * or a value that no statement is left for has no number, and the count of the statements names it.
  */
 function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
+  const lawOf = balanceLaws(netlist.open!.flat, netlist.same);
+  const noteLaw = (id: string, how: Omit<Equality, 'lhs' | 'rhs'>): void => {
+    const { law, currents, over, binds } = how;
+    b.laws.set(id, law ?? lawOf(currents ?? Object.values(binds), over));
+  };
+  for (const [id, how] of plan.shares) noteLaw(id, how);
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
@@ -1460,6 +1475,7 @@ function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
       if (isNode) b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, []);
       continue;
     }
+    noteLaw(id, how);
     const expr = `(${lhs}) - (${rhs})`;
     const { at, binds, scalars } = how;
     b.relation(
@@ -2026,6 +2042,7 @@ interface Read {
   readonly nodes?: NodePlan;
   readonly ends: ReadonlyMap<string, readonly [string, string]>;
   readonly searches: ReadonlyMap<string, readonly LinedVar[]>;
+  readonly laws: ReadonlyMap<string, Law>;
 }
 
 /**
@@ -2069,6 +2086,11 @@ export class SheetTree {
     return this.read().searches;
   }
 
+  /** What a value of a sheet file that the tool finds has to meet, by the unknown of the value. */
+  lawOf(id: string): Law | undefined {
+    return this.read().laws.get(id);
+  }
+
   /** Whether validation refuses the netlist, so that what it says is a finding already. */
   get refused(): boolean {
     return this.opts.refused === true;
@@ -2083,8 +2105,8 @@ export class SheetTree {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    const { nodes, fromNodes: ends, searches } = b;
-    return (this.known = { graph: analysed(b).graph, nodes, ends, searches });
+    const { nodes, fromNodes: ends, searches, laws } = b;
+    return (this.known = { graph: analysed(b).graph, nodes, ends, searches, laws });
   }
 
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's

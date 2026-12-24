@@ -43,6 +43,8 @@ export interface VoltageStatement {
   };
   /** What it says, where that is read already. */
   readonly said?: Written;
+  /** For a line of the sheet that makes two expressions equal: the two, as the line has them. */
+  readonly sides?: readonly [string, string];
   /** The level of the transistor whose V_GS the sizing gives. */
   readonly gate?: Level;
   /** For a resistor, the unknown that stands for its current. `expr` is then its resistance, and the
