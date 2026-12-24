@@ -147,6 +147,36 @@ export interface Known {
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 
+/** A list in the order of what `by` gives for each part. */
+export const inOrder = <T>(xs: readonly T[], by: (x: T) => string): T[] =>
+  xs
+    .map((x) => [by(x), x] as const)
+    .sort(([x], [y]) => cmp(x, y))
+    .map(([, x]) => x);
+
+/** The statements of a circuit in an order that does not follow the order of the file. The first of equal
+ *  choices is taken, so the order of the file then changes no result. */
+function ordered(stated: Stated & { readonly open: Open }): Stated & { readonly open: Open } {
+  const { voltages, currents, lines, laws, amounts, open } = stated;
+  const rows = laws.map((row) => new Map(inOrder([...row], ([id]) => id)));
+  const textOf = (row: Poly): string => [...row].join(' ');
+  return {
+    ...stated,
+    voltages: [...voltages].sort(byStatement),
+    currents: inOrder(currents, (s) => s.id),
+    lines: inOrder(lines, (l) => l.id),
+    laws: inOrder(rows, textOf),
+    amounts: new Map(inOrder([...amounts], ([id]) => id)),
+    open: {
+      ...open,
+      finds: inOrder(open.finds, (f) => f.id),
+      equal: inOrder(open.equal, ({ form }) => textOf(new Map(inOrder([...form], ([k]) => k)))),
+      nodes: [...open.nodes].sort(cmp),
+      empty: [...open.empty].sort(cmp),
+    },
+  };
+}
+
 /** Whether `x` comes before `y` at the first place where they differ. */
 const earlier = (x: readonly number[], y: readonly number[]): boolean => {
   const i = x.findIndex((v, k) => v !== y[k]);
@@ -219,10 +249,11 @@ function searchFor(id: string, { searchOf }: Open): VoltageStatement[] {
  * That is mostly the voltage at the sources of some transistors.
  */
 export function chooseWithSearches(
-  stated: Stated & { readonly open: Open },
+  given: Stated & { readonly open: Open },
   read: (src: string, at: Level, post: boolean) => Written,
   known: () => Known,
 ): { readonly plan: NodePlan; readonly known: Known } {
+  const stated = ordered(given);
   /** How many transistors have their source on each node. */
   const sources = new Map<string, number>();
   for (const { gate, b } of stated.voltages)

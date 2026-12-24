@@ -83,6 +83,7 @@ import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
   chooseWithSearches,
+  inOrder,
   isOne,
   isVoltage,
   type EqualStatement,
@@ -1236,22 +1237,31 @@ function nodes(
     for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
 }
 
-/** How large a part of `ids` is of the node itself, or of the parts that carry current to it. */
-function shareAt({ wired, voltages }: Netlist, wire: string, ids: readonly string[]): number {
-  const own = new Set([nodeId(wire)]);
-  for (const { a, b, through } of voltages)
-    if (through && (a === wire || b === wire)) own.add(through);
-  const levels = [...wired].flatMap(([lv, { ends }]) => (ends.vds.includes(wire) ? [lv.path] : []));
-  const isAt = (id: string): boolean =>
-    own.has(id) || (id.startsWith('d:') && levels.includes(partsOf(id).path));
-  return ids.filter(isAt).length / ids.length;
+/** The values of the sheet that move a quantity by themselves: through the voltage of a node, through the
+ *  voltage across a resistor, or through the V_GS of a transistor that its nodes place. */
+function movedBy(b: Builder, netlist: Netlist, plan: NodePlan): (id: string) => Set<string> {
+  const ends = new Map<string, readonly string[]>();
+  for (const { a, b: other, through } of netlist.voltages)
+    if (through) ends.set(through, [a, other]);
+  const byNodes = new Set(b.relations.map((x) => x.id));
+  for (const [{ path }, { gate, source }] of netlist.wired)
+    if (byNodes.has(`g:${path}vgs`))
+      for (const q of ['id', 'id_w']) ends.set(`d:${path}${q}`, [gate, source]);
+  const formOf = (wire: string): Poly => plan.givers.get(wire)?.form ?? new Map();
+  return (id) => {
+    const nodes = id.startsWith('n:') ? [id.slice('n:'.length)] : (ends.get(id) ?? []);
+    const [x, y] = nodes.map(formOf);
+    const form = y ? add(x, y, -1) : (x ?? new Map());
+    return new Set([...form.keys()].flatMap(factorsOf).flatMap((f) => netlist.ids.get(f) ?? []));
+  };
 }
 
 /**
  * Writes the searches of a circuit. Each finds the voltage of a node or a value of the sheet, and has to
- * meet one of the statements that give nothing. For the voltage of a node, this is the balance of the currents
- * at that node where it can be, because the balance crosses zero only once as the voltage moves. A node or a
- * value that no statement is left for has no number, and the count of the statements names it.
+ * meet one of the statements that give nothing. A designer finds the voltage of a node from a current that
+ * it controls, such as the voltage at the sources of a pair from the current of the pair. So each value has
+ * a statement with such a current where it can be, and else one that reads the value in another way. A node
+ * or a value that no statement is left for has no number, and the count of the statements names it.
  */
 function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
   const { searchOf, empty } = netlist.open!;
@@ -1285,17 +1295,18 @@ function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
     id,
     reads: [...readsOf(Object.values(binds))],
   }));
-  const wires = new Map(searched.map((id, i) => [values[i], id.slice('n:'.length)]));
-  const near = relations.flatMap(({ id, reads }) =>
-    reads.flatMap((v) => {
-      const wire = open.includes(v) ? wires.get(v) : undefined;
-      const share = wire ? shareAt(netlist, wire, Object.values(said.get(id)!.binds)) : 0;
-      return share ? [{ id, v, share }] : [];
-    }),
-  );
-  const own = new Map<string, string>();
-  for (const { id, v } of near.sort((x, y) => y.share - x.share))
-    if (!own.has(id) && ![...own.values()].includes(v)) own.set(id, v);
+  // A current that is a copy of another one moves with the nodes of that one, not with its own.
+  const basisOf = (ids: readonly string[]): string[] =>
+    [...reach(ids, (v) => Object.values(plan.currents.get(v)?.binds ?? {}))].filter(
+      (v) => !plan.currents.has(v),
+    );
+  const moves = movedBy(b, netlist, plan);
+  const direct = [...said].map(([id, { binds }]) => {
+    const by = basisOf(Object.values(binds)).map(moves);
+    return { id, reads: open.filter((v) => by.some((x) => x.has(v))) };
+  });
+  const first = decomposeGraph({ unknowns: open, relations: direct }).matching;
+  const own = new Map([...first].map(([v, id]) => [id, v]));
   const { matching, over } = decomposeGraph({ unknowns: open, relations }, own);
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
@@ -1350,7 +1361,9 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
     const how = b.bound(e.sheet.at, String(e.element.value), true);
     return relationOf(componentId(e), 'component', '', '', componentId(e), how);
   });
-  const relations = [...b.relations, ...tables, ...sources, ...copies];
+  const written = [...b.relations, ...tables, ...sources, ...copies];
+  // The first relation that can give a value of a sheet file gives it, whatever the order of the file is.
+  const relations = netlist.open ? inOrder(written, ({ id }) => id) : written;
   const given = new Set(relations.map((x) => x.determines));
   const chosen = new Set([
     ...netlist.currents.map((s) => s.id),
@@ -1360,7 +1373,7 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   const read = (src: string, at: Level, post: boolean): Bound => b.bound(at, src, post);
   const knownWith = (open: ReadonlySet<string>): Known => {
     const known = new Follows(relations);
-    for (const { id, kind, solved } of [...b.unknowns.values()])
+    for (const { id, kind, solved } of inOrder([...b.unknowns.values()], ({ id }) => id))
       if (
         (solved && !open.has(id)) ||
         !(solved || given.has(id) || chosen.has(id) || kind === 'node' || kind === 'component')

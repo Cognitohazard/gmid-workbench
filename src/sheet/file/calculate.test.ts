@@ -261,6 +261,7 @@ describe('the statement that sizes a transistor', () => {
     ['otas/current-mirror-ota', 'in', 'W'],
     ['otas/current-mirror-ota', 'nmir', 'gm'],
     ['multistage/two-stage-miller-ota', 's2', 'gm'],
+    ['multistage/two-stage-cascode-comp-ota', 'ld1', 'W'],
     ['otas/telescopic-cascode-ota', 'in', 'W'],
     ['otas/gain-boosted-cascode-ota', 'casc_p', 'W'],
     ['otas/gain-boosted-cascode-ota', 'in', 'gm'],

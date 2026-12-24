@@ -38,11 +38,58 @@ function runs(sheet: SheetDoc | LinedSheet): readonly [SheetResult, SheetResult]
 }
 const file = (f: FileSheet): readonly [SheetResult, SheetResult] => runs(readSheet(f).lines!);
 
+/** Each library sheet as a file, with its two results. */
+const library = new Map<string, ReturnType<typeof file>>();
+function ofLibrary(path: string, doc: SheetDoc): ReturnType<typeof file> {
+  const found = library.get(path) ?? file(converted(path, doc));
+  library.set(path, found);
+  return found;
+}
+
 const NODE_SEARCH = [
   'otas/folded-cascode-ota',
   'otas/gain-boosted-cascode-ota',
   'otas/telescopic-cascode-ota',
 ];
+
+/** The same sheet with the entries of each list in the opposite order. */
+function reversed(f: FileSheet): FileSheet {
+  const turned = (x: unknown): unknown =>
+    Array.isArray(x)
+      ? [...x].reverse()
+      : x && typeof x === 'object'
+        ? Object.fromEntries(Object.entries(x).reverse())
+        : x;
+  const all = Object.entries(f).map(([key, x]) => [key, key === 'sheets' ? x : turned(x)]);
+  const sheets = f.sheets?.map((s) => ({ ...s, sheet: reversed(s.sheet) })).reverse();
+  return { ...(Object.fromEntries(all) as FileSheet), ...(sheets && { sheets }) };
+}
+
+describe('a library sheet with its entries in another order', () => {
+  /** Each number of a result and of its range ends, with the verdict and what the warnings say. */
+  const saidBy = (res: SheetResult): readonly [Map<string, number>, unknown] => {
+    const all = [res, ...(res.rangeEnds ?? [])];
+    const sizes = all.flatMap((r, i) =>
+      [...sizesOf(r as SheetResult)].flatMap(([n, s]) =>
+        (['W', 'id', 'vgs'] as const).map((q) => [`${i} ${n}.${q}`, s[q]] as const),
+      ),
+    );
+    const messages = all.flatMap((r) => (r.warnings ?? []).map((w) => w.message)).sort();
+    return [new Map([...Object.entries(res.values), ...sizes]), [res.verdict?.verdict, messages]];
+  };
+  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))('%s', (path, doc) => {
+    const now = file(reversed(converted(path, doc)));
+    ofLibrary(path, doc).forEach((res, i) => {
+      const [[was, said], [is, saidNow]] = [saidBy(res), saidBy(now[i])];
+      expect(saidNow).toEqual(said);
+      expect([...is.keys()].sort()).toEqual([...was.keys()].sort());
+      const far = [...was].filter(
+        ([n, x]) => Number.isFinite(x) && !(apart(x, is.get(n)!) <= 1e-9),
+      );
+      expect(far).toEqual([]);
+    });
+  });
+});
 
 describe('a library sheet at another condition and at its range ends', () => {
   const sheets = libraryEntries().map(({ path, doc }) => [path, doc] as const);
@@ -50,7 +97,7 @@ describe('a library sheet at another condition and at its range ends', () => {
   it.each(sheets.filter(([path]) => !NODE_SEARCH.includes(path)))(
     'has the currents and voltages of the earlier format: %s',
     (path, doc) => {
-      const [was, is] = [doc, readSheet(converted(path, doc)).lines!].map(runs);
+      const [was, is] = [runs(doc), ofLibrary(path, doc)];
       const far: string[] = [];
       const compare = (at: string, a: SheetResult | RangeEndReport, b: typeof a): void => {
         const [old, now] = [a, b].map((r) => sizesOf(r as SheetResult));
@@ -77,7 +124,7 @@ describe('a library sheet at another condition and at its range ends', () => {
   it.each(sheets.filter(([path]) => NODE_SEARCH.includes(path)))(
     'names a node where several voltages depend on one another: %s',
     (path, doc) => {
-      const [, ss] = file(converted(path, doc));
+      const [, ss] = ofLibrary(path, doc);
       expect(ss.verdict?.verdict).toBe('undetermined');
       expect(ss.warnings.find((w) => w.severity === 'error')!.message).toMatch(/V\(\w+\)/);
     },
