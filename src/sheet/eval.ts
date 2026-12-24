@@ -80,6 +80,7 @@ import {
   belowOf,
   formatOf,
   isLine,
+  isUnsupported,
   linesOf,
   membersOf,
   placeOf,
@@ -300,6 +301,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
       waits: (path, name) => {
         const [block] = splitProvide(name) ?? [];
         const level = levels.get(path);
+        if (level && !isLine(level.at) && isUnsupported(level.at, block)) return true;
         const member = level?.place.members.find((m) => m.name === block);
         // The graph has no level for a block without a sheet, nor for one nested too deep.
         return !!level && !!member && (!belowOf(member) || level.depth >= MAX_BLOCK_DEPTH);

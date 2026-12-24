@@ -270,6 +270,27 @@ describe('the checks of a sheet file', () => {
     expect(said(linesIn({ ...sheet, blocks: [...sheet.blocks!, copy] }))).toEqual([]);
   });
 
+  it('take the nodes of a part that is not supported as they are', () => {
+    const kind = 'unsupported' as const;
+    const withParts = (...elements: NonNullable<FileSheet['elements']>) =>
+      linesIn({ ...file(), imposed: { out: 'V_out', bias: 0.7 }, elements });
+    // One terminal is enough at `nc`, because what the part needs there is not known.
+    const q1 = { name: 'Q1', kind, nodes: { c: 'out', b: 'bias', e: 'nc' } };
+    expect(said(withParts(q1))).toEqual([]);
+    expect(said(withParts({ ...q1, nodes: { ...q1.nodes, b: 'bais' } }))).toEqual([
+      'levels: levels holds node bias, which no terminal, component or port of this sheet names',
+    ]);
+    expect(said(withParts(q1, q1))).toEqual(['elements: part "Q1": the name is used twice']);
+  });
+
+  it('lead from a part that is not supported to its place in the file', () => {
+    const nodes = { c: 'out', e: 'gnd' };
+    const sheet = { ...file(), elements: [{ name: 'Q1', kind: 'unsupported' as const, nodes }] };
+    const placed = (name: string) => entryOfItem(linesIn(sheet), { kind: 'part', path: [], name });
+    expect(pathOf(sheet, placed('Q1')!)).toEqual(['elements', 0]);
+    expect(placed('Q2')).toBeUndefined();
+  });
+
   it('leave the number of statements of a transistor to the whole circuit', () => {
     // Kirchhoff's laws can give the current and the drain voltage.
     const sheet = file();

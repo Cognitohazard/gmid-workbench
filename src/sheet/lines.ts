@@ -121,6 +121,10 @@ export interface UnsupportedPart {
   readonly nodes: Readonly<Record<string, string>>;
 }
 
+/** Whether the sheet has a part of that name that is not supported. */
+export const isUnsupported = (sheet: LinedSheet, name: string | undefined): boolean =>
+  !!sheet.unsupported?.some((p) => p.name === name);
+
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
   params: LinedVar[];

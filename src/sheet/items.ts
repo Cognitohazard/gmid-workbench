@@ -45,6 +45,7 @@ import {
   assignments,
   belowOf,
   isLine,
+  isUnsupported,
   membersOf,
   openedOf,
   placeOf,
@@ -117,19 +118,34 @@ export const structureCause = (
   },
 });
 
+/** Whether a sheet has a part of that name that is not supported. */
+const isPart = (at: At | undefined, name: string | undefined): boolean =>
+  !!at && !isLine(at) && isUnsupported(at, name);
+
 /** The item a withheld name traces back to (SheetResult.withheld): the sheet's own, where the
- *  structure gate withheld it; the device; a param of this sheet; or a block's sheet. A param that
- *  has a number is no cause, so the name is then a block's. */
+ *  structure gate withheld it; the device; a part that is not supported, here or in a block; a param of
+ *  this sheet; or a block's sheet. A param that has a number is no cause, so the name is then a
+ *  block's. */
 function refOfCause(at: At, res: SheetResult, cause: string): ItemRef {
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
   if (cause === OWN_DEVICE) return { kind: 'device', path: [], name: OWN_DEVICE };
+  const path = cause.split(PATH_SEP);
+  const last = path.pop();
+  if (isPart(sheetIn(at, path), last)) return { kind: 'part', path, name: last! };
   const p = Object.hasOwn(res.values, cause)
     ? undefined
     : placeOf(at).params.find((q) => q.name === cause);
   return p
     ? { kind: paramKind(p), path: [], name: cause }
-    : { kind: 'sheet', path: cause.split('.'), name: '' };
+    : { kind: 'sheet', path: cause.split(PATH_SEP), name: '' };
 }
+
+/** The sheet or the transistor that a path of block names leads to. */
+const sheetIn = (at: At, path: readonly string[]): At | undefined =>
+  path.reduce<At | undefined>((sheet, name) => {
+    const member = sheet && placeOf(sheet).members.find((m) => m.name === name);
+    return member && belowOf(member);
+  }, at);
 
 const itemIn = (items: readonly Item[], ref: ItemRef): Item | undefined =>
   items.find(
@@ -254,6 +270,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       (twice.length
         ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
         : { kind: 'sheet', path: [], name: '', status: 'ok' }),
+    ...(isLine(at) ? [] : (at.unsupported ?? [])).map(({ name }): Item => ({
+      kind: 'part',
+      path: [],
+      name,
+      status: 'failed',
+      cause: { kind: 'not-supported', data: {} },
+    })),
   ];
   const withheldOn = (name: string): WithheldOn[] | undefined => {
     const c = res.withheld?.[name];
@@ -457,10 +480,17 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     );
   }
   for (const name of calculated.keys()) list(name);
-  // In the order of the file: the sheet, its params, its device and its equations.
+  // In the order of the file: the sheet, its params, its device and its equations, and then its parts
+  // that are not supported.
   const names = [...params, { name: OWN_DEVICE }, ...equations].map((x) => x.name);
   const rank = (i: Item): number =>
-    i.kind === 'sheet' ? -1 : i.kind === 'device' ? params.length : names.indexOf(i.name);
+    i.kind === 'sheet'
+      ? -1
+      : i.kind === 'device'
+        ? params.length
+        : i.kind === 'part'
+          ? names.length
+          : names.indexOf(i.name);
   out.sort((a, b) => rank(a) - rank(b));
 
   // The requirements: one item for each id, so a check written twice under one id is one item,
@@ -600,6 +630,7 @@ function readerOf(
   // A name that a block provides and has no value for is declared: the block lists it.
   const declared = (n: string): boolean =>
     meaning(n).kind !== 'nothing' ||
+    isPart(sheet, splitProvide(n)?.[0]) ||
     meaning(n).blocks.length > 0 ||
     Object.hasOwn(res.values, n) ||
     Object.hasOwn(res.withheld ?? {}, n);
@@ -631,6 +662,7 @@ function readerOf(
     // A name that has no number though what it stands for has one is a quantity of the device.
     if (i && i.status !== 'ok') return i;
     const block = splitProvide(n)?.[0];
+    if (block && isPart(sheet, block)) return find({ kind: 'part', path: [], name: block });
     return (
       tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
     );
@@ -1114,6 +1146,9 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     return { kind: 'sheet', path: [''], name: '' };
   const parts = (location ?? '').split('.').filter(Boolean);
   const path: string[] = [];
+  const above = parts.slice(0, -1);
+  if (sheet && isPart(sheetIn(sheet, above), parts.at(-1)))
+    return { kind: 'part', path: above, name: parts.at(-1)! };
   let at = sheet && placeOf(sheet);
   for (;;) {
     const member = at?.members.find((m) => parts.length && m.name === parts[0]);
@@ -1150,6 +1185,8 @@ export function entryOfItem(
     [at, within] = [member.doc, `${within}${part}${PATH_SEP}`];
   }
   if (kind === 'sheet' || kind === 'device') return undefined;
+  if (kind === 'part')
+    return isUnsupported(at, name) ? { sheet: within, list: 'elements', name } : undefined;
   if (kind === 'requirement')
     return at.checks.some((c) => c.id === name)
       ? { sheet: within, list: 'checks', name }
@@ -1588,6 +1625,7 @@ const ITEM_RULE: Readonly<Record<ItemKind, string>> = {
   search: 'sheet-solve',
   requirement: 'sheet-nonfinite',
   sheet: 'sheet-block-param',
+  part: 'sheet-part',
 };
 
 /** The rules of the findings that say why an item failed: those, and the structure gate's. */
