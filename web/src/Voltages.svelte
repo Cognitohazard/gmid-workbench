@@ -367,6 +367,10 @@
   }
 
   /* ---------- The picture */
+  /* Its layers stay under the head of the panel, which is fixed while the page scrolls. */
+  .frame {
+    isolation: isolate;
+  }
   .scroll {
     overflow-x: auto;
   }
