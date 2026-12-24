@@ -44,6 +44,7 @@ Run these locally on the head you push, and report the results:
 | Types | `npm run typecheck` (root) | every change |
 | Lint | `npm run lint` (root) | every change |
 | Format | `npm run format:check` (root) | every change |
+| Structure | `npm run structure` (root), after `npm ci` in both the root and `web/` | every change |
 | Svelte | `npm run check` (`web/`), zero errors and zero warnings | every change |
 | Offline build | `npm run build` (`web/`) | every change |
 | Core tests | `npm test` (root) | any change under `src/`, `drawing/`, `sheets/`, `data/`, `scripts/`, `tools/`, or to the root build files |
@@ -101,7 +102,7 @@ read as a pass of the full suite.
 
 | Tier | Runs on | Runs |
 | --- | --- | --- |
-| Quick | every push to a pull request | typecheck, lint, format check, `svelte-check`, the offline build, and the core tests when the change touches what they read |
+| Quick | every push to a pull request | typecheck, lint, format check, the check of the code structure, `svelte-check`, the offline build, and the core tests when the change touches what they read |
 | Full | every push to `main`; a pull request from a batch branch (`claude/batch-*`); a pull request labelled `full-ci` | everything in the quick tier, the core tests always, and the whole browser suite |
 
 The `full-ci` label runs the full tier on a single pull request. Use it only when a change must be

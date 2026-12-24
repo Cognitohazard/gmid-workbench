@@ -27,6 +27,7 @@ Core (run from the repository root):
 - `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it.
 - `npm run lint` — ESLint on `src/`, `drawing/src/`, `web/src/` and `web/e2e/`
 - `npm run format:check` — Prettier check. `npm run format` fixes the format.
+- `npm run structure` — refuses an import from a higher layer, a new circle of imports, and code that nothing uses
 
 Web (run from `web/`):
 
@@ -125,6 +126,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   Do not add a mechanism that a designer does not recognize.
 
 - **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns, because Svelte then does no work when the chart draws or the cursor moves, which happens up to 60 times a second.
+- **A file imports only from its own layer and from the layers below it.** `scripts/layers.mjs` lists the layers and the cases that stay allowed.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
 - **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result says so. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
 - **Withhold what is not determined.** Sometimes a sheet has a structural problem. The engine then evaluates and shows everything that the problem does not touch. It withholds everything that depends on the problem, and it never shows a stored or default value in its place. The verdict is undetermined, and the result names the problem and its fix. The app and a script get the same result.
