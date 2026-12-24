@@ -1483,6 +1483,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-follow-on': 'never-an-error',
   'sheet-ideal-current': 'never-an-error',
   'sheet-ideal-bias': 'never-an-error',
+  'sheet-typed-read': 'never-an-error',
   'sheet-noise-form': 'never-an-error',
   'sheet-passthrough': 'never-an-error',
   'sheet-imposed': 'never-an-error',

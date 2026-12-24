@@ -20,6 +20,7 @@ import { channelLookup, evaluateLines } from '../sheet/eval';
 import { belowOf, isLine, mapMembers, type LinedSheet } from '../sheet/lines';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import { openedSheet } from '../sheet/resolve';
+import { atRangeEnd } from '../sheet/sized';
 import { hasDesign } from '../sheet/states';
 import { childPath } from '../sheet/types';
 import { sameCondition } from '../condition';
@@ -97,7 +98,8 @@ export function evaluateHeld(
     const t = design.tables.get(device);
     return t && tables(device, t);
   };
-  return evaluateLines(withParams(design.sheet, set), give(OWN_DEVICE), give, {
+  const sheet = withParams(atRangeEnd(design.sheet, set), set);
+  return evaluateLines(sheet, give(OWN_DEVICE), give, {
     cornerCheck: true,
     operatingPoint: true,
     settings: design.settings,
