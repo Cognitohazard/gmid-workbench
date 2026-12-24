@@ -102,6 +102,11 @@ export class Sums {
     );
   }
 
+  /** Whether a product is positive wherever its terms are. */
+  isPositive({ k, of }: Product): boolean {
+    return k > 0 && ![...of.keys()].some((f) => this.parts.get(f)?.some((t) => t.k < 0));
+  }
+
   /** The differences that all of some products are multiplied by, which can each be zero. A difference is
    *  a sum with parts of both signs: what it adds up, and what it takes away. */
   differences(terms: readonly Product[]): (readonly [readonly Product[], readonly Product[]])[] {

@@ -21,7 +21,7 @@ import {
 import { REF } from './flat';
 import type { Forms } from './forms';
 import { add, atomPoly, replaced, scale, type Poly } from './linear';
-import { productOf, type Product } from './products';
+import { productOf, times, type Product, type Sums } from './products';
 import type { Level } from './structure';
 import {
   STATEMENT_KINDS,
@@ -66,6 +66,8 @@ export const isVoltage = (s: Statement): s is VoltageStatement => 'kind' in s;
 export interface Equality extends Pick<Written, 'at' | 'binds' | 'scalars'> {
   readonly lhs: string;
   readonly rhs: string;
+  /** The left side, where it is a ratio that can't be zero or negative and the right side is one. */
+  readonly ratio?: Product;
 }
 
 /** What gives each node its voltage and each branch its current, and what is left over. */
@@ -86,6 +88,8 @@ export interface NodePlan {
   /** What such a search has to meet: what the sheet and Kirchhoff's current law say of the values, and
    *  what gives none of them. */
   readonly unmet: readonly Equality[];
+  /** The sums that stand in the ratios of `unmet`. */
+  readonly sums: Sums;
 }
 
 /** A value that a sheet searches for, so that a sum of currents is zero, and that a typed current reads.
@@ -292,18 +296,16 @@ export function chooseGivers(
   const flows = new FlowSystem(laws, lines, ids);
   /** What Kirchhoff's current law and ratios of current densities say about each current that they give. */
   const said = new Map<string, Row>();
-  const product = (p: Product): Written => {
-    const { binds, nameOf } = namer();
-    return { expr: flows.sums.write(p, nameOf), at: '', binds };
-  };
+  const { sums } = flows;
+  const product = (p: Product): Written => writtenAs(p, sums);
   /** What a search has to meet, as an equality. The size of a transistor goes to zero with its current,
    *  so two sizes are compared as a ratio. */
   const balanced = (x: Balance): Equality | undefined => {
     if ('currents' in x) return balanceOf(x.currents);
-    const said = 'ratio' in x ? product(x.ratio) : plainVoltage(x.width.form, ids);
+    if ('ratio' in x) return isOne(x.ratio, sums);
+    const said = plainVoltage(x.width.form, ids);
     if (!said) return undefined;
     const { expr, ...rest } = said;
-    if ('ratio' in x) return { ...rest, lhs: expr, rhs: '1' };
     const own = nameFor(x.width.W, new Set(Object.keys(rest.binds)));
     return {
       ...rest,
@@ -598,7 +600,7 @@ export function chooseGivers(
     const tabled = new Map<string, Row>();
     for (const { id, density } of lines.filter(isByNodes)) {
       const own = said.get(id);
-      if (!own || flows.sums.termsOf(flows.valueOf(own)).has(density)) continue;
+      if (!own || sums.termsOf(flows.valueOf(own)).has(density)) continue;
       tabled.set(id, own);
       for (const of of [amounts, said, branches]) of.delete(id);
     }
@@ -622,6 +624,7 @@ export function chooseGivers(
         ...equalities.flatMap(({ s, sides }) => (used.has(s) ? [] : [equalityOf(...sides)])),
         ...flows.unmet(known, amounts, said, tabled).flatMap((x) => balanced(x) ?? []),
       ],
+      sums,
       waits: [
         ...wires.filter((w) => !givers.has(w)).map(nodeId),
         ...finds.flatMap(({ id }) => (known.has(id) ? [] : [id])),
@@ -646,9 +649,20 @@ export function chooseGivers(
     }
   }
   if (sharesBy.size < shares.length) return undefined;
-  const open = { searched: [], unmet: [], waits: [] };
+  const open = { searched: [], unmet: [], sums, waits: [] };
   return { givers, currents: branches, shares: sharesBy, left: rest, ids, ...open };
 }
+
+const writtenAs = (p: Product, sums: Sums): Written => {
+  const { binds, nameOf } = namer();
+  return { expr: sums.write(p, nameOf), at: '', binds };
+};
+
+/** That a ratio is one. */
+export const isOne = (ratio: Product, sums: Sums): Equality => {
+  const { expr, ...rest } = writtenAs(ratio, sums);
+  return { ...rest, lhs: expr, rhs: '1', ...(sums.isPositive(ratio) && { ratio }) };
+};
 
 /** The voltage between the two nodes of a statement, beside what the statement says. */
 function differenceOf({ a, b }: VoltageStatement, beside: Written): Written {
@@ -687,9 +701,11 @@ function balanceOf(row: Poly): Equality {
   const over = all.filter((x) => !under.includes(x));
   const [plus, minus] = [1, -1].map((k) => sum(over.filter(([, c]) => c * sign * k > 0)));
   const top = minus ? `${plus || 0} - (${minus})` : plus;
-  return under.length
-    ? { lhs: `(${top})/(${sum(under)})`, rhs: '1', at: '', binds }
-    : { lhs: top, rhs: '0', at: '', binds };
+  if (!under.length) return { lhs: top, rhs: '0', at: '', binds };
+  const [[x, a], [y, b]] = [over[0] ?? ['', 0], under[0]];
+  const isPair = all.length === 2 && isOfDevice(x);
+  const ratio = isPair && times(productOf([x], Math.abs(a)), productOf([y], Math.abs(b)), -1);
+  return { lhs: `(${top})/(${sum(under)})`, rhs: '1', at: '', binds, ...(ratio && { ratio }) };
 }
 
 /** How many quantities an expression reads. */
