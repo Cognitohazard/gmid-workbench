@@ -1,0 +1,150 @@
+// Which transistors take their sizes from another one, and the word for each group of them.
+
+import { describe, expect, it } from 'vitest';
+import type { FileSheet, FileTransistor } from './form';
+import { example } from './file.fixtures';
+import { sheetFromNetlist } from './fromnetlist';
+import { LDO } from './fromnetlist.fixtures';
+import { untie } from './change';
+import { lengthTie, tiedGroups, widthTie } from './ties';
+
+/** Each group with the names of its transistors, and what each one takes from another. */
+function groupsOf(file: FileSheet): (readonly [string | undefined, ...string[]])[] {
+  const all = file.transistors!;
+  return tiedGroups(file).map(({ kind, members }) => [
+    kind,
+    ...members.map((i) => {
+      const { of, times } = widthTie(file, i) ?? {};
+      const width = of && `W ${times ? `${times}x` : ''}${of}`;
+      const length = lengthTie(file, i) && `L ${lengthTie(file, i)}`;
+      return [all[i].name, length, width].filter(Boolean).join(', ');
+    }),
+  ]);
+}
+
+const n = (name: string, d: string, g: string, s: string, sizes: object): FileTransistor => ({
+  ...{ name, type: 'n', d, g, s, b: 'gnd' },
+  ...sizes,
+});
+const sheet = (...transistors: FileTransistor[]): FileSheet => ({
+  formatVersion: 3,
+  title: 't',
+  params: [
+    { name: 'L_M1', owner: 'choice', value: 1e-6, unit: 'm' },
+    { name: 'k', owner: 'choice', value: 3 },
+  ],
+  transistors,
+});
+
+describe('the ties of a sheet', () => {
+  it('groups the mirrors and the pair of an LDO', () => {
+    expect(groupsOf(sheetFromNetlist(LDO).file!)).toEqual([
+      ['current mirror', 'M0', 'M9, L M0, W 4xM0'],
+      ['matched pair', 'M1', 'M2, L M1, W M1'],
+      ['current mirrors, matched', 'M3', 'M4, L M3, W M3', 'M5, L M3, W 2xM3', 'M6, L M4, W 2xM4'],
+      ['current mirror', 'M7', 'M8, L M7, W M7'],
+      [undefined, 'MP'],
+    ]);
+  });
+
+  it('leaves out a width that comes from a block', () => {
+    expect(groupsOf(example('five-transistor-ota'))).toEqual([
+      [undefined, 'tail'],
+      ['matched pair', 'in', 'inr, L in, W in'],
+      ['current mirror', 'ldr', 'ld, L ldr, W ldr'],
+    ]);
+  });
+
+  it('reads a second placement, a factor with a name and a length alone', () => {
+    const file = sheet(
+      n('M1', 'a', 'a', 'gnd', { L: 'L_M1', gm_id: 12 }),
+      n('M2', 'b', 'a', 'gnd', { L: 'M1.L', W: 'k * M1.W' }),
+      { name: 'M3', type: 'n', d: 'c', g: 'b', s: 'gnd', b: 'gnd', placed: 'M1' },
+      n('M4', 'c', 'd', 'gnd', { L: 'L_M1', W: '2*(M1.W + M2.W)' }),
+    );
+    expect(groupsOf(file)).toEqual([
+      ['current mirrors, matched', 'M1', 'M2, L M1, W kxM1', 'M3, L M1, W M1'],
+      [undefined, 'M4, L M1'],
+    ]);
+  });
+
+  it('says only that the size is the same where the connections show no reason', () => {
+    const [a, b] = [
+      { L: 'L_M1', W: 2e-6 },
+      { L: 'L_M1', W: 'M1.W' },
+    ];
+    const wired = sheet(n('M1', 'a', 'b', 'gnd', a), n('M2', 'b', 'c', 'x', b));
+    expect(tiedGroups(wired)).toEqual([{ members: [0, 1], kind: 'same size' }]);
+    const loose = sheet({ name: 'M1', type: 'n', ...a }, { name: 'M2', type: 'n', ...b });
+    expect(tiedGroups(loose)).toEqual([{ members: [0, 1], kind: 'same size' }]);
+  });
+
+  it('ends at transistors that take their widths from each other', () => {
+    const round = sheet(
+      n('M1', 'a', 'a', 'gnd', { L: 1e-6, W: '2*M2.W' }),
+      n('M2', 'b', 'a', 'gnd', { L: 1e-6, W: 'M1.W' }),
+    );
+    expect(tiedGroups(round).map((g) => g.members)).toEqual([[0, 1]]);
+    expect(tiedGroups({ ...round, transistors: [{}, null] as never })).toHaveLength(2);
+  });
+});
+
+describe('a transistor that is untied', () => {
+  /** The statements of a transistor, with the number of each value in place of its name. */
+  const statesOf = (file: FileSheet, index: number): Record<string, unknown> => {
+    const value = (x: unknown): unknown => file.params?.find((p) => p.name === x)?.value ?? x;
+    return Object.fromEntries(
+      Object.entries(file.transistors![index])
+        .filter(([key]) => !['name', 'type', 'd', 'g', 's', 'b'].includes(key))
+        .map(([key, x]) => [key, value(x)]),
+    );
+  };
+  const after = (file: FileSheet, ...indices: number[]): FileSheet => {
+    const change = untie(file, indices);
+    if ('refused' in change) throw new Error(change.refused);
+    return change.file;
+  };
+
+  it('starts with the sizes that it had, in fields of its own', () => {
+    const file = sheet(
+      n('M1', 'a', 'a', 'gnd', { L: 'L_M1', gm_id: 12, vds: 0.6 }),
+      n('M2', 'b', 'a', 'gnd', { L: 'L_M1', W: '4*M1.W' }),
+      n('M3', 'c', 'a', 'gnd', { L: 2e-6, W: 'M2.W' }),
+    );
+    const next = after(file, 0, 1, 2);
+    expect([0, 1, 2].map((i) => statesOf(next, i))).toEqual([
+      { L: 1e-6, gm_id: 12, vds: 0.6 },
+      { L: 1e-6, gm_id: 12 },
+      { L: 2e-6, gm_id: 12 },
+    ]);
+    expect(next.transistors!.map((t) => 'L' in t && t.L)).toEqual(['L_M1', 'L_M2', 2e-6]);
+    expect(tiedGroups(next).map((g) => g.members)).toEqual([[0], [1], [2]]);
+    // The length of one no longer moves the other one.
+    expect([0, 1].map((i) => lengthTie(next, i))).toEqual([undefined, undefined]);
+  });
+
+  it('takes the factor of the tie for a quantity that grows with the width', () => {
+    const file = sheet(
+      n('M1', 'a', 'a', 'gnd', { L: 'L_M1', W: 2e-6, id: 'I_ref + 1u' }),
+      n('M2', 'b', 'a', 'gnd', { L: 'L_M1', W: '4*M1.W' }),
+      n('M3', 'c', 'a', 'gnd', { L: 'L_M1', W: 'k*M2.W' }),
+    );
+    const next = after(file, 1, 2);
+    expect(statesOf(next, 1)).toEqual({ L: 1e-6, W: 8e-6, id: '4*(I_ref + 1u)' });
+    expect(statesOf(next, 2)).toEqual({ L: 1e-6, W: 'k*4*0.000002', id: 'k*4*(I_ref + 1u)' });
+  });
+
+  it('keeps what a second placement had from the first, and leaves an open field open', () => {
+    const file = sheet(n('M1', 'a', 'a', 'gnd', { L: 'L_M1', region: 'triode' }), {
+      name: 'M3',
+      type: 'n',
+      d: 'c',
+      g: 'b',
+      s: 'gnd',
+      b: 'gnd',
+      placed: 'M1',
+    });
+    expect(statesOf(after(file, 1), 1)).toEqual({ L: 1e-6, region: 'triode' });
+    expect(after(file, 0)).toEqual(file);
+  });
+});

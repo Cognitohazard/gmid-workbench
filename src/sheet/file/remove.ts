@@ -66,7 +66,7 @@ function withHeir(
 }
 
 /** What a transistor states about its place in the circuit and not about its size. */
-const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
+export const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
 
 /**
  * The sheet without a transistor. Another one that has its size takes over what sizes it: the length, the

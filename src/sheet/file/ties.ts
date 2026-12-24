@@ -1,0 +1,218 @@
+// Which transistors of a sheet take their sizes from another one, and why they do: the outputs of a
+// current mirror, the two sides of a matched pair, or only the same size.
+//
+// A tie is what the file states: a width such as `4*M0.W`, a length that another transistor states, or a
+// second placement. Pure; zero DOM.
+
+import { grouped, matchesOf, type PlacedTransistor } from '../matched';
+import { isSupply } from '../flat';
+import { unionFind } from '../nodes';
+import { isOfPoint } from '../relations';
+import { TERMINALS } from '../types';
+import { at, entryOf, listOf, stated, withEntry } from './entries';
+import { fieldAt, ownName, unitsIn, withNamed } from './fields';
+import {
+  QUANTITIES,
+  type FileParam,
+  type FilePlaced,
+  type FileSheet,
+  type FileSized,
+} from './form';
+import { OF_ITS_PLACE } from './remove';
+import { rounded } from './scale';
+import { quantityField, type TypedNumber } from './typed';
+
+/** A width that is taken from another transistor, `times` as wide. */
+export interface WidthTie {
+  readonly of: string;
+  /** The factor as the file writes it. Absent where the two widths are equal. */
+  readonly times?: string;
+}
+
+const WIDTH = /^\s*(?:([A-Za-z_]\w*|\d+\.?\d*|\.\d+)\s*\*\s*)?([A-Za-z_]\w*)\.W\s*$/;
+
+type AnyTransistor = Partial<FileSized & FilePlaced>;
+const transistorsOf = (file: FileSheet): AnyTransistor[] => listOf(file, 'transistors');
+
+/** The transistor from which the one at `index` takes its width, or undefined where it takes it from
+ *  none. An expression that reads more than one factor and one width is no tie. */
+export function widthTie(file: FileSheet, index: number): WidthTie | undefined {
+  const { name, placed, W } = transistorsOf(file)[index] ?? {};
+  const [, times, of] = typeof placed === 'string' ? [, , placed] : (WIDTH.exec(String(W)) ?? []);
+  const isOther =
+    of !== undefined && of !== name && entryOf(file, 'part', of)?.[0] === 'transistors';
+  return isOther
+    ? { of, ...(times === undefined || Number(times) === 1 ? {} : { times }) }
+    : undefined;
+}
+
+/** Whether the transistor at `index` takes its width from the one at `from`, also through others. */
+function follows(file: FileSheet, index: number, from: number): boolean {
+  const all = transistorsOf(file);
+  const seen = new Set<number>();
+  for (let i = index; i >= 0 && !seen.has(i);) {
+    seen.add(i);
+    const tie = widthTie(file, i);
+    i = tie ? all.findIndex((t) => t.name === tie.of) : -1;
+    if (i === from) return true;
+  }
+  return false;
+}
+
+/**
+ * The transistor from which the one at `index` takes its length, or undefined where the length is its
+ * own. Transistors that read one named length share it. It belongs to the one that also gives the width,
+ * then to the one that the name is about, as `L_M1` is about M1, and else to the first of them.
+ */
+export function lengthTie(file: FileSheet, index: number): string | undefined {
+  const all = transistorsOf(file);
+  const { name, placed, L } = all[index] ?? {};
+  if (typeof placed === 'string') return placed;
+  if (typeof L !== 'string') return undefined;
+  const text = L.trim();
+  const direct = all.find((t) => t.name !== undefined && t.name !== name && text === `${t.name}.L`);
+  if (direct || entryOf(file, 'value', text)?.[0] !== 'params') return direct?.name;
+
+  const isOwn = (i: number): boolean => {
+    const path = ['transistors', i, 'L'];
+    const field = fieldAt(file, path);
+    return !!field && ownName(file, path, field) !== undefined;
+  };
+  const width = widthTie(file, index)?.of;
+  const peers = all.flatMap((t, i) =>
+    i !== index && t.name !== undefined && String(t.L).trim() === text && !follows(file, i, index)
+      ? [i]
+      : [],
+  );
+  const first =
+    peers.find((i) => all[i].name === width) ??
+    (isOwn(index) ? undefined : (peers.find(isOwn) ?? peers.find((i) => i < index)));
+  return first === undefined ? undefined : all[first].name;
+}
+
+/** Why some transistors have one size. */
+export type TiedKind = 'current mirror' | 'matched pair' | 'current mirrors, matched' | 'same size';
+
+/** Transistors that stand together, by their index in the list: one that states the sizes, and then each
+ *  that takes its width from it. A transistor alone has no `kind`. */
+export interface TiedGroup {
+  readonly members: readonly number[];
+  readonly kind?: TiedKind;
+}
+
+/** The transistors of a sheet in groups with one size, in the order of the list. */
+export function tiedGroups(file: FileSheet): TiedGroup[] {
+  const all = transistorsOf(file);
+  const ties = all.map((_, i) => widthTie(file, i));
+  const indexOf = new Map(all.map((t, i) => [t.name, i]));
+  const { find, union } = unionFind();
+  ties.forEach((tie, i) => tie && union(String(i), String(indexOf.get(tie.of))));
+  const groups = grouped(all.keys(), (i) => find(String(i)));
+
+  return [...groups.values()].map((group) => {
+    // Two transistors that take the width from each other have no first one.
+    const first = group.find((i) => !ties[i]) ?? group[0];
+    const members = [first, ...group.filter((i) => i !== first)];
+    return members.length > 1 ? { members, kind: kindOf(all, ties, members) } : { members };
+  });
+}
+
+function kindOf(
+  all: readonly AnyTransistor[],
+  ties: readonly (WidthTie | undefined)[],
+  members: readonly number[],
+): TiedKind {
+  const placed = (t: AnyTransistor): PlacedTransistor[] =>
+    (t.type === 'n' || t.type === 'p') && TERMINALS.every((k) => typeof t[k] === 'string')
+      ? [{ polarity: t.type, nodes: { d: t.d!, g: t.g!, s: t.s!, b: t.b! } }]
+      : [];
+  const wired = all.flatMap(placed);
+  if (members.some((i) => !placed(all[i]).length)) return 'same size';
+
+  /** The width of a member over the width of the first one, as far as the factors are numbers. */
+  const widthOf = (i: number, seen: readonly number[] = []): number => {
+    const tie = ties[i];
+    const next = all.findIndex((t) => t.name === tie?.of);
+    if (!tie || seen.includes(i)) return 1;
+    return Number(tie.times ?? 1) * widthOf(next, [...seen, i]);
+  };
+  const widths = members.map((i) => widthOf(i));
+  const matches = matchesOf(
+    members.flatMap((i) => placed(all[i])),
+    (node) => isSupply(node, wired),
+    (a, b) => widths[b] / widths[a],
+  );
+  const mirrors = matches.filter(({ kind }) => kind === 'mirror');
+  if (!mirrors.length) return matches.length ? 'matched pair' : 'same size';
+  const { find, union } = unionFind();
+  for (const { a, b } of mirrors) union(String(a), String(b));
+  return new Set(members.map((_, i) => find(String(i)))).size === 1
+    ? 'current mirror'
+    : 'current mirrors, matched';
+}
+
+/** What a statement says without the name that the file gives its number: the number, an expression, or
+ *  undefined where the value is open. */
+function saidBy(file: FileSheet, said: unknown): TypedNumber | string | undefined {
+  const definition = entryOf(file, 'value', said);
+  const param = definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
+  const value = param ? param.value : said;
+  if (typeof value !== 'number') return value === undefined ? undefined : String(value);
+  return { value, ...(param ? { units: unitsIn(param) } : {}) };
+}
+
+/** The product of some factors and an expression. */
+const product = (factors: readonly string[], expression: string): string =>
+  [
+    ...factors,
+    factors.length && !/^[\w.]+$/.test(expression) ? `(${expression})` : expression,
+  ].join('*');
+
+/** The transistor at the start of the ties of another one, and the factors on the way there. */
+function rootOf(file: FileSheet, index: number): { first: number; factors: string[] } {
+  const all = transistorsOf(file);
+  const factors: string[] = [];
+  const seen = new Set<number>();
+  let first = index;
+  for (let tie = widthTie(file, index); tie && !seen.has(first); tie = widthTie(file, first)) {
+    seen.add(first);
+    first = all.findIndex((t) => t.name === tie!.of);
+    if (tie.times !== undefined) factors.push(tie.times);
+  }
+  return { first, factors };
+}
+
+/**
+ * The sheet in which each transistor of `indices` states its own sizes. They start as those of the
+ * transistor that it was tied to, so the design stays near the one before. A quantity that grows with the
+ * width gets the factor of the tie.
+ */
+export function untied(file: FileSheet, indices: readonly number[]): FileSheet {
+  let next = file;
+  for (const i of indices.filter((i) => widthTie(file, i))) {
+    const { placed, ...own } = transistorsOf(file)[i];
+    const { first, factors } = rootOf(file, i);
+    const from = transistorsOf(file)[first];
+    const { device, region, headroom, simplifications } = from;
+    const shared = placed === undefined ? {} : { device, region, headroom, simplifications };
+    const { W: _, L, ...rest } = own;
+    const kept = lengthTie(file, i) === undefined ? { L } : {};
+    const path = ['transistors', i];
+    next = withEntry(next, path, stated(Object.entries({ ...rest, ...kept, ...shared })));
+    const states = (q: string): boolean => at(next, [...path, q]) !== undefined;
+    for (const q of QUANTITIES) {
+      const said = saidBy(file, OF_ITS_PLACE.has(q) || states(q) ? undefined : from[q]);
+      if (said === undefined) continue;
+      const by = isOfPoint(q) ? [] : factors;
+      const times = by.reduce((x, factor) => x * Number(factor), 1);
+      const way = [...path, q];
+      if (typeof said === 'string') next = withEntry(next, way, product(by, said));
+      else if (Number.isNaN(times)) next = withEntry(next, way, product(by, String(said.value)));
+      else {
+        const number = { ...said, value: rounded(said.value * times) };
+        next = withNamed(next, way, quantityField(String(own.name), q), number);
+      }
+    }
+  }
+  return next;
+}

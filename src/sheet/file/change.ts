@@ -63,6 +63,7 @@ import { reads, type NameKind } from './names';
 import { readSheet } from './read';
 import { without } from './remove';
 import type { EntryPath } from './text';
+import { untied } from './ties';
 import {
   componentField,
   freeName,
@@ -297,6 +298,10 @@ export function add<K extends keyof Lists>(
  */
 export const remove = (file: FileSheet, path: EntryPath): Change =>
   at(file, path) === undefined ? GONE : changed(file, without(file, path), path.slice(0, -1));
+
+/** Gives each transistor of `indices` that takes its sizes from another one sizes of its own (ties.ts). */
+export const untie = (file: FileSheet, indices: readonly number[]): Change =>
+  changed(file, untied(file, indices), ['transistors']);
 
 /**
  * Renames a value or an equation, a part or a node everywhere in the sheet, also in the expressions and
