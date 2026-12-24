@@ -101,6 +101,17 @@ export function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['p
   return leastHeadroomsOf(lines).find((h) => h.of?.name === name)?.id;
 }
 
+/** The number of an expression of the file, or undefined where `values` has no number for a name in it. */
+export function numberIn(expr: unknown, values: SheetResult['values']): number | undefined {
+  if (typeof expr === 'number') return expr;
+  try {
+    const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function fileValues(calculated: CalculatedFile): FileValues {
   const { counted, rows, result, key, runs, errors, pointName } = calculated;
   const { values } = result;
@@ -126,16 +137,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { unit: unit ?? rows.reader.unitOf(name), displayUnit };
   }
 
-  /** The number of an expression of the file. */
-  function evaluated(expr: unknown): number | undefined {
-    if (typeof expr === 'number') return expr;
-    try {
-      const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
-      return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-    } catch {
-      return undefined;
-    }
-  }
+  const evaluated = (expr: unknown): number | undefined => numberIn(expr, values);
 
   function valueFor(name: string): ShownValue | undefined {
     const v = numberOf(name);

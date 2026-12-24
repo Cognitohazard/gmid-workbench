@@ -28,9 +28,14 @@
     await tick();
     opener?.focus();
   }
+  /** Gives the cursor to the button where the one that had it has gone from the panel. */
+  async function withCursor(): Promise<void> {
+    await tick();
+    if (document.activeElement === document.body) opener?.focus();
+  }
   function onKeydown(e: KeyboardEvent): void {
     // Escape in an open list of the panel closes the list only.
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (!isOpen || e.key !== 'Escape' || e.defaultPrevented) return;
     e.preventDefault();
     void close();
   }
@@ -45,6 +50,7 @@
     : 'Store this design, to compare a later one with it'}
   onclick={() =>
     onKept(withKept(kept, $state.snapshot(counted.file) as sheetFile.FileSheet, Date.now()))}
+  onkeydown={onKeydown}
   data-keep>{isKept ? 'Kept' : 'Keep'}</button
 >
 <button
@@ -54,6 +60,7 @@
   title="Show this design beside another one"
   bind:this={opener}
   onclick={() => (isOpen = !isOpen)}
+  onkeydown={onKeydown}
   data-compare>Compare</button
 >
 {#if isOpen}
@@ -61,8 +68,14 @@
   <div class="under" onkeydown={onKeydown}>
     <Compare
       {...comparison}
-      {onUse}
-      onDelete={(design) => onKept(kept.filter((k) => k.at !== design.at))}
+      onUse={(file) => {
+        onUse(file);
+        void withCursor();
+      }}
+      onDelete={(design) => {
+        onKept(kept.filter((k) => k.at !== design.at));
+        void withCursor();
+      }}
       onNetlist={onNetlist &&
         (() => {
           isOpen = false;

@@ -4930,20 +4930,23 @@
 
 <!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
 {#snippet keepAndCompare()}
-  <KeepAndCompare
-    counted={host.counted!}
-    rows={rows!}
-    {runs}
-    isCalculating={firstRun}
-    before={host.before}
-    {kept}
-    onKept={onKept!}
-    sheets={open?.files ?? []}
-    {bench}
-    {refs}
-    onUse={(design) => host.make({ file: design, path: [] })}
-    onNetlist={wiring ? openNetlist : undefined}
-  />
+  <!-- Another sheet in this panel starts without the comparison of the one before. -->
+  {#key sheetSlot}
+    <KeepAndCompare
+      counted={host.counted!}
+      rows={rows!}
+      runs={answeredRun?.runs ?? []}
+      isCalculating={!answeredRun && evaluator.busy('run')}
+      before={host.before}
+      {kept}
+      onKept={onKept!}
+      sheets={open?.files ?? []}
+      {bench}
+      {refs}
+      onUse={(design) => host.make({ file: design, path: [] })}
+      onNetlist={wiring ? openNetlist : undefined}
+    />
+  {/key}
 {/snippet}
 
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result

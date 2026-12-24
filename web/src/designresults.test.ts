@@ -108,7 +108,7 @@ describe('the results of two designs', () => {
       [
         "A0 ≥ 15 | pass 19.88 at V_out = 700 mV | pass 19.88 at V_out = 700 mV | 0 %",
         "V(vdd) - V(out) | pass 700 mV (≥ 0.5) at V_out = 1.1 V | not asked",
-        "voltage range, asked | 700 mV to 1.1 V | 700 mV to 1.1 V",
+        "voltage range, asked | 0.7 to 1.1 V | 0.7 to 1.1 V",
         "supply current | 20 µA | 20 µA | 0 %",
         "gate area | 1.12 µm² | 1.12 µm² | 0 %",
       ]
@@ -125,6 +125,20 @@ describe('the results of two designs', () => {
       [false, true],
       [true, false],
     ]);
+  });
+
+  it('have the range that each of two sheets asks, also where an end is an expression', () => {
+    const { value } = params.find((p) => p.name === 'V_out') as { value: number };
+    const asked = (operatingRange: object): string => {
+      const other = designOf(withParam('V_out', { operatingRange }));
+      return inLine(resultRows(other, now, false).find((r) => r.nameHtml.includes('asked'))!);
+    };
+    expect(asked({ min: '0.8', max: '0.6*VDD' })).toContain('| 0.8 to 1.08 V | 0.7 to 1.1 V');
+    // An end that is left out is at the design point.
+    expect(value).toBe(0.9);
+    expect(asked({ max: 1 })).toContain('| 0.9 to 1 V |');
+    expect(asked({ min: 0.8, max: '2*nothing' })).toContain('| not calculated |');
+    expect(asked(undefined as never)).toContain('| not asked |');
   });
 
   it('are not calculated where the design has no number, without a part of the gate area', () => {

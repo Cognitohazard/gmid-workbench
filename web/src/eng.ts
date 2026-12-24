@@ -4,7 +4,10 @@
 import {
   UNIT_SPACE,
   displayConversion,
+  formatAxisTicks,
   formatDisplay,
+  formatPlainTicks,
+  isPureNumberUnit,
   marginText,
   millivoltText,
   parseDisplay,
@@ -17,6 +20,22 @@ import {
  *  values read side by side. */
 export const valueText = (v: number, unit?: string, display?: string, trailing = false): string =>
   formatDisplay(v, unit, display, true, false, trailing);
+
+/** A range with its unit written once, and with both ends in the prefix of the larger one: "0.7 to 1.1 V". */
+export function rangeText(
+  min: number,
+  max: number,
+  { unit, displayUnit }: { readonly unit?: string; readonly displayUnit?: string },
+): string {
+  const conversion = displayConversion(unit, displayUnit);
+  const ends = conversion ? [min, max].map(conversion.to) : [min, max];
+  const shown = conversion?.unit ?? unit;
+  if (isPureNumberUnit(shown)) return formatPlainTicks(ends, 4).join(' to ');
+  // Each end is a number and the prefix, and a zero has no prefix.
+  const said = formatAxisTicks(ends, 4).map((end) => (end ?? '').split(UNIT_SPACE));
+  const prefix = said.map((end) => end[1]).find(Boolean) ?? '';
+  return `${said.map(([number]) => number).join(' to ')}${UNIT_SPACE}${prefix}${spellUnit(shown!)}`;
+}
 
 /** How a field shows its value where nothing beside it gives the unit: "500 nm", "17.5" for a gm/ID.
  *  The space is an ordinary one, as in fieldText. */

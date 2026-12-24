@@ -63,6 +63,12 @@ test('a kept design stands beside the present one, with what differs and both re
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(bar('Compare')).toBeFocused();
+
+  // It does the same from the button that opened it.
+  await bar('Compare').click();
+  await expect(panel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
 });
 
 test('the list starts with the design before the last change where none is kept', async ({
@@ -105,6 +111,7 @@ test('a kept design gives the same results after a reload, and Undo takes back i
   await panel.getByRole('button', { name: 'delete', exact: true }).click();
   await expect(panel).toContainText('No design is kept');
   await expect(bar('Keep')).toHaveAttribute('aria-disabled', 'false');
+  await expect(bar('Compare')).toBeFocused();
 });
 
 test('another open sheet is compared by its requirements, without its choices', async ({
@@ -112,7 +119,8 @@ test('another open sheet is compared by its requirements, without its choices', 
 }) => {
   await open(page, whole());
   const sheet = whole({ gain: 15 });
-  const params = sheet.params.map((p) => (p.name === 'IB' ? { ...p, value: 5e-6 } : p));
+  const change = { IB: { value: 5e-6 }, V_vinp: { operatingRange: { min: '1', max: 1.3 } } };
+  const params = sheet.params.map((p) => ({ ...p, ...change[p.name as keyof typeof change] }));
   await loadSheetFile(page, { ...sheet, title: 'half the current', params });
   const { bar, panel, row, pick } = comparison(page);
   await bar('Compare').click();
@@ -122,6 +130,7 @@ test('another open sheet is compared by its requirements, without its choices', 
   await expect(row('Verdict')).toContainText(/feasible\s*non-compliant/);
   await expect(row('Av')).toContainText(/≥\s20\sdB.*≥\s23\.52\sdB/s);
   await expect(row('gate area')).toContainText('−50 %');
+  await expect(row('range, asked')).toContainText(/not asked\s+1\sto\s1\.3\sV/);
   await expect(panel.getByText('choices', { exact: true })).toHaveCount(0);
   await expect(panel.getByText('widths', { exact: true })).toHaveCount(0);
 });
@@ -146,6 +155,65 @@ test('both designs are checked at the conditions of the sheet, and a missing num
   await expect(row('Verdict')).toContainText(/feasible\s*undetermined/);
   await expect(row('Av')).toContainText('not calculated');
   await expect(row('gate area')).toContainText('not calculated');
+});
+
+test('a difference never comes from two sets of conditions, or from an earlier design', async ({
+  page,
+}) => {
+  const { type } = await open(page, whole(), [table(N), table(P), table(N, slow), table(P, slow)]);
+  const { sheet, bar, row, panel } = comparison(page);
+  await bar('Keep').click();
+  await type('gm/ID of M1', '15');
+  await bar('Compare').click();
+  await expect(row('Verdict')).toContainText(/feasible\s*feasible/);
+
+  // Every state of the row of the gain: the two values, then the difference.
+  await panel.evaluate((el) => {
+    const w = window as unknown as { seen: string[] };
+    w.seen = [];
+    const look = (): void => {
+      const cells = [...el.querySelectorAll('[data-verdicts], [data-result]')].slice(0, 3);
+      const gain = cells.find((r) => r.textContent?.includes('Av'));
+      const said = [cells[0], gain].map((r) =>
+        [...(r?.querySelectorAll('[role=cell]') ?? [])].map((c) =>
+          c.textContent?.replace(/\s+/g, ' ').trim(),
+        ),
+      );
+      const state = said.map((s) => s.join(' | ')).join(' || ');
+      if (w.seen.at(-1) !== state) w.seen.push(state);
+    };
+    look();
+    new MutationObserver(look).observe(el, {
+      ...{ subtree: true, childList: true, characterData: true, attributes: true },
+    });
+  });
+  /** What stood in the panel while `change` was calculated, and after that. */
+  const seen = async (change: () => Promise<void>): Promise<string[]> => {
+    await change();
+    await expect(panel).not.toContainText('calculating');
+    return page.evaluate(() => {
+      const w = window as unknown as { seen: string[] };
+      return w.seen.splice(0, w.seen.length - 1);
+    });
+  };
+  const last = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen[0]);
+  const changes = [
+    () => sheet.getByRole('button', { name: /^all conditions/ }).click(),
+    () => type('gm/ID of M1', '20'),
+  ];
+  for (const change of changes) {
+    const before = await last();
+    const [first, ...during] = await seen(change);
+    expect(first).toBe(before);
+    expect(await last()).not.toBe(before);
+    expect(during.length).toBeGreaterThan(0);
+    for (const state of during) {
+      expect(state).toContain('calculating');
+      // The old numbers stay without a mark and without a difference.
+      expect(state).toMatch(/\d dB \| .*\d dB \| $/);
+      expect(state).not.toMatch(/calculating \| calculating.*[✓✗]/);
+    }
+  }
 });
 
 test('the list opens the comparison with a netlist, and the cursor comes back', async ({

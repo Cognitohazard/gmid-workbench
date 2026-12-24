@@ -59,8 +59,9 @@
     /** The present design: its file, its rows, and its last calculation. */
     counted: CountedFile;
     rows: FileRows;
+    /** The runs of the present design as it is now. Empty while there are none. */
     runs: readonly ConditionRun[];
-    /** Whether the present design waits for its first calculation. */
+    /** Whether the present design is being calculated. */
     isCalculating: boolean;
     /** The design before the last change. */
     before?: sheetFile.FileSheet;
@@ -112,10 +113,17 @@
         label: name,
         nameHtml: escapeHtml(name),
         detailHtml: detail || 'no difference',
-        isApart: isOther && !choices[i - 1]?.isOther,
+        isApart: isOther && i > 0 && !choices[i - 1].isOther,
       };
     }),
-    ...(onNetlist ? [{ value: NETLIST, label: '', nameHtml: 'a netlist…', isApart: true }] : []),
+    ...(onNetlist
+      ? [
+          {
+            ...{ value: NETLIST, label: '', nameHtml: 'a netlist…' },
+            isApart: choices.length > 0,
+          },
+        ]
+      : []),
   ]);
   function pick(value: string): void {
     if (value === NETLIST) onNetlist?.();
@@ -151,23 +159,33 @@
       ? selectionRun(primary, other.counted.lines, paired?.selection ?? bench.corners)
       : undefined,
   );
+  /** Everything that the calculation reads. It is a new object when any of it changes, so an answer to
+   *  this object is about the inputs as they are now. */
+  const asking = $derived({
+    asked,
+    primary,
+    refs,
+    settings: solverSettings(),
+    tables: bench.revision,
+  });
   let answer = $state.raw<{ readonly to: unknown; readonly runs: readonly ConditionRun[] }>();
   $effect(() => {
-    if (!asked?.keys.length || !primary) {
+    const to = asking;
+    if (!to.asked?.keys.length || !to.primary) {
       evaluator.cancel('run');
       return;
     }
-    const { doc, keys, base } = asked;
+    const { doc, keys, base } = to.asked;
     evaluator.request(
-      { kind: 'run', doc, keys: [...keys], ...(base ? { base } : {}), settings: solverSettings() },
-      { bench, primary, refs, about: asked },
+      { kind: 'run', doc, keys: [...keys], ...(base ? { base } : {}), settings: to.settings },
+      { bench, primary: to.primary, refs: to.refs, about: to },
       (runs, from) => (answer = { to: from.about, runs }),
-      () => (answer = { to: asked, runs: [] }),
+      () => (answer = { to, runs: [] }),
     );
   });
   /** The runs of the other design. Undefined while they are calculated. */
   const otherRuns = $derived(
-    !asked?.keys.length ? [] : answer?.to === asked ? answer.runs : undefined,
+    !asked?.keys.length ? [] : answer?.to === asking ? answer.runs : undefined,
   );
 
   // ── The two columns
@@ -181,7 +199,23 @@
       present,
     ),
   );
+  /** Whether each of the two is being calculated. The two columns then stand at different conditions, or
+   *  one of them at an earlier change, so no row has a difference. */
   const waits = $derived([otherRuns === undefined, isCalculating] as const);
+  // What each column had before that. It stays in grey until the new numbers are there.
+  let lastOne: { readonly of: string; readonly design: Design } | undefined;
+  let lastNow: Design | undefined;
+  const shownOne = $derived.by(() => {
+    if (!one || !choice) return undefined;
+    if (waits[0]) return lastOne?.of === choice.value ? lastOne.design : one;
+    lastOne = { of: choice.value, design: one };
+    return one;
+  });
+  const shownNow = $derived.by(() => {
+    if (waits[1]) return lastNow ?? now;
+    if (now.result) lastNow = now;
+    return now;
+  });
   const heads = $derived.by((): [string, string] => {
     const names = [choice?.name ?? '', choice?.isOther ? counted.file.title : 'now'];
     const [a, b] = names.map((name, i) => {
@@ -210,13 +244,14 @@
   <span
     class="cell"
     role="cell"
-    title={'at' in cell && cell.at ? `worst at ${cell.at}` : undefined}
+    title={!isWaiting && 'at' in cell && cell.at ? `worst at ${cell.at}` : undefined}
   >
-    {#if isWaiting}<!-- The verdict says that the design is calculated. -->
-    {:else if 'missing' in cell}<span class="none">{cell.missing}</span>
+    {#if 'missing' in cell}
+      <!-- While the design is calculated, its verdict says so. -->
+      {#if !isWaiting || cell.missing === 'not asked'}<span class="none">{cell.missing}</span>{/if}
     {:else}
-      <span class="said">
-        {#if cell.status}
+      <span class="said" class:old={isWaiting}>
+        {#if cell.status && !isWaiting}
           {@const [look, glyph, words] = MARKS[cell.status]}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {/if}
@@ -254,7 +289,7 @@
   </div>
   {#if !choice}
     <p class="none">No design is kept, and the sheet has no change to compare with.</p>
-  {:else if !one}
+  {:else if !shownOne}
     <p class="none">This design can’t be read.</p>
   {:else}
     <div class="table" role="table" aria-label="{heads[0]} and {heads[1]}">
@@ -272,18 +307,20 @@
       {:else}<p class="none" data-no-difference>no difference</p>{/if}
       <div class="row" role="row" data-verdicts>
         <span class="name" role="rowheader">Verdict</span>
-        {@render verdict(one, waits[0])}
-        {@render verdict(now, waits[1])}
+        {@render verdict(shownOne, waits[0])}
+        {@render verdict(shownNow, waits[1])}
         <span role="cell"></span>
       </div>
       <div class="title" role="row">
         <span role="columnheader">results, each at its worst point</span>
       </div>
-      {#each resultRows(one, now, !choice.isOther) as row, i (i)}{@render result(row)}{/each}
+      {#each resultRows(shownOne, shownNow, !choice.isOther) as row, i (i)}{@render result(
+          row,
+        )}{/each}
       {#if !choice.isOther}
         <details class="widths" bind:open={hasWidths} data-widths>
           <summary>widths</summary>
-          {#if hasWidths}{#each widthRows(one, now) as row (row.nameHtml)}{@render result(
+          {#if hasWidths}{#each widthRows(shownOne, shownNow) as row (row.nameHtml)}{@render result(
                 row,
               )}{/each}{/if}
         </details>
@@ -341,7 +378,8 @@
   .difference,
   .title,
   .own,
-  .heads {
+  .heads,
+  .old {
     color: var(--muted);
   }
   .row {

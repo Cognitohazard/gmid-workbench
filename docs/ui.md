@@ -1462,8 +1462,8 @@ A kept design has no results. Both designs are calculated with the tables that a
 difference never comes from a table.
 
 `Compare` opens a panel under the bar (`Compare.svelte`). It is not a dialog, and it stays open while you
-change a row beside it. Escape closes it, and the cursor returns to the button. The list
-`Compare with` has these entries:
+change a row beside it. Escape in the panel or on the button closes it, and the cursor returns to the
+button. The list `Compare with` has these entries:
 
 - `before the last change` is the design that `Undo` gives back.
 - `kept 14:20` is a kept design with its time, and with its date where that is not today. The panel opens
@@ -1482,15 +1482,17 @@ The columns of the table are the other design, `now` and `difference`. The rows 
 - `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
   the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
   Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
-- `Verdict` has the word of each design in its colour. It says `calculating` until the numbers of that
-  design are there.
+- `Verdict` has the word of each design in its colour. It says `calculating` while that design is
+  calculated.
 - `results, each at its worst point` has each requirement with its mark. Its value is the one at the worst
   point that is checked, and pointing at the value names the point. The supply current and the gate area
   stand at the design point. `widths` opens the width of each transistor.
 
 These rules hold for the results (`designresults.ts`):
 
-- Both designs are checked at the conditions of the present sheet.
+- Both designs are checked at the conditions of the present sheet. A change of a design or of the
+  conditions starts a calculation. The column then keeps its earlier numbers in grey without a mark, and no
+  row has a difference until both designs are calculated.
 - The difference is in percent of the left column. A value in dB or in degrees has it in its own unit, and
   a headroom has it in millivolts. It never has a colour, because the table does not say which design is
   better.
@@ -1502,7 +1504,8 @@ These rules hold for the results (`designresults.ts`):
 Two different sheets have no list of differences. One line says that `each sheet has its own equations`,
 and the head of each column is the title of its sheet. The requirements pair by their names, and only
 where they have one unit. `not asked` stands where one of the sheets does not have the requirement. The
-ranges that each sheet must work over follow, as in `input range, asked`.
+ranges that each sheet must work over follow, as in `input range, asked`. A range has its unit once, as in
+`1 to 1.3 V`, and an end that is an expression has its calculated value.
 
 Two designs on two processes have the process in the heads of their columns. Each one is sized at the
 nominal condition of its own process, so `tt` can stand beside `typical`. The other conditions pair by

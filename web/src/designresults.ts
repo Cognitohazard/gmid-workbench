@@ -27,7 +27,7 @@ import {
   sheetFile,
 } from '@gmid/mostab-core';
 import { limitHtml } from './differences';
-import { differenceText } from './eng';
+import { differenceText, rangeText } from './eng';
 import { channelOf, devicePdk } from './families';
 import {
   fileRows,
@@ -38,7 +38,7 @@ import {
   type RequirementPoint,
   type RequirementRow,
 } from './filerows';
-import { checkAt, checkOf, fileValues, type FileValues } from './filevalues';
+import { checkAt, checkOf, fileValues, numberIn, type FileValues } from './filevalues';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { areaText } from './mapwords';
 import type { AnyVerdict } from './verdict';
@@ -290,25 +290,40 @@ function numberRow(
   return { nameHtml, one: cell(a), other: cell(b), ...(difference && { difference }) };
 }
 
-/** The ranges that two different sheets must work over, by what each range is of. */
-function rangeRows(one: Design, other: Design): ResultRow[] {
-  const rangesOf = ({ rows }: Design): Map<string, string> =>
-    new Map(rows.outside.flatMap((row) => rangeOf(row).map((text) => [row.word, text] as const)));
-  const [a, b] = [rangesOf(one), rangesOf(other)];
-  const cell = (html: string | undefined): ResultCell =>
-    html === undefined ? { missing: 'not asked' } : { html };
-  return [...new Set([...a.keys(), ...b.keys()])].map((word) => ({
-    nameHtml: `${escapeHtml(word)} range, asked`,
-    one: cell(a.get(word)),
-    other: cell(b.get(word)),
-  }));
+/** The range that a value outside the circuit must work over, or undefined where it has none. An end that
+ *  the file leaves out is at the value of the design point. */
+function rangeCell(
+  { counted: { file }, result }: Design,
+  { range, rangePath, field }: OutsideRow,
+): ResultCell | undefined {
+  if (!range || !rangePath) return undefined;
+  const at = (path: OutsideRow['path']): unknown => sheetFile.at(file, path);
+  const [min, max] = ['min', 'max'].map((end) =>
+    numberIn(
+      at([...rangePath, end]) ?? at([...rangePath.slice(0, -1), 'value']),
+      result?.values ?? {},
+    ),
+  );
+  if (min === undefined || max === undefined) return { missing: 'not calculated' };
+  return { html: escapeHtml(rangeText(min, max, field.units)) };
 }
 
-/** The range of a row outside the circuit as text, or none. An end that is left out is the design point. */
-function rangeOf({ range, field }: OutsideRow): string[] {
-  if (!range) return [];
-  const [min, max] = [range.min, range.max].map((end) => end.number ?? field.number ?? '?');
-  return [`${escapeHtml(min)} to ${escapeHtml(max)}`];
+/** The ranges that two different sheets must work over, by what each range is of. */
+function rangeRows(one: Design, other: Design): ResultRow[] {
+  const [a, b] = [one, other].map(
+    (design) =>
+      new Map(
+        design.rows.outside.flatMap((row) => {
+          const cell = rangeCell(design, row);
+          return cell ? [[row.word, cell] as const] : [];
+        }),
+      ),
+  );
+  return [...new Set([...a.keys(), ...b.keys()])].map((word) => ({
+    nameHtml: `${escapeHtml(word)} range, asked`,
+    one: a.get(word) ?? { missing: 'not asked' },
+    other: b.get(word) ?? { missing: 'not asked' },
+  }));
 }
 
 /** The rows of results of two designs: each requirement, then the supply current and the gate area at the
