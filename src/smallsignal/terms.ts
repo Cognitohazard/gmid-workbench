@@ -60,6 +60,10 @@ const WELL: FallbackNote = {
 const OPTIONAL = Object.keys(STAND_INS) as readonly Optional[];
 const isOptional = (name: TableCapacitance): name is Optional => Object.hasOwn(STAND_INS, name);
 
+/** Whether a capacitance can have either sign, so that the sign of `cgs` tells how the table writes it. The
+ *  table's value of every other one is read as a magnitude. */
+export const isSignedByCgs = (name: TableCapacitance): boolean => name === 'cds' || name === 'csd';
+
 /**
  * One capacitance of a transistor, or undefined where its table lacks a column that nothing stands in for.
  *
@@ -73,7 +77,7 @@ function capacitanceOf(q: Quantities, name: TableCapacitance): number | undefine
     const { by } = STAND_INS[name];
     return by === undefined ? 0 : capacitanceOf(q, by);
   }
-  if (name !== 'cds' && name !== 'csd') return Math.abs(value);
+  if (!isSignedByCgs(name)) return Math.abs(value);
   const cgs = given(q, 'cgs');
   return cgs === undefined ? undefined : cgs < 0 ? -value : value;
 }
@@ -118,7 +122,9 @@ export function capacitancesOf(q: Quantities): Capacitances | { readonly missing
 export interface TerminalCapacitance {
   /** The sum as it is calculated, by the names of the table: `cgg + cdd - 2*cgd`. */
   readonly text: string;
-  /** The columns that it reads. */
+  /** Each column of the sum, with how many times it counts. */
+  readonly terms: readonly (readonly [column: TableCapacitance, times: number])[];
+  /** The columns that it reads. That includes `cgs` where its sign is read (isSignedByCgs). */
   readonly columns: readonly TableCapacitance[];
   /** What stands in for each column that the table lacks, and for the well of a body on the node. */
   readonly fallbacks: readonly FallbackNote[];
@@ -145,8 +151,7 @@ export function capacitanceOn(
     if (by !== undefined) times.set(by, (times.get(by) ?? 0) + (isTotal(name) ? 1 : -1));
   }
   const terms = [...times];
-  // The sign of `cgs` tells the one of `cds` and `csd` (capacitanceOf).
-  const isSigned = times.has('cds') || times.has('csd');
+  const isSigned = [...times.keys()].some(isSignedByCgs);
   const columns = [...new Set([...times.keys(), ...(isSigned ? (['cgs'] as const) : [])])];
   return {
     text: terms
@@ -155,6 +160,7 @@ export function capacitanceOn(
         return i ? `${n < 0 ? '-' : '+'} ${size}` : size;
       })
       .join(' '),
+    terms,
     columns,
     fallbacks: [
       ...needed.filter(lacks).map((name): FallbackNote => {
