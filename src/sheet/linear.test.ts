@@ -138,6 +138,21 @@ describe('the rank count', () => {
     expect(rankOf([poly({ x: 0.1, y: 0.3 }), poly({ x: 0.3, y: 0.9 })]).rank).toBe(1);
   });
 
+  it('takes no multiple of a row for what rounding leaves of its pivot', () => {
+    const rows = [poly({ a: 1, b: 0.1 }), poly({ b: 1, c: 1 }), poly({ a: 3, b: 0.3 })];
+    expect(rankOf(rows).sums).toEqual([{ row: 2, of: [0] }]);
+  });
+
+  it('compares a coefficient with those of its own atom, because each has a unit of its own', () => {
+    // A slew rate as a current over 1 pF, the current, and a statement that repeats the first one.
+    const slew = poly({ SR: 1, I: -1e12 });
+    expect(rankOf([poly({ I: 1, '': -2e-5 }), slew]).rank).toBe(2);
+    expect(rankOf([slew, poly({ I: 1, '': -2e-5 })]).rank).toBe(2);
+    expect(rankOf([slew, poly({ x: 1 }), poly({ SR: 1e-12, I: -1 })]).sums).toEqual([
+      { row: 2, of: [0] },
+    ]);
+  });
+
   it('keeps the first maximal independent set in the order given', () => {
     const rows = [poly({ x: 1 }), poly({ x: 2 }), poly({ y: 1 }), poly({ x: 1, y: 1 })];
     expect(rankOf(rows)).toMatchObject({ rank: 2, independent: [0, 2] });
