@@ -550,13 +550,13 @@
       {:else}<span class="name plain">{row.word}</span>{/if}
       {#if row.nodes && row.nodes.length > 1}<button
           type="button"
-          class="link tie"
+          class="link of-pair"
           title="Give each input a voltage of its own"
           onclick={() => untieInputs(row.nodes!)}>untie</button
         >{/if}
       {#if row.nodes && row.tieTo}<button
           type="button"
-          class="link tie"
+          class="link of-pair"
           title="Give both inputs the voltage of {row.tieTo}"
           onclick={() => tieInputs(row.nodes![0], row.tieTo!)}>tie</button
         >{/if}
@@ -959,7 +959,7 @@
   .kind .link {
     font: inherit;
   }
-  .tie {
+  .of-pair {
     margin-left: var(--s-1);
     font: var(--t-note);
   }
