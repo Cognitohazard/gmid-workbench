@@ -709,7 +709,9 @@ function algebra(b: Builder, lv: Level): void {
 function algebraOf(b: Builder, { algebra, open }: Relations): void {
   for (const { id, said: [how] = [] } of algebra) {
     const { kind, path, name } = partsOf(id);
-    const lv = b.levelAt(path)!;
+    const lv = b.levelAt(path);
+    // The check of the sheet refuses a name with a dot in it, and no expression can read one.
+    if (!lv) continue;
     const about = `${path}${name}`;
     const reads = how ? b.bound(b.levelAt(how.at)!, how.expr, how.post, name) : [];
     if (kind === 'equation') b.relation(id, 'equation', path, about, b.equation(lv, name), reads);
@@ -1206,6 +1208,9 @@ function nodes(
     else if (rule) b.relations.push(rule);
   });
   if (netlist.open) searches(b, netlist.open, plan);
+  // The current of a component whose value can't be read has no number.
+  for (const { reads } of b.relations)
+    for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
 }
 
 /**
@@ -1236,7 +1241,7 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
     const how = said.get(matching.get(id) ?? '');
     const isNode = nodeOfName(name) !== undefined;
     b.unknown(id, 'param', path, `${path}${name}`, how !== undefined);
-    const own: LinedVar = b.levelAt(path)!.params.find((p) => p.name === name) ?? {
+    const own: LinedVar = b.levelAt(path)?.params.find((p) => p.name === name) ?? {
       name,
       unit: 'V',
       value: NaN,

@@ -12,6 +12,7 @@ import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { DEFAULT_SETTINGS } from '../settings';
+import { treeOf } from '../structure';
 import type { SheetBlockReport, SheetDoc, SheetResult, SizingReport } from '../types';
 import { convertSheet } from './convert';
 import type { FileSheet, FileSized, FileTransistor } from './form';
@@ -245,6 +246,38 @@ const changed = (name: string, key: string, value?: unknown): FileSheet =>
       return value === undefined ? rest : { ...rest, [key]: value };
     }),
   });
+
+describe('a sheet with a mistake', () => {
+  const { params = [], transistors = [] } = ota();
+  const renamed = transistors.map((t) =>
+    Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v === 'out' ? 'b.x' : v])),
+  );
+
+  const nowhere = {
+    ports: ['vdd', 'inp'],
+    imposed: { vdd: 1.8, inp: 0.6 },
+    transistors: [{ ...wired('M1', 'n', 'out inp gnd gnd'), L: 5e-7 }],
+    elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 'nope' }],
+  };
+
+  it('is calculated around a value whose name holds a dot, which nothing can read', () => {
+    const more = ota({ params: [...params, { name: 'b.x', owner: 'choice', value: 2 }] });
+    expect(calculated(more).values['V(out)']).toBe(calculated(ota()).values['V(out)']);
+  });
+
+  it.each<[string, Parameters<typeof ota>[0]]>([
+    ['a node whose name holds a dot', { transistors: renamed }],
+    ['a load whose value is a name that nothing defines', nowhere],
+  ])('is undetermined with %s', (_, over) => {
+    const res = calculated(ota(over));
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values['V(out)']).toBeUndefined();
+    // Each name that a relation reads is an unknown, so what waits on it can be found.
+    const { unknowns, relations } = treeOf(readSheet(ota(over)).lines!).graph;
+    const ids = new Set(unknowns.map((u) => u.id));
+    expect(relations.flatMap((x) => x.reads).filter((id) => !ids.has(id))).toEqual([]);
+  });
+});
 
 describe('a sheet with a statement too few or too many', () => {
   it('names what is left to set, and calculates what does not wait on it', () => {
