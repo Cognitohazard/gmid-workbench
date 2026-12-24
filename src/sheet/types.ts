@@ -1347,9 +1347,9 @@ export interface SheetDoc {
   analyses?: SheetAnalysis[];
   /**
    * The imposed wires a negative-feedback loop outside the sheet holds, each with the port that loop
-   * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`, so
-   * a rise at `out` raises `vinn`. Read by the SPICE export, which writes that loop; the sizing
-   * does not read it.
+   * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`. Read
+   * by the SPICE export, which writes that loop and finds from the sized circuit which way the port
+   * moves; the sizing does not read it.
    */
   feedback?: Record<string, string>;
   /**

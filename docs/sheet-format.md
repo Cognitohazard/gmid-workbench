@@ -1793,18 +1793,20 @@ node to the port that loop drives:
 "feedback": { "out": "vinn" }
 ```
 
-The 5T OTA's output is held at `V_out_dc` by feedback through `vinn`: a rise at `out` raises
-`vinn`, which pulls `out` back. The sizing does not read it. The SPICE export writes that loop (see
+The 5T OTA's output is held at `V_out_dc` by feedback through `vinn`: when `out` is too high, `vinn`
+rises and pulls `out` back. The sizing does not read it. The SPICE export writes that loop (see
 [Simulating the wiring](#simulating-the-wiring)), and drives the remaining port at AC. Each key is
-a node listed in `levels`; each value is one of the sheet's `ports`, other than the node itself and
-named by one entry only. An entry that breaks this is refused with the sheet's other wiring, so the
-sheet does not evaluate until it is fixed.
+a node listed in `levels`; each value is one of the sheet's `ports`, other than the node itself.
+Two entries can name one port only where one requirement reads both nodes. An entry that breaks this is
+refused with the sheet's other wiring, so the sheet does not evaluate until it is fixed.
 
-The loop's sign is the sheet's statement: the export makes a rise at the node raise the port, which
-is negative feedback only where that port is the inverting input. A wrong input shows in the run
-as a node that `.op` leaves away from its voltage. The export reads the `feedback` of the sheet it
-writes; a block's own `feedback` describes that block on its own, and the sheet it sits in states
-the loops around itself.
+The sheet does not say which way the port has to move. The export finds that from the sized circuit:
+with the other loops open, it calculates at DC how far the node goes when the port rises. A rise of
+`vinn` lowers `out`, so the loop raises `vinn` when `out` is too high. The gate of the boosted cascode
+in a gain-boosted OTA is the opposite case. A port that hardly moves the node can't hold it, so the
+export writes no loop and says so. The export reads the `feedback` of the sheet it writes; a block's
+own `feedback` describes that block on its own, and the sheet it sits in states the loops around
+itself.
 
 ### Every sheet names its wiring
 
@@ -1899,10 +1901,17 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
-  AC: the port it names sits at its own voltage plus a gain of 1000 times the node's departure from
-  its voltage, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
-  assumption. A node with an imposed voltage the circuit balances that names no loop is a comment saying the run needs
-  one;
+  AC: the port it names sits at its own voltage plus or minus a gain of 1000 times the node's
+  departure from its voltage, read through a 1 TH inductor and a 1 TF capacitor. The sign follows from
+  the sized circuit, and a comment gives it. Where the result has no gm or no gds of a transistor, the
+  loop raises the port when the node is too high, and the comment says that this is assumed. Two
+  outputs that name one port have one loop, which holds their mean;
+- with a loop, a `.nodeset` line for each node, so that the operating point starts from the voltages
+  of the sheet. Without these lines, ngspice can stop at a solution in which a gate is hundreds of
+  volts high. With more than one loop, a comment says that all of them are open at AC. The gain is then
+  that of the circuit without the help of the other loops;
+- where a node with an imposed voltage that the circuit balances names no loop, a comment that the run
+  needs one;
 - `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control
   block that runs them, prints the operating point and, with a loop, the gain at 1 Hz and the
   unity-gain frequency at the node it holds, then quits.
