@@ -15,6 +15,7 @@ import {
   isSelector,
   namesProvided,
   placeOf,
+  readsScalar,
   type LinedSheet,
   type Member,
   type Place,
@@ -382,6 +383,8 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
     // The names the sheet gives a meaning of its own: its params, its equations, its blocks'
     // outputs and the table's own scalars (`T`, `UT`, `w`).
     const scalars = table ? sheetScalars(table.meta) : {};
+    /** The sheet whose names it is written in. */
+    const names = isLine(at) && inNamesOfSheet(at) ? (from.parent?.at ?? at) : at;
     const used = new Set([
       ...place.params.map((p) => p.name),
       ...place.equations.map((e) => e.name),
@@ -403,7 +406,9 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
       ...(line && table ? { names: tableNames(line, table, used) } : {}),
       scalars: Object.fromEntries(
         Object.entries(scalars).filter(
-          ([n]) => ![...place.params, ...place.equations].some((x) => x.name === n),
+          ([n]) =>
+            readsScalar(names, n) &&
+            ![...place.params, ...place.equations].some((x) => x.name === n),
         ),
       ),
       // A document the evaluation already set from its tables keeps the sources read from the one the

@@ -39,11 +39,11 @@ const READS_NAMES = {
   'src/picker/index.ts': 'finds the requirements whose limit is a typed target',
 };
 
-/** The reader and the writer of format version 3. No other file uses them until the calculation reads
- *  everything that such a file can say, so nothing can show a design that is only partly read. */
+/** The parts of the sheet file. Every other file takes what it needs from the index of the folder, so the
+ *  screen and a script have the same functions. A test can read the example sheets. */
 const VERSION_3 = {
-  group: ['**/sheet/file/*', './file/*'],
-  message: 'The calculation does not read all of format version 3 yet, so only its tests use this.',
+  group: ['**/sheet/file/*', './file/*', '!**/*.fixtures'],
+  message: 'Take this from src/sheet/file/index.ts, which is sheetFile outside the core.',
 };
 
 export default tseslint.config(
@@ -65,7 +65,12 @@ export default tseslint.config(
   {
     // .svelte components AND .svelte.ts rune modules are parsed by svelte-eslint-parser;
     // give it the TS parser for <script lang="ts"> blocks and TS module syntax.
-    files: ['web/src/**/*.svelte', 'web/src/**/*.svelte.ts', 'web/src/**/*.svelte.js'],
+    files: [
+      'web/src/**/*.svelte',
+      'web/src/**/*.svelte.ts',
+      'web/src/**/*.svelte.js',
+      'web/e2e/**/*.svelte',
+    ],
     languageOptions: {
       parserOptions: { parser: tseslint.parser },
     },

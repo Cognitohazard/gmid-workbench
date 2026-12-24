@@ -348,7 +348,7 @@ each end of the operating range, and each condition that `Check at` selects. The
 applies decides:
 
 | What the engine found | Badge | Line |
-|-|-|-|
+| ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
 | No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine |
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
@@ -382,7 +382,7 @@ after a dot. Each name in the line opens its row.
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A sheet that is checked at several conditions** counts them, as in `Feasible at 5 of 5
-  conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
+conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
   corners differ in condition. A width has no corner, because it is the same at every one. A design
   that is sized at one condition and checked at another counts as two conditions.
 - **A corner where the sized design has no operating point** has the corner after the ✗. The proof
@@ -574,6 +574,71 @@ Four tabs divide the rest of the panel:
 
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
+
+### The Design tab of a sheet with a circuit
+
+A sheet in format version 3 holds its circuit, so its Design tab has one row for each part
+(`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
+equations, which are [typed as lines](#the-lines-of-a-sheet-with-a-circuit). The right column has
+these groups:
+
+- `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
+  Transistors that take their sizes from one another stand together, under `matched pair`,
+  `current mirror` or the like. A row then says `as M1` in place of a field, also while the length of M1
+  is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
+  circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
+  rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
+- The ratio of a mirror is a field in its row, as in `W is 2 × M6`. It takes `find` like any other
+  ratio.
+- `Outside the circuit` has the supply, the inputs, the bias currents and the loads. The word for each
+  one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
+  another. `design point` is the value at which the design is sized, and `must work over` is its
+  operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
+- `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
+
+A name opens the form with the connections of its part, and the cursor returns to the name when the form
+closes. Undo takes back each change of the sheet.
+
+A field has one of three states, and one function decides it for every group (`stateOf` in
+`filerows.ts`):
+
+- A typed number or expression stands in a field with an edge.
+- An empty field that the design needs has a dashed blue edge. It is left to set.
+- `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
+  takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
+  and …`, which are left to set while they are empty. If something else sets the value, that
+  stands under it, for example `V(out) sets it`. A supply, a reference and a load take no `find`, because
+  the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
+  says so.
+
+Blue means only what is left to set. A field that you opened yourself and that the design can do without
+is plain. An empty supply that no result needs says `no result needs it`.
+
+The line under the title counts what is left to set and names it, for example `7 left to set: gm/ID of
+M0, M1`. It also counts what is to correct. With more than seven names it gives the first five, and `3
+more` shows the rest. A name leads to its field and puts the cursor there. Enter in a field that was left
+to set goes on to the next one of the line, and a field that had a value keeps the cursor.
+
+A list opens under an empty field after a click in it, or on its name in the line. The first line
+says that nothing sets the value, or what gives it already. Then come one voltage and one current that
+you can type instead, and `find`. An entry writes `find` into the empty field, and the cursor goes to
+the field of that entry. Escape takes both back. At a port with a diode-connected transistor and no
+source, the list also has `a current into ib`. That entry adds the bias current, with the cursor in its
+field. Up, Down and Enter work as in the list of a typed
+expression, and a typed character closes the list.
+
+A statement that is one too many has a red field and a message under its row, for example `KCL already
+gives V(out).` The message stands at the value that you typed last. One button clears that value, and
+a second one gives up another value in its place, such as `find V(vinn)`. The list of what sets a
+transistor keeps a quantity that the sheet gives already, with the same reason.
+
+A range is also to correct when it can't be right. The message is `The lowest value is above the
+highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
+
+A number that is not calculated is a hatch, and its text for a screen reader says what it waits for.
+
+Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
+then the equations. In a narrow group, the numbers of a transistor stand under its fields.
 
 ### A length found from the requirements
 
@@ -1001,7 +1066,8 @@ field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversion
 ### A typed expression
 
 A designer types an expression in one line, and `ExpressionField.svelte` reads it while it is still a
-text. The Viewer uses this field for the custom quantity of a chart axis.
+text. The Viewer uses this field for the custom quantity of a chart axis, and the Design tab uses it for
+the [lines of a sheet with a circuit](#the-lines-of-a-sheet-with-a-circuit).
 
 A list completes the name at the cursor. It opens at the second letter of a name, or directly after a
 dot. Each entry gives the name, its meaning and its unit. The meaning is the label of the quantity in
@@ -1019,7 +1085,7 @@ The message has a button for each clear correction, two at most. The app never c
 itself, because only the designer knows what the line means. These are the messages:
 
 | Typed                | Message                                              | Buttons                    |
-| -------------------- | ---------------------------------------------------- | -------------------------- |
+| ------------------- | ------------------------------------------------ | ----------------------- |
 | `2 gm`               | A \* is missing.                                     | `add it`                   |
 | `gmm`                | gmm is not defined.                                  | `use gm`                   |
 | `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
@@ -1031,13 +1097,101 @@ itself, because only the designer knows what the line means. These are the messa
 | `gm \|\| gds`        | Conductances in parallel add.                        | `use gm + gds`             |
 | `ro \|\| gm`         | \|\| is for resistances only.                        | none                       |
 | `sqrt gm`            | Put what sqrt reads in brackets.                     | none                       |
+| `4kT`                | A \* is missing.                                     | `add it`                   |
+| `2,5*gm`             | A decimal has a point.                               | `use 2.5`                  |
+| `gm**2`              | A power is written ^.                                | `use gm^2`                 |
+| `3 % 2`              | % can't be used here.                                | none                       |
 | `ft`, without `cgg`  | ft needs the cgg column, which this table lacks.     | none                       |
 
 The name on a button is the nearest name that the field can read (`meantName` in
 `src/expr/typing.ts`). A name that differs only in its case, `_` or `.` comes first, then one with a
-doubled letter, then one that is one or two letters away. If two names are equally near, the message
+doubled letter, then one that is one or two letters away. A node with exactly the typed name comes
+before all of these, so `VIN` becomes `V(VIN)` beside a source `Vin`. If two names are equally near, the message
 has no button. The brackets for `||` are the ones that put resistances in parallel, by the units of
 the names. If more than two places for them do, the message has no button.
+
+`add it` puts each missing `*` in, so `4kT` becomes `4*k*T`. `1,000` can be one or a thousand, so its
+message has no button. Any sign that the tool doesn't calculate has the message of `%`.
+
+### The lines of a sheet with a circuit
+
+In the [Design tab of a sheet with a circuit](#the-design-tab-of-a-sheet-with-a-circuit), the designer
+types each requirement and each equation as one line (`Requirements.svelte`, `Equations.svelte`). The field is the one of a typed
+expression, with the same list, keys, messages and buttons (`SheetLine.svelte`). Each list ends in an
+empty line, with an example in grey: `gain >= 40 dB` and `gain = M1.gm*Rout`.
+
+**A design can be written from the top down.** A name that nothing defines yet is not a mistake. It gets
+an empty line in the equations, under the equation that reads it, and it counts as `left to set`.
+After Enter, the cursor goes to the next empty line. So `T0 = beta*A_ea` is followed by `beta`, and then
+by `A_ea`. If the new name is nearly one that the sheet has, the empty line has the button `use Rout`.
+A name with another first letter or another digit is a different quantity, so it gets no button.
+
+**The file keeps a line with a mistake.** The line counts as `to correct` and stays open as text with
+its message. Only the values that read it are hatched. A line that the file can't have stays in its
+field with the reason, for example a second equation for `Rout`. Escape, or an empty field that you
+leave, gives the old text back.
+
+**One number on an equation line is a value,** such as `CL = 10 pF`. It gets a field under `Other
+values`, below the equations. If the name is a component without a value, the number goes into the field
+of that component.
+
+**An equation shows typeset, and a click opens its text.** The name that it defines is bold there. If
+only that name changes, it changes everywhere in the sheet. If the expression changes too, the line is
+another equation, and the old name keeps an empty line while something reads it.
+
+**The sign of a requirement opens its text,** because the row has the limit in a field of its own. The
+sign has the accent colour and the height of a field, and a screen reader gets `change T0`. The name in
+the row leads to the equation or the field that gives the result.
+
+**An empty text and Enter remove a line.** `Undo` brings it back.
+
+**A click on a name puts it into the line that has the cursor.** This holds for the name of a
+transistor, a node and a component. After a transistor and its dot, the list opens with the quantities.
+Without a cursor in a line, a click on the name opens the form of that part.
+
+In the list, each name has its value in the design at the right. Without a value, the place is hatched.
+The list offers `headroom` only on a requirement line. These messages occur only in a line of a sheet:
+
+| Typed                                               | Message                                         | Button                         |
+| --------------------------------------------------- | ----------------------------------------------- | ------------------------------ |
+| `2*M1.gmm`                                          | M1 has no gmm.                                  | `use M1.gm`                    |
+| `M1*2`                                              | M1 needs a quantity, such as M1.ro.             | none                           |
+| `V(out) + M1.id`                                    | V plus A.                                       | none                           |
+| `2*10 pF`                                           | A unit stands only beside a single number.      | `use 2*10p`                    |
+| `M9.gm`, and there is no M9                         | M9 is not defined.                              | none, or the nearest name      |
+| `10 mega`                                           | 10 mega is not a number.                        | none                           |
+| `x = 2*x`                                           | x reads itself.                                 | none                           |
+| `a = b + 1` and `b = 2*a`                           | a and b read each other.                        | none                           |
+| `M8 = 3`                                            | M8 is a transistor.                             | none                           |
+| `M1.gm = 3`                                         | Type it in the row of M1.                       | none                           |
+| `V(out) = 1.5`                                      | Type the voltage at the node.                   | none                           |
+| `Rout = 2*x`, and Rout has an equation              | Rout is defined already.                        | none                           |
+| `CL = 10 pF`, and CL has a value                    | CL is 4.7 µF already.                           | `use 10 pF`                    |
+| `headroom <= 50 mV`                                 | Headroom needs a lower limit.                   | `use headroom >= 50 mV`        |
+| `M2.headroom >= 0.1`, and M2 is placed as M1        | M2 has the headroom of M1. Write M1.headroom.   | `use M1.headroom >= 0.1`       |
+
+**Equations that read each other have one message,** at the first of them. Each of them has the red
+field, and `to correct` counts them once. If the loop goes through a transistor, there is no message,
+because the calculation can search for the value.
+
+**An expression in a field gets the same check as a line.** This holds for each value of a transistor, a
+component, a node and a source, and for the ratio of a mirror. The field is red, and the message stands
+under its row with its button. If the unit of the expression is another one than that of the field, the
+message names both. For `M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` A new name gets its
+empty line in the equations.
+
+**A limit is shown with a prefix also where its unit is not known.** So `GBW >= 10M` reads `10 M`. The unit
+stands beside it as soon as an equation gives one, for example `Hz` from `GBW = M1.gm/(2*pi*C1)`. The
+signs `=>` and `=<` are read as `>=` and `<=`.
+
+**A requirement can hold at the design point and fail at another one.** Its row then shows the value and
+the margin of the point where it is worst, and names that point. The value at the design point stands
+below in grey. So a cross never stands beside a number that is good. If the requirement holds
+everywhere, the row shows the design point, and the smallest margin stands below with its point. The row
+of the headroom also names the transistor that has the least, as in `M9 has the least`.
+
+On a phone, the result and the margin of a requirement stand under its name and its limit. A long
+equation has the line below its name, and its value stands under it. A message has a line of its own.
 
 ### The feasible range of each choice
 
@@ -1351,6 +1505,79 @@ The foot of the dialog says that the sheet does not change and that the netlist 
 It shows where you open a file, answer about models or pair the parts of another circuit. A result has
 no foot.
 
+### A new sheet
+
+`+ sheet` opens a menu (`AddSheetMenu.svelte`). `From a netlist…` and `Empty` come first, because a
+designer starts from their own circuit. The sheets that the designer imported follow under
+`My library`, and that group is left out while there are none. `Examples` then names three sheets that
+the app ships, and a last entry such as `all 48` lists every one in its place. The menu closes when
+you press Escape or when the focus leaves it.
+
+`From a netlist…` opens the file picker at once, and the screen behind it also takes pasted text. When
+the netlist and the loaded tables say everything, the sheet opens in the Design tab without a
+question. The lengths, the pairs, the mirrors, the components and the sources of the testbench are then
+filled in, and the line under the title names what is left to set. The input of a mirror that has no
+source gets a bias current without a value, because a designer has a current there and not a voltage.
+
+The screen of the import stays (`NetlistScreen.svelte`) when the netlist leaves something to the
+designer:
+
+- The file has several circuits that the sheet can be of.
+- A model has no table, or the file does not say whether it is an NMOS or a PMOS.
+- The unit of L and W is not clear, or W can be the width of one finger or of all fingers. The unit
+  is not asked when only one unit puts each length inside its table.
+- A line that can hold a part or a value was not read. `Make the sheet` works at once, because the
+  screen only has to show the line. Commands of a simulation never open the screen.
+
+The focus goes to the first question without an answer, and to `Make the sheet` when none is open. It goes
+to the title of a new sheet, and back to `+ sheet` after Cancel and after Undo of the import.
+
+The circuit stands beside the questions, and the switch `Drawing | Netlist` shows its schematic or the
+text of the file. The drawing comes first, because `NMOS or PMOS?` is easier to answer from the circuit
+than from the text. Below 760 px only the text is there, above the questions. While the pointer or the
+focus is on the row of a model, its transistors light up in the drawing and its lines in the text.
+
+- **The drawing** (`CircuitDrawing.svelte`) comes from the connections alone. A transistor whose type is
+  open has no arrow and is blue. The answer gives it its arrow, and every other part stays in its place.
+  Where current passes the transistor the other way than it was drawn, the circuit is drawn new.
+- **A box** stands for a part that the file does not define. In a circuit of more than 30 transistors,
+  each call of a circuit of the file is a box too, because the letters would get too small. A click on
+  such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
+  blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
+- **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
+  full blue. A box under the pointer is filled with `--tint`, and a box with the focus has the ring of
+  every field around it.
+- **A wide drawing** scrolls sideways in its pane, so that its smallest letters are at least 9 px high.
+  Above 100 transistors in one drawing the text comes first, because the drawing then takes seconds. It
+  is made off the page's thread, so the questions can be answered meanwhile.
+- **The notes on the drawing** stand closed under it. They name what it leaves out, such as the third
+  node of a resistor.
+- **In the text,** what no part of the sheet comes from is grey.
+
+Each model has one list of the loaded tables, grouped by NMOS and PMOS. The models whose type only the
+designer can tell stand first, and they keep that place after the answer. A model takes the table with its
+name without a question. A type that only the name of the model tells is used, and
+`type guessed from the name` stands under it. `no table` leaves the transistors without results. A table
+with the name of the model that is loaded later gives them, where its type and its process agree and no
+other table can be meant. A model that the file calls as a subcircuit also has the entry
+`not a transistor`. A field without an answer has the dashed edge of an open field, and the reason of the
+disabled `Make the sheet` names it.
+
+The browser keeps the table that you picked for a model, so the next netlist takes it too. Settings
+lists these tables under Stored data, each with its own delete button. The browser keeps nothing of
+the netlist.
+
+These things go with the new sheet until the page loads again:
+
+- Undo takes the sheet back after the last change is taken back, and it shows the sheet from before.
+- `take W from the netlist` stands beside `+ transistor` while no transistor has a size. It fills in
+  the widths, so the sheet calculates the circuit as the netlist has it.
+- Details lists the lines that were not read under `Not read`. What the reader says about the other lines
+  follows under the name of the file, and the label of the tab counts both. These notes never open the
+  screen of the import, because no answer to them is needed.
+- One note covers all transistors with the same cause. A note also tells each name that the sheet had to
+  change, such as `q_2` for a node `q`, because `q` means the elementary charge in an equation.
+
 ### Export, empty screens, import and settings
 
 Copy results and the SPICE export share one Export menu in the head row of the sheet panel
@@ -1366,14 +1593,19 @@ and the refusal shows as their reason.
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
 `src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
-place of a source, because a source there would fight the circuit. The file holds ASCII only, and
-each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
+place of a source, because a source there would fight the circuit. The file holds ASCII only, except in a
+line that a table gives to load its models. Each comment wraps at 80 columns, because a simulator reads
+the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
 the sheet, with the extension `.sp`.
 
+`Empty sheet` in the menu of the sheets starts a sheet with a circuit from nothing. You add its
+transistors and components one by one.
+
 An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
 empty bench, an empty tab, the Sheets view and the Picker view use it. The empty bench is the app
-with no tables loaded, and it offers only Load tables.
+with no tables loaded, and it offers only Load tables. The Sheets view has two actions,
+`From a netlist…` and `Examples`, and the second one opens the menu of a new sheet at that group.
 
 The import screen (`ImportScreen.svelte`) asks for the device and the condition of each table. The
 process corner and the temperature have defaults, and you can change them. A value that the importer

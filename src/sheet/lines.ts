@@ -11,6 +11,7 @@
 
 import { namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
+import { PER_WIDTH_KEYS } from '../namespace';
 import {
   DEVICE_NAMES,
   FORMAT_VERSION,
@@ -137,6 +138,40 @@ export interface UnsupportedPart {
 export const isUnsupported = (sheet: LinedSheet, name: string | undefined): boolean =>
   !!sheet.unsupported?.some((p) => p.name === name);
 
+/** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`
+ *  for that of the block `bias`. */
+export interface NamePlace {
+  readonly sheet: string;
+  readonly name: string;
+}
+
+/** A quantity of the circuit that a statement gives a typed value, with what reads the value (typedReads). */
+export interface TypedRead {
+  /** The sheet of the statement, as a path, and the quantity as that sheet writes it. */
+  readonly sheet: string;
+  readonly left: string;
+  readonly typed: NamePlace;
+  readonly unit?: string;
+  readonly by: readonly NamePlace[];
+}
+
+/** What a sized design keeps apart from its sizes (sizedDesign). */
+export interface SizedFrom {
+  /** The gates that stay at their voltage of the design point, with that voltage. */
+  readonly gates: readonly (NamePlace & { readonly value: number })[];
+  /** Each required voltage that holds only at an end of its own operating range, which `param` has. The
+   *  gate moves there. */
+  readonly atEnds: readonly {
+    readonly param: string;
+    /** The sheet that requires it, as a path, and the two sides. */
+    readonly sheet: string;
+    readonly left: string;
+    readonly right: string;
+    readonly gate: NamePlace;
+  }[];
+  readonly typedReads: readonly TypedRead[];
+}
+
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
   /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
@@ -154,6 +189,8 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** For a second copy of a block, the path of the first one. What the sheet states is read there: its
    *  values, those of its components and the voltages that it imposes. */
   readonly from?: string;
+  /** On a sheet from a file whose transistors have the sizes of a design point. */
+  readonly sized?: SizedFrom;
 }
 
 /** A least headroom as the requirement that it is, of the sheet that states it. */
@@ -162,6 +199,12 @@ export interface HeadroomRequirement extends LeastHeadroom {
   /** The transistor that it is for. Absent for the one of the whole sheet. */
   readonly of?: TransistorLine;
 }
+
+/** Whether a sheet or a transistor reads a name as a scalar of its table (sheetScalars). The width of a
+ *  table is that of the transistor that was simulated for it. Each transistor of a sheet file has a width of
+ *  its own, `M1.W`, so the file does not read the width of a table. */
+export const readsScalar = (at: LinedSheet | TransistorLine, name: string): boolean =>
+  META_PUBLISHED.has(name) && (isLine(at) || !at.fromFile || !PER_WIDTH_KEYS.has(name));
 
 /** An entry of a sheet as the lines name it, or a key of one. */
 export interface LineEntry {
@@ -285,12 +328,17 @@ export interface Place {
   readonly members: readonly Member[];
 }
 
-const EVERY_QUANTITY: ReadonlySet<string> = new Set([...DEVICE_NAMES, 'L']);
+/** What a transistor gives that has a line of its own. `L` and `W` are its length and its width, and `l`
+ *  and `w` are the names of the table for them. */
+export const TRANSISTOR_NAMES: ReadonlySet<string> = new Set([
+  'L',
+  ...[...DEVICE_NAMES].filter((name) => name !== 'l' && name !== 'w'),
+]);
 
-/** Whether a transistor has a quantity of that name. The length has the name `L` only on a line that is
- *  in the names of its sheet, because a sheet of one transistor names its length itself. */
+/** Whether a transistor has a quantity of that name. A sheet of one transistor names its length itself, so
+ *  its line has the names of the table. */
 export const isQuantity = (line: TransistorLine, name: string): boolean =>
-  (inNamesOfSheet(line) ? EVERY_QUANTITY : DEVICE_NAMES).has(name);
+  (inNamesOfSheet(line) ? TRANSISTOR_NAMES : DEVICE_NAMES).has(name);
 
 const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
 
@@ -304,7 +352,7 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
           equations: [],
           checks: [],
           // A line that comes from no sheet of its own gives everything that a transistor has.
-          provides: at.block ? (at.block.doc.provides ?? []) : [...EVERY_QUANTITY],
+          provides: at.block ? (at.block.doc.provides ?? []) : [...TRANSISTOR_NAMES],
           line: at,
           members: [],
         }

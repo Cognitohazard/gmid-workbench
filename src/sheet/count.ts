@@ -17,6 +17,7 @@ import {
   isOfPoint,
   placeOfValue,
   sheetPath,
+  type CircuitNode,
   type NodeKind,
   type Relation,
   type Said,
@@ -66,7 +67,8 @@ export interface StatementCount {
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
-  /** The values to find that only a search can give, and that have no range to search. */
+  /** The values to find that only a search can give, and that have no range to search. A range has both of
+   *  its ends. */
   readonly noRange: readonly StatementPlace[];
   /** What nothing gives while a part is not supported, because it follows from the current of the part.
    *  Each unknown comes with the names of the parts that it follows from. */
@@ -108,7 +110,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   // The tool finds each of these values, so one counts as set where no statement gives it.
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
   const finds = [
-    ...marked.filter(({ id, p }) => p.range || all.points.has(id)).map(({ id }) => id),
+    ...marked.filter(({ id, p }) => hasRange(p) || all.points.has(id)).map(({ id }) => id),
     ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
   ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
   const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
@@ -137,7 +139,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
     left: leftToSet(all, stated, places, settled),
     ...foundIn(all, finds, settled),
-    noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
+    noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
     withheld: withheldFor(all, [...stated, ...missing]),
     open: new Set(decomposeGraph({ unknowns, relations: certain }).under),
   };
@@ -167,22 +169,6 @@ const originOfPart = (part: string): Origin => {
   return { level: part.slice(0, at), name: part.slice(at), isPart: true };
 };
 
-/** What stops the calculation of a sized design at another condition. A required voltage stays there where
- *  a loop keeps it, and moves where none does. Neither is calculated. */
-export function countedAtCondition(sheet: LinedSheet): CountedSheet {
-  const all = new Relations(sheet);
-  const required = all.statements.flatMap(({ at }) => (at?.list === 'required' ? [at] : []));
-  return {
-    counted: {
-      findings: required.length ? [{ why: 'condition', ...saidIn(required) }] : [],
-      open: required.length
-        ? graphOf([...all.laws, ...all.algebra, ...all.statements]).unknowns
-        : [],
-    },
-    ...(all.unsupported.length ? { without: countedIn(sheet).without } : {}),
-  };
-}
-
 const saidIn = (
   statements: readonly StatementPlace[],
 ): Pick<StructureFinding, 'names' | 'relations' | 'statements'> => ({
@@ -190,6 +176,12 @@ const saidIn = (
   relations: [],
   statements,
 });
+
+const hasRange = ({
+  range,
+}: {
+  readonly range?: { readonly min?: unknown; readonly max?: unknown };
+}) => range?.min !== undefined && range.max !== undefined;
 
 const graphOf = (relations: readonly Relation[]): StructureGraph => ({
   unknowns: [...new Set(relations.flatMap((r) => r.reads))],
@@ -364,6 +356,24 @@ const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: bool
 // Still to set
 // ---------------------------------------------------------------------------------------------
 
+/** Where the voltage of a node is stated. Something outside the sheet imposes that of a supply and that of
+ *  a gate. At any other node, a voltage is one that the design must reach. */
+const placeOfVoltage = ({ kind, sheet, name }: CircuitNode): StatementPlace => ({
+  sheet,
+  ...(kind === 'balanced' || kind === 'part'
+    ? { list: 'required', name: nodeVoltageName(name) }
+    : { list: 'imposed', name }),
+});
+
+/** Where the voltage of each node of a sheet is stated, by the name of the node. The nodes inside its
+ *  blocks are not there. */
+export const voltagePlaces = (sheet: LinedSheet): ReadonlyMap<string, StatementPlace> =>
+  new Map(
+    [...new Relations(sheet).nodes.values()]
+      .filter((node) => !node.sheet)
+      .map((node) => [node.name, placeOfVoltage(node)]),
+  );
+
 /** Each statement that is missing at one of `places`, and each field that is empty. */
 function leftToSet(
   all: Relations,
@@ -452,14 +462,9 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
   for (const { id, p, lv } of all.open) add([id], placeOfValue(lv, p));
 
   const addNodes = (kind: NodeKind, isIn = (_wire: string): boolean => true): void => {
-    for (const [w, { kind: is, sheet, name }] of all.nodes)
-      if (is === kind && isIn(w) && !all.ofCopies.has(w))
-        add([nodeId(w)], {
-          sheet,
-          ...(kind === 'balanced' || kind === 'part'
-            ? { list: 'required', name: nodeVoltageName(name) }
-            : { list: 'imposed', name }),
-        });
+    for (const [w, node] of all.nodes)
+      if (node.kind === kind && isIn(w) && !all.ofCopies.has(w))
+        add([nodeId(w)], placeOfVoltage(node));
   };
   // A loop gives the voltage of a gate that it drives, and so does a transistor with a known source and
   // a stated gm/ID.

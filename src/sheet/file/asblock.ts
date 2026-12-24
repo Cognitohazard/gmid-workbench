@@ -5,7 +5,7 @@
 import type { LinedSheet } from '../lines';
 import { GROUND, PROVIDE_SEP } from '../types';
 import { expressionsOf, type Expression, type FileSheet } from './form';
-import { nodeOfVoltage, reads, withDots } from './names';
+import { nodeOfVoltage, reads, withDots, withSizes } from './names';
 import { inParent, linesInParent } from './read';
 
 /** Where a value of a block comes in from outside: the voltage of a port, or the current there. */
@@ -32,9 +32,10 @@ export function asBlock(file: FileSheet, own: string): BlockSheet {
   const provides = new Set(file.provides);
   return {
     newName: (name) =>
-      [`${own}.${name}`, withDots(name), name.replaceAll(PROVIDE_SEP, '_')].find((as) =>
-        provides.has(as),
-      ),
+      [`${own}.${name}`, withDots(name)]
+        .flatMap((as) => [as, withSizes(as)])
+        .concat(name.replaceAll(PROVIDE_SEP, '_'))
+        .find((as) => provides.has(as)),
     params: new Set(file.params?.map((p) => p.name)),
     atPort: valuesAtPorts(file),
     lines: linesInParent(file),

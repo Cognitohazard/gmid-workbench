@@ -160,7 +160,7 @@ test('on a phone, the list and the message stay inside the window', async ({ pag
   await expect(panel.getByRole('listbox')).toBeVisible();
   await inside(panel.getByRole('listbox'));
   // Each name stays on one line.
-  for (const name of await panel.locator('.names .name').all())
+  for (const name of await panel.locator('.offers .name').all())
     expect((await name.boundingBox())!.height).toBeLessThan(24);
   await y.press('Escape');
   await typeExpression(y, 'gm*ro || 10k');

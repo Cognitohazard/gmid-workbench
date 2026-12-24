@@ -15,6 +15,7 @@ import { BINDABLE } from '../../device';
 import {
   CHECK_OPS,
   ELEMENT_KINDS,
+  FILE_VERSION,
   REGIONS,
   TERMINALS,
   isObject,
@@ -24,8 +25,7 @@ import {
 } from '../types';
 import { joinedNames, reads, withDots, type NameKind } from './names';
 
-/** The format version of the file that this folder reads and writes. */
-export const FILE_VERSION = 3;
+export { FILE_VERSION };
 
 // ---------------------------------------------------------------------------------------------
 // The entries

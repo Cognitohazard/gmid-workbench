@@ -42,6 +42,7 @@ import {
   type Member,
   type TransistorLine,
 } from './lines';
+import { idealGateWarnings, sizedDesign } from './sized';
 
 /** The three quantities a range end holds fixed: the geometry, and a current the author wrote. */
 const KEPT_IN_A_CORNER_CHECK: ReadonlySet<string> = new Set(['W', 'L', 'id']);
@@ -78,6 +79,7 @@ const numbered = (v: number): Statement => ({ expr: numExpr(v), written: numExpr
  *  same order the document declares its blocks. Stated structurally so both `SheetResult` (the top
  *  of the tree) and `SheetBlockReport` (every node below it) satisfy it. */
 interface SizingTree {
+  values?: Record<string, number>;
   sizing?: SizingReport;
   blocks?: readonly SheetBlockReport[];
   holdValues?: Record<string, number>;
@@ -211,6 +213,7 @@ export const assumedLevelRefusal = (assumed: readonly string[]): string =>
  * document that reached the engine without validation.
  */
 export function cornerCheckDoc(doc: LinedSheet, base: SizingTree): SizedHardware {
+  if (doc.fromFile) return sizedDesign(doc, base);
   const out: SizedHardware = { doc, assumedSource: [], unrecorded: [] };
   out.doc = holdNode(doc, base, '', out);
   return out;
@@ -252,6 +255,7 @@ export function cornerCheckShape(doc: LinedSheet): LinedSheet {
  * carries one.
  */
 export function idealBiasWarnings(doc: LinedSheet): QAWarning[] {
+  if (doc.fromFile) return idealGateWarnings(doc);
   const out: QAWarning[] = [];
   const visit = (d: LinedSheet, path: string[]): void => {
     for (const p of Array.isArray(d.params) ? d.params : []) {

@@ -4,7 +4,7 @@
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
 import { isSupply } from '@gmid/circuit-drawing';
-import { nodeOfName, nodeVoltageName } from '../expr';
+import { nodeOfName } from '../expr';
 import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
 import {
@@ -13,6 +13,7 @@ import {
   portsOf,
   statedAt,
   statesWiring,
+  transistorsOf,
   wireAt,
   type FlatCircuit,
   type FlatDevice,
@@ -33,11 +34,13 @@ import {
 import {
   COORDINATES,
   partsOf,
+  reach,
   treeOf,
   widthInvariant,
   type Level,
   type SheetTree,
 } from './structure';
+import { expressionSites } from './sites';
 import { GROUND, PATH_SEP, type DeviceNodes } from './types';
 import { nodeId } from './voltages';
 
@@ -84,12 +87,8 @@ export interface CircuitNode {
   readonly name: string;
 }
 
-/** Each placement of a transistor, as the test for a supply reads it. */
-const transistorsOf = ({ devices }: FlatCircuit) =>
-  devices.flatMap(({ line: { polarity }, wires }) => wires.map((nodes) => ({ polarity, nodes })));
-
 /** The two terminals that each voltage of a transistor lies between. */
-const ENDS = { vgs: ['g', 's'], vds: ['d', 's'], vsb: ['b', 's'] } as const;
+export const ENDS = { vgs: ['g', 's'], vds: ['d', 's'], vsb: ['b', 's'] } as const;
 const VOLTAGES = Object.keys(ENDS) as (keyof typeof ENDS)[];
 
 /** Whether a quantity of a transistor belongs to its operating point, whatever its width is. */
@@ -176,7 +175,7 @@ export class Relations {
   /** The nodes that a capacitor joins to a signal. A gate there needs no source, and one would hold it
    *  still. An example is the summing node of a switched-capacitor amplifier. */
   private readonly coupled = new Set<string>();
-  /** The left sides of `required` that give the voltage which such a loop holds. */
+  /** The left sides of `required` that such loops hold: each node that one reads has a loop or a source. */
   readonly regulated: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
@@ -189,8 +188,13 @@ export class Relations {
     this.tree = treeOf(sheet);
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
     this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
+    const loops = Object.keys(sheet.feedback ?? {});
+    const held = new Set([...loops, ...Object.keys(sheet.levels ?? {})]);
     this.regulated = new Set(
-      Object.keys(sheet.feedback ?? {}).map((node) => nodeVoltageName(node)),
+      Object.keys(sheet.required ?? {}).filter((left) => {
+        const nodes = this.tree.nodesRead(left);
+        return nodes.some((w) => loops.includes(w)) && nodes.every((w) => held.has(w));
+      }),
     );
     const levels = [...this.tree.levels.values()];
     for (const lv of levels) this.values(lv);
@@ -203,7 +207,43 @@ export class Relations {
     this.pointsAround(levels);
   }
 
+  // --- what follows from what ------------------------------------------------------------------
+
+  /** The unknowns that some values and equations follow from, with these. A walk goes no further than an
+   *  unknown that `isEnd` says is one. */
+  behind(ids: Iterable<string>, isEnd: (id: string) => boolean = () => false): Set<string> {
+    return reach(ids, (id) => (isEnd(id) ? undefined : this.given.get(id)?.reads));
+  }
+
+  /** The value or the equation that an expression is a name of, through the sheets around it. Undefined
+   *  for an expression that is more than a name. */
+  namedBy({ expr, binds }: Pick<Said, 'expr' | 'binds'>): string | undefined {
+    let id: string | undefined;
+    let next: string | undefined = binds[expr.trim()];
+    while (next !== undefined && this.given.has(next)) {
+      id = next;
+      const [said]: readonly Said[] = this.given.get(id)?.said ?? [];
+      next = said?.binds[said.expr.trim()];
+    }
+    return id;
+  }
+
+  /** Each value and equation with what gives it, by its id. */
+  private get given(): ReadonlyMap<string, Relation> {
+    return (this.givenBy ??= new Map(this.algebra.map((r) => [r.id, r])));
+  }
+  private givenBy?: ReadonlyMap<string, Relation>;
+
   // --- expressions -----------------------------------------------------------------------------
+
+  /** Whether the sheet of a value reads it. A block is without its test bench, so the current of a source
+   *  there has no reader, and the sheet around the block gives the current at the port. */
+  private isRead(id: string, { at, path }: Level): boolean {
+    if (isLine(at)) return true;
+    return expressionSites(at).some(({ exprs }) =>
+      exprs.some((expr) => this.tree.reads(String(expr), path).ids.includes(id)),
+    );
+  }
 
   /** What an expression reads, and its form. Each quantity of a transistor gets its table. */
   private read(expr: string, path: string, post = true) {
@@ -287,6 +327,7 @@ export class Relations {
       } else if (over !== undefined && parent)
         this.algebra.push({ id, ...this.is(id, over, parent.path, false) });
       else if (p.expr !== undefined) this.algebra.push({ id, ...this.is(id, p.expr, from) });
+      else if (p.open && parent && !this.isRead(id, lv)) continue;
       else if (p.open && p.role !== 'spec') this.open.push({ id, p, lv });
       else {
         // The tool looks for no spec, so one without a value is still to set in any case.
@@ -445,13 +486,15 @@ export class Relations {
     // The law of a V_GS that equals an earlier one names that one, so the last law goes first.
     for (const { id, reads } of [...this.laws].reverse())
       if (id.startsWith('w:') && named.has(reads[0])) for (const end of reads) named.add(end);
+    // The gm/ID of a diode-connected transistor gives the voltage of a bias port, but none gives a supply.
+    const gated = new Set([...this.placed.values()].map((on) => on.g));
     for (const [w, { kind, sheet, name }] of this.nodes) {
       const id = nodeId(w);
       if (kind === 'balanced' || !read.has(id) || this.toFind.has(w) || this.ofCopies.has(w))
         continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
-      if (kind === 'fed' && !named.has(id)) {
+      if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
         this.missing.push(at);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.add(`s:${w}`);

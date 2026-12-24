@@ -16,6 +16,7 @@ import {
   EARLIER_BLOCK_KEYS,
   ELEMENT_KEYS,
   ELEMENT_KINDS,
+  FILE_VERSION,
   FORMAT_VERSION,
   GROUND,
   IDENTIFIER,
@@ -75,11 +76,18 @@ const wiresOwnDevice = (doc: LinedSheet): boolean =>
 // The format contract
 // ---------------------------------------------------------------------------------------------
 
+/** The format versions that this app reads, for a refusal of another one. A block of an earlier sheet
+ *  can't be a sheet file, and neither can a sheet that is read as an earlier one. */
+export const versionsRead = (declared: unknown, isBlock = false): string =>
+  isBlock || declared === FILE_VERSION
+    ? String(FORMAT_VERSION)
+    : `${FORMAT_VERSION} or ${FILE_VERSION}`;
+
 /** That a format version is not one this app reads, and which ones it does: the one sentence every
  *  refusal of a format is written in. */
 export const unreadFormat = (v: unknown): string =>
   `format version ${JSON.stringify(v)} is not one this app reads (it reads documents with no ` +
-  `format version, and format version ${FORMAT_VERSION})`;
+  `format version, and format version ${versionsRead(v)})`;
 
 /** What becomes of a document in a format this app does not read, wherever it is met. */
 const KEPT_AS_STORED =
@@ -590,7 +598,9 @@ function levelProblems(ctx: LintContext): void {
   }
 }
 
-/** Feedback: each entry names a node this sheet holds and a port of it, the input the loop drives. */
+/** Feedback: each entry names a node this sheet holds and a port of it, the input the loop drives. One
+ *  loop drives an input, and it can hold two nodes where one requirement reads both, such as the mean of
+ *  two outputs. */
 function feedbackProblems(ctx: LintContext): void {
   const fb: unknown = ctx.doc.feedback;
   if (fb === undefined) return;
@@ -598,18 +608,15 @@ function feedbackProblems(ctx: LintContext): void {
     ctx.err('feedback must map each imposed node to the port the loop drives', 'feedback');
     return;
   }
-  // The nodes whose voltage the design must reach.
-  const reached = new Set(
-    Object.keys(ctx.doc.required ?? {}).flatMap((left) =>
-      treeOf(ctx.doc)
-        .reads(left, '')
-        .ids.map(partsOf)
-        .flatMap(({ kind, name }) => (kind === 'node' ? [name] : [])),
-    ),
+  // The nodes whose voltage each requirement reads.
+  const reached = Object.keys(ctx.doc.required ?? {}).map((left) =>
+    treeOf(ctx.doc).nodesRead(left),
   );
+  const isReached = (...nodes: string[]): boolean =>
+    reached.some((read) => nodes.every((w) => read.includes(w)));
   const drivenBy = new Map<string, string>();
   for (const [w, input] of Object.entries(fb)) {
-    if (!ctx.imposed.has(w) && !reached.has(w))
+    if (!ctx.imposed.has(w) && !isReached(w))
       ctx.err(
         `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
           `listed in levels`,
@@ -623,7 +630,7 @@ function feedbackProblems(ctx: LintContext): void {
       );
     else if (input === w)
       ctx.err(`feedback "${w}": the loop drives another port than the node it holds`, 'feedback');
-    else if (drivenBy.has(input))
+    else if (drivenBy.has(input) && !isReached(drivenBy.get(input)!, w))
       ctx.err(
         `feedback: "${drivenBy.get(input)}" and "${w}" both name ${input} — one loop drives an input`,
         'feedback',

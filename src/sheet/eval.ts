@@ -40,7 +40,7 @@ import {
   cornerCheckDoc,
   type SizedHardware,
 } from './coverage';
-import { countedAtCondition, countedIn } from './count';
+import { countedIn } from './count';
 import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
@@ -64,6 +64,8 @@ import { typedVoltages } from './depends';
 import { duplicateNames } from './validate';
 import { readerWarnings } from './reads';
 import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
+import { atRangeEnd } from './sized';
+import { typedReadWarnings } from './typedreads';
 import { hasDesign, type Cause, type SizedVerdict, type Item, type Verdict } from './states';
 import { outsideMessage, refusedIn, structureMessage } from './describe';
 import { quantityText } from './quantity';
@@ -296,7 +298,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const key = `${options.cornerCheck === true}:${imposed.join()}`;
   let gates = byImposed.get(key);
   if (!gates) {
-    const count = file && (options.cornerCheck ? countedAtCondition(file) : countedIn(file));
+    const count = file && countedIn(file);
     gates = structureGates(graph, {
       imposed,
       ...(count && { ...count, counted: { ...count.counted, refused: tree.refused } }),
@@ -468,7 +470,7 @@ export function evaluateLines(
   // (operatingRange or operatingAxes as a string or object — validation's problem) degrades to a
   // plain evaluation, not a TypeError.
   const res = rangePoints(doc).length
-    ? evaluateWithRange(doc, table, resolveDevice, asked)
+    ? evaluateWithRange(doc, own, table, resolveDevice, asked)
     : evaluateNode(doc, table, resolveDevice, asked);
   notes.push(...readerWarnings(doc, res));
   return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
@@ -553,7 +555,9 @@ function evaluateNode(
     const { items: other } = simplified;
     return { ...listed, simplified, ...runVerdict(doc, r.items ?? [], { simplified: other }) };
   };
-  const idealBiases = opts.cornerCheck ? idealBiasWarnings(doc) : [];
+  const idealBiases = opts.cornerCheck
+    ? [...idealBiasWarnings(doc), ...typedReadWarnings(doc, solved, settings.kclTolRel)]
+    : [];
   const imposedNote = imposedWarnings(solved);
   const res =
     idealBiases.length || imposedNote.length
@@ -863,10 +867,12 @@ function unitsOfSolved(
  * A corner check (`opts.cornerCheck`) is given hardware that is already held, so each end evaluates that
  * document as it is: no second hold, and no gate, as a held centre that is not complete says
  * nothing about the hardware the ends run on. A search imposed at a given value (`opts.imposed`) is
- * held at every end too, and marked so on each end's list.
+ * held at every end too, and marked so on each end's list. `stated` is the sheet without the searches
+ * that its wiring needs (withSearches), because the sized design needs others.
  */
 function evaluateWithRange(
   doc: LinedSheet,
+  stated: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions,
@@ -904,8 +910,8 @@ function evaluateWithRange(
   }
   const held: SizedHardware =
     opts.cornerCheck === true
-      ? { doc, assumedSource: [], unrecorded: [] }
-      : cornerCheckDoc(doc, base);
+      ? { doc: stated, assumedSource: [], unrecorded: [] }
+      : cornerCheckDoc(stated, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const reports = rangeEnds.map((e) =>
     runRangeEnd(e, held, base, table, resolveDevice, settings, opts.imposed),
@@ -1133,7 +1139,12 @@ function runRangeEnd(
         },
       },
     );
-  const res = evaluateNode(withParams(held.doc, over), table, resolveDevice, {
+  const doc = withSearches({
+    doc: withParams(atRangeEnd(held.doc, over), over),
+    table,
+    resolveDevice,
+  });
+  const res = evaluateNode(doc, table, resolveDevice, {
     cornerCheck: true,
     settings,
     ...(imposed ? { imposed } : {}),
@@ -1144,7 +1155,7 @@ function runRangeEnd(
   // landed, data read somewhere else) leaves values that must not be reported as a landing.
   const solved: Record<string, number> = {};
   if (err === undefined)
-    for (const p of held.doc.params)
+    for (const p of doc.params)
       if (engineSolved(p) && Number.isFinite(res.values[p.name]))
         solved[p.name] = res.values[p.name];
   // The run's warnings ride the report VERBATIM (never merged into the parent's), so the base

@@ -793,6 +793,9 @@ export { GROUND } from '@gmid/circuit-drawing';
  *  earlier format; one that states another number is not read (see SheetDoc.formatVersion). */
 export const FORMAT_VERSION = 2;
 
+/** The format version of the sheet file, which `src/sheet/file` reads and writes. */
+export const FILE_VERSION = 3;
+
 /**
  * A passive or ideal source between two wires. `I` drives `value` amperes from `between[0]` to
  * `between[1]`; `V` holds V(between[0]) - V(between[1]) = value; `R` and `C` are symmetric. The
@@ -1344,9 +1347,9 @@ export interface SheetDoc {
   analyses?: SheetAnalysis[];
   /**
    * The imposed wires a negative-feedback loop outside the sheet holds, each with the port that loop
-   * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`, so
-   * a rise at `out` raises `vinn`. Read by the SPICE export, which writes that loop; the sizing
-   * does not read it.
+   * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`. Read
+   * by the SPICE export, which writes that loop and finds from the sized circuit which way the port
+   * moves; the sizing does not read it.
    */
   feedback?: Record<string, string>;
   /**
@@ -1456,6 +1459,9 @@ export interface SheetBlockReport {
    *  that asks for it (EvaluateOptions.operatingPoint), and only where the block sized. */
   point?: Record<string, number>;
   provides: Record<string, number>;
+  /** Every number of a block of a sheet file, by the names that the sheet of the block reads, as in
+   *  SheetResult.values. A corner check takes what stays in the block from here. */
+  values?: Record<string, number>;
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
   /** This block's own held expressions at this run (see SheetResult.holdValues). */

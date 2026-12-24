@@ -256,7 +256,7 @@ export const qPlain = (expr: string): string =>
     .replace(/&quot;/g, '"');
 
 /** HTML label to plain text, as qPlain does. */
-const htmlPlain = (html: string): string =>
+export const htmlPlain = (html: string): string =>
   html
     .replace(/<[^>]+>/g, '')
     .replace(/&amp;/g, '&')

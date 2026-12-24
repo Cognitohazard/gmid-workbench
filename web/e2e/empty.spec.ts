@@ -37,11 +37,15 @@ test('empty states: the bench with no tables, and a tab with no panels, each off
   await expect(page.locator('.grid .panel')).toHaveCount(1);
   await expect(tab).toHaveCount(0);
 
-  // The Sheets view with no sheet open offers one.
+  // The Sheets view with no sheet open offers a netlist, and the examples of its menu.
   await page.locator('#view-sheets').click();
   const sheets = page.locator('[data-empty="no-sheets"]');
   await expect(sheets).toContainText('No sheets yet');
-  await sheets.locator('[data-empty-open-sheet]').click();
+  await expect(sheets.locator('[data-empty-netlist]')).toBeVisible();
+  await sheets.locator('[data-empty-examples]').click();
+  const example = page.getByRole('menuitem', { name: '5T OTA' });
+  await expect(example).toBeFocused();
+  await example.click();
   await expect(sheets).toHaveCount(0);
   await expect(page.locator('#pane-sheets .shead strong')).toBeVisible();
 });

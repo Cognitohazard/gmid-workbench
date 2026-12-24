@@ -221,6 +221,13 @@ netlist. Each such group shows one missing statement. The screen lists its nodes
 See
 [What the check reports](sheet-format.md#what-the-check-reports).
 
+## Find
+
+`find` in the field of a value means that the tool finds the value, and you don't choose it. A
+requirement, a typed voltage or the goal of the design then sets it. The sheet file writes
+`"value": "find"`, or `find` as the voltage of a node. See
+[The Design tab of a sheet with a circuit](ui.md#the-design-tab-of-a-sheet-with-a-circuit).
+
 ## Found length
 
 A found length is a channel length that the app searches from the requirements of the sheet, at the end
@@ -310,11 +317,18 @@ or a requirement. A value is a parameter or an equation, and a search is one sol
 requirement item is any check, of any check kind. Its status is `ok`, `failed` or `withheld`. See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
+## Left to set
+
+A value is left to set while its field is empty and the design needs it. The same holds for a missing
+statement about a transistor, such as its gm/ID. The line under the title counts them as `left to set`.
+A script gets them as `left` from `countStatements`. See
+[The Design tab of a sheet with a circuit](ui.md#the-design-tab-of-a-sheet-with-a-circuit).
+
 ## Library
 
 The library is the set of sheets that the app ships, together with each sheet that you imported. A
 block can refer to a library sheet by its id. The sheet menu lists imported sheets under
-`Your sheets`.
+`My library`.
 See [References](sheet-format.md#references).
 
 ## Margin
@@ -362,8 +376,15 @@ givens, `gm_id`, `ft`, `gm_gds`, `av0`, `vstar` and `vgs` fix the operating poin
 
 The operating range is the range that a sheet claims to work across. A corner check evaluates the sized
 design at each end. It is a statement about the application, so it does not move with the process.
-The sheet file writes `operatingRange`. See
+The sheet file writes `operatingRange`. A sheet with a circuit shows it as `must work over`. See
 [The operating range](sheet-format.md#the-operating-range-operatingrange).
+
+## Outside the circuit
+
+What stands outside the circuit is the supply, the inputs, the bias currents, the loads and every other
+part of the test bench. The application gives these values, so the design doesn't choose them. The
+sheet file has a voltage of this kind in `imposed`, and writes `"testbench": true` for a component. See
+[The Design tab of a sheet with a circuit](ui.md#the-design-tab-of-a-sheet-with-a-circuit).
 
 ## Pass-through column
 
@@ -566,7 +587,8 @@ close. The report of the wiring check gives no voltage for it. See
 A value to correct is a value that you typed and that lies outside the table of a transistor that
 reads it, for example a length of 0.5 m. The line under the title counts these values as
 `to correct`, and the message at each field gives the range of the table. A script reads them from
-`typedOutside`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
+`typedOutside`. In a sheet with a circuit, a mistake in the file and a statement that is one too many
+also count. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
 
 ## Undetermined
 

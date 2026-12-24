@@ -641,7 +641,8 @@ export function placement(input: Pick<TransistorInput, 'states' | 'stated'>): Pl
   }
   const density = stated('id_w');
   if (density !== undefined) return { id_w: density };
-  const W = stated('W');
+  const [W, gm, id] = ['W', 'gm', 'id'].map(stated);
+  if (gm !== undefined && id !== undefined) return { gm_id: gm / id };
   const scaled = boundBy(input).find((k) => k !== 'W');
   const v = scaled === undefined ? undefined : stated(scaled);
   return W === undefined || v === undefined ? undefined : { [`${scaled}_w`]: v / W };

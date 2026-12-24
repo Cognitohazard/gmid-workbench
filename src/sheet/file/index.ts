@@ -1,0 +1,67 @@
+// The sheet file, for the screen and for a script: reading and writing it, the changes that a designer
+// makes to it, the count of its statements, and what its connections tell. It is one name of the public
+// API, `sheetFile`, because its functions have short names such as `add` and `remove`.
+
+export { biasSources } from './bias';
+export {
+  add,
+  remove,
+  rename,
+  replaceMissing,
+  setKey,
+  takeWidths,
+  typeEquation,
+  typeRequirement,
+  typeFactor,
+  typeValue,
+  untie,
+  type Change,
+} from './change';
+export {
+  countStatements,
+  voltagePlaces,
+  type StatementCount,
+  type StatementPlace,
+  type TooMany,
+} from '../count';
+export type { LinedSheet } from '../lines';
+export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
+export { fieldAt, fieldsOf, ownName, unitsIn, unitsOfNumber } from './fields';
+export {
+  FILE_VERSION,
+  QUANTITIES,
+  type FileBlock,
+  type FileCheck,
+  type FileElement,
+  type FileEquation,
+  type FileParam,
+  type FilePlaced,
+  type FileSheet,
+  type FileSized,
+  type FileTransistor,
+  type FileUnsupported,
+} from './form';
+export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
+export { nodeOfVoltage, withJoinedNames } from './names';
+export { rangeFaults, type RangeFault } from './ranges';
+export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
+export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
+export type { EntryPath } from './text';
+export {
+  lengthTie,
+  tiedGroups,
+  unsizedTransistors,
+  widthTie,
+  type TiedGroup,
+  type TiedKind,
+  type WidthTie,
+} from './ties';
+export {
+  lineReader,
+  type LineKind,
+  type LineReader,
+  type MissingName,
+  type ReadableName,
+} from './reads';
+export { readEquation, readRequirement, readTyped, type Refused } from './typed';
+export { writeSheet } from './write';

@@ -8,6 +8,7 @@
 import {
   buildSheetRefIndex,
   formatQuantity,
+  sheetFile,
   sheetFormat,
   sheetRefusal,
   inWordsOfCause,
@@ -155,6 +156,21 @@ export function withheldSheet(ref: string): UserSheet | undefined {
 }
 
 /**
+ * Reads a sheet file (format version 3) from the text of a JSON file, or gives the reason why it can't
+ * be read. Undefined for a text in another format, which goes to the library (importSheetJSON).
+ */
+export function readSheetFile(
+  text: string,
+): { readonly file: sheetFile.FileSheet } | { readonly refused: string } | undefined {
+  if (text.length > MAX_SHEET_JSON_BYTES) return undefined;
+  const { file, findings } = sheetFile.readText(text);
+  if (!file) return undefined;
+  // The mistakes of the text alone come last: a key that is written twice. The file no longer has it.
+  const twice = findings[sheetFile.readSheet(file).findings.length];
+  return twice ? { refused: twice.message } : { file };
+}
+
+/**
  * Import one sheet JSON (file picker / drag-drop). Returns an error message, or null on
  * success. The bare filename becomes the id; re-importing the same name replaces the
  * old version (matching the index's last-wins rule for a repeated full path).
@@ -252,14 +268,17 @@ export function sheetRefIndex(): SheetRefIndex {
   return refIndex;
 }
 
-const menu = $derived.by((): readonly SheetLibraryGroup[] => {
-  const offered = store.sheets.filter(served);
-  return offered.length
-    ? [...SHEET_MENU, { label: 'Your sheets', sheets: offered.map((s) => s.doc) }]
-    : SHEET_MENU;
+const mine = $derived.by((): SheetLibraryGroup | undefined => {
+  const sheets = store.sheets.filter(served).map((s) => s.doc);
+  return sheets.length ? { label: 'My library', sheets } : undefined;
 });
 
-/** The picker menu: curated groups plus a "Your sheets" group when any are loaded. */
+/** The sheets that the designer imported, as a group of a menu. Undefined while there are none. */
+export function myLibrary(): SheetLibraryGroup | undefined {
+  return mine;
+}
+
+/** The picker menu: the curated groups, then the sheets that the designer imported. */
 export function sheetMenu(): readonly SheetLibraryGroup[] {
-  return menu;
+  return mine ? [...SHEET_MENU, mine] : SHEET_MENU;
 }

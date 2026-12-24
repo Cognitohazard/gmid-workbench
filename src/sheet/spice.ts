@@ -11,22 +11,30 @@
 //
 // `spiceText` writes that record as an ngspice netlist: a header comment with the verdict and the
 // condition, the process's models at the condition's corner, one instance per placement of each
-// sized device in the form its process takes (spiceprocess.ts), the elements as drawn, a voltage
-// source for every imposed level and port the circuit on the sheet does not drive itself, the
-// feedback loop the sheet says holds a wire, and an operating point and an AC sweep. It adds no
+// sized device in the form its table or its process states (spiceprocess.ts), the elements as drawn,
+// a voltage source for every imposed level and port the circuit on the sheet does not drive itself,
+// the feedback loop the sheet says holds a wire, and an operating point and an AC sweep. It adds no
 // arithmetic: every number in the text is one the record holds.
 
 import { grouped } from '@gmid/circuit-drawing';
 import { widthCopies } from '../device';
+import type { TableLines } from '../netlist/tablelines';
 import { scalarScope } from '../expr';
-import { formatEng, formatQuantity } from '../units';
+import { andList, formatEng, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, type FlatCircuit, type FlatSheet } from './flat';
 import { valueIn } from './forms';
 import { asLines, formatOf, type LinedSheet } from './lines';
 import { unionFind } from './nodes';
+import { LOOP_GAIN, loopsOf } from './spiceloops';
 import { treeOf, type Level } from './structure';
 import type { DesignVerdict } from './states';
-import { spiceProcessCard, spiceProcessOf, type SpiceProcess } from './spiceprocess';
+import {
+  spiceModelLines,
+  spiceProcessCard,
+  spiceProcessOf,
+  type SpiceCard,
+  type SpiceProcess,
+} from './spiceprocess';
 import {
   GROUND,
   OWN_DEVICE,
@@ -140,8 +148,9 @@ export interface SizedNetlist {
   open: string[];
   /** Every wire a device, element, level or port names, with the level the check reports. */
   wires: Record<string, { level?: number; imposed: boolean }>;
-  /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
-   *  loop drives (SheetDoc.feedback); only entries naming an imposed wire and a port. */
+  /** The wires the top sheet says a feedback loop outside it holds, each with the port that loop drives
+   *  (SheetDoc.feedback); only entries naming a port, and a wire that is imposed or that a required
+   *  voltage reads. */
   feedback: { wire: string; input: string }[];
   /** Every param of the top sheet at its value in this run. */
   params: Record<string, number>;
@@ -221,7 +230,8 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
     }
   };
   enroll({ ...res, provides: {} }, '');
-  const flat = flatCircuit(treeOf(doc).levels.values());
+  const tree = treeOf(doc);
+  const flat = flatCircuit(tree.levels.values());
   const boundTo = (at: Level | undefined): string | undefined =>
     at && (at.member?.device ?? boundTo(at.parent));
 
@@ -320,8 +330,12 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
 
   const fb: unknown = doc.feedback;
   const portSet = new Set(ports.map((p) => p.wire));
+  const reached = new Set([
+    ...held,
+    ...Object.keys(doc.required ?? {}).flatMap((left) => tree.nodesRead(left)),
+  ]);
   const feedback = Object.entries(isObject(fb) ? fb : {}).flatMap(([wire, input]) =>
-    held.has(wire) && typeof input === 'string' && portSet.has(input) ? [{ wire, input }] : [],
+    reached.has(wire) && typeof input === 'string' && portSet.has(input) ? [{ wire, input }] : [],
   );
 
   return {
@@ -359,6 +373,9 @@ export interface SpiceTextOptions {
    *  for a table that declares none. Where every device's table names one process this export
    *  knows, the devices are written in that process's form and its models are loaded. */
   readonly pdk?: (d: NetlistDevice) => string | undefined;
+  /** What the table a device is sized on at the condition says of its card and its models
+   *  (`tableLines`). It wins over `model` and `pdk`. */
+  readonly lines?: (d: NetlistDevice) => TableLines | undefined;
   /** The table a device is sized on, as the header names it: the device it is bound through,
    *  else the one the run was given. By default the device id it is bound through, or none. */
   readonly table?: (d: NetlistDevice) => string | undefined;
@@ -380,7 +397,6 @@ export interface SpiceTextOptions {
  *  thousandth of what the input moves. */
 const LOOP_L = '1T';
 const LOOP_C = '1T';
-const LOOP_GAIN = '1k';
 /** The AC sweep: twenty points a decade from 1 Hz to 10 GHz. */
 const AC_SWEEP = '.ac dec 20 1 10G';
 
@@ -590,9 +606,14 @@ const UNEQUAL_COPIES = 0.01;
  *  width its table was characterized at, and which transistors share one width of copy. Matched
  *  transistors whose copies still differ are named, and so is a device whose table width is not
  *  known, which is one device of its width. */
-function widthNote(net: SizedNetlist, matched: readonly MatchedDevices[]): string[] {
+function widthNote(
+  net: SizedNetlist,
+  matched: readonly MatchedDevices[],
+  cardOf: Forms['cardOf'],
+): string[] {
   const sized = net.devices.filter((d) => d.sized && d.W !== undefined);
   if (!sized.length) return [];
+  const count = [...new Set(sized.map((d) => `${cardOf(d)?.names.copies ?? 'm'}=`))].join(', ');
   const nameOf = (d: NetlistDevice): string => d.path || 'the sheet';
   const unknown = sized.filter((d) => d.W0 === undefined).map(nameOf);
   const unequal = matched.flatMap(({ devices, copies }) => {
@@ -602,7 +623,7 @@ function widthNote(net: SizedNetlist, matched: readonly MatchedDevices[]): strin
   });
   return [
     ...comment(
-      'widths: each transistor is m copies in parallel (m=). The table (# W:) scales by width ' +
+      `widths: each transistor is m copies in parallel (${count}). The table (# W:) scales by width ` +
         'as such copies do, so each copy is near the table width. It is the sized width over m.' +
         (sized.some((d) => d.minWidth !== undefined)
           ? ' m is never so large that a copy is below the smallest width of its table (# min_width:).'
@@ -631,13 +652,12 @@ function widthNote(net: SizedNetlist, matched: readonly MatchedDevices[]): strin
   ];
 }
 
-/** The process every sized device's table declares, where the cards can be written in its form;
- *  otherwise what the header says about it. */
+/** The process that the table of each of these devices declares, where the cards can be written in its
+ *  form; otherwise what the header says about it. */
 function processOf(
-  net: SizedNetlist,
+  sized: readonly NetlistDevice[],
   opts: SpiceTextOptions,
 ): { proc?: SpiceProcess; note?: string } {
-  const sized = net.devices.filter((d) => d.sized);
   if (!sized.length) return {};
   const named = sized.map((d) => opts.pdk?.(d)?.trim() || undefined);
   const generic =
@@ -662,20 +682,127 @@ function processOf(
   return { proc: procs[0] };
 }
 
+/** The lines that load the library of a process at the condition's corner, or a comment on why none
+ *  is loaded. */
+function libraryLines(proc: SpiceProcess, corner: string | undefined): string[] {
+  const known = proc.corners.find((c) => c.toLowerCase() === corner?.toLowerCase());
+  if (known === undefined)
+    return comment(
+      corner === undefined
+        ? `no models are loaded: the condition names no corner. Include the ${proc.name} ` +
+            'library at the corner the design is meant for'
+        : `no models are loaded: the ${proc.name} library has no corner ${corner} (it loads ` +
+            `${proc.corners.join(', ')}). Include it at the corner the design is meant for`,
+    );
+  return [
+    ...comment(
+      `${proc.name} models at the ${known} corner. The paths are under PDK_ROOT, the ` +
+        'directory the open PDKs are installed in; ngspice finds them once its sourcepath ' +
+        (proc.spiceinit.length
+          ? 'names that directory, and reads the library as it needs, as these lines in .spiceinit do:'
+          : 'names that directory, as this line in .spiceinit does:'),
+    ),
+    '*   set sourcepath = ( /path/to/PDK_ROOT )',
+    ...proc.spiceinit.map((l) => `*   ${l}`),
+    ...spiceModelLines(proc, known),
+  ];
+}
+
+/** How the devices are written and which models are loaded. */
+interface Forms {
+  /** Undefined for a generic `M` card. */
+  cardOf: (d: NetlistDevice) => SpiceCard | undefined;
+  modelOf: (d: NetlistDevice) => string;
+  /** The comments of the header on the cards. */
+  notes: string[];
+  /** The lines that load the models, with their comments. */
+  models: string[];
+}
+
+/** The forms as the table of each device says, and otherwise as the process that the tables declare
+ *  says. */
+function formsOf(net: SizedNetlist, opts: SpiceTextOptions): Forms {
+  const lines = new Map(net.devices.map((d) => [d, opts.lines?.(d)]));
+  const sized = net.devices.filter((d) => d.sized);
+  const names = (ds: readonly NetlistDevice[]): string =>
+    ds.map((d) => d.path || 'the sheet').join(', ');
+  const noCard = sized.filter((d) => !lines.get(d)?.transistor);
+  const { proc, note } = processOf(noCard, opts);
+  const forms = {
+    cardOf: (d: NetlistDevice) => lines.get(d)?.transistor?.card ?? proc?.card,
+    modelOf: (d: NetlistDevice) =>
+      lines.get(d)?.transistor?.model ??
+      opts.model?.(d) ??
+      d.device ??
+      (d.polarity === 'p' ? 'pmos' : 'nmos'),
+  };
+  const own = sized.flatMap((d) => lines.get(d) ?? []);
+  if (!own.some((l) => l.transistor || l.models || l.unread.length))
+    return {
+      ...forms,
+      notes: note ? comment(note) : [],
+      models: proc ? libraryLines(proc, opts.corner) : [],
+    };
+
+  const leftOut = [...new Set(own.flatMap((l) => l.transistor?.leftOut ?? []))];
+  const loads = [...new Set(own.flatMap((l) => l.models ?? []))];
+  const noModels = sized.filter((d) => !lines.get(d)?.models);
+  const byProcess = proc ? noModels.filter((d) => noCard.includes(d)) : [];
+  const unloaded = noModels.filter((d) => !byProcess.includes(d));
+  return {
+    ...forms,
+    notes: [
+      ...(noCard.length
+        ? comment(
+            `${names(noCard)}: the table has no # netlist-device: line that can be read, so the ` +
+              `card is ${proc ? `as ${proc.name} writes it` : 'a generic M card'}`,
+          )
+        : []),
+      ...(leftOut.length
+        ? comment(
+            'the cards leave out these parameters of the # netlist-device: lines, because the ' +
+              `layout sets them and not the sheet: ${leftOut.join(', ')}`,
+          )
+        : []),
+    ],
+    models: [
+      ...(loads.length ? comment('models as the tables load them (# netlist-models:)') : []),
+      ...(loads.some((l) => /^\.lib\s/i.test(l))
+        ? [
+            ...comment('ngspice reads a library for HSPICE with this line in .spiceinit:'),
+            '*   set ngbehavior=hsa',
+          ]
+        : []),
+      ...loads,
+      ...(proc && byProcess.length ? libraryLines(proc, opts.corner) : []),
+      ...(unloaded.length
+        ? comment(
+            `no models are loaded for ${names(unloaded)}: the table has no # netlist-models: line ` +
+              'that can be read. Include the models that the cards name',
+          )
+        : []),
+    ],
+  };
+}
+
 /**
  * The sized netlist written as an ngspice netlist, for a simulator to confirm in one run. ASCII
- * only.
+ * only, except in a line of a table that loads its models.
  *
  * - The header: the title, the condition (where given), the verdict, and every table the devices
  *   are sized on with the blocks each sizes. Where the devices cannot
  *   be written in a process's form, a line says why.
+ * - The form and the models of a device come from the two lines of its table (`SpiceTextOptions.lines`)
+ *   where it has them, and otherwise from its process. A comment names each device whose table lacks a
+ *   line that another table of the netlist has, and the parameters of a line that the cards leave out.
  * - The models: where every sized device's table declares one process this export knows
  *   (spiceprocess.ts), its library at the condition's corner, by paths under PDK_ROOT that ngspice
  *   finds through its `sourcepath`; a corner the library does not load is a comment instead. Then
  *   the condition's temperature as `.temp`.
  * - Each sized device, in the order the sheet draws it, is one card per placement: drain, gate,
- *   source and body nodes and its model; in the process's form (an `X` subcircuit instance, `L`,
- *   `W` and `nf=1` in the process's units), otherwise an `M` card with `W` and `L` in micrometres.
+ *   source and body nodes and its model; in the form of its table or its process (such as an `X`
+ *   subcircuit instance with `L`, `W` and `nf=1` in the process's units), otherwise an `M` card with `W`
+ *   and `L` in micrometres.
  *   Each card ends in `m`, the number of copies in parallel that make its width (widthCopies), so
  *   each copy is close to the width its table was characterized at. Matched transistors have copies
  *   of one width, as nearly as their widths allow (matchedDevices). Header lines state both rules
@@ -690,12 +817,16 @@ function processOf(
  *   balance, current reaches it from both directions, as at an output between an n and a p drain).
  *   A source there would fight the circuit, so the level is a comment instead. A port with no level
  *   is a comment.
- * - An imposed node the sheet says feedback outside it holds (`feedback`) is held by a loop that
- *   stands for that feedback: the port it names sits at its own level plus a large gain times the
+ * - A node the sheet says feedback outside it holds (`feedback`) is held by a loop that stands for
+ *   that feedback: the port it names sits at its own level plus or minus a large gain times the
  *   wire's departure from its level, read through an inductor and a capacitor large enough that
- *   the loop is closed at DC and open at any frequency the sweep reaches. A comment says it is the
- *   sheet's assumption. An imposed wire the circuit balances that the sheet names no loop for has a
- *   comment saying the run needs one.
+ *   the loop is closed at DC and open at any frequency the sweep reaches. The sized circuit gives the
+ *   sign (spiceloops.ts), and a comment says which way the port moves and that the loop is the
+ *   sheet's assumption. Several wires that name one port have one loop on their mean. Where the port
+ *   hardly moves the wire, a comment stands for the loop. An imposed wire the circuit balances that
+ *   the sheet names no loop for has a comment saying the run needs one.
+ * - With a loop, a `.nodeset` line for each wire with a level, because a loop with a high gain has other
+ *   solutions with a gate far outside the supplies.
  * - The one port whose source is the input carries `AC 1`; where the ports leave more than one
  *   candidate, or none, a comment says no AC source is written.
  * - `.op`, the AC sweep, and a control block that runs both, prints the operating point (and, with
@@ -708,10 +839,8 @@ function processOf(
  * A sheet that is not a circuit has no cards: its text is the header and a line saying so.
  */
 export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): string {
-  const model =
-    opts.model ?? ((d: NetlistDevice) => d.device ?? (d.polarity === 'p' ? 'pmos' : 'nmos'));
-  const { proc, note: processNote } = net.circuit ? processOf(net, opts) : {};
-  const matched = net.circuit ? matchedDevices(net, model) : [];
+  const { cardOf, modelOf, notes, models } = formsOf(net, opts);
+  const matched = net.circuit ? matchedDevices(net, modelOf) : [];
   const copiesOf = new Map(
     matched.flatMap(({ devices, copies }) => devices.map((d, i) => [d, copies[i]] as const)),
   );
@@ -720,8 +849,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     ...(opts.condition ? comment(`condition ${opts.condition}`) : []),
     ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
     ...(net.circuit ? comment(tablesRead(net, opts)) : []),
-    ...(processNote ? comment(processNote) : []),
-    ...(net.circuit ? widthNote(net, matched) : []),
+    ...(net.circuit ? [...notes, ...widthNote(net, matched, cardOf)] : []),
   ];
   if (!net.circuit)
     return (
@@ -752,39 +880,13 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   };
 
   // The models at the condition's corner, and its temperature.
-  const lines: string[] = [];
-  if (proc) {
-    const corner = opts.corner;
-    const known = proc.corners.find((c) => c.toLowerCase() === corner?.toLowerCase());
-    if (known !== undefined)
-      lines.push(
-        ...comment(
-          `${proc.name} models at the ${known} corner. The paths are under PDK_ROOT, the ` +
-            'directory the open PDKs are installed in; ngspice finds them once its sourcepath ' +
-            (proc.spiceinit.length
-              ? 'names that directory, and reads the library as it needs, as these lines in .spiceinit do:'
-              : 'names that directory, as this line in .spiceinit does:'),
-        ),
-        '*   set sourcepath = ( /path/to/PDK_ROOT )',
-        ...proc.spiceinit.map((l) => `*   ${l}`),
-        ...proc.library(known),
-      );
-    else
-      lines.push(
-        ...comment(
-          corner === undefined
-            ? `no models are loaded: the condition names no corner. Include the ${proc.name} ` +
-                'library at the corner the design is meant for'
-            : `no models are loaded: the ${proc.name} library has no corner ${corner} (it loads ` +
-                `${proc.corners.join(', ')}). Include it at the corner the design is meant for`,
-        ),
-      );
-  }
+  const lines = [...models];
   if (opts.temp !== undefined && Number.isFinite(opts.temp))
     lines.push(`.temp ${spiceNumber(opts.temp)}`);
 
   for (const d of net.devices) {
-    const inst = (i: number): string => `${proc ? 'X' : ''}${spiceInstance(d, i)}`;
+    const form = cardOf(d);
+    const inst = (i: number): string => `${form?.letter === 'X' ? 'X' : ''}${spiceInstance(d, i)}`;
     if (!d.sized || d.W === undefined || d.L === undefined) {
       note(`${inst(0)} is not sized${d.error ? `: ${d.error}` : ''}`);
       continue;
@@ -794,12 +896,12 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     const m = copiesOf.get(d) ?? 1;
     d.placements.forEach((p, i) => {
       const at = [p.d, p.g, p.s, p.b].map(spiceNode) as [string, string, string, string];
-      const card = proc
-        ? spiceProcessCard(proc, spiceInstance(d, i), at, model(d), d.W! / m, d.L!, m)
+      const card = form
+        ? spiceProcessCard(form, spiceInstance(d, i), at, modelOf(d), d.W! / m, d.L!, m)
         : [
             spiceInstance(d, i),
             ...at,
-            model(d),
+            modelOf(d),
             `W=${spiceMicrons(d.W! / m)}`,
             `L=${spiceMicrons(d.L!)}`,
             `m=${m}`,
@@ -845,18 +947,25 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     return r !== undefined ? Math.abs(r) <= 1e-6 * scale : dirs.get(w)!.size > 1;
   };
 
-  // The loops the sheet declares, where both ends have a level to hold.
+  // The loops the sheet declares, where every node of one has a level to hold and its gate moves them.
   const levelOf = (w: string): number | undefined =>
-    net.levels.find((l) => l.wire === w)?.value ?? net.ports.find((p) => p.wire === w)?.level;
-  const loops = net.feedback.filter(
-    (f) => levelOf(f.wire) !== undefined && levelOf(f.input) !== undefined,
-  );
-  for (const f of net.feedback)
-    if (!loops.includes(f))
+    net.levels.find((l) => l.wire === w)?.value ?? net.wires[w]?.level;
+  const fed = new Set(net.feedback.map((f) => f.wire));
+  const still = [...net.levels, ...net.ports]
+    .map(({ wire }) => wire)
+    .filter((w) => levelOf(w) !== undefined && !driven(w) && !fed.has(w));
+  const loops = loopsOf(net, still).filter(({ wires, input, move }) => {
+    const open = [...wires, input].find((w) => levelOf(w) === undefined);
+    const isWeak = typeof move === 'number' && Math.abs(move) * LOOP_GAIN < 1;
+    if (open !== undefined || isWeak)
       note(
-        `the sheet says feedback through ${f.input} holds ${f.wire}, but ${levelOf(f.wire) === undefined ? f.wire : f.input} has no voltage, so no loop is written`,
+        `the sheet says feedback through ${input} holds ${andList(wires)}, but ` +
+          (open !== undefined ? `${open} has no voltage` : `${input} hardly moves it`) +
+          ', so no loop is written',
       );
-  const looped = new Set(loops.flatMap((f) => [f.wire, f.input]));
+    return open === undefined && !isWeak;
+  });
+  const looped = new Set(loops.flatMap(({ wires, input }) => [...wires, input]));
 
   const sourced = new Set<string>();
   const ports = new Set(net.ports.map((p) => p.wire));
@@ -888,27 +997,57 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   }
   for (const p of net.ports) source(p.wire, p.level, 'a port', true);
 
-  for (const { wire: w, input: x } of loops) {
-    const lw = levelOf(w)!;
-    const lx = levelOf(x)!;
+  for (const { wires: held, input: x, move } of loops) {
+    const [w] = held;
+    const what = held.length > 1 ? `the mean of ${andList(held)}` : w;
+    const level = held.reduce((sum, node) => sum + levelOf(node)!, 0) / held.length;
+    // The nodes of a mean, as a chain of sources that adds up a share of each.
+    const chain =
+      held.length > 1 ? held.map((node, i) => freshNode(`${node}_${i ? 'part' : 'mean'}`)) : [w];
     const lp = freshNode(`${w}_loop`);
     const ref = freshNode(`${w}_ref`);
     const base = freshNode(`${x}_dc`);
+    const raises = typeof move === 'number' && move > 0;
     note(
-      `${w} is held at ${formatQuantity(lw, 'V', 6)} by feedback outside the sheet, through ` +
-        `${x}: the sheet's assumption. This loop stands for it: it holds ${w} there at DC and ` +
-        `opens at AC, where ${x} is at ground. A rise at ${w} raises ${x}, so the loop is ` +
-        `negative only where ${x} is the inverting input: if .op leaves ${w} away from its voltage, ` +
-        `check the input the sheet names.`,
+      `${what} is held at ${formatQuantity(level, 'V', 6)} by feedback outside the sheet, through ` +
+        `${x}: the sheet's assumption. This loop stands for it: it holds ${what} there at DC and ` +
+        `opens at AC, where ${x} is at ground. ` +
+        (typeof move === 'number'
+          ? `In the sized circuit, a rise of ${x} ${raises ? 'raises' : 'lowers'} ${what}, so the ` +
+            `loop ${raises ? 'lowers' : 'raises'} ${x} when ${what} is too high.`
+          : `A rise at ${what} raises ${x}. This direction is assumed, because ${move.unknown}: if ` +
+            `.op leaves ${what} away from its voltage, check the input the sheet names.`),
     );
+    if (held.length > 1)
+      held.forEach((node, i) =>
+        body.push([
+          unique(`Emean_${node}`),
+          chain[i],
+          chain[i + 1] ?? '0',
+          spiceNode(node),
+          '0',
+          spiceNumber(1 / held.length),
+        ]),
+      );
     body.push(
-      [unique(`Vloop_${w}`), ref, '0', spiceNumber(lw)],
-      [unique(`Lloop_${w}`), spiceNode(w), lp, LOOP_L],
+      [unique(`Vloop_${w}`), ref, '0', spiceNumber(level)],
+      [unique(`Lloop_${w}`), spiceNode(chain[0]), lp, LOOP_L],
       [unique(`Cloop_${w}`), lp, '0', LOOP_C],
-      [unique(`V${x}`), base, '0', spiceNumber(lx)],
-      [unique(`Eloop_${w}`), spiceNode(x), base, lp, ref, LOOP_GAIN],
+      [unique(`V${x}`), base, '0', spiceNumber(levelOf(x)!)],
+      [
+        unique(`Eloop_${w}`),
+        spiceNode(x),
+        base,
+        ...(raises ? [ref, lp] : [lp, ref]),
+        spiceNumber(LOOP_GAIN),
+      ],
     );
   }
+  if (loops.length > 1)
+    note(
+      'every loop is open at AC, so a gain there is that of the circuit without the help of the ' +
+        'other loops',
+    );
 
   // The AC input: the one port a plain source holds.
   const inputs = [...portSources.keys()];
@@ -931,8 +1070,19 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       : c,
   );
 
+  // A loop with a high gain has other solutions far away, with a gate hundreds of volts high. So the
+  // operating point starts from the voltages of the sheet.
+  const start = loops.length
+    ? Object.entries(net.wires).flatMap(([w, { level }]) =>
+        w === GROUND || level === undefined
+          ? []
+          : [`.nodeset v(${spiceNode(w)})=${spiceNumber(level)}`],
+      )
+    : [];
+  if (start.length) start.unshift(...comment('the run starts from the voltages of the sheet'));
+
   // The analyses, and a control block that runs them and prints what to compare with the sheet.
-  const out = inputs.length === 1 && loops.length ? spiceNode(loops[0].wire) : undefined;
+  const out = inputs.length === 1 && loops.length ? spiceNode(loops[0].wires[0]) : undefined;
   const analyses = [
     '.op',
     AC_SWEEP,
@@ -947,5 +1097,5 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     '.endc',
     '.end',
   ];
-  return [...head, ...lines, ...cardLines, ...analyses].join('\n') + '\n';
+  return [...head, ...lines, ...cardLines, ...start, ...analyses].join('\n') + '\n';
 }

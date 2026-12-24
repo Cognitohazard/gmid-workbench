@@ -1,16 +1,16 @@
 // A circuit drawn from its connections: the place of each part, the lines of each node, and the dots,
 // ports, rails and names, on one grid. The same list of parts always gives the same drawing. Pure; zero DOM.
 
-import { circuitToDraw } from './circuit';
+import { circuitToDraw, isTransistor, type DrawnPart } from './circuit';
 import { keepPlaces, type Kept, type Placed } from './keep';
-import type { Circuit } from './parts';
+import type { Box, Circuit } from './parts';
 import { layoutsOf, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
 export { sidesOf } from './circuit';
 export type { Kept, KeptPlace, KeptPort } from './keep';
-export { grouped, isMirror, matchesOf, type Match, type PlacedTransistor } from './matched';
+export { grouped, isMirror, isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
 export type { Bipolar, Box, Circuit, Component, Part, Side, Terminal, Transistor } from './parts';
 export { SHAPES, transformOf, type Shape } from './shapes';
@@ -92,4 +92,27 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}): Drawing {
   const placed = keepPlaces(best, kept);
   if (kept.parts || kept.ports) lines = finish(placed, kept.ports);
   return { ...placed, ...lines };
+}
+
+/** Each transistor with the node that is drawn above it. */
+const waysOf = (parts: readonly (DrawnPart | Box)[]): string =>
+  JSON.stringify(
+    parts
+      .flatMap((p) => ('upper' in p && isTransistor(p) ? [[p.name, p.upper]] : []))
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+
+/**
+ * Draw a circuit again after its parts changed, for example when the type of a transistor is known now.
+ * Every part and port stays where `before` has it, so a reader finds it again. Where current now passes a
+ * transistor the other way, the old places no longer suit the circuit, and the drawing is a new one.
+ */
+export function drawAgain(circuit: Circuit, before: Drawing): Drawing {
+  const { columns, bridges } = circuitToDraw(circuit);
+  const now = [...columns.flatMap((c) => c.parts), ...bridges.flat()];
+  if (waysOf(now) !== waysOf(before.parts.map((p) => p.part))) return drawCircuit(circuit);
+  return drawCircuit(circuit, {
+    parts: new Map(before.parts.map(({ part, x, y, side }) => [part.name, { x, y, side }])),
+    ports: new Map(before.ports.map(({ node, side, y }) => [node, { side, y }])),
+  });
 }

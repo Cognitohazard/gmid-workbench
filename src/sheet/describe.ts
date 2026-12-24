@@ -69,6 +69,7 @@ import type {
 } from './states';
 import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
+import { versionsRead } from './nodes';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
@@ -1290,7 +1291,9 @@ function notReadText(d: NotReadData): Line[] {
     return (d.field && fieldLines(d.entry, where, d.field)) || [entryLine(d.entry, where)];
   const reads =
     d.why === 'format'
-      ? [t`This app reads format version ${String(FORMAT_VERSION)} and sheets with no version.`]
+      ? [
+          t`This app reads format version ${versionsRead(d.declared, !!where)} and sheets with no version.`,
+        ]
       : [];
   return [t`The engine cannot read the sheet.`, reason, ...reads];
 }
@@ -1766,8 +1769,6 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'many':
     case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
-    case 'condition':
-      return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
       // sheet's general sentence; its fix follows separately.
@@ -1863,8 +1864,6 @@ function structureFix(f: StructureFinding): Line {
       return f.names.length > 1
         ? t`Give each of them a value, or a statement that sets it.`
         : t`Give it a value, or a statement that sets it.`;
-    case 'condition':
-      return t`Use the result at the design point.`;
   }
 }
 
@@ -1940,8 +1939,6 @@ function structureLines(p: StructureFinding): Line[] {
           : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
       case 'pick':
         return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
-      case 'condition':
-        return t`The sheet requires ${places}, and the tool does not calculate yet what keeps ${several ? 'them' : 'it'} there at another condition.`;
     }
   })();
   // A line of its own: what closes a loop and why no search can help, or what a name may stand for.
@@ -3057,7 +3054,6 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'left':
     case 'many':
     case 'pick':
-    case 'condition':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }

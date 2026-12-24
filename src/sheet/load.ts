@@ -12,6 +12,7 @@ import {
   carriedDocWiring,
   formatOf,
   sheetFormat,
+  versionsRead,
 } from './nodes';
 import {
   BLOCK_KEYS,
@@ -21,7 +22,6 @@ import {
   DOC_KEYS,
   EARLIER_BLOCK_KEYS,
   EQUATION_KEYS,
-  FORMAT_VERSION,
   FOUND_KEYS,
   GIVENS_FLAGS,
   GIVENS_KEYS,
@@ -116,12 +116,14 @@ const NOT_A_SHEET = 'The file is not a sheet. Load a sheet file.';
 export function sheetRefusal(raw: unknown, path = '', depth = 0): string | undefined {
   if (!isObject(raw)) return path ? undefined : NOT_A_SHEET;
   const which = path ? `Block ${path}` : 'The sheet';
-  if (formatOf(raw) === 'unknown')
+  if (formatOf(raw) === 'unknown') {
+    const read = versionsRead(raw.formatVersion, path !== '');
     return (
       `${which} has format version ${JSON.stringify(raw.formatVersion)}. This app reads format ` +
-      `version ${FORMAT_VERSION} and sheets with no version. Save the sheet in format version ` +
-      `${FORMAT_VERSION}, or use a version of the app that reads it.`
+      `version ${read} and sheets with no version. Save the sheet in format version ${read}, or ` +
+      'use a version of the app that reads it.'
     );
+  }
   const { doc, both } = inCurrentKeys(raw);
   if (both.length)
     return `${which} has both ${both[0]}, which are two names of one key. Keep one of them.`;

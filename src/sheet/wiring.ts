@@ -375,6 +375,8 @@ interface Checked {
   readonly tainted: readonly string[];
   /** The current of a component, or undefined where it follows from a node with no trusted voltage. */
   readonly flowing: (e: FlatElement) => number | undefined;
+  /** How far a current moves where the voltage of its node moves by as little as a search can tell. */
+  readonly stepOf: (c: NodeCurrent) => number;
   /** The currents that the lines state and that the balance of a node gives already. */
   readonly stated: readonly StatedCurrent[];
 }
@@ -436,7 +438,7 @@ const unbalancedError = (
  *  sheet from a file, so is each node that no source holds and that does not balance, because the
  *  calculation of such a sheet follows from the balance of its nodes. */
 function currentBalance(
-  { flat, devices, currentOf, flowing, stated }: Checked,
+  { flat, devices, currentOf, flowing, stepOf, stated }: Checked,
   tolRel: number,
 ): { balance: NodesReport['balance']; messages: string[]; errors: QAWarning[]; notes: string[] } {
   const isMet = flat.sheets[0].doc.fromFile === true;
@@ -517,7 +519,9 @@ function currentBalance(
       ...(delivers ? { delivered: -residual } : {}),
     });
     const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
-    const isOff = Math.abs(residual) > tolRel * largest;
+    // At a node that only leakage pulls away from a supply, the currents are smaller than such a step.
+    const step = isMet ? currents.reduce((sum, c) => sum + stepOf(c), 0) : 0;
+    const isOff = Math.abs(residual) > tolRel * largest + step;
     // A current that a line states and that the balance of a node gives already is not used. It is
     // compared once, at the first node of its transistor whose currents balance.
     if (rule === 'balanced' && (sourced || !isOff))
@@ -663,7 +667,7 @@ function nodesCheck(
   pass: Pass,
   chosen: NodePlan,
   res: SheetResult,
-  { closureTol, kclTolRel }: Settings,
+  { closureTol, kclTolRel, solveTolRel }: Settings,
 ): { report: NodesReport; warnings: QAWarning[] } {
   const { order, circuit } = pass.of;
   const { tree } = circuit;
@@ -700,6 +704,8 @@ function nodesCheck(
   // The resistors whose current Kirchhoff's current law gives. The voltages give the other ones.
   const lawful = new Set(statements.flatMap((s) => s.through ?? []));
   const { levels } = nodes;
+  const voltages = Object.values(levels).map(({ level }) => level);
+  const least = solveTolRel * (Math.max(0, ...voltages) - Math.min(0, ...voltages));
   const checked: Checked = {
     flat,
     devices,
@@ -712,6 +718,15 @@ function nodesCheck(
       e.element.kind === 'R' && !lawful.has(componentId(e)) && !(levels[e.from] && levels[e.to])
         ? undefined
         : cellOf(componentId(e)),
+    stepOf: (c) => {
+      if ('device' in c) {
+        const { gm = 0, gds = 0 } = pass.sized.get(c.device.at.path)?.quantities ?? {};
+        return least * (Math.abs(gds) + (c.end === 's' ? Math.abs(gm) : 0));
+      }
+      const { element, sheet } = c.element;
+      const R = said({ src: String(element.value), at: sheet.at, place: '', post: true });
+      return element.kind === 'R' && R ? least / R : 0;
+    },
     stated: repeated.flatMap((s) => {
       const current = typedCurrent(s);
       return current === undefined ? [] : [{ device: s.label, current }];

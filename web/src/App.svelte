@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import {
     andList,
     conditionKeyOf,
@@ -33,6 +34,7 @@
     cloneDoc,
     withParams,
     resolveSheetRefs,
+    sheetFile,
     tableAt,
     type ConditionKey,
     type CharacterizedDevice,
@@ -46,9 +48,17 @@
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
-  import { axisUnit, baseUnit, qLabel } from './labels';
+  import { axisUnit, baseUnit, escapeHtml, qLabel } from './labels';
   import { copyAsTyped } from './mathml';
   import { commitEng, fieldText } from './eng';
+  import AddSheetMenu from './AddSheetMenu.svelte';
+  import {
+    forgetTables,
+    NetlistImport,
+    type Imported,
+    type NewSheet,
+  } from './netlistimport.svelte';
+  import NetlistScreen from './NetlistScreen.svelte';
   import Panel from './Panel.svelte';
   import Help from './Help.svelte';
   import Sizer from './Sizer.svelte';
@@ -86,14 +96,19 @@
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
   import {
     importSheetJSON,
+    readSheetFile,
     clearUserSheets,
     droppedUserSheets,
     userSheets,
   } from './sheetlib.svelte';
   import {
     DEFAULT_CORNERS,
+    EMPTY_FILE,
     presetDashboard,
     persistedDashboard,
+    persistedFiles,
+    withStoredFiles,
+    sheetTitle,
     sanitizeDashboard,
     type RestoreContext,
     reseatDashboard,
@@ -469,6 +484,9 @@
   // Bumped to .v4 when the sheets left the tabs for a list of their own: a build from before reads
   // a layout in the new shape as one with no sheets and saves it back that way.
   const DASH_KEY = storedKey('gmid.dash.v4', 'the dashboard layout with its sheets');
+  // The sheet files (format version 3) have a slot of their own, for the same reason: an earlier build
+  // reads a panel that holds one as a sheet that can't be restored.
+  const FILES_KEY = storedKey('gmid.sheetfiles', 'the open sheets with a circuit');
   /** The earlier slots, newest first, each read only while every later one is empty. */
   const DASH_KEYS_BEFORE = [
     storedKey(
@@ -504,7 +522,11 @@
       if ('corrupt' in stored)
         return { dash: null, lost: ['the stored layout is not text this build can read'] };
       const lost: string[] = [];
-      const dash = sanitizeDashboard(stored.value, lost, restoreContext(dev));
+      const files = key === DASH_KEY ? readJSON(FILES_KEY) : undefined;
+      if (files && 'corrupt' in files) lost.push('the open sheets with a circuit');
+      const layout =
+        files && 'value' in files ? withStoredFiles(stored.value, files.value) : stored.value;
+      const dash = sanitizeDashboard(layout, lost, restoreContext(dev));
       if (!dash && !lost.length) lost.push('the stored layout is not a layout this build reads');
       return { dash, lost };
     };
@@ -537,7 +559,11 @@
   // A sheet restored with a loss writes back the document as it was stored until it is edited.
   // A layout restored with a loss of its own is not saved at all until the user keeps it.
   $effect(() => {
-    if (dashboard && !layoutLost?.held) saveJSON(DASH_KEY, persistedDashboard(dashboard));
+    if (!dashboard || layoutLost?.held) return;
+    saveJSON(DASH_KEY, persistedDashboard(dashboard));
+    const files = persistedFiles(dashboard);
+    if (files.length) saveJSON(FILES_KEY, files);
+    else removeJSON(FILES_KEY);
   });
 
   // Settings (theme + font sizes, and the default retention of new imports). Applied to the
@@ -720,7 +746,11 @@
       // column or header it lacks, so a missing quantity is never simply absent.
       ...quantityAvailability(device)
         .filter((a) => !a.available && DERIVED_FORMS.has(a.key))
-        .map((a) => ({ value: a.key, label: a.key, unavailable: unavailableText(a) })),
+        .map((a) => ({
+          value: a.key,
+          label: a.key,
+          unavailableHtml: escapeHtml(unavailableText(a) ?? ''),
+        })),
     ];
   });
   const defaultFamily = $derived(multiAxes.includes(LENGTH_AXIS) ? LENGTH_AXIS : '');
@@ -731,9 +761,7 @@
   // (e.g. fT / gm·gds on an import with no CGG / GDS column). Keeps each template's original
   // index so `addFromTemplate` still resolves it in TEMPLATES.
   const templateOptions = $derived.by(() => {
-    const ok = new Set(
-      exprOptions.filter((o) => !('unavailable' in o && o.unavailable)).map((o) => o.value),
-    );
+    const ok = new Set(exprOptions.filter((o) => !('unavailableHtml' in o)).map((o) => o.value));
     return TEMPLATES.map((t, i) => ({ t, i })).filter(({ t }) => canPlot(t, ok));
   });
 
@@ -770,6 +798,9 @@
   // The clone comes FIRST because withParams copies only the params array — the checks, equations
   // and blocks would stay aliased to the library literal that every other panel reads.
   function addSheetPanel(doc: SheetDoc = EXAMPLES[0], params: Record<string, number> = {}): void {
+    openSheet({ sheet: withParams(cloneDoc(doc), params) });
+  }
+  function openSheet(content: Pick<DashPanel, 'sheet' | 'file'>): void {
     if (!dashboard) return;
     dashboard.sheets.push({
       id: crypto.randomUUID(),
@@ -777,14 +808,59 @@
       yExpr: '',
       family: '',
       render: 'sheet',
-      sheet: withParams(cloneDoc(doc), params),
+      ...content,
     });
     // A new sheet is shown at once, in its own view.
+    endImport();
     dashboard.activeSheet = dashboard.sheets.length - 1;
     setView('sheets');
   }
+  /** Sheet files that were loaded before the first table. They open with the bench. */
+  let waitingFiles: sheetFile.FileSheet[] = [];
+  function openSheetFiles(files: readonly sheetFile.FileSheet[]): void {
+    if (dashboard) for (const file of files) openSheet({ file });
+    else waitingFiles.push(...files);
+  }
+
+  // ── A new sheet from a netlist. Its screen stands in the place of the sheets while it is open.
+  const netlist = new NetlistImport(() => bench);
+  /** Which import is open, counted from 1. */
+  let importing = $state<number>();
+  let imports = 0;
+  let addMenu = $state<AddSheetMenu>();
+  /** What came with each sheet from a netlist, by the id of its panel. It is in memory only. */
+  const imported = new SvelteMap<string, Imported>();
+  function startImport(): void {
+    endImport();
+    importing = ++imports;
+  }
+  function endImport(): void {
+    importing = undefined;
+    netlist.close();
+  }
+  function cancelImport(): void {
+    endImport();
+    addMenu?.focusButton();
+  }
+  async function openImported(sheet: NewSheet): Promise<void> {
+    if (!dashboard) return;
+    const before = dashboard.sheets[dashboard.activeSheet]?.id;
+    openSheet({ file: sheet.file });
+    const { id } = dashboard.sheets[dashboard.activeSheet];
+    const undo = (): void => {
+      removeSheet(id);
+      const at = dashboard?.sheets.findIndex((p) => p.id === before) ?? -1;
+      if (at >= 0) dashboard!.activeSheet = at;
+      addMenu?.focusButton();
+    };
+    imported.set(id, { ...sheet, undo });
+    await tick();
+    document.querySelector<HTMLElement>('.sheetslot:not([hidden]) .filetitle')?.focus();
+  }
+
   function removeSheet(id: string): void {
     if (!dashboard) return;
+    imported.delete(id);
     const at = dashboard.sheets.findIndex((p) => p.id === id);
     if (at < 0) return;
     dashboard.sheets = dashboard.sheets.filter((p) => p.id !== id);
@@ -803,9 +879,14 @@
     if (cfg.auto) cfg.auto = false;
     // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
+    // Another sheet in the panel is not the one from the netlist.
+    if (patch.sheet || patch.file === EMPTY_FILE) imported.delete(cfg.id);
+    // A sheet panel has a document or a file.
+    if (patch.file) delete cfg.sheet;
+    else if (patch.sheet) delete cfg.file;
     // An edited sheet is the user's document from now on: the stored copy a lossy restore
     // kept in its place (and the record of the loss) give way to it.
-    if (patch.sheet !== undefined && cfg.sheetLost) {
+    if ((patch.sheet !== undefined || patch.file) && cfg.sheetLost) {
       delete cfg.sheetStored;
       delete cfg.sheetLost;
     }
@@ -947,15 +1028,19 @@
     const errors: ImportNote[] = [];
     const failed: { name: string; error: string }[] = [];
     const rows: ImportRow[] = [];
+    const sheets: sheetFile.FileSheet[] = [];
     for (const s of staged) {
       if (s.kind === 'failed') {
         failed.push({ name: s.name, error: s.error });
         errors.push(notImported(s.name, s.error));
       } else if (s.kind === 'sheet') {
-        const err = importSheetJSON(s.name, s.text);
+        const read = readSheetFile(s.text);
+        if (read && 'file' in read) sheets.push(read.file);
+        const err = read ? 'refused' in read && read.refused : importSheetJSON(s.name, s.text);
         if (err) errors.push(notImported(s.name, err));
       } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions, s.warnings));
     }
+    openSheetFiles(sheets);
     if (!rows.length) {
       importErrors = errors;
       return;
@@ -1254,6 +1339,7 @@
     dashboard = dashboard
       ? reseatDashboard(dashboard, tables[i].table)
       : loadDashboard(tables[i].table);
+    openSheetFiles(waitingFiles.splice(0));
   }
 
   // Drop a loaded device from the registry; never remove the last or the active one.
@@ -1330,6 +1416,10 @@
     conditionNotes = [];
     screen = null;
     dashboard = null;
+    waitingFiles = [];
+    endImport();
+    imported.clear();
+    forgetTables();
     layoutLost = null;
     view = 'viewer';
     importErrors = [];
@@ -1351,8 +1441,8 @@
     (dashboard?.sheets ?? []).map((p) => ({
       id: p.id,
       tab: 'Sheets',
-      title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
-      bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
+      title: sheetTitle(p),
+      bytes: 2 * JSON.stringify(p.file ?? p.sheetStored ?? p.sheet ?? null).length,
     })),
   );
   function setStoredByKey(key: string, stored: boolean): void {
@@ -2625,9 +2715,15 @@
     </div>
     <!-- Opens another sheet; offered where the sheets are. -->
     {#if view === 'sheets'}
-      <button class="btn addsheet" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}
-        >+ sheet</button
-      >
+      <div class="addsheet">
+        <AddSheetMenu
+          bind:this={addMenu}
+          title={CONTROL_HELP.sheet}
+          onNetlist={startImport}
+          onEmpty={() => openSheetFiles([EMPTY_FILE])}
+          onSheet={addSheetPanel}
+        />
+      </div>
     {/if}
   </div>
 {/if}
@@ -2916,8 +3012,15 @@
       aria-labelledby="view-sheets"
       hidden={view !== 'sheets'}
     >
+      {#if importing}
+        <div class="importpane">
+          {#key importing}
+            <NetlistScreen {netlist} {bench} onMake={openImported} onCancel={cancelImport} />
+          {/key}
+        </div>
+      {/if}
       {#if dd.sheets.length}
-        <div class="grid sheetsgrid">
+        <div class="grid sheetsgrid" hidden={!!importing}>
           {#each dd.sheets as cfg, i (cfg.id)}
             <div class="sheetslot" hidden={i !== dd.activeSheet}>
               <Panel
@@ -2932,8 +3035,9 @@
                 {styleVersion}
                 onChange={(patch) => changePanel(cfg, patch)}
                 onRemove={() => removeSheet(cfg.id)}
+                imported={imported.get(cfg.id)}
                 open={{
-                  titles: dd.sheets.map((p) => p.sheet?.title || 'untitled sheet'),
+                  titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
                   onOpen: (k) => (dd.activeSheet = k),
                 }}
@@ -2941,13 +3045,18 @@
             </div>
           {/each}
         </div>
-      {:else}
+      {:else if !importing}
         <div class="sheetsempty empty-state" data-empty="no-sheets">
           <h3>No sheets yet</h3>
-          <p>Open a design sheet from the library, or let the picker find one for your spec.</p>
+          <p>
+            Start from your own netlist or an example, or let the picker find one for your spec.
+          </p>
           <div class="acts">
-            <button class="btn primary" onclick={() => addSheetPanel()} data-empty-open-sheet
-              >Open a sheet</button
+            <button class="btn primary" onclick={startImport} data-empty-netlist
+              >From a netlist…</button
+            >
+            <button class="btn" onclick={() => addMenu?.openExamples()} data-empty-examples
+              >Examples</button
             >
           </div>
         </div>
@@ -3547,6 +3656,12 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  .importpane {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--s-2);
   }
   .sheetslot {
     flex: 1 1 auto;

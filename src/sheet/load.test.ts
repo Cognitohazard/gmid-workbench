@@ -3,9 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import { sheetRefusal } from './load';
 
-const LATER =
-  'has format version 3. This app reads format version 2 and sheets with no version. Save the ' +
-  'sheet in format version 2, or use a version of the app that reads it.';
+const later = (version: number, reads: string): string =>
+  `has format version ${version}. This app reads format version ${reads} and sheets with no version. ` +
+  `Save the sheet in format version ${reads}, or use a version of the app that reads it.`;
 
 describe('sheetRefusal', () => {
   it('refuses a file that holds nothing a sheet holds', () => {
@@ -19,11 +19,13 @@ describe('sheetRefusal', () => {
   });
 
   it('names the format it cannot read, of the sheet or of a block at any depth', () => {
-    const later = { formatVersion: 3, params: [] };
-    expect(sheetRefusal(later)).toBe(`The sheet ${LATER}`);
-    const inner = { params: [], uses: [{ name: 'b', doc: later }] };
+    expect(sheetRefusal({ formatVersion: 4, params: [] })).toBe(`The sheet ${later(4, '2 or 3')}`);
+    // A sheet file is no block of an earlier sheet.
+    const doc = { formatVersion: 3, params: [] };
+    expect(sheetRefusal(doc)).toBe(`The sheet ${later(3, '2')}`);
+    const inner = { params: [], uses: [{ name: 'b', doc }] };
     expect(sheetRefusal({ params: [], blocks: [{ name: 'a', doc: inner }] })).toBe(
-      `Block a.b ${LATER}`,
+      `Block a.b ${later(3, '2')}`,
     );
   });
 

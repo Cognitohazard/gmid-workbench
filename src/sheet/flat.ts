@@ -3,7 +3,12 @@
 // the check of the wiring, the netlist export and the comparison with a schematic read this list, so
 // they agree on which node is which. It holds names and expressions, and no values. Pure; zero DOM.
 
-import { idleResistors, type Circuit, type Part } from '@gmid/circuit-drawing';
+import {
+  idleResistors,
+  type Circuit,
+  type Part,
+  type PlacedTransistor,
+} from '@gmid/circuit-drawing';
 import {
   blockWires,
   formatOf,
@@ -359,6 +364,12 @@ function read(all: readonly Level[]): FlatCircuit {
   }
   return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
 }
+
+/** The transistors of a circuit whose type is known, each placement of one apart. */
+export const transistorsOf = ({ devices }: FlatCircuit): PlacedTransistor[] =>
+  devices.flatMap(({ line: { polarity }, wires }) =>
+    polarity ? wires.map((nodes) => ({ polarity, nodes })) : [],
+  );
 
 /** Whether a level is a second placement of another member of its sheet. A line in the second copy of a
  *  block names the sheet of the first copy, and stands there as in that one. */

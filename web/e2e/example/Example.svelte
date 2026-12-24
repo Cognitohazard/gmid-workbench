@@ -1,0 +1,31 @@
+<script lang="ts">
+  // The Design tab with fixed numbers, for the states of its rows that need a calculated design.
+  import type { sheetFile } from '@gmid/mostab-core';
+  import FileDesign from '../../src/FileDesign.svelte';
+  import { fileHost } from '../../src/fileHost.svelte';
+  import type { RequirementResult, RequirementRow, ShownValue } from '../../src/filerows';
+  import { finished, NUMBERS, RESULTS } from './ldo';
+
+  let file = $state.raw<sheetFile.FileSheet>(finished());
+  const host = fileHost({ file: () => file, store: (next) => (file = next) });
+
+  // A number that a line has to give waits for that line, as in a calculated design.
+  const valueFor = (name: string): ShownValue | undefined =>
+    host.rows!.reader.waitsFor(name).length ? undefined : NUMBERS[name];
+  const resultFor = (row: RequirementRow): RequirementResult | undefined =>
+    row.waitsFor.length ? undefined : RESULTS[row.of];
+
+  function onGo(id: string): void {
+    document.querySelector<HTMLElement>(`[data-field="${id}"]`)?.focus();
+  }
+</script>
+
+<main><FileDesign {host} rows={host.rows!} devices={[]} {valueFor} {resultFor} {onGo} /></main>
+
+<style>
+  main {
+    container-type: inline-size;
+    padding: var(--s-3);
+    font: var(--t-row);
+  }
+</style>
