@@ -8,6 +8,7 @@ import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './typ
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
+import type { NoNodes } from './structure';
 import type { SyntaxProblem } from '../expr';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
@@ -178,6 +179,8 @@ export interface CannotEvaluateData {
   readonly side?: 'lhs' | 'rhs' | 'both';
   /** For a check: the name each side reads that no entry declares. */
   readonly sides?: { readonly lhs?: string; readonly rhs?: string };
+  /** For a name of a sheet file that reads a node and that does not resolve: why, by the name. */
+  readonly noNode?: NoNodes;
   /** For a hold that gives no number where the design is sized: the param it sets and its
    *  statement, as the sheet writes it. */
   readonly hold?: {
@@ -371,16 +374,12 @@ export interface NoSolutionRead {
     | { readonly kind: 'flat' };
 }
 
-/** A search over the range the circuit allows, with no crossing there, where the relation was
- *  shown to be monotonic in the unknown across it — the only way a search proves there is none (see
- *  noSolutionCause). `direction` holds how it was shown. */
-export interface NoSolutionData extends SearchData, NoSolutionRead {
-  readonly shown: 'monotonic';
-}
+/** A search over the range the circuit allows, where the relation is shown to have no root (see
+ *  noSolutionCause). `direction` holds how that was shown. */
+export type NoSolutionData = SearchData & NoSolutionRead;
 
 /** A search that found no crossing and proved nothing: why it is not a proof. An end not read
- *  comes first; otherwise the relation was not shown to move one way, or the proof rests on
- *  something not shown, and `direction` names the reason where the engine looked. */
+ *  comes first. `direction` names the reason where the engine looked. */
 export interface NoCrossingData extends SearchData, NoSolutionRead {
   readonly notProof: 'not-monotonic' | 'end-not-read';
   readonly endsRead: boolean;
@@ -432,7 +431,8 @@ export type UnevaluableAt =
  *    point of it does (`only`, with the ends stepped in from); or the sign changes across it but
  *    the crossing lies `between` two points where the points tried do not evaluate;
  *  - `member`: a member of a set failed where the others stood (`failure`: its own cause);
- *  - `sweeps`: the set still moved after `sweeps` sweeps, the last by `moved`;
+ *  - `sweeps`: the set still moved after `sweeps` sweeps, the last by `moved`, or moved so far that
+ *    the member `lost` found nothing in the next one;
  *  - `verification`: read from the final evaluation, the relations of `off` were outside their
  *    tolerance (`tolRel` of each one's range, or of its value where `ofValue`, by its slope).
  */
@@ -452,6 +452,9 @@ export interface DidNotSettleData {
         readonly moved: { readonly name: string; readonly by: number };
         /** How far every member moved in the last sweep, in document order. */
         readonly moves: readonly { readonly name: string; readonly by: number }[];
+        /** The member that found nothing after those sweeps, beside the values that the others had
+         *  moved to. It had a solution in each of the sweeps. */
+        readonly lost?: string;
       }
     | {
         readonly kind: 'verification';
@@ -755,15 +758,13 @@ export function withSimplifiedProof(
 /**
  * The cause of a search that found no solution in what it searched, from its data — where its
  * range came from (`range.from`) and how the search ended — whether both ends of the stretch read
- * the design, and the direction of its relation where the engine looked (`direction`, see
- * proof.ts). The one place that decides whether a failed search is proved.
+ * the design, and what is shown of its roots where the engine looked (`direction`, see proof.ts). The
+ * one place that decides whether a failed search is proved.
  *
- * "No solution (proved)" needs all of: the stretch is the whole range the wiring allows, both its
- * ends were read, the relation does not change sign across it, and the relation was shown to move
- * one way there — every device inside its table, every earlier unknown it reads shown to have one
- * root, the unknown searched alone (the direction says otherwise where one of these fails). Anything
- * less is "no solution found (not proved)", undetermined, and names the first condition that
- * failed.
+ * "No solution (proved)" needs all of these. The search covered the whole range that the wiring allows,
+ * and the relation has no sign change there. The relation is also shown to have no root in that range, or
+ * only roots where a transistor is outside a region that it must be in. Anything less is "no solution
+ * found (not proved)", undetermined, and names the first condition that failed.
  */
 export function noSolutionCause(
   data: SearchData & NoSolutionRead,
@@ -779,10 +780,9 @@ export function noSolutionCause(
     data.range.from === 'wiring' &&
     data.stage === 'physical' &&
     data.ended.kind === 'sign' &&
-    endsRead &&
     direction?.shown
   )
-    return { kind: 'no-solution', data: { ...data, ...looked, shown: 'monotonic' } };
+    return { kind: 'no-solution', data: { ...data, ...looked } };
   // Over the circuit's own range with no proof, an end not read, a step across the target, or a
   // relation that singles out no value, in a range of any source: no crossing, and nothing proved.
   return {

@@ -113,6 +113,27 @@ describe('a circuit with the choices of its designer and nothing more', () => {
       expect(back.values[v]).toBeCloseTo(res.values[v], 9);
   });
 
+  it('has no design where the tail has to be below ground, unless an ideal source is there', () => {
+    // With the inputs at 0.5 V, the pair needs its source at about -0.02 V.
+    const low = { vdd: 1.4, inp: 0.5, inn: 0.5 };
+    expect(calculated(ota({ imposed: { ...low, vb: 'find' } })).verdict?.verdict).toBe(
+      'infeasible',
+    );
+    const ideal = calculated(
+      ota({
+        imposed: low,
+        ports: ['vdd', 'inp', 'inn'],
+        transistors: ota().transistors!.filter((t) => t.name !== 'M5'),
+        elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
+      }),
+    );
+    expect(ideal.verdict?.verdict).toBe('undetermined');
+    expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
+      'Current source I0 can take node tail below the other nodes. A solution can then have V(tail) ' +
+        'outside the range that was searched.',
+    );
+  });
+
   it('reads a transistor used as a capacitor at the voltage of its nodes', () => {
     const cap = { ...wired('MC', 'n', 'gnd out gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' };
     const back = calculated(ota({ transistors: [...ota().transistors!, cap] }));
@@ -782,7 +803,7 @@ describe('a value that is found outside the range of its choice', () => {
     said({ name: 'I_tail', unit: 'A', range }, { required: { 'M1.id': 2e-5 } });
 
   it('is named with the line that gives it and the end of the range', () => {
-    const needs = 'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA. Its range';
+    const needs = 'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA. The range of I_tail';
     const above = { location: 'I_tail', message: `${needs} ends at 10\u00a0µA.` };
     expect(tail({ min: 1e-6, max: 1e-5 })).toEqual([expect.objectContaining(above)]);
     expect(tail({ min: 5e-5 }).map((w) => w.message)).toEqual([`${needs} starts at 50\u00a0µA.`]);
@@ -798,7 +819,7 @@ describe('a value that is found outside the range of its choice', () => {
     const gate = (range: object) =>
       said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } });
     const [{ message }] = gate({ min: 0.05, max: 0.15 });
-    expect(message).toMatch(/^V_b = 0\.5\d+\u00a0V\. Its range ends at 0\.15\u00a0V\.$/);
+    expect(message).toMatch(/^V_b = 0\.5\d+\u00a0V\. The range of V_b ends at 0\.15\u00a0V\.$/);
     expect(gate({ min: 0.05, max: 1.5 })).toEqual([]);
   });
 });

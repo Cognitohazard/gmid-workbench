@@ -1,20 +1,23 @@
-// A search that finds no crossing over the range the wiring allows is a proof that no solution
-// exists only where its relation is shown to move one way across that range. These cases force
-// searches to fail on library sheets and on a sheet built for the purpose, on both test devices.
+// A search that finds no solution over the range that the wiring allows proves that none exists only
+// where every part of that range is shown to hold none. In each part, the relation keeps one sign, or
+// moves one way with the same sign at both ends, or a transistor is outside the region that its line
+// requires. These cases force searches to fail on library sheets and on small sheets.
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
+import { describe as describeItem, fixOf, lineText, standardProblems, textOf } from './describe';
+import { chain, follower, twoNodes } from './followers.fixtures';
 import { heldDocument } from './lines.fixtures';
 import { analyzeStructure } from './structure';
-import { walkRelation, type WalkInput } from './proof';
+import type { ProofReason } from './proof';
 import { verdictOf, type Cause, type Item } from './states';
 import { withColumns } from '../demo';
 import { CONSTANTS } from '../constants';
 import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
+import { UNIT_SPACE } from '../units';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const DEVICES: [string, () => DeviceTable][] = [
@@ -51,104 +54,52 @@ function expectStandard(c: Cause): readonly string[] {
     if (!lines[k].startsWith('The constraint of'))
       expect(standardProblems(seg), lines[k]).toEqual([]);
   });
-  return lines;
+  return lines.map((l) => l.replaceAll(UNIT_SPACE, ' '));
 }
 
-/** The pair with its tail, its common mode set above what the pair can reach. */
-const pairTooHigh = (): SheetDoc =>
-  withParams(sheet('otas/differential-pair-tail.json'), { CM_dc: { value: 1.75, max: 1.8 } });
-
 describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
-  it('is proved on the simplified circuit of the pair with tail, along the input body bias', () => {
-    const r = runSheet(simplified(pairTooHigh()), tableOf(), undefined, REFS);
-    const c = searchCause(r.simplified?.items, 'V_tail');
-    expect(c.kind).toBe('no-solution');
-    if (c.kind !== 'no-solution') return;
-    expect(c.data.direction).toMatchObject({ shown: true, way: 'rising', strict: true });
-    expect(c.data.direction?.shown && c.data.direction.checks).toEqual([
-      expect.objectContaining({
-        check: 'gm/ID along one bias axis',
-        device: 'in',
-        quantity: 'vgs',
-        moving: { vsb: [0, 0.9] },
-      }),
-    ]);
-    // The verdict of a proof on the simplified circuit stays with its open ruling.
-    expect(r.verdict?.verdict).toBe('undetermined');
-    const lines = expectStandard(c);
-    expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
-    expect(lines).toContain('It is below zero at both ends, so no solution exists.');
-    expect(causeMessage(c)).toMatch(
-      /so no solution exists\. Transistor in was checked at \d+ source-body voltages by /,
-    );
-  });
+  const t = tableOf();
 
-  it('is not a proof on the full circuit of the pair, and names why', () => {
-    const r = runSheet(pairTooHigh(), tableOf(), undefined, REFS);
-    const c = searchCause(r.items, 'V_tail');
-    expect(c.kind).toBe('no-crossing');
-    expect(r.verdict?.verdict).toBe('undetermined');
-    if (c.kind !== 'no-crossing') return;
-    if (c.data.endsRead)
-      // The input device reads the tail node through its drain and its body.
-      expect(c.data.direction).toEqual({
-        shown: false,
-        reason: { kind: 'two-axes', device: 'in', quantity: 'vgs', axes: ['vds', 'vsb'] },
+  it.each(['otas/differential-pair-tail', 'otas/five-transistor-ota'])(
+    'is proved for the tail node of %s, on the full circuit and on the simplified one',
+    (path) => {
+      const doc = withParams(sheet(`${path}.json`), { CM_dc: { value: 1.75, max: 1.8 } });
+      const r = runSheet(simplified(doc), t, undefined, REFS);
+      const alone = searchCause(r.simplified?.items, 'V_tail');
+      expect(alone).toMatchObject({
+        kind: 'no-solution',
+        data: { direction: { shown: true, way: 'rising' } },
       });
-    else expect(c.data.notProof).toBe('end-not-read');
-    const lines = expectStandard(c);
-    expect(lines).toContain('This is not a proof.');
-    if (c.data.endsRead)
+      const lines = expectStandard(alone);
       expect(lines).toContain(
-        'Declaring no channel-length modulation removes the drain-source voltage, and the simplified circuit can then be proved.',
+        'CM_in minus CM_dc only rises with V_tail, so its size only shrinks.',
       );
-  });
+      expect(lines).toContain('It is below zero at both ends, so no solution exists.');
+      // The full circuit has its own proof. On the realistic device, the input pair has no gm/ID near
+      // the top end, where its drain is at its source.
+      const full = searchCause(r.items, 'V_tail');
+      expect(full).toMatchObject({
+        kind: 'no-solution',
+        data: { direction: { shown: true, fullCircuit: true } },
+      });
+      expect(expectStandard(full)).toContain('This proof is about the full circuit.');
+      expect(r.verdict?.verdict).toBe('infeasible');
+    },
+  );
 
-  it('is not a proof where it reads a node voltage not shown to have one root', () => {
-    // The gain-boosted cascode with a low gm/ID on its bias: the search for V_ar has no crossing.
+  it('is not a proof where the sheet’s own range is the only one', () => {
+    // The gain-boosted cascode with a low gm/ID on its bias. The nodes around V_ar are inside blocks,
+    // so the circuit gives it no range.
     const doc = withParams(sheet('otas/gain-boosted-cascode-ota.json'), {
       gm_id_cbn: { value: 4.5 },
     });
-    const c = searchCause(runSheet(doc, tableOf(), undefined, REFS).items, 'V_ar');
-    expect(c.kind).toBe('no-crossing');
-    if (c.kind !== 'no-crossing') return;
-    if (c.data.endsRead) {
-      // V_tail was found in its search range on the sheet, which is not the whole range its
-      // wiring allows, so its root is not shown to be the only one.
-      expect(c.data.direction).toEqual({
-        shown: false,
-        reason: { kind: 'earlier', name: 'V_tail' },
-      });
-      expect(expectStandard(c)).toContain(
-        'The relation reads V_tail, which is not shown to have only one solution.',
-      );
-    } else expect(c.data.notProof).toBe('end-not-read');
+    const c = searchCause(runSheet(doc, t, undefined, REFS).items, 'V_ar');
+    expect(c).toMatchObject({ kind: 'no-crossing', data: { range: { from: 'author' } } });
+    expect(c.data).not.toHaveProperty('direction');
+    expect(expectStandard(c)).toContain('This is not a proof.');
   });
 
-  it('is not a proof where a width at a fixed gm/ID moves with the body bias', () => {
-    const doc = withParams(sheet('otas/five-transistor-ota.json'), {
-      CM_dc: { value: 1.75, max: 1.8 },
-    });
-    const r = runSheet(simplified(doc), tableOf(), undefined, REFS);
-    const c = searchCause(r.simplified?.items, 'V_tail');
-    expect(c).toMatchObject({
-      kind: 'no-crossing',
-      data: {
-        direction: {
-          shown: false,
-          reason: { kind: 'no-rule', device: 'in', quantity: 'W', moving: ['vsb'] },
-        },
-      },
-    });
-    expect(expectStandard(c)).toContain(
-      'The engine has no rule for how the width of transistor in moves with V_tail.',
-    );
-    const full = searchCause(r.items, 'V_tail');
-    expect(full.kind).toBe('no-crossing');
-    expect(r.verdict?.verdict).toBe('undetermined');
-  });
-
-  it('shows a relation that no device reads with no table check', () => {
+  it('shows a relation where another transistor moves with the node', () => {
     // The folded cascode's bias wire, made unreachable and given the range its wiring allows.
     const base = sheet('otas/folded-cascode-ota.json');
     const doc: SheetDoc = {
@@ -159,76 +110,25 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
         return { ...rest, designConstraint: { lhs: '2*V_bp', rhs: 'pbias__V_b + 5' } } as SheetVar;
       }),
     };
-    const s = searchCause(
-      runSheet(simplified(doc), tableOf(), undefined, REFS).simplified?.items,
-      'V_bp',
-    );
-    expect(s).toMatchObject({
+    const c = searchCause(runSheet(doc, t, undefined, REFS).items, 'V_bp');
+    expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, way: 'rising', strict: true, checks: [] } },
+      data: { direction: { shown: true, way: 'rising' } },
     });
-    expectStandard(s);
-    // On the full circuit the current of the bias device moves with the wire, which is no proof.
-    const f = searchCause(runSheet(doc, tableOf(), undefined, REFS).items, 'V_bp');
-    expect(f.kind).toBe('no-crossing');
+    expectStandard(c);
   });
 });
 
-// A follower: the sheet's own transistor, sized from a width and a current, with its drain at the
-// supply, its gate at V_g and its source on wire out; a second transistor below sinks its current to
-// ground. The source voltage is the one unknown, searched over the range the wiring allows.
-const sink = {
-  title: 'Sink',
-  formatVersion: 2,
-  polarity: 'n',
-  params: [
-    { name: 'I_k', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-    { name: 'vgs_k', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
-    { name: 'L_k', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-    { name: 'vds_k', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
-  ],
-  givens: { L: 'L_k', id: 'I_k', vgs: 'vgs_k', vds: 'vds_k', region: 'saturation' },
-  equations: [],
-  checks: [],
-  provides: ['id'],
-} as unknown as SheetDoc;
-
-function follower(vg: number, more: Partial<SheetDoc> = {}): SheetDoc {
+/** The follower with its gate at 0.2 V and its constraint replaced. */
+const constrained = (lhs: string, rhs = 'V_g', more: Partial<SheetDoc> = {}): SheetDoc => {
+  const doc = follower(0.2, more);
   return {
-    title: 'Follower',
-    formatVersion: 2,
-    polarity: 'n',
-    params: [
-      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
-      { name: 'V_g', class: 'independent', value: vg, unit: 'V', role: 'spec' },
-      { name: 'V_b', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
-      { name: 'I_b', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-      { name: 'W_m', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
-      { name: 'L_m', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-      {
-        name: 'V_s',
-        value: 0.3,
-        unit: 'V',
-        role: 'choice',
-        designConstraint: { lhs: 'V_s + vgs', rhs: 'V_g' },
-      },
-    ],
-    givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_s', vsb: 'V_s', region: 'saturation' },
-    equations: [],
-    checks: [],
-    blocks: [
-      {
-        name: 'sink',
-        doc: sink,
-        params: { vgs_k: 'V_b', vds_k: 'V_s' },
-        nodes: { d: 'out', g: 'vb', s: 'gnd', b: 'gnd' },
-      },
-    ],
-    nodes: { d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
-    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_b' },
-    ...more,
-  } as unknown as SheetDoc;
-}
+    ...doc,
+    params: doc.params.map((p) =>
+      p.name === 'V_s' ? ({ ...p, designConstraint: { lhs, rhs } } as SheetVar) : p,
+    ),
+  };
+};
 
 describe('a full circuit proved to have no solution', () => {
   it('reads infeasible, and its held form has no operating point', () => {
@@ -240,22 +140,7 @@ describe('a full circuit proved to have no solution', () => {
     const c = searchCause(r.items, 'V_s');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: {
-        stage: 'physical',
-        direction: {
-          shown: true,
-          way: 'rising',
-          strict: true,
-          checks: [
-            {
-              check: 'stored id',
-              device: '',
-              quantity: 'vgs',
-              moving: { vds: [0, 0.9], vsb: [0, 0.9] },
-            },
-          ],
-        },
-      },
+      data: { stage: 'physical', direction: { shown: true, way: 'rising' } },
     });
     const proved = expectStandard(c);
     expect(proved).toContain(
@@ -272,18 +157,32 @@ describe('a full circuit proved to have no solution', () => {
     expect(searchCause(h.items, 'V_s').kind).toBe('no-solution');
   });
 
-  it('is not a proof on the realistic device, whose table the device leaves near the top end', () => {
+  it('leaves out the part of the range where a transistor is outside its region', () => {
+    // On the realistic device, the follower has no size near the top end, where its drain is at its
+    // source. It is out of saturation there, so no design that satisfies the sheet has V_s there.
     const r = runSheet(follower(0.2), ekvTable());
-    expect(r.verdict?.verdict).toBe('undetermined');
-    expect(searchCause(r.items, 'V_s')).toMatchObject({
-      kind: 'no-crossing',
-      data: { notProof: 'end-not-read' },
+    expect(r.verdict?.verdict).toBe('infeasible');
+    const c = searchCause(r.items, 'V_s');
+    expect(c).toMatchObject({
+      kind: 'no-solution',
+      data: { direction: { shown: true, outside: [{ device: '', at: [0.84375, 0.9] }] } },
     });
+    const lines = expectStandard(c);
+    expect(lines).toContain(
+      'With V_s from 0.844 V to 0.9 V, the device of this sheet is outside its region.',
+    );
+    expect(lines).toContain(
+      'In the rest of the range, the left side minus the right side is never zero, so no solution exists.',
+    );
+    // A follower that may be in any region has no such part.
+    const doc = follower(0.2);
+    const free = { ...doc, givens: { ...doc.givens, region: 'none' } } as SheetDoc;
+    expect(runSheet(free, ekvTable()).verdict?.verdict).toBe('undetermined');
   });
 
   it('reads the body bias at its default where the givens leave it out', () => {
     // The body tied to the source and no body bias given: the table is sliced at vsb = 0, which the
-    // check must read too.
+    // proof must read too.
     const doc = follower(0.2, {
       nodes: { d: 'vdd', g: 'in', s: 'out', b: 'out' },
     } as Partial<SheetDoc>);
@@ -291,29 +190,27 @@ describe('a full circuit proved to have no solution', () => {
     const r = runSheet({ ...doc, givens: givens as unknown as SheetDoc['givens'] }, table);
     expect(searchCause(r.items, 'V_s')).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { checks: [{ moving: { vds: [0, 0.9] } }] } },
+      data: { direction: { shown: true, way: 'rising' } },
     });
   });
 
   it('follows a name the sheet binds, though a constant has the same name', () => {
-    // An equation named k, after the Boltzmann constant, falls as V_s rises: the relation then has
-    // a rising and a falling part, and is not shown, rather than read as rising.
-    const doc = follower(0.2, {
-      equations: [{ name: 'k', expr: '-0.5*V_s', unit: 'V' }],
+    // An equation named k, after the Boltzmann constant. Its fall takes back the rise of the rest, so
+    // the relation both rises and falls, and it stays above zero.
+    const doc = constrained('V_s + vgs + k', 'V_g', {
+      equations: [{ name: 'k', expr: '-1.2*V_s', unit: 'V' }],
     } as Partial<SheetDoc>);
-    const solved = {
-      ...doc,
-      params: doc.params.map((p) =>
-        p.name === 'V_s' ? { ...p, designConstraint: { lhs: 'V_s + vgs + k', rhs: 'V_g' } } : p,
-      ),
-    } as SheetDoc;
-    const c = searchCause(runSheet(solved, table).items, 'V_s');
-    expect(c.kind).toBe('no-crossing');
-    expect(c).toMatchObject({ data: { direction: { shown: false, reason: { kind: 'opposed' } } } });
+    const c = searchCause(runSheet(doc, table).items, 'V_s');
+    expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { shown: true } } });
+    if (c.kind === 'no-solution')
+      expect(c.data.direction?.shown && c.data.direction.way).toBeUndefined();
+    expect(expectStandard(c)).toContain(
+      'The left side minus the right side stays above zero, so no solution exists.',
+    );
   });
 });
 
-describe('the structure graph a proof walks', () => {
+describe('the structure graph of a circuit', () => {
   it('keeps each relation expression and what each name in it stands for', () => {
     const r = analyzeStructure(follower(0.2));
     expect(r.relations.find((x) => x.id === 'c:V_s')).toMatchObject({
@@ -337,59 +234,60 @@ describe('the structure graph a proof walks', () => {
   });
 });
 
-describe('a relation the walk cannot follow is not a proof', () => {
-  /** The follower with its constraint replaced. */
-  const constrained = (lhs: string, more: Partial<SheetDoc> = {}): SheetDoc => {
-    const doc = follower(0.2, more);
-    return {
-      ...doc,
-      params: doc.params.map((p) =>
-        p.name === 'V_s' ? ({ ...p, designConstraint: { lhs, rhs: 'V_g' } } as SheetVar) : p,
-      ),
-    };
-  };
+describe('a relation with a peak', () => {
   /** A column that is 0 everywhere but a 3 V peak at a body bias of 0.45 V: it moves with the
    *  node, and the relation crosses its target on either side of the peak. */
-  const bumped = (t: DeviceTable, name: string): DeviceTable => {
-    const vsb = t.grid.quantities.get('vsb') as Float64Array;
+  const bumped = (name: string): DeviceTable => {
+    const vsb = table.grid.quantities.get('vsb') as Float64Array;
     const col = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
-    const out = withColumns(t, { [name]: col });
-    return name === 'gds' ? out : { ...out, passthrough: new Set([name]) };
+    const out = withColumns(table, { [name]: col });
+    return name === 'bump' ? { ...out, passthrough: new Set([name]) } : out;
   };
 
-  it('does not take a column the table passes through for a constant', () => {
-    const doc = constrained('V_s + vgs - bump');
-    const t = bumped(table, 'bump');
-    const r = runSheet(doc, t);
-    expect(r.verdict?.verdict).toBe('undetermined');
-    expect(searchCause(r.items, 'V_s')).toMatchObject({
-      kind: 'no-crossing',
-      data: {
-        direction: { shown: false, reason: { kind: 'no-rule', device: '', quantity: 'bump' } },
-      },
-    });
-    // A design exists: a search range on the sheet finds it beside the peak.
-    const ranged = withParams(doc, { V_s: { min: 0.2, max: 0.45 } });
-    expect(runSheet(ranged, t).items?.find((i) => i.name === 'V_s')?.status).toBe('ok');
+  it.each([
+    ['a column that the table passes through', 'bump', 'V_s + vgs - bump', []],
+    [
+      'a param that the sizing writes over',
+      'gds',
+      'V_s + vgs - 1e5*gds',
+      [{ name: 'gds', class: 'independent', value: 0, unit: 'S', role: 'spec' }],
+    ],
+    // The one constant that is also a device quantity read from a table.
+    ['a device quantity with the name of a constant', 'gamma', 'V_s + vgs - gamma', []],
+  ])('has a solution beside it, found at %s', (_, name, lhs, params) => {
+    // Both ends of the range read above the target, and the two roots lie at the feet of the peak.
+    const doc = constrained(lhs);
+    const r = runSheet(
+      { ...doc, params: [...doc.params, ...(params as unknown as SheetVar[])] },
+      bumped(name),
+    );
+    expect(r.items?.find((i) => i.name === 'V_s')?.status).toBe('ok');
+    expect(r.values.V_s).toBeGreaterThan(0.35);
+    expect(r.values.V_s).toBeLessThan(0.45);
   });
 
-  it('does not take a param the sizing writes over for a constant', () => {
-    const doc = constrained('V_s + vgs - 1e5*gds');
-    const withGds = {
-      ...doc,
-      params: [
-        ...doc.params,
-        { name: 'gds', class: 'independent', value: 0, unit: 'S', role: 'spec' } as SheetVar,
-      ],
-    };
-    const r = runSheet(withGds, bumped(table, 'gds'));
-    expect(r.verdict?.verdict).not.toBe('infeasible');
-    expect(searchCause(r.items, 'V_s')).toMatchObject({
+  it('has the constant names that are also device quantities, and not table scalars', () => {
+    expect(
+      Object.keys(CONSTANTS).filter((k) => DEVICE_NAMES.has(k) && !META_PUBLISHED.has(k)),
+    ).toEqual(['gamma']);
+    expect(
+      analyzeStructure(constrained('V_s + vgs - gamma')).relations.find((x) => x.id === 'c:V_s')
+        ?.binds,
+    ).toMatchObject({ gamma: 'd:gamma' });
+  });
+});
+
+describe('a search that proves nothing', () => {
+  it('says where the relation can jump', () => {
+    const c = searchCause(
+      runSheet(constrained('V_s + vgs + (V_s > 0.4 ? 0 : 0.001)'), table).items,
+      'V_s',
+    );
+    expect(c).toMatchObject({
       kind: 'no-crossing',
-      data: {
-        direction: { shown: false, reason: { kind: 'no-rule', device: '', quantity: 'gds' } },
-      },
+      data: { direction: { shown: false, reason: { kind: 'jump', form: '>' } } },
     });
+    expect(expectStandard(c)).toContain('The > in V_s > 0.4 can jump as V_s moves.');
   });
 
   it('proves nothing inside a block, whose inputs its parent may still be finding', () => {
@@ -432,36 +330,76 @@ describe('a relation the walk cannot follow is not a proof', () => {
   });
 });
 
-describe('the review fixes', () => {
-  const constrained = (lhs: string, rhs: string, more: Partial<SheetDoc> = {}): SheetDoc => {
-    const doc = follower(0.2, more);
-    return {
-      ...doc,
-      params: doc.params.map((p) =>
-        p.name === 'V_s' ? ({ ...p, designConstraint: { lhs, rhs } } as SheetVar) : p,
-      ),
-    };
-  };
+it('a search is not a proof where its node can go beyond a table, and the advice names that quantity', () => {
+  // The tail node is the source of the pair. It would have to be at 1 V, and the table holds source-body
+  // voltages up to 0.9 V.
+  const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+    CM_dc: { value: 1.7, max: 1.8 },
+    V_out_dc: { value: 1.3 },
+  });
+  const res = runSheet(doc, table, undefined, REFS);
+  const c = searchCause(res.items, 'V_tail');
+  expect(c).toMatchObject({
+    kind: 'no-crossing',
+    data: { direction: { shown: false, reason: { kind: 'table-reach', axis: 'vsb' } } },
+  });
+  const lines = expectStandard(c);
+  expect(lines).toContain('Transistor in needs source-body voltages from 0.9 V to 1.22 V.');
+  expect(lines).toContain('Its table holds source-body voltages from 0 V to 0.9 V.');
+  expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
+    'Load a table of transistor in that holds source-body voltages above 0.9 V.',
+  );
+  expect(res.verdict?.verdict).toBe('undetermined');
+});
 
-  it('reads gamma at a sized level as the device quantity it is, not as the constant', () => {
-    // The only constant names that are also device quantities read from a table, and not table
-    // scalars, are these: each binds to the device where the level is sized.
-    expect(
-      Object.keys(CONSTANTS).filter((k) => DEVICE_NAMES.has(k) && !META_PUBLISHED.has(k)),
-    ).toEqual(['gamma']);
-    const vsb = table.grid.quantities.get('vsb') as Float64Array;
-    const bump = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
-    const t = withColumns(table, { gamma: bump });
-    const doc = constrained('V_s + vgs - gamma', 'V_g');
-    const r = runSheet(doc, t);
-    expect(r.verdict?.verdict).toBe('undetermined');
-    expect(searchCause(r.items, 'V_s')).toMatchObject({
-      kind: 'no-crossing',
-      data: { direction: { shown: false, reason: { kind: 'no-rule', quantity: 'gamma' } } },
-    });
-    expect(analyzeStructure(doc).relations.find((x) => x.id === 'c:V_s')?.binds).toMatchObject({
-      gamma: 'd:gamma',
-    });
+describe('the sentences of a proof', () => {
+  it('give each reason to the message standard', () => {
+    const c = searchCause(runSheet(constrained('V_s + (V_s > 0.4 ? 2 : 3)'), table).items, 'V_s');
+    if (c.kind !== 'no-crossing') throw new Error('expected no crossing');
+    const at = [0.28125, 0.9] as const;
+    const on = { device: 'inr' };
+    const reasons: ProofReason[] = [
+      ...['', 'inr'].flatMap((device): ProofReason[] => [
+        { kind: 'both-ways', at, device, quantity: 'vgs' },
+        { kind: 'table-turns', device, quantity: 'gm_id', vgs: at, at: {} },
+        { kind: 'table-turns', device, quantity: 'id_w', vgs: at, at: {} },
+      ]),
+      { kind: 'both-ways', at },
+      { kind: 'near-zero', at: 0.9 },
+      { kind: 'limit', at },
+      { kind: 'root', at },
+      { kind: 'jump', form: '>', expr: 'V_s > 0.4' },
+      { kind: 'no-rule', form: '^', expr: '2^V_s' },
+      { kind: 'no-rule', ...on, quantity: 'cgg' },
+      { kind: 'sign', expr: 'V_s - 0.4', values: [-0.4, 0.5] },
+      { kind: 'unknown-name', name: 'V_x' },
+      { kind: 'table-reach', ...on, axis: 'vsb', asked: [0, 1.2], held: [0, 0.9] },
+      { kind: 'table-reach', ...on, axis: 'gm_id', asked: [30, 30], held: [2, 28] },
+      { kind: 'table-reach', ...on, axis: 'id_w', asked: [1, 2], held: [3, 4] },
+      { kind: 'table-shape', ...on, axis: 'vsb' },
+      { kind: 'table-id-not-positive', ...on },
+      ...(['below', 'above'] as const).flatMap((side): ProofReason[] => [
+        { kind: 'free-node', name: 'V_s', wire: 'tail', side },
+        { kind: 'free-node', name: 'V_s', wire: 'tail', side, source: { name: 'I0', kind: 'I' } },
+        { kind: 'free-node', name: 'V_s', wire: 'out', side, source: { name: 'V0', kind: 'V' } },
+        { kind: 'free-node', name: 'V_s', wire: 'out', side, part: 'Q1' },
+      ]),
+      { kind: 'inner-range', name: 'k' },
+      { kind: 'group', members: ['V_s', 'V_x', 'V_y'] },
+      { kind: 'earlier', name: 'V_x' },
+      { kind: 'block-search', name: 'amp.V_x' },
+      { kind: 'block' },
+    ];
+    for (const reason of reasons) {
+      const lines = expectStandard({
+        ...c,
+        data: { ...c.data, direction: { shown: false, reason } },
+      });
+      // One reason or more after the sentence that this is no proof.
+      expect(lines.indexOf('This is not a proof.'), reason.kind).toBeGreaterThan(0);
+      expect(lines.at(-1), reason.kind).not.toBe('This is not a proof.');
+      expect(lines.join(' '), reason.kind).not.toMatch(/undefined|NaN/);
+    }
   });
 
   it('says which way the difference moves and whether its size grows or shrinks', () => {
@@ -483,27 +421,6 @@ describe('the review fixes', () => {
     expect(b.join(' ')).not.toMatch(/more slowly/);
   });
 
-  it('names each part of an opposed difference with its own direction', () => {
-    const c = searchCause(runSheet(constrained('V_s', '0.2 + 2*V_s + vgs'), table).items, 'V_s');
-    expect(c).toMatchObject({
-      kind: 'no-crossing',
-      data: {
-        direction: {
-          shown: false,
-          reason: {
-            kind: 'opposed',
-            form: 'difference',
-            parts: [
-              { expr: 'V_s', way: 'rising' },
-              { expr: '0.2 + 2 * V_s + vgs', way: 'rising' },
-            ],
-          },
-        },
-      },
-    });
-    expect(expectStandard(c)).toContain('They move V_s - (0.2 + 2 * V_s + vgs) opposite ways.');
-  });
-
   it('says that a proof on a sheet that declares a simplification is about the full circuit', () => {
     const r = runSheet(
       { ...follower(0.2), simplifications: ['no-channel-length-modulation'] },
@@ -513,18 +430,6 @@ describe('the review fixes', () => {
     expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { fullCircuit: true } } });
     expect(expectStandard(c)).toContain('This proof is about the full circuit.');
     expect(r.verdict?.verdict).toBe('infeasible');
-  });
-
-  it('says why where the engine kept no record of a search', () => {
-    const c = searchCause(runSheet(constrained('V_s', '0.2 + 2*V_s + vgs'), table).items, 'V_s');
-    if (c.kind !== 'no-crossing') throw new Error('expected no crossing');
-    const lines = expectStandard({
-      ...c,
-      data: { ...c.data, direction: { shown: false, reason: { kind: 'no-record' } } },
-    });
-    expect(lines).toContain(
-      'The engine kept no record of the ends of this search, so it did not check its direction.',
-    );
   });
 
   it('proves nothing on a sheet that does not determine one design', () => {
@@ -555,170 +460,47 @@ describe('the review fixes', () => {
   });
 });
 
-// Two followers in a chain: the first puts node a one gate-source voltage below V_g, found over the
-// range its wiring allows; the second hangs from node a and puts node s one more below it. Every
-// transistor is a block, sized from a width and a current or held by its gate and width.
-const nfet = {
-  title: 'Transistor',
-  formatVersion: 2,
-  polarity: 'n',
-  params: [
-    { name: 'W_t', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
-    { name: 'I_t', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-    { name: 'L_t', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-    { name: 'vds_t', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
-    { name: 'vsb_t', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
-  ],
-  givens: { L: 'L_t', W: 'W_t', id: 'I_t', vds: 'vds_t', vsb: 'vsb_t', region: 'saturation' },
-  equations: [],
-  checks: [],
-  provides: ['vgs'],
-} as unknown as SheetDoc;
-
-function chain(vg: number): SheetDoc {
-  return {
-    title: 'Two followers',
-    formatVersion: 2,
-    polarity: 'n',
-    params: [
-      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
-      { name: 'V_g', class: 'independent', value: vg, unit: 'V', role: 'spec' },
-      { name: 'V_b', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
-      {
-        name: 'V_a',
-        value: 0.3,
-        unit: 'V',
-        role: 'choice',
-        designConstraint: { lhs: 'V_a + ma__vgs', rhs: 'V_g' },
-      },
-      {
-        name: 'V_s',
-        value: 0.1,
-        unit: 'V',
-        role: 'choice',
-        designConstraint: { lhs: 'V_s + mb__vgs', rhs: 'V_a' },
-      },
-    ],
-    equations: [],
-    checks: [],
-    blocks: [
-      {
-        name: 'ma',
-        doc: nfet,
-        params: { vds_t: 'VDD - V_a', vsb_t: 'V_a' },
-        nodes: { d: 'vdd', g: 'in', s: 'a', b: 'gnd' },
-      },
-      {
-        name: 'ka',
-        doc: sink,
-        params: { vgs_k: 'V_b', vds_k: 'V_a' },
-        nodes: { d: 'a', g: 'vb', s: 'gnd', b: 'gnd' },
-      },
-      {
-        name: 'mb',
-        doc: nfet,
-        params: { vds_t: 'VDD - V_s', vsb_t: 'V_s' },
-        nodes: { d: 'vdd', g: 'a', s: 's', b: 'gnd' },
-      },
-      {
-        name: 'kb',
-        doc: sink,
-        params: { vgs_k: 'V_b', vds_k: 'V_s' },
-        nodes: { d: 's', g: 'vb', s: 'gnd', b: 'gnd' },
-      },
-    ],
-    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_b' },
-  } as unknown as SheetDoc;
-}
-
 describe('a proof that rests on another node found first', () => {
-  it('is proved where that node was found strictly over the range its wiring allows', () => {
+  it('is proved where that node has one root in the range its wiring allows', () => {
     const r = runSheet(chain(0.75), table);
     expect(r.items?.find((i) => i.kind === 'search' && i.name === 'V_a')?.status).toBe('ok');
     const c = searchCause(r.items, 'V_s');
     expect(c).toMatchObject({
       kind: 'no-solution',
-      data: { direction: { shown: true, way: 'rising', strict: true } },
+      data: { direction: { shown: true, way: 'rising' } },
     });
     expect(r.verdict?.verdict).toBe('infeasible');
     expectStandard(c);
   });
-});
 
-/** Two source followers, each over its own current sink, so their sources `a` and `b` are node
- *  voltages that the wiring ranges from 0 V to VDD. The constraints couple the two levels
- *  algebraically: `la` = `ca` and `lb` = `cb`, by default V_a + 0.5*V_b = `ca` and 2*V_b = `cb`. With
- *  V_b alone on its side, V_b would be calculated, and only V_a searched. */
-function twoNodes(ca: string, cb: string, la = 'V_a + 0.5*V_b', lb = '2*V_b'): SheetDoc {
-  const follower: SheetDoc = {
-    title: 'Follower',
-    formatVersion: 2,
-    polarity: 'n',
-    params: [
-      { name: 'W_f', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
-      { name: 'L_f', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-      { name: 'I_f', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-      { name: 'vds_f', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
-      { name: 'vsb_f', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
-    ],
-    givens: { L: 'L_f', W: 'W_f', id: 'I_f', vds: 'vds_f', vsb: 'vsb_f', region: 'saturation' },
-    equations: [],
-    checks: [],
-    provides: ['vgs'],
-  } as unknown as SheetDoc;
-  return {
-    title: 'Two nodes',
-    formatVersion: 2,
-    polarity: 'n',
-    params: [
-      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
-      { name: 'V_g', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
-      { name: 'V_bias', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
-      { name: 'I_b', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
-      { name: 'W_m', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
-      { name: 'L_m', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
-      {
-        name: 'V_a',
-        value: 0.3,
-        unit: 'V',
-        role: 'choice',
-        designConstraint: { lhs: la, rhs: ca },
-      },
-      {
-        name: 'V_b',
-        value: 0.3,
-        unit: 'V',
-        role: 'choice',
-        designConstraint: { lhs: lb, rhs: cb },
-      },
-    ],
-    givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_a', vsb: 'V_a', region: 'saturation' },
-    equations: [],
-    checks: [],
-    blocks: [
-      {
-        name: 'sa',
-        doc: sink,
-        params: { vgs_k: 'V_bias', vds_k: 'V_a' },
-        nodes: { d: 'a', g: 'vb', s: 'gnd', b: 'gnd' },
-      },
-      {
-        name: 'fb',
-        doc: follower,
-        params: { W_f: 'W_m', L_f: 'L_m', I_f: 'I_b', vds_f: 'VDD - V_b', vsb_f: 'V_b' },
-        nodes: { d: 'vdd', g: 'in', s: 'b', b: 'gnd' },
-      },
-      {
-        name: 'sb',
-        doc: sink,
-        params: { vgs_k: 'V_bias', vds_k: 'V_b' },
-        nodes: { d: 'b', g: 'vb', s: 'gnd', b: 'gnd' },
-      },
-    ],
-    nodes: { d: 'vdd', g: 'in', s: 'a', b: 'gnd' },
-    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_bias' },
-  } as unknown as SheetDoc;
-}
+  it('is not a proof where the other value has a range that the sheet states', () => {
+    // The other value k has two solutions, 1 and 3, and each range below holds one of them.
+    const doc = (min: number, max: number): SheetDoc => {
+      const base = constrained('V_s + vgs', 'V_g - 0.2*(3 - k)');
+      const k: SheetVar = {
+        name: 'k',
+        value: min,
+        min,
+        max,
+        designConstraint: { lhs: '(k - 1)*(k - 3)', rhs: '0' },
+      };
+      const params = base.params.map((p) => (p.name === 'V_g' ? { ...p, value: 0.6 } : p));
+      return { ...base, params: [...params, k] };
+    };
+    const r = runSheet(doc(0.5, 1.5), table);
+    expect(r.values.k).toBeCloseTo(1, 5);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const c = searchCause(r.items, 'V_s');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'earlier', name: 'k' } } },
+    });
+    expectStandard(c);
+    const other = runSheet(doc(2.5, 3.5), table);
+    expect(other.solve).toEqual({ kind: 'settled' });
+    expect(other.values.V_s).toBeGreaterThan(0.1);
+  });
+});
 
 describe('a pair of node voltages found by a search inside a search', () => {
   it('lands on the root, and both items say how they were found', () => {
@@ -739,70 +521,36 @@ describe('a pair of node voltages found by a search inside a search', () => {
     ]);
   });
 
-  it('proves there is none where both relations move one way across the corners of the two ranges', () => {
-    // V_a + 0.5*V_b is at most 1.35 V across the two ranges, below 3 V, and the walk shows it: the
-    // outer relation rises along the diagonal where both rise, the inner one moves one way along
-    // the other diagonal, and it rises strictly in V_b at the high end of V_a.
-    for (const [rhs, side] of [
-      ['3', 'below'],
-      ['-1', 'above'],
-    ]) {
-      const r = runSheet(twoNodes(rhs, '0.2 + 0.4*V_a'), table);
-      expect(r.verdict?.verdict, rhs).toBe('infeasible');
-      const c = searchCause(r.items, 'V_a');
-      expect(c, rhs).toMatchObject({
-        kind: 'no-solution',
-        data: {
-          stage: 'physical',
-          nested: { inner: 'V_b' },
-          direction: { shown: true, way: 'rising', nested: { inner: 'V_b' } },
-        },
-      });
-      const lines = expectStandard(c);
-      expect(lines).toContain(`It is ${side} zero at both ends, so no solution exists.`);
-      expect(lines).toContain('This holds for every value of V_b that solves its own relation.');
-      expect(lines).toContain('At each value of V_a that the engine tried, it searched for V_b.');
-    }
-  });
-
-  it('is not a proof where the two members move the outer relation opposite ways', () => {
-    // V_a + 0.5*V_b - (V_b - 3) has no root either, but V_b moves it down as V_a moves it up, and
-    // V_b rises with V_a: nothing shows which way it moves along the pair.
-    const r = runSheet(twoNodes('V_b - 3', '0.2 + 0.4*V_a'), table);
-    expect(r.verdict?.verdict).toBe('undetermined');
-    expect(searchCause(r.items, 'V_a')).toMatchObject({
-      kind: 'no-crossing',
-      data: { notProof: 'not-monotonic', direction: { shown: false, reason: { kind: 'opposed' } } },
-    });
-  });
-
-  it('is not a proof where the inner relation is not shown to move one way', () => {
-    // V_b = 0.3 + 0.2*(V_a - 0.45)^2 falls and then rises with V_a, so the inner relation moves
-    // one way along neither diagonal of the two ranges, and the outer search says so.
-    const r = runSheet(twoNodes('3', '0.6 + 0.4*(V_a - 0.45)^2'), table);
-    expect(r.verdict?.verdict).toBe('undetermined');
+  it.each([
+    ['a constant above the relation', '3', '0.2 + 0.4*V_a'],
+    ['a constant below it', '-1', '0.2 + 0.4*V_a'],
+    // V_a moves the relation up and V_b moves it down, and V_b rises with V_a.
+    ['two members that move it opposite ways', 'V_b - 3', '0.2 + 0.4*V_a'],
+    // V_b = 0.3 + 0.2*(V_a - 0.45)^2 falls and then rises with V_a.
+    ['an inner value that turns back', '3', '0.6 + 0.4*(V_a - 0.45)^2'],
+  ])('proves that there is none, with %s', (_, rhs, inner) => {
+    const r = runSheet(twoNodes(rhs, inner), table);
+    expect(r.verdict?.verdict).toBe('infeasible');
     const c = searchCause(r.items, 'V_a');
     expect(c).toMatchObject({
-      kind: 'no-crossing',
+      kind: 'no-solution',
       data: {
+        stage: 'physical',
+        nested: { inner: 'V_b' },
         direction: {
-          shown: false,
-          reason: {
-            kind: 'nested',
-            inner: 'V_b',
-            step: 'across',
-            why: { kind: 'sign', expr: 'V_a - 0.45' },
-          },
+          shown: true,
+          nested: { inner: 'V_b' },
+          outside: [
+            { device: 'sa', at: [0, 0.28125] },
+            { device: '', at: [0.84375, 0.9] },
+          ],
         },
       },
     });
     const lines = expectStandard(c);
-    expect(lines).toContain(
-      'The engine did not show which way the relation of V_b moves across the physical ranges of V_a and V_b.',
-    );
-    expect(lines).toContain(
-      'The engine needs the sign of V_a - 0.45, and it is not the same at both ends.',
-    );
+    expect(lines).toContain('With V_a from 0 V to 0.281 V, transistor sa is outside its region.');
+    expect(lines).toContain('This holds for every value of V_b that solves its own relation.');
+    expect(lines).toContain('At each value of V_a that the engine tried, it searched for V_b.');
   });
 
   it('is not a proof where the inner member has no physical range', () => {
@@ -818,73 +566,82 @@ describe('a pair of node voltages found by a search inside a search', () => {
     };
     const r = runSheet({ ...doc, params: [...doc.params, ratio] }, table);
     expect(r.verdict?.verdict).not.toBe('infeasible');
-    expect(searchCause(r.items, 'V_a')).toMatchObject({
+    const c = searchCause(r.items, 'V_a');
+    expect(c).toMatchObject({
       kind: 'no-crossing',
       data: {
         notProof: 'not-monotonic',
-        direction: { shown: false, reason: { kind: 'nested', inner: 'k', step: 'range' } },
+        direction: { shown: false, reason: { kind: 'inner-range', name: 'k' } },
       },
     });
+    expect(expectStandard(c)).toContain(
+      'k is not the voltage of a node, so the engine has no physical range for it.',
+    );
   });
 });
 
 describe('a proof that reads a value another search landed on', () => {
+  /** A transistor that may be in any region, so none is a reason to leave out a part of the range. */
+  const anyRegion = (doc: SheetDoc): SheetDoc =>
+    ({ ...doc, givens: { ...doc.givens, region: 'none' } }) as SheetDoc;
+
   // exp(8*V_b) = 2 + 1e-9*V_a puts V_b near 86.6 mV. The search lands V_b within its tolerance of
   // that root, and the outer relation multiplies the error by `k`. Each constant puts the exact root
   // inside the range: V_a = 0.9 V - 5 µV for k = 100, and V_a = 0.899 V for k = 10000.
   it.each([
     ['100', '9.5643347626242851'],
     ['10000', '867.33297626180661'],
-  ])('reads the outer relation across the inner bracket of a pair, at %s V/V', (k, rhs) => {
-    const r = runSheet(twoNodes(rhs, '2 + 1e-9*V_a', `V_a + ${k}*V_b`, 'exp(8*V_b)'), table);
+  ])('shows the root of a pair that the search missed, at %s V/V', (k, rhs) => {
+    const doc = twoNodes(rhs, '2 + 1e-9*V_a', `V_a + ${k}*V_b`, 'exp(8*V_b)');
+    const r = runSheet(anyRegion(doc), table);
     expect(r.verdict?.verdict).not.toBe('infeasible');
     const c = searchCause(r.items, 'V_a');
     expect(c).toMatchObject({
       kind: 'no-crossing',
-      data: {
-        notProof: 'not-monotonic',
-        direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
-      },
+      data: { direction: { shown: false, reason: { kind: 'root', at: [0.28125, 0.9] } } },
     });
-    expect(expectStandard(c)).toContain(
-      'Within that tolerance the relation changes sign, so the engine could not exclude a root.',
-    );
+    const lines = expectStandard(c);
+    expect(lines).toContain('The relation has a solution with V_a from 0.281 V to 0.9 V.');
+    expect(lines).toContain('The search did not land on it.');
+    // In saturation, the transistor of the sheet cannot stand there, with its drain at its source.
+    expect(runSheet(doc, table).verdict?.verdict).toBe('infeasible');
   });
 
-  it('reads the relation across the bracket of a param found before it', () => {
+  it('is not a proof where the tolerance of a value found before leaves the sign open', () => {
     // exp(8*V_b) = 2 is found alone, before V_a. V_a + 10000*V_b reads it, and the exact root is at
     // V_a = 0.899 V.
     const r = runSheet(twoNodes('867.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
     expect(r.items?.find((i) => i.kind === 'search' && i.name === 'V_b')?.status).toBe('ok');
     expect(r.verdict?.verdict).not.toBe('infeasible');
-    expect(searchCause(r.items, 'V_a')).toMatchObject({
+    const c = searchCause(r.items, 'V_a');
+    expect(c).toMatchObject({
       kind: 'no-crossing',
-      data: {
-        direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
-      },
+      data: { direction: { shown: false, reason: { kind: 'near-zero', at: 0.9 } } },
     });
+    expect(expectStandard(c)).toContain(
+      'At V_a = 0.9 V, the left side minus the right side is too near zero.',
+    );
   });
 
-  it('is not a proof where that value was searched in from an end that gives no number', () => {
-    // V_a + V_b is at most 1.8 V, below 3 V, whatever V_b is. sqrt(V_b + 0.05) reads the whole range
-    // that the wiring allows and only rises, so V_b has one root and the proof stands on it.
+  it('is a proof only where that value has one root', () => {
+    // V_a + V_b is at most 1.8 V, below 3 V, whatever V_b is. Each of these has the root 0.3 V.
     const reads = (l: string, r: string): SheetResult =>
       runSheet(twoNodes('3', r, 'V_a + V_b', l), table);
     expect(searchCause(reads('sqrt(V_b + 0.05)', '0.5').items, 'V_a').kind).toBe('no-solution');
-    // Each of these gives no number at 0 V. The first has one root. The second has two, 0.3 V and
-    // 0.6 V, and the search lands on one of them.
-    for (const [l, r, at] of [
-      ['sqrt(V_b - 0.05)', '0.5', 0.3],
-      ['V_b < 0.05 ? sqrt(-1) : (V_b - 0.3)*(V_b - 0.6)', '0', 0.6],
-    ] as [string, string, number][]) {
-      const res = reads(l, r);
-      expect(res.values.V_b, l).toBeCloseTo(at, 5);
-      expect(res.verdict?.verdict, l).not.toBe('infeasible');
-      expect(searchCause(res.items, 'V_a'), l).toMatchObject({
-        kind: 'no-crossing',
-        data: { direction: { shown: false, reason: { kind: 'earlier', name: 'V_b' } } },
-      });
-    }
+    // This one gives no number below 50 mV, and the transistor under V_b is out of saturation there.
+    expect(searchCause(reads('sqrt(V_b - 0.05)', '0.5').items, 'V_a').kind).toBe('no-solution');
+    // This one has a second root, 0.6 V.
+    const two = reads('V_b < 0.05 ? sqrt(-1) : (V_b - 0.3)*(V_b - 0.6)', '0');
+    expect(two.values.V_b).toBeCloseTo(0.6, 5);
+    expect(two.verdict?.verdict).not.toBe('infeasible');
+    const c = searchCause(two.items, 'V_a');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'earlier', name: 'V_b' } } },
+    });
+    expect(expectStandard(c)).toContain(
+      'The relation reads V_b, which is not shown to have only one solution.',
+    );
   });
 
   it('still proves a pair with no root where the inner bracket keeps the sign', () => {
@@ -899,44 +656,5 @@ describe('a proof that reads a value another search landed on', () => {
   it('still proves a single search with no root where the bracket keeps the sign', () => {
     const r = runSheet(twoNodes('868.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
     expect(r.verdict?.verdict).toBe('infeasible');
-  });
-});
-
-describe('the walk across more than two evaluations', () => {
-  // x + k, with k a typed value that the graph reads as a constant. The two ends read k = 1, and a
-  // third evaluation inside the stretch reads k = 2, so something the graph does not see moves k.
-  const input = (more: number[]): WalkInput => ({
-    relations: [
-      {
-        id: 'c:x',
-        kind: 'constraint',
-        level: '',
-        about: 'x',
-        determines: null,
-        reads: ['p:x', 'p:k'],
-        expr: 'x + k',
-        binds: { x: 'p:x', k: 'p:k' },
-      },
-      { id: 'v:k', kind: 'value', level: '', about: 'k', determines: 'p:k', reads: ['p:k'] },
-    ],
-    unknowns: [
-      { id: 'p:x', kind: 'param', level: '', name: 'x', solved: true },
-      { id: 'p:k', kind: 'param', level: '', name: 'k' },
-    ],
-    relation: 'c:x',
-    unknown: 'p:x',
-    values: (id) => (id === 'p:x' ? [0, 1, ...more.map(() => 0.5)] : [1, 1, ...more]),
-    level: () => ({ sizing: [] }),
-  });
-
-  it('follows a constant that reads the same at every evaluation', () => {
-    expect(walkRelation(input([1])).direction).toMatchObject({ shown: true, way: 'rising' });
-  });
-
-  it('does not follow a constant that differs at another evaluation', () => {
-    expect(walkRelation(input([2])).direction).toEqual({
-      shown: false,
-      reason: { kind: 'unknown-name', name: 'k' },
-    });
   });
 });

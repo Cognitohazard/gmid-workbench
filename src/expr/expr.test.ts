@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { createEngine, namesOf, nodeOfName, parse, scalarScope, syntaxAt } from './index';
+import {
+  createEngine,
+  namesOf,
+  nodeOfCapacitance,
+  nodeOfName,
+  parse,
+  scalarScope,
+  syntaxAt,
+} from './index';
 import { printExpr } from './print';
 import { ExprError } from '../types';
 import type { Scope, Value } from '../types';
@@ -212,6 +220,13 @@ describe('createEngine — compile metadata (names)', () => {
     expect(() => createEngine().evaluate('V(out + 1)', scalarScope({ out: 1 }))).toThrow('V');
     expect(nodeOfName('V(out)')).toBe('out');
     expect(nodeOfName('V')).toBeUndefined();
+  });
+
+  it('reads C(out) as the capacitance of a node, apart from a value of the name C', () => {
+    expect(namesOf('C*C( out ) + V(out)*c')).toEqual(['C', 'C(out)', 'V(out)', 'c']);
+    expect(createEngine().evaluate('C(out)/C', scalarScope({ 'C(out)': 6, C: 2 }))).toBe(3);
+    expect([nodeOfCapacitance('C(out)'), nodeOfCapacitance('V(out)')]).toEqual(['out', undefined]);
+    expect(nodeOfName('C(out)')).toBeUndefined();
   });
 
   it('a compiled expr re-evaluates against different scopes', () => {

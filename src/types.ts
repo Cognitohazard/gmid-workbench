@@ -322,9 +322,9 @@ export interface NetlistAbout {
  *  expression itself reads and may not: a param marked other than independent (assumed, solved by
  *  the engine, re-solved in a corner check, or with no mark), with, for one a hold re-solves,
  *  the device whose gate the hold keeps; a name that names nothing on the sheet; a quantity of a
- *  device; the voltage of a node; an equation; an analysis. A name that only stands for another (a block param its parent
- *  overrides, a scalar a child provides) is followed to what it stands for; a loop of such names is
- *  `cycle`. */
+ *  device; the voltage or the capacitance of a node; an equation; an analysis. A name that only stands
+ *  for another (a block param its parent overrides, a scalar a child provides) is followed to what it
+ *  stands for; a loop of such names is `cycle`. */
 export type LevelRefusal =
   | {
       readonly reason: 'class';
@@ -336,7 +336,7 @@ export type LevelRefusal =
   | { readonly reason: 'unresolved'; readonly name: string }
   | { readonly reason: 'cycle'; readonly via: readonly string[] }
   | { readonly reason: 'device'; readonly device: string }
-  | { readonly reason: 'node'; readonly node: string }
+  | { readonly reason: 'node' | 'capacitance'; readonly node: string }
   | { readonly reason: 'equation'; readonly name: string }
   | { readonly reason: 'analysis'; readonly name: string };
 
@@ -595,4 +595,6 @@ export interface OutsideTable {
   readonly quantity: string;
   readonly asked: number;
   readonly held: readonly [number, number];
+  /** The length that `held` is for, where the table holds another range at another length. */
+  readonly L?: number;
 }

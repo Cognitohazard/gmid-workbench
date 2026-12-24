@@ -564,7 +564,9 @@ describe('the feasible range of a choice', () => {
     const { ends } = feasibleRange('V_x', doc, device, [TT], () => undefined);
     expect(ends?.map((e) => e.at)).toEqual([0.2001, 1]);
     const why = ends!.map((e) => e.by?.reason?.map(lineText).join(' '));
-    expect(why[0]).toBe('The device of this sheet cannot be sized.');
+    expect(why[0]).toBe(
+      'The device of this sheet cannot be sized, because its drain current is 0 A.',
+    );
     expect(why[1]).toMatch(/drain-source voltage of 1\.0/);
   });
 

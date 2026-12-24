@@ -1,5 +1,5 @@
 // One home for getting things OUT of the app: clipboard copies with the transient
-// "copied ✓" flag (the sizer report, sheet results, and chart csv all share the
+// "copied ✓" flag (the sizing report, sheet results, and chart csv all share the
 // contract) and anchor-click file downloads (sheet JSON, chart PNG).
 
 /** Copy text to the clipboard and flip a flag for a moment (the ✓ feedback). */

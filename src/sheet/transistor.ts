@@ -312,7 +312,7 @@ function pastInversion(
   const quantity = (['gm_id', 'vstar'] as const).find((k) => states.has(k));
   const asked = quantity && stated(quantity);
   const held = asked === undefined ? undefined : beyondHeld(table, quantity!, L, asked);
-  return held ? [{ device: OWN_DEVICE, quantity: quantity!, asked: asked!, held }] : [];
+  return held ? [{ device: OWN_DEVICE, quantity: quantity!, asked: asked!, held, L }] : [];
 }
 
 const unreadGiven = (given: string): Refusal => ({
@@ -660,23 +660,31 @@ function placed(
  *  such as gm/ID or V_GS, or its current or its gm for each metre of width. */
 export type Placement = { readonly [quantity: string]: number } | undefined;
 
-/** What places the operating point of a transistor: the one of its two quantities that does not scale
- *  with the width, or the ratio of the two that do. The circuit can give the current density of a
- *  transistor that its current and its width place. */
+/** The quantity that places the operating point of a transistor, and where two quantities place it by
+ *  their ratio, those two: the one of its two quantities that does not scale with the width, or the
+ *  ratio of the two that do. The circuit can give the current density of a transistor that its current
+ *  and its width place. */
+export function placedBy(
+  input: Pick<TransistorInput, 'states'>,
+  isGiven: (quantity: string) => boolean = (k) => input.states.has(k),
+): { readonly quantity: string; readonly ratio?: readonly [string, string] } | undefined {
+  const bound = boundBy(input);
+  const free = bound.find(widthInvariant);
+  if (free !== undefined) return { quantity: free };
+  if (isGiven('id_w')) return { quantity: 'id_w' };
+  const [scaled, other] = bound.filter((k) => k !== 'W' && isGiven(k));
+  if (other !== undefined) return { quantity: 'gm_id', ratio: ['gm', 'id'] };
+  return scaled === undefined ? undefined : { quantity: `${scaled}_w`, ratio: [scaled, 'W'] };
+}
+
+/** What places the operating point of a transistor, apart from its width (placedBy). */
 export function placement(input: Pick<TransistorInput, 'states' | 'stated'>): Placement {
   const { stated } = input;
-  const free = boundBy(input).find(widthInvariant);
-  if (free !== undefined) {
-    const v = stated(free);
-    return v === undefined ? undefined : { [free]: v };
-  }
-  const density = stated('id_w');
-  if (density !== undefined) return { id_w: density };
-  const [W, gm, id] = ['W', 'gm', 'id'].map(stated);
-  if (gm !== undefined && id !== undefined) return { gm_id: gm / id };
-  const scaled = boundBy(input).find((k) => k !== 'W');
-  const v = scaled === undefined ? undefined : stated(scaled);
-  return W === undefined || v === undefined ? undefined : { [`${scaled}_w`]: v / W };
+  const by = placedBy(input, (k) => stated(k) !== undefined);
+  if (!by) return undefined;
+  const { quantity, ratio } = by;
+  const [v, over] = ratio ? ratio.map(stated) : [stated(quantity), 1];
+  return v === undefined || over === undefined ? undefined : { [quantity]: v / over };
 }
 
 /**

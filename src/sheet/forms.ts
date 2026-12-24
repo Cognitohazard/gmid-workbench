@@ -24,7 +24,7 @@ import {
 import { AXIS_GIVENS, inNamesOfSheet, isSelector, passedTo, type TransistorLine } from './lines';
 import type { Level, SheetTree } from './structure';
 import { GROUND, META_PUBLISHED } from './types';
-import type { TerminalSigns } from './voltages';
+import { capacitanceId, type TerminalSigns } from './voltages';
 
 /** The value of an expression, or of a number, in a scope; undefined where it is neither, does not
  *  evaluate, or is not finite. */
@@ -294,6 +294,11 @@ export function formsOf(
       if (name === GROUND) return new Map();
       ids?.set(`n:${name}`, `n:${name}`);
       return atomPoly(`n:${name}`);
+    }
+    if (kind === 'capacitance') {
+      const id = capacitanceId(name);
+      ids?.set(id, id);
+      return atomPoly(id);
     }
     if (kind === 'device') {
       const given = at.line?.states[name]?.written;

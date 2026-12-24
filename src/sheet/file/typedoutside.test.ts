@@ -46,7 +46,7 @@ describe('a gm/ID that no voltage reaches', () => {
     const [lo, hi] = typed[0].held!;
     expect(lo).toBeGreaterThan(0.1);
     expect(hi).toBeLessThan(40);
-    expect(lineText(wordsOf(failed[0]).fix!)).toMatch(`Change ${name}.gm_id, or load a table`);
+    expect(lineText(wordsOf(failed[0]).fix!)).toMatch(`Change ${name}.gm_id to a value from `);
   });
 
   it('is named as a V* too', () => {

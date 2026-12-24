@@ -25,6 +25,9 @@ import {
   deviceDetails,
   sheetTab,
   sheetSide,
+  openNoise,
+  sizingFields,
+  typeSizing,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -1176,13 +1179,10 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await sizer.getByPlaceholder('1/V').fill('15');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.noise small').first()).toContainText('at 27\u00a0°C (assumed)');
-  await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
-  await page.locator('[data-view="viewer"]').click();
+  await typeSizing(page, { gm_id: '15', id: '100u' });
+  const fold = await openNoise(page);
+  await expect(fold.locator('.noise .from').first()).toContainText('at 27\u00a0°C (assumed)');
+  await expect(sizingFields(page).locator('.said', { hasText: 'no # temp: header' })).toBeVisible();
 
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.

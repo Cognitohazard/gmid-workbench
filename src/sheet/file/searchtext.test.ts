@@ -65,27 +65,37 @@ const loaded = (gate: number, current: number): FileSheet =>
 describe('the reason for a value that is not found', () => {
   it('is the V_GS of a transistor', () => {
     const low = { vdd: 0.9, inp: 0.45, inn: 0.45, vb: 'find' };
-    const [law, range, table, first, , end] = reasonOf(run(ota({ imposed: low })));
-    expect(law).toBe('No value of V(tail) meets V(tail) = V(inp) − V_GS of M1.');
-    expect(range).toBe(
-      'The tool searched from 0 V to 0.9 V, the whole range that node tail can take.',
+    const [law, closest, range, table, ...proof] = reasonOf(run(ota({ imposed: low })));
+    expect(law).toBe('No V(tail) meets V(tail) = V(inp) − V_GS of transistor M1.');
+    expect(closest).toMatch(
+      /^It is closest at V\(tail\) = 0 V, where M1 needs a V_GS of 0\.5\d* V and gets 0\.45 V\.$/,
     );
+    expect(range).toBe('It searched from 0 V to 0.9 V, all that node tail can take.');
     expect(table).toMatch(
-      /^Above 0\.\d+ V, the drain-source voltage of transistor M1 is below 0 V, where its table starts\.$/,
+      /^Above 0\.\d+ V, V_DS of transistor M1 is below 0 V, and its table starts there\.$/,
     );
-    expect(first).toMatch(
-      /^At V\(tail\) = 0 V, V\(inp\) − V\(tail\) is 0\.45 V, and V_GS of M1 is 0\.5\d* V\.$/,
-    );
-    expect(end).toBe('This does not prove that no design exists.');
+    expect(proof).toEqual([
+      expect.stringMatching(
+        /^With V\(tail\) from 0\.\d+ V to 0\.9 V, transistor M1 is outside its region\.$/,
+      ) as string,
+      'In the rest of the range, the difference is never zero, so no solution exists.',
+    ]);
   });
 
   it("is Kirchhoff's current law at a node", () => {
     const lines = reasonOf(run(loaded(0.45, 1e-3)));
-    expect(lines[0]).toBe('No value of V(out) meets KCL at node out.');
-    expect(lines[3]).toMatch(
-      /^At V\(out\) = 0 V, 64\.\d times as much current enters node out as leaves it\.$/,
-    );
-    expect(reasonOf(run(loaded(0.2, 1e-3)))[3]).toMatch('more than 1000 times as much');
+    expect(lines).toEqual([
+      'The tool found no V(out) that meets KCL at node out.',
+      expect.stringMatching(
+        /^It is closest at V\(out\) = 1\.5 V, where 40\.\d times as much current enters node out as leaves it\.$/,
+      ) as string,
+      'It searched from 0 V to 1.8 V, all that node out can take.',
+      'Above 1.5 V, V_DS of transistor M1 is past the end of its table.',
+      'Current source I1 can take node out above the other nodes.',
+      'A solution can then have V(out) outside the range that was searched.',
+      'Change a size or a current at node out.',
+    ]);
+    expect(reasonOf(run(loaded(0.2, 1e-3)))[1]).toMatch('over 1000 times as much');
   });
 
   it('is a line of the file, with its number in the unit of the other side', () => {
@@ -93,31 +103,28 @@ describe('the reason for a value that is not found', () => {
     const tail = { name: 'I_tail', owner: 'choice', value: 'find', unit: 'A', range };
     const res = run(ota({ params: [tail], required: { 'M1.id*1.5': 2e-5 } }));
     expect(reasonOf(res)).toEqual([
-      'No value of I_tail meets M1.id*1.5 = 20 µA.',
-      'The tool searched from 1 µA to 10 µA, the range of I_tail in the sheet.',
+      'The tool found no I_tail that meets M1.id*1.5 = 20 µA.',
       expect.stringMatching(
-        /^At I_tail = 1 µA, M1\.id\*1\.5 and 20 µA differ by 19\.\d µA\.$/,
+        /^It is closest at I_tail = 10 µA, where M1\.id\*1\.5 is 7\.\d µA\.$/,
       ) as string,
-      expect.stringMatching(
-        /^At I_tail = 10 µA, M1\.id\*1\.5 and 20 µA differ by 12\.\d µA\.$/,
-      ) as string,
-      'This does not prove that no design exists.',
+      'It searched from 1 µA to 10 µA, the range of I_tail in the sheet.',
       'Widen the range of I_tail.',
     ]);
   });
 
-  it('is what stops the calculation where it has no number at any voltage', () => {
+  it('is what stops the calculation where it came furthest', () => {
     const follower = sheet({
       ports: ['vdd', 'in', 'out'],
       imposed: { vdd: 1.8, in: 0.9 },
       transistors: [{ ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, W: 1e-5 }],
       elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 1 }],
     } as Partial<FileSheet>);
-    expect(reasonOf(run(follower)).slice(0, 4)).toEqual([
-      'V(out) has to meet V(out) = V(in) − V_GS of M1.',
-      'The tool searched from 0 V to 1.8 V.',
-      'It cannot calculate the circuit at any value that it tried.',
-      'At V(out) = 0 V, transistor M1 asks for a drain-source voltage of 1.8 V.',
+    // At 0 V, the drain-source voltage of M1 is outside its table too.
+    expect(reasonOf(run(follower))).toEqual([
+      'The tool could not calculate the circuit at any V(out) that it tried, from 0 V to 1.8 V.',
+      expect.stringMatching(
+        /^At V\(out\) = 0\.9 V, I_D of transistor M1 is 1 A, and its table ends at \S+ mA\.$/,
+      ) as string,
     ]);
   });
 
@@ -127,7 +134,7 @@ describe('the reason for a value that is not found', () => {
       transistors: withoutMirrorBias(ota()),
     });
     expect(reasonOf(run(file, { solveEvaluations: 100 }))[0]).toBe(
-      'The tool stopped after 100 calculations, because it reached its limit.',
+      'The tool stopped at its limit of 100 calculations, while it searched for V(tail).',
     );
   });
 });
@@ -169,7 +176,7 @@ describe('every message of a damaged sheet', () => {
       for (const text of texts)
         if (
           /\bengine\b|\bconstraint\b|\w__\w/.test(text) ||
-          (text.match(/\bV_\w+/g) ?? []).some((v) => v !== 'V_GS' && isUnknown(v))
+          (text.match(/\bV_\w+/g) ?? []).some((v) => !/^V_(GS|DS|SB)$/.test(v) && isUnknown(v))
         )
           wrong.push(`${path}: ${text}`);
     }

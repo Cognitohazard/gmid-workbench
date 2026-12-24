@@ -164,6 +164,20 @@ const DEGEN_TOL = 1e-6;
 // Below this relative span X still draws, but it's so narrow the curves pile up — warn.
 const NEAR_TOL = 0.02;
 
+/** `n` ascending values from `lo` to `hi` at equal steps, or at equal ratios for a logarithmic axis
+ *  where both ends are positive. */
+function evenlySpaced(lo: number, hi: number, n: number, log: boolean): Float64Array {
+  const x = new Float64Array(n).fill(lo);
+  if (n < 2 || !(hi > lo)) return x;
+  const byRatio = log && lo > 0;
+  for (let j = 1; j < n - 1; j++) {
+    const at = j / (n - 1);
+    x[j] = byRatio ? lo * (hi / lo) ** at : lo + (j * (hi - lo)) / (n - 1);
+  }
+  x[n - 1] = byRatio ? hi : lo + ((n - 1) * (hi - lo)) / (n - 1);
+  return x;
+}
+
 /**
  * Like familyCurves, but X is an arbitrary EXPRESSION (e.g. "gm/id") evaluated
  * along a swept bias axis (`sweepName`, default "vgs"), not a raw axis. Each family
@@ -182,6 +196,13 @@ const NEAR_TOL = 0.02;
  * collapse and a shared X lattice is meaningless. Rather than draw a smear, the
  * result is flagged `degenerate` with a `reason`; the caller shows the message and
  * keeps its last good chart. Genuine compile/axis errors still throw, as before.
+ *
+ * `extra` is one more value of the family axis to draw, such as the length of a transistor between
+ * two characterized ones. The table is read there as at any other point between its own. A value the
+ * table stores, or one past an end of the axis, adds no curve.
+ *
+ * `logX` spaces the lattice evenly on a logarithmic X axis. A current runs over many decades, and
+ * steps that are equal in value would put nearly every point in the last one.
  */
 export function familyCurvesXY(
   table: DeviceTable,
@@ -191,6 +212,8 @@ export function familyCurvesXY(
   famName: string | null = 'l',
   fixed: Record<string, number> = {},
   lattice = 0,
+  extra?: number,
+  logX = false,
 ): FamilyCurvesXY {
   const grid = table.grid;
   const sweepAxis = grid.axes.find((a) => a.name === sweepName);
@@ -264,12 +287,16 @@ export function familyCurvesXY(
   } else {
     const famAxis = grid.axes.find((a) => a.name === famName);
     if (!famAxis) throw new Error(`familyCurvesXY: table has no "${famName}" family axis`);
-    for (const fv of famAxis.values) {
+    const stored = famAxis.values;
+    famValues =
+      extra === undefined || stored.includes(extra) || offHull(stored, extra)
+        ? stored
+        : Float64Array.from([...stored, extra]).sort();
+    for (const fv of famValues) {
       const at: Record<string, number> = { [famName]: fv };
       fixOthers(at, famName);
       curves.push(curveAt(at));
     }
-    famValues = famAxis.values;
   }
 
   // Degeneracy: any curve whose X is non-monotonic or spans ~nothing (relative).
@@ -298,8 +325,7 @@ export function familyCurvesXY(
   }
   const M = lattice > 0 ? lattice : points;
   const span = hi - lo;
-  const x = new Float64Array(M);
-  for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;
+  const x = evenlySpaced(lo, hi, M, logX);
 
   // Non-fatal hint: X varies, but so little that the curves squash into a sliver (e.g.
   // gm/ID against an L sweep — gm/ID barely depends on length at a fixed bias).
@@ -456,8 +482,10 @@ export function pinnedElsewhere(
  * A table read away from the pinned bias — a pin outside its range that mirroring cannot place,
  * or an axis the pins do not name, read at its first node — is said in `warning`, table by table
  * (see pinnedElsewhere); the hover readout reads the same point, so the one warning covers both.
+ *
+ * `extra` is one more family value to draw on every table whose axis reaches it, and `logX` spaces
+ * the lattice for a logarithmic X axis (both as in familyCurvesXY).
  */
-
 export function overlayCurvesXY(
   tables: readonly DeviceTable[],
   xExpr: string,
@@ -466,6 +494,8 @@ export function overlayCurvesXY(
   family: string | null = 'l',
   fixed: Record<string, number> = {},
   lattice = 0,
+  extra?: number,
+  logX = false,
 ): OverlayCurvesXY {
   /** Every table's reading away from its pins, each named by its table. A name two tables share
    *  (one device at two conditions) carries the condition. */
@@ -484,7 +514,7 @@ export function overlayCurvesXY(
   if (tables.length === 1) {
     let fc: FamilyCurvesXY;
     try {
-      fc = familyCurvesXY(tables[0], xExpr, yExpr, sweepName, family, fixed, lattice);
+      fc = familyCurvesXY(tables[0], xExpr, yExpr, sweepName, family, fixed, lattice, extra, logX);
     } catch (e) {
       // A missing column is said as such, with the quantity that needs it.
       const needs = expressionNeeds(tables[0], yExpr) ?? expressionNeeds(tables[0], xExpr);
@@ -540,7 +570,17 @@ export function overlayCurvesXY(
     const at = fixedFor(tbl);
     readElsewhere(tbl, at, famForTable);
     try {
-      const fc = familyCurvesXY(tbl, xExpr, yExpr, sweepName, famForTable, at, lattice);
+      const fc = familyCurvesXY(
+        tbl,
+        xExpr,
+        yExpr,
+        sweepName,
+        famForTable,
+        at,
+        lattice,
+        extra,
+        logX,
+      );
       if (fc.degenerate) notes.push(fc.reason);
       else {
         notes.push(null);
@@ -579,9 +619,7 @@ export function overlayCurvesXY(
   if (lattice > 0) M = lattice;
   if (M === 0) return empty(xExpr, xLabel, sweepName, famName, notes, warning);
 
-  const span = hi - lo;
-  const x = new Float64Array(M);
-  for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;
+  const x = evenlySpaced(lo, hi, M, logX);
 
   // double-resample (familyCurvesXY's own lattice → union x) — second-order error on
   // piecewise-linear curves, fine for an overlay; resample from native orient() if exactness ever matters.

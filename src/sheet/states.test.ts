@@ -104,7 +104,7 @@ const failed = (kind: Item['kind'], name: string, cause: Cause, advisory?: true)
 
 const proved: Cause = {
   kind: 'no-solution',
-  data: { ...search(), ...read([0, 1, 50], [10, 21, 50]), shown: 'monotonic' },
+  data: { ...search(), ...read([0, 1, 50], [10, 21, 50]) },
 };
 const hardFail = failsCause({
   kind: 'spec',
@@ -1710,7 +1710,7 @@ group('a text for every item the types allow', () => {
           unevaluable: { member: sd, at: { where: 'nowhere', points: [] } },
         },
       },
-      { kind: 'no-solution', data: { ...sd, ...read, shown: 'monotonic' } },
+      { kind: 'no-solution', data: { ...sd, ...read } },
       { kind: 'no-crossing', data: { ...sd, ...read, notProof: 'not-monotonic', endsRead: false } },
       { kind: 'none-in-range', data: { ...sd, ...read, endsRead: false } },
       {

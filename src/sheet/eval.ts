@@ -40,6 +40,7 @@ import {
   cornerCheckDoc,
   type SizedHardware,
 } from './coverage';
+import { openCapacitances } from './capacitance';
 import { countedIn } from './count';
 import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
@@ -305,11 +306,16 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
     const findings = [...leftOutOf(file), ...(count?.counted.findings ?? [])];
     gates = structureGates(graph, {
       imposed,
-      ...(count && { ...count, counted: { ...count.counted, findings, refused: tree.refused } }),
+      ...(count && {
+        ...count,
+        counted: { ...count.counted, findings, refused: tree.refused },
+        without: new Map([...(count.without ?? []), ...openCapacitances(tree)]),
+      }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
       },
+      noNode: (path, names) => tree.noNodeIn(names, path),
       waits: (path, name) => {
         const [block] = splitProvide(name) ?? [];
         const level = levels.get(path);

@@ -221,11 +221,34 @@ export async function setPickerBound(page: Page, key: 'msBudget' | 'evalBudget',
   await closeSettings(page);
 }
 
-/** The viewer row's field for one bias the charts hold fixed (e.g. `vds`). */
-export const biasField = (page: Page, axis: string) =>
-  page.locator(`[data-viewbar] [data-bias="${axis}"] input`);
+/** The fields of the Viewer: the operating point and the size of one transistor. */
+export const sizingFields = (page: Page) => page.locator('aside.sizing');
 
-/** Type a bias into the viewer row and commit it, as a designer does. */
+/** Type values into the fields of the six quantities, by their keys (`gm_id`, `id`, `W`, …). */
+export async function typeSizing(page: Page, values: Record<string, string>) {
+  for (const [k, v] of Object.entries(values))
+    await sizingFields(page).locator(`[data-bind="${k}"] input`).fill(v);
+}
+
+/** Type the length of the transistor and commit it. */
+export async function typeLength(page: Page, text: string) {
+  const input = sizingFields(page).locator('[data-length] input');
+  await input.fill(text);
+  await input.press('Enter');
+}
+
+/** Open the noise and the matching of the transistor. The help button takes the middle of the line. */
+export async function openNoise(page: Page) {
+  const fold = sizingFields(page).locator('[data-noise]');
+  if ((await fold.getAttribute('open')) === null) await fold.locator('summary .t').click();
+  return fold;
+}
+
+/** The Viewer's field for one bias of the transistor, which the charts are held at (e.g. `vds`). */
+export const biasField = (page: Page, axis: string) =>
+  sizingFields(page).locator(`[data-bias="${axis}"] input`);
+
+/** Type a bias into its field and commit it, as a designer does. */
 export async function setBias(page: Page, axis: string, text: string) {
   const input = biasField(page, axis);
   await input.fill(text);
@@ -233,11 +256,27 @@ export async function setBias(page: Page, axis: string, text: string) {
   await input.dispatchEvent('change');
 }
 
-/** A chart panel's "overlay another table…" menu (the first panel's, unless one is given). */
+/** The menu of a chart (•••), opened. */
+export async function chartMenu(panel: Locator) {
+  const menu = panel.locator('[data-chart-menu]');
+  if ((await menu.getAttribute('open')) === null) await menu.locator('> summary').click();
+  return menu;
+}
+
+/** Close the menu of a chart, so it covers nothing. */
+export async function closeChartMenu(panel: Locator) {
+  const menu = panel.locator('[data-chart-menu]');
+  if ((await menu.getAttribute('open')) !== null) await menu.locator('> summary').click();
+}
+
+/** The switches for the lengths that the charts draw. */
+export const lengthSwitches = (page: Page) => page.locator('[data-lengths] button');
+
 /** The overlay menu's entries that can be ticked: every one but the bench's own table. */
 export const overlayChoices = (page: Page) =>
   overlayMenu(page).locator('[data-overlay-item]:not([data-overlay-fixed])');
 
+/** The tables that can be drawn over the charts, in the menu of the first chart or of one given. */
 export const overlayMenu = (page: Page, panel?: Locator) =>
   (panel ?? page.locator('.grid .panel').first()).locator('[data-overlay-menu]');
 
@@ -247,14 +286,15 @@ export const overlayMenu = (page: Page, panel?: Locator) =>
  * Overlays are the bench's, so every chart draws them.
  */
 export async function overlayTable(page: Page, device: string, condition?: string, on = true) {
+  const panel = page.locator('.grid .panel').first();
+  await chartMenu(panel);
   const menu = overlayMenu(page);
-  if ((await menu.getAttribute('open')) === null) await menu.locator('summary').click();
   const group = menu.locator('.ovgroup', { has: page.locator('.ovdev', { hasText: device }) });
   const item = condition
     ? group.locator(`[data-overlay-item][data-condition="${condition}"]`)
     : group.locator('[data-overlay-item]:not([data-overlay-fixed])').first();
   await item.locator('input').setChecked(on);
-  await menu.locator('summary').click();
+  await closeChartMenu(panel);
 }
 
 /** The tables Settings > Stored data lists, one row each, loaded or stored. */
@@ -278,6 +318,16 @@ export async function dashMenu(page: Page) {
   const menu = page.locator('[data-dash-menu]');
   if ((await menu.getAttribute('open')) === null) await menu.locator('summary').click();
   return menu;
+}
+
+/** The control for the axis that every chart runs along, in the Charts menu. */
+export const sweepSelect = (page: Page) => page.locator('[data-dash-menu] .axis select');
+
+/** Run every chart along an axis, and close the menu again. */
+export async function sweepAlong(page: Page, axis: string) {
+  const menu = await dashMenu(page);
+  await sweepSelect(page).selectOption(axis);
+  await menu.locator('summary').click();
 }
 
 /** Open the menu under "+ sheet" in the Sheets view. */
@@ -333,8 +383,8 @@ export const deviceOption = (page: Page, name: string) =>
     hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( ·|$)`),
   });
 
-/** Show one of the app's views: viewer, sizer, sheets or picker. */
-export async function showView(page: Page, view: 'viewer' | 'sizer' | 'sheets' | 'picker') {
+/** Show one of the app's views: viewer, sheets or picker. */
+export async function showView(page: Page, view: 'viewer' | 'sheets' | 'picker') {
   const tab = page.locator(`[data-view="${view}"]`);
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');

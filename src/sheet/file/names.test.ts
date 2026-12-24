@@ -1,7 +1,7 @@
 // The names in the expressions of a sheet file, from the file to the calculation and back.
 
 import { describe, expect, it } from 'vitest';
-import { nodeOfVoltage, withDots, withJoinedNames, withReads } from './names';
+import { nodeOfVoltage, nodeRead, withDots, withJoinedNames, withReads } from './names';
 
 describe('the names in an expression', () => {
   it.each([
@@ -20,9 +20,18 @@ describe('the names in an expression', () => {
       expect(nodeOfVoltage(text)).toBeUndefined();
   });
 
+  it('finds what is read of a node, and which node', () => {
+    expect(nodeRead(' C( out )')).toEqual({ letter: 'C', node: 'out' });
+    expect(nodeRead('V(out)')).toEqual({ letter: 'V', node: 'out' });
+    expect(nodeOfVoltage('C(out)')).toBeUndefined();
+    for (const text of ['C(a) + C(b)', 'C', 'c(out)', 'CC(out)'])
+      expect(nodeRead(text)).toBeUndefined();
+  });
+
   it.each([
     ['M1.gm*(M1.ro || R1)', '<part M1.gm>.gm*(<part M1.ro>.ro || <value R1>)'],
     ['2*bias.ref.W', '2*<part bias.ref.W>.ref.W'],
+    ['gm/C( in ) + C*C(out)', '<value gm>/C( <node in> ) + <value C>*C(<node out>)'],
     ['V( in ) - V(out)/V', 'V( <node in> ) - V(<node out>)/<value V>'],
     ['sqrt(x)+dB (y) + max(a,b)', 'sqrt(<value x>)+dB (<value y>) + max(<value a>,<value b>)'],
     ['1e3*e3 + 2.5meg*k + 5µ', '1e3*<value e3> + 2.5meg*<value k> + 5µ'],

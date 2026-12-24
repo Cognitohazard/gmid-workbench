@@ -5,11 +5,13 @@
 // search has to say why. Pure; zero DOM.
 
 import { namesOf, nodeOfName, nodeVoltageName } from '../expr';
-import { partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
+import { idOf, partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
+import { calculatedAt } from './calculated';
+import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { lineText, outsideRangeText, structureMessage } from './describe';
@@ -43,6 +45,7 @@ import {
   type Member,
   type TransistorLine,
 } from './lines';
+import { capacitanceId } from './voltages';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
 import { quantityText, rangeText } from './quantity';
@@ -388,13 +391,14 @@ export class Report {
   /** What a name that a level reads and that has no number there follows from. */
   private originOfName(level: CircuitLevel, name: string): Origin | undefined {
     const { tree, levels } = this.pass.of.circuit;
-    const { kind, at, name: own } = tree.meaning(name, level.path);
+    const meaning = tree.meaning(name, level.path);
+    const { kind, at, name: own } = meaning;
     if (kind === 'nothing') return unknownBlock(levels, level.path + name);
     const place = levels.get(at.path);
     if (!place) return unreadAt(levels, at.path);
-    const cell = this.pass.of.order.cell.get(`${kind[0]}:${at.path}${own}`);
+    const cell = this.pass.of.order.cell.get(idOf(meaning));
     const from =
-      kind === 'param' || kind === 'equation'
+      kind === 'param' || kind === 'equation' || kind === 'capacitance'
         ? cell !== undefined && this.originOf(cell)
         : place.line &&
           (kind === 'device' || META_PUBLISHED.has(own)) &&
@@ -508,6 +512,8 @@ export class Report {
       for (const n of DEVICE_NAMES) if (!Object.hasOwn(values, n)) put(n, from);
     }
     for (const e of place.equations) missing(e.name, `e:${path}${e.name}`);
+    for (const [name, node] of capacitancesIn(this.pass.of.circuit.tree, level))
+      missing(name, capacitanceId(node));
     return out;
   }
 
@@ -883,6 +889,7 @@ export class Report {
     const withheld = this.withheldAt(level);
     const solving = this.on.sheets.get(path);
     const gate = this.on.gates.levels.get(path);
+    const calculated = calculatedAt(this.pass, path);
     const pass: SheetResult = {
       values: { ...valuesAt(this.pass, path) },
       sizing: this.sizingOf(level),
@@ -896,6 +903,7 @@ export class Report {
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
       ...this.requiredAt(level),
+      ...(calculated.length ? { calculated } : {}),
     };
     const out = { pass, at, res: this.withReport(level, at, this.withOutcome(level, pass)) };
     this.levels.set(path, out);
@@ -962,6 +970,7 @@ export class Report {
       ...(res.sizing ? { sizing: res.sizing } : {}),
       provides,
       ...(!isLine(level.at) && level.at.fromFile ? { values: res.values } : {}),
+      ...(res.calculated ? { calculated: res.calculated } : {}),
       checks: res.checks,
       ...(res.blocks ? { blocks: res.blocks } : {}),
       ...(res.holdValues ? { holdValues: res.holdValues } : {}),
@@ -1021,7 +1030,13 @@ export class Report {
         status: 'failed',
         cause: {
           kind: 'cannot-evaluate',
-          data: { why: 'not-defined', name: undeclared[0], reason: '', ...inputs },
+          data: {
+            why: 'not-defined',
+            name: undeclared[0],
+            reason: '',
+            ...inputs,
+            ...this.pass.of.circuit.tree.noNodeIn(undeclared.slice(0, 1), parent.path),
+          },
         },
       };
     if (sources.length)

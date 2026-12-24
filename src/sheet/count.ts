@@ -9,7 +9,7 @@
 import { nodeVoltageName, type ExprNode } from '../expr';
 import type { NetlistAbout } from '../types';
 import { lineText, placeLine } from './describe';
-import type { Counted, GateOptions, Origin, StructureFinding } from './gate';
+import { originOfPart, type Counted, type GateOptions, type StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -187,12 +187,6 @@ export function countedIn(sheet: LinedSheet): CountedSheet {
   const without = new Map([...withheld].map(([id, [part]]) => [id, originOfPart(part)]));
   return { counted: { findings, open }, without };
 }
-
-/** A part that is not supported, as what a quantity waits on. */
-const originOfPart = (part: string): Origin => {
-  const at = part.lastIndexOf(PATH_SEP) + 1;
-  return { level: part.slice(0, at), name: part.slice(at), isPart: true };
-};
 
 const saidIn = (
   statements: readonly StatementPlace[],

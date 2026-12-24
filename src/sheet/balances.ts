@@ -59,6 +59,15 @@ export type SourceValue = (source: FlatElement) => number | undefined;
 export const eitherWay = (c: NodeCurrent): boolean =>
   'element' in c && c.element.element.kind !== 'I';
 
+/** Whether the currents of a node can only bring current there, or only take it, or give none. A current
+ *  source flows the way that the sign of its value gives. */
+export function flowsOneWay(currents: readonly NodeCurrent[], currentOf: SourceValue): boolean {
+  const ways = currents.flatMap((c) =>
+    eitherWay(c) ? [1, -1] : [c.into * ('element' in c ? Math.sign(currentOf(c.element) ?? 0) : 1)],
+  );
+  return !(ways.includes(1) && ways.includes(-1));
+}
+
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
  *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
  *  because these carry a current either way. Each comes with all nodes that are joined to it. */
@@ -78,12 +87,8 @@ function oneWayNodes(
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
   const out = new Map<string, readonly string[]>();
   for (const [w, nodes] of joined) {
-    const ways = [...nodes]
-      .flatMap((x) => currents.get(x) ?? [])
-      .filter((c) => !eitherWay(c))
-      .map((c) => c.into * ('element' in c ? Math.sign(currentOf(c.element) ?? 0) : 1));
-    if (![...nodes].some((x) => held.has(x)) && !(ways.includes(1) && ways.includes(-1)))
-      out.set(w, [...nodes]);
+    const own = [...nodes].flatMap((x) => currents.get(x) ?? []).filter((c) => !eitherWay(c));
+    if (![...nodes].some((x) => held.has(x)) && flowsOneWay(own, currentOf)) out.set(w, [...nodes]);
   }
   return out;
 }
@@ -170,6 +175,79 @@ export function nodeRules(
     return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
   return new Map([...at].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]));
+}
+
+/** A node that the circuit does not keep on one side of its known voltages. `source` can take it past
+ *  them. Without a source, nothing joins the node to that side. */
+export interface FreeNode {
+  readonly wire: string;
+  readonly source?: FlatElement;
+  /** The part on it that is not supported. */
+  readonly part?: string;
+}
+
+/**
+ * Whether the circuit keeps the node `wire` below its known voltages (`above`) or above them (`below`):
+ * undefined where it does, and otherwise the node that it does not keep there.
+ *
+ * Current passes a transistor from its higher node to its lower one. So a transistor that brings current
+ * to a node keeps it below another node, and the same is asked of that node. Where only resistors bring
+ * the current, the node lies below the highest node that they join it to. An ideal source that pushes
+ * current into it can take it past that. A source with no known value counts for both sides.
+ */
+export function freeNode(
+  flat: FlatCircuit,
+  { isKnown, currentOf }: { isKnown: (wire: string) => boolean; currentOf: SourceValue },
+  wire: string,
+  side: 'below' | 'above',
+): FreeNode | undefined {
+  const rules = nodeRules(flat, currentOf);
+  const way = side === 'above' ? 1 : -1;
+  const pushes = (c: NodeCurrent): boolean => {
+    if (!('element' in c) || c.element.element.kind === 'R') return false;
+    const value = c.element.element.kind === 'I' ? currentOf(c.element) : undefined;
+    return value === undefined || Math.sign(value) * c.into === way;
+  };
+  const found = new Map<string, FreeNode | undefined>();
+  const freeFrom = (start: string): FreeNode | undefined => {
+    if (!found.has(start) && !isKnown(start)) {
+      // A node that waits on itself is kept by nothing.
+      found.set(start, { wire: start });
+      found.set(start, look(start));
+    }
+    return found.get(start);
+  };
+  const look = (start: string): FreeNode | undefined => {
+    /** The nodes that resistors join to it, up to the first ones that something keeps. */
+    const joined = new Set([start]);
+    let isKept = false;
+    for (const w of joined) {
+      if (isKnown(w)) {
+        isKept = true;
+        continue;
+      }
+      const { currents = [], rule } = rules.get(w) ?? {};
+      // A part that is not supported can bring any current, so no transistor keeps its node.
+      if (rule === 'part')
+        return { wire: w, part: flat.unsupported.find(({ nodes }) => nodes.includes(w))?.name };
+      const free = currents.flatMap((c) =>
+        'device' in c && c.into === way ? [freeFrom(c.on[c.end === 'd' ? 's' : 'd'])] : [],
+      );
+      if (free.includes(undefined)) {
+        isKept = true;
+        continue;
+      }
+      const source = currents.find(pushes);
+      if (source && 'element' in source) return { wire: w, source: source.element };
+      if (free.length) return free[0];
+      if (rule === 'fed') return { wire: w };
+      for (const c of currents)
+        if ('element' in c && c.element.element.kind === 'R')
+          joined.add(c.element.from === w ? c.element.to : c.element.from);
+    }
+    return isKept ? undefined : { wire: start };
+  };
+  return freeFrom(wire);
 }
 
 /** The three slopes of the current of a transistor: with V_GS, with V_DS, and with V_SB, which lowers
