@@ -250,6 +250,8 @@ describe('which table a transistor reads', () => {
     const fix =
       'Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.';
     expect(said(r).filter((line) => line === fix)).toHaveLength(1);
+    const [verdict] = verdictText(r.result!.verdict!).map((l) => plain(lineText(l)));
+    expect(verdict).toMatch(/because transistors? .* no finger width/);
   });
 
   it('gives no size where the finger width reads a name that is declared twice', () => {
