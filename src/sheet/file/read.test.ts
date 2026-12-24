@@ -141,20 +141,6 @@ describe('the lines of a file', () => {
     expect(transistors.map((t) => t.diode)).toEqual([true, undefined]);
   });
 
-  it('puts a second placement with the transistor that states the sizes', () => {
-    const second = { name: 'M1b', type: 'n', placed: 'M1', d: 'x', g: 'in', s: 'gnd', b: 'gnd' };
-    const raw = small();
-    const { transistors } = linesOfSheet({
-      ...raw,
-      transistors: [second, ...(raw.transistors as object[])],
-    });
-    expect(transistors.map((t) => t.name)).toEqual(['M1']);
-    expect(transistors[0].nodes).toEqual([
-      { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-      { d: 'x', g: 'in', s: 'gnd', b: 'gnd' },
-    ]);
-  });
-
   it('takes an end that an operating range leaves out from the value', () => {
     const { operatingAxes } = linesOfSheet(
       small({ params: [{ name: 'VDD', owner: 'spec', value: 1.8, operatingRange: { max: 2 } }] }),
@@ -337,16 +323,6 @@ describe('what the calculation does not read yet', () => {
       'a quantity that no search starts from',
       { transistors: [{ ...M1, vnth_m: 1e-8 }] },
       ['transistors/0/vnth_m'],
-    ],
-    [
-      'a second copy of a block',
-      {
-        blocks: [
-          { name: 'a', ref: 'x' },
-          { name: 'b', placed: 'a' },
-        ],
-      },
-      ['blocks/1/placed'],
     ],
     [
       'an unsupported part',

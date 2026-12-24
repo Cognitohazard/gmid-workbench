@@ -284,11 +284,6 @@ describe('the parts of a circuit', () => {
     expect(countOf(small()).left).toEqual(['imposed/out']);
   });
 
-  it('ask for nothing at the nodes of a part that is not supported', () => {
-    const part = { name: 'X1', kind: 'unsupported', nodes: { a: 'out', b: 'gnd' } };
-    expect(countOf(small({ elements: [part] }))).toEqual(RIGHT);
-  });
-
   it('ask in the sheet of a block for what only that sheet can state', () => {
     const inner = small({
       transistors: [{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7 }],
@@ -742,5 +737,76 @@ describe('two transistors on one gate and one source', () => {
       ['imposed/g1', 'transistors/m1/L', 'transistors/m1/gm_id'],
     ]);
     expect(left).toEqual([]);
+  });
+});
+
+describe('a part that is not supported', () => {
+  const Q1 = { name: 'Q1', kind: 'unsupported', nodes: { c: 'x', b: 'x', e: 'gnd' } };
+  const M1 = { name: 'M1', type: 'n', d: 'x', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7 };
+  const M3 = { name: 'M3', type: 'p', d: 'x', g: 'vbp', s: 'vdd', b: 'vdd', L: 5e-7, gm_id: 12 };
+  const file = (over: object) => ({
+    ...{ formatVersion: 3, title: 'with a bipolar', ports: ['in', 'vbp', 'vdd'] },
+    ...{ imposed: { in: 0.6, vdd: 1.8, vbp: 0.9 }, elements: [Q1], equations: [], checks: [] },
+    ...over,
+  });
+  const withheldIn = (sheet: object): Record<string, readonly string[]> =>
+    Object.fromEntries(counted(sheet).withheld);
+  const atNode = { required: { 'V(x)': 0.7 } };
+
+  it('sets no voltage, so the voltage of its node is still to set', () => {
+    const sheet = file({ transistors: [{ ...M1, W: 1e-6 }] });
+    expect(countOf(sheet).left).toEqual(['required/V(x)']);
+    expect(withheldIn(sheet)).toEqual({});
+    const R1 = { name: 'R1', kind: 'R', between: ['vdd', 'x'], value: 1e4 };
+    expect(countOf(file({ elements: [Q1, R1] })).left).toEqual(['required/V(x)']);
+    expect(countOf(file({ transistors: [{ ...M1, W: 1e-6 }], ...atNode }))).toEqual(RIGHT);
+  });
+
+  it('is what the current of a transistor waits on that only its node gives', () => {
+    const equations = [
+      { name: 'P', expr: '1.8*M3.id' },
+      { name: 'Vov', expr: '2/M3.gm_id' },
+    ];
+    const sheet = file({
+      transistors: [M3],
+      imposed: { vdd: 1.8, vbp: FIND },
+      equations,
+      ...atNode,
+    });
+    expect(countOf(sheet)).toEqual(RIGHT);
+    const [from, more] = [['Q1'], ['Q1', 'Q2']];
+    expect(withheldIn(sheet)).toEqual({ 'd:M3.id': from, 'd:M3.W': from, 'e:P': from });
+    // A second part at another node has no part in it, and one at the same node has.
+    const Q2 = (c: string) => ({ ...Q1, name: 'Q2', nodes: { c, b: 'vb', e: 'gnd' } });
+    expect(withheldIn({ ...sheet, elements: [Q1, Q2('vdd')] })['e:P']).toEqual(from);
+    expect(withheldIn({ ...sheet, elements: [Q1, Q2('x')] })['e:P']).toEqual(more);
+  });
+
+  it('takes nothing from a circuit whose currents follow without it', () => {
+    const clamp = { ...Q1, nodes: { a: 'gnd', c: 'vdd' } };
+    const sheet = file({ transistors: [M3, { ...M1, W: 1e-6 }], imposed: { in: 0.6, vdd: 1.8 } });
+    const without = countOf({ ...sheet, elements: [] });
+    expect(countOf({ ...sheet, elements: [clamp] })).toEqual(without);
+    expect(withheldIn({ ...sheet, elements: [clamp] })).toEqual({});
+  });
+
+  it('is named with its block, also in a second copy, where nothing can set the voltage', () => {
+    const sheet = file({
+      ...{ imposed: { vdd: 1.8 }, ports: ['vdd'], elements: [], transistors: [] },
+      blocks: [
+        { name: 'a', ref: 'cell', ports: { vdd: 'vdd', vbp: 'n1' } },
+        { name: 'b', placed: 'a', ports: { vdd: 'vdd', vbp: 'n1' } },
+      ],
+      sheets: [
+        {
+          name: 'cell',
+          sheet: file({ ports: ['vbp', 'vdd'], imposed: {}, transistors: [M3], ...atNode }),
+        },
+      ],
+    });
+    expect(countOf(sheet).left).toEqual([]);
+    const withheld = withheldIn(sheet);
+    expect(withheld['n:b__x']).toContain('b.Q1');
+    expect(withheld).toHaveProperty('d:a.M3.id', ['a.Q1', 'b.Q1']);
   });
 });

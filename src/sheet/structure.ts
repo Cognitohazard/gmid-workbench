@@ -864,14 +864,14 @@ function netlistOf(b: Builder): Netlist | undefined {
     const id = componentId(e);
     ids.set(currentTerm(id.slice('i:'.length)), id);
     if (sources.includes(e))
-      amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.at, undefined));
+      amounts.set(id, sym.srcIn(String(e.element.value), e.sheet.statedAt, undefined));
   }
   // The quantities that a source or a typed current reads, which get their table relations with all the
   // others.
   for (const { expr, kind } of voltages)
     if (expr && kind !== STATEMENT_KINDS.placement) b.bound(expr.at, expr.src, expr.post);
   for (const { expr } of currents) b.bound(expr.at, expr.src, false);
-  for (const { element, sheet } of sources) b.bound(sheet.at, String(element.value), true);
+  for (const { element, sheet } of sources) b.bound(sheet.statedAt, String(element.value), true);
   const wired = new Map<Level, Wired>();
   for (const { at, wires } of flat.devices) {
     const s = signs.get(at);
@@ -906,7 +906,7 @@ function nodes(b: Builder, netlist: Netlist): NodePlan {
   const component = (id: string, how: Bound): void =>
     b.relation(id, 'component', '', id.slice('i:'.length), b.component(id), how);
   for (const e of netlist.sources)
-    component(componentId(e), b.bound(e.sheet.at, String(e.element.value), true));
+    component(componentId(e), b.bound(e.sheet.statedAt, String(e.element.value), true));
   const plan = planOf(b, netlist);
   for (const giver of plan.givers.values())
     b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));

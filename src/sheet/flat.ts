@@ -57,6 +57,7 @@ export function carriesWiring(doc: LinedSheet): boolean {
     placementsOf(doc.nodes) !== undefined ||
     outsideIn(doc).length > 0 ||
     (Array.isArray(doc.elements) && doc.elements.length > 0) ||
+    !!doc.unsupported?.length ||
     membersOf(doc).some((b) => b.nodes !== undefined || (!isLine(b) && b.ports !== undefined))
   );
 }
@@ -122,9 +123,22 @@ export function placedDevices(levels: Iterable<Level>): PlacedDevice[] {
   });
 }
 
+/** The level where what a sheet states is read: its own or, for a second copy of a block, that of the
+ *  first (LinedSheet.from). */
+export function statedAt(lv: Level): Level {
+  const from = isLine(lv.at) ? undefined : lv.at.from;
+  if (from === undefined) return lv;
+  let at: Level | undefined = lv;
+  while (at.parent) at = at.parent;
+  for (const name of from.split(PATH_SEP).slice(0, -1)) at = at?.kids.get(name);
+  return at ?? lv;
+}
+
 /** One sheet of the flat circuit: the top one, or one whose wiring joins it (flattened). */
 export interface FlatSheet {
   readonly at: Level;
+  /** The level where its component values and its imposed voltages are read (statedAt). */
+  readonly statedAt: Level;
   readonly doc: LinedSheet;
   /** The path of the sheet, dots between blocks; `''` for the top one. */
   readonly inst: string;
@@ -176,6 +190,13 @@ export interface FlatElement {
   readonly idle: boolean;
 }
 
+/** A part of the flat circuit that is not supported, so that its currents are not known. */
+export interface FlatUnknown {
+  /** Its name with the path of its sheet, dots between blocks. */
+  readonly name: string;
+  readonly nodes: readonly string[];
+}
+
 /** The flat circuit of a sheet tree. Each list is in the order of the file. */
 export interface FlatCircuit {
   readonly sheets: readonly FlatSheet[];
@@ -186,6 +207,7 @@ export interface FlatCircuit {
   readonly halfWired: readonly string[];
   readonly levels: readonly FlatLevel[];
   readonly elements: readonly FlatElement[];
+  readonly unsupported: readonly FlatUnknown[];
 }
 
 const NODES = new WeakMap<LinedSheet, ReadonlySet<string>>();
@@ -202,6 +224,7 @@ export function nodesIn(doc: LinedSheet): ReadonlySet<string> {
       ...outsideIn(doc),
       ...joins.flatMap((at) => (isObject(at) ? Object.values(at) : [])),
       ...list(doc.elements).flatMap((e) => (isObject(e) ? list(e.between) : [])),
+      ...(doc.unsupported ?? []).flatMap(({ nodes }) => Object.values(nodes)),
     ];
     NODES.set(doc, (nodes = new Set(named.filter(wireOk))));
   }
@@ -233,7 +256,8 @@ function read(all: readonly Level[]): FlatCircuit {
   const sheets: FlatSheet[] = [];
   const enroll = (at: Level, open: readonly string[]): void => {
     const rename = (w: string): string => wireAt(at, w);
-    sheets.push({ at, doc: at.at as LinedSheet, inst: instOf(at), rename, open });
+    const doc = at.at as LinedSheet;
+    sheets.push({ at, statedAt: statedAt(at), doc, inst: instOf(at), rename, open });
     for (const kid of at.kids.values()) {
       const { at: child, member } = kid;
       if (isLine(child) || !flattened(child) || !member || isLine(member)) continue;
@@ -279,6 +303,7 @@ function read(all: readonly Level[]): FlatCircuit {
 
   const levels: FlatLevel[] = [];
   const elements: FlatElement[] = [];
+  const unsupported: FlatUnknown[] = [];
   for (const sheet of sheets) {
     const { doc, rename } = sheet;
     const held: unknown = doc.levels;
@@ -298,8 +323,13 @@ function read(all: readonly Level[]): FlatCircuit {
         idle: element.kind === 'R' && idle.has(element.name),
       });
     }
+    for (const { name, nodes } of doc.unsupported ?? [])
+      unsupported.push({
+        name: childPath(sheet.inst, name),
+        nodes: [...new Set(Object.values(nodes).map(rename))],
+      });
   }
-  return { sheets, devices, unwired, halfWired, levels, elements };
+  return { sheets, devices, unwired, halfWired, levels, elements, unsupported };
 }
 
 /**

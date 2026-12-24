@@ -36,7 +36,7 @@ const LIBRARY: Readonly<Record<string, InLibrary>> = {
   'mirrors-bias/pmos-cascode-bias': { notSet: ['V(vdd)'] },
   'multistage/class-ab-output-monticelli': { loops: { out: 'gn' } },
   'multistage/fd-telescopic-ota': { tooMany: ['V(outn)'], noLoops: ['outn', 'outp'] },
-  'multistage/fd-two-stage-ota': { tooMany: ['V(outp)'], noLoops: ['outp', 'outn'] },
+  'multistage/fd-two-stage-ota': { tooMany: ['V(outn)'], noLoops: ['outp', 'outn'] },
   'multistage/two-stage-cascode-comp-ota': { loops: { out: 'vinn' } },
   'multistage/two-stage-miller-ota': { loops: { out: 'vinn' } },
   'otas/current-mirror-ota': { loops: { out: 'vinn' } },

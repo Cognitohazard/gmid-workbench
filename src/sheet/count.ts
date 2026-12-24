@@ -66,6 +66,9 @@ export interface StatementCount {
   readonly choices: number;
   /** The values to find that only a search can give, and that have no range to search. */
   readonly noRange: readonly StatementPlace[];
+  /** What nothing gives while a part is not supported, because it follows from the current of the part.
+   *  Each unknown comes with the names of the parts that it follows from. */
+  readonly withheld: ReadonlyMap<string, readonly string[]>;
 }
 
 export interface CountOptions {
@@ -103,13 +106,15 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     ...marked.filter(({ id, p }) => p.range || all.points.has(id)).map(({ id }) => id),
     ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
   ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
-  const given = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
+  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
+  const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
   const places = under.length ? placesToSet(all, new Set(under)) : [];
   const relations = [...given, ...places];
   const settled = settledIn(relations);
   for (const r of said) if (settled.isOver(r)) conflicts.push(settled.wayFrom(r));
 
+  const missing = places.filter((r) => !settled.isOver(r));
   const { settledBy } = settled;
   const without = new Set<Relation | undefined>([undefined, ...finds, ...places]);
   const noRange = marked.filter(({ id }) => {
@@ -119,9 +124,10 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   });
   return {
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left: leftToSet(all, places, settled),
+    left: leftToSet(all, stated, places, settled),
     ...foundIn(all, finds, settled),
     noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
+    withheld: withheldFor(all, [...stated, ...missing]),
   };
 }
 
@@ -173,6 +179,52 @@ const unsettled = (form: Poly, fixed: ReadonlyMap<string, number>): Poly =>
  *  this order, statements that disagree on a current are named without the rest of the circuit. */
 const keepFirst = ({ list, key }: StatementPlace): number =>
   list === 'transistors' ? (key === 'id' ? 0 : 2) : 1;
+
+// ---------------------------------------------------------------------------------------------
+// The parts that are not supported
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The unknowns that the currents of the parts would give, each as a relation that counts it as set. Such a
+ * part sets no voltage that the count can rely on, so the voltage of its node is still to set. It gives one
+ * of the other currents at the node, because the currents there add up to zero with its own.
+ */
+function givenByParts(all: Relations, stated: readonly Relation[]): Relation[] {
+  if (!all.unsupported.length) return [];
+  const under = new Set(decomposeGraph(graphOf(stated)).under);
+  const voltages = [...all.nodes].flatMap(([w, { kind }]) =>
+    kind === 'part' && under.has(nodeId(w)) ? [{ id: `v:${w}`, reads: [nodeId(w)], node: w }] : [],
+  );
+  const { matching } = decomposeGraph(graphOf([...stated, ...voltages, ...all.unbalanced]));
+  // No statement can set the voltage of a node in a second copy of a block, so only the part gives it.
+  const byParts = [...voltages.filter(({ node }) => all.ofCopies.has(node)), ...all.unbalanced];
+  const ids = new Set(byParts.map(({ id }) => id));
+  return [...matching].flatMap(([u, id]) => (ids.has(id) ? [{ id: `s:${u}`, reads: [u] }] : []));
+}
+
+/** What `relations` don't give, by the parts at the nodes that it follows from (StatementCount.withheld). */
+function withheldFor(
+  { unsupported, unbalanced, nodes }: Relations,
+  relations: readonly Relation[],
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (!unsupported.length) return out;
+  const under = new Set(decomposeGraph(graphOf(relations)).under);
+  const readers = new Map<string, Relation[]>();
+  for (const r of relations)
+    for (const u of new Set(r.reads))
+      if (under.has(u)) readers.set(u, [...(readers.get(u) ?? []), r]);
+  for (const { name, nodes: on } of unsupported) {
+    const starts = [
+      ...on.filter((w) => nodes.get(w)?.kind === 'part').map(nodeId),
+      ...unbalanced.flatMap((r) => (on.includes(r.node!) ? r.reads : [])),
+    ].filter((u) => under.has(u));
+    const next = (u: string): string[] =>
+      (readers.get(u) ?? []).flatMap(({ reads }) => reads.filter((x) => under.has(x)));
+    for (const u of reach(starts, next)) out.set(u, [...(out.get(u) ?? []), name]);
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------
 // One too many
@@ -249,11 +301,26 @@ const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: bool
 // ---------------------------------------------------------------------------------------------
 
 /** Each statement that is missing at one of `places`, and each field that is empty. */
-function leftToSet(all: Relations, places: readonly Relation[], settled: Settled): LeftToSet[] {
+function leftToSet(
+  all: Relations,
+  stated: readonly Relation[],
+  places: readonly Relation[],
+  settled: Settled,
+): LeftToSet[] {
   const [missing, spare] = [false, true].map((isSpare) =>
     places.filter((r) => settled.isOver(r) === isSpare),
   );
-  const swaps = spare.map(settled.wayFrom);
+  const swaps = spare.map((r) => {
+    const way = settled.wayFrom(r);
+    if (!all.unsupported.length) return way;
+    // A way through the current of a part that is not supported is none, because nothing gives it.
+    const openWith = (set: readonly Relation[]): number =>
+      decomposeGraph(graphOf([...stated, ...set])).under.length;
+    const open = openWith(missing);
+    return way.filter(
+      (out) => missing.includes(out) && openWith([...missing.filter((x) => x !== out), r]) <= open,
+    );
+  });
   const empty = [
     ...all.open.flatMap(({ id, p, lv }) =>
       p.open === 'empty' ? [{ id, at: placeOfValue(lv, p) }] : [],
@@ -294,8 +361,9 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
     const id = `+:${at.sheet}${at.list}/${at.name}/${at.key}`;
     if (reads.some((u) => under.has(u)) && !out.has(id)) out.set(id, { id, reads, at });
   };
+  // A second placement states nothing of its own.
   const lines = [...all.tree.levels.values()].flatMap((lv) =>
-    lv.line ? [{ lv, line: lv.line }] : [],
+    lv.line && lv.line.placed === undefined ? [{ lv, line: lv.line }] : [],
   );
   const addQuantity = (
     lv: Level,
@@ -321,10 +389,10 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
 
   const addNodes = (kind: NodeKind, isIn = (_wire: string): boolean => true): void => {
     for (const [w, { kind: is, sheet, name }] of all.nodes)
-      if (is === kind && isIn(w))
+      if (is === kind && isIn(w) && !all.ofCopies.has(w))
         add([nodeId(w)], {
           sheet,
-          ...(kind === 'balanced'
+          ...(kind === 'balanced' || kind === 'part'
             ? { list: 'required', name: nodeVoltageName(name) }
             : { list: 'imposed', name }),
         });
@@ -341,6 +409,7 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
     }),
   ]);
   addNodes('fed');
+  addNodes('part');
   addNodes('gates', (w) => !given.has(w));
   addEach('id');
   addNodes('gates', (w) => given.has(w));
