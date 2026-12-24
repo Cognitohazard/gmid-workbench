@@ -20,7 +20,7 @@ import { grouped } from '@gmid/circuit-drawing';
 import { widthCopies } from '../device';
 import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
-import { flatCircuit, prefixAt, type FlatSheet } from './flat';
+import { flatCircuit, prefixAt, type FlatCircuit, type FlatSheet } from './flat';
 import { valueIn } from './forms';
 import { asLines, formatOf, type LinedSheet } from './lines';
 import { unionFind } from './nodes';
@@ -129,6 +129,8 @@ export interface SizedNetlist {
   /** In the order the sheet draws them: its own device, then each block's in block order. */
   devices: NetlistDevice[];
   elements: NetlistElement[];
+  /** The parts that are not supported, each by its name with the nodes that it joins. */
+  unsupported: FlatCircuit['unsupported'];
   levels: NetlistLevel[];
   /** The top sheet's ports: wires something outside the sheet drives, with the level the sheet's
    *  wiring derives for each (absent where the check gives it none). */
@@ -200,6 +202,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
       noCircuit: whyNoCircuit(doc),
       devices: [],
       elements: [],
+      unsupported: [],
       levels: [],
       ports: [],
       open: [],
@@ -326,6 +329,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
     circuit: true,
     devices,
     elements,
+    unsupported: flat.unsupported,
     levels,
     ports,
     open: flat.sheets.flatMap((s) => s.open),
@@ -818,6 +822,11 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       note(`${name} ${ends.join(' ')}: ${String(el.expr)} did not evaluate, so it has no value`);
     else body.push([name, ...ends, spiceNumber(el.value)]);
   }
+  for (const { name, nodes } of net.unsupported)
+    note(
+      `${name} is not supported, so this netlist leaves it out. Its nodes are ` +
+        nodes.map(spiceNode).join(', '),
+    );
 
   // Whether the circuit drawn balances a wire's current itself, so a source there would fight it.
   // Where the wiring report balances the wire, by what it leaves for a source to supply, against a

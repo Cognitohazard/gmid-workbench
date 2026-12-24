@@ -1853,6 +1853,8 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
+- a comment for each part that is not supported, with its name and its nodes, because the netlist
+  leaves the part out;
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
   AC: the port it names sits at its own voltage plus a gain of 1000 times the node's departure from
   its voltage, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's

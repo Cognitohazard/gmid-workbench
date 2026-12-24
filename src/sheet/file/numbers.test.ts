@@ -5,6 +5,7 @@ import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
 import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';
 import { evaluateLines } from '../eval';
+import { sizedNetlist, spiceText } from '../spice';
 import type { SheetBlockReport, SheetResult } from '../types';
 import { readSheet } from './read';
 
@@ -263,6 +264,15 @@ describe('a part that is not supported', () => {
     expect(withoutNumber(r)).toEqual({});
     expect(r.values).toEqual(without.values);
     expect(lineText(notSupportedLine(r.verdict!)!)).toBe('not supported: Q1');
+  });
+
+  it('is named in a comment of the netlist, which leaves it out', () => {
+    const lines = linesOf(both());
+    const text = spiceText(sizedNetlist(lines, calculated(both())));
+    expect(text).toMatch(/^MM1 /m);
+    expect(text).toContain(
+      '* Q1 is not supported, so this netlist leaves it out. Its nodes are x, vb, 0\n',
+    );
   });
 
   it('is named with its block, in the block and in the sheet around it', () => {
