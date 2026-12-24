@@ -62,6 +62,8 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
 export const CONTROL_HELP: Readonly<Record<string, string>> = {
   viewer:
     'The curves of a device table, with the operating point and the size of one transistor on them.',
+  viewedTransistor:
+    'A transistor of an open sheet, on the curves of its table. The voltages and the size are from the sheet. Without one, the Viewer shows a device of the bench.',
   sweep:
     'The bias axis every curve runs along; the panel X is computed from it. gm/ID work sweeps V_GS.',
   family: 'The axis fanned into one curve per value (e.g. L). (none) draws a single curve.',

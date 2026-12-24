@@ -1,13 +1,6 @@
 // The boxes of the view Voltages: which part stands where, between which voltages, and with which headroom.
 
-import {
-  drawCircuit,
-  groupDevices,
-  headroomOf,
-  sheetFile,
-  type Circuit,
-  type SheetDoc,
-} from '@gmid/mostab-core';
+import { drawCircuit, headroomOf, sheetFile, type Circuit, type SheetDoc } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { converted } from '../../src/sheet/file/circuits.fixtures';
 import { loadLibrary, table } from '../../src/sheet/library.fixtures';
@@ -17,7 +10,6 @@ import { opened, ota, shown, wired } from './filevalues.fixtures';
 import { bottom, branchesOf, pictureOf, reasonsOf, top, type VoltageBox } from './voltages';
 
 type FileSheet = sheetFile.FileSheet;
-const [device] = groupDevices([table]);
 
 const nameOf = (b: VoltageBox): string => (b.kind === 'unknown' ? b.names.join('+') : b.name);
 const spanOf = (b: VoltageBox): string => (b.from === b.to ? `${b.from}` : `${b.from}-${b.to}`);
@@ -64,7 +56,7 @@ const library = loadLibrary().flatMap(({ file: path, doc }): [string, FileSheet]
 
 describe('the branches of each library circuit', () => {
   it.each(library)('add up to the voltage between their ends: %s', (_, file) => {
-    const calculated = shown(file, device);
+    const calculated = shown(file, table);
     const { values, result } = calculated;
     const { voltageOf } = values.voltages;
     const branches = branchesOfFile(calculated);

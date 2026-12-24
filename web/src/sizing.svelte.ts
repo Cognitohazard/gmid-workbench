@@ -132,6 +132,16 @@ export const COEF_WORDS: Record<CoefFrom, string> = {
 };
 type Coef = 'avth' | 'abeta';
 
+/** A transistor of a sheet at its point: with the gate voltage and the width that the sheet calculated, or
+ *  with a gm/ID in their place while the sheet has none for it. What is not known yet is absent. */
+export interface SheetPoint {
+  readonly L?: number;
+  readonly id?: number;
+  readonly vgs?: number;
+  readonly W?: number;
+  readonly gm_id?: number;
+}
+
 export type Sizing = ReturnType<typeof createSizing>;
 
 export function createSizing(o: {
@@ -141,6 +151,8 @@ export function createSizing(o: {
   table: () => DeviceTable | undefined;
   /** The bias that the charts and the sizing share. A field writes it. */
   bias: () => Record<string, number>;
+  /** The transistor of a sheet. It takes the place of the typed length and the typed pair. */
+  of?: () => SheetPoint | undefined;
 }) {
   const head = $derived(o.head());
 
@@ -187,14 +199,18 @@ export function createSizing(o: {
     if (near !== undefined) return near;
     return v > lengths[0] && v < lengths[lengths.length - 1] ? v : undefined;
   };
-  const L = $derived((typedL === undefined ? undefined : reached(typedL)) ?? lengths?.[0] ?? NaN);
+  const L = $derived.by(() => {
+    const of = o.of?.();
+    if (of) return (of.L === undefined ? undefined : reached(of.L)) ?? NaN;
+    return (typedL === undefined ? undefined : reached(typedL)) ?? lengths?.[0] ?? NaN;
+  });
   const outsideL = (v: number): string =>
     outsideText(
       { quantity: 'l', value: v, held: [lengths![0], lengths![lengths!.length - 1]], reads: [] },
       { unit: 'm' },
     );
   const lNote = $derived(
-    typedL !== undefined && lengths?.length && reached(typedL) === undefined
+    !o.of?.() && typedL !== undefined && lengths?.length && reached(typedL) === undefined
       ? `${outsideL(typedL)} The transistor is read at ${formatQuantity(L, 'm')}.`
       : undefined,
   );
@@ -358,7 +374,21 @@ export function createSizing(o: {
           : 'no characterized length on this device supports it',
     };
   }
+  /** The size of the transistor of a sheet. Where it has none, the sheet says why. */
+  function sizeOf({ id, vgs, W, gm_id }: SheetPoint): Sized {
+    const pair = gm_id === undefined ? { vgs, W } : { gm_id, id };
+    const isKnown = Object.values(pair).every((v) => v !== undefined) && Number.isFinite(L);
+    if (!slice || !isKnown) return {};
+    try {
+      const at = sizeDevice({ table: slice, L, ...pair });
+      return { result: at, supplied: { gm_id: at.gm_id, id: at.id } };
+    } catch {
+      return {};
+    }
+  }
   const sizing = $derived.by((): Sized => {
+    const of = o.of?.();
+    if (of) return sizeOf(of);
     if (!lengths) return { err: NO_LENGTH_SWEEP };
     if (!slice || typed.length !== 2) return {};
     const supplied = Object.fromEntries(typed.map((k) => [k, parseNum(bind[k], BIND_UNIT[k])]));
@@ -388,11 +418,11 @@ export function createSizing(o: {
   /** Reads any expression at the sized point, from the table that the size came from: its value at the
    *  width of the table, as a chart draws it, and whether it grows with the width. Undefined where no
    *  size exists or the table gives no value. */
-  const readAt = $derived.by(() => {
-    if (!result || !slice) return undefined;
-    const at = { ...fixed, [LENGTH_AXIS]: L, [SWEEP_AXIS]: result.vgs };
-    const grid = fixTable(slice, at).grid;
-    const scalars: Record<string, number> = { ...metaScalars(slice.meta), ...at };
+  const readAt = $derived(result && slice && readerAt(slice, L, result.vgs));
+  function readerAt(t: DeviceTable, l: number, vgs: number) {
+    const at = { ...fixed, [LENGTH_AXIS]: l, [SWEEP_AXIS]: vgs };
+    const grid = fixTable(t, at).grid;
+    const scalars: Record<string, number> = { ...metaScalars(t.meta), ...at };
     // The same point of a table twice as wide.
     const wide = {
       ...grid,
@@ -412,7 +442,54 @@ export function createSizing(o: {
         return undefined; // the chart says why the expression has no value
       }
     };
-  });
+  }
+  /** Reads any expression at the gm/ID and the current of the sized point, at each length between two:
+   *  its least and its greatest value, at the width of the table. A length that does not reach this
+   *  gm/ID is left out. */
+  function readAlongLengths([from, to]: readonly [number, number]) {
+    if (!result || !slice) return undefined;
+    const { gm_id, id } = result;
+    const inside = [...(lengths ?? [])].filter((l) => l > from && l < to);
+    const readers = [from, ...inside, to].flatMap((l) => {
+      try {
+        return readerAt(slice, l, sizeDevice({ table: slice, L: l, gm_id, id }).vgs);
+      } catch {
+        return [];
+      }
+    });
+    return (expr: string): readonly [number, number] | undefined => {
+      const values = readers.flatMap((read) => read(expr)?.value ?? []);
+      return values.length > 1 ? [Math.min(...values), Math.max(...values)] : undefined;
+    };
+  }
+  /** The gm/ID at the place on the curve of this length where an expression has a value. Of several, it is
+   *  the one nearest to the sized point. */
+  function gmIdWhere(expr: string, value: number): number | undefined {
+    if (!result || !slice) return undefined;
+    const at = { ...fixed, [LENGTH_AXIS]: L };
+    const { grid } = fixTable(slice, at);
+    const read = (e: string) => deriveColumn(grid, e, { ...metaScalars(slice.meta), ...at });
+    try {
+      const [xs, gs] = [read(expr), read('gm_id')];
+      let nearest: number | undefined;
+      const isNearer = (g: number): boolean =>
+        nearest === undefined || Math.abs(g - result.gm_id) < Math.abs(nearest - result.gm_id);
+      for (let i = 1; i < xs.length; i++) {
+        const t = (value - xs[i - 1]) / (xs[i] - xs[i - 1]);
+        const g = gs[i - 1] + t * (gs[i] - gs[i - 1]);
+        if (t >= 0 && t <= 1 && isNearer(g)) nearest = g;
+      }
+      return nearest;
+    } catch {
+      return undefined;
+    }
+  }
+  /** Whether the transistor has a size at another gm/ID, with its present current. */
+  function isInReach(gm_id: number): boolean {
+    return !!result && !!sizeOf({ gm_id, id: result.id }).result;
+  }
+  /** The least and the greatest gm/ID of the table at this length. */
+  const gmIds = $derived(slice && Number.isFinite(L) ? rangeAt(slice, 'gm_id', L) : undefined);
 
   // The sized W as copies in parallel near the characterization width, the layout the SPICE export
   // writes for a transistor that no other one has to match (widthCopies): m copies of W/m, so the total
@@ -781,6 +858,12 @@ export function createSizing(o: {
     missingOf,
     get readAt() {
       return readAt;
+    },
+    readAlongLengths,
+    gmIdWhere,
+    isInReach,
+    get gmIds() {
+      return gmIds;
     },
     get copies() {
       return copies;

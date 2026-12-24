@@ -26,6 +26,7 @@ import {
   waitsText,
   worstPointByCheck,
   type Blocker,
+  type CalculatedValue,
   type CheckResult,
   type ConditionKey,
   type ConditionRun,
@@ -34,7 +35,9 @@ import {
   type SheetBlockReport,
   type SheetElement,
   type SheetResult,
+  type TreeSizings,
 } from '@gmid/mostab-core';
+import { APPROX } from './approx';
 import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
 import {
@@ -52,10 +55,11 @@ import {
 } from './filerows';
 import { escapeHtml, qLabel } from './labels';
 import type { NumberFor, ValueFor } from './sheetnames';
+import { capacitanceList, hasLesserForm, type SumList } from './sumlist';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
-  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'requirements'>;
+  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'equations' | 'requirements'>;
   /** The numbers on the screen, which are those of the design at one condition. */
   readonly result: SheetResult;
   readonly key: ConditionKey;
@@ -69,7 +73,9 @@ export interface CalculatedFile {
 /** What the Design tab takes from a calculation. */
 export interface FileValues {
   readonly valueFor: ValueFor;
-  /** For a list of many names, because it leaves out what a value waits for. */
+  /** The number itself, in SI units. */
+  readonly numberOf: (name: string) => number | undefined;
+  /** The value as text. For a list of many names, because it leaves out what a value waits for. */
   readonly numberFor: NumberFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
@@ -84,6 +90,14 @@ export interface FileValues {
   readonly headroomFor: (transistor: string) => TransistorHeadroom | undefined;
   readonly voltages: CircuitVoltages;
   readonly leastHeadroom?: LeastHeadroom;
+  readonly listOf: ListOf;
+  /** Whether the number of an expression rests on a lesser form: the expression reads a capacitance of a
+   *  node that does, or it is the name of an equation that reads one. What follows from that equation has
+   *  no mark of its own. Without a condition, the number is the one on the screen. */
+  readonly isLesser: (expr: string, at?: ConditionKey) => boolean;
+  /** Whether each capacitance of a node that rests on a lesser form of this table has the mark ≈ at an
+   *  equation or a requirement of the sheet. */
+  readonly marksAll: (table: string) => boolean;
 }
 
 /** What the picture of the branches reads. A part and a node inside a block have its name before their own,
@@ -129,6 +143,10 @@ export interface HeadroomNumber {
   readonly isShort: boolean;
 }
 
+/** What adds up to the number that an expression reads by this name. Absent where the name has no list, or
+ *  no number. */
+export type ListOf = (name: string) => SumList | undefined;
+
 export interface TransistorHeadroom {
   readonly value?: ShownValue;
   /** The least headroom that it must have, where it has less. It is 0 V where the sheet asks for none. */
@@ -146,6 +164,7 @@ export interface FoundValue {
 /** The Design tab of a sheet without a calculation. */
 export const NO_VALUES: FileValues = {
   valueFor: () => undefined,
+  numberOf: () => undefined,
   numberFor: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
@@ -158,6 +177,9 @@ export const NO_VALUES: FileValues = {
     saturationOf: () => undefined,
   },
   rowOf: () => undefined,
+  listOf: () => undefined,
+  isLesser: () => false,
+  marksAll: () => false,
 };
 
 /** What the calculation gives for a requirement. Without a limit it is only the value, and without a
@@ -169,9 +191,12 @@ const REACHED = 1e-3;
 
 const engine = createEngine();
 
+const resultOf = (runs: readonly ConditionRun[], key: ConditionKey): SheetResult | undefined =>
+  runs.find((r) => sameCondition(r.key, key))?.result;
+
 /** What the calculation gives at a point of some runs. */
 function resultAt(runs: readonly ConditionRun[], { key, rangeEnd }: ErrorPoint) {
-  const res = runs.find((r) => sameCondition(r.key, key))?.result;
+  const res = resultOf(runs, key);
   return rangeEnd === undefined ? res : res?.rangeEnds?.find((e) => e.name === rangeEnd);
 }
 
@@ -183,6 +208,19 @@ export function checkAt(
 ): CheckResult | undefined {
   const at = resultAt(runs, point);
   return at && treeCheckResults(at).get(id);
+}
+
+/** The capacitances of nodes that rest on a lesser form, and the equations that read one. */
+function lesserNames({ calculated = [], items = [] }: Partial<SheetResult> = {}): Set<string> {
+  const equations = items.filter(
+    (i) =>
+      i.kind === 'value' &&
+      !i.path.length &&
+      i.status === 'ok' &&
+      i.attributes?.kind === 'value' &&
+      i.attributes.fallbacks?.length,
+  );
+  return new Set([...calculated.filter((c) => hasLesserForm(c)), ...equations].map((x) => x.name));
 }
 
 /** The id of the check that a requirement of the file is. Absent for what the design must reach exactly. */
@@ -246,12 +284,38 @@ export function fileValues(calculated: CalculatedFile): FileValues {
 
   const evaluated = (expr: unknown): number | undefined => numberIn(expr, values);
 
+  const lesser = lesserNames(result);
+  function isLesser(expr: string, at?: ConditionKey): boolean {
+    const names = at ? lesserNames(resultOf(runs, at)) : lesser;
+    if (!names.size) return false;
+    return names.has(expr) || rows.reader.capacitancesIn(expr).some((name) => names.has(name));
+  }
+  /** The number of an expression, with the mark ≈ where it has one. */
+  const marked = (text: string, expr: string, at?: ConditionKey): string =>
+    (isLesser(expr, at) ? APPROX : '') + text;
+
+  function marksAll(table: string): boolean {
+    const isOf = (c: CalculatedValue): boolean => hasLesserForm(c, table);
+    const inBlocks = ({ blocks = [] }: TreeSizings): boolean =>
+      blocks.some((b) => b.calculated?.some(isOf) || inBlocks(b));
+    const read = [
+      ...rows.equations.flatMap(({ equation }) => equation?.expr ?? []),
+      ...rows.requirements.map(({ of }) => of),
+    ].flatMap((expr) => rows.reader.capacitancesIn(expr));
+    return !inBlocks(result) && !result.calculated?.some((c) => isOf(c) && !read.includes(c.name));
+  }
+
+  function listOf(name: string): SumList | undefined {
+    const calculated = result.calculated?.find((c) => c.name === name);
+    return calculated && capacitanceList(calculated);
+  }
+
   function numberFor(name: string): string | undefined {
     const v = numberOf(name);
     if (v === undefined) return undefined;
     const { unit, displayUnit } = unitsOf(name);
     // A quantity of a transistor is a plain number where its unit goes without saying, such as gm/ID.
-    return formatDisplay(v, unit, displayUnit, name.includes('.'), true);
+    return marked(formatDisplay(v, unit, displayUnit, name.includes('.'), true), name);
   }
 
   function valueFor(name: string): ShownValue | undefined {
@@ -282,7 +346,8 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (found !== undefined) return valueFor(found);
     const v = evaluated(text);
     if (v === undefined) return undefined;
-    return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
+    const number = formatDisplay(v, units.unit, units.displayUnit, false, true);
+    return { html: escapeHtml(marked(number, text)) };
   }
 
   function componentFor(component: string, kind: SheetElement['kind']): ShownValue | undefined {
@@ -409,11 +474,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  const valueText = ({ field }: RequirementRow, v: number): string =>
-    escapeHtml(formatDisplay(v, field.units.unit, field.units.displayUnit, false, true));
-
-  const valueHtml = (row: RequirementRow, { transistor, lhsValue }: CheckResult): string =>
-    transistor !== undefined ? escapeHtml(millivoltText(lhsValue)) : valueText(row, lhsValue);
+  const valueText = ({ field, of }: RequirementRow, v: number, at?: ConditionKey): string => {
+    const { unit, displayUnit } = field.units;
+    return escapeHtml(marked(formatDisplay(v, unit, displayUnit, false, true), of, at));
+  };
 
   /** A check at one point, in the unit of the limit that the designer typed. */
   function pointOf(row: RequirementRow, check: CheckResult, at: ErrorPoint): RequirementPoint {
@@ -425,7 +489,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     });
     return {
       value: check.lhsValue,
-      valueHtml: valueHtml(row, check),
+      valueHtml:
+        check.transistor !== undefined
+          ? escapeHtml(millivoltText(check.lhsValue))
+          : valueText(row, check.lhsValue, at.key),
       marginHtml: escapeHtml(marks.within?.margin ?? checkMarginText(check)),
       // A margin that is smaller than its table error decides nothing.
       status: marks.within && check.status === 'pass' ? 'amber' : (check.status as 'pass'),
@@ -441,11 +508,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   /** What the design reaches where the file states what it must be. */
   function reached(row: RequirementRow): RequirementResult | ShownValue | undefined {
     const { of, path } = row;
-    const { unit, displayUnit } = row.field.units;
     const target = sheetFile.at(counted.file, path);
     const [v, asked] = [evaluated(of), evaluated(target)];
     if (v === undefined) return waitsOf(of);
-    const html = escapeHtml(formatDisplay(v, unit, displayUnit, false, true));
+    const html = valueText(row, v);
     if (asked === undefined) return { html };
     const isReached = Math.abs(v - asked) <= REACHED * Math.max(Math.abs(v), Math.abs(asked));
     return {
@@ -487,6 +553,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   return {
     valueFor,
     numberFor,
+    numberOf,
     resultFor,
     foundFor,
     rowOf,
@@ -499,6 +566,9 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       saturationOf,
     },
     leastHeadroom,
+    listOf,
+    isLesser,
+    marksAll,
   };
 }
 

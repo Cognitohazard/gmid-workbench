@@ -81,6 +81,8 @@ export interface LineReader {
    *  names that nothing defines and the equations with a mistake. The result says what else a value
    *  waits for (SheetResult.waitsFor). */
   waitsFor(expr: string): readonly string[];
+  /** The capacitances of nodes that an expression reads itself, such as `C(out)`. */
+  capacitancesIn(expr: string): readonly string[];
 }
 
 /** The quantities that equations read most, which a list shows first. */
@@ -378,6 +380,8 @@ export function lineReader(
     unitClashAt,
     missing,
     waitsFor,
+    capacitancesIn: (expr) =>
+      namesOn(expr, known).filter((name) => nodeOfCapacitance(name) !== undefined),
   };
 }
 

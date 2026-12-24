@@ -113,6 +113,7 @@
     unloadedDevice,
     PATH_SEP,
     unresolvedDevice,
+    type AnyTable,
     type CharacterizedDevice,
     bindDeclaredPolarity,
     pdkOf,
@@ -157,7 +158,7 @@
     typedOutside,
     sheetFile,
   } from '@gmid/mostab-core';
-  import { markedNoiseLabel } from './approx';
+  import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
   import { tick, untrack, type ComponentProps } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -255,6 +256,8 @@
   import { disabledWhy } from './disabled';
   import InputRangeBar from './InputRangeBar.svelte';
   import { inputRangeHost } from './inputRangeHost.svelte';
+  import InViewer from './InViewer.svelte';
+  import type { SheetViewer } from './sheetviewer.svelte';
   import type { OpenSheet } from './Compare.svelte';
   import KeepAndCompare from './KeepAndCompare.svelte';
   import LengthBar from './LengthBar.svelte';
@@ -284,6 +287,8 @@
     onSweep2,
     onDismissCornersBefore = () => {},
     onRemove,
+    id = '',
+    viewer,
   }: {
     cfg: SheetDoc;
     /** A sheet file. The panel then shows it, and `cfg` has nothing. */
@@ -328,6 +333,9 @@
     onDismissCornersBefore?: () => void;
     /** Close the panel: its button ends the header row. */
     onRemove?: () => void;
+    /** The panel's own id, by which the Viewer has the transistors of a sheet file. */
+    id?: string;
+    viewer?: SheetViewer;
   } = $props();
 
   // A document in a format this app does not read is kept as it was stored and shown only as the
@@ -531,10 +539,14 @@
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
-  /** Whether a warning sits with the notes and not in the banner: the verdict or the load prompt
-   *  tells it, or it says how much waits on a finding. */
+  /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt or the
+   *  mark ≈ of a value tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' || w.rule === 'sheet-find' || toldFindings.has(w) || isPrompted(w);
+    w.rule === 'sheet-follow-on' ||
+    w.rule === 'sheet-find' ||
+    (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
+    toldFindings.has(w) ||
+    isPrompted(w);
   const restatedWarnings = $derived(
     allWarn.filter(isRestated).map((w) => explainRef(namingRangeEnds(w.message, endNames))),
   );
@@ -923,6 +935,13 @@
   /** A check of this sheet at one point of a run. */
   const checkAt = (at: ErrorPoint, id: string): CheckResult | undefined =>
     checkAtPoint(runs, at, id);
+  /** The value that a requirement of this sheet limits, at a point. It is marked ≈ where it rests on a
+   *  lesser form. */
+  const limitedText = (id: string, v: number, at: ErrorPoint): string => {
+    const lhs = cfg.checks.find((c) => c.id === id)?.lhs;
+    const isLesser = lhs !== undefined && values.isLesser(lhs, at.key);
+    return (isLesser ? APPROX : '') + checkSideText(rr.doc, id, v);
+  };
   type MarkedLine = readonly (Segment & { readonly mark?: Mark; readonly about?: string })[];
   /** A line that quotes a check of this sheet at a point, with the marks of its value and of its
    *  limit after each. A line that quotes them in other words stays as it is. */
@@ -934,21 +953,26 @@
     const label = checkLabelOf(rr.doc, check.id);
     const out: (Segment & { mark?: Mark; about?: string })[] = l.slice(0, k + 1);
     let rest = l.slice(k + 1);
-    for (const [v, mark, about] of [
-      [check.lhsValue, marks.lhs, label],
-      [check.rhsValue, marks.rhs, `the limit of ${label}`],
+    const [value, limit] = [check.lhsValue, check.rhsValue].map((v) =>
+      checkSideText(rr.doc, check.id, v),
+    );
+    for (const [text, shown, mark, about] of [
+      [value, limitedText(check.id, check.lhsValue, point!), marks.lhs, label],
+      [limit, limit, marks.rhs, `the limit of ${label}`],
     ] as const) {
-      const text = checkSideText(rr.doc, check.id, v);
       const i = rest.findIndex((s) => s.kind === 'text' && s.text.includes(text));
       if (i < 0) return l;
-      const end = rest[i].text.indexOf(text) + text.length;
+      const start = rest[i].text.indexOf(text);
       out.push(...rest.slice(0, i), {
         kind: 'text',
-        text: rest[i].text.slice(0, end),
+        text: rest[i].text.slice(0, start) + shown,
         mark,
         about,
       });
-      rest = [{ kind: 'text', text: rest[i].text.slice(end) }, ...rest.slice(i + 1)];
+      rest = [
+        { kind: 'text', text: rest[i].text.slice(start + text.length) },
+        ...rest.slice(i + 1),
+      ];
     }
     return [...out, ...rest];
   };
@@ -1207,19 +1231,24 @@
       (o) => o.path.length || cfg.params.some((p) => p.name === o.param && p.value === o.value),
     ),
   );
-  /** What the tables and the calculation tell of a sheet file. */
-  const known = $derived.by((): Known => {
+  /** The table of a transistor of a sheet file at the condition on the screen. One that names no device
+   *  reads the active one, if that has its type. */
+  const tableOfTransistor = (transistor: string): AnyTable | undefined => {
     const { transistors, Wf } =
       'transistors' in polar.doc ? polar.doc : { transistors: [], Wf: undefined };
-    const lines = new Map(transistors.map((line) => [line.name, line]));
+    const line = transistors.find(({ name }) => name === transistor);
+    const own = openAt(transistor) ? undefined : primary;
+    const device = line?.device === undefined ? own : bench.deviceOf(line.device);
+    // A finger width that has a name has its number in the result. Before that, the smallest one stands
+    // for it.
+    const sized = result?.blocks?.find(({ name }) => name === transistor)?.sizing;
+    return device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || sized?.Wf);
+  };
+  /** What the tables and the calculation tell of a sheet file. */
+  const known = $derived.by((): Known => {
     return {
       columnsOf: (transistor) => {
-        const line = lines.get(transistor);
-        // A transistor that names no device reads the active one, if that has its type.
-        const own = openAt(transistor) ? undefined : primary;
-        const device = line?.device === undefined ? own : bench.deviceOf(line.device);
-        // A finger width that has a name gives no number here, so the smallest one stands for it.
-        const table = device && shownAt(device, refKey, Number(line?.Wf ?? Wf) || undefined);
+        const table = tableOfTransistor(transistor);
         return table && namesOnTable(table);
       },
       outside: file ? toCorrect : [],
@@ -1632,6 +1661,8 @@
    *  first. With `hasFocus`, the row's field takes the keyboard focus. */
   async function showRow(row: HTMLElement | null | undefined, hasFocus = false): Promise<void> {
     if (!row) return;
+    // The line under the title and the names of the limits stand in the Viewer too.
+    viewer?.showSheet(id);
     const pane = row.closest<HTMLElement>('[data-pane]')?.dataset.pane as Tab | undefined;
     if (pane) tab = pane;
     const column = row.closest<HTMLElement>('[data-column]')?.dataset.column;
@@ -1662,12 +1693,18 @@
       if (host.canvas.view === 'voltages') host.canvas.view = 'rows';
     }
     await showRow(row);
-    field?.focus({ preventScroll: true });
+    // Without a field, the cursor goes to the name in the row. It never stays in the Viewer, which is
+    // hidden now.
+    const at = field ?? row?.querySelector<HTMLElement>('[data-curves], [data-opens]');
+    at?.focus({ preventScroll: true });
   }
-  /** The same as a click in the field, which also opens the list of an empty one. */
+  /** The same as a click in the field, which also opens the list of an empty one. A transistor without a
+   *  table or a node has no field for it, so its form opens. */
   async function clickField(id: string): Promise<void> {
     await goToField(id);
-    inSheet('data-field', id)?.click();
+    const form = id.startsWith('transistors.') ? inSheet('data-opens', id) : undefined;
+    if (form?.ariaExpanded === 'false') form.click();
+    else inSheet('data-field', id)?.click();
   }
 
   // ── What the header says: the verdict of the sheet over every point, and the count of the points
@@ -2325,7 +2362,7 @@
       tab === 'design' &&
       host.canvas.view === 'voltages' &&
       host.canvas.transistor !== undefined,
-    needsSearched: () => file !== undefined && tab === 'sweep',
+    needsSearched: () => file !== undefined && (tab === 'sweep' || viewer?.isShown(id) === true),
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
   });
@@ -3842,6 +3879,24 @@
 
 <svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
 
+{#if viewer && file && !refusal}
+  <InViewer
+    {id}
+    {viewer}
+    title={cfg.title}
+    {host}
+    {values}
+    {result}
+    isCurrent={answeredRun !== undefined}
+    {choices}
+    limitOf={limitWords}
+    line={verdictLine}
+    tableError={errorsHere}
+    tableOf={tableOfTransistor}
+    goTo={(to, opensForm) => void (opensForm ? clickField : goToField)(to)}
+  />
+{/if}
+
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
   {@const out = outsideFields.get(p.name)}
@@ -4163,6 +4218,111 @@
   {/if}
 {/snippet}
 
+{#snippet verdictLine()}
+  <!-- The verdict sentence comes first: the word of the badge and where it was asked, then the
+   values that decide it, or why, in the core's words (verdictText, describe). -->
+  <div class="sverdict" data-verdict-sentence>
+    {#if !firstRun && !file && (missingDevices.length || missingTypes.length || unchosenTypes.length)}
+      <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
+      <p class="slead sload" data-load-prompt>
+        {#each missingDevices as m (m.name)}<span class="sl"
+            ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
+          >{/each}{#each missingTypes as m (m.name)}<span class="sl" data-load-type
+            ><b class="vw und">Load {m.name}</b>: no {m.type} device{channelScope
+              ? ' of this process'
+              : ''} is loaded, and
+            {m.blocks.length === 1
+              ? `block ${m.blocks[0]} declares`
+              : `blocks ${andWords(m.blocks)} declare`} that type.</span
+          >{/each}{#each unchosenTypes as m (m.type)}<span class="sl" data-bind-type
+            ><b class="vw und">Bind {m.blocks.length === 1 ? 'it' : 'them'} to one of:</b
+            >{#each m.candidates as b, k (b)}{k ? ',' : ''}
+              <button
+                type="button"
+                class="spickb"
+                data-bind-candidate={b}
+                title="bind {andWords(m.blocks)} to {describeBinding(b)}"
+                onclick={() => bindBlocks(m.blocks, b)}>{describeBinding(b)}</button
+              >{/each}. More than one {m.type} device{channelScope ? ' of this process' : ''} is loaded,
+            and
+            {m.blocks.length === 1
+              ? `block ${m.blocks[0]} declares`
+              : `blocks ${andWords(m.blocks)} declare`} that type.</span
+          >{/each}
+        {#if missingDevices.length || missingTypes.length}<button
+            type="button"
+            class="btn"
+            onclick={bench.openLoad}
+            data-load-missing>Load tables</button
+          >{/if}
+      </p>
+    {/if}
+    {#if firstRun}
+      <p class="slead"><span class="sbusy">{NOT_YET}</span></p>
+    {:else if waiting}
+      <p class="slead swaiting" role="status" data-finding>{waitingText}</p>
+    {:else}
+      {@const v = sheetVerdict}
+      {@const { lead, rest } = verdictParts}
+      <!-- The verdict word and where it was asked lead once; the values, or the engine's reason,
+           follow. -->
+      {#snippet leadLine()}
+        <p class="slead">
+          {#snippet word()}<b class="vw {wordClass(v)}"
+              >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
+            >{verdictPlace}{/snippet}
+          {#if openItems}{@render word()}<OpenItems
+              {...openItems}
+              onGo={clickField}
+            />{:else if noValueFor.length}{@render word()}<OpenItems
+              items={noValueFor}
+              kind="not found"
+              onGo={goToField}
+            />{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
+              class="lv">{@render word()}</span
+            >
+            {@render lineValues()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
+              class="lv">{@render word()}</span
+            >
+            <span class="lv" data-no-operating-point
+              ><span class="g fail" aria-hidden="true">{CHIP.fail}</span>
+              {VERDICT_WORDS['no-operating-point']} at {noPointAt.where}</span
+            >{:else if openPoints.length}<span class="lv">{@render word()}</span>
+            {#each lead as l, k (k)}<span class="lv" data-open-reason>{@render line(l)}</span
+              >{/each}{:else}{@render word()}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
+              {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
+                >{/each}{:else}.{/if}{/if}
+          {@render outdated()}
+        </p>
+        {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
+            {mark}
+          />{/each}
+        <!-- Everything past the lead — the search steps, a run that did not complete — is one
+           click away, so the verdict stays a few lines and the controls follow it. -->
+        {#if rest.length || (partialRun && !unfound && !toCorrect.length)}
+          <details class="swhy srest" data-why>
+            <summary>why</summary>
+            {#each rest as l, k (k)}<p>{@render line(l)}</p>
+              {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
+            {#if partialRun}
+              <p class="snotev sissue" data-not-evaluated={condLabel(partialRun.key)}>
+                {PARTIAL_VALUES}
+              </p>
+            {/if}
+          </details>
+        {/if}
+      {/snippet}
+      {#if v && v !== 'feasible'}
+        <div class="sreason" data-verdict-reason>{@render leadLine()}</div>
+      {:else}
+        {@render leadLine()}
+      {/if}
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet errorsHere()}{@render errorLine('here')}{/snippet}
+
 <!-- Beside numbers that the estimate does not cover: without it, a missing mark would read as a
      small error. -->
 {#snippet notCovered(what: string)}
@@ -4324,7 +4484,7 @@
   {@const id = keyOf(m.ref)}
   {@const label = checkLabelOf(rr.doc, id)}
   {@render lineName(id, label)}
-  {#if m.fails}{checkSideText(rr.doc, id, m.fails.lhs)}<ErrorMark
+  {#if m.fails}{limitedText(id, m.fails.lhs, m.at)}<ErrorMark
       mark={marks.lhs}
       about={label}
     />{` / ${checkSideText(rr.doc, id, m.fails.rhs)}`}<ErrorMark
@@ -5431,106 +5591,7 @@
         </div>
       </div>
 
-      <!-- The verdict sentence comes first: the word of the badge and where it was asked, then the
-       values that decide it, or why, in the core's words (verdictText, describe). -->
-      <div class="sverdict" data-verdict-sentence>
-        {#if !firstRun && !file && (missingDevices.length || missingTypes.length || unchosenTypes.length)}
-          <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
-          <p class="slead sload" data-load-prompt>
-            {#each missingDevices as m (m.name)}<span class="sl"
-                ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
-              >{/each}{#each missingTypes as m (m.name)}<span class="sl" data-load-type
-                ><b class="vw und">Load {m.name}</b>: no {m.type} device{channelScope
-                  ? ' of this process'
-                  : ''} is loaded, and
-                {m.blocks.length === 1
-                  ? `block ${m.blocks[0]} declares`
-                  : `blocks ${andWords(m.blocks)} declare`} that type.</span
-              >{/each}{#each unchosenTypes as m (m.type)}<span class="sl" data-bind-type
-                ><b class="vw und">Bind {m.blocks.length === 1 ? 'it' : 'them'} to one of:</b
-                >{#each m.candidates as b, k (b)}{k ? ',' : ''}
-                  <button
-                    type="button"
-                    class="spickb"
-                    data-bind-candidate={b}
-                    title="bind {andWords(m.blocks)} to {describeBinding(b)}"
-                    onclick={() => bindBlocks(m.blocks, b)}>{describeBinding(b)}</button
-                  >{/each}. More than one {m.type} device{channelScope ? ' of this process' : ''} is loaded,
-                and
-                {m.blocks.length === 1
-                  ? `block ${m.blocks[0]} declares`
-                  : `blocks ${andWords(m.blocks)} declare`} that type.</span
-              >{/each}
-            {#if missingDevices.length || missingTypes.length}<button
-                type="button"
-                class="btn"
-                onclick={bench.openLoad}
-                data-load-missing>Load tables</button
-              >{/if}
-          </p>
-        {/if}
-        {#if firstRun}
-          <p class="slead"><span class="sbusy">{NOT_YET}</span></p>
-        {:else if waiting}
-          <p class="slead swaiting" role="status" data-finding>{waitingText}</p>
-        {:else}
-          {@const v = sheetVerdict}
-          {@const { lead, rest } = verdictParts}
-          <!-- The verdict word and where it was asked lead once; the values, or the engine's reason,
-               follow. -->
-          {#snippet leadLine()}
-            <p class="slead">
-              {#snippet word()}<b class="vw {wordClass(v)}"
-                  >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
-                >{verdictPlace}{/snippet}
-              {#if openItems}{@render word()}<OpenItems
-                  {...openItems}
-                  onGo={clickField}
-                />{:else if noValueFor.length}{@render word()}<OpenItems
-                  items={noValueFor}
-                  kind="not found"
-                  onGo={goToField}
-                />{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
-                  class="lv">{@render word()}</span
-                >
-                {@render lineValues()}{#if isStopped}{@render stops()}{/if}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
-                  class="lv">{@render word()}</span
-                >
-                <span class="lv" data-no-operating-point
-                  ><span class="g fail" aria-hidden="true">{CHIP.fail}</span>
-                  {VERDICT_WORDS['no-operating-point']} at {noPointAt.where}</span
-                >{:else if openPoints.length}<span class="lv">{@render word()}</span>
-                {#each lead as l, k (k)}<span class="lv" data-open-reason>{@render line(l)}</span
-                  >{/each}{:else}{@render word()}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
-                  {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                    >{/each}{:else}.{/if}{/if}
-              {@render outdated()}
-            </p>
-            {#each [...(byValues ? lineReasons : []), ...lead.flatMap(marksIn)] as mark, k (k)}<ErrorReason
-                {mark}
-              />{/each}
-            <!-- Everything past the lead — the search steps, a run that did not complete — is one
-               click away, so the verdict stays a few lines and the controls follow it. -->
-            {#if rest.length || (partialRun && !unfound && !toCorrect.length)}
-              <details class="swhy srest" data-why>
-                <summary>why</summary>
-                {#each rest as l, k (k)}<p>{@render line(l)}</p>
-                  {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
-                {#if partialRun}
-                  <p class="snotev sissue" data-not-evaluated={condLabel(partialRun.key)}>
-                    {PARTIAL_VALUES}
-                  </p>
-                {/if}
-              </details>
-            {/if}
-          {/snippet}
-          {#if v && v !== 'feasible'}
-            <div class="sreason" data-verdict-reason>{@render leadLine()}</div>
-          {:else}
-            {@render leadLine()}
-          {/if}
-        {/if}
-      </div>
+      {@render verdictLine()}
       <!-- The four tabs. Each label states what its tab holds now, so a closed tab never hides
      that it has something to show. -->
       <div class="stabs" role="tablist" aria-label="Sheet">
@@ -5635,6 +5696,7 @@
           devices={bench.options}
           deviceOf={bench.deviceOf}
           onGo={goToField}
+          onCurves={viewer && ((name) => viewer.open(id, name))}
           {values}
           effects={{
             rows: choices.rows,

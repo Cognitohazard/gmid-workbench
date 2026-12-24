@@ -61,6 +61,7 @@
     devices,
     deviceOf,
     onGo,
+    onCurves,
     before,
     after,
     tools,
@@ -79,6 +80,8 @@
     deviceOf: DeviceLookup;
     /** Brings a field into view and puts the cursor in it. */
     onGo: (id: string) => void;
+    /** Shows a transistor on the curves of its table. */
+    onCurves?: (transistor: string) => void;
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
@@ -191,11 +194,7 @@
     (first ?? row.querySelector('button'))?.focus();
   }
 
-  /** Puts a name into the line that has the cursor, or opens the form of what has this name. */
-  function takeName(inLine: string, id: string): void {
-    if (insertName(inLine)) return;
-    editing = editing === id ? undefined : id;
-  }
+  const toggleForm = (id: string): void => void (editing = editing === id ? undefined : id);
   /** Leaves the cursor in the line that takes the name. */
   function keepCursor(e: PointerEvent): void {
     if (isLineOpen()) e.preventDefault();
@@ -456,7 +455,8 @@
   >
 {/snippet}
 
-<!-- `inLine` is the name as an expression writes it. -->
+<!-- A name goes into the line that has the cursor. Without one, a click opens the form of what has this
+     name. `inLine` is the name as an expression writes it. -->
 {#snippet nameButton(id: string, nameHtml: string, title: string, inLine: string)}<button
     type="button"
     class="name"
@@ -464,13 +464,30 @@
     data-opens={id}
     aria-expanded={editing === id}
     onpointerdown={keepCursor}
-    onclick={() => takeName(inLine, id)}>{@html nameHtml}</button
+    onclick={() => insertName(inLine) || toggleForm(id)}>{@html nameHtml}</button
   >{/snippet}
 
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
   <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
-    {@render nameButton(id, escapeHtml(row.name), row.circuit, `${row.name}.`)}
+    <span class="who"
+      ><button
+        type="button"
+        class="name"
+        title="Open the curves of {row.name}"
+        data-curves={row.name}
+        onpointerdown={keepCursor}
+        onclick={() => insertName(`${row.name}.`) || onCurves?.(row.name)}>{row.name}</button
+      ><button
+        type="button"
+        class="formof"
+        aria-label="form of {row.name}"
+        title="{row.name}: {row.circuit}. Change the name, the connections or the table"
+        data-opens={id}
+        aria-expanded={editing === id}
+        onclick={() => toggleForm(id)}>⋯</button
+      ></span
+    >
     <span class="length"
       ><span class="narrow">L</span>
       {#if typeof row.length === 'string'}<span class="tie"
@@ -671,6 +688,22 @@
   </div>
 {/snippet}
 
+<!-- The sheet is then sized on tables of another transistor than the netlist has. -->
+{#snippet fingers()}
+  {#if others.length}
+    <details class="fingers" data-other-fingers>
+      <summary
+        ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
+          others.map((o) => o.model),
+        )}</summary
+      >
+      {#each others as o (o.model)}
+        <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
+      {/each}
+    </details>
+  {/if}
+{/snippet}
+
 <div class="design" class:wide={isInVoltages} data-file-design bind:this={design}>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
@@ -698,6 +731,7 @@
         {below}
         {valueFor}
         numberFor={values.numberFor}
+        listOf={values.listOf}
         onChange={make}
       />
     </section>
@@ -723,6 +757,7 @@
       {@render tools?.()}
     </div>
     {#if isOnCanvas}
+      {@render fingers()}
       <div class="drawing">
         <Canvas
           bind:show={host.canvas.show}
@@ -772,19 +807,7 @@
           >
         </span>
       </h3>
-      <!-- The sheet is then sized on tables of another transistor than the netlist has. -->
-      {#if others.length}
-        <details class="fingers" data-other-fingers>
-          <summary
-            ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
-              others.map((o) => o.model),
-            )}</summary
-          >
-          {#each others as o (o.model)}
-            <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
-          {/each}
-        </details>
-      {/if}
+      {#if !isOnCanvas}{@render fingers()}{/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>
@@ -1062,7 +1085,7 @@
   h3 .link {
     line-height: 1rem;
   }
-  /* A name opens the form of its part, so it reads as text until it is pointed at. */
+  /* A name reads as text until it is pointed at, also where a click on it opens something. */
   .name {
     padding: 0;
     font: var(--t-row);
@@ -1117,12 +1140,37 @@
   .kind .link {
     font: inherit;
   }
+  .who {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .who .name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .formof {
+    flex: none;
+    min-width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    font: inherit;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .formof:hover,
+  .formof[aria-expanded='true'] {
+    color: var(--accent);
+  }
   .of-pair {
     margin-left: var(--s-1);
     font: var(--t-note);
   }
   .trow {
-    grid-template-columns: 2.75rem 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
+    grid-template-columns: 4.25rem 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
   }
   .orow {
     --field-width: 3.75rem;
@@ -1254,7 +1302,7 @@
     }
     .trow {
       --field-width: 4.25rem;
-      grid-template-columns: 2.5rem minmax(0, 1fr) minmax(0, 1.4fr);
+      grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 1.4fr);
     }
     .trow .underfield {
       grid-column: 2 / -1;

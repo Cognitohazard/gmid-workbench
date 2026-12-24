@@ -63,6 +63,9 @@
   import NetlistScreen from './NetlistScreen.svelte';
   import Panel from './Panel.svelte';
   import Viewer from './Viewer.svelte';
+  import { SheetViewer } from './sheetviewer.svelte';
+  import { idOf } from './filerows';
+  import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
   import Picker from './Picker.svelte';
   import ImportScreen from './ImportScreen.svelte';
@@ -118,6 +121,7 @@
     canPlot,
     deviceKey,
     joinTableName,
+    tableNameParts,
     tableNames,
     type TableName,
     tableConditionText,
@@ -238,11 +242,33 @@
   const active = $derived(tables[activeIdx]);
   const device = $derived(active?.table);
   const overlays = $derived(overlayIdx.map((i) => tables[i]?.table).filter((d) => d !== undefined));
+  // ── The transistor of an open sheet that the Viewer shows. Its table is the one that the sheet reads,
+  // and the device of the bench stays as it is, because a change of it would change the sheets.
+  let transistorSelect = $state<HTMLSelectElement>();
+  const sheetViewer = new SheetViewer({
+    viewer: () => {
+      setView('viewer');
+      void tick().then(() => transistorSelect?.focus());
+    },
+    sheet: (id) => {
+      const at = dashboard?.sheets.findIndex((p) => p.id === id) ?? -1;
+      if (at < 0) return;
+      endImport();
+      dashboard!.activeSheet = at;
+      setView('sheets');
+    },
+  });
+  const viewed = $derived(sheetViewer.shown);
+  /** The table that the Viewer shows. A transistor of a sheet can be without one. */
+  const viewerTable = $derived(viewed ? viewed.sheet.tableOf(viewed.transistor.row.name) : device);
+  /** The other tables on its charts. The design on a sheet is at one condition. */
+  const viewerOverlays = $derived(viewed ? [] : overlays);
+  const viewerTables = $derived(viewerTable ? [viewerTable, ...viewerOverlays] : []);
   /** The values of the tables that the Viewer shows. The views stay mounted, so its tables stay while
    *  another view is shown. */
   const valuesFor = shownTables(
-    () => (device && view === 'viewer' ? [device, ...overlays] : []),
-    () => (device ? [device, ...overlays] : []),
+    () => (view === 'viewer' ? viewerTables : []),
+    () => viewerTables,
   );
   const warnings = $derived(active?.warnings ?? []);
 
@@ -539,7 +565,7 @@
   // Names of the multi-value axes — the only ones worth charting or sweeping.
   const multiAxisNames = (grid: GridHeader) =>
     grid.axes.filter((a) => a.values.length > 1).map((a) => a.name);
-  const multiAxes = $derived(device ? multiAxisNames(device.grid) : []);
+  const multiAxes = $derived(viewerTable ? multiAxisNames(viewerTable.grid) : []);
 
   // Dashboard config (tabs → grids of panels). Restored from a saved layout when one
   // is present and valid for this device, else the device's canonical preset. A device
@@ -782,17 +808,18 @@
   // The derived quantities this device computes by a fallback form rather than their definition
   // (a noise figure without a gmb column), and the 27 °C it is read at when it declares no
   // temperature: the picker shows the form it plots, and the device panel's noise line names them.
-  const deviceFallbacks = $derived(device ? tableFallbacks(device) : []);
+  const viewerFallbacks = $derived(viewerTable ? tableFallbacks(viewerTable) : []);
   /** Where this device's thermal-noise figures come from, after "noise: " (markedNoiseLabel). */
-  const deviceNoise = $derived(
-    device ? markedNoiseLabel(noiseSource(device.grid), deviceFallbacks) : '',
+  const viewerNoise = $derived(
+    viewerTable ? markedNoiseLabel(noiseSource(viewerTable.grid), viewerFallbacks) : '',
   );
 
   // Picker for panel X/Y: every quantity THIS device resolves along the sweep,
   // including derived ones the width scalar unlocks (id/w).
   const exprOptions = $derived.by(() => {
-    if (!device || !dashboard) return [];
-    const pq = plottableQuantities(device.grid, sweep, Object.keys(metaScalars(device.meta)));
+    const t = viewerTable;
+    if (!t || !dashboard) return [];
+    const pq = plottableQuantities(t.grid, sweep, Object.keys(metaScalars(t.meta)));
     return [
       ...pq.base.map((k) => ({ value: k, label: `${k} [${baseUnit.get(k)}]` })),
       // A stored column shadows the quantity of the same name it could otherwise derive (a
@@ -803,21 +830,20 @@
           // What a chart of the name plots on this device: a column the table stores under it
           // (an export's own `ft`, which QA names as a shadow), else the form the table computes
           // it by — a fallback saying so, with the column it lacks.
-          if (device?.grid.quantities.has(k))
-            return { value: k, label: `${k} (the table’s column)` };
-          const f = deviceFallbacks.find((n) => n.quantity === k);
+          if (t.grid.quantities.has(k)) return { value: k, label: `${k} (the table’s column)` };
+          const f = viewerFallbacks.find((n) => n.quantity === k);
           const formula = f?.form ?? derivedExpr.get(k);
           const lacks = f ? ` (no ${f.missing.join(' or ')} column)` : '';
           // A γ-model figure is the table's own noise or the estimate, by the table: said here,
           // where it is picked, as on the chart it opens.
-          const noise = k !== 'gamma' && readsGamma(k) ? ` (noise: ${deviceNoise})` : '';
+          const noise = k !== 'gamma' && readsGamma(k) ? ` (noise: ${viewerNoise})` : '';
           // A form that a missing column forced is a lesser form, so its label starts with ≈.
           const mark = f ? APPROX : '';
           return { value: k, label: `${mark}${k} = ${formula}${lacks}${noise}`, formula };
         }),
       // What the namespace defines that this table cannot compute: listed, not offered, with the
       // column or header it lacks, so a missing quantity is never simply absent.
-      ...quantityAvailability(device)
+      ...quantityAvailability(t)
         .filter((a) => !a.available && DERIVED_FORMS.has(a.key))
         .map((a) => ({
           value: a.key,
@@ -2857,75 +2883,123 @@
 <!-- The device that the Viewer shows, and the menu of its charts. -->
 {#if dashboard && device && view === 'viewer'}
   {@const d = dashboard}
-  <div class="viewbar" data-viewbar>
-    <label class="vfld"
-      ><span class="hlab">Device</span>
-      <select
-        class="sel"
-        value={shownEntry?.uid}
-        onchange={(e) => {
-          pickDevice(e.currentTarget.value);
-          // A pick that found no table leaves the bench where it was, and the select says so.
-          e.currentTarget.value = shownEntry?.uid ?? '';
-        }}
-        data-device-select
-      >
-        {#each entries as e (e.uid)}<option value={e.uid}>{e.label}</option>{/each}
-      </select>
-    </label>
-    <!-- Where the table shown came from: its condition, how and when it was characterized, and
+  <div class="viewbar" class:ofsheet={viewed} data-viewbar>
+    {#if sheetViewer.entries.length}
+      <label class="vfld"
+        ><span class="hlab">Transistor</span>
+        <select
+          class="sel"
+          value={viewed?.key ?? ''}
+          title={CONTROL_HELP.viewedTransistor}
+          onchange={(e) => sheetViewer.pick(e.currentTarget.value)}
+          data-transistor-select
+          bind:this={transistorSelect}
+        >
+          <option value="">none</option>
+          {#each sheetViewer.entries as { key, label } (key)}<option value={key}>{label}</option
+            >{/each}
+        </select>
+      </label>
+    {/if}
+    {#if viewed}
+      {@const { sheet } = viewed}
+      {#if viewerTable}
+        {@const parts = tableNameParts(viewerTable, benchTables)}
+        {@const rest = joinTableName({ ...parts, device: '' })}
+        <span class="vdev" data-viewed-device
+          ><span class="vname">{parts.device}</span>{#if rest}<span class="vrest"
+              >&nbsp;· {rest}</span
+            >{/if}</span
+        >
+      {/if}
+      <div class="vline">{@render sheet.line()}</div>
+      <span class="vlinks">
+        {#if !sheet.isCurrent && sheet.result}<span class="vbusy" role="status">updating…</span
+          >{/if}
+        <button
+          type="button"
+          class="link"
+          data-viewer-undo
+          title="Take the last change of the sheet back"
+          use:disabledWhy={sheet.host.canUndoChange
+            ? null
+            : { reason: 'no change to take back', inline: true }}
+          onclick={() => sheet.host.undo()}>undo</button
+        >
+        <button type="button" class="link" data-back-to-sheet onclick={() => sheetViewer.back()}
+          >back to sheet</button
+        >
+      </span>
+    {:else}
+      <label class="vfld"
+        ><span class="hlab">Device</span>
+        <select
+          class="sel"
+          value={shownEntry?.uid}
+          onchange={(e) => {
+            pickDevice(e.currentTarget.value);
+            // A pick that found no table leaves the bench where it was, and the select says so.
+            e.currentTarget.value = shownEntry?.uid ?? '';
+          }}
+          data-device-select
+        >
+          {#each entries as e (e.uid)}<option value={e.uid}>{e.label}</option>{/each}
+        </select>
+      </label>
+      <!-- Where the table shown came from: its condition, how and when it was characterized, and
          each field its file did not declare, which is the importer's default and says so. Closed
          until clicked, so the row stays one line. -->
-    <details class="devdetails" data-device-details bind:this={devDetails}>
-      <summary class="btn quiet" title="where the table shown came from">details</summary>
-      <dl class="prov" data-provenance>
-        <!-- A field the file did not declare is the importer's default, and says so. -->
-        <dt>device</dt>
-        <dd>
-          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
-        </dd>
-        <dt>from</dt>
-        <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
-        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
-          {#if name === 'temp'}
-            <dt>temp</dt>
-            <dd data-temp>
-              {temperatureText(value)}{assumedMark(
-                device,
-                'temp',
-                tempUnread(device) ?? 'no # temp:',
-              )}
-            </dd>
-          {:else}
-            <dt>{name}</dt>
-            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
-          {/if}
-        {/each}
-        {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
-        <dt>smallest width</dt>
-        <dd data-min-width>
-          {device.meta.minWidth === undefined
-            ? 'not given'
-            : formatQuantity(device.meta.minWidth, 'm')}
-        </dd>
-        {#if device.meta.simulator}<dt>simulator</dt>
-          <dd>{device.meta.simulator}</dd>{/if}
-        {#if device.meta.date}<dt>date</dt>
-          <dd>{device.meta.date}</dd>{/if}
-        {#if device.meta.polarity}<dt>polarity</dt>
-          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
-        <dt>noise</dt>
-        <dd data-noise title={CONTROL_HELP.noiseSource}>
-          {deviceNoise}
-        </dd>
-        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        {/each}
-      </dl>
-    </details>
-    <span class="grow"></span>
+      <details class="devdetails" data-device-details bind:this={devDetails}>
+        <summary class="btn quiet" title="where the table shown came from">details</summary>
+        <dl class="prov" data-provenance>
+          <!-- A field the file did not declare is the importer's default, and says so. -->
+          <dt>device</dt>
+          <dd>
+            {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
+          </dd>
+          <dt>from</dt>
+          <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
+          {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
+            {#if name === 'temp'}
+              <dt>temp</dt>
+              <dd data-temp>
+                {temperatureText(value)}{assumedMark(
+                  device,
+                  'temp',
+                  tempUnread(device) ?? 'no # temp:',
+                )}
+              </dd>
+            {:else}
+              <dt>{name}</dt>
+              <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
+            {/if}
+          {/each}
+          {#if device.meta.W !== undefined}<dt>char. W</dt>
+            <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
+          <dt>smallest width</dt>
+          <dd data-min-width>
+            {device.meta.minWidth === undefined
+              ? 'not given'
+              : formatQuantity(device.meta.minWidth, 'm')}
+          </dd>
+          {#if device.meta.simulator}<dt>simulator</dt>
+            <dd>{device.meta.simulator}</dd>{/if}
+          {#if device.meta.date}<dt>date</dt>
+            <dd>{device.meta.date}</dd>{/if}
+          {#if device.meta.polarity}<dt>polarity</dt>
+            <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
+          <dt>noise</dt>
+          <dd data-noise title={CONTROL_HELP.noiseSource}>
+            {viewerNoise}
+          </dd>
+          {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          {/each}
+        </dl>
+      </details>
+      <span class="grow"></span>
+    {/if}
     <!-- What every chart shares, in one menu: the axis they run along, their tabs, and a panel from a
          template or blank. -->
     <details class="dashmenu" data-dash-menu bind:this={dashMenu}>
@@ -3039,23 +3113,36 @@
       aria-labelledby="view-viewer"
       hidden={view !== 'viewer'}
     >
-      <Viewer
-        {device}
-        {overlays}
-        {valuesFor}
-        {bench}
-        {sweep}
-        {sharedBias}
-        {tab}
-        families={multiAxes}
-        options={exprOptions}
-        {styleVersion}
-        {overlayMenu}
-        onLengths={(l) => (tab.lengths = l)}
-        onPanel={changePanel}
-        onRemove={removePanel}
-        onAdd={() => addPanel()}
-      />
+      {#if viewerTable}<Viewer
+          device={viewerTable}
+          overlays={viewerOverlays}
+          {viewed}
+          {valuesFor}
+          {bench}
+          {sweep}
+          {sharedBias}
+          {tab}
+          families={multiAxes}
+          options={exprOptions}
+          {styleVersion}
+          overlayMenu={viewed ? [] : overlayMenu}
+          onLengths={(l) => (tab.lengths = l)}
+          onPanel={changePanel}
+          onRemove={removePanel}
+          onAdd={() => addPanel()}
+        />{:else if viewed}
+        {@const { row } = viewed.transistor}
+        <div class="empty-state" data-empty="no-table">
+          <h3>{row.name} has no table</h3>
+          <p>Its curves come from a table. Load one, or pick a loaded one in the sheet.</p>
+          <div class="acts">
+            <button class="btn primary" onclick={() => fileInput?.click()}>Load tables</button>
+            <button class="btn" onclick={() => viewed.sheet.goTo(idOf(row.path), true)}
+              >Pick a table in the sheet</button
+            >
+          </div>
+        </div>
+      {/if}
     </div>
     <!-- The design sheets: one shown at a time, chosen by title; every one stays mounted, so each
          keeps its evaluation while another is shown. -->
@@ -3092,6 +3179,7 @@
                 onChange={(patch) => changePanel(cfg, patch)}
                 onRemove={() => removeSheet(cfg.id)}
                 imported={imported.get(cfg.id)}
+                viewer={sheetViewer}
                 open={{
                   titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
@@ -3244,6 +3332,71 @@
   .viewbar > .vfld,
   .viewbar .sel {
     min-width: 0;
+  }
+  /* The line of the sheet has the room that the others leave, and takes a second line where it needs one. */
+  .vline {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .ofsheet > :is(.vdev, .vline, .vlinks),
+  .vline :global(.slead) {
+    font: var(--t-row);
+    font-size: calc(0.8125rem * var(--text-scale));
+  }
+  .vdev,
+  .vbusy {
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .vdev {
+    display: flex;
+    min-width: 0;
+  }
+  .vname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vlinks {
+    display: flex;
+    gap: var(--s-3);
+    white-space: nowrap;
+  }
+  .viewbar .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .viewbar .link:hover {
+    text-decoration: underline;
+  }
+  .viewbar .link:global([aria-disabled='true']) {
+    color: var(--faint);
+    text-decoration: none;
+    cursor: default;
+  }
+  /* On a phone the line stands on its own, between the transistor and the links. */
+  @media (max-width: 760px) {
+    .viewbar.ofsheet {
+      flex-wrap: wrap;
+      gap: var(--s-1) var(--s-3);
+    }
+    .ofsheet > .vfld {
+      flex: 1;
+    }
+    .ofsheet .vline {
+      order: 1;
+      flex-basis: 100%;
+    }
+    .ofsheet .vdev {
+      order: 2;
+      flex: 1;
+    }
+    .ofsheet .vlinks {
+      order: 3;
+    }
   }
   .vr {
     width: 1px;

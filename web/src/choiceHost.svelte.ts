@@ -159,6 +159,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     get finding() {
       return ranges.finding;
     },
+    isAsked: ranges.isAsked,
     find: ranges.find,
     stop: ranges.stop,
     get properties() {
