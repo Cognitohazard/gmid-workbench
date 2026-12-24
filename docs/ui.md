@@ -191,7 +191,10 @@ with its meaning, in the same pull request.
 5. **A dotted edge and the ≈ sign mark an approximation.** The values of a simplified circuit have a
    dotted edge in the `--sim` colour, and they are italic and marked ≈. A line that states a lesser
    form of a definition starts with ≈, for example the noise line `≈ estimated, γ = 1.0`
-   (`approx.ts`). A dotted underline under a word is a different mark. It means that a click on the
+   (`approx.ts`). So does the value of a [node capacitance](#the-design-tab-of-a-sheet-with-a-circuit)
+   that reads a lesser form, and the value of an equation that reads that capacitance. Such a value has
+   its mark wherever it shows, for example in its equation, in a requirement on it and in the line under
+   the title. A dotted underline under a word is a different mark. It means that a click on the
    word explains it. This serves motivations 1 and 2.
 
 6. **Each glyph has one meaning.** ✓ marks a feasible sheet or a compliant point, ✗ a
@@ -281,6 +284,8 @@ hold:
 - The drawing follows the tree that the engine evaluates. A part that the engine calculates first has
   brackets where the form needs them. For example, `(-a)^2` shows as (−a)², and `-a^2` shows as −a².
 - A name has the same symbol in an equation and in a label, because both come from `qLabel`.
+- The voltage and the capacitance of a node show as typed, for example `V(mir)` and `C(mir)`. A C with
+  a subscript is the symbol of a value named `C_mir`.
 - A dot stands between two factors only where they would run together, as in g<sub>m</sub>·Rout.
 - Text that is no expression shows as typed, in code font.
 - The tooltip gives the equation as typed, and a copy of the selection writes it as typed.
@@ -654,6 +659,34 @@ hold:
   there`.
 - A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
   Sensitivity tab and the Sweep tab say `gm/ID of M1`.
+
+**The capacitance of a node opens the list of its parts.** `C(mir)` has a dotted underline in an equation
+(`Equation.svelte`), and its list stands just below it (`SumList.svelte`). These rules hold:
+
+- The focus opens the list, and so does the pointer after 150 ms on the name. So the list stays closed
+  while the pointer only crosses the name. It closes when they leave. A click or a tap keeps it open
+  until the next press elsewhere, a second press on the name, or Escape. A click on the rest of the
+  equation opens the text of the equation.
+- The first line has the total, with the words `other nodes at AC ground`. Below it, each transistor on
+  the node has its name, its terminals there, its sum and its value, for example `M3`, `gate, drain`,
+  C<sub>gg</sub> + C<sub>dd</sub> − C<sub>gd</sub> − C<sub>dg</sub> and `29.70 fF`. A drawn capacitor has
+  only its name and its value. The largest part stands first.
+- Where a table lacks a column, the sum shows the form that the tool uses instead. ≈ stands before the
+  value of that part and before the total. The last line gives the reason, for example `≈ The table has
+  no Cdg. Cgd stands in its place.`
+- ≈ also stands before the value of an equation that reads such a capacitance, so you see it before you
+  open the list. A requirement on that equation, or on the capacitance itself, has the mark too. A value
+  that only follows from the equation has none.
+- The warning about the missing column stands with the notes under `Details`, because the mark tells it at
+  its place. It stays at the top of the Design tab where a capacitance has no marked value, for example
+  where only the width of a transistor reads it.
+- A capacitance without a number has no underline and no list. The value of its equation is a hatch, and
+  the reason names the part or the column.
+- A part below 1 fF still reads in femtofarads, for example `0.6102 fF`, because the formatter has no
+  smaller prefix.
+
+The list takes its columns as data (`sumlist.ts`), so another list of what makes up a number uses the same
+component.
 
 **The line under the title always says what stops the numbers.** It gives the first of these that the sheet
 has, and each name leads to its field or its row:

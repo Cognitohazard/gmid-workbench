@@ -15,6 +15,8 @@
   // <label> before the input, it would become the label's implicit control and steal the
   // click/name association. Inside a label, either put it after the input or give the label an
   // explicit for/id pair (see SizingFields.svelte).
+  import { placeUnder } from './popover';
+
   let { text }: { text: string } = $props();
 
   const id = $props.id();
@@ -24,17 +26,9 @@
 
   function onToggle(e: Event): void {
     open = (e as ToggleEvent).newState === 'open';
-    if (!open || !bubble || !trigger) return;
-    // Place below the icon, clamped into the viewport: a "?" can sit hard against any edge of
-    // a dense panel, and the top layer will happily render the bubble off-screen. Below is
-    // preferred, but an icon low in a tall aside flips above rather than opening off the fold.
-    const r = trigger.getBoundingClientRect();
-    const xLimit = Math.max(4, window.innerWidth - bubble.offsetWidth - 4);
-    const below = r.bottom + 4;
-    const fitsBelow = below + bubble.offsetHeight + 4 <= window.innerHeight;
-    const top = fitsBelow ? below : Math.max(4, r.top - bubble.offsetHeight - 4);
-    bubble.style.left = `${Math.round(Math.min(Math.max(r.left, 4), xLimit))}px`;
-    bubble.style.top = `${Math.round(top)}px`;
+    // A "?" can sit hard against any edge of a dense panel, and the top layer will happily render
+    // the bubble off-screen.
+    if (open && bubble && trigger) placeUnder(bubble, trigger);
   }
 
   // A top-layer bubble does not travel with its trigger, so close it rather than let it drift

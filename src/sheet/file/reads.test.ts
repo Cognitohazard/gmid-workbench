@@ -386,6 +386,12 @@ it('tells what an expression waits for', () => {
   expect(lineReader(typed('a = 2*b', 'b = 2*a', 'c = 3*b')).waitsFor('c')).toEqual(['b']);
 });
 
+it('finds the capacitances of nodes that an expression reads itself', () => {
+  const { capacitancesIn } = lineReader(typed('f = M1.gm/(2*pi*C(out))'));
+  expect(capacitancesIn('M1.gm/(2*pi*C(out)) + V(out) + C(out)')).toEqual(['C(out)']);
+  expect(capacitancesIn('2*f')).toEqual([]);
+});
+
 describe('a line in place of an equation', () => {
   const file = typed('Rout = M1.ro || R1', 'A = M1.gm*Rout');
   const lines = (change: Change): string[] =>
