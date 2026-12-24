@@ -2,7 +2,7 @@
 // each sheet of the library and each damaged sheet comes through.
 
 import { describe, expect, it } from 'vitest';
-import { countStatements } from '../count';
+import { countStatements, type StatementCount } from '../count';
 import { REFS, libraryEntries } from '../library.fixtures';
 import { linesOf, ownLine } from '../lines';
 import { buildSheetRefIndex } from '../resolve';
@@ -35,8 +35,8 @@ const LIBRARY: Readonly<Record<string, InLibrary>> = {
   'mirrors-bias/pmos-bias-reference': { notSet: ['V(vdd)'] },
   'mirrors-bias/pmos-cascode-bias': { notSet: ['V(vdd)'] },
   'multistage/class-ab-output-monticelli': { loops: { out: 'gn' } },
-  'multistage/fd-telescopic-ota': { tooMany: ['V(outp)'], noLoops: ['outn', 'outp'] },
-  'multistage/fd-two-stage-ota': { tooMany: ['V(outn)'], noLoops: ['outp', 'outn'] },
+  'multistage/fd-telescopic-ota': { tooMany: ['V(outn)'], noLoops: ['outn', 'outp'] },
+  'multistage/fd-two-stage-ota': { tooMany: ['V(outp)'], noLoops: ['outp', 'outn'] },
   'multistage/two-stage-cascode-comp-ota': { loops: { out: 'vinn' } },
   'multistage/two-stage-miller-ota': { loops: { out: 'vinn' } },
   'otas/current-mirror-ota': { loops: { out: 'vinn' } },
@@ -126,7 +126,7 @@ describe('the sheets of the library', () => {
       'otas/current-mirror-ota': ['out_share'],
       'otas/five-transistor-ota': ['mir_err'],
       'otas/folded-cascode-ota': ['out_share'],
-      'otas/gain-boosted-cascode-ota': ['out_share', 'V(vinn)', 'V(vgn)', 'V(vgp)', 'V(bi)'],
+      'otas/gain-boosted-cascode-ota': ['out_share', 'V(bi)', 'V(vgn)', 'V(vgp)', 'V(vinn)'],
       'otas/telescopic-cascode-ota': ['out_share'],
       'stages/cascode-cs-amp': ['V(in)'],
       'stages/common-gate': ['V(vg)'],
@@ -135,6 +135,33 @@ describe('the sheets of the library', () => {
       'stages/cs-amp-resistive-load': ['V(in)'],
       'stages/source-degenerated-cs-amp': ['V(in)'],
     });
+  });
+
+  it('has the same count for every order of the entries in the file', () => {
+    const random = numbersFrom(11);
+    const shuffled = <T>(list: readonly T[]): T[] =>
+      list
+        .map((x) => [random(), x] as const)
+        .sort(([a], [b]) => a - b)
+        .map(([, x]) => x);
+    /** The value with each list and each object in another order. The two ends of a component stay. */
+    const mixed = (value: unknown, key = ''): unknown => {
+      if (key === 'between' || typeof value !== 'object' || value === null) return value;
+      return Array.isArray(value)
+        ? shuffled(value.map((x: unknown) => mixed(x)))
+        : Object.fromEntries(shuffled(Object.entries(value)).map(([k, v]) => [k, mixed(v, k)]));
+    };
+    const counted = (file: unknown): StatementCount => countStatements(readSheet(file).lines!);
+    for (const { path } of entries) {
+      const file = converted(path).file!;
+      // Without one of its values, a sheet has an empty field and more than one place to set it.
+      const { params = [] } = file;
+      const i = Math.floor(random() * params.length);
+      const { value: _, ...empty } = params[i] ?? {};
+      const less = { ...file, params: params.map((p, k) => (k === i ? empty : p)) };
+      for (const sheet of [file, less])
+        for (let k = 0; k < 3; k++) expect(counted(mixed(sheet)), path).toEqual(counted(sheet));
+    }
   });
 
   it('has a name for the own transistor of each sheet that has one', () => {

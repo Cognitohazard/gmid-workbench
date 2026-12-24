@@ -214,10 +214,8 @@ const IS_GIVEN: Refused = {
   refused: "This value is given, so the tool can't find it. Type a number.",
 };
 
-/** The sheet with a typed text in the field at `path`, or why it can't be there. What the tool found
- *  before no longer counts. */
-function withTyped(before: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
-  const file = withEntry(before, ['found'], undefined);
+/** The sheet with a typed text in the field at `path`, or why it can't be there. */
+function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
   const field = fieldAt(file, path);
   if (!field) return withoutName(file, path, text);
 

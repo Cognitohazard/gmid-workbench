@@ -17,6 +17,7 @@ import {
 import { signsOf } from './forms';
 import { add, atomPoly, normalizeSrc, type Poly } from './linear';
 import {
+  inNameOrder,
   isLine,
   passedTo,
   solvedRelation,
@@ -157,7 +158,9 @@ export class Relations {
   readonly tree: SheetTree;
   private readonly quantities = new Map<Level, Set<string>>();
 
-  constructor(sheet: LinedSheet) {
+  constructor(written: LinedSheet) {
+    // Where several statements are equally right, the count names the same one for every order of the file.
+    const sheet = inNameOrder(written);
     this.tree = treeOf(sheet);
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
     this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
