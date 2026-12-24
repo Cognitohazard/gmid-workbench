@@ -22,7 +22,7 @@ import {
   type Region,
   type SheetElement,
 } from '../types';
-import { joinedNames, withDots, type NameKind } from './names';
+import { joinedNames, reads, withDots, type NameKind } from './names';
 
 /** The format version of the file that this folder reads and writes. */
 export const FILE_VERSION = 3;
@@ -33,6 +33,10 @@ export const FILE_VERSION = 3;
 
 /** A number, or an expression in the names of the sheet. */
 export type Expression = number | string;
+
+/** The word that stands in place of a number which the tool finds. A choice can have it as its value, and
+ *  a node that is fed from outside as its voltage. */
+export const FIND = 'find';
 
 /** What every entry may carry for the reader of the sheet. No result reads it. */
 export interface Described {
@@ -64,17 +68,15 @@ export interface FileSpec extends Described {
   operatingRange?: FileRange<Expression>;
 }
 
-/** A value that the designer decides. Without `value` it is open, and the tool finds it. */
+/** A value that the designer decides. Without `value` it is still to set. */
 export interface FileChoice extends Described {
   name: string;
   owner: 'choice';
-  value?: number;
+  value?: number | typeof FIND;
   unit?: string;
   displayUnit?: string;
   /** The values that the designer accepts, all of them. */
   range?: FileRange<number>;
-  /** The value that the tool found, and the inputs it was found for. */
-  found?: { value: number; for: string };
 }
 
 export type FileParam = FileSpec | FileChoice;
@@ -197,6 +199,15 @@ export interface FileCheck extends Described {
 /** What the open choices of a sheet are found for. `none` leaves every design that passes equal. */
 export type FileGoal = 'none' | { min: Expression } | { max: Expression };
 
+/** What the tool found for the values and the nodes that are marked with `find`, all in one search. */
+export interface FileFound {
+  /** The inputs that they were found for. The values count only while the sheet still has these, so no
+   *  change has to remove them. */
+  for: string;
+  /** Each value by its name, and the voltage of a node as `V(vinn)`. */
+  values: Record<string, number>;
+}
+
 export interface FileSheet {
   formatVersion: typeof FILE_VERSION;
   title: string;
@@ -204,7 +215,7 @@ export interface FileSheet {
   params?: FileParam[];
   /** The nodes that a sheet may join when it uses this one as a block. */
   ports?: string[];
-  /** The voltage of each node that a source holds. */
+  /** The voltage of each node that a source holds, or `find`. */
   imposed?: Record<string, Expression>;
   /** What the design must reach, exactly: the two sides are equal. `V(out)` is the voltage of a node. */
   required?: Record<string, Expression>;
@@ -222,6 +233,7 @@ export interface FileSheet {
   sigmas?: number;
   checks?: FileCheck[];
   goal?: FileGoal;
+  found?: FileFound;
   /** The names that a sheet may read when it uses this one as a block, such as `Rout` and `M1.W`. */
   provides?: string[];
   simplifications?: FileSimplification[];
@@ -309,9 +321,17 @@ const isNumber = (x: unknown): boolean => typeof x === 'number' && Number.isFini
 const isText = (x: unknown): boolean => typeof x === 'string';
 const isName = (x: unknown): boolean => typeof x === 'string' && x.trim() !== '';
 
-/** Why a value can't have the name of a logical operator. */
+/** Why a value can't have the name of a logical operator, or the word for a value that the tool finds. */
 export const reservedName = (name: string): string =>
-  `${name} is a logical operator, so it can't be a name.`;
+  name === FIND
+    ? `${name} marks a value that the tool finds, so it can't be a name.`
+    : `${name} is a logical operator, so it can't be a name.`;
+
+const FIND_ELSEWHERE = `${FIND} stands only as the value of a choice or as the voltage of a node.`;
+
+/** Whether an expression reads the word `find` as a name. */
+const readsFind = (x: unknown): boolean =>
+  typeof x === 'string' && x.includes(FIND) && reads(x, FIND);
 
 /** The first name of an expression that is written as the calculation writes it, `M1__gds`. */
 const joinedIn = (x: unknown): string | undefined =>
@@ -329,7 +349,7 @@ const NAME: Single = { takes: 'a name', is: isName };
 const VALUE_NAME: Single = {
   takes: 'a name',
   names: 'value',
-  is: (x) => isName(x) && !LOGIC_WORDS.has(x as string),
+  is: (x) => isName(x) && !LOGIC_WORDS.has(x as string) && x !== FIND,
   fix: (x) => (isName(x) ? reservedName(x as string) : undefined),
 };
 const PART: Single = { ...NAME, names: 'part' };
@@ -338,11 +358,18 @@ const NODE: Single = { ...NAME, names: 'node' };
 const withQuantities = (takes: string, is: (x: unknown) => boolean): Single => ({
   takes,
   names: 'expression',
-  is: (x) => is(x) && !joinedIn(x),
+  is: (x) => is(x) && !joinedIn(x) && !readsFind(x),
   fix: (x) => {
     const joined = joinedIn(x);
-    return joined && `Write ${withDots(joined)} in place of ${joined}.`;
+    if (joined) return `Write ${withDots(joined)} in place of ${joined}.`;
+    return readsFind(x) ? FIND_ELSEWHERE : undefined;
   },
+});
+/** A value that takes the word `find` too. */
+const orFind = ({ is, ...value }: Single): Single => ({
+  ...value,
+  takes: value.takes.replace(' or ', ', ') + ` or ${FIND}`,
+  is: (x) => x === FIND || is(x),
 });
 const EXPRESSION = withQuantities('a number or an expression', (x) => isNumber(x) || isName(x));
 const PROVIDED = withQuantities('a name', isName);
@@ -411,21 +438,17 @@ const CHOICE = kind<FileChoice>('choice', {
   name: needed(VALUE_NAME),
   label: TEXT,
   owner: needed(word('spec', 'choice')),
-  value: NUMBER,
+  value: orFind(NUMBER),
   unit: TEXT,
   displayUnit: TEXT,
   range: range<number>(NUMBER),
-  found: entry<NonNullable<FileChoice['found']>>('found value', {
-    value: needed(NUMBER),
-    for: needed(TEXT),
-  }),
   note: TEXT,
 });
 
 /** The keys of a value whose owner is not one of the two: those of either. */
 const VALUE: EntryKind = {
   noun: 'value',
-  keys: { ...SPEC.keys, range: CHOICE.keys.range, found: CHOICE.keys.found },
+  keys: { ...SPEC.keys, range: CHOICE.keys.range },
 };
 
 /**
@@ -592,7 +615,7 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
     },
   },
   ports: { list: NODE },
-  imposed: { names: EXPRESSION, by: NODE },
+  imposed: { names: orFind(EXPRESSION), by: NODE },
   required: { names: EXPRESSION, by: EXPRESSION },
   feedback: { names: NODE, by: NODE },
   blocks: { list: { entry: ({ placed }) => (placed === undefined ? BLOCK : SECOND_BLOCK) } },
@@ -605,6 +628,10 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   sigmas: SIGMAS,
   checks: { list: CHECK },
   goal: { single: word('none'), or: { entry: ({ max }) => (max === undefined ? LEAST : MOST) } },
+  found: entry<FileFound>('found values', {
+    for: needed(TEXT),
+    values: needed({ names: NUMBER, by: EXPRESSION }),
+  }),
   provides: { list: PROVIDED },
   simplifications: SIMPLIFICATIONS,
   sheets: { list: { entry: () => COPY }, sorted: true },
@@ -623,7 +650,8 @@ export function withTexts<S extends Partial<FileSheet>>(
     if ('single' in shape) return walk(value, isObject(value) ? shape.or : shape.single);
     if ('is' in shape) {
       if (shape.within) return walk(value, shape.within);
-      if (!shape.names) return value;
+      // The word `find` stands in place of a number and reads nothing.
+      if (!shape.names || (shape.names === 'expression' && value === FIND)) return value;
       if (Array.isArray(value)) return value.map((item) => walk(item, shape));
       return typeof value === 'string' ? change(value, shape.names) : value;
     }

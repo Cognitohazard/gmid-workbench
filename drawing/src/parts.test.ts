@@ -37,6 +37,10 @@ describe('the resistors without direct current', () => {
     expect(names([...nulling, part('C2', 'C', 'z', 'gnd')], ['x', 'out'])).toEqual(['Rz']);
   });
 
+  it('are inductors too', () => {
+    expect(names([part('L1', 'L', 'x', 'z'), part('C1', 'C', 'z', 'gnd')], ['x'])).toEqual(['L1']);
+  });
+
   it('are none where something else joins the node between them', () => {
     expect(names(nulling, ['x', 'out', 'z'])).toEqual([]);
     expect(names([...nulling, part('R2', 'R', 'z', 'gnd')], ['x', 'out'])).toEqual([]);

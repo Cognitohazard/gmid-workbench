@@ -85,6 +85,42 @@ function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, rea
 }
 
 /**
+ * The node that feeds each group of one-way nodes which resistors join, by each node of the group. That is
+ * the node with resistors and nothing else on it, such as the supply over the load resistors of a pair.
+ * A port comes first, and then the end of a chain of resistors. The end of a resistor that joins nothing
+ * else feeds itself, such as the rail over a divider, because no current flows there otherwise.
+ */
+export function feedsThroughResistors(
+  flat: FlatCircuit,
+  currentOf: SourceValue,
+): Map<string, string> {
+  const currents = currentsAt(flat);
+  const ports = new Set(portsOf(flat.sheets[0]));
+  const taken = new Set(
+    flat.devices.flatMap(({ wires }) => wires.flatMap(({ d, g, s }) => [d, g, s])),
+  );
+  const rank = (w: string): number => (ports.has(w) ? 0 : (currents.get(w)?.length ?? 0));
+  const out = new Map<string, string>();
+  for (const [w, nodes] of oneWayNodes(flat, currentOf)) {
+    const [feed] = nodes
+      .filter((x) => nodes.length > 1 && !taken.has(x) && currents.get(x)?.every(eitherWay))
+      .sort((a, b) => rank(a) - rank(b));
+    if (feed !== undefined) out.set(w, feed);
+  }
+  const apart = new Set([
+    ...taken,
+    GROUND,
+    ...flat.levels.map(({ wire }) => wire),
+    // A resistor into a capacitor is a filter, and both of its ends are at one voltage.
+    ...flat.elements.flatMap((e) => (e.element.kind === 'C' ? [e.from, e.to] : [])),
+  ]);
+  for (const [w, [c, ...others]] of currents)
+    if (!others.length && !apart.has(w) && 'element' in c && c.element.element.kind === 'R')
+      out.set(w, w);
+  return out;
+}
+
+/**
  * How the currents of a node are read: `held` where a source takes what is left over, `stuck` where a
  * current arrives or leaves and nothing can carry it on, and `balanced` at every other node, where
  * Kirchhoff's current law holds.
