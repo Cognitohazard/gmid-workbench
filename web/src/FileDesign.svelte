@@ -226,8 +226,7 @@
             type="button"
             class="link"
             onclick={() => onGo(by.to)}>{@html inWords(by)}</button
-          >
-        {/if}{note.says}</span
+          >{/if}{note.by ? ' ' : ''}{note.says}</span
       >{/if}</span
   >
 {/snippet}
