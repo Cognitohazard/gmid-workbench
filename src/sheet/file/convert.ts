@@ -56,6 +56,7 @@ import {
 import { asBlock, type BlockSheet } from './asblock';
 import {
   FILE_VERSION,
+  FIND,
   type Expression,
   type FileBlock,
   type FileCheck,
@@ -494,29 +495,24 @@ class Conversion {
    *  transistors come last, because the nodes give them. */
   private findRepeated(): Set<string> {
     const { imposed, required } = this.typedNodes();
-    // A searched value that is the voltage of a node is no statement. The new file reads the node.
-    const nodes = new Map<string, string>(
-      [...this.values].flatMap(([name, node]) =>
-        this.gone.get(name) === 'circuit' ? [[`(${node})`, name] as const] : [],
-      ),
-    );
-    const order = ({ sheet, list, name, key = '' }: StatementPlace): number => {
-      if (sheet !== '' || nodes.has(name)) return 0;
+    const order = ({ sheet, list, key = '' }: StatementPlace): number => {
+      if (sheet !== '') return 0;
       if (list === 'transistors') return key === 'id' ? 4 : key in TERMINAL_VOLTAGES ? 5 : 1;
       return list === 'params' ? 3 : 2;
     };
     const { tooMany } = countStatements(
       {
         ...this.lines,
+        // A searched value that is the voltage of a node is no statement. The new file reads the node.
+        params: this.lines.params.map((p) =>
+          this.gone.get(p.name) === 'circuit' ? { ...p, expr: this.values.get(p.name) } : p,
+        ),
         // The voltages that this sheet sets at the ports of a block go in any case (linesInside).
         blocks: this.lines.blocks.map((b) =>
           only({ ...b, doc: this.blocks.get(b.name)?.as.lines }),
         ),
         levels: Object.fromEntries(imposed),
-        required: Object.fromEntries([
-          ...nodes,
-          ...required.map(([node, expr]) => [nodeVoltage(node), expr]),
-        ]),
+        required: Object.fromEntries(required.map(([node, expr]) => [nodeVoltage(node), expr])),
       },
       { order },
     );
@@ -570,14 +566,14 @@ class Conversion {
     const about = { name, label, unit, displayUnit };
     if (solvedRelation(p)) return this.searched(p, about);
     if (holds(p)) this.hold(p);
+    if (p.found) this.removed({ what: name, is: p.found.value, why: 'unread' });
     const axis = (this.doc.operatingAxes ?? []).find((a) => a.param === name);
     if (p.role !== 'spec' && !axis)
       return only<FileChoice>({
         ...about,
         owner: 'choice',
-        value: finds(p) ? undefined : p.value,
+        value: finds(p) ? FIND : p.value,
         range: p.range,
-        found: p.found,
         note,
       });
     return only<FileParam>({
@@ -628,6 +624,7 @@ class Conversion {
     return only<FileChoice>({
       ...about,
       owner: 'choice',
+      value: FIND,
       range: limited ? undefined : range,
       note,
     });
@@ -1037,14 +1034,18 @@ class Conversion {
     });
   }
 
-  /** Names what the new file states once too often, and what it doesn't state. */
+  /** Names what the new file states once too often, and what it doesn't state. An input whose voltage the
+   *  circuit gives is one that the old sheet left open on purpose, so it is marked for the tool to find. */
   private countFile(): void {
     const { lines } = readSheet(this.file);
     if (!lines) return;
     const { tooMany, left, noRange } = countStatements(lines);
     for (const { statements } of tooMany)
       this.toSet({ what: inFile(statements[0]), why: 'too many' });
-    for (const { at } of left) this.toSet({ what: inFile(at), why: 'not set' });
+    for (const { at, givenBy } of left)
+      if (at.sheet === '' && at.list === 'imposed' && givenBy)
+        this.file.imposed = { ...this.file.imposed, [at.name]: FIND };
+      else this.toSet({ what: inFile(at), why: 'not set' });
     for (const at of noRange) this.toSet({ what: inFile(at), why: 'no range' });
   }
 }

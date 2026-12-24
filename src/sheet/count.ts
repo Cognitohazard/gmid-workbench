@@ -3,11 +3,13 @@
 // with the others that can go in its place, and each place where one is missing.
 //
 // A maximum matching gives each unknown the one relation that sets it (relations.ts). A statement that
-// is left over is one too many, and an unknown that is left over is still to set. Pure; zero DOM.
+// is left over is one too many, and an unknown that is left over is still to set. A field that is empty
+// is still to set in any case. A value that is marked for the tool to find counts as set. Pure; zero DOM.
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
+import { repeatsOf } from './repeats';
 import {
   Relations,
   isOfPoint,
@@ -35,19 +37,35 @@ export interface TooMany {
   /** The nodes whose current balance takes part in it. One of a block has the path of the block before
    *  it, as in `bias.vb`. */
   readonly balances: readonly string[];
+  /** The value that the tool can find instead, so that every other statement stays: a voltage that only
+   *  gates read, or else the value of a component. */
+  readonly find?: StatementPlace;
 }
 
-/** A statement that is missing. */
+/** A field that is still empty, or a statement that is missing on the line of a transistor. */
 export interface LeftToSet {
   readonly at: StatementPlace;
   /** The other places where a statement would do the same. */
   readonly instead: readonly StatementPlace[];
+  /** The statement that gives the value of an empty field already. The list is empty where the circuit
+   *  gives it, and absent where nothing does. */
+  readonly givenBy?: readonly StatementPlace[];
+}
+
+/** A value that the tool finds, because it is marked with `find`. */
+export interface Found {
+  readonly at: StatementPlace;
+  /** The statement that sets it. Absent where the requirements and the goal have to. */
+  readonly setBy?: StatementPlace;
 }
 
 export interface StatementCount {
   readonly tooMany: readonly TooMany[];
   readonly left: readonly LeftToSet[];
-  /** The open choices that only a search can find, and that have no range to search. */
+  readonly found: readonly Found[];
+  /** How many values the requirements and the goal pick. */
+  readonly choices: number;
+  /** The values to find that only a search can give, and that have no range to search. */
   readonly noRange: readonly StatementPlace[];
 }
 
@@ -63,8 +81,15 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   const { order = keepFirst, last } = options;
   const all = new Relations(sheet);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
-  const said = distinct([...all.laws, ...all.algebra, ...statements]);
-  const conflicts: Relation[][] = [];
+  // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
+  const conflicts = repeatsOf(all);
+  // Kirchhoff's current law gives the voltage of each of these nodes, so there is nothing to find.
+  for (const [w, at] of all.toFind) {
+    const balance = all.laws.find((r) => r.node === w);
+    if (balance) conflicts.push([{ id: `f:${nodeId(w)}`, reads: [nodeId(w)], at }, balance]);
+  }
+  const again = new Set(conflicts.map(([r]) => r));
+  const said = distinct([...all.laws, ...all.algebra, ...statements]).filter((r) => !again.has(r));
 
   // A statement can be a sum of others, such as the current of a tail and those of its two halves. The
   // matching can still find an unknown for it, so these go first.
@@ -73,43 +98,30 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   for (const { row, of } of repeated) conflicts.push([row, ...of].map((i) => sums[i]));
   const out = new Set(repeated.map(({ row }) => sums[row]));
 
-  // The tool looks for such a choice itself, so it counts as set.
-  const found = all.open
-    .filter(({ id, p }) => p.range || all.points.has(id))
-    .map(({ id }): Relation => ({ id: `f:${id}`, reads: [id] }));
-  const given = [...said.filter((r) => !out.has(r)), ...all.known, ...found];
-  const before = decomposeGraph(graphOf(given));
-  const places = before.under.length ? placesToSet(all, new Set(before.under)) : [];
+  // The tool finds each of these values, so one counts as set where no statement gives it.
+  const marked = all.open.filter(({ p }) => p.open !== 'empty');
+  const finds = [
+    ...marked.filter(({ id, p }) => p.range || all.points.has(id)).map(({ id }) => id),
+    ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
+  ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
+  const given = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
+  const { under } = decomposeGraph(graphOf(given));
+  const places = under.length ? placesToSet(all, new Set(under)) : [];
   const relations = [...given, ...places];
-  const { matching, left } = places.length ? decomposeGraph(graphOf(relations)) : before;
+  const settled = settledIn(relations);
+  for (const r of said) if (settled.isOver(r)) conflicts.push(settled.wayFrom(r));
 
-  const byId = new Map(relations.map((r) => [r.id, r]));
-  const settledBy = (u: string): Relation | undefined => byId.get(matching.get(u) ?? '');
-  const over = new Set(left);
-  /** A relation that is left over, and then each one that could be left over in its place. */
-  const conflictOf = (r: Relation): Relation[] => {
-    const next = (id: string) => byId.get(id)!.reads.flatMap((u) => matching.get(u) ?? []);
-    return [...reach([r.id], next)].map((id) => byId.get(id)!);
-  };
-  for (const r of said) if (over.has(r.id)) conflicts.push(conflictOf(r));
-
-  const spare = places.filter((r) => over.has(r.id)).map(conflictOf);
-  const missing = places
-    .filter((r) => !over.has(r.id))
-    .map((r) => {
-      const others = spare.filter((swaps) => swaps.includes(r));
-      return { at: r.at!, instead: others.map(([other]) => other.at!) };
-    });
-
-  const without = new Set<Relation | undefined>([undefined, ...found, ...places]);
-  const noRange = all.open.filter(({ id }) => {
+  const { settledBy } = settled;
+  const without = new Set<Relation | undefined>([undefined, ...finds, ...places]);
+  const noRange = marked.filter(({ id }) => {
     if (without.has(settledBy(id)) || all.points.has(id)) return false;
     const loop = reach([id], (u) => settledBy(u)?.reads);
     return !followsIn(loop, id, relations, all.points);
   });
   return {
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left: [...all.missing.map((at) => ({ at, instead: [] })), ...missing],
+    left: leftToSet(all, places, settled),
+    ...foundIn(all, finds, settled),
     noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
   };
 }
@@ -119,6 +131,29 @@ const graphOf = (relations: readonly Relation[]): StructureGraph => ({
   relations,
 });
 
+/** Which relation sets each unknown, and which ones are left over. */
+interface Settled {
+  readonly settledBy: (unknown: string) => Relation | undefined;
+  readonly isOver: (r: Relation) => boolean;
+  /** A relation, and then each one that what it reads follows from, the nearest first. Each of these can
+   *  be left over in the place of one that is. */
+  readonly wayFrom: (r: Relation) => Relation[];
+}
+
+function settledIn(relations: readonly Relation[]): Settled {
+  const { matching, left } = decomposeGraph(graphOf(relations));
+  const byId = new Map(relations.map((r) => [r.id, r]));
+  const over = new Set(left);
+  return {
+    settledBy: (u) => byId.get(matching.get(u) ?? ''),
+    isOver: ({ id }) => over.has(id),
+    wayFrom: (r) => {
+      const next = (id: string) => byId.get(id)!.reads.flatMap((u) => matching.get(u) ?? []);
+      return [...reach([r.id], next)].map((id) => byId.get(id)!);
+    },
+  };
+}
+
 /** The relations without a second one of the same name, for which the sheet is refused. */
 const distinct = (relations: readonly Relation[]): Relation[] => {
   const seen = new Set<string>();
@@ -127,7 +162,7 @@ const distinct = (relations: readonly Relation[]): Relation[] => {
 
 /** A form without the terms that only values with a number are in. A value alone stays, because it can
  *  be opened. */
-const unsettled = (form: Poly, fixed: ReadonlySet<string>): Poly =>
+const unsettled = (form: Poly, fixed: ReadonlyMap<string, number>): Poly =>
   new Map(
     [...form].filter(([key]) => {
       const factors = factorsOf(key);
@@ -147,9 +182,10 @@ const keepFirst = ({ list, key }: StatementPlace): number =>
 /** A conflict as the designer sees it, or undefined where no statement can go. */
 function tooManyOf(
   relations: readonly Relation[],
-  { tree, nodes, regulated }: Relations,
+  all: Relations,
   last: StatementPlace | undefined,
 ): TooMany | undefined {
+  const { tree, nodes } = all;
   const statements = relations.flatMap((r) => r.at ?? []);
   if (!statements.length) return undefined;
   /** Whether the line of a transistor states more than the two quantities that most have. */
@@ -157,12 +193,11 @@ function tooManyOf(
     const line = tree.levels.get(name ? `${sheet}${name}${PATH_SEP}` : sheet)?.line;
     return Object.values(line?.states ?? {}).filter(Boolean).length > 2;
   };
-  const isHeld = ({ sheet, name }: StatementPlace): boolean => !sheet && regulated.has(name);
   // The sheet of a block comes after the one around it.
   const rank = (at: StatementPlace): number =>
     last && isSame(at, last)
       ? -1
-      : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at), isHeld(at));
+      : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at), isHeld(at, all));
   return {
     statements: statements.sort((a, b) => rank(a) - rank(b)),
     extra: relations[0].at,
@@ -170,8 +205,33 @@ function tooManyOf(
       const at = node === undefined ? undefined : nodes.get(node);
       return at ? [`${at.sheet}${at.name}`] : [];
     }),
+    find: toFindIn(relations, all),
   };
 }
+
+/** The value in a conflict that the tool can find in place of its number (TooMany.find). An input with an
+ *  operating range is none, because the designer gives both of its ends. */
+function toFindIn(
+  relations: readonly Relation[],
+  { nodes, ranged, ofComponents }: Relations,
+): StatementPlace | undefined {
+  const own = relations.filter(({ at }) => at?.sheet === '');
+  const input = own.find(
+    ({ at, reads }) =>
+      at!.list === 'imposed' &&
+      nodes.get(at!.name)?.kind === 'gates' &&
+      !reads.some((id) => ranged.has(id)),
+  );
+  return (input ?? own.find(({ id, at }) => at!.list === 'elements' || ofComponents.has(id)))?.at;
+}
+
+/** Whether a feedback loop holds the voltage that a statement requires. */
+const isHeld = ({ sheet, name }: StatementPlace, { regulated }: Relations): boolean =>
+  !sheet && regulated.has(name);
+
+/** Whether a statement takes its value from a transistor, as in `W = M1.W`. */
+const isTie = ({ reads, gives = [] }: Relation): boolean =>
+  reads.some((id) => partsOf(id).kind === 'device' && !gives.includes(id));
 
 const isSame = (a: StatementPlace, b: StatementPlace): boolean =>
   a.sheet === b.sheet && a.list === b.list && a.name === b.name && a.key === b.key;
@@ -208,6 +268,37 @@ export const voltagePlaces = (sheet: LinedSheet): ReadonlyMap<string, StatementP
       .map((node) => [node.name, placeOfVoltage(node)]),
   );
 
+/** Each statement that is missing at one of `places`, and each field that is empty. */
+function leftToSet(all: Relations, places: readonly Relation[], settled: Settled): LeftToSet[] {
+  const [missing, spare] = [false, true].map((isSpare) =>
+    places.filter((r) => settled.isOver(r) === isSpare),
+  );
+  const swaps = spare.map(settled.wayFrom);
+  const empty = [
+    ...all.open.flatMap(({ id, p, lv }) =>
+      p.open === 'empty' ? [{ id, at: placeOfValue(lv, p) }] : [],
+    ),
+    ...[...all.empty].map(([w, at]) => ({ id: nodeId(w), at })),
+  ].filter(({ at }) => !missing.some((r) => isSame(r.at!, at)));
+  return [
+    ...all.missing.map((at) => ({ at, instead: [] })),
+    ...missing.map((r) => {
+      const others = spare.filter((_, i) => swaps[i].includes(r));
+      return { at: r.at!, instead: others.map((other) => other.at!) };
+    }),
+    ...empty.map(({ id, at }): LeftToSet => {
+      const i = spare.findIndex((r) => isSame(r.at!, at));
+      if (i >= 0)
+        return {
+          at,
+          instead: missing.filter((r) => swaps[i].includes(r)).map((r) => r.at!),
+        };
+      const giver = giverOf(id, all, settled);
+      return { at, instead: [], givenBy: giver ? [giver.at!] : [] };
+    }),
+  ];
+}
+
 /** What a transistor states about its branch and its nodes, and not about itself. */
 const BRANCH: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
 
@@ -218,9 +309,11 @@ const BRANCH: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
  * transistor can state.
  */
 function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
-  const out: Relation[] = [];
-  const add = (reads: string[], at: StatementPlace): void =>
-    void (reads.some((id) => under.has(id)) && out.push({ id: `+:${out.length}`, reads, at }));
+  const out = new Map<string, Relation>();
+  const add = (reads: string[], at: StatementPlace): void => {
+    const id = `+:${at.sheet}${at.list}/${at.name}/${at.key}`;
+    if (reads.some((u) => under.has(u)) && !out.has(id)) out.set(id, { id, reads, at });
+  };
   const lines = [...all.tree.levels.values()].flatMap((lv) =>
     lv.line ? [{ lv, line: lv.line }] : [],
   );
@@ -268,7 +361,50 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
   addNodes('balanced');
   // In a circuit, only the nodes give a drain voltage.
   for (const q of [...(all.nodes.size ? [] : ['vds']), 'gm_id', 'W']) addEach(q);
-  return out;
+  return [...out.values()];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The values that the tool finds
+// ---------------------------------------------------------------------------------------------
+
+/** What sets each value that the tool finds. `finds` are the relations that count such a value as set. */
+function foundIn(
+  all: Relations,
+  finds: readonly Relation[],
+  settled: Settled,
+): Pick<StatementCount, 'found' | 'choices'> {
+  const picked = finds.filter((r) => !settled.isOver(r));
+  const setBy = (id: string): StatementPlace | undefined => {
+    const giver = giverOf(id, all, settled);
+    if (!giver || giver.at!.list === 'required') return giver?.at;
+    const isPicked = settled.wayFrom(giver).some((r) => picked.includes(r));
+    return isPicked ? undefined : giver.at;
+  };
+  const found = [
+    ...all.open.flatMap(({ id, p, lv }) =>
+      p.open === 'empty' ? [] : [{ at: placeOfValue(lv, p), setBy: setBy(id) }],
+    ),
+    ...[...all.toFind].map(([w, at]) => ({ at, setBy: setBy(nodeId(w)) })),
+  ];
+  return { found, choices: picked.length };
+}
+
+/** The statement that gives a value which no field states: what the design must reach, or else what a
+ *  transistor states about itself. A length and a tie to another transistor come last, and so does a
+ *  voltage that a feedback loop holds. */
+function giverOf(
+  id: string,
+  all: Relations,
+  { settledBy, wayFrom }: Settled,
+): Relation | undefined {
+  const by = settledBy(id);
+  const way = by ? wayFrom(by).filter((r) => all.statements.includes(r)) : [];
+  return (
+    way.find((r) => r.at!.list === 'required' && !isHeld(r.at!, all)) ??
+    way.find((r) => r.at!.list === 'transistors' && r.at!.key !== 'L' && !isTie(r)) ??
+    way[0]
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -335,6 +471,9 @@ function isIsolated(id: string, said: readonly Said[]): boolean {
         return all([n.test, n.consequent, n.alternate]) && times === before;
     }
   };
-  const nodes = said.map(({ expr, binds }) => ({ node: parseExpr(expr), binds }));
+  const nodes = said.map(({ expr, binds }) => ({
+    node: parseExpr(expr),
+    binds,
+  }));
   return nodes.every(({ node, binds }) => node && isUndone(node, binds)) && times === 1;
 }

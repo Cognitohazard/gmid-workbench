@@ -148,4 +148,16 @@ describe('the rank count', () => {
     const rows = [poly({ x: 1, y: -1 }), poly({ z: 1 }), poly({ y: 1 }), poly({ x: 1, y: 1 })];
     expect(rankOf(rows).sums).toEqual([{ row: 3, of: [0, 2] }]);
   });
+
+  it('gives each independent row a pivot that the rows after it do not have', () => {
+    // The constant is the largest number of each row, and no pivot.
+    const rows = [poly({ x: 1, y: 1, '': -9 }), poly({ x: 1, y: -1, '': -5 })];
+    const [first, second] = rankOf(rows).basis;
+    expect([first.pivot, second.pivot]).toEqual(['x', 'y']);
+    expect([...second.row]).toEqual([
+      ['y', -2],
+      ['', 4],
+    ]);
+    expect(rankOf([poly({ x: 1 }), poly({ x: 1, '': 1 })]).basis[1].pivot).toBe('');
+  });
 });

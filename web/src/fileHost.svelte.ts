@@ -5,7 +5,7 @@
 
 import { sheetFile } from '@gmid/mostab-core';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { fileRows, idOf, placeAt, type CountedFile, type FileRows } from './filerows';
+import { fileRows, idOf, placeAt, type CountedFile, type FileRows, type Turn } from './filerows';
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
@@ -33,6 +33,11 @@ export interface FileHost {
   pick(transistor: number, from: string, to: string): void;
   /** Shows the field or the fields of a place that states nothing yet. */
   open(path: Path): void;
+  /** Leaves the value at `path` to the tool. With `instead`, the field at that place opens, where the
+   *  designer types the value that gives it. */
+  find(path: Path, instead?: Path): void;
+  /** Takes the last `find` back, if it opened the field `id`. Gives the id of the field that it was in. */
+  takeFindBack(id: string): string | undefined;
   readonly canUndo: boolean;
   undo(): void;
 }
@@ -44,7 +49,7 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
     return now && $state.snapshot(now);
   }) as FileSheet | undefined;
 
-  let changes = $state.raw<readonly { before: FileSheet; after: string }[]>([]);
+  let changes = $state.raw<readonly { before: FileSheet; after: string; path: Path }[]>([]);
   const text = $derived(JSON.stringify(file));
   /** The change that `undo` takes back. After a change from outside this host there is none, because
    *  `undo` would take that one back too. */
@@ -62,22 +67,31 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
   let last = $state.raw<sheetFile.StatementPlace>();
   const quantities = new SvelteMap<string, string>();
   const places = new SvelteSet<string>();
+  let turns = $state.raw<readonly Turn[]>([]);
 
   const counted = $derived.by((): CountedFile | undefined => {
     if (!file) return undefined;
     const { lines, findings } = sheetFile.readSheet(file);
     return lines && { file, lines, findings, count: sheetFile.countStatements(lines, { last }) };
   });
-  const rows = $derived(counted && fileRows(counted, { quantities, places }));
+  const rows = $derived(counted && fileRows(counted, { quantities, places, turns }));
 
   function make(change: sheetFile.Change): string | undefined {
     if ('refused' in change) return change.refused;
     const after = JSON.stringify(change.file);
     if (!file || after === text) return undefined;
-    changes = [...(lastChange ? changes : []), { before: file, after }].slice(-MOST_CHANGES);
+    changes = [...(lastChange ? changes : []), { before: file, after, path: change.path }].slice(
+      -MOST_CHANGES,
+    );
     last = placeAt(change.file, change.path);
     store(change.file);
     return undefined;
+  }
+
+  function takeBack({ before }: { before: FileSheet }): void {
+    changes = changes.slice(0, -1);
+    last = undefined;
+    store(before);
   }
 
   return {
@@ -97,6 +111,23 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
         make(sheetFile.typeValue(file, [...path, from], ''));
     },
     open: (path) => void places.add(idOf(path)),
+    find(path, instead) {
+      if (!file) return;
+      make(sheetFile.typeValue(file, path, 'find'));
+      if (!instead) return;
+      places.add(idOf(instead));
+      turns = [{ from: path, to: instead }, ...turns];
+    },
+    takeFindBack(id) {
+      const [turn, ...others] = turns;
+      if (!turn || idOf(turn.to) !== id) return undefined;
+      const from = idOf(turn.from);
+      if (!lastChange || idOf(lastChange.path) !== from) return undefined;
+      takeBack(lastChange);
+      places.delete(id);
+      turns = others;
+      return from;
+    },
     get canUndo() {
       return !!(lastChange ?? unmake);
     },
@@ -105,12 +136,10 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
         unmake?.();
         return;
       }
-      const { before } = lastChange;
-      changes = changes.slice(0, -1);
-      last = undefined;
+      takeBack(lastChange);
       quantities.clear();
       places.clear();
-      store(before);
+      turns = [];
     },
   };
 }

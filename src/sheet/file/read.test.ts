@@ -195,6 +195,22 @@ describe('the lines of a file', () => {
     expect(linesOfSheet(small({ elements: inner.elements })).elements).toHaveLength(2);
   });
 
+  it('keeps the mark of a block at a port that nothing sets', () => {
+    const M1 = { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 12 };
+    const inner = {
+      ports: ['in', 'out'],
+      imposed: { in: 'find', bias: 'find', out: 0.9 },
+      transistors: [M1, { ...M1, name: 'M2', g: 'bias' }],
+    };
+    const blocks = [{ name: 'a', ref: 'a', ports: { in: 'in' } }];
+    const { lines } = readSheet(small({ blocks, sheets: [copy('a', inner)] }));
+    const { levels, toFind } = lines!.blocks[0].doc!;
+    // The number of a port is for the test bench of the block.
+    expect([levels, toFind]).toEqual([undefined, ['in', 'bias']]);
+    // The sheet around the block sets the port that it joins.
+    expect(countStatements(lines!).found.map(({ at }) => at.name)).toEqual(['bias']);
+  });
+
   it('leaves out of a block what reads its test bench, and opens the values that do', () => {
     const inner = {
       params: [
@@ -220,7 +236,7 @@ describe('the lines of a file', () => {
       readSheet(small({ blocks: [{ name: 'a', ref: 'a', params }], sheets: [copy('a', inner)] }));
     const { doc } = read({}).lines!.blocks[0];
     expect(doc!.params.map((p) => [p.name, p.value, p.open])).toEqual([
-      ['W1', NaN, true],
+      ['W1', NaN, 'empty'],
       ['W2', 2e-6, undefined],
     ]);
     expect(doc!.required).toBeUndefined();
@@ -297,7 +313,12 @@ describe('the names in a file', () => {
 describe('what the calculation does not read yet', () => {
   const M1 = { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
   it.each<[string, Partial<Record<keyof FileSheet, unknown>>, string[]]>([
-    ['an open choice', { params: [{ name: 'L1', owner: 'choice' }] }, ['params/0/value']],
+    [
+      'a value that the tool finds',
+      { params: [{ name: 'L1', owner: 'choice', value: 'find' }] },
+      ['params/0/value'],
+    ],
+    ['a voltage that the tool finds', { imposed: { vdd: 'VDD', in: 'find' } }, ['imposed/in']],
     ['a goal', { goal: { min: 'M1.W' } }, ['goal']],
     ['a number of sigmas', { sigmas: 3 }, ['sigmas']],
     [
@@ -349,6 +370,11 @@ describe('what the calculation does not read yet', () => {
     expect(notYet[0].message).toMatch(/ yet\.$/);
     expect(file).toBe(raw);
     expect(lines).toBeDefined();
+  });
+
+  it('says of an empty value that it has none', () => {
+    const { notYet } = readSheet(small({ params: [{ name: 'L1', owner: 'choice' }] }));
+    expect(notYet.map((f) => f.message)).toEqual(['choice L1 has no value.']);
   });
 });
 
@@ -425,8 +451,28 @@ describe('the check of a file', () => {
     [
       'a value in words of a choice',
       { params: [{ name: 'L1', owner: 'choice', value: 'L2' }] },
-      'value of choice L1 is L2. It takes a number.',
+      'value of choice L1 is L2. It takes a number or find.',
       'params/0/value',
+    ],
+    ...(
+      [
+        [{ params: [{ name: 'VDD', owner: 'spec', value: 'find' }] }, 'params/0/value'],
+        [{ equations: [{ name: 'a', expr: '2*find' }] }, 'equations/0/expr'],
+        [{ required: { 'V(out)': 'find' } }, 'required/V(out)'],
+        [at({ gm_id: 'find' }), 'transistors/0/gm_id'],
+        [{ imposed: { vdd: '2*find' } }, 'imposed/vdd'],
+      ] as [Record<string, unknown>, string][]
+    ).map(([over, path]): [string, Record<string, unknown>, string, string] => [
+      `the word find at ${path}`,
+      over,
+      'find stands only as the value of a choice or as the voltage of a node.',
+      path,
+    ]),
+    [
+      'the word find as the name of a value',
+      { equations: [{ name: 'find', expr: '2' }] },
+      "find marks a value that the tool finds, so it can't be a name.",
+      'equations/0/name',
     ],
     [
       'an owner that is neither',

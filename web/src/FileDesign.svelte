@@ -7,9 +7,12 @@
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
+  import { GM_ID } from './dashboard';
+  import { describeBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import {
     idOf,
+    inWords,
     nodeName,
     setByOptions,
     typeFactor,
@@ -27,6 +30,8 @@
     host,
     rows,
     widths,
+    devices,
+    onGo,
     before,
     after,
   }: {
@@ -34,6 +39,10 @@
     rows: FileRows;
     /** The width of each transistor in the netlist that the sheet is from [m]. */
     widths?: Readonly<Record<string, number>>;
+    /** The devices that have a table. */
+    devices: readonly DeviceOption[];
+    /** Brings a field into view and puts the cursor in it. */
+    onGo: (id: string) => void;
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
@@ -74,6 +83,22 @@
     ['V', 'voltage source'],
   ] as const;
 
+  /** The devices that a transistor can have. Without one, the calculation takes the active device or the
+   *  one device of its type. */
+  function deviceField(type: unknown, binding: string): PartField {
+    const loaded = devices.filter((d) => d.type === undefined || d.type === type);
+    const isLoaded = !binding || loaded.some((d) => d.binding === binding);
+    return {
+      key: 'device',
+      label: 'table',
+      value: binding,
+      options: [
+        ['', 'automatic'],
+        ...loaded.map((d) => [d.binding, d.label] as const),
+        ...(isLoaded ? [] : [[binding, `${describeBinding(binding)} (not loaded)`] as const]),
+      ],
+    };
+  }
   const transistorFields = (t: Partial<Record<string, unknown>>): PartField[] => [
     { key: 'name', label: 'name', value: String(t.name) },
     { key: 'type', label: 'type', value: String(t.type), options: TYPES },
@@ -83,6 +108,8 @@
       value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
       isNode: true,
     })),
+    // A second placement has the device of the first one.
+    ...('placed' in t ? [] : [deviceField(t.type, typeof t.device === 'string' ? t.device : '')]),
   ];
   const endsOf = (path: Path): readonly string[] =>
     (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];
@@ -105,8 +132,12 @@
 
   function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
     if (key === 'name') return make(sheetFile.rename(file, 'part', row.name, text));
-    const value = key === 'type' ? text : nodeOf(text);
-    return make(sheetFile.setKey(file, [...row.path, key], value));
+    if (key === 'device')
+      return make(sheetFile.setKey(file, [...row.path, key], text || undefined));
+    if (key !== 'type') return make(sheetFile.setKey(file, [...row.path, key], nodeOf(text)));
+    // A device of the other type can't stay.
+    const without = sheetFile.withEntry(file, [...row.path, 'device'], undefined);
+    return make(sheetFile.setKey(without, [...row.path, key], text));
   }
 
   function setElement(path: Path, name: string, key: string, text: string): string | undefined {
@@ -119,7 +150,7 @@
     return make(sheetFile.setKey(file, row.wordPath!, text || undefined));
   }
 
-  const addTransistor = ({ name, type, d, g, s, b }: Readonly<Record<string, string>>) =>
+  const addTransistor = ({ name, type, d, g, s, b, device }: Readonly<Record<string, string>>) =>
     make(
       sheetFile.add(file, 'transistors', {
         name,
@@ -128,6 +159,7 @@
         g: nodeOf(g),
         s: nodeOf(s),
         b: nodeOf(b),
+        ...(device ? { device } : {}),
       }),
     );
   const addComponent = ({ name, kind, 0: from, 1: to, place }: Readonly<Record<string, string>>) =>
@@ -155,6 +187,16 @@
     !!widths && sheetFile.unsizedTransistors(file).some((name) => name in widths),
   );
 
+  function find(view: FieldView, instead?: Path): void {
+    host.find(view.path, instead);
+    if (instead) onGo(idOf(instead));
+  }
+  function takeFindBack({ id }: FieldView): boolean {
+    const from = host.takeFindBack(id);
+    if (from !== undefined) onGo(from);
+    return from !== undefined;
+  }
+
   /** The indices of a tied group that take their size from another transistor. */
   const followers = (group: FileRows['groups'][number]): number[] =>
     group.rows.filter((r) => r.width).map((r) => r.index);
@@ -173,15 +215,30 @@
       onMake={(change) => void make(change)}
     />{/if}{/snippet}
 
-{#snippet field(view: FieldView, options: { hint?: string; hasUnit?: boolean } = {})}<span
-    class="fieldbox"
-    ><FileField
-      {view}
-      hint={options.hint}
-      isWrong={rows.messages.has(view.id)}
-      onType={(text) => host.type(view.path, text)}
-    />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
-  >{/snippet}
+<!-- A field with its unit, and under it in grey what gives a value that is not typed. -->
+{#snippet field(view: FieldView, options: { hint?: string; hasUnit?: boolean } = {})}
+  {@const note = rows.notes.get(view.id)}
+  <span class="fieldcell"
+    ><span class="fieldbox"
+      ><FileField
+        {view}
+        hint={options.hint}
+        isWrong={rows.messages.has(view.id)}
+        onType={(text) => host.type(view.path, text)}
+        offersNow={() => rows.offersAt(view)}
+        onFind={(instead) => find(view, instead)}
+        onTakeBack={() => takeFindBack(view)}
+      />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
+    >{#if note}<span class="note" data-note
+        >{#if note.by}{@const { by } = note}<button
+            type="button"
+            class="link"
+            onclick={() => onGo(by.to)}>{@html inWords(by)}</button
+          >
+        {/if}{note.says}</span
+      >{/if}</span
+  >
+{/snippet}
 
 {#snippet nameButton(id: string, nameHtml: string, title: string)}<button
     type="button"
@@ -222,10 +279,12 @@
           <QuantityPicker
             value={quantity}
             heading="What sets {row.name}, beside L"
+            hasCustom={false}
             options={optionsFor(row, quantity)}
             onPick={(to) => to !== quantity && host.pick(row.index, quantity, to)}
           />
-          {@render field(view)}
+          <!-- gm/ID reads as a plain number, as an analog designer says it. -->
+          {@render field(view, { hasUnit: quantity !== GM_ID })}
         </span>
       {/each}
       {#if !row.width && !row.setBy.length}<span class="tie">the circuit</span>{/if}
@@ -236,8 +295,8 @@
         <FileValue what={`${q} of ${row.name}`} value={undefined} /></span
       >
     {/each}
-    {#if typeof row.length !== 'string'}{@render below(row.length.id)}{/if}
-    {#each row.setBy as { field: view } (view.id)}{@render below(view.id)}{/each}
+    {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
+    {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
     {@render below(
       idOf([...row.path, 'W']),
       row.setBy.some((s) => s.quantity === 'W'),
@@ -258,12 +317,23 @@
   </div>
 {/snippet}
 
-<!-- The message of a field, on a line of its own under the row. -->
+<!-- The message of a row or a field, on a line of its own under the row. -->
 {#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.has(id)}<div
       class="below"
     >
       {@render message(id)}
     </div>{/if}{/snippet}
+
+<!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
+{#snippet under({ id, range, unit }: FieldView, isSetBy = false)}
+  {#if range}<div class="below between" class:ofsetby={isSetBy} data-range>
+      between {@render field(range.min, { hasUnit: false })} and
+      {@render field(range.max, { hasUnit: false })}
+      <span class="unit">{unit}</span>
+    </div>{/if}
+  {@render below(id)}
+  {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
+{/snippet}
 
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
@@ -280,7 +350,7 @@
     </span>
     {@render field(row.field)}
     <span class="range">
-      <span class="narrow">must work over</span>
+      {#if row.rangePath}<span class="narrow">must work over</span>{/if}
       {#if row.range}
         {@render field(row.range.min, { hint: row.field.text, hasUnit: false })} to
         {@render field(row.range.max, { hint: row.field.text })}
@@ -290,7 +360,7 @@
           onclick={() => host.open(row.rangePath!)}>+ range</button
         >{/if}
     </span>
-    {@render below(row.field.id)}
+    {@render under(row.field)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
       <div class="below">
@@ -337,7 +407,7 @@
               /></label
             >
           {/if}
-          {@render below(row.field.id)}
+          {@render under(row.field)}
           {@render below(idOf(row.path), row.field.id === idOf(row.path))}
         </div>
       {/each}
@@ -360,7 +430,7 @@
           <div class="row vrow" data-row={idOf(view.path.slice(0, 2))}>
             <span class="ename">{@html view.labelHtml}</span>
             {@render field(view)}
-            {@render below(view.id)}
+            {@render under(view)}
           </div>
         {/each}
       {/if}
@@ -448,12 +518,12 @@
             {@render nameButton(id, escapeHtml(row.name), 'Rename')}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
+              {@const { number, text, state } = row.outside.field}
               <span class="value"
-                >{#if row.outside.field.text}{row.outside.field.text}
-                  {row.outside.field.unit}{:else}<FileValue
-                    what={voltage}
-                    value={undefined}
-                  />{/if}</span
+                ><FileValue
+                  what={voltage}
+                  value={state === 'typed' ? { html: escapeHtml(number ?? text) } : undefined}
+                /></span
               >
             {:else}
               <span class="value"
@@ -465,7 +535,7 @@
               >
             {/if}
             <span class="gives">{row.outside?.word ?? ''}</span>
-            {#if row.field}{@render below(row.field.id)}{/if}
+            {#if row.field}{@render under(row.field)}{/if}
             {#if editing === id}
               <div class="below">
                 <PartForm
@@ -494,7 +564,7 @@
             {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
               >{/if}
             <span class="gives">{row.between}</span>
-            {#if row.field}{@render below(row.field.id)}{/if}
+            {#if row.field}{@render under(row.field)}{/if}
             {@render below(id)}
             {#if editing === id}
               <div class="below">
@@ -551,7 +621,7 @@
               {#each row.fields as view (view.id)}
                 <span class="param">{@html qLabel(String(view.path[3]))} {@render field(view)}</span
                 >
-                {@render below(view.id)}
+                {@render under(view)}
               {/each}
             </span>
           </div>
@@ -571,6 +641,9 @@
   .left,
   .right {
     display: contents;
+  }
+  .before {
+    margin-bottom: var(--s-3);
   }
   section {
     container-type: inline-size;
@@ -600,6 +673,7 @@
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    min-height: 1.25rem;
     margin: 0;
     padding-bottom: var(--s-1);
     font: var(--t-head);
@@ -716,7 +790,30 @@
     grid-column: 1 / -1;
   }
   .trow .below {
-    padding-left: 3.25rem;
+    grid-column: 2 / -1;
+  }
+  .trow .ofsetby {
+    grid-column: 3 / -1;
+  }
+  .fieldcell {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .note {
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .note .link {
+    font: inherit;
+  }
+  .between {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1);
+    padding-bottom: var(--s-1);
+    color: var(--muted);
   }
   .value {
     text-align: right;
@@ -783,8 +880,13 @@
     .trow {
       grid-template-columns: 2.75rem repeat(2, minmax(0, 1fr));
     }
-    .trow .setby {
+    .trow .setby,
+    .trow .ofsetby {
       grid-column: 2 / -1;
+    }
+    /* The numbers come after everything that belongs to a field. */
+    .trow .value {
+      order: 1;
     }
     .trow .value {
       grid-column: auto;

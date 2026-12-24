@@ -24,6 +24,7 @@ import {
   QUANTITIES,
   type FileBlock,
   type FileCheck,
+  type FileChoice,
   type FileElement,
   type FileEquation,
   type FileParam,
@@ -178,12 +179,15 @@ export function withoutUnread(file: FileSheet, name: string | undefined): FileSh
   return definition && readsOf(file, name!) === 0 ? withEntry(file, definition, undefined) : file;
 }
 
-/** The sheet with a value of its own in the field at `path`. Without `value` it is open. */
+/** What a designer typed in the field of a number: the number, `find`, or nothing. */
+export type TypedValue = Pick<TypedNumber, 'units'> & Pick<FileChoice, 'value'>;
+
+/** The sheet with a value of its own in the field at `path`. Without `value` it is empty. */
 export function withNamed(
   file: FileSheet,
   path: EntryPath,
   field: Field,
-  { value, units }: Partial<TypedNumber> = {},
+  { value, units }: TypedValue = {},
 ): FileSheet {
   const definition = entryOf(file, 'value', ownName(file, path, field));
   const { label, note } = (definition ? at(file, definition) : {}) as Partial<FileParam>;
@@ -209,9 +213,9 @@ export function withFieldNames(file: FileSheet, names: readonly (string | undefi
   return withRenamed(file, { value: to });
 }
 
-/** The value with another number, or open. What the tool found for it no longer counts. */
-export const withNumber = (param: FileParam, { value, units }: Partial<TypedNumber>): FileParam =>
-  stated(Object.entries({ ...param, ...units, value, found: undefined })) as unknown as FileParam;
+/** The value with another number, with `find`, or empty. */
+export const withNumber = (param: FileParam, { value, units }: TypedValue): FileParam =>
+  stated(Object.entries({ ...param, ...units, value })) as unknown as FileParam;
 
 /** The unit of a number that has no name of its own, or undefined for a key that holds no number. */
 export function unitsOfNumber(file: FileSheet, path: EntryPath): UnitOf | undefined {

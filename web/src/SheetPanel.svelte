@@ -1569,9 +1569,16 @@
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
    *  leads to its row. */
   async function goToField(id: string): Promise<void> {
+    // A field that was opened just now is not on the page yet.
+    await tick();
     const field = inSheet('data-field', id);
     await showRow(field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id));
     field?.focus({ preventScroll: true });
+  }
+  /** The same as a click in the field, which also opens the list of an empty one. */
+  async function clickField(id: string): Promise<void> {
+    await goToField(id);
+    inSheet('data-field', id)?.click();
   }
 
   // ── What the header says: the verdict of the sheet over every point, and the count of the points
@@ -4740,7 +4747,19 @@
       <div class="shead">
         <div class="stitle">
           {@render picker()}
-          <strong>{cfg.title}</strong>
+          {#if file}
+            <input
+              class="filetitle"
+              type="text"
+              aria-label="Title of the sheet"
+              value={file.title}
+              onchange={(e) => {
+                const title = e.currentTarget.value.trim();
+                if (title) host.make(sheetFile.setKey(file, ['title'], title));
+                else e.currentTarget.value = file.title;
+              }}
+            />
+          {:else}<strong>{cfg.title}</strong>{/if}
           <!-- The verdict of the sheet over every point that is checked, then the count of the points
          that comply, with the ones that could not be answered and the ones never run counted apart. -->
           {#if firstRun}
@@ -4916,7 +4935,7 @@
                 >{verdictPlace}{/snippet}
               {#if openItems}{@render word()}<OpenItems
                   {...openItems}
-                  onGo={goToField}
+                  onGo={clickField}
                 />{:else if byValues}<span class="lv">{@render word()}</span>
                 {@render lineValues()}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
                   class="lv">{@render word()}</span
@@ -5053,7 +5072,14 @@
       hidden={tab !== 'design'}
       data-pane="design"
     >
-      {#if rows}<FileDesign {host} {rows} widths={imported?.widths} before={cornerControl} />{:else}
+      {#if rows}<FileDesign
+          {host}
+          {rows}
+          widths={imported?.widths}
+          devices={bench.options}
+          onGo={goToField}
+          before={cornerControl}
+        />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button
             type="button"
@@ -6303,6 +6329,23 @@
     font: var(--t-title);
     font-size: calc(1.25rem * var(--text-scale));
     line-height: 1.3;
+  }
+  /* The title of a sheet file can be typed in its place. It reads as a title until it is pointed at. */
+  .filetitle {
+    field-sizing: content;
+    max-width: 100%;
+    margin-left: calc(-1 * var(--s-1));
+    padding: 0 var(--s-1);
+    font: var(--t-title);
+    font-size: calc(1.25rem * var(--text-scale));
+    line-height: 1.3;
+    color: inherit;
+    background: none;
+    border-color: transparent;
+  }
+  .filetitle:hover,
+  .filetitle:focus {
+    border-color: var(--field-edge);
   }
   /* The picker is as wide as the sheet it shows, so a long title is never cut. */
   .stitle select.rm {
