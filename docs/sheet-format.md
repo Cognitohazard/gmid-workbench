@@ -2563,7 +2563,8 @@ then not within its tolerance is not found, and the verdict is undetermined, nev
 Two solved parameters that read each other are found as one pair. The engine searches one of them,
 the outer member, with the bracketed search of one unknown. At each trial value of the outer
 member, it searches for the inner member with its own bracketed search, and then reads the outer
-relation where the inner member landed. A node voltage goes outside, then a parameter in volts,
+relation where the inner member landed. Of two members in different sheets, the one in the sheet
+nearest the top goes outside. In one sheet, a node voltage goes outside, then a parameter in volts,
 then the first in the search order, because a designer selects the voltage of one node and
 calculates what follows from it. If that order finds nothing and proves nothing, the engine
 searches the pair once more with the roles swapped. The inner relation can have a root over part
