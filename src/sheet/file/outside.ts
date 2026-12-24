@@ -4,12 +4,13 @@
 //
 // Pure; zero DOM.
 
-import { isPair, isSupply, type PlacedTransistor } from '@gmid/circuit-drawing';
+import { isPair, isSupply } from '@gmid/circuit-drawing';
 import { flatCircuit } from '../flat';
 import type { LinedSheet } from '../lines';
 import { unionFind } from '../nodes';
 import { treeOf } from '../structure';
 import { GROUND, type SheetElement } from '../types';
+import { transistorsOf } from './bias';
 import { listOf } from './entries';
 import type { FileElement, FileSheet } from './form';
 
@@ -46,10 +47,7 @@ export interface OutsideWords {
 /** The words for what stands outside the circuit of a sheet. `lines` are those of `file`, with the
  *  transistors of its blocks. */
 export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
-  const { devices } = flatCircuit(treeOf(lines).levels.values());
-  const transistors = devices.flatMap(({ line: { polarity }, wires }): PlacedTransistor[] =>
-    polarity ? wires.map((nodes) => ({ polarity, nodes })) : [],
-  );
+  const transistors = transistorsOf(flatCircuit(treeOf(lines).levels.values()));
   const ports = new Set<unknown>(Array.isArray(file.ports) ? file.ports : []);
   const elements = (listOf(file, 'elements') as Partial<FileElement>[]).filter(
     (e): e is FileElement => e.kind !== undefined && Array.isArray(e.between),

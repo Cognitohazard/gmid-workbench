@@ -6365,6 +6365,10 @@
   .filetitle:focus {
     border-color: var(--field-edge);
   }
+  /* The row above clips what stands outside it. */
+  .filetitle:focus-visible {
+    outline-offset: -2px;
+  }
   /* The picker is as wide as the sheet it shows, so a long title is never cut. */
   .stitle select.rm {
     font: inherit;

@@ -32,6 +32,8 @@ import type {
 import { unionFind } from '../nodes';
 import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
 import { GROUND, isConstantName, TERMINALS } from '../types';
+import { biasSources } from './bias';
+import { add } from './change';
 import {
   FILE_VERSION,
   type Expression,
@@ -41,6 +43,7 @@ import {
   type FileSized,
   type FileUnsupported,
 } from './form';
+import { readSheet } from './read';
 import { componentField, freeName, namedValue, quantityField, type Field } from './typed';
 
 export interface FromNetlistOptions {
@@ -478,8 +481,9 @@ function namesOf(
     const { line, text } = at ?? {};
     if (name !== own && line !== undefined && text !== undefined) {
       const it = what === 'node' ? `Node ${written}` : written;
+      const constant = CONSTANT_LABELS[own]?.replace(/^(?=\w)/, 'the ');
       const why = isConstantName(own)
-        ? `${own} means ${CONSTANT_LABELS[own]} in an equation`
+        ? `${own} means ${constant} in an equation`
         : `another ${what} has the name ${own}`;
       note({ line, text }, `${it} is ${name} in the sheet, because ${why}.`);
     }
@@ -639,6 +643,18 @@ function transistorsIn(
   return { sized, stated };
 }
 
+/** The sheet with a current source of the test bench at each port that waits for a bias current. A
+ *  designer has a current there, and its value is left to set. */
+function withBiasSources(file: FileSheet): FileSheet {
+  const { lines } = readSheet(file);
+  let next = file;
+  for (const source of lines ? biasSources(file, lines) : []) {
+    const change = add(next, 'elements', source);
+    if ('file' in change) next = change.file;
+  }
+  return next;
+}
+
 /** The new sheet of a circuit without open questions. */
 function sheetOf(
   drawing: Drawing,
@@ -676,7 +692,7 @@ function sheetOf(
     headroom: HEADROOM,
     checks: [],
   };
-  return { file, stated };
+  return { file: withBiasSources(file), stated };
 }
 
 /** A new sheet from the text of a SPICE netlist, with everything that the designer has to know of it. */

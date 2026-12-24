@@ -9,12 +9,12 @@ const SCREENS = 'e2e/__screens__';
 const [N, P] = ['sky130_fd_pr__nfet_01v8', 'sky130_fd_pr__pfet_01v8'];
 
 /** The synthetic device under the name of a device of a process. */
-const table = (device: string, type: 'n' | 'p') => ({
+const table = (device: string, type: 'n' | 'p', pdk = 'sky130A') => ({
   name: `${device}.mostab.csv`,
   mimeType: 'text/csv',
   buffer: Buffer.from(
     readFileSync('e2e/fixtures/demo-few-steps.mostab.csv', 'utf8')
-      .replace(/^# device: .*$/m, `# device: ${device}\n# pdk: sky130A`)
+      .replace(/^# device: .*$/m, `# device: ${device}\n# pdk: ${pdk}`)
       .replace(/^# polarity: .*$/m, `# polarity: ${type}`),
   ),
 });
@@ -30,6 +30,8 @@ const sheet = (page: Page): Locator => page.locator('.sheet:visible');
 const model = (page: Page, name: string): Locator =>
   screen(page).locator(`[data-netlist-model="${name}"]`);
 const make = (page: Page): Locator => screen(page).locator('[data-netlist-make]');
+const title = (page: Page): Locator => sheet(page).getByLabel('Title of the sheet');
+const addButton = (page: Page): Locator => page.getByRole('button', { name: '+ sheet' });
 const undo = (page: Page): Locator => sheet(page).getByRole('button', { name: 'Undo' });
 const widthsLink = (page: Page): Locator => sheet(page).locator('[data-take-widths]');
 
@@ -76,6 +78,7 @@ test('a netlist that says everything opens as a sheet, and Undo takes it back', 
   await loadProcess(page);
   await openNetlist(page, 'amp_tb.spice', AMPLIFIER);
   await expect(sheet(page).locator('.shead')).toContainText('amp');
+  await expect(title(page)).toBeFocused();
   await expect(screen(page)).toHaveCount(0);
   await page.screenshot({ path: `${SCREENS}/netlist-import-sheet.png` });
 
@@ -86,6 +89,7 @@ test('a netlist that says everything opens as a sheet, and Undo takes it back', 
   await expect(widthsLink(page)).toBeVisible();
   await undo(page).click();
   await expect(page.locator('[data-empty="no-sheets"]')).toBeVisible();
+  await expect(addButton(page)).toBeFocused();
 });
 
 test('Undo of a new sheet shows the sheet from before, and a changed one keeps its steps', async ({
@@ -122,6 +126,7 @@ test('a model without a table is asked about, and the next netlist takes the sam
   await loadDemoPair(page);
   await openNetlist(page, 'buf.sp', UNKNOWN);
   await expect(model(page, 'nch').locator('[data-guess]')).toHaveText('type guessed from the name');
+  await expect(model(page, 'nch').locator('select')).toBeFocused();
   await expect(model(page, 'power_sw').locator('option:checked')).toHaveText('NMOS or PMOS?');
   await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(make(page)).toHaveAccessibleDescription('power_sw: NMOS or PMOS?');
@@ -145,6 +150,7 @@ test('a model without a table is asked about, and the next netlist takes the sam
   await expect(model(page, 'nch').locator('option:checked')).toHaveText('NMOS · no table');
   await screen(page).locator('[data-netlist-cancel]').click();
   await expect(sheet(page).locator('.shead')).toContainText('buf');
+  await expect(addButton(page)).toBeFocused();
 
   // Settings lists each remembered table and forgets it.
   await openSettings(page, 'stored');
@@ -195,17 +201,65 @@ test('the circuit, the unit and the finger width are asked where nothing decides
   expect(values).toEqual(expect.arrayContaining(['500 n', '8 µ', '32 µ']));
 });
 
-test('a line that is not read is shown, and the sheet can be made at once', async ({ page }) => {
+test('a table that is loaded after the import is the one of the transistors that name it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await openNetlist(page, 'inv.sp', [
+    '.subckt inv in out vdd vss',
+    'M1 out in vss vss nch L=1u W=4u',
+    '.ends',
+  ]);
+  await expect(model(page, 'nch').locator('option:checked')).toHaveText('NMOS · no table');
+  await make(page).click();
+  const form = async (): Promise<Locator> => {
+    const row = sheet(page).locator('[data-row="transistors.0"]');
+    await row.getByRole('button', { name: 'M1', exact: true }).click();
+    return row.getByLabel('table');
+  };
+  await expect((await form()).locator('option:checked')).toHaveText('nch (not loaded)');
+  await page.keyboard.press('Escape');
+  await page.locator('.load input[type=file]').setInputFiles([table('nch', 'n', 'fab28')]);
+  await confirmImport(page);
+  await expect((await form()).locator('option:checked')).toHaveText('nch · fab28');
+});
+
+test('a line that is not read is shown, and it stays in Details of the sheet', async ({ page }) => {
   await loadProcess(page);
   await openNetlist(page, 'amp.sp', [
     ...AMPLIFIER.slice(0, -3),
+    'R9 OUT q 1k',
+    'C9 q GND 1p',
     'Y7 OUT GND weird',
     ...AMPLIFIER.slice(-3),
   ]);
   await expect(screen(page).locator('[data-not-read]')).toContainText('Y7 OUT GND weird');
   await expect(make(page)).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(make(page)).toBeFocused();
   await make(page).click();
   await expect(sheet(page).locator('.shead')).toContainText('amp');
+  const details = sheet(page).getByRole('tab', { name: /^Details/ });
+  await expect(details).toHaveText('Details · 1 not read, 1 note');
+  await details.click();
+  await expect(sheet(page).locator('[data-netlist-unread]')).toContainText('Y7 OUT GND weird');
+  await expect(sheet(page).locator('[data-netlist-notes]')).toContainText(
+    'Node q is q_2 in the sheet, because q means the elementary charge in an equation.',
+  );
+  await page.screenshot({ path: `${SCREENS}/netlist-import-details.png` });
+});
+
+test('a port with a bias diode has its current to set', async ({ page }) => {
+  await loadProcess(page);
+  await openNetlist(page, 'mirror.sp', [
+    '.subckt mirror ib out vss',
+    `XM1 ib ib vss vss ${N} L=1 W=4 nf=1`,
+    `XM2 out ib vss vss ${N} L=1 W=8 nf=1`,
+    '.ends',
+  ]);
+  const outside = sheet(page).getByRole('region', { name: 'Outside the circuit' });
+  await expect(outside).toContainText(/bias current\s*GND to ib/);
+  await expect(outside.getByLabel('bias current', { exact: true })).toHaveValue('');
 });
 
 test('the notes on a netlist are in Details, and a new sheet in the panel drops them', async ({
@@ -251,7 +305,7 @@ test('the menu of a new sheet works from the keyboard', async ({ page }) => {
   await expect(item('Single NMOS gm/ID sizing')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '+ sheet' })).toBeFocused();
+  await expect(addButton(page)).toBeFocused();
 });
 
 for (const scheme of ['light', 'dark'] as const)

@@ -8,8 +8,7 @@ function table(device: string, pdk?: string, type?: 'n' | 'p'): DeviceTable {
   return {
     id: { device, corner: 'tt', temp: 27, L: [] },
     meta: { pdk, polarity: type && { device: type }, extra: {} },
-    grid: { axes: [], size: 0 },
-    quantities: {},
+    grid: { axes: [], quantities: new Map() },
   } as unknown as DeviceTable;
 }
 const named = (device: string, pdk = '', polarity: 'n' | 'p' | 'unknown' = 'n'): string =>

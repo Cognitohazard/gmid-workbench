@@ -2,8 +2,10 @@
 // at last the promise that every text gives a sheet that reads, or a reason.
 
 import { describe, expect, it } from 'vitest';
+import { CONSTANT_LABELS } from '../../constants';
 import { REFS, loadLibrary, table } from '../library.fixtures';
 import { resolveSheetRefs, runSheet } from '..';
+import { countStatements } from '../count';
 import { standardProblems } from '../describe';
 import { sizedNetlist, spiceText } from '../spice';
 import type { SpiceModelFacts } from '../spiceprocess';
@@ -116,6 +118,8 @@ M5 ib ib vss vss nch W=1u L=1u
 M6 tail ib vss vss nch W=1u L=1u m=2
 .ends
 ${MODELS}`;
+/** The source that the sheet has at the port `ib` where nothing else brings the bias current. */
+const BIAS = { name: 'I_ib', kind: 'I', between: ['gnd', 'ib'], value: 'I_ib', testbench: true };
 
 describe('a test bench', () => {
   const bench = (text: string): FileSheet => sheet(`title\n${text}\n${OTA}`);
@@ -161,6 +165,7 @@ X1 inp inn out vdd vss ib ota`);
       expect(file.elements).toEqual([
         { name: 'V_inn_out', kind: 'V', between: ['inn', 'out'], value: 0, testbench: true },
         { name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 'CL', testbench: true },
+        BIAS,
       ]);
     }
   });
@@ -172,6 +177,7 @@ X1 inp inn out vdd vss ib ota`);
     expect(sheetOf(result).elements).toEqual([
       { name: 'L1', kind: 'V', between: ['out', 'inn'], value: 0, testbench: true },
       { name: 'C1', kind: 'C', between: ['inn', 'gnd'], value: 'C1', testbench: true },
+      BIAS,
     ]);
     expect(reasons(result)).toEqual([
       'L1 is a wire at DC, so the sheet has a source of 0 V in its place.',
@@ -185,6 +191,7 @@ X1 inp inn out vdd vss ib ota`);
     expect(file.elements).toEqual([
       { name: 'RL', kind: 'R', between: ['out', 'term'], value: 'RL', testbench: true },
       { name: 'Vt', kind: 'V', between: ['term', 'gnd'], value: 'Vt', testbench: true },
+      BIAS,
     ]);
     expect(file.imposed).toEqual({ inp: 'V2', vdd: 'V1', vss: 0 });
   });
@@ -213,7 +220,7 @@ ${MODELS}`);
 
   it('without ground has its reference at the wells, and its sources count from there', () => {
     const file = bench('V1 vdd vss 1.8\nV2 inp vss 1\nX1 inp inn out vdd vss ib ota');
-    expect([file.imposed, file.elements]).toEqual([{ inp: 'V2', vdd: 'V1', vss: 0 }, undefined]);
+    expect([file.imposed, file.elements]).toEqual([{ inp: 'V2', vdd: 'V1', vss: 0 }, [BIAS]]);
   });
 
   it('gives the voltages of the ports, and a source of the circuit stays with the circuit', () => {
@@ -252,7 +259,7 @@ ${MODELS}`);
       { circuit: 'ota' },
     );
     const file = sheetOf(result);
-    expect([file.elements, file.imposed]).toEqual([undefined, { vss: 0 }]);
+    expect([file.elements, file.imposed]).toEqual([[BIAS], { vss: 0 }]);
     expect(reasons(result)).toEqual([
       'The test bench has more than one circuit, so the sheet has ota alone.',
       'No node is at ground, so the sheet takes vss as 0 V.',
@@ -265,6 +272,40 @@ describe('a circuit by itself', () => {
     const result = sheetFromNetlist(OTA);
     expect(sheetOf(result).imposed).toEqual({ vss: 0 });
     expect(reasons(result)).toEqual(['No node is at ground, so the sheet takes vss as 0 V.']);
+  });
+
+  it('has a bias current to set at a port with a diode', () => {
+    const file = sheet(OTA);
+    expect(file.elements).toEqual([BIAS]);
+    expect(file.params!.at(-1)).toEqual({ name: 'I_ib', owner: 'spec', unit: 'A' });
+    const { left, tooMany } = countStatements(readSheet(file).lines!);
+    const places = left.map(({ at }) => `${at.list}/${at.name}`);
+    expect(tooMany).toEqual([]);
+    expect(places).toContain('params/I_ib');
+    expect(places).not.toContain('imposed/ib');
+    // At a p-channel diode the current leaves the circuit. The name of the source is a free one.
+    const mirror = sheet(`.subckt bias ib out vdd
+M1 ib ib vdd vdd pch W=1u L=1u
+M2 out ib vdd vdd pch W=1u L=1u
+I_ib out 0 1u
+.ends
+${MODELS}`);
+    expect(mirror.elements!.at(-1)).toMatchObject({ name: 'I_ib_2', between: ['ib', 'gnd'] });
+  });
+
+  it('has no such source where a part brings the current, or where no diode takes it', () => {
+    const at = 'M5 ib ib vss vss nch W=1u L=1u';
+    for (const lines of [
+      `${at}\nR1 vdd ib 10k`,
+      `${at}\nI1 vdd ib 10u`,
+      `${at}\nI1 ib vdd -10u`,
+      `${at}\nM7 ib x vdd vdd pch W=2u L=1u`,
+      `${at}\nQ1 ib x vdd bjt`,
+      'M5 y ib vss vss nch W=1u L=1u\nM7 y y vdd vdd pch W=2u L=1u',
+    ]) {
+      const { elements = [] } = sheet(OTA.replace(at, lines));
+      expect(elements.filter((e) => 'testbench' in e)).toEqual([]);
+    }
   });
 
   it('on the top level has its sources as given values, and its other parts as choices', () => {
@@ -338,9 +379,9 @@ R3 a_b 0 1k
 .ends
 ${MODELS}`);
     expect(reasons(result)).toEqual([
-      'Node k is k_2 in the sheet, because k means Boltzmann constant in an equation.',
+      'Node k is k_2 in the sheet, because k means the Boltzmann constant in an equation.',
       'M1 is M1_2 in the sheet, because another part has the name M1.',
-      'Node q is q_2 in the sheet, because q means elementary charge in an equation.',
+      'Node q is q_2 in the sheet, because q means the elementary charge in an equation.',
       'Node a_b is a_b_2 in the sheet, because another node has the name a_b.',
     ]);
     expect(result.notes.map((n) => n.text)).toEqual([
@@ -349,6 +390,16 @@ ${MODELS}`);
       'R1 q out 1k',
       'R3 a_b 0 1k',
     ]);
+    const constants = Object.keys(CONSTANT_LABELS);
+    const resistors = constants.map((c, i) => `R${i} ${c} 0 1k`);
+    const all = sheetFromNetlist(
+      ['title', 'M1 a a 0 0 nch W=1u L=1u', ...resistors, MODELS].join('\n'),
+    );
+    sheetOf(all);
+    expect(reasons(all).map((r) => r.replace(/.* means /, ''))).toEqual(
+      expect.arrayContaining(['π in an equation.', 'the temperature in an equation.']),
+    );
+    expect(reasons(all)).toHaveLength(constants.length);
   });
 
   it('names the model of each transistor only where a type has several', () => {

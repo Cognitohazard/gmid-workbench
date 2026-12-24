@@ -1403,7 +1403,9 @@ you press Escape or when the focus leaves it.
 `From a netlist…` opens the file picker at once, and the screen behind it also takes pasted text. When
 the netlist and the loaded tables say everything, the sheet opens in the Design tab without a
 question. The lengths, the pairs, the mirrors, the components and the sources of the testbench are then
-filled in, and the line under the title names what is left to set.
+filled in, and the line under the title names what is left to set. A port with a diode-connected
+transistor and no source gets a bias current without a value, because a designer has a current there and
+not a voltage.
 
 The screen of the import stays (`NetlistScreen.svelte`) when the netlist leaves something to the
 designer:
@@ -1415,16 +1417,20 @@ designer:
 - A line that can hold a part or a value was not read. `Make the sheet` works at once, because the
   screen only has to show the line. Commands of a simulation never open the screen.
 
+The focus goes to the first question without an answer, and to `Make the sheet` when none is open. It goes
+to the title of a new sheet, and back to `+ sheet` after Cancel and after Undo of the import.
+
 The text of the netlist stands beside the questions, and below 760 px above them. The text that no part
 of the sheet comes from is grey. The lines of a model light up while the pointer or the focus is on
 the row of that model.
 
 Each model has one list of the loaded tables, grouped by NMOS and PMOS. A model takes the table with its
 name without a question. A type that only the name of the model tells is used, and
-`type guessed from the name` stands under it. `no table` leaves the transistors without results, and
-the sheet asks for that table by its name. A model that the file calls as a subcircuit also has the
-entry `not a transistor`. A field without an answer has the dashed edge of an open field, and the reason
-of the disabled `Make the sheet` names it.
+`type guessed from the name` stands under it. `no table` leaves the transistors without results. A table
+with the name of the model that is loaded later gives them, where its type and its process agree and no
+other table can be meant. A model that the file calls as a subcircuit also has the entry
+`not a transistor`. A field without an answer has the dashed edge of an open field, and the reason of the
+disabled `Make the sheet` names it.
 
 The browser keeps the table that you picked for a model, so the next netlist takes it too. Settings
 lists these tables under Stored data, each with its own delete button. The browser keeps nothing of
@@ -1435,9 +1441,11 @@ These things go with the new sheet until the page loads again:
 - Undo takes the sheet back after the last change is taken back, and it shows the sheet from before.
 - `take W from the netlist` stands beside `+ transistor` while no transistor has a size. It fills in
   the widths, so the sheet calculates the circuit as the netlist has it.
-- What the reader says about lines that it used stands in Details, under the name of the file. The label
-  of the tab counts these notes. They never open the screen of the import, because no answer to them
-  is needed.
+- Details lists the lines that were not read under `Not read`. What the reader says about the other lines
+  follows under the name of the file, and the label of the tab counts both. These notes never open the
+  screen of the import, because no answer to them is needed.
+- One note covers all transistors with the same cause. A note also tells each name that the sheet had to
+  change, such as `q_2` for a node `q`, because `q` means the elementary charge in an equation.
 
 ### Export, empty screens, import and settings
 

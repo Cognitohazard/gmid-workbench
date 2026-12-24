@@ -2,6 +2,7 @@
 // makes to it, the count of its statements, and what its connections tell. It is one name of the public
 // API, `sheetFile`, because its functions have short names such as `add` and `remove`.
 
+export { biasSources } from './bias';
 export {
   add,
   remove,
