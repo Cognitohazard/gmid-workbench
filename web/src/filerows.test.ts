@@ -413,6 +413,22 @@ describe('an empty field that nothing sets', () => {
     expect(listOf(given, vinnOf(given))).toEqual(['V(out) sets V(vinn).', 'find']);
   });
 
+  it('names a block whose sheet the file does not have', () => {
+    const { params, imposed } = open;
+    const file: FileSheet = {
+      ...open,
+      sheets: undefined,
+      params: [...params!, { name: 'V_b', owner: 'choice', unit: 'V' }],
+      imposed: { ...imposed, vbn: 'V_b' },
+    };
+    const rows = rowsOf(file);
+    const { field } = rows.outside.find(({ path }) => path[1] === 'vbn')!;
+    expect(listOf(rows, field)).toEqual([
+      'bias can set V(vbn), but its sheet is not in this file.',
+      'find',
+    ]);
+  });
+
   it('gives its place to the field where the designer types instead', () => {
     const VOUT = ['required', 'V(VOUT)'];
     const found = typed(complete, [R1, 'find']);
@@ -544,6 +560,12 @@ describe('a mirror ratio to find', () => {
     ]);
     const ranged = rowsOf(typed(change.file, [range!.min.path, '1'], [range!.max.path, '8']));
     expect([ranged.left, factorOf(ranged).range!.max.text]).toEqual([[], '8']);
+  });
+
+  it('stays the ratio of a mirror when it is typed as a division', () => {
+    const { file } = sheetFile.typeFactor(complete, 1, '3/2') as { file: FileSheet };
+    const [kind, , m9] = transistors(rowsOf(file));
+    expect([kind, m9]).toEqual(['current mirror:', 'M9, as M0, W is 3/2 x M0']);
   });
 
   it('shows its number, and not its name', () => {

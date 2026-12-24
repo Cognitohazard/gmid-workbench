@@ -788,7 +788,10 @@ export function sanitizeDashboard(
   // a sheet panel cannot be one here, and is said like a loss.
   const sheets: Panel[] = [];
   if (o.sheets !== undefined && !Array.isArray(o.sheets)) lost?.push('sheets');
+  // The shown sheet stays the same one where a sheet before it can't be read.
+  let shown = o.activeSheet;
   for (const [si, p] of (Array.isArray(o.sheets) ? o.sheets : []).entries()) {
+    if (si === o.activeSheet) shown = sheets.length;
     const panel = panelOf(p, `sheets[${si}]`);
     // A panel that is not a sheet has no place in the list. An unknown render was recorded by
     // panelOf already; a chart or a table is said here.
@@ -799,12 +802,12 @@ export function sanitizeDashboard(
   }
   sheets.push(...fromTabs);
   const at = o.activeTab;
-  const as = o.activeSheet;
   return {
     tabs,
     activeTab: typeof at === 'number' && at >= 0 && at < tabs.length ? Math.floor(at) : 0,
     sheets,
-    activeSheet: typeof as === 'number' && as >= 0 && as < sheets.length ? Math.floor(as) : 0,
+    activeSheet:
+      typeof shown === 'number' && shown >= 0 && shown < sheets.length ? Math.floor(shown) : 0,
     // A layout stored before sheets had their own view opens on them where it moved some there.
     ...(typeof o.view === 'string' && ['viewer', 'sizer', 'sheets', 'picker'].includes(o.view)
       ? { view: o.view as Dashboard['view'] }
