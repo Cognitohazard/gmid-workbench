@@ -5,6 +5,7 @@
 // evaluation; the rest is evaluated as usual. Pure and table-free: it reads one report.
 
 import { nodeOfName } from '../expr';
+import type { NetlistAbout } from '../types';
 import type { StatementPlace } from './relations';
 import {
   givenBy,
@@ -32,9 +33,10 @@ export const STRUCTURE = '';
  *    the value of that name;
  *  - `left`: statements that a sheet file still needs (countStatements);
  *  - `many`: statements of a sheet file of which one is too many (countStatements);
+ *  - `one-way`: a node of a sheet file whose currents all arrive, or all leave (NodeRule `stuck`);
  *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick. */
 export type StructureWhy =
-  'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate' | 'left' | 'many' | 'pick';
+  'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate' | 'left' | 'many' | 'one-way' | 'pick';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
@@ -57,6 +59,8 @@ export interface StructureFinding {
   /** For a sheet file, the places of the statements in it: those that are missing, or those of which one
    *  has to go, with the one to clear first at the start. */
   readonly statements?: readonly StatementPlace[];
+  /** For a node whose currents all flow one way: the node, and the transistors on it. */
+  readonly netlist?: NetlistAbout;
 }
 
 /** The finding that nothing determines the solved param `name`: its relation does not move with it. */

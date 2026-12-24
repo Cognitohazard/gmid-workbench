@@ -3,11 +3,13 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  countedIn,
   countStatements,
   type CountOptions,
   type StatementCount,
   type StatementPlace,
 } from '../count';
+import { structureMessage } from '../describe';
 import { REFS } from '../library.fixtures';
 import { convertSheet } from './convert';
 import { example } from './file.fixtures';
@@ -681,6 +683,44 @@ describe('a forgotten supply', () => {
     const elements = [...file.elements, C1];
     for (const ports of [file.ports, [...file.ports, 'y']])
       expect(countOf({ ...file, ports, elements })).toEqual(RIGHT);
+  });
+});
+
+describe('a node whose currents all flow one way', () => {
+  const SIZED = { L: 5e-7, W: 2e-6 };
+  const both: Drawn[] = [
+    ['m1', 'x', 'g1', 'gnd', SIZED],
+    ['m2', 'x', 'g1', 'gnd', SIZED],
+  ];
+  const file = circuit({ g1: 0.6 }, both, []);
+
+  it('needs a part, so no voltage is left to set', () => {
+    const { left, oneWay } = counted(file);
+    expect(left).toEqual([]);
+    expect(oneWay).toEqual([
+      { problem: 'one-way', wires: ['x'], devices: ['m1', 'm2'], way: 'out' },
+    ]);
+    const { lines } = readSheet(file);
+    expect(structureMessage(countedIn(lines!).findings)).toBe(
+      'The current of m1 and m2 leaves node x, but nothing brings it there. ' +
+        'Correct the nodes of the transistors there, or connect the part that brings the current.',
+    );
+  });
+
+  it('is complete with the part, or with a typed voltage', () => {
+    const load = { name: 'I1', kind: 'I', between: ['vdd', 'x'], value: 1e-5 };
+    for (const more of [{ elements: [load] }, { imposed: { ...file.imposed, x: 0.9 } }])
+      expect(counted({ ...file, ...more }).oneWay).toEqual([]);
+  });
+
+  it('waits for a voltage where one of the parts can bring current', () => {
+    const drawn = { name: 'I1', kind: 'I', between: ['x', 'gnd'], value: -1e-5 };
+    const [m1] = file.transistors;
+    const against = { ...file, transistors: [m1], elements: [drawn] };
+    expect(countOf(against).left).toEqual(['imposed/x']);
+    expect(counted({ ...against, elements: [{ ...drawn, value: 1e-5 }] }).oneWay).toHaveLength(1);
+    // Something outside can feed a port.
+    expect(countOf({ ...file, ports: [...file.ports, 'x'] }).left).toEqual(['imposed/x']);
   });
 });
 

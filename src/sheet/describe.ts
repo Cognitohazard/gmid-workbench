@@ -1747,6 +1747,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'duplicate':
     case 'left':
     case 'many':
+    case 'one-way':
     case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
@@ -1841,6 +1842,8 @@ function structureFix(f: StructureFinding): Line {
       const it = first ? placeLine(first) : names(f.names.slice(0, 1), 'and');
       return f.names.length > 1 ? t`Remove ${it}, or another one of them.` : t`Remove ${it}.`;
     }
+    case 'one-way':
+      return netlistFix(f.netlist!, [])!;
     case 'pick':
       return f.names.length > 1
         ? t`Give each of them a value, or a statement that sets it.`
@@ -1918,6 +1921,11 @@ function structureLines(p: StructureFinding): Line[] {
         return several
           ? t`One of ${places} is one too many, because the others already give it.`
           : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
+      case 'one-way':
+        return oneWayLine(
+          p.netlist!,
+          p.netlist!.devices!.map((d) => [nm(d)]),
+        );
       case 'pick':
         return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
     }
@@ -1935,6 +1943,10 @@ function structureLines(p: StructureFinding): Line[] {
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
 const distinctLines = (ls: readonly Line[]): Line[] =>
   ls.filter((l, k) => ls.findIndex((m) => lineText(m) === lineText(l)) === k);
+
+/** A node whose currents all flow one way, with the parts that carry them. */
+const oneWayLine = ({ wires = [], way }: NetlistAbout, parts: readonly Line[]): Line =>
+  t`The current of ${andLines(parts)} ${way === 'in' ? 'arrives at' : 'leaves'} node ${nm(wires[0])}, but nothing ${way === 'in' ? 'takes it from there' : 'brings it there'}.`;
 
 /** A problem of the netlist check, with the wires and the devices it is about. Its devices are
  *  named as the sheet at `at` (the item's path) names them: its own device as `givens`, a part by
@@ -1989,9 +2001,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
     case 'one-way':
-      return [
-        t`The current of ${andLines(parts)} ${n.way === 'in' ? 'arrives at' : 'leaves'} node ${wire}, but nothing ${n.way === 'in' ? 'takes it from there' : 'brings it there'}.`,
-      ];
+      return [oneWayLine(n, parts)];
     case 'unbalanced':
       return [
         t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
@@ -3029,6 +3039,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'duplicate':
     case 'left':
     case 'many':
+    case 'one-way':
     case 'pick':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }

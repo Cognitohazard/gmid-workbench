@@ -56,7 +56,8 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
 export type SourceValue = (source: FlatElement) => number | undefined;
 
 /** Whether a component carries a current either way, as the rest of the circuit asks. */
-const eitherWay = (c: NodeCurrent): boolean => 'element' in c && c.element.element.kind !== 'I';
+export const eitherWay = (c: NodeCurrent): boolean =>
+  'element' in c && c.element.element.kind !== 'I';
 
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
  *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,

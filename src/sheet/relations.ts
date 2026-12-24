@@ -5,7 +5,8 @@
 
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
-import { nodeRules, type NodeCurrent } from './balances';
+import type { NetlistAbout } from '../types';
+import { eitherWay, nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
 import {
   flatCircuit,
@@ -151,7 +152,11 @@ export class Relations {
   /** The relations of the statements that read a name which nothing defines, by their ids. A transistor
    *  names such a name itself, and so does a value or an equation. */
   readonly unread = new Map<string, Undefined>();
-  /** The relations that stand in for the statements in `missing`, by their ids. */
+  /** The nodes whose currents all flow one way, where no statement gives the voltage. */
+  readonly oneWay: NetlistAbout[] = [];
+  private readonly stuck = new Map<string, NetlistAbout>();
+  /** The relations that stand in for the statements in `missing` and for the parts that the nodes in
+   *  `oneWay` need, by their ids. */
   readonly absent = new Set<string>();
   /** The nodes that are fed from outside, or that only gates connect to, and that need a voltage and have
    *  none yet. */
@@ -391,6 +396,9 @@ export class Relations {
       if (w === GROUND) continue;
       const isBalanced = rule === 'balanced' && !loose.has(w);
       enter(w, isBalanced ? 'balanced' : 'fed');
+      const { sheet, name } = this.nodes.get(w)!;
+      if (rule === 'stuck' && !loose.has(w) && !currents.some(isAgainst))
+        this.stuck.set(w, oneWayAt(`${sheet}${name}`, currents));
       if (!isBalanced) continue;
       const reads = currents.map(currentId);
       const form = currents.reduce<Poly>(
@@ -464,7 +472,9 @@ export class Relations {
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
       if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
-        this.missing.push(at);
+        const about = this.stuck.get(w);
+        if (about && about.devices!.length > 1) this.oneWay.push(about);
+        else this.missing.push(at);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.add(`s:${w}`);
       } else if (!stated.has(id) && !this.driven.has(w) && !isCoupled) this.empty.set(w, at);
@@ -563,6 +573,21 @@ export class Relations {
       this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });
     }
   }
+}
+
+/** Whether a source is stated to carry its current against the way that the sheet draws it. */
+const isAgainst = (c: NodeCurrent): boolean =>
+  'element' in c && c.element.element.kind === 'I' && Number(c.element.element.value) < 0;
+
+/** A node whose currents all flow one way, with the transistors and the sources that carry them. */
+function oneWayAt(wire: string, currents: readonly NodeCurrent[]): NetlistAbout {
+  const flowing = currents.filter((c) => !eitherWay(c));
+  return {
+    problem: 'one-way',
+    wires: [wire],
+    devices: [...new Set(flowing.map((c) => ('device' in c ? c.device.name : c.terminal)))],
+    way: flowing[0].into > 0 ? 'in' : 'out',
+  };
 }
 
 /** The nodes of `partsIn` each sheet, by their names in the circuit. */

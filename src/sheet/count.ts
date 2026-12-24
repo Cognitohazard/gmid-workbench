@@ -7,6 +7,7 @@
 // is still to set in any case. A value that is marked for the tool to find counts as set. Pure; zero DOM.
 
 import { nodeVoltageName, type ExprNode } from '../expr';
+import type { NetlistAbout } from '../types';
 import { lineText, placeLine } from './describe';
 import type { Counted, StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
@@ -69,6 +70,9 @@ export interface StatementCount {
   readonly unread: readonly Undefined[];
   readonly tooMany: readonly TooMany[];
   readonly left: readonly LeftToSet[];
+  /** The nodes whose currents all flow one way, with the transistors on each. No voltage balances them, so
+   *  what is missing is a part and not a statement. */
+  readonly oneWay: readonly NetlistAbout[];
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
@@ -142,6 +146,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     unread: [...all.unread.values()],
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
     left: leftToSet(all, places, settled),
+    oneWay: all.oneWay,
     ...foundIn(all, finds, settled),
     noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
     open: new Set(decomposeGraph({ unknowns, relations: certain }).under),
@@ -150,7 +155,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
 
 /** What the count of a sheet finds, for the gate of its calculation (GateOptions.counted). */
 export function countedIn(sheet: LinedSheet): Counted {
-  const { unread, tooMany, left, found, choices, open } = countStatements(sheet);
+  const { unread, tooMany, left, oneWay, found, choices, open } = countStatements(sheet);
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
   return {
@@ -161,6 +166,12 @@ export function countedIn(sheet: LinedSheet): Counted {
         // A requirement on something that nothing defines is no reader of it.
         relations: names.includes(at.name) ? [] : [lineText(placeLine(at))],
         statements: [at],
+      })),
+      ...oneWay.map((netlist) => ({
+        why: 'one-way' as const,
+        names: netlist.wires!.map(nodeVoltageName),
+        relations: [],
+        netlist,
       })),
       ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
       ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
