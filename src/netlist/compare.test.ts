@@ -335,6 +335,19 @@ describe('ports', () => {
     });
     expect(isSameCircuit(r)).toBe(true);
   });
+
+  it('take a supply that has a MOS capacitor on it', () => {
+    const mirror = c.net.devices.find((d) => d.polarity === 'p')!;
+    const cap = {
+      ...mirror,
+      name: 'mcap',
+      placements: [{ d: 'vdd', g: 'out', s: 'vdd', b: 'vdd' }],
+    };
+    const more = { ...c, net: { ...c.net, devices: [...c.net.devices, cap] } };
+    const renamed = subcircuit(more, 'vinp vinn out vdd').replace(/\bvdd\b/g, 'avcc');
+    const vdd = compare(more, renamed).ports.find((p) => p.port === 'vdd');
+    expect(vdd).toEqual({ port: 'vdd', node: 'avcc', by: 'circuit', signal: false });
+  });
 });
 
 describe('a circuit that fits in more than one way', () => {

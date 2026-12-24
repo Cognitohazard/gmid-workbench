@@ -126,6 +126,19 @@ describe('the nodes that something outside connects to', () => {
     expect([...c.grounds]).toEqual(['gnd', 'vss']);
   });
 
+  it('are a supply with a MOS capacitor on it', () => {
+    const parts = {
+      M1: 'n out in gnd gnd',
+      M2: 'p out vb vdd vdd',
+      MC1: 'p vdd out vdd vdd',
+      MC2: 'n gnd out gnd gnd',
+    };
+    const c = draw(parts, ['in', 'vb', 'out', 'vdd']);
+    expect([...c.supplies]).toEqual(['vdd']);
+    expect([...c.grounds]).toEqual(['gnd']);
+    expect(c.ports.get('out')).toEqual({ input: false });
+  });
+
   it('are no supply where a resistor only takes the current of an output to ground', () => {
     const c = draw({ M1: 'p out in vdd vdd', RL: 'R out gnd', RP: 'R vdd pull' }, [
       'vdd',
