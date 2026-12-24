@@ -456,7 +456,7 @@ export function openCircuit(asked: Asked): Circuit {
   let tree = byNames.get(key);
   if (!tree) {
     const at = (path: string): CircuitLevel | undefined => levels.levels.get(path);
-    tree = new SheetTree(asked.doc, {
+    tree = new SheetTree(origin, {
       lineAt: (path, line) => at(path)?.line ?? line,
       columns: (path) => {
         const names = at(path)?.names;
@@ -472,6 +472,25 @@ export function openCircuit(asked: Asked): Circuit {
   }
   return { ...levels, tree, graph: tree.graph };
 }
+
+/** A sheet from a file with the values that its wiring needs a search for (SheetTree.searches) beside its
+ *  own values, in each sheet of the tree. */
+export function withSearches(asked: Asked): LinedSheet {
+  if (!asked.doc.fromFile) return asked.doc;
+  const { searches } = openCircuit(asked).tree;
+  const within = (doc: LinedSheet, path: string): LinedSheet => {
+    const found = searches.get(path) ?? [];
+    const below = mapMembers(doc, (b) =>
+      isLine(b) || !b.doc ? b : { ...b, doc: within(b.doc, `${path}${b.name}${PATH_SEP}`) },
+    );
+    const others = doc.params.filter((p) => !found.some(({ name }) => name === p.name));
+    return found.length ? { ...below, params: [...others, ...found] } : below;
+  };
+  const out = within(asked.doc, '');
+  if (out !== asked.doc) sameStructure(out, asked.doc);
+  return out;
+}
+
 const TREES = new WeakMap<
   LinedSheet,
   { readonly refused: boolean; readonly byNames: Map<string, SheetTree> }

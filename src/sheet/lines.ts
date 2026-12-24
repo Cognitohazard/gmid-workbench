@@ -131,6 +131,8 @@ export interface UnsupportedPart {
 
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
+  /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
+  readonly fromFile?: true;
   params: LinedVar[];
   readonly transistors: readonly TransistorLine[];
   readonly blocks: readonly LinedBlock[];
@@ -262,7 +264,7 @@ export function mapMembers(
 /** A place where names are read: a sheet, or a transistor line, whose entries are read by name. */
 export interface Place {
   readonly title: string;
-  readonly params: readonly SheetVar[];
+  readonly params: readonly LinedVar[];
   readonly equations: readonly SheetEquation[];
   readonly checks: readonly SheetCheck[];
   readonly provides: readonly string[];
@@ -272,7 +274,12 @@ export interface Place {
   readonly members: readonly Member[];
 }
 
-const EVERY_QUANTITY: readonly string[] = [...DEVICE_NAMES];
+const EVERY_QUANTITY: ReadonlySet<string> = new Set([...DEVICE_NAMES, 'L']);
+
+/** Whether a transistor has a quantity of that name. The length has the name `L` only on a line that is
+ *  in the names of its sheet, because a sheet of one transistor names its length itself. */
+export const isQuantity = (line: TransistorLine, name: string): boolean =>
+  (inNamesOfSheet(line) ? EVERY_QUANTITY : DEVICE_NAMES).has(name);
 
 const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
 
@@ -286,7 +293,7 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
           equations: [],
           checks: [],
           // A line that comes from no sheet of its own gives everything that a transistor has.
-          provides: at.block ? (at.block.doc.provides ?? []) : EVERY_QUANTITY,
+          provides: at.block ? (at.block.doc.provides ?? []) : [...EVERY_QUANTITY],
           line: at,
           members: [],
         }
@@ -367,6 +374,10 @@ export function coveredBy(
  *  sheet states them in the names of its entries. */
 export const inNamesOfSheet = (line: TransistorLine): boolean =>
   line.name !== '' && line.block === undefined;
+
+/** Whether the circuit gives what the line of a transistor leaves out. */
+export const isOpenLine = (line: TransistorLine): boolean =>
+  inNamesOfSheet(line) && BINDABLE.filter((k) => line.states[k] !== undefined).length < 2;
 
 /** The transistor of a member: the line, or the own transistor of the block's sheet. */
 export const transistorOf = (member: Member): TransistorLine | undefined => {

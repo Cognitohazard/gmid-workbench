@@ -32,6 +32,7 @@ import {
   idealBiasOf,
   idealBiasOnGate,
   isLine,
+  isOpenLine,
   mapMembers,
   ownLine,
   placeOf,
@@ -361,7 +362,7 @@ function holdLine(
     // Declared on its wire: the gate stays there and the current follows — (W, vgs), read.
     delete states.id;
     states.vgs = vgs;
-  } else if (id === undefined) {
+  } else if (id === undefined && !isOpenLine(line)) {
     states.id = numbered(report.id);
     assumedSource.push(blockPath(path));
   }

@@ -594,8 +594,18 @@ export function configEligibility(
  */
 function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): string[] {
   const p = exprProvenance(doc, level, expr);
+  const { levels } = treeOf(doc);
+  /** Whether a name is read from a block whose sheet is missing, which is reported for the block. */
+  const isMissing = (name: string): boolean => {
+    const own = name.lastIndexOf(PATH_SEP) + 1;
+    const of = splitProvide(name.slice(own))?.[0];
+    const { members = [] } = levels.get(name.slice(0, own)) ?? {};
+    return members.some((m) => m.name === of && !belowOf(m));
+  };
   return [
-    ...p.unresolved.map((name) => refusalText({ reason: 'unresolved', name })),
+    ...p.unresolved.flatMap((name) =>
+      isMissing(name) ? [] : [refusalText({ reason: 'unresolved', name })],
+    ),
     ...p.crossings.analysis.map((name) => refusalText({ reason: 'analysis', name })),
   ];
 }
@@ -629,10 +639,15 @@ const sheetsOf = (sheet: LinedSheet): PlaceAt<LinedSheet>[] =>
  */
 export function netlistRefused(sheet: LinedSheet): boolean {
   const refused = (ws: readonly QAWarning[]): boolean => ws.some((w) => w.severity === 'error');
+  // In a sheet file, the count of the statements names a node that has no voltage, whether it has one
+  // terminal or a feedback loop has to hold it. The rest of the circuit is still calculated.
+  const isCounted = ({ about, location }: QAWarning): boolean =>
+    location === 'feedback' || (about?.kind === 'netlist' && about.problem === 'one-terminal');
   return (
     sheetsOf(sheet).some(
       ({ at }) =>
-        (formatOf(at) === 2 && refused(nodesProblems(at))) ||
+        (formatOf(at) === 2 &&
+          refused(nodesProblems(at).filter((w) => !at.fromFile || !isCounted(w)))) ||
         refused(oldFormProblems(at).filter((w) => w.rule === 'sheet-nodes')) ||
         refused(composedWiringProblems(at)),
     ) ||

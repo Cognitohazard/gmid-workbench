@@ -20,7 +20,7 @@ function between(one: FileSheet, other: FileSheet): string[] {
 const against = (over: Parameters<typeof amplifier>[0]): string[] =>
   between(amplifier(), amplifier(over));
 
-const { params, equations, checks, transistors } = amplifier() as Required<FileSheet>;
+const { params, equations, checks, transistors, imposed } = amplifier() as Required<FileSheet>;
 const [M1, M2] = transistors;
 
 /** The sheet with the entries of each list in the other order. */
@@ -138,7 +138,7 @@ describe('the list of differences', () => {
     expect(
       against({
         ports: ['vdd', 'in', 'out', 'bias'],
-        imposed: { vdd: 'VDD', out: 0.9 },
+        imposed: { ...imposed, out: 0.9 },
         required: { 'V(out)': 'V_out' },
         feedback: { out: 'in' },
         params: params.map((p) =>
