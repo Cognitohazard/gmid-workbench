@@ -141,6 +141,8 @@ export interface GateOptions {
    *  it waits on. An example is the current of a part that is not supported, by the path of its sheet and
    *  its name. What reads one of them waits on the same. */
   readonly without?: ReadonlyMap<string, Origin>;
+  /** The first transistor that has no table, so the graph has no relation of it. */
+  readonly noTable?: Origin;
 }
 
 /** What the gate withholds at one level, and why. */
@@ -344,7 +346,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       const solved = r.relations.flatMap((x) => (x.determines === null ? [`p:${x.about}`] : []));
       if (names.length) {
         for (const u of [...unset(new Set()), ...solved]) unsearched.add(u);
-        add({ why: 'under', names, relations: [] }, unsearched);
+        if (opts.noTable) for (const u of reachedFrom(unsearched)) withheld.set(u, opts.noTable);
+        else add({ why: 'under', names, relations: [] }, unsearched);
       }
     }
     if (!found.length) continue;
