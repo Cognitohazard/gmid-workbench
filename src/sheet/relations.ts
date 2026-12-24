@@ -488,9 +488,11 @@ export class Relations {
   }
 
   /** The unknowns that have no value before the designer sets something more. A V_GS from a gm/ID waits
-   *  for the other two voltages of the transistor too. */
+   *  for the other two voltages of the transistor too. What only waits for a part that is not supported
+   *  is none of them, so the balance at such a part counts. */
   waiting(): ReadonlySet<string> {
-    const all = [...this.laws, ...this.algebra, ...this.statements, ...this.known];
+    const { laws, unbalanced, algebra, statements, known } = this;
+    const all = [...laws, ...unbalanced, ...algebra, ...statements, ...known];
     const given = all.flatMap((r): Relation[] => {
       if (this.absent.has(r.id)) return [];
       const at = POINT_LAW.exec(r.id)?.[1];

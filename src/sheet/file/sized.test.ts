@@ -70,6 +70,35 @@ describe('what stays and what moves in a sized design', () => {
     expect(ss.values['V(out)']).toBeLessThan(tt.values['V(out)'] - 0.01);
   });
 
+  it.each(['gm', 'vgs', 'id', 'cgg'])(
+    'changes no number and no verdict with an equation that reads %s of the mirror diode',
+    (q) => {
+      const V_in = { name: 'V_in', owner: 'spec', value: 1.1, unit: 'V' };
+      const M6 = { ...wired('M6', 'n', 'vb vb gnd gnd'), L: 1e-6, gm_id: 10 };
+      const M5 = { ...wired('M5', 'n', 'tail vb gnd gnd'), L: 1e-6, W: '2*M6.W' };
+      // The tail current comes from a mirror, so the currents of the OTA move with V(tail).
+      const f = ota({
+        params: [{ ...V_in, operatingRange: { min: 1, max: 1.2 } }],
+        ports: ['vdd', 'inp', 'inn', 'out', 'vb'],
+        imposed: { vdd: 1.8, inp: 'V_in', inn: 'V_in' },
+        transistors: [...ota().transistors!.filter(({ name }) => name !== 'M5'), M6, M5],
+        elements: [{ name: 'IB', kind: 'I', between: ['vdd', 'vb'], value: 1e-5 }],
+        checks: [{ id: 'out', kind: 'critical', lhs: 'V(out)', op: '>=', rhs: '0.5' }],
+      } as Partial<FileSheet>);
+      const [plain, more] = [[], [{ name: 'x', expr: `M3.${q}` }]].map((equations) =>
+        file({ ...f, equations }),
+      );
+      more.forEach((r, i) => {
+        expect(r.values.x).toBeGreaterThan(0);
+        expect([r.verdict?.verdict, plain[i].verdict?.verdict]).toEqual(['feasible', 'feasible']);
+        [r, ...r.rangeEnds!].forEach((at, k) => {
+          const was = [plain[i], ...plain[i].rangeEnds!][k];
+          expect(at.checks[0].lhsValue).toBeCloseTo(was.checks[0].lhsValue, 5);
+        });
+      });
+    },
+  );
+
   /** A required output, which the gate of the pair's second transistor sets. */
   const required = (over: Partial<FileSheet> = {}): FileSheet => {
     const f = ota({
