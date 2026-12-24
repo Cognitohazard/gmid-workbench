@@ -36,7 +36,14 @@ import {
 } from './flat';
 import { axesOf, formsOf, signsOf, sourceOf, valueIn } from './forms';
 import { hasOpaque, linearForm, rankOf, type Poly } from './linear';
-import { blockWires, formatOf, isLine, type LinedSheet, type Member } from './lines';
+import {
+  blockWires,
+  formatOf,
+  inNamesOfSheet,
+  isLine,
+  type LinedSheet,
+  type Member,
+} from './lines';
 import { selectorReads } from './nodes';
 import { isVoltage, loopsOf, rowOf, type NodePlan, type VoltageLoop } from './plan';
 import { percentText, quantityText } from './quantity';
@@ -83,6 +90,12 @@ interface LoopBlock {
   readonly loops: readonly Misfit[];
   readonly error: number;
 }
+
+/** Whether the loops of a circuit are compared. Where the sheet lists its transistors as lines, it
+ *  states its degrees of freedom one by one, so a voltage too many is a question of their count and not
+ *  of a tolerance on a loop. */
+const comparesLoops = (tree: Circuit['tree']): boolean =>
+  ![...tree.levels.values()].some(({ line }) => line && inNamesOfSheet(line));
 
 /** The loops of a plan with the misfit of each, by the value of each statement. A loop with a statement
  *  that has no value is left out. */
@@ -320,7 +333,7 @@ export function repeatedStatements(
   fixed: (id: string) => boolean,
 ): { nodes: string[]; statements: string[] }[] {
   const plan = tree.nodes;
-  if (tree.refused || !plan?.left.length) return [];
+  if (tree.refused || !plan?.left.length || !comparesLoops(tree)) return [];
   const named = levels.get('')?.table !== undefined;
   const namesTable = ({ member, parent }: Level): boolean =>
     member?.device !== undefined || (!!parent && namesTable(parent));
@@ -659,7 +672,7 @@ function nodesCheck(
     const current = said({ ...expr, post: false });
     return current === undefined || !Number.isFinite(current) ? undefined : current;
   };
-  const blocks = blocksOf(plan, valueOf);
+  const blocks = comparesLoops(tree) ? blocksOf(plan, valueOf) : [];
   const nodes = nodeVoltages(plan, blocks, closureTol, (w) => cellOf(nodeId(w)));
   // The resistors whose current Kirchhoff's current law gives. The voltages give the other ones.
   const lawful = new Set(statements.flatMap((s) => s.through ?? []));

@@ -976,6 +976,8 @@ const span = (m: InputMotion<unknown>): [number, number] => [
  * | gate voltage, width| current      | follows the width, and id along each moving axis            |
  * | gate voltage, curr.| width        | follows the current, opposite to id along each moving axis  |
  * | diode              | vds          | the gate voltage's direction                                |
+ * | all but width and  | current      | reads neither the current nor the width, and does not move  |
+ * | current            | density      | while nothing else does                                     |
  * | any                | anything else, or anything while the length moves: not shown  |
  *
  * A given is its own direction. Directions are in the table's own coordinates, so a signed
@@ -990,9 +992,12 @@ export function deviceDirection<R>(
   const q = quantity === 'vds' && m.diode ? 'vgs' : quantity;
   const given = m.givens[q];
   if (given) return given.dir.shown ? { ...given.dir, checks: [] } : given.dir;
-  // The gate voltage at a fixed gm/ID does not read the current.
+  // The gate voltage at a fixed gm/ID does not read the current. The current density reads a scale only
+  // where the transistor is placed by its width and its current.
+  const isAtBias = q === 'id_w' && sizedFrom !== 'W+id';
   const reads = ([k]: [string, unknown]): boolean =>
-    !(sizedFrom === 'gm_id+id' && k === 'id' && q === 'vgs');
+    !(sizedFrom === 'gm_id+id' && k === 'id' && q === 'vgs') &&
+    !(isAtBias && (k === 'id' || k === 'W'));
   const all: [string, InputMotion<R>][] = [
     ['L', m.L],
     ...Object.entries(m.givens),
@@ -1015,6 +1020,7 @@ export function deviceDirection<R>(
   const movingNames = inputs.filter(([, i]) => way(i).way !== 'constant').map(([k]) => k);
   const noRule = notShown({ kind: 'no-rule', device, quantity, sizedFrom, moving: movingNames });
   if (way(m.L).way !== 'constant') return noRule;
+  if (isAtBias && !movingNames.length) return { ...shownWay('constant', false), checks: [] };
   const movingBias = Object.entries(m.bias).filter(([, i]) => way(i).way !== 'constant');
   const biasRange = Object.fromEntries(Object.entries(m.bias).map(([a, i]) => [a, span(i)]));
   const L = m.L.ends[0];

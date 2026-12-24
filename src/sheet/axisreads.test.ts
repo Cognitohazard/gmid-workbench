@@ -14,12 +14,12 @@ describe('typedAxisReads', () => {
     // bias (a library reference) and tail read L_tail; in and inr read L_in; ldr and ld read
     // L_ld. Every other given is an expression or a solved node voltage, which the engine reads.
     expect(reads).toEqual([
-      'L_in@2:l',
-      'L_in@4:l',
-      'L_ld@3:l',
-      'L_ld@5:l',
-      'L_tail@0:l',
-      'L_tail@1:l',
+      'L_in@in:l',
+      'L_in@inr:l',
+      'L_ld@ld:l',
+      'L_ld@ldr:l',
+      'L_tail@bias:l',
+      'L_tail@tail:l',
     ]);
   });
 

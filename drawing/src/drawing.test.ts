@@ -200,6 +200,27 @@ describe('kept places', () => {
   });
 });
 
+describe('a circuit with 60 transistors', () => {
+  it('is drawn as it is, with a shorter search', { timeout: 60_000 }, () => {
+    // Twelve amplifiers in a chain, each with its output on its own input.
+    const chain = Array.from({ length: 12 }, (_, i) => {
+      const [on, out] = [`n${i}`, `n${i + 1}`];
+      return {
+        [`MA${i}`]: `n a${i} ${on} t${i} gnd`,
+        [`MB${i}`]: `n ${out} ${out} t${i} gnd`,
+        [`MC${i}`]: `p a${i} a${i} vdd vdd`,
+        [`MD${i}`]: `p ${out} a${i} vdd vdd`,
+        [`ME${i}`]: `n t${i} ib gnd gnd`,
+      };
+    });
+    const circuit = circuitOf(Object.assign({}, ...chain), ['vdd', 'ib', 'n0', 'n12']);
+    const drawing = drawCircuit(circuit);
+    expect(drawing.parts).toHaveLength(60);
+    expect(faultsOf(drawing, circuit)).toEqual([]);
+    expect(touching(drawing)).toEqual([]);
+  });
+});
+
 describe('the check that reads a drawing', () => {
   it('finds each line that is missing', () => {
     const { parts, ports } = CIRCUITS['an LDO with its bias'];

@@ -171,17 +171,18 @@
     processDeviceChips,
     processKeyOf,
     refusal,
+    slotName,
     slotsOf,
     spanText,
     stayText,
     uniqueConditions,
-    updateBlockAt,
     type Picks,
     type Plan,
     type Process,
     type StoredPicks,
     UNDECLARED,
   } from './processswitch';
+  import { partAt, withDevice, type PartPath } from './parts';
   import { sheetRefIndex } from './sheetlib.svelte';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
@@ -1833,7 +1834,7 @@
     /** Some device had several candidates, or some condition a text value to match, so there is
      *  a mapping to change. */
     asked: boolean;
-    writes: { panelId: string; path: readonly number[]; before: string; after: string }[];
+    writes: { panelId: string; path: PartPath; before: string; after: string }[];
     /** The bench's corner selection as it was, when the switch narrowed it to the conditions the
      *  new process holds, and the conditions it dropped. */
     corners: { before: CornerSelection; dropped: string[] } | undefined;
@@ -2050,9 +2051,7 @@
       if (mine.length) {
         let doc = p.sheet;
         for (const w of mine)
-          doc = updateBlockAt(doc, w.path, (u) =>
-            u.device === w.before ? { ...u, device: w.after } : u,
-          );
+          if (partAt(doc, w.path)?.device === w.before) doc = withDevice(doc, w.path, w.after);
         p.sheet = doc;
         // The switched sheet is the designer's document from now on, as after any edit: a
         // stored copy a lossy restore kept in its place would otherwise be put back over it.
@@ -2111,7 +2110,7 @@
       const word = POLARITY_WORD[polarityOf(r.source)];
       const c = chosen.get(r.source.deviceUid);
       const how = !c
-        ? `${plan.to.label} holds none, so ${r.slots.map((s) => s.block).join(', ')} ${r.slots.length === 1 ? 'is' : 'are'} left unbound`
+        ? `${plan.to.label} holds none, so ${r.slots.map(slotName).join(', ')} ${r.slots.length === 1 ? 'is' : 'are'} left unbound`
         : r.candidates.length === 1
           ? `the only ${word}`
           : !asked && r.remembered
@@ -2189,9 +2188,7 @@
       if (mine.length && p.sheet) {
         let doc = p.sheet;
         for (const w of mine)
-          doc = updateBlockAt(doc, w.path, (u) =>
-            u.device === w.after ? { ...u, device: w.before } : u,
-          );
+          if (partAt(doc, w.path)?.device === w.after) doc = withDevice(doc, w.path, w.before);
         p.sheet = doc;
       }
     }

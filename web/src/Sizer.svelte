@@ -572,13 +572,14 @@
   }
 
   // The sized W as copies in parallel near the characterization width, the layout the SPICE
-  // export writes (widthCopies): m copies of W/m, so the total is the sized W. Each copy differs
-  // from the table width where W is not a whole multiple of it, and that deviation is shown.
+  // export writes for a transistor that no other one has to match (widthCopies): m copies of W/m, so
+  // the total is the sized W. Each copy differs from the table width where W is not a whole multiple
+  // of it, and that deviation is shown.
   const copies = $derived.by(() => {
     const r = sizing.result;
     const wc = device.meta.W;
     if (!r || wc === undefined || r.W / wc < 1.5) return null;
-    const m = widthCopies(r.W, wc, device.meta.minWidth);
+    const [m] = widthCopies([r.W], wc, device.meta.minWidth);
     const each = r.W / m;
     const pct = (each / wc - 1) * 100;
     return { m, each, pctText: `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%` };

@@ -4,7 +4,6 @@
 import type { PointProbe } from '../corners';
 import type { DeviceTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
-import { linesOf } from '../sheet/lines';
 import { chainOf, setBy } from '../sheet/depends';
 import type { Values } from './readings';
 import type { NoValue } from './result';
@@ -150,7 +149,7 @@ export function placeFor(
     ],
   });
   const devices = (quantity: 'L' | 'gm_id') =>
-    (setBy(linesOf(probe.doc), quantity).get(p.name) ?? []).map(chainOf);
+    (setBy(probe.doc, quantity).get(p.name) ?? []).map(chainOf);
 
   const lengths = devices('L');
   if (lengths.length) {

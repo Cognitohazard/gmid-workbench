@@ -14,6 +14,7 @@
     POLARITY_WORD,
     polarityOf,
     refusal,
+    slotName,
     spanText,
     stayText,
     type OutsideValue,
@@ -211,7 +212,7 @@
                         : `${plan.to.label} holds none, so ${r.active ? 'it cannot move' : 'its blocks are left unbound'}`}{r.active
                       ? ' · the active device, which blocks without their own device follow'
                       : ''}{r.slots.length
-                      ? ` · ${blocks(r.slots.length)}: ${r.slots.map((s) => s.block).join(', ')}`
+                      ? ` · ${blocks(r.slots.length)}: ${r.slots.map(slotName).join(', ')}`
                       : ''}</span
                   >
                 </div>

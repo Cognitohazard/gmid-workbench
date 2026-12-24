@@ -13,12 +13,21 @@
 import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANT_LABELS } from '../../constants';
 import { amount, over, same, times } from '../../netlist/amount';
-import { isGlobalNode, keyOf, spiceCircuit } from '../../netlist/circuit';
+import { keyOf, spiceCircuit } from '../../netlist/circuit';
+import {
+  connectedParts,
+  heldBySources,
+  globalNodes,
+  outerNodes,
+  setsVoltage,
+  terminalName,
+  type Note,
+  type Terms,
+} from '../../netlist/connected';
 import { definitionOf } from '../../netlist/parts';
-import { isProbe, probesJoined } from '../../netlist/probes';
+import { probesJoined } from '../../netlist/probes';
 import { readSpice } from '../../netlist/read';
 import type {
-  CircuitElement,
   CircuitOther,
   CircuitQuestion,
   CircuitRemark,
@@ -74,16 +83,6 @@ export interface FromNetlist {
 
 /** A new sheet asks for a small margin above V_DSAT. The designer can change it. */
 const HEADROOM = { min: 0.05, kind: 'advisory' } as const;
-
-/** The terminals of the parts that the sheet has no law for, in the order of a SPICE line. */
-const TERMINALS_OF: Readonly<Record<string, readonly string[]>> = {
-  D: ['anode', 'cathode'],
-  Q: ['c', 'b', 'e', 's'],
-  J: ['d', 'g', 's'],
-  Z: ['d', 'g', 's'],
-};
-
-type Note = (part: Statement, reason: string) => void;
 
 /** The remarks in the order of their lines, each once. */
 const inOrder = (remarks: readonly CircuitRemark[]): CircuitRemark[] =>
@@ -151,71 +150,26 @@ function benchCall(file: SpiceFile, name: string, note: Note): PartLine | undefi
   return call.nodes.length === circuit.ports.length ? call : undefined;
 }
 
-/** Whether a part has zero copies, and a note that says so. */
-function isAbsent(part: CircuitTransistor | CircuitElement | CircuitOther, note: Note): boolean {
-  if (part.copies.value !== 0) return false;
-  note(part, `${part.name} has zero copies, so the sheet leaves it out.`);
-  return true;
-}
-
-/** The parts of a circuit that are no transistors, on the nodes that `to` gives. A current probe is
- *  left out, because its two nodes are one. */
+/** The parts of a circuit that are no transistors, as the sheet has them. */
 function partsOf(
-  circuit: SpiceCircuit,
+  { elements, others }: Pick<SpiceCircuit, 'elements' | 'others'>,
   testbench: boolean,
-  to: (key: string) => string,
   note: Note,
 ): Pick<Drawing, 'components' | 'unknown'> {
-  const components = circuit.elements.flatMap((e): Component[] => {
-    const { name, kind, line, text } = e;
-    const between: Component['between'] = [to(e.between[0]), to(e.between[1])];
-    if (isProbe(e) || isAbsent(e, note)) return [];
-    if (between[0] === between[1]) {
-      note(e, `${name} has both ends on one node, so the sheet leaves it out.`);
-      return [];
-    }
+  const components = elements.map((e): Component => {
+    const { name, kind, between, line, text } = e;
     if (kind === 'L' || (kind === 'R' && e.value?.value === 0)) {
       note(e, `${name} is a wire at DC, so the sheet has a source of 0 V in its place.`);
-      return [{ name, kind: 'V', between, value: 0, wire: true, testbench, line, text }];
+      return { name, kind: 'V', between, value: 0, wire: true, testbench, line, text };
     }
     const [one, copies] = [e.value?.value, kind === 'V' ? 1 : e.copies.value];
     const value =
       one === undefined || copies === undefined
         ? {}
         : { value: rounded(kind === 'R' ? one / copies : one * copies) };
-    return [{ name, kind, between, ...value, testbench, line, text }];
+    return { name, kind, between, ...value, testbench, line, text };
   });
-  const unknown = circuit.others
-    .filter((o) => !isAbsent(o, note))
-    .map((o) => ({ ...o, nodes: o.nodes.map(to), testbench }));
-  return { components, unknown };
-}
-
-/** The transistors of a circuit on the nodes that `at` gives. */
-function transistorsOf(
-  circuit: SpiceCircuit,
-  at: (key: string) => string,
-  note: Note,
-): Transistor[] {
-  return circuit.transistors.flatMap((t): Transistor[] => {
-    const [d, g, s, b] = TERMINALS.map((k) => at(t.nodes[k]));
-    const { name } = t;
-    const polarity = t.polarity!;
-    if (isAbsent(t, note)) return [];
-    if (d === s && g === s) {
-      note(t, `${name} has its drain, gate and source on one node, so the sheet leaves it out.`);
-      return [];
-    }
-    if (d === s) note(t, `${name} has its drain and its source on one node, so it is a capacitor.`);
-    else if (d === b) {
-      note(
-        t,
-        `${name} has its drain at its body, so the sheet exchanges its drain and its source.`,
-      );
-      return [{ ...t, polarity, nodes: { d: s, g, s: d, b } }];
-    }
-    return [{ ...t, polarity, nodes: { d, g, s, b } }];
-  });
+  return { components, unknown: others.map((o) => ({ ...o, testbench })) };
 }
 
 /** The circuit `name` of a file, with its test bench where the file has one. */
@@ -228,18 +182,18 @@ function drawingOf(
   const call = benchCall(file, name, note);
   const circuit = spiceCircuit(file, name, facts, call)!;
   const at = probesJoined(circuit).keyOf;
-  // A global node is a port too, because another sheet reaches a node of this one only at a port.
-  const global = circuit.nodes.map((n) => n.key).filter((k) => isGlobalNode(k, file));
-  const inside = partsOf(circuit, false, at, note);
+  const { transistors, ...inside } = connectedParts(circuit, at, note);
+  const { components, unknown } = partsOf(inside, false, note);
   const drawing: Drawing = {
     circuit: {
       ...circuit,
       nodes: circuit.nodes.filter((n) => at(n.key) === n.key),
     },
-    transistors: transistorsOf(circuit, at, note),
-    unknown: inside.unknown,
-    ports: [...new Set([...circuit.ports, ...global].map(at))].filter((k) => k !== '0'),
-    components: inside.components,
+    // No sheet is made while a question about a channel type is open.
+    transistors: transistors as Transistor[],
+    unknown,
+    ports: outerNodes(circuit, file, at),
+    components,
     names: new Map(circuit.nodes.map((n) => [n.key, n.name])),
     outside: new Set(),
   };
@@ -249,12 +203,14 @@ function drawingOf(
   const isAround = (p: { name: string }): boolean => !p.name.startsWith(`${call.name}.`);
   const around: SpiceCircuit = {
     ...whole,
+    transistors: [],
     elements: whole.elements.filter(isAround),
     others: whole.others.filter(isAround),
   };
   const benchAt = probesJoined(around).keyOf;
   const { names, outside } = drawing;
   /** The node of the circuit that a node of the test bench is. */
+  const global = globalNodes(circuit, file);
   const onto = new Map([['0', '0'], ...global.map((k) => [benchAt(k), at(k)] as const)]);
   // Two ports on one node of the test bench stay two ports, with a wire between them. What the test
   // bench has there goes to the port with its name, or else to one that is not only an input. A
@@ -295,7 +251,7 @@ function drawingOf(
     names.set(own, whole.nodes.find((n) => n.key === outer)!.name);
     return own;
   };
-  const parts = partsOf(around, true, to, note);
+  const parts = partsOf(connectedParts(around, to, note), true, note);
   const own = new Set(file.root.parts.map((p) => p.line));
   return {
     ...drawing,
@@ -313,39 +269,9 @@ function drawingOf(
 // The voltages that sources hold
 // ---------------------------------------------------------------------------------------------
 
-/** A voltage as a sum of sources, each with its sign. */
-type Terms = readonly { sign: 1 | -1; source: Component }[];
-
-/** The voltage of every node that a chain of voltage sources joins to one of the `references`, and the
- *  sources that no such chain uses. `follows` tells whether a chain goes through a source, from one of
- *  its nodes to the other. */
-function heldBySources(
-  components: readonly Component[],
-  references: readonly string[],
-  follows: (source: Component, from: string, to: string) => boolean,
-): {
-  held: Map<string, Terms>;
-  rest: Set<Component>;
-} {
-  const sources = components.filter((e) => e.kind === 'V');
-  const rest = new Set(sources);
-  const held = new Map<string, Terms>(references.map((key) => [key, []]));
-  // The map grows while the loop runs, so a chain is followed to its end.
-  for (const [node, terms] of held)
-    for (const source of sources) {
-      const [from, to] = source.between;
-      const [next, sign] = from === node ? ([to, -1] as const) : ([from, 1] as const);
-      if ((from !== node && to !== node) || held.has(next)) continue;
-      if (!follows(source, node, next)) continue;
-      held.set(next, [...terms, { sign, source }]);
-      rest.delete(source);
-    }
-  return { held, rest };
-}
-
 /** The voltage that the terms add up to. A source of 0 V adds nothing, so its name is there only where
  *  it is the one that the designer can change. */
-function sumOf(terms: Terms, nameOf: (source: Component) => string): Expression {
+function sumOf(terms: Terms<Component>, nameOf: (source: Component) => string): Expression {
   const adding = terms.filter(({ source }) => source.value !== 0);
   const text = (adding.length ? adding : terms.filter(({ source }) => !source.wire).slice(-1))
     .map(({ sign, source }) => `${sign < 0 ? '- ' : '+ '}${nameOf(source)}`)
@@ -548,11 +474,11 @@ function componentsOf(
   // A sheet that uses this one sets the voltages of its ports, and drops those that stand here. So a
   // source of the circuit is a voltage only at an inner node, and only where its other end is not at
   // a port. Elsewhere it stays a component.
+  const inside = setsVoltage(circuit, ports);
   const { held, rest } = heldBySources(
     components,
     references,
-    ({ testbench }, from, to) =>
-      testbench || circuit.top === true || !(ports.includes(from) || ports.includes(to)),
+    ({ testbench }, from, to) => testbench || inside(from, to),
   );
   const parts = components.filter((e) => e.kind !== 'V' || rest.has(e));
   const met = new Set([...parts.flatMap((e) => e.between), ...unknown.flatMap((o) => o.nodes)]);
@@ -580,16 +506,13 @@ function componentsOf(
       ...markOf(e),
     })),
     ...holders,
-    ...unknown.map((o): FileUnsupported => {
-      const terminals = TERMINALS_OF[o.kind] ?? [];
-      return {
-        name: nameOf(o),
-        kind: 'unsupported',
-        nodes: Object.fromEntries(o.nodes.map((k, i) => [terminals[i] ?? String(i + 1), node(k)])),
-        ...(o.model ? { model: o.model } : {}),
-        ...markOf(o),
-      };
-    }),
+    ...unknown.map((o): FileUnsupported => ({
+      name: nameOf(o),
+      kind: 'unsupported',
+      nodes: Object.fromEntries(o.nodes.map((k, i) => [terminalName(o.kind, i), node(k)])),
+      ...(o.model ? { model: o.model } : {}),
+      ...markOf(o),
+    })),
   ];
   return { imposed, elements };
 }

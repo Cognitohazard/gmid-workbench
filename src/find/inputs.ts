@@ -16,7 +16,6 @@ import {
   finds,
   holds,
   isObject,
-  resolvedSheet,
   settingsFrom,
   DEFAULT_SETTINGS,
   type RunOptions,
@@ -24,24 +23,28 @@ import {
   type SheetRefIndex,
   type SheetVar,
 } from '../sheet';
-import { linesOf } from '../sheet/lines';
+import { asLines, belowOf, placeOf, type LinedSheet, type TransistorLine } from '../sheet/lines';
 import { setBy } from '../sheet/depends';
+import { openedSheet } from '../sheet/resolve';
 import type { FindResult } from './lengths';
 
 /** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
  *  change to either that can move a found length raises it, so that every stored length is found
  *  again. A change that rewrites the pinned library numbers (library.pin.test.ts) is such a change. */
-const METHOD = 8;
+const METHOD = 10;
+
+/** What a sheet, a document or its lines, says of its choices. */
+type Choices = Pick<SheetDoc, 'params' | 'findOrder'>;
 
 /** The lengths a sheet gives to the search, in the order they are found. */
-export function findOrderOf(doc: SheetDoc): string[] {
+export function findOrderOf(doc: Choices): string[] {
   const names = doc.params.filter(finds).map((p) => p.name);
   const order = Array.isArray(doc.findOrder) ? doc.findOrder.filter((n) => names.includes(n)) : [];
   return [...new Set([...order, ...names])];
 }
 
 /** `doc` with what a search found written on it: each length, or none where none was found. */
-export function withFindResult(doc: SheetDoc, result: FindResult): SheetDoc {
+export function withFindResult<D extends Choices>(doc: D, result: FindResult): D {
   const by = new Map(result.lengths.map((l) => [l.name, l.value]));
   return {
     ...doc,
@@ -57,19 +60,19 @@ export function withFindResult(doc: SheetDoc, result: FindResult): SheetDoc {
 /** The params of a sheet that can be given to the search, each with the devices whose length it is:
  *  each choice that is a device's length and that the engine does not set. A device is named by its
  *  path of blocks, and the sheet's own device by no name. `doc` has its blocks resolved. */
-export function findableLengths(doc: SheetDoc): Map<string, readonly string[]> {
+export function findableLengths(doc: SheetDoc | LinedSheet): Map<string, readonly string[]> {
   const names = choiceKnobs(doc).flatMap((p) => (holds(p) ? [] : p.name));
   return new Map(
-    [...setBy(linesOf(doc), 'L')]
+    [...setBy(asLines(doc), 'L')]
       .filter(([name]) => names.includes(name))
       .map(([name, devices]) => [name, devices.map((lv) => lv.path.slice(0, -PATH_SEP.length))]),
   );
 }
 
 /** `doc` with its order of searches as `order`, which it states only where there are two or more. */
-function inOrder(doc: SheetDoc, order: string[]): SheetDoc {
+function inOrder<D extends Choices>(doc: D, order: string[]): D {
   const { findOrder: _order, ...rest } = doc;
-  return order.length > 1 ? { ...rest, findOrder: order } : rest;
+  return { ...rest, ...(order.length > 1 ? { findOrder: order } : {}) } as D;
 }
 
 /**
@@ -77,8 +80,8 @@ function inOrder(doc: SheetDoc, order: string[]): SheetDoc {
  * given is found last. One typed again keeps the length that was found for it, so the number does not
  * jump, and what the sheet accepts for it.
  */
-export function withPreferred(doc: SheetDoc, name: string, prefer?: 'min' | 'max'): SheetDoc {
-  const out: SheetDoc = {
+export function withPreferred<D extends Choices>(doc: D, name: string, prefer?: 'min' | 'max'): D {
+  const out: D = {
     ...doc,
     params: doc.params.map((p) => {
       if (p.name !== name) return p;
@@ -95,7 +98,7 @@ export function withPreferred(doc: SheetDoc, name: string, prefer?: 'min' | 'max
 }
 
 /** `doc` with the length `name` found at place `at` of the order, counted from 0. */
-export function withFindPlace(doc: SheetDoc, name: string, at: number): SheetDoc {
+export function withFindPlace<D extends Choices>(doc: D, name: string, at: number): D {
   const order = findOrderOf(doc).filter((n) => n !== name);
   return inOrder(doc, [...order.slice(0, at), name, ...order.slice(at)]);
 }
@@ -106,6 +109,13 @@ export function withFindPlace(doc: SheetDoc, name: string, at: number): SheetDoc
  *  such a key, so only the objects that hold words are read this way. */
 const withoutWords = (o: object): Record<string, unknown> =>
   Object.fromEntries(Object.entries(o).filter(([k]) => !DESCRIPTIVE_KEYS.has(k)));
+
+/** What a transistor line says of its transistor. Its small sheet says the same in other words, and a
+ *  file without small sheets has none. */
+function statedBy({ entries: _e, block: _b, params: _p, states, ...rest }: TransistorLine): object {
+  const said = Object.entries(states).map(([k, s]) => [k, s && { ...s, written: undefined }]);
+  return { ...rest, states: Object.fromEntries(said) };
+}
 
 /** `v` as text that is the same for the same content, with the keys of every object in one order. */
 function contentText(v: unknown): string {
@@ -125,7 +135,7 @@ function contentText(v: unknown): string {
  * length with another string was found for other inputs (foundIsCurrent).
  */
 export function foundFor(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
@@ -133,9 +143,9 @@ export function foundFor(
   base?: ConditionKey,
   opts: Pick<RunOptions, 'settings'> = {},
 ): string {
-  const whole = resolvedSheet(doc, refs).doc;
+  const whole = openedSheet(doc, refs).doc;
   const [first] = findOrderOf(whole);
-  const inputs = (d: SheetDoc, top: boolean): unknown => ({
+  const inputs = (d: LinedSheet, top: boolean): unknown => ({
     ...withoutWords(d),
     params: d.params.map((p) => {
       const { min, max, found: _found, prefer, range, value, ...rest } = p;
@@ -154,7 +164,8 @@ export function foundFor(
     checks: d.checks?.map(withoutWords),
     operatingAxes: d.operatingAxes?.map(withoutWords),
     operatingRange: d.operatingRange?.map(withoutWords),
-    blocks: d.blocks?.map((b) => ({
+    transistors: d.transistors.map(statedBy),
+    blocks: d.blocks.map((b) => ({
       ...withoutWords(b),
       ...(b.doc ? { doc: inputs(b.doc, false) } : {}),
     })),
@@ -162,9 +173,15 @@ export function foundFor(
   const at = base ?? keys[0];
   const probe = pointProbe(doc, primaryDevice, keys, deviceOf, refs, base, opts);
   const tables = new Set<DeviceTable>();
-  const walk = (d: SheetDoc, chain: Parameters<PointProbe['tables']>[0]): void => {
+  const walk = (
+    d: LinedSheet | TransistorLine,
+    chain: Parameters<PointProbe['tables']>[0],
+  ): void => {
     for (const t of probe.tables(chain)) tables.add(t);
-    for (const b of d.blocks ?? []) if (b.doc) walk(b.doc, [...chain, b]);
+    for (const m of placeOf(d).members) {
+      const below = belowOf(m);
+      if (below) walk(below, [...chain, m]);
+    }
   };
   walk(probe.doc, []);
   const hash = new ContentHash()
@@ -177,10 +194,10 @@ export function foundFor(
 }
 
 /** The value a param of `doc` is typed at: a resolved sheet holds the found one in its place. */
-const typedValueIn = (doc: SheetDoc, p: SheetVar): number | undefined =>
+const typedValueIn = (doc: Choices, p: SheetVar): number | undefined =>
   doc.params.find((q) => q.name === p.name)?.value;
 
 /** Whether every length `doc` gives to the search has a value that was found for `inputs`
  *  (foundFor). A sheet that gives none has nothing out of date. */
-export const foundIsCurrent = (doc: SheetDoc, inputs: string): boolean =>
+export const foundIsCurrent = (doc: Choices, inputs: string): boolean =>
   doc.params.filter(finds).every((p) => p.found?.for === inputs);

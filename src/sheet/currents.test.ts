@@ -2,8 +2,9 @@
 // sums are worked by hand.
 
 import { describe, expect, it } from 'vitest';
+import { createEngine } from '../expr';
 import { flatOf } from './circuit.fixtures';
-import { currentLaws, currentsFrom } from './currents';
+import { FlowSystem, currentLaws, type Row } from './currents';
 
 const plain = (row: ReadonlyMap<string, number>) =>
   Object.fromEntries([...row].sort(([x], [y]) => (x < y ? -1 : 1)));
@@ -11,9 +12,9 @@ const plain = (row: ReadonlyMap<string, number>) =>
 /** What the rows of a circuit give from the currents `known`. */
 const given = (parts: Record<string, string>, known: readonly string[], ports: string[] = []) =>
   Object.fromEntries(
-    [...currentsFrom(currentLaws(flatOf(parts, ports)), (id) => known.includes(id))].map(
-      ([id, sum]) => [id, plain(sum)],
-    ),
+    [
+      ...new FlowSystem(currentLaws(flatOf(parts, ports)), [], new Map()).sumsFrom(new Set(known)),
+    ].map(([id, sum]) => [id, plain(sum)]),
   );
 
 describe("Kirchhoff's current law at each node", () => {
@@ -76,5 +77,69 @@ describe("Kirchhoff's current law at each node", () => {
     });
     // With only one of the two known, only its own resistor follows.
     expect(given(parts, ['d:a__id'])).toEqual({ 'i:ra': { 'd:a__id': 1 } });
+  });
+});
+
+describe('the currents of a pair with a mirror', () => {
+  const pair = {
+    in: 'n x inp t gnd',
+    ino: 'n out inn t gnd',
+    ld: 'p x x vdd vdd',
+    ldo: 'p out x vdd vdd',
+    tail: 'n t vb gnd gnd',
+  };
+  // `ino` has the width of `in` and `ldo` that of `ld`. The width and the current of `ino` place it.
+  const line = (name: string, width?: string) => ({
+    id: `d:${name}__id`,
+    W: `W_${name}`,
+    density: `J_${name}`,
+    ...(width ? { width: new Map([[width, 1]]) } : {}),
+    isPlaced: name === 'ino',
+  });
+  const lines = [line('in'), line('ino', 'W_in'), line('ld'), line('ldo', 'W_ld')];
+  const ids = new Map(lines.map(({ W }) => [W, W]));
+
+  /** What follows from the `known` values, with each at a number. */
+  const givenAt = (parts: Record<string, string>, known: Record<string, number>) => {
+    const flows = new FlowSystem(currentLaws(flatOf(parts)), lines, ids);
+    const { currents, densities } = flows.given(new Set(Object.keys(known)), new Map(), new Map());
+    const at = (row: Row) =>
+      createEngine().evaluate(
+        flows.sums.write(flows.valueOf(row), (t) => `${known[t]}`),
+        { resolve: () => undefined },
+      );
+    return Object.fromEntries([...currents, ...densities].map(([id, row]) => [id, at(row)]));
+  };
+  const J = { J_in: 5, J_ld: 2, J_ldo: 3 };
+
+  it('are the tail current in the ratio of the current densities of the mirror', () => {
+    const found = givenAt(pair, { 'd:tail__id': 10, ...J });
+    expect(found).toEqual({
+      'd:in__id': expect.closeTo(4, 12),
+      'd:ld__id': expect.closeTo(4, 12),
+      'd:ino__id': expect.closeTo(6, 12),
+      'd:ldo__id': expect.closeTo(6, 12),
+      // The two halves of the pair have one width, so their densities have the ratio of the currents.
+      J_ino: expect.closeTo(7.5, 12),
+    });
+  });
+
+  it('keep the ratio beside a resistor at the tail node, and the tail current has no part in it', () => {
+    const found = givenAt({ ...pair, r: 'R t gnd' }, { 'd:tail__id': 10, 'i:r': 5, ...J });
+    expect(found).toMatchObject({
+      'd:in__id': expect.closeTo(6, 12),
+      'd:ino__id': expect.closeTo(9, 12),
+      J_ino: expect.closeTo(7.5, 12),
+    });
+    const ratio = givenAt({ ...pair, r: 'R t gnd' }, J);
+    expect(ratio).toEqual({ J_ino: expect.closeTo(7.5, 12) });
+  });
+
+  it('have no ratio of current densities where a resistor takes a part of one half', () => {
+    const found = givenAt({ ...pair, r: 'R x gnd' }, { 'd:tail__id': 10, 'i:r': 1, ...J });
+    // 10 = I + 3/2*(I + 1), with I the current of `in`.
+    expect(found['d:in__id']).toBeCloseTo(3.4, 12);
+    expect(found['d:ino__id']).toBeCloseTo(6.6, 12);
+    expect(found).not.toHaveProperty('J_ino');
   });
 });

@@ -21,8 +21,10 @@ import {
   rangeEndNames,
   t,
   upperFirst,
+  voltsOf,
   type CheckMargin,
   type Line,
+  type LinedSheet,
   type SheetDoc,
   type SheetVar,
 } from '../sheet';
@@ -40,7 +42,7 @@ import {
 /** What the words of a result name their items from. */
 export interface FindWords {
   /** The sheet the lengths were found for. */
-  readonly doc: SheetDoc;
+  readonly doc: SheetDoc | LinedSheet;
   /** The checked conditions: a place names its condition where there is more than one. */
   readonly keys: readonly ConditionKey[];
   /** The device whose conditions name the place (conditionWords). */
@@ -82,7 +84,7 @@ export const opening = (l: Line): Line => {
 
 /** A margin of a requirement that the length hardly moves, with the digit that shows how little. */
 const fineMargin = (m: CheckMargin): string =>
-  !m.region && Math.abs(m.marginPct) < 0.1
+  voltsOf(m) === undefined && Math.abs(m.marginPct) < 0.1
     ? `${m.marginPct < 0 ? '−' : '+'}${Math.abs(m.marginPct * 100).toFixed(1)}${UNIT_SPACE}%`
     : checkMarginText(m);
 

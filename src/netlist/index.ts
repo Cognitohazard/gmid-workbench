@@ -1,10 +1,12 @@
 // The netlist reader: a SPICE file in, its circuits and their parts, nodes and values out. Pure; zero
 // DOM. `readSpice` reads the file and lists its circuits, and `spiceCircuit` opens one of them.
+// `circuitFromNetlist` gives the plain list that a circuit is drawn from.
 // `compareNetlist` compares such a circuit with a sheet, and `differenceTexts` puts what it found in
 // sentences.
 
 export { readSpice } from './read';
 export { spiceCircuit } from './circuit';
+export { circuitFromNetlist, type PlainNetlist, type PlainNetlistOptions } from './plain';
 export {
   channelInName,
   processOfModel,

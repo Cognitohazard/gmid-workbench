@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { segmentHitsBox } from '../src/labelgeom';
 import {
@@ -5,6 +6,7 @@ import {
   curves,
   expressionField,
   loadDemo,
+  loadSheetFile,
   typeExpression,
   overlayTable,
   pickQuantity,
@@ -52,10 +54,10 @@ function shortInside(placed: EndLabel[]): void {
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
 
-// The demo pair on its coarse grid, whose drain voltages start at 0.3 V: the 5T OTA's input pair
-// and tail device fall below that at the two ends of its CM_dc slider, so a sweep across it has
-// spans the engine cannot calculate. On the fine-grid tables the whole sweep is calculated. The
-// p-channel table is the demo's numbers declared p, so the sheet's p-channel blocks bind to it.
+// The demo pair on its coarse grid, whose drain voltages run from 0.3 V to 1.2 V. The input pair of the
+// 5T OTA leaves that range at a low and at a high input common mode, so a sweep of CM_dc from 0.45 V to
+// 1.45 V has a span at each end that the engine cannot calculate. The p-channel table is the demo's
+// numbers declared p, so the sheet's p-channel blocks bind to it.
 async function loadTwinPair(page: Page) {
   await page
     .locator('.load input[type=file]')
@@ -333,9 +335,13 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await loadTwinPair(page);
+  const ota = JSON.parse(readFileSync('../sheets/otas/five-transistor-ota.json', 'utf8'));
+  for (const p of ota.params) if (p.name === 'CM_dc') p.min = 0.45;
+  ota.title = 'OTA over a wide input range';
+  await loadSheetFile(page, ota);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
+  await pickSheet(sp, ota.title);
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('CM_dc');
   // Check each design at the ends of the operating range too, so the range ends' curves join.
@@ -402,24 +408,24 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     /border-top: 1\.5px solid var\(--ink\)/,
   );
 
-  // On the coarse demo pair the design is not calculated at either end of CM_dc's range: both spans
+  // On the coarse demo pair the design is not calculated at either end of the sweep: both spans
   // are hatched, the upper one reaching the end of the range. No value between them is feasible, so
   // the sentences under the chart name the requirement that fails and the reason of the hatch.
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-uncalculated', /^850m–\S+ \S+–1\.45$/);
+  await expect(chart).toHaveAttribute('data-uncalculated', /^450m–\S+ \S+–1\.45$/);
   await expect(sp.locator('[data-sweep-window]')).toHaveText(
-    /^No value of input CM from 850\smV to 1\.45\sV gives a feasible design\. offset fails at \d+ of the 41 swept values\.$/,
+    /^No value of input CM from 450\smV to 1\.45\sV gives a feasible design\. CM not below fails at \d+ of the 41 swept values\.$/,
   );
   const hatch = sp.locator('[data-uncalculated-note]');
   await expect(hatch).toContainText(
-    /^The chart is hatched from 850\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because the engine found no solution for V_tail\./,
+    /^The chart is hatched from 450\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because the engine found no solution for V_tail\./,
   );
   // "why" opens the text of the search that failed at one value there, with its fix.
   const why = hatch.locator('[data-stop-why]').first();
   await why.locator('summary').click();
-  await expect(why).toContainText(/This is the reason at input CM\s=\s850\smV\./);
+  await expect(why).toContainText(/This is the reason at input CM\s=\s450\smV\./);
   await expect(why).toContainText('No value of V_tail makes');
-  await expect(why).toContainText('Load a table of transistor tail');
+  await expect(why).toContainText('Load a table of transistor inr');
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
   // and the same span hatched.

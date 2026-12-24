@@ -254,8 +254,10 @@ const inText =
     return isLater(value) ? new Counted(as) : as;
   };
 
-const headroom = ({ min, kind }: FileHeadroom): Counted =>
-  new Counted({ headroom: { min: said(min), ...lineKind(kind) } });
+const headroom = ({ min, kind }: FileHeadroom): object => {
+  const as = { headroom: { min: said(min), ...lineKind(kind) } };
+  return isLater(min) ? new Counted(as) : as;
+};
 
 /** The quantities of a transistor that the calculation can start from. */
 const STATED: ReadonlySet<string> = new Set(['L', ...GIVENS_KEYS]);
@@ -290,6 +292,8 @@ const IN_LINES: {
       if (value === FIND) return {};
       return typeof value === 'string' ? new Counted({ expr: said(value) }) : { value };
     },
+    // A sweep runs between `min` and `max`. The search and the feasible range read `range`.
+    range: (range) => ({ range, ...range }),
     operatingRange: APART,
   },
   transistor: {
@@ -698,6 +702,7 @@ export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined
     const written = Object.keys(within[list] ?? {}).find((left) => said(left) === name);
     return [...path, list, written ?? name];
   }
+  if (list === 'headroom') return [...path, list];
   const index = indexIn(within, list, name);
   if (index < 0) return undefined;
   const keys = key === undefined ? [] : list === 'blocks' ? ['params', key] : [key];

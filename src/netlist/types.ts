@@ -73,6 +73,11 @@ export interface CircuitOther extends CircuitPart {
    *  another source has its two output nodes only. */
   nodes: string[];
   model?: string;
+  /** The type that the `.model` line of its model states, such as `npn`. */
+  type?: string;
+  /** Present on a call of a subcircuit of the file that `spiceCircuit` left closed: the names that the
+   *  subcircuit gives its ports. `model` is then the name to open it by. */
+  ports?: string[];
 }
 
 /** A line with what the reader has to say about it. */
@@ -82,6 +87,8 @@ export interface CircuitRemark {
   reason: string;
   /** Present on the note about the names that the file gives no value for: all of them. */
   missing?: string[];
+  /** Present on a note about the parts and the nodes. The other notes of a circuit are about sizes. */
+  wiring?: true;
 }
 
 /** What the file does not say and the reader does not guess. The answer is a SpiceModelFacts. */
@@ -187,7 +194,7 @@ export interface SpiceFile {
   unusedLines: number[];
   /** The other files that this one reads. Their content is not read. `library` marks one that holds the
    *  models or the standard cells of a process, so it sets no parameter of the circuit. */
-  files: { line: number; path: string; library?: true }[];
+  files: (Statement & { path: string; library?: true })[];
   /** Every line of the file that may be a part and that the reader cannot use. */
   unread: CircuitRemark[];
   /** What `spiceCircuit` opens a circuit from: the top level, the `.global` nodes in lower case, and
