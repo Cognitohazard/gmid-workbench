@@ -108,10 +108,21 @@ const samePowers = (a: UnitRead, b: UnitRead): boolean =>
 /** The scales that the spelling of a unit names, as in `rad/s`. The powers of a unit don't show them. */
 const scalesIn = (unit: string): string => (unit.match(/\b(?:dB|deg|rad)\b/g) ?? []).join();
 
+/** Whether the text after a number can be a unit, such as `V/s`, `V/sqrt(Hz)`, `m^2` or `1/V`. The rest
+ *  of an expression is none: `180 - deg(x)` is not 180 of the unit `- deg(x)`. */
+function canBeUnit(text: string): boolean {
+  const factors = text.replace(/^1\s*\//, '').replace(/\^\s*(?:-?[\d.]+|\([-\d./]+\))/g, '');
+  return (
+    /^\s*[\p{L}°%√]/u.test(factors) &&
+    !/[-+\d]/.test(factors) &&
+    !/(?<!\p{L})(?!sqrt\b)\p{L}+\s*\(/u.test(factors)
+  );
+}
+
 /** A number with a unit that is not spelled as the field spells it, such as `45 dB` for a ratio. */
 function withItsUnit(text: string, { unit }: UnitOf): TypedNumber | 'other unit' | undefined {
   const [, digits, stated] = NUMBER_AND_REST.exec(asciiMinus(text)) ?? [];
-  if (stated === undefined) return undefined;
+  if (stated === undefined || !canBeUnit(stated)) return undefined;
   const read = statedUnit(stated, stated);
   if (read.unstated.length) return undefined;
   const ten = read.powers[read.powers.length - 1];

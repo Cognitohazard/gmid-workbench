@@ -48,6 +48,11 @@ export const isTransistor = (p: DrawnPart): boolean => p.kind === 'n' || p.kind 
 const alike = (parts: readonly DrawnPart[]): boolean =>
   parts.every((p) => p.kind === parts[0].kind);
 
+/** Whether a branch tells which way current flows between two nodes. One with both ends on one node,
+ *  such as a transistor that serves as a capacitor, does not. */
+const tells = (b: Branch<DrawnPart>): boolean =>
+  b.directed && b.parts[0].upper !== last(b.parts).lower;
+
 const flip = (run: readonly DrawnPart[]): DrawnPart[] =>
   [...run].reverse().map((p) => ({ ...p, upper: p.lower, lower: p.upper }));
 
@@ -68,7 +73,7 @@ function stateDirections(
   const stops = (w: string): boolean => !ends.has(w) && met.filter((x) => x === w).length === 1;
   for (let again = true; again;) {
     again = false;
-    const stated = out.filter((b) => b.directed);
+    const stated = out.filter(tells);
     const leaves = new Set(stated.map((b) => b.parts[0].upper));
     const arrives = new Set(stated.map((b) => last(b.parts).lower));
     const source = (w: string): boolean => w !== GROUND && leaves.has(w) && !arrives.has(w);
@@ -237,7 +242,7 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
   const ends = new Set([...outside, GROUND]);
   const held = (w: string): boolean => isSupply(w, on);
   const branches = stateDirections(branchesOf(parts, ends), ends, held);
-  const stated = branches.filter((b) => b.directed);
+  const stated = branches.filter(tells);
   const supplies = new Set(railsOf(true, stated, outside, new Set([GROUND]), held));
   const rails = new Set([GROUND, ...supplies]);
   const grounds = new Set([GROUND, ...railsOf(false, stated, outside, rails, held)]);
@@ -273,9 +278,11 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
   }
 
   // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. A current
-  // for a mirror comes in at a drain that is joined to its own gate.
+  // for a mirror comes in at a drain that is joined to its own gate. A part with both ends on
+  // one node, such as a MOS capacitor, passes no current.
+  const passed = parts.filter((p) => p.upper !== p.lower);
   const enters = (w: string): boolean =>
-    !parts.some((p) =>
+    !passed.some((p) =>
       isTransistor(p)
         ? (p.kind === 'n' ? p.upper : p.lower) === w && p.gate !== w
         : p.upper === w || p.lower === w,

@@ -59,15 +59,20 @@ describe('branches', () => {
 
 describe('the supply test', () => {
   const on = [
-    { polarity: 'p', nodes: { d: 'out', b: 'vdd' } },
-    { polarity: 'n', nodes: { d: 'out', b: 'gnd' } },
-    { polarity: 'p', nodes: { d: 'x', b: 'well' } },
-    { polarity: 'p', nodes: { d: 'well', b: 'vdd' } },
+    { polarity: 'p', nodes: { d: 'out', s: 'vdd', b: 'vdd' } },
+    { polarity: 'n', nodes: { d: 'out', s: 'gnd', b: 'gnd' } },
+    { polarity: 'p', nodes: { d: 'x', s: 'vdd', b: 'well' } },
+    { polarity: 'p', nodes: { d: 'well', s: 'vdd', b: 'vdd' } },
   ] as const;
   it('takes a node with bodies and no drain of that type', () => {
     expect(['vdd', 'gnd', 'out', 'x', 'well'].filter((w) => isSupply(w, on))).toEqual([
       'vdd',
       'gnd',
     ]);
+  });
+  it('does not count a MOS capacitor, on the supply or in its own well on a signal', () => {
+    const cap = (w: string) => ({ polarity: 'p', nodes: { d: w, s: w, b: w } }) as const;
+    expect(isSupply('vdd', [...on, cap('vdd')])).toBe(true);
+    expect(isSupply('in', [...on, cap('in')])).toBe(false);
   });
 });
