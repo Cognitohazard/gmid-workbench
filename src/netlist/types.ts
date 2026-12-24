@@ -184,9 +184,14 @@ export interface SpiceFile {
   /** The name of the circuit to open first: of those that no other calls, the one with the most
    *  transistors. Where that one is a testbench around a single subcircuit, that subcircuit. */
   proposed?: string;
+  /** Every circuit that the file can be about, in file order: those with a transistor that no other
+   *  calls. A testbench stands for the subcircuit in it. One around several stands beside them. */
+  candidates: string[];
   /** The number of lines that describe no circuit: simulation commands, outputs, options and the
    *  names of other files. Comments and empty lines are not counted. */
   unused: number;
+  /** The first line of each of them. */
+  unusedLines: number[];
   /** The other files that this one reads. Their content is not read. `library` marks one that holds the
    *  models or the standard cells of a process, so it sets no parameter of the circuit. */
   files: (Statement & { path: string; library?: true })[];

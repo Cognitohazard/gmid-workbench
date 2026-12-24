@@ -30,6 +30,11 @@ export const withDots = (expr: string): string =>
 export const withJoinedNames = (expr: string): string =>
   expr.replace(DOTTED, (name) => name.replaceAll('.', PROVIDE_SEP));
 
+/** The name of a quantity with the letters that the file has for the length and the width of a transistor,
+ *  `L` and `W`. The old form also reads them by the names of the table, `l` and `w`. */
+export const withSizes = (name: string): string =>
+  name.replace(/(?<![^.])[lw]$/, (size) => size.toUpperCase());
+
 /** What a name in an expression stands for: a value or an equation, a part of the circuit (a transistor,
  *  a component or a block), or a node. One name can be all three in one sheet. */
 export type NameKind = 'value' | 'part' | 'node';
@@ -78,3 +83,7 @@ export const nodeVoltage = (node: string, below?: string): string =>
 
 /** The node of an expression that is the voltage of one node and nothing else. */
 export const nodeOfVoltage = (expr: string): string | undefined => ONE_NODE_VOLTAGE.exec(expr)?.[1];
+
+/** The voltage of one node, or the mean voltage of two. */
+export const meanVoltage = ([node, second]: readonly string[]): string =>
+  second === undefined ? nodeVoltage(node) : `(${nodeVoltage(node)} + ${nodeVoltage(second)})/2`;

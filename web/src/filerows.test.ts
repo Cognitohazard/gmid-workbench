@@ -8,6 +8,7 @@ import {
   idOf,
   itemLine,
   setByOptions,
+  waitingFor,
   type FieldView,
   type FileRows,
   type Item,
@@ -57,6 +58,15 @@ const R1 = ['elements', 0, 'value'];
 const R2 = ['elements', 1, 'value'];
 /** The LDO with everything typed. */
 const complete = typed(ldo, ...GM_ID, [R1, '120k'], [R2, '180k']);
+
+/** The complete LDO after some lines are typed. A line with `>=` or `<=` is a requirement. */
+const lined = (...texts: string[]): FileSheet =>
+  texts.reduce((now, line) => {
+    const type = /[<>]=/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation;
+    const change = type(now, line);
+    if ('refused' in change) throw new Error(change.refused);
+    return change.file;
+  }, complete);
 
 describe('an LDO from its netlist', () => {
   const rows = rowsOf(ldo);
@@ -242,6 +252,138 @@ describe('a five-transistor OTA with its bias block', () => {
   it('lists a value that only equations read', () => {
     const { file: more } = sheetFile.typeEquation(file, 'n = 3') as { file: FileSheet };
     expect(rowsOf(more).values.map((v) => [v.labelHtml, v.text])).toEqual([['n', '3']]);
+  });
+});
+
+describe('the lines of the requirements and the equations', () => {
+  const equations = (rows: FileRows): string[] => rows.equations.map((r) => r.line.trim());
+
+  it('has an empty line for each name that nothing defines, which counts as left to set', () => {
+    const rows = rowsOf(lined('T0 >= 45 dB', 'err <= 15 mV', 'T0 = beta*A_ea', 'beta = R2/R1'));
+    expect(equations(rows)).toEqual(['T0 = beta*A_ea', 'beta = R2/R1', 'A_ea =', 'err =']);
+    expect(rows.left.map((item) => [inWords(item), item.to])).toEqual([
+      ['Aea', 'equations.A_ea'],
+      ['err', 'equations.err'],
+    ]);
+    // Enter in the last field goes on to them.
+    expect(rows.nextLeft(idOf(R2))).toBe('equations.A_ea');
+    // T0 waits for what its equation reads, and err for an equation.
+    const [T0, err] = rows.requirements;
+    expect([T0.waitsFor, err.waitsFor]).toEqual([['A_ea'], ['err']]);
+    expect(waitingFor(err.of, err.waitsFor)).toEqual({ waitsFor: ['its equation'] });
+  });
+
+  it('has the text of each requirement, and the row that gives its result', () => {
+    const file = lined(
+      'Rout = MP.ro',
+      'Rout >= 1 kohm',
+      'M9.headroom >= 100 mV',
+      'MP.gm >= 2*M1.gm',
+    );
+    expect(rowsOf(file).requirements.map((r) => [r.of, r.line, r.givenBy])).toEqual([
+      ['Rout', 'Rout >= 1 kohm', 'equations.0'],
+      ['MP.gm', 'MP.gm >= 2*M1.gm', undefined],
+      ['headroom', 'headroom >= 50 mV', undefined],
+      ['M9.headroom', 'M9.headroom >= 100 mV', undefined],
+    ]);
+  });
+
+  it('counts a line with a mistake as to correct, and leaves the others', () => {
+    const rows = rowsOf(lined('A = 2*M1_gm', 'B = 2*M1.gm', 'A >= 40'));
+    expect(rows.equations.map((r) => r.isWrong)).toEqual([true, false]);
+    expect(rows.toCorrect.map((item) => [inWords(item), item.to])).toEqual([['A', 'equations.0']]);
+    expect(rows.left).toEqual([]);
+    expect(rows.requirements[0].waitsFor).toEqual(['A']);
+  });
+
+  it('leaves the equation of a field in that field', () => {
+    const file = typed(lined('Rout = MP.ro'), [R1, '2*Rout'], [['transistors', 2, 'L'], '2*L_x']);
+    expect(file.equations!.map((e) => e.name)).toContain('R1');
+    expect(equations(rowsOf(file))).toEqual(['L_x =', 'Rout = MP.ro']);
+  });
+
+  it('counts equations that read each other once, at the first one', () => {
+    const rows = rowsOf(lined('a1 = b1 + 1', 'b1 = 2*a1', 'c1 = 3*b1'));
+    expect(rows.equations.map((r) => r.isWrong)).toEqual([true, true, false]);
+    expect(rows.toCorrect.map((item) => [inWords(item), item.to])).toEqual([['a1', 'equations.0']]);
+    expect(rows.equations[2].waitsFor).toEqual(['b1']);
+  });
+
+  it('counts them once where one of them stands in a field', () => {
+    const file = typed(lined('x = R1 + 1'), [R1, '2*x']);
+    const rows = rowsOf(file);
+    expect(rows.toCorrect.map((item) => [inWords(item), item.to])).toEqual([['x', 'equations.0']]);
+    // The field is red, and the message stands at the line of x.
+    expect(rows.messages.get('elements.0.value')).toEqual({ html: '', fixes: [] });
+  });
+
+  it('writes a limit as the designer does, with the unit of its result', () => {
+    const limit = (...texts: string[]): string[] => {
+      const { field, line } = rowsOf(lined(...texts)).requirements[0];
+      return [field.text, field.unit, line!];
+    };
+    expect(limit('GBW >= 10M')).toEqual(['10 M', '', 'GBW >= 10 M']);
+    expect(limit('I_q <= 80u')).toEqual(['80 µ', '', 'I_q <= 80 µ']);
+    expect(limit('beta >= 0.05')).toEqual(['0.05', '', 'beta >= 0.05']);
+    const equation = 'GBW = M1.gm/(2*pi*C1)';
+    expect(limit('GBW >= 10M', equation)).toEqual(['10 M', 'Hz', 'GBW >= 10 MHz']);
+    // A ratio is a plain number.
+    expect(limit('r >= 1500', 'r = M1.gm/M2.gm')).toEqual(['1500', '', 'r >= 1500']);
+  });
+});
+
+describe('an expression in a field', () => {
+  const VIN = ['imposed', 'VIN'];
+
+  it('has its message at the field, with a button that corrects it', () => {
+    const file = typed(complete, [VIN, '2*VOUT']);
+    const { messages, toCorrect } = rowsOf(file);
+    expect(toCorrect.map((item) => [inWords(item), item.to])).toEqual([['V(VIN)', 'imposed.VIN']]);
+    const { html, fixes } = messages.get('imposed.VIN')!;
+    expect([html, fixes[0].html]).toEqual(['VOUT is not defined.', 'use V(VOUT)']);
+    const change = fixes[0].change();
+    if ('refused' in change) throw new Error(change.refused);
+    expect(change.file.imposed!.VIN).toBe('2*V(VOUT)');
+    expect(rowsOf(change.file).toCorrect).toEqual([]);
+  });
+
+  it('counts by the quantity of its transistor', () => {
+    const { messages, toCorrect } = rowsOf(typed(complete, [['transistors', 0, 'gm_id'], '2*']));
+    expect(toCorrect.map(inWords)).toEqual(['gm/ID of M0']);
+    expect(messages.get(toCorrect[0].to)!.html).toBe('Expected expression after *.');
+  });
+
+  it('has its message at the ratio of a width too', () => {
+    const M5 = ldo.transistors!.findIndex((t) => t.name === 'M5');
+    const withRatio = (text: string): FileRows => {
+      const change = sheetFile.typeFactor(lined('Rout = MP.ro'), M5, text);
+      if ('refused' in change) throw new Error(change.refused);
+      return rowsOf(change.file);
+    };
+    const rows = withRatio('rout');
+    const id = idOf(['transistors', M5, 'W']);
+    expect(transistors(rows)).toContain('M5, as M3, W is rout x M3');
+    expect(rows.toCorrect.map((item) => [inWords(item), item.to])).toEqual([['W of M5', id]]);
+    const [{ html, change }] = rows.messages.get(id)!.fixes;
+    expect(html).toBe('use Rout');
+    const made = change();
+    expect('file' in made && transistors(rowsOf(made.file))).toContain('M5, as M3, W is Rout x M3');
+    // A new name has its empty line.
+    expect(withRatio('k9').equations.map((r) => r.line.trim())).toContain('k9 =');
+  });
+
+  it('opens an empty line for a name that nothing defines', () => {
+    const rows = rowsOf(typed(complete, [VIN, 'V_sup']));
+    expect(rows.equations.map((r) => r.line)).toEqual(['V_sup = ']);
+    expect(rows.toCorrect).toEqual([]);
+  });
+
+  it('has the message of a limit on the line of its requirement alone', () => {
+    const file = typed(lined('T0 >= 45 dB'), [['checks', 0, 'rhs'], '2*VOUT']);
+    const rows = rowsOf(file);
+    expect(rows.requirements[0].isWrong).toBe(true);
+    expect(rows.toCorrect.map(inWords)).toEqual(['T0']);
+    expect(rows.messages.size).toBe(0);
   });
 });
 

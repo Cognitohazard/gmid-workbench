@@ -130,6 +130,29 @@ describe('the circuits of a file', () => {
     expect(readSpice('only a title').proposed).toBeUndefined();
   });
 
+  it('names every circuit that the file can be about', () => {
+    const circuit = (name: string, body = 'M1 p p 0 0 nch w=1u l=1u'): string =>
+      `.subckt ${name} p\n${body}\n.ends\n`;
+    const about = (body: string): string[] => readSpice(`t\n${body}`).candidates;
+    const both = circuit('a') + circuit('b');
+    // A testbench around one circuit stands for that circuit.
+    expect(readSpice(BENCH).candidates).toEqual(['amp']);
+    expect(about(`${both}V1 x 0 1\nX1 x a`)).toEqual(['a', 'b']);
+    // One around two can be meant as a whole, and so can each of them.
+    expect(about(`${both}V1 x 0 1\nX1 x a\nX2 x b`)).toEqual(['', 'a', 'b']);
+    expect(about(`${both}V1 x 0 1\nX1 x a\nX2 x b\nM1 x x 0 0 nch`)).toEqual(['']);
+    expect(about(circuit('a') + circuit('amp', 'X1 p a'))).toEqual(['amp']);
+    expect(about(both + circuit('divider', 'R1 p 0 1k'))).toEqual(['a', 'b']);
+    // Two that call each other: the one with the most transistors.
+    expect(about(circuit('a', 'X1 p b') + circuit('b', 'M1 p p 0 0 nch\nX1 p a'))).toEqual(['a']);
+    expect(about('R1 x 0 1k')).toEqual([]);
+  });
+
+  it('counts the commands of every simulator as lines that describe no circuit', () => {
+    const f = readSpice('t\nM1 a a 0 0 nch w=1u l=1u\n.backanno\n.lin\n.protect\n.unprotect\n.END');
+    expect([f.unread, f.unused, f.unusedLines]).toEqual([[], 5, [3, 4, 5, 6, 7]]);
+  });
+
   it('finds a subcircuit defined inside another from there only', () => {
     const f = readSpice(
       'nested\n.subckt a p\n.subckt b q\nM1 q q 0 0 nch w=1u l=1u\n.ends\nX1 p b\n.ends\nX2 n a\nX3 n b',

@@ -1,13 +1,44 @@
-// How each open process is called in an ngspice netlist: the form of a transistor card, the units
-// its width and length take, the lines that load its models at a corner, and what its model names
-// stand for in a netlist that is read. The one place the core keeps this; tools/gmid_decks.py builds
-// the characterization decks the tables come from in the same forms, and a test holds the two
-// together. Pure; zero DOM.
+// How a process is called in an ngspice netlist: the form of a transistor card, the units its width and
+// length take, the lines that load its models at a corner, and what its model names stand for in a
+// netlist that is read. The open processes are data (processes.json), which the deck builder of the
+// characterization sweeps reads too (tools/gmid_decks.py). A table of any other process brings its own
+// lines (netlist/tablelines.ts). Pure; zero DOM.
 //
-// Model paths are written relative to PDK_ROOT, the directory the open PDKs are installed in
-// (volare's layout: <PDK_ROOT>/<variant>/libs.tech/ngspice). ngspice reads no environment
-// variable in an include, so the netlist names the files relative to that directory and ngspice
-// finds them through its `sourcepath` variable, which the user sets once to their PDK_ROOT.
+// Each entry of processes.json has plain values:
+// - `name` is the process as the `# pdk:` header of a table names it. A letter after it names a variant,
+//   and `nominal` is the variant of a name without a letter.
+// - `dir` is the directory of the models of a `{variant}` under PDK_ROOT, the directory the open PDKs are
+//   installed in (volare's layout). ngspice reads no environment variable in an include, so the netlist
+//   names the files relative to that directory and ngspice finds them through its `sourcepath` variable,
+//   which the user sets once to their PDK_ROOT.
+// - `unit` is the metres in one unit of L and W. The library of sky130 sets `.option scale=1.0u`, so its
+//   sizes are bare microns.
+// - `models` loads the models from `{dir}` at a `{corner}`, one of `corners`. For gf180mcu,
+//   design.ngspice sets the switches that the corner sections assume are defined, so it comes first.
+// - `spiceinit` has the lines that .spiceinit needs besides `sourcepath`. A sectioned .lib reads its
+//   section name only in ngspice's hsa compatibility mode; in another, such as lt, the name is taken for a
+//   file.
+// - `transistors`, `capacitor` and `resistor` match model names without letter case. The first group of a
+//   transistor is the letter of its channel type. A model that takes its nodes in another order, or its
+//   sizes in another unit, is left out: some RF transistors and the 20 V ones of sky130. The names of the
+//   transistors follow one or more schemes, and within one scheme two names are two devices.
+
+import processes from './processes.json' with { type: 'json' };
+
+/** How a transistor is written in a netlist. */
+export interface SpiceCard {
+  /** `X` for a call of a subcircuit, `M` for a transistor of the simulator itself. */
+  readonly letter: 'X' | 'M';
+  /** The names of its parameters. A card without a name for the fingers does not state them. */
+  readonly names: {
+    readonly L: string;
+    readonly W: string;
+    readonly fingers?: string;
+    readonly copies: string;
+  };
+  /** The metres in one unit of L and W. Sizes in metres are written in microns with the suffix `u`. */
+  readonly unit: number;
+}
 
 /** One process as an ngspice netlist calls it. */
 export interface SpiceProcess {
@@ -17,12 +48,11 @@ export interface SpiceProcess {
   readonly variant: string;
   /** The corners its model library loads by name. */
   readonly corners: readonly string[];
-  /** A width or length [m] as the process's device takes it. */
-  readonly size: (x: number) => string;
-  /** The lines that load the models at `corner`, before the cards. */
-  readonly library: (corner: string) => string[];
+  /** The lines that load its models, with `{corner}` in the place of the corner (spiceModelLines). */
+  readonly models: readonly string[];
   /** The lines .spiceinit needs besides `sourcepath` for the library to load. */
   readonly spiceinit: readonly string[];
+  readonly card: SpiceCard;
 }
 
 /** What a model name of a netlist stands for: what a process says of it, or a designer. */
@@ -33,80 +63,23 @@ export interface SpiceModelFacts {
   readonly polarity?: 'n' | 'p';
   /** The metres in one unit of L and W as a netlist writes them. */
   readonly unit?: number;
+  /** The parameter that counts copies in parallel beside `m`, in lower case. */
+  readonly copies?: string;
   /** Whether W is the total of all fingers of a transistor or the width of one. */
   readonly width?: 'all-fingers' | 'one-finger';
+  /** The shortest and the longest length of its table [m]. Where `unit` is absent, they tell a length in
+   *  metres from one in microns. */
+  readonly lengths?: readonly [number, number];
 }
 
-/** Six significant figures, as gmid_decks writes a number (`%.6g`). */
-const g6 = (x: number): string => String(Number(x.toPrecision(6)));
-
-/** The model directory of a variant, under PDK_ROOT. */
-const ngspiceDir = (variant: string): string => `${variant}/libs.tech/ngspice`;
-
-/** The processes, by the name a table's `# pdk:` header gives, with the variant each loads when
- *  the header names none. */
-const PROCESSES: readonly {
-  readonly name: string;
-  readonly variants: RegExp;
-  readonly nominal: string;
-  readonly make: (variant: string) => SpiceProcess;
-  /** Its transistors, with the letter of the channel type as the first group, its capacitors and its
-   *  resistors, by model name. A model that takes its nodes in another order, or its sizes in another
-   *  unit, is left out: some RF transistors and the 20 V ones of sky130. The names of the transistors
-   *  follow one or more schemes, and within one scheme two names are two devices. */
-  readonly transistors: readonly RegExp[];
-  readonly capacitor: RegExp;
-  readonly resistor: RegExp;
-  /** The metres in one unit of L and W. */
-  readonly unit: number;
-}[] = [
-  {
-    // Lengths and widths in bare microns: the library sets `.option scale=1.0u`.
-    name: 'sky130',
-    variants: /^sky130[a-z]$/i,
-    nominal: 'sky130A',
-    transistors: [/^sky130_fd_pr__(?:esd_|special_)?([np])fet_(?!20v0)/i],
-    capacitor: /^sky130_fd_pr__cap_/i,
-    resistor: /^sky130_fd_pr__res_/i,
-    unit: 1e-6,
-    make: (variant) => ({
-      name: 'sky130',
-      variant,
-      corners: ['tt', 'ss', 'ff', 'sf', 'fs'],
-      size: (x) => g6(x * 1e6),
-      library: (corner) => [
-        '.param mc_mm_switch=0',
-        '.param mc_pr_switch=0',
-        `.include ${ngspiceDir(variant)}/corners/${corner}.spice`,
-      ],
-      spiceinit: [],
-    }),
-  },
-  {
-    // Lengths and widths in metres, written in microns with the `u` suffix. design.ngspice sets the
-    // switches the corner sections assume are defined, so it is included before the section. A
-    // sectioned .lib reads its section name only in ngspice's hsa compatibility mode; in another,
-    // such as lt, the name is taken for a file.
-    name: 'gf180mcu',
-    variants: /^gf180mcu[a-z]$/i,
-    nominal: 'gf180mcuD',
-    transistors: [/^([np])fet_0[356]v[03](?:_|$)/i, /^([np])mos_[36]p[03](?:_|$)/i],
-    capacitor: /^(?:cap_[np]mos|cap_mim|[np]moscap|mim)_/i,
-    resistor: /^(?:[np](?:plus|polyf)_[su]|nwell|rm\d|tm\d+k)(?:_|$)/i,
-    unit: 1,
-    make: (variant) => ({
-      name: 'gf180mcu',
-      variant,
-      corners: ['typical', 'ss', 'ff', 'sf', 'fs'],
-      size: (x) => `${g6(x * 1e6)}u`,
-      library: (corner) => [
-        `.include ${ngspiceDir(variant)}/design.ngspice`,
-        `.lib '${ngspiceDir(variant)}/sm141064.ngspice' ${corner}`,
-      ],
-      spiceinit: ['set ngbehavior=hsa'],
-    }),
-  },
-];
+const ignoringCase = (pattern: string): RegExp => new RegExp(pattern, 'i');
+const PROCESSES = processes.map((p) => ({
+  ...p,
+  variants: ignoringCase(`^${p.name}([a-z]?)$`),
+  transistors: p.transistors.map(ignoringCase),
+  capacitor: ignoringCase(p.capacitor),
+  resistor: ignoringCase(p.resistor),
+}));
 
 /**
  * The process a table's `# pdk:` header names, or undefined for one this export does not know. The
@@ -114,14 +87,22 @@ const PROCESSES: readonly {
  * (`sky130B`); a process alone loads its usual variant (`sky130A`, `gf180mcuD`).
  */
 export function spiceProcessOf(pdk: string | undefined): SpiceProcess | undefined {
-  const name = pdk?.trim();
-  if (!name) return undefined;
   for (const p of PROCESSES) {
-    if (name.toLowerCase() === p.name) return p.make(p.nominal);
-    if (p.variants.test(name)) return p.make(`${p.name}${name.slice(-1).toUpperCase()}`);
+    const letter = p.variants.exec(pdk?.trim() ?? '')?.[1].toUpperCase();
+    if (letter === undefined) continue;
+    const { name, corners, spiceinit, unit } = p;
+    const variant = letter ? name + letter : p.nominal;
+    const dir = p.dir.replace('{variant}', variant);
+    const models = p.models.map((line) => line.replace('{dir}', dir));
+    const names = { L: 'L', W: 'W', fingers: 'nf', copies: 'm' };
+    return { name, variant, corners, models, spiceinit, card: { letter: 'X', names, unit } };
   }
   return undefined;
 }
+
+/** The lines that load the models of a process at `corner`, before the cards. */
+export const spiceModelLines = (proc: SpiceProcess, corner: string): string[] =>
+  proc.models.map((line) => line.replace('{corner}', corner));
 
 /** The channel type that the name of a model states, as in `nmos`, `pch_lvt` and `sg13_lv_nmos`. The word
  *  stands at the start, after a character that is no letter, or after a voltage or a threshold such as
@@ -153,6 +134,10 @@ export function spiceModelFacts(model: string): SpiceModelFacts | undefined {
   return undefined;
 }
 
+/** The known process that a model name of a transistor belongs to, by its name in a `# pdk:` header. */
+export const processOfModel = (model: string): string | undefined =>
+  PROCESSES.find((p) => p.transistors.some((t) => t.test(model)))?.name;
+
 /**
  * Whether two model names stand for one transistor: true for equal names, false for two transistors
  * that the known processes tell apart, and undefined where nothing says it. A foundry can give one
@@ -162,31 +147,33 @@ export function sameSpiceTransistor(a: string, b: string): boolean | undefined {
   if (a.toLowerCase() === b.toLowerCase()) return true;
   const scheme = (model: string): RegExp | undefined =>
     PROCESSES.flatMap((p) => p.transistors).find((t) => t.test(model));
-  const process = (model: string) =>
-    PROCESSES.find((p) => p.transistors.some((t) => t.test(model)));
-  const [x, y] = [process(a), process(b)];
+  const [x, y] = [processOfModel(a), processOfModel(b)];
   return x && y && (x !== y || scheme(a) === scheme(b)) ? false : undefined;
 }
 
-/** A transistor card's fields as its process takes them: the subcircuit instance on its four
- *  nodes, the device, then `L`, `W` and `nf=1` in the order gmid_decks writes them in, and `m`, the
- *  number of copies of that device in parallel. */
+/** A width or length [m] in the unit of a card, with six significant figures as gmid_decks writes a
+ *  number (`%.6g`). */
+const sizeIn = (x: number, unit: number): string =>
+  `${Number((x * 1e6).toPrecision(6))}${unit === 1 ? 'u' : ''}`;
+
+/** The fields of a transistor on its four nodes: the model, `L`, `W` and one finger in the order that
+ *  gmid_decks writes them in, and the number of copies of that device in parallel. */
 export function spiceProcessCard(
-  proc: SpiceProcess,
+  { letter, names, unit }: SpiceCard,
   instance: string,
   nodes: readonly [string, string, string, string],
   model: string,
   W: number,
   L: number,
-  m: number,
+  copies: number,
 ): string[] {
   return [
-    `X${instance}`,
+    `${letter === 'X' ? 'X' : ''}${instance}`,
     ...nodes,
     model,
-    `L=${proc.size(L)}`,
-    `W=${proc.size(W)}`,
-    'nf=1',
-    `m=${m}`,
+    `${names.L}=${sizeIn(L, unit)}`,
+    `${names.W}=${sizeIn(W, unit)}`,
+    ...(names.fingers ? [`${names.fingers}=1`] : []),
+    `${names.copies}=${copies}`,
   ];
 }

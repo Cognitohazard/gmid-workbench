@@ -268,14 +268,17 @@ export function sheetRefIndex(): SheetRefIndex {
   return refIndex;
 }
 
-const menu = $derived.by((): readonly SheetLibraryGroup[] => {
-  const offered = store.sheets.filter(served);
-  return offered.length
-    ? [...SHEET_MENU, { label: 'Your sheets', sheets: offered.map((s) => s.doc) }]
-    : SHEET_MENU;
+const mine = $derived.by((): SheetLibraryGroup | undefined => {
+  const sheets = store.sheets.filter(served).map((s) => s.doc);
+  return sheets.length ? { label: 'My library', sheets } : undefined;
 });
 
-/** The picker menu: curated groups plus a "Your sheets" group when any are loaded. */
+/** The sheets that the designer imported, as a group of a menu. Undefined while there are none. */
+export function myLibrary(): SheetLibraryGroup | undefined {
+  return mine;
+}
+
+/** The picker menu: the curated groups, then the sheets that the designer imported. */
 export function sheetMenu(): readonly SheetLibraryGroup[] {
-  return menu;
+  return mine ? [...SHEET_MENU, mine] : SHEET_MENU;
 }

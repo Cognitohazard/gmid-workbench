@@ -20,6 +20,7 @@ import {
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { flatIndex, interp1, strides } from '../grid';
 import { UNIT_SPACE, andList, formatQuantity, withMinus } from '../units';
+import { tableLines } from '../netlist/tablelines';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
 import {
   DERIVED_FORMS,
@@ -843,6 +844,7 @@ export function validate(table: DeviceTable): QAWarning[] {
     ...filledFindings(table),
     ...unsetFindings(table),
     ...unreadableHeaders(table),
+    ...netlistLines(table),
     ...smallestWidth(table),
     ...idSign(table),
   );
@@ -1263,6 +1265,15 @@ function unreadableHeaders(table: DeviceTable): QAWarning[] {
     ];
   });
 }
+
+/** The two lines for a netlist (`# netlist-device:`, `# netlist-models:`) that cannot be read. */
+const netlistLines = (table: DeviceTable): QAWarning[] =>
+  tableLines(table).unread.map(({ key, text, reason }) => ({
+    rule: 'unreadable-header',
+    severity: 'warning',
+    message: `its # ${key}: header reads "${text}", which could not be read, so a netlist does not use it. ${reason}`,
+    location: key,
+  }));
 
 /** A smallest width above the width that the table was simulated at: the simulated device could then
  *  not be drawn, so one of the two headers is wrong. */

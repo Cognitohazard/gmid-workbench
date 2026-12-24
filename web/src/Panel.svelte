@@ -28,6 +28,7 @@
   } from '@gmid/mostab-core';
   import { isApproximate, markedNoiseLabel } from './approx';
   import type { Bench } from './families';
+  import type { Imported } from './netlistimport.svelte';
   import {
     SERIES,
     SLOT_DASH,
@@ -49,6 +50,7 @@
   import SheetPanel from './SheetPanel.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import ExpressionField from './ExpressionField.svelte';
+  import { expressionCheck } from './typingwords';
   import { viewerNames } from './viewernames';
   import {
     clampLegendCount,
@@ -94,6 +96,7 @@
     onChange,
     onRemove,
     open,
+    imported,
     overlayMenu = [],
   }: {
     device: DeviceTable;
@@ -109,6 +112,8 @@
     onRemove: () => void;
     /** A sheet panel's open sheets, passed to its header's picker. */
     open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    /** What came with a sheet from a netlist. */
+    imported?: Imported;
     /** The other loaded tables a chart can draw against this one, grouped by device. */
     overlayMenu?: readonly OverlayGroup[];
   } = $props();
@@ -135,6 +140,7 @@
       return (e as Error).message;
     }
   };
+  const checkExpr = $derived(expressionCheck(typedNames, namespaceUnit, cannotDraw));
   const setExpr = (which: 'x' | 'y', v: string) =>
     onChange(which === 'y' ? { yExpr: v } : { xExpr: v });
   // The axis whose list just gave way to a field, because the user picked "ƒx custom…". That field
@@ -902,11 +908,10 @@
     <ExpressionField
       value={expr}
       names={typedNames}
-      unitOf={namespaceUnit}
-      refuse={cannotDraw}
+      check={checkExpr}
       label="{label} expression"
       title={`${label}: ${CONTROL_HELP.custom}`}
-      onAccept={(v) => setExpr(which, v)}
+      onAccept={(v) => checkExpr(v) ?? void setExpr(which, v)}
       grabFocus={focusCustom === which}
     />
     <button class="rm tiny" onclick={() => backToList(which)} title="back to the list">↩</button>
@@ -1173,6 +1178,7 @@
       <SheetPanel
         cfg={cfg.sheet ?? UNRESTORED_SHEET}
         file={cfg.file}
+        {imported}
         restoreLost={cfg.sheetLost}
         unrestored={!cfg.sheet && !cfg.file}
         restoreStored={cfg.sheetStored}

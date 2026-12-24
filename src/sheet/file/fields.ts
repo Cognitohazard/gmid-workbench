@@ -145,8 +145,12 @@ const readAt = (file: FileSheet, path: EntryPath): unknown => {
 export function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
   const [list, i, key, name] = path;
   if (path.length === 2 && list === 'imposed') return nodeField(String(i));
-  if (path.length === 2 && list === 'required')
-    return nodeField(nodeOfVoltage(String(i)) ?? 'required');
+  if (path.length === 2 && list === 'required') {
+    const node = nodeOfVoltage(String(i));
+    if (node) return nodeField(node);
+    // A current or a ratio that the design must reach is no voltage.
+    return { ...nodeField('required'), unit: undefined, ...resultsOf(file)(i).units };
+  }
   const entry = at(file, path.slice(0, 2));
   if (!isObject(entry) || typeof i !== 'number') return undefined;
   if (list === 'blocks' && key === 'params' && path.length === 4) {
