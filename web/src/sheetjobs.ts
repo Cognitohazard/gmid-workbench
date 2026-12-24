@@ -19,7 +19,7 @@ import {
   sheetSensitivities,
   sweepAtCondition,
   sweepSheet,
-  tableAt,
+  preflightCondition,
   tableErrorDevice,
   tableErrors,
   headerOf,
@@ -215,7 +215,17 @@ export function runJob(
   { primary, deviceOf, refs, runs }: JobBench,
   onStep?: (step: JobStep) => void,
 ): JobResults[JobKind] {
-  const at = (key: ConditionKey): DeviceTable | undefined => valuesOf(tableAt(primary, key));
+  /** The table that the sheet itself is on at a condition, with what gives each transistor its own.
+   *  Undefined where the device of the sheet has no table there. The sheet itself can be on none where
+   *  each transistor has a finger width of its own. */
+  const at = (key: ConditionKey) => {
+    const own = preflightCondition(job.doc, primary, key, deviceOf, refs);
+    if (own.issues.some((i) => !('block' in i && i.block !== undefined))) return undefined;
+    return {
+      table: valuesOf(own.primary),
+      resolve: projectingResolver(deviceOf, key, primary),
+    };
+  };
   const { settings } = job;
   switch (job.kind) {
     case 'run':
@@ -251,8 +261,8 @@ export function runJob(
     case 'place':
       return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
     case 'sweep': {
-      const t = at(job.at);
-      if (!t) return null;
+      const here = at(job.at);
+      if (!here) return null;
       if (job.base && !sameCondition(job.base, job.at))
         return sweepAtCondition(job.doc, job.param, primary, job.at, deviceOf, refs, {
           base: job.base,
@@ -261,8 +271,8 @@ export function runJob(
           windows: true,
           range: job.range,
         });
-      const resolve = projectingResolver(deviceOf, job.at);
-      const sweep = sweepSheet(job.doc, job.param, t, job.points, resolve, undefined, {
+      const { table, resolve } = here;
+      const sweep = sweepSheet(job.doc, job.param, table, job.points, resolve, undefined, {
         settings,
         windows: true,
         range: job.range,
@@ -270,9 +280,9 @@ export function runJob(
       return { ...sweep, key: job.at, base: job.at, design: 'sized' };
     }
     case 'sens': {
-      const t = at(job.at);
-      return t
-        ? sheetSensitivities(job.doc, t, projectingResolver(deviceOf, job.at), {
+      const here = at(job.at);
+      return here
+        ? sheetSensitivities(job.doc, here.table, here.resolve, {
             refs,
             settings,
             ...(job.check !== undefined ? { check: job.check } : {}),
@@ -280,9 +290,9 @@ export function runJob(
         : null;
     }
     case 'props': {
-      const t = at(job.at);
-      return t
-        ? devicePropertySensitivities(job.doc, t, projectingResolver(deviceOf, job.at), {
+      const here = at(job.at);
+      return here
+        ? devicePropertySensitivities(job.doc, here.table, here.resolve, {
             refs,
             settings,
           })
@@ -326,17 +336,16 @@ export type ToWorker =
  *  once each, so a request carries only this outline. */
 export interface DeviceOutline extends Omit<
   CharacterizedDevice,
-  'conditions' | 'nominal' | 'nominalPassedOver'
+  'conditions' | 'nominalPassedOver'
 > {
   conditions: string[];
-  nominal: string | undefined;
 }
 
 export interface JobRequest {
   id: number;
   job: SheetJob;
-  /** Every table of the request's devices at a condition that the job does not evaluate
-   *  (jobConditions), without its values. Projection reads that much of every condition of a device:
+  /** Every table of the request's devices that the job does not evaluate (jobConditions, tablesRead),
+   *  without its values. Projection reads that much of every condition of a device:
    *  `tableAt` matches identities, and `canProjectAt` compares axes. */
   headers: [string, TableHeader][];
   /** The sheet library, when it changed since the worker last received it. */
@@ -426,7 +435,6 @@ function benchOf(
       {
         ...o,
         conditions: o.conditions.map(table),
-        nominal: o.nominal === undefined ? undefined : table(o.nominal),
       },
     ]),
   );

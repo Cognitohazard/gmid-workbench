@@ -11,12 +11,12 @@
     pickTopology,
     preflightCondition,
     projectingResolver,
-    tableAt,
+    tablesRead,
+    conditionKeyId,
     valuesOf,
     rankCandidates,
     conditionIssueText,
-    conditionKeyOf,
-    conditionText,
+    conditionTextIn,
     conditionWords,
     deviceProblemText,
     lineText,
@@ -27,6 +27,7 @@
     formatQuantity,
     paramLabelOf,
     upperFirst,
+    type AnyTable,
     type CharacterizedDevice,
     type CriticalTargets,
     type DeviceLookup,
@@ -58,7 +59,7 @@
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
   import { pickerBudget, solverSettings } from './solver.svelte';
-  import { devicesOf, type Bench } from './families';
+  import { type Bench } from './families';
   import { readValues } from './tablevalues.svelte';
 
   // The picker reads the bench's devices and the curated library; `onOpen` hands a chosen
@@ -122,7 +123,7 @@
   /** The critical boxes the current results were searched with, frozen with the spec. */
   let ranMarks = $state.raw<CriticalTargets>({});
   /** The device the current results were searched on, for the same reason. */
-  let ranTable = $state('');
+  let ranCondition = $state('');
   /** The bench state the current results were searched against: which devices exist, what is
    *  in them, and which condition each designates. A result is an answer about all of it, and
    *  the active table's uid cannot detect a change to any of it — importing a sibling corner or
@@ -153,7 +154,6 @@
 
   // The condition every candidate is searched at: the primary device's designated nominal.
   const primary = $derived(bench.primary);
-  const nominalTable = $derived(primary?.nominal);
   /** Where more than one table claims the nominal condition: that, and its fix. */
   const twice = $derived.by(() => {
     if (!primary?.ambiguousAt) return undefined;
@@ -161,9 +161,7 @@
     const [what, fix] = deviceProblemText('ambiguous', nm(primary.device), at);
     return `${lineText(upperFirst(what))}. ${lineText(fix)}`;
   });
-  const nominalKey = $derived<ConditionKey | undefined>(
-    nominalTable ? conditionKeyOf(nominalTable.id) : undefined,
-  );
+  const nominalKey = $derived(primary?.nominal);
 
   /** The first thing this bench cannot supply for a sheet at `key`, in words — or undefined when
    *  the primary and every named child project. A sheet whose children all inherit the primary
@@ -225,11 +223,11 @@
   }
 
   function run(): void {
-    if (!primary || !nominalTable || !nominalKey) return; // the button is disabled in this state
+    if (!primary || !nominalKey) return; // the button is disabled in this state
     const mine = ++token;
     // Everything the run is an answer ABOUT is frozen here as ONE coherent snapshot: the spec,
     // the reference index, the budgets, the primary table at its nominal condition, and the
-    // resolver that projects every named child to that same condition. They are props, so
+    // lookup that every named child is projected to that same condition by. They are props, so
     // reading them inside the queue would let a bench edit mid-run produce one table of rows
     // answered on two different benches, ranked against each other with nothing saying so.
     const frozen = { ...$state.snapshot(spec) } as PickerSpec;
@@ -241,30 +239,23 @@
     // The search runs on the page, so the page holds the tables that it sizes on until it ends: each
     // device with the values of its table at that condition, read when the first sheet needs it.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one search
-    const read = new Map<string, CharacterizedDevice>();
+    const read = new Map<string, AnyTable>();
     const readFor = async (doc: SheetDoc): Promise<void> => {
-      for (const d of devicesOf(doc, { primary: device, deviceOf, refs: index }).devices.values()) {
-        const at = read.has(d.deviceUid) ? undefined : tableAt(d, key);
-        if (!at) continue;
-        const { table: full } = await readValues(at);
-        read.set(d.deviceUid, { ...d, conditions: d.conditions.map((t) => (t === at ? full : t)) });
+      for (const at of tablesRead(doc, device, [key], deviceOf, { refs: index })) {
+        const uid = tableUid(at);
+        if (!read.has(uid)) read.set(uid, (await readValues(at)).table);
       }
     };
-    const projected = projectingResolver(
-      Object.assign(
-        (binding: string) => {
-          const d = deviceOf(binding);
-          return d && (read.get(d.deviceUid) ?? d);
-        },
-        { nameOf: deviceOf.nameOf, byPolarity: deviceOf.byPolarity },
-      ),
-      key,
-    );
+    /** A device with the values of its tables that are read. */
+    const withValues = (d: CharacterizedDevice): CharacterizedDevice => ({
+      ...d,
+      conditions: d.conditions.map((t) => read.get(tableUid(t)) ?? t),
+    });
     const budget = { msBudget, evalBudget };
     const settings = solverSettings();
     ranSpec = frozen;
     ranMarks = critical;
-    ranTable = tableUid(nominalTable);
+    ranCondition = conditionKeyId(key);
     ranRevision = bench.revision;
     ranSettings = JSON.stringify(settings);
     results = [];
@@ -307,11 +298,19 @@
       }
       let c: PickerCandidate | undefined;
       try {
+        const own = withValues(device);
+        const lookup = Object.assign(
+          (binding: string) => {
+            const d = deviceOf(binding);
+            return d && withValues(d);
+          },
+          { nameOf: deviceOf.nameOf, byPolarity: deviceOf.byPolarity },
+        );
         c = pickTopology(
           frozen,
           s,
-          valuesOf(tableAt(read.get(device.deviceUid)!, key)),
-          projected,
+          valuesOf(preflightCondition(s.doc, own, key, lookup, index).primary),
+          projectingResolver(lookup, key, own),
           {
             refs: index,
             settings,
@@ -361,8 +360,8 @@
       spec[name] !== undefined &&
       isCritical(t, marks) !== isCritical(t, ranMarks);
     if (SPEC_VIEW.some(boxMoved)) return 'spec';
-    const nominalUid = nominalTable ? tableUid(nominalTable) : '';
-    if (nominalUid !== ranTable || bench.revision !== ranRevision) return 'bench';
+    const nominalId = nominalKey ? conditionKeyId(nominalKey) : '';
+    if (nominalId !== ranCondition || bench.revision !== ranRevision) return 'bench';
     return JSON.stringify(solverSettings()) !== ranSettings ? 'settings' : null;
   });
 
@@ -756,7 +755,7 @@
 
   <!-- The search runs at one named condition. Without a designated nominal there is no such
        condition, and no other one stands in for it. -->
-  {#if primary && !nominalTable}
+  {#if primary && !nominalKey}
     <div class="empty-state" data-blocked="nominal">
       <h3>Nothing to search yet</h3>
       {#if twice}
@@ -778,13 +777,13 @@
     {:else}
       <button
         class="btn primary pbtn"
-        use:disabledWhy={nominalTable
+        use:disabledWhy={nominalKey
           ? null
           : twice
             ? 'more than one table claims the nominal condition'
             : 'designate a nominal condition first, from the Conditions chips in the header'}
         onclick={run}
-        >Search {total} sheets{#if nominalTable}{` at ${conditionText(nominalTable)}`}{/if}</button
+        >Search {total} sheets{#if nominalKey}{` at ${conditionTextIn(primary, nominalKey)}`}{/if}</button
       >
     {/if}
     <span class="prog" data-progress

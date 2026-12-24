@@ -1,0 +1,138 @@
+import { test, expect, type Page } from '@playwright/test';
+import { generateDemoDevice, toMostabCsv } from '../../src/demo/index';
+import {
+  addSheet,
+  chartMenu,
+  closeChartMenu,
+  conditionChip,
+  conditionChips,
+  confirmImport,
+  deviceOption,
+  deviceOptions,
+  deviceSelect,
+  overlayMenu,
+  pickSheet,
+  qaList,
+  removeTable,
+  selectTable,
+  showView,
+  sizingFields,
+  storedTables,
+  typeSizing,
+} from './helpers';
+
+// A device with tables of two finger widths. The app shows one finger width at a time, and names it
+// only where the device has several.
+
+const SCREENS = 'e2e/__screens__';
+
+const NARROW = 'nmos_demo · 1\u00a0µm\u00a0finger';
+const WIDE = 'nmos_demo · 4\u00a0µm\u00a0finger';
+
+/** A device at two corners, characterized with one finger of `W` [m]. */
+const tables = (W: number, device = 'nmos_demo') =>
+  ['tt', 'ss'].map((corner) => {
+    const demo = generateDemoDevice({
+      W,
+      vds: { min: 0, max: 1.2, step: 0.3 },
+      vsb: { min: 0, max: 0.9, step: 0.45 },
+    });
+    const id = { device, condition: { corner, temp: 27 } };
+    const csv = toMostabCsv({ ...demo, id });
+    return { name: `${device}-${W}-${corner}.csv`, mimeType: 'text/csv', buffer: Buffer.from(csv) };
+  });
+
+async function load(page: Page, W: number, device?: string): Promise<void> {
+  await page.locator('.load input[type=file]').setInputFiles(tables(W, device));
+  await confirmImport(page);
+}
+
+test('finger widths: a device has an entry for each one, and only then is the width in its name', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/');
+  await load(page, 1e-6);
+  await expect(deviceOptions(page)).toHaveText(['nmos_demo · 2 conditions']);
+  await load(page, 4e-6);
+  const both = [`${NARROW} · 2 conditions`, `${WIDE} · 2 conditions`];
+  await expect(deviceOptions(page)).toHaveText(both);
+
+  await selectTable(page, WIDE, 'ss');
+  await expect(conditionChips(page)).toHaveCount(2);
+  // The same current for each micrometre in both, so the same width, in fingers of another width.
+  await typeSizing(page, { gm_id: '10', id: '20m' });
+  const copies = sizingFields(page).locator('[data-copies]');
+  const count = async (): Promise<number> => parseInt((await copies.textContent())!, 10);
+  await expect(copies).toContainText(/\d+ × (3\.9|4\.0)\d*\u00a0µm/);
+  const wide = await count();
+  await page.screenshot({ path: `${SCREENS}/finger-widths-header.png` });
+  // Each of the four tables is alone at its condition.
+  await expect(
+    (await qaList(page)).locator('[data-rule="device-duplicate-condition"]'),
+  ).toHaveCount(0);
+
+  await selectTable(page, NARROW);
+  // The other finger width has a table at the condition on screen too.
+  await expect(conditionChip(page, 'ss')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => Math.round((await count()) / wide)).toBe(4);
+
+  // Each table can be drawn beside the one on screen, by its finger width.
+  const panel = page.locator('.grid .panel').first();
+  await chartMenu(panel);
+  await expect(overlayMenu(page).locator('.ovdev')).toHaveText(both);
+  await closeChartMenu(panel);
+
+  await storedTables(page, 4);
+  await page.reload();
+  await expect(deviceSelect(page)).toHaveValue(
+    (await deviceOption(page, NARROW).getAttribute('value'))!,
+  );
+  expect(errors).toEqual([]);
+});
+
+test('finger widths: a sheet that states none is calculated once one is left', async ({ page }) => {
+  await page.goto('/');
+  await load(page, 1e-6);
+  await load(page, 4e-6);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Simple current mirror');
+  const verdict = sp.locator('[data-verdict-sentence]');
+  await expect(verdict).toContainText(
+    /^\s*Undetermined at tt: this sheet and block ref have no finger width, and nmos_demo has tables for 1\u00a0µm and 4\u00a0µm\./,
+  );
+  await expect(verdict).toContainText('or remove the tables of the other widths.');
+
+  await showView(page, 'viewer');
+  for (let i = 0; i < 2; i++) await removeTable(page, WIDE);
+  await expect(deviceOptions(page)).toHaveText(['nmos_demo · 2 conditions']);
+  await showView(page, 'sheets');
+  await expect(verdict).toContainText('Non-compliant at tt');
+});
+
+test('finger widths: two devices with two finger widths each fit the header', async ({ page }) => {
+  await page.goto('/');
+  await load(page, 1e-6);
+  await load(page, 4e-6);
+  await load(page, 10e-6, 'nmos_demo_hv');
+  await load(page, 2e-6, 'nmos_demo_hv');
+  await expect(page.locator('[data-device-chip]')).toHaveText([
+    'nmos_demo · 1, 4\u00a0µm\u00a0finger',
+    'nmos_demo_hv · 2, 10\u00a0µm\u00a0finger',
+  ]);
+  for (const width of [1280, 400]) {
+    await page.setViewportSize({ width, height: 800 });
+    const over = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    await expect.poll(over).toBeLessThanOrEqual(0);
+    for (const chip of await page.locator('[data-device-chip]').all()) {
+      const box = (await chip.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    await page.screenshot({ path: `${SCREENS}/finger-widths-header-${width}.png` });
+  }
+});
