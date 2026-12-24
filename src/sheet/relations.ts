@@ -5,7 +5,7 @@
 
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
-import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
+import { nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
 import {
   flatCircuit,
@@ -387,12 +387,9 @@ export class Relations {
       void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
     const unread = nodesOfUnreadBlocks(levels);
     const loose = new Set([...unread, ...nodesOfUnsupported(levels)]);
-    const feeds = feedsThroughResistors(flat, () => 1);
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
-      const feed = feeds.get(w);
-      const isFed = feed === undefined ? rule !== 'balanced' : feed === w;
-      const isBalanced = !isFed && !loose.has(w);
+      const isBalanced = rule === 'balanced' && !loose.has(w);
       enter(w, isBalanced ? 'balanced' : 'fed');
       if (!isBalanced) continue;
       const reads = currents.map(currentId);

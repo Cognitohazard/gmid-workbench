@@ -522,6 +522,19 @@ describe('a resistor or a source whose value is to find', () => {
     expect(res.values.r).toBeUndefined();
   });
 
+  it.each([
+    ['vdd', 'in'],
+    ['vdd', 'in', 'x'],
+  ])('gives the supply over it, whether the output is a port or not: %s %s %s', (...ports) => {
+    const { values, verdict } = stage('R', 5e4, {
+      ports,
+      imposed: { vdd: 'find', in: 'find' },
+      required,
+    });
+    expect(verdict?.verdict).toBe('feasible');
+    expect(values['V(vdd)']).toBeCloseTo(0.8 + 1e-5 * 5e4, 9);
+  });
+
   it('can stand beside a resistor that reads its transistor', () => {
     const { values } = stage('R', '8/M1.gm', {
       required: { 'M1.id': 1e-5 },
