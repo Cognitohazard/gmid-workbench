@@ -221,6 +221,48 @@ describe('the canvas of a sheet file', () => {
     `);
   });
 
+  it('has the numbers of a second placement, also of the parts inside a block', () => {
+    const drain = { L: 5e-7, id: 3e-5 };
+    const stage = {
+      ...{ formatVersion: 3, title: 'stage', ports: ['i', 'o', 'vdd'], equations: [], checks: [] },
+      transistors: [{ ...wired('M1', 'n', 'o i gnd gnd'), ...drain }],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 2e4 }],
+    };
+    const ports = { i: 'in', o: 'x', vdd: 'vdd' };
+    const file = ota({
+      ports: ['vdd', 'in', 'in2', 'x', 'y', 'z'],
+      imposed: { vdd: 'VDD', in: 0.62, in2: 0.7, z: 1 },
+      transistors: [
+        { ...wired('M1', 'n', 'z in gnd gnd'), ...drain },
+        { ...wired('M2', 'n', 'z in2 gnd gnd'), placed: 'M1' },
+      ],
+      blocks: [
+        { name: 'a', ref: 'stage', ports },
+        { name: 'b', placed: 'a', ports: { ...ports, i: 'in2', o: 'y' } },
+      ],
+      sheets: [{ name: 'stage', sheet: stage }],
+      ...{ equations: [], checks: [], headroom: { min: 0.5, kind: 'critical' } },
+    });
+    const at = (show: Show) => lines(canvas(file, show).parts);
+    expect(at('headroom')).toMatchInlineSnapshot(`
+      {
+        "M1": "755 mV, transistors.0",
+        "M2": "675 mV, transistors.1",
+        "a.M1": "955 mV, blocks.0",
+        "a.R1": "20 kΩ, blocks.0",
+        "b.M1": "446 mV, red number, blocks.1",
+        "b.R1": "20 kΩ, blocks.1",
+      }
+    `);
+    expect((['gm_id', 'id', 'W'] as const).map((show) => at(show)['b.M1'])).toMatchInlineSnapshot(`
+      [
+        "7.162, red number, blocks.1",
+        "51.46 µA, red number, blocks.1",
+        "1.18 µm, red number, blocks.1",
+      ]
+    `);
+  });
+
   it('has the typed values before the calculation, and a hatch for the others', () => {
     const { parts, nodes } = canvasOf(opened(withBench()));
     expect([line(parts.get('M5')), line(parts.get('Rz')), line(nodes.get('vdd'))])

@@ -4,6 +4,7 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  ELEMENT_UNITS,
   GROUND,
   PATH_SEP,
   PROVIDE_SEP,
@@ -15,6 +16,7 @@ import {
   headroomOfRuns,
   leastHeadroomsOf,
   millivoltText,
+  namespaceUnit,
   nodeVoltageName,
   noValueText,
   sameCondition,
@@ -29,6 +31,7 @@ import {
   type DeviceHeadroom,
   type Headroom,
   type SheetBlockReport,
+  type SheetElement,
   type SheetResult,
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
@@ -68,6 +71,8 @@ export interface FileValues {
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
   /** The number of a field that holds an expression or is left to the tool. */
   readonly numberFor: (view: FieldView) => ShownValue | undefined;
+  /** The value of a component inside a block, by its path, such as `bias.R1`. */
+  readonly componentFor: (component: string, kind: SheetElement['kind']) => ShownValue | undefined;
   /** The headroom of a transistor, by its path, such as `bias.M3`. Absent for one that need not be in
    *  saturation. */
   readonly headroomFor: (transistor: string) => TransistorHeadroom | undefined;
@@ -138,6 +143,7 @@ export const NO_VALUES: FileValues = {
   resultFor: () => undefined,
   foundFor: () => undefined,
   numberFor: () => undefined,
+  componentFor: () => undefined,
   headroomFor: () => ({}),
   voltages: {
     voltageOf: () => undefined,
@@ -156,17 +162,18 @@ const REACHED = 1e-3;
 const engine = createEngine();
 
 /** What the calculation gives at a point of some runs. */
-function reportAt(runs: readonly ConditionRun[], { key, rangeEnd }: ErrorPoint) {
+function resultAt(runs: readonly ConditionRun[], { key, rangeEnd }: ErrorPoint) {
   const res = runs.find((r) => sameCondition(r.key, key))?.result;
   return rangeEnd === undefined ? res : res?.rangeEnds?.find((e) => e.name === rangeEnd);
 }
+
 /** The check with this id at a point of some runs. */
 export function checkAt(
   runs: readonly ConditionRun[],
   point: ErrorPoint,
   id: string,
 ): CheckResult | undefined {
-  const at = reportAt(runs, point);
+  const at = resultAt(runs, point);
   return at && treeCheckResults(at).get(id);
 }
 
@@ -184,13 +191,25 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
 
-  /** The number that an expression reads by this name. The voltages of a transistor that no equation
-   *  can have stand only in its report. */
+  /** The report of a block or of a transistor, by its path. */
+  const reportAt = (path: readonly string[]) =>
+    path.reduce<
+      Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'point' | 'wiringValues'> | undefined
+    >((at, name) => at?.blocks?.find((b) => b.name === name), result);
+
+  /** The number that an expression reads by this name, also one of a transistor inside a block, which
+   *  only the report of the block has. The voltages of a transistor that no equation can have stand only
+   *  in its report. */
   function numberOf(name: string): number | undefined {
-    const [, part, quantity] = /^(\w+)\.(\w+)$/.exec(name) ?? [];
-    const sizing = part && result.blocks?.find((b) => b.name === part)?.sizing;
+    const path = name.split('.');
+    const quantity = path.pop()!;
+    const joined = sheetFile.withJoinedNames([...path.slice(-1), quantity].join('.'));
     const v =
-      values[sheetFile.withJoinedNames(name)] ?? (sizing ? sizing.bias?.[quantity] : undefined);
+      values[sheetFile.withJoinedNames(name)] ??
+      (path.length
+        ? (reportAt(path.slice(0, -1))?.values?.[joined] ??
+          reportAt(path)?.sizing?.bias?.[quantity])
+        : undefined);
     return Number.isFinite(v) ? v : undefined;
   }
 
@@ -200,14 +219,17 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const { unit, displayUnit } = sheetFile.unitsIn(
       sheetFile.at(file, sheetFile.entryOf(file, 'value', name) ?? []),
     );
-    return { unit: unit ?? rows.reader.unitOf(name), displayUnit };
+    // No expression of this sheet can read each quantity of a transistor inside a block.
+    const [block, , quantity] = name.split('.').slice(-3);
+    const inBlock = block && quantity ? namespaceUnit(quantity) : undefined;
+    return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
   }
 
-  /** The number of an expression of the file, or of a block, which has values of its own. */
-  function evaluated(expr: unknown, of = values): number | undefined {
+  /** The number of an expression of the file. */
+  function evaluated(expr: unknown): number | undefined {
     if (typeof expr === 'number') return expr;
     try {
-      const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(of));
+      const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
       return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
     } catch {
       return undefined;
@@ -247,6 +269,15 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
   }
 
+  function componentFor(component: string, kind: SheetElement['kind']): ShownValue | undefined {
+    const path = component.split('.');
+    const name = path.pop()!;
+    const v = reportAt(path)?.wiringValues?.elements[name];
+    return v === undefined
+      ? undefined
+      : { html: escapeHtml(formatDisplay(v, ELEMENT_UNITS[kind], undefined, false, true)) };
+  }
+
   const headrooms = new Map(askedHeadrooms(counted.lines, result).map((h) => [h.device, h]));
   const leastHeadroom = leastOf(headroomOfRuns(runs, key));
   const checks = treeCheckResults(result);
@@ -272,7 +303,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (!found?.worst) return undefined;
     const { device, here, worst } = found;
     const numberAt = ({ headroom }: Headroom, at: ErrorPoint): HeadroomNumber => {
-      const report = reportAt(runs, at);
+      const report = resultAt(runs, at);
       const asked =
         report && askedHeadrooms(counted.lines, report).find((h) => h.device === device);
       return { html: escapeHtml(millivoltText(headroom)), isShort: !!asked?.isShort };
@@ -292,36 +323,23 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  /** The report of a block or a transistor by its path. */
-  const reportOf = (
-    path: string,
-  ): Pick<SheetBlockReport, 'blocks' | 'point' | 'values'> | undefined =>
-    path
-      .split(PATH_SEP)
-      .reduce<Pick<SheetBlockReport, 'blocks' | 'point' | 'values'> | undefined>(
-        (at, name) => at?.blocks?.find((b) => b.name === name),
-        result,
-      );
-
   function voltageOf(node: string): number | undefined {
     if (node === GROUND) return 0;
-    const cut = node.lastIndexOf(PATH_SEP);
-    const name = nodeVoltageName(node.slice(cut + 1));
-    const v = (cut < 0 ? result : reportOf(node.slice(0, cut)))?.values?.[name];
+    const path = node.split(PATH_SEP);
+    const name = nodeVoltageName(path.pop()!);
+    const v = reportAt(path)?.values?.[name];
     if (Number.isFinite(v)) return v;
-    if (cut < 0 && result.withheld?.[name] !== undefined) return undefined;
+    if (!path.length && result.withheld?.[name] !== undefined) return undefined;
     // A supply that no value of the sheet reads has its voltage only in the check of the wiring.
     return result.nodes?.levels[node.replaceAll(PATH_SEP, PROVIDE_SEP)]?.level;
   }
 
   function currentOf(source: string): number | undefined {
-    const names = source.split(PATH_SEP);
-    const own = names.pop();
-    let sheet: CountedFile['lines'] | undefined = counted.lines;
-    for (const name of names) sheet = sheet?.blocks.find((b) => b.name === name)?.doc;
-    const expr = sheet?.elements?.find(({ name }) => name === own)?.value;
-    const at = names.length ? reportOf(names.join(PATH_SEP))?.values : values;
-    const v = at && evaluated(expr, at);
+    const path = source.split(PATH_SEP);
+    const name = path.pop()!;
+    const v = path.length
+      ? reportAt(path)?.wiringValues?.elements[name]
+      : evaluated(counted.lines.elements?.find((e) => e.name === name)?.value);
     return v === undefined ? undefined : Math.abs(v);
   }
 
@@ -331,7 +349,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const margin = is === 'saturation' ? headrooms.get(transistor)?.here?.headroom : check?.margin;
     const shortOfHtml = headroomFor(transistor)?.shortOfHtml;
     // The design at another condition has the numbers of the check only.
-    const point = reportOf(transistor)?.point;
+    const point = reportAt(transistor.split(PATH_SEP))?.point;
     const vdsat = point ? point.vdsat : is && check.rhsValue;
     if (!point && !Number.isFinite(vdsat)) return undefined;
     return {
@@ -440,6 +458,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     resultFor,
     foundFor,
     numberFor,
+    componentFor,
     headroomFor,
     voltages: {
       voltageOf,

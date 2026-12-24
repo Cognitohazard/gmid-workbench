@@ -90,6 +90,8 @@ describe('the branches of each library circuit', () => {
     for (const b of boxes)
       if (b.kind === 'transistor' && b.saturation?.region?.is === 'saturation')
         expect(b.saturation.region.margin).toBe(headrooms.get(b.name));
+    // A current source has its current, also inside a block.
+    for (const b of boxes) if (b.kind === 'source') expect(b.current).toBeGreaterThanOrEqual(0);
   });
 });
 
