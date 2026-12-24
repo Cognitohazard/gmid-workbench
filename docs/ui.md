@@ -620,7 +620,9 @@ to set goes on to the next one of the line, and a field that had a value keeps t
 A list opens under an empty field after a click in it, or on its name in the line. The first line
 says that nothing sets the value, or what gives it already. Then come one voltage and one current that
 you can type instead, and `find`. An entry writes `find` into the empty field, and the cursor goes to
-the field of that entry. Escape takes both back. Up, Down and Enter work as in the list of a typed
+the field of that entry. Escape takes both back. At a port with a diode-connected transistor and no
+source, the list also has `a current into ib`. That entry adds the bias current, with the cursor in its
+field. Up, Down and Enter work as in the list of a typed
 expression, and a typed character closes the list.
 
 A statement that is one too many has a red field and a message under its row, for example `KCL already

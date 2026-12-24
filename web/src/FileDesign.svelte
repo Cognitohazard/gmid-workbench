@@ -16,6 +16,7 @@
     inWords,
     nodeName,
     setByOptions,
+    type FieldOffer,
     type FieldView,
     type FileRows,
     type OutsideRow,
@@ -231,7 +232,13 @@
       return refused;
     };
 
-  function find(view: FieldView, instead?: Path): void {
+  /** Does what an entry of the list under an empty field says. */
+  function take(view: FieldView, { instead, source }: FieldOffer): void {
+    if (source) {
+      const path = ['elements', file.elements?.length ?? 0, 'value'];
+      if (make(sheetFile.add(file, 'elements', source)) === undefined) void focusField(idOf(path));
+      return;
+    }
     host.find(view.path, instead);
     if (instead) onGo(idOf(instead));
   }
@@ -285,7 +292,7 @@
         isWrong={rows.messages.has(view.id)}
         onType={options.onType ?? ((text) => host.type(view.path, text))}
         offersNow={() => rows.offersAt(view)}
-        onFind={(instead) => find(view, instead)}
+        onPick={(offer) => take(view, offer)}
         onTakeBack={() => takeFindBack(view)}
         onNext={() => {
           const next = rows.nextLeft(view.id);

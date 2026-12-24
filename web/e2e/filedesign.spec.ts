@@ -87,10 +87,10 @@ const inPanel = (page: Page): Opened => {
   };
 };
 
-async function openOta(page: Page): Promise<Opened> {
+async function openOta(page: Page, sheet: object = OTA): Promise<Opened> {
   await page.goto('/');
   await loadDemo(page);
-  await loadSheetFile(page, OTA);
+  await loadSheetFile(page, sheet);
   const opened = inPanel(page);
   await expect(opened.design).toBeVisible();
   return opened;
@@ -201,6 +201,19 @@ test('a bias current can be left to the tool, unless it must work over a range',
   await page.keyboard.press('Enter');
   await expect(field('bias current')).toHaveValue('');
   await expect(field('Highest bias current')).toHaveValue('12 µ');
+});
+
+test('the list at a bias port without a source brings a current to it', async ({ page }) => {
+  const elements = OTA.elements.filter(({ name }) => name !== 'IB');
+  const { design, line, row, field } = await openOta(page, { ...OTA, elements });
+  await field('V(ibias)').click();
+  await design.getByRole('option', { name: 'a current into ibias' }).click();
+  await expect(field('bias current')).toBeFocused();
+  await expect(row('elements.1')).toContainText('GND to ibias');
+  await expect(line).toContainText('bias current');
+  await page.keyboard.type('10u');
+  await page.keyboard.press('Enter');
+  await expect(line).toContainText('1 left to set: V(vinn)');
 });
 
 test('the name of an empty field opens the list of what else can set it', async ({ page }) => {

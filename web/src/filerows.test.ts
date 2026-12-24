@@ -488,6 +488,12 @@ describe('what stands outside the circuit', () => {
     expect(row.range!.max.text).toBe('8 µ');
   });
 
+  it('offers a current at a bias port that has no source', () => {
+    const elements = ldo.elements!.filter(({ name }) => name !== 'Ibias');
+    const { list } = rowOf({ ...complete, elements }, ['imposed', 'IB']);
+    expect(list!.slice(1)).toEqual(['a current into IB', 'find']);
+  });
+
   it('has no list where the application sets the value', () => {
     for (const path of [
       ['imposed', 'VIN'],
