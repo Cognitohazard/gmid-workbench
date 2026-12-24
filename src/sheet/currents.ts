@@ -145,15 +145,25 @@ export class FlowSystem {
     const densities = new Map<string, Row>();
     for (const { id, W, density, isPlaced } of this.lines) {
       if (!isPlaced || known.has(density)) continue;
-      const [a, b] = [id, W].map((x) => [...(all.get(x) ?? new Map([[x, ONE]]))]);
-      if (a.length !== 1 || b.length !== 1 || a[0][0] !== b[0][0]) continue;
-      const ratio = times(a[0][1], b[0][1], -1);
+      const [current, width] = [id, W].map((x) => all.get(x) ?? new Map([[x, ONE]]));
+      const ratio = this.ratioOf(current, width);
+      if (!ratio) continue;
       const reads = [...this.sums.termsOf(ratio)];
       const isShare = this.lines.some((l) => reads.includes(l.density));
       if (isShare && !reads.some((x) => this.columns.has(x)))
         densities.set(density, new Map([['', ratio]]));
     }
     return { currents, densities };
+  }
+
+  /** One sum over another where every part of the two has one ratio, or undefined. */
+  private ratioOf(over: Row, under: Row): Product | undefined {
+    const [first, ...rest] = [...over].map(([x, c]) => times(c, under.get(x) ?? ONE, -1));
+    const isOne =
+      over.size === under.size &&
+      [...over.keys()].every((x) => under.has(x)) &&
+      rest.every((c) => !this.sums.of([c, { ...first, k: -first.k }]).k);
+    return isOne ? first : undefined;
   }
 
   /** Whether each balance holds at any value of what its currents depend on, by what gives them
