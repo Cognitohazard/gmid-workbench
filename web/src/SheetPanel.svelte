@@ -5583,8 +5583,12 @@
           effects={{
             rows: choices.rows,
             outdated: choices.outdated,
-            ready: choices.ready,
-            notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
+            notReady:
+              choices.ready || waiting || evaluator.busy('run')
+                ? undefined
+                : undecided
+                  ? CONTROL_HELP.analysisUndetermined
+                  : NOT_YET,
           }}
           {tableError}
           before={cornerControl}

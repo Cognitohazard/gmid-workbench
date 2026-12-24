@@ -1,3 +1,11 @@
+<script lang="ts" module>
+  /** How each choice moves each headroom. */
+  export interface Effects extends Pick<ChoiceHost, 'rows' | 'outdated'> {
+    /** Why nothing can be calculated. Absent while a result can still come. */
+    readonly notReady?: string;
+  }
+</script>
+
 <script lang="ts">
   // The branches of a sheet file from the supply to ground, drawn to scale. In each transistor, the filled
   // part is V_DSAT and the open part is its headroom. A click on a transistor shows the choices that move
@@ -42,8 +50,7 @@
     rows: FileRows;
     values: FileValues;
     drawings: Drawings;
-    /** How each choice moves each headroom, and why there is nothing to calculate that from. */
-    effects: Pick<ChoiceHost, 'rows' | 'outdated' | 'ready'> & { readonly notReady: string };
+    effects: Effects;
     /** The transistor that was clicked last. */
     picked: string | undefined;
     onPick: (transistor: string) => void;
@@ -147,16 +154,17 @@
 <h3>
   <span>Voltages of each branch <Help text={CONTROL_HELP.voltages} /></span>
   {#if least}
-    {@const { transistor, hereHtml, worst, withoutHtml } = least}
+    {@const { transistor, here, worst, withoutHtml } = least}
     <span class="least" data-voltages-least
       >least headroom <button type="button" class="link" onclick={() => onPick(transistor)}
         >{transistor}</button
       >
-      {@html [
-        ...(hereHtml === undefined ? [] : [hereHtml]),
-        ...(worst ? [`${worst.valueHtml} at ${worst.whereHtml}`] : []),
-        ...(withoutHtml.length ? [`not calculated at ${withoutHtml.join(', ')}`] : []),
-      ].join(', ')}</span
+      {#if here}<span class:fail={here.isShort}>{@html here.html}</span>{/if}{#if worst}{here
+          ? ', '
+          : ''}<span class:fail={worst.isShort}>{@html worst.html}</span>
+        at {@html worst.whereHtml}{/if}{#if withoutHtml.length}, not calculated at {@html withoutHtml.join(
+          ', ',
+        )}{/if}</span
     >
   {/if}
 </h3>
@@ -288,7 +296,7 @@
       {isTriode ? 'What moves the triode margin of' : 'What moves the headroom of'}
       {nameOf(pickedBox)}
     </h4>
-    <div class="move head"><span>choice</span><span></span><span>for +1&nbsp;%</span></div>
+    <div class="move head"><span>choice</span><span></span><span>if it rises 1&nbsp;%</span></div>
     {#each shownMoves as { param, volts } (param)}
       {@const view = rows.fieldFor(param)}
       <div class="move" data-move={param}>
@@ -296,20 +304,23 @@
         <span
           >{#if view}{@render field(view, { hasUnit: view.path.at(-1) !== GM_ID })}{/if}</span
         >
-        <span class="effect">{moveText(volts)}</span>
+        <span class="effect"
+          >{#if effects.notReady}<span class="hatch"></span>{:else}{moveText(volts)}{/if}</span
+        >
         {#if view}{@render under(view)}{/if}
       </div>
     {/each}
-    {#if !effects.ready}
-      <p>not calculated <Why text={effects.notReady} about="is no change calculated" /></p>
-    {:else if !moves}
-      <p class="wait">Calculating the changes…</p>
-    {:else if !moves.length}
-      <p>No choice moves it.</p>
-    {:else if moves.length > shownMoves.length}
+    {#if moves && moves.length > shownMoves.length}
       <button type="button" class="link" onclick={() => (moreOf = picked)}
         >{moves.length - shownMoves.length} more</button
       >
+    {/if}
+    {#if effects.notReady}
+      <p>not calculated <Why text={effects.notReady} about="is no change calculated" /></p>
+    {:else if !moves || effects.outdated}
+      <p class="wait">Calculating the changes…</p>
+    {:else if !moves.length}
+      <p>No choice moves it.</p>
     {/if}
   </div>
 {/if}
@@ -341,6 +352,9 @@
   p {
     margin: var(--s-2) 0;
     color: var(--muted);
+  }
+  .least .fail {
+    color: var(--fail);
   }
   .link {
     padding: 0;

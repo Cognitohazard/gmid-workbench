@@ -11,7 +11,6 @@
   import { tick, type ComponentProps, type Snippet } from 'svelte';
   import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
-  import type { ChoiceHost } from './choiceHost.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
@@ -43,7 +42,7 @@
   import Requirements from './Requirements.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
-  import Voltages from './Voltages.svelte';
+  import Voltages, { type Effects } from './Voltages.svelte';
 
   let {
     host,
@@ -75,8 +74,7 @@
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
     values?: FileValues;
-    /** How each choice moves each headroom, and why there is nothing to calculate that from. */
-    effects: Pick<ChoiceHost, 'rows' | 'outdated' | 'ready'> & { readonly notReady: string };
+    effects: Effects;
   } = $props();
 
   type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';

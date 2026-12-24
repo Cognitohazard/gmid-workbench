@@ -2772,6 +2772,27 @@ describe('headroomOfRuns', () => {
     );
   });
 
+  it('counts a range end where another requirement has no number', () => {
+    const doc: SheetDoc = {
+      ...ota,
+      equations: [...ota.equations, { name: 'root', expr: 'sqrt(CM_dc - CM_lo - 0.01)' }],
+      checks: [...ota.checks, { id: 'root', kind: 'spec', lhs: 'root', op: '>=', rhs: '0' }],
+    };
+    const open = runConditions(doc, nominal, [at], () => undefined, REFS, at);
+    const [lo] = open[0].result!.rangeEnds!;
+    expect(lo.error).toContain('root');
+    expect(headroomOfRuns(open, at)).toEqual(headroomOfRuns(runs, at));
+  });
+
+  it('names the points without a number', () => {
+    const [run] = runs;
+    const open = [{ ...run, result: { ...run.result!, rangeEnds: [] } }] as typeof runs;
+    for (const { here, worst, without } of headroomOfRuns(open, at)) {
+      expect(worst).toEqual({ ...here, at: { key: at } });
+      expect(without).toEqual(run.points.slice(1).map((p) => ({ key: at, rangeEnd: p.rangeEnd })));
+    }
+  });
+
   it('gives no headroom at the design point where that condition was not run', () => {
     const other = { corner: 'ss', temp: 125 };
     for (const [i, d] of headroomOfRuns(runs, other).entries()) {

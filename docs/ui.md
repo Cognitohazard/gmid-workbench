@@ -745,13 +745,15 @@ name and its number beside it, with a thin line to it. The names of two nodes at
 apart, and a thin line leads from each name to its voltage.
 
 **The line over the picture names the transistor with the least headroom,** for example `least headroom tail
-32 mV, 17 mV at 0.95 V`. The second number is the least one of all points that are checked, and the line
-says where it is. A point without an answer is named there too, as `not calculated at` that point. The
-verdict line under the title takes its headroom from the same function.
+32 mV, 17 mV at 0.95 V`. The second number is the least one of all points that are checked, and it is
+left out where it reads the same as the first. A number is red where the transistor has less headroom at that
+point than it needs. A point where the headroom of a transistor is not known is named too, as in
+`not calculated at 0.95 V`. The verdict line under the title takes its headroom from the same function.
 
 **A click on a transistor shows what moves its headroom.** Each choice stands there as its own field,
-with the change for 1 % more of it. The five choices with the largest changes come first, and `more` shows
-the others. A choice that moves nothing is left out. The changes are calculated after the click. A number typed there is
+with the change under `if it rises 1 %`. The five choices with the largest changes come first, and `more` shows
+the others. A choice that moves nothing is left out. The changes are calculated after the click. After an edit, the
+old ones stay in grey until the new ones are there. They are hatched where nothing can be calculated. A number typed there is
 the same edit as in the row, with the same undo. A link to a field that is not there goes to `Rows`.
 
 The picture takes the width that it has, up to 9.25 rem for each branch of the signal path. In `Voltages` the

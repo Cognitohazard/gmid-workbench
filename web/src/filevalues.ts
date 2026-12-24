@@ -27,6 +27,7 @@ import {
   type ConditionKey,
   type ConditionRun,
   type DeviceHeadroom,
+  type Headroom,
   type SheetBlockReport,
   type SheetResult,
 } from '@gmid/mostab-core';
@@ -104,11 +105,17 @@ export interface Saturation {
 export interface LeastHeadroom {
   readonly transistor: string;
   /** Its headroom in the design on the screen. */
-  readonly hereHtml?: string;
-  /** The point with the least headroom, where it is another one. */
-  readonly worst?: { readonly valueHtml: string; readonly whereHtml: string };
-  /** The points that have no answer. */
+  readonly here?: HeadroomNumber;
+  /** Its least headroom, where that is at another point and reads differently. */
+  readonly worst?: HeadroomNumber & { readonly whereHtml: string };
+  /** The other points where a transistor that needs a headroom has none. */
   readonly withoutHtml: readonly string[];
+}
+
+export interface HeadroomNumber {
+  readonly html: string;
+  /** Whether the transistor has less there than it needs. */
+  readonly isShort: boolean;
 }
 
 export interface TransistorHeadroom {
@@ -148,14 +155,18 @@ const REACHED = 1e-3;
 
 const engine = createEngine();
 
+/** What the calculation gives at a point of some runs. */
+function reportAt(runs: readonly ConditionRun[], { key, rangeEnd }: ErrorPoint) {
+  const res = runs.find((r) => sameCondition(r.key, key))?.result;
+  return rangeEnd === undefined ? res : res?.rangeEnds?.find((e) => e.name === rangeEnd);
+}
 /** The check with this id at a point of some runs. */
 export function checkAt(
   runs: readonly ConditionRun[],
-  { key, rangeEnd }: ErrorPoint,
+  point: ErrorPoint,
   id: string,
 ): CheckResult | undefined {
-  const res = runs.find((r) => sameCondition(r.key, key))?.result;
-  const at = rangeEnd === undefined ? res : res?.rangeEnds?.find((e) => e.name === rangeEnd);
+  const at = reportAt(runs, point);
   return at && treeCheckResults(at).get(id);
 }
 
@@ -237,7 +248,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   }
 
   const headrooms = new Map(askedHeadrooms(counted.lines, result).map((h) => [h.device, h]));
-  const leastHeadroom = leastOf(headroomOfRuns(runs, key).find((h) => h.worst));
+  const leastHeadroom = leastOf(headroomOfRuns(runs, key));
   const checks = treeCheckResults(result);
 
   function headroomFor(transistor: string): TransistorHeadroom | undefined {
@@ -256,30 +267,28 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  function leastOf(found: DeviceHeadroom<ErrorPoint> | undefined): LeastHeadroom | undefined {
+  function leastOf(all: readonly DeviceHeadroom<ErrorPoint>[]): LeastHeadroom | undefined {
+    const found = all.find((h) => h.worst);
     if (!found?.worst) return undefined;
-    const { id, device, here, worst } = found;
+    const { device, here, worst } = found;
+    const numberAt = ({ headroom }: Headroom, at: ErrorPoint): HeadroomNumber => {
+      const report = reportAt(runs, at);
+      const asked =
+        report && askedHeadrooms(counted.lines, report).find((h) => h.device === device);
+      return { html: escapeHtml(millivoltText(headroom)), isShort: !!asked?.isShort };
+    };
+    const [own, least] = [here && numberAt(here, { key }), numberAt(worst, worst.at)];
+    const whereOf = (at: ErrorPoint): string => escapeHtml(pointName(at));
     const isHere = (at: ErrorPoint): boolean =>
       at.rangeEnd === undefined && sameCondition(at.key, key);
-    const points = runs.flatMap(({ key, result }): ErrorPoint[] => [
-      { key },
-      ...(result?.rangeEnds ?? []).map(({ name }) => ({ key, rangeEnd: name })),
-    ]);
-    const isUnknown = (at: ErrorPoint): boolean =>
-      !isHere(at) && !Number.isFinite(checkAt(runs, at, id)?.margin);
-    const at = (point: ErrorPoint): string => escapeHtml(pointName(point));
+    const without = all.flatMap((h) => h.without).filter((at) => !isHere(at));
     return {
       transistor: device,
-      ...(here ? { hereHtml: escapeHtml(millivoltText(here.headroom)) } : {}),
-      ...(isHere(worst.at)
+      ...(own ? { here: own } : {}),
+      ...(own?.html === least.html && own.isShort === least.isShort
         ? {}
-        : {
-            worst: {
-              valueHtml: escapeHtml(millivoltText(worst.headroom)),
-              whereHtml: at(worst.at),
-            },
-          }),
-      withoutHtml: points.filter(isUnknown).map(at),
+        : { worst: { ...least, whereHtml: whereOf(worst.at) } }),
+      withoutHtml: [...new Set(without.map(whereOf))],
     };
   }
 

@@ -100,9 +100,24 @@ test('each branch is a column to scale, and a click shows what moves a headroom'
   // A field here is the field of the row, with the same undo.
   const before = (await headroom('M5').textContent())!;
   const gate = moves.getByLabel('gm/ID of M6', { exact: true });
+  const change = moves.locator('[data-move="gm_id_M6"] .effect');
+  const wasChange = (await change.textContent())!;
+  const said = await moves.evaluateHandle((el) => {
+    const texts = new Set<string>();
+    new MutationObserver(() => texts.add((el as HTMLElement).innerText)).observe(el, {
+      ...{ childList: true, characterData: true, attributes: true, subtree: true },
+    });
+    return texts;
+  });
   await gate.fill('14');
   await gate.press('Enter');
   await expect(headroom('M5')).not.toHaveText(before);
+  await expect(change).not.toHaveText(wasChange);
+  await expect(design.locator('.outdated')).toHaveCount(0);
+  // Until the new changes are there, the old ones stay, and nothing says that there will be none.
+  const texts = await said.evaluate((all) => [...all]);
+  expect(texts.length).toBeGreaterThan(0);
+  expect(texts.filter((text) => text.includes('not calculated'))).toEqual([]);
   await expect(headroom('M5')).toHaveText(/^\d+\smV$/);
   await design.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(headroom('M5')).toHaveText(before);

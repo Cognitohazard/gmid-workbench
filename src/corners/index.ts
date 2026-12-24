@@ -82,6 +82,7 @@ import type {
   CheckResult,
   CheckStatus,
   DeviceHeadroom,
+  HeadroomPoint,
   NamedMargin,
   Region,
   BindingNamer,
@@ -1968,28 +1969,26 @@ export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, Ch
 }
 
 /**
- * The headroom of each transistor of the sized design (headroomOver), the least first: over every
- * point of `runs` whose checks were measured, which are the points the aggregate's tightest margin
- * is read over. `key` is the condition whose design point is the first point, so `here` is the
- * headroom there. That point counts also where another requirement of it gave no number.
+ * The headroom of each transistor of the sized design (headroomOver), the least first: over the
+ * design point and each range end of every condition in `runs`. `key` is the condition whose design
+ * point is the first point, so `here` is the headroom there.
  */
 export function headroomOfRuns(
   runs: readonly ConditionRun[],
   key: ConditionKey,
 ): DeviceHeadroom<PointAt>[] {
-  const unique = uniqueRuns(runs);
-  const here = unique.find((r) => sameCondition(r.key, key));
-  const first = here?.result && here.points[0];
-  return headroomOver<PointAt>([
-    ...(first ? [{ run: here.result!, at: { key: here.key }, isDesignPoint: true }] : []),
-    ...measuredPoints(unique)
-      .filter((m) => m.point !== first)
-      .map(({ run, point, at }) => ({
-        run: at,
-        at: {
-          key: run.key,
-          ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
-        },
-      })),
+  const points = uniqueRuns(runs).flatMap((run) =>
+    run.points.map(({ rangeEnd, verdict }, i): HeadroomPoint<PointAt> => {
+      const at = i === 0 ? run.result : run.result?.rangeEnds?.[i - 1];
+      return {
+        ...(at && verdict ? { run: at } : {}),
+        at: { key: run.key, ...(rangeEnd === undefined ? {} : { rangeEnd }) },
+        isDesignPoint: i === 0 && sameCondition(run.key, key),
+      };
+    }),
+  );
+  return headroomOver([
+    ...points.filter((p) => p.isDesignPoint),
+    ...points.filter((p) => !p.isDesignPoint),
   ]);
 }
