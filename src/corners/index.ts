@@ -35,6 +35,7 @@
 // merges tables across corners.
 
 import type {
+  AnyTable,
   ConditionDimension,
   ConditionKey,
   DeviceTable,
@@ -164,7 +165,7 @@ import {
 
 // --- condition identity --------------------------------------------------------
 
-const isTable = (of: TableId | ConditionKey | DeviceTable): of is DeviceTable =>
+const isTable = (of: TableId | ConditionKey | AnyTable): of is AnyTable =>
   'grid' in of && typeof of.grid === 'object' && of.grid !== null;
 
 /**
@@ -178,7 +179,7 @@ const isTable = (of: TableId | ConditionKey | DeviceTable): of is DeviceTable =>
  * (assumed)` and a corner taken as `tt` reads `tt (assumed)`, so a label never presents a
  * default as a declaration. Label a table by the table, not by its `id`, wherever one is at hand.
  */
-export function conditionLabel(of: TableId | ConditionKey | DeviceTable): string {
+export function conditionLabel(of: TableId | ConditionKey | AnyTable): string {
   return labelOf(of, false);
 }
 
@@ -188,12 +189,12 @@ export function conditionLabel(of: TableId | ConditionKey | DeviceTable): string
  * temperature — `ss · −40 °C`, `tt · 125 °C, vdd 1.62`, `tt`. conditionLabel stays the key that
  * attributes, stored selections and scripts compare; this one is never compared.
  */
-export function conditionText(of: TableId | ConditionKey | DeviceTable): string {
+export function conditionText(of: TableId | ConditionKey | AnyTable): string {
   return labelOf(of, true);
 }
 
 /** conditionLabel, or with `shown` conditionText. */
-function labelOf(of: TableId | ConditionKey | DeviceTable, shown: boolean): string {
+function labelOf(of: TableId | ConditionKey | AnyTable, shown: boolean): string {
   const table = isTable(of) ? of : undefined;
   const cond: ConditionKey = isTable(of)
     ? conditionOf(of.id)
@@ -251,7 +252,7 @@ export function conditionTextIn(
 function memberOr(
   device: CharacterizedDevice | undefined,
   key: ConditionKey,
-): DeviceTable | ConditionKey {
+): AnyTable | ConditionKey {
   const at = conditionKeyOf(key);
   return device?.conditions.find((t) => sameCondition(conditionKeyOf(t.id), at)) ?? key;
 }
@@ -268,7 +269,7 @@ export type DevicePolarity = 'n' | 'p' | 'unknown';
  * read: `extra` preserves the header's original case verbatim (the strict-superset rule), and
  * a table stored before a header became first-class still carries it here.
  */
-export function extraScalar(t: DeviceTable, key: string): string | number | undefined {
+export function extraScalar(t: AnyTable, key: string): string | number | undefined {
   const extra = t.meta.extra;
   if (!extra) return undefined;
   const want = key.toLowerCase();
@@ -279,14 +280,14 @@ export function extraScalar(t: DeviceTable, key: string): string | number | unde
 /** The table's process namespace as supplied, or `''` when it declares none. Falls back to the
  *  legacy `extra` entry so a table stored before `# pdk:` was promoted groups with a freshly
  *  imported copy of the same file instead of forming a second, blank-namespace device. */
-export function pdkOf(t: DeviceTable): string {
+export function pdkOf(t: AnyTable): string {
   const declared = t.meta.pdk ?? extraScalar(t, 'pdk');
   return declared === undefined ? '' : String(declared).trim();
 }
 
 /** The grouping tuple: process namespace, device name, declared polarity — all normalized, so
  *  case and surrounding space never split one device into two. */
-function deviceKeyOf(t: DeviceTable): [string, string, DevicePolarity] {
+function deviceKeyOf(t: AnyTable): [string, string, DevicePolarity] {
   return [
     pdkOf(t).toLowerCase(),
     t.id.device.trim().toLowerCase(),
@@ -300,7 +301,7 @@ function deviceKeyOf(t: DeviceTable): [string, string, DevicePolarity] {
  *  bench-RESOLVED form of this (an under-declared table may sit in a more-declared device);
  *  the bench's resolver aliases each member's own value here to its device so bindings written
  *  before such a merge keep resolving. */
-export function deviceUidOf(t: DeviceTable): string {
+export function deviceUidOf(t: AnyTable): string {
   const [pdk, device, polarity] = deviceKeyOf(t);
   return deviceUidFrom({ pdk, device, polarity });
 }
@@ -354,7 +355,7 @@ export interface CharacterizedDevice {
   /** The device name in its source spelling, for display. */
   readonly device: string;
   /** Members in load order. */
-  readonly conditions: readonly DeviceTable[];
+  readonly conditions: readonly AnyTable[];
   /** The conditions the device holds, in load order, once each. A condition two members claim
    *  appears once: it is one condition two tables characterize, and every mode that offers it
    *  offers the condition rather than the tables. */
@@ -364,7 +365,7 @@ export interface CharacterizedDevice {
    *  removes one or replaces it explicitly. */
   readonly duplicates: readonly ConditionKey[];
   /** The condition a run means by "nominal", or `undefined` when nothing designates one. */
-  readonly nominal: DeviceTable | undefined;
+  readonly nominal: AnyTable | undefined;
   /** Where `nominal` came from: `auto` (the fill rule: by default tt nearest 27 °C), `designated` (a bench choice that
    *  resolved), `unresolved` (a bench choice naming a member that is no longer loaded — the
    *  auto rule is deliberately NOT reapplied, so a stale designation stays visible instead of
@@ -389,7 +390,7 @@ export interface CharacterizedDevice {
    *  member declares its own: a headerless file reads as tt at 27 °C, which would otherwise be
    *  the rule's first pick, so a bench that has no nominal — or a different one — says which
    *  table was set aside and why. Set only when the automatic rule ran and one was set aside. */
-  readonly nominalPassedOver?: readonly DeviceTable[];
+  readonly nominalPassedOver?: readonly AnyTable[];
 }
 
 export interface GroupDevicesOptions {
@@ -400,7 +401,7 @@ export interface GroupDevicesOptions {
    *  designation at all. */
   readonly nominalByDevice?: ReadonlyMap<string, string>;
   /** The caller's identity for a table (the bench's content uid). */
-  readonly uidOf?: (t: DeviceTable) => string;
+  readonly uidOf?: (t: AnyTable) => string;
   /** The condition dimensions whose fills the automatic nominal reads; DEFAULT_DIMENSIONS when
    *  absent. */
   readonly dimensions?: readonly ConditionDimension[];
@@ -420,7 +421,7 @@ export interface GroupDevicesOptions {
  * own `deviceUidOf` may be blanker.
  */
 export function groupDevices(
-  tables: readonly DeviceTable[],
+  tables: readonly AnyTable[],
   opts?: GroupDevicesOptions,
 ): CharacterizedDevice[] {
   const raw = tables.map(deviceKeyOf);
@@ -457,7 +458,7 @@ export function groupDevices(
   };
 
   const order: string[] = [];
-  const members = new Map<string, DeviceTable[]>();
+  const members = new Map<string, AnyTable[]>();
   for (let i = 0; i < tables.length; i++) {
     const uid = effKey(raw[i]);
     const list = members.get(uid);
@@ -472,7 +473,7 @@ export function groupDevices(
 
 function buildDevice(
   deviceUid: string,
-  conditions: DeviceTable[],
+  conditions: AnyTable[],
   opts: GroupDevicesOptions | undefined,
 ): CharacterizedDevice {
   const seen = new Map<string, { key: ConditionKey; count: number }>();
@@ -496,14 +497,14 @@ function buildDevice(
 }
 
 /** The dimensions of a table's condition its file did not declare (TableMeta.filled). */
-const assumedCondition = (t: DeviceTable): string[] => {
+const assumedCondition = (t: AnyTable): string[] => {
   const names = Object.keys(conditionKeyOf(t.id));
   return (t.meta.filled ?? []).filter((f) => f !== 'device' && names.includes(dimensionName(f)));
 };
 
 /** An automatic nominal, with the fields of its condition that were filled in when there are any. */
 function autoNominal(
-  t: DeviceTable,
+  t: AnyTable,
 ): Pick<CharacterizedDevice, 'nominal' | 'nominalSource' | 'nominalAssumed'> {
   const assumed = assumedCondition(t);
   return assumed.length
@@ -526,7 +527,7 @@ function autoNominal(
  *  `ss` beside it, the device has no automatic nominal at all. Only a device whose every member
  *  fills its condition in reads them, and its nominal then says which fields were assumed. */
 function designate(
-  conditions: readonly DeviceTable[],
+  conditions: readonly AnyTable[],
   duplicates: readonly ConditionKey[],
   deviceUid: string,
   opts: GroupDevicesOptions | undefined,
@@ -579,7 +580,7 @@ function designate(
 }
 
 /** Whether a table's condition holds every text dimension's fill (by default: its corner is tt). */
-const atTextFills = (t: DeviceTable, fills: readonly ConditionDimension[]): boolean => {
+const atTextFills = (t: AnyTable, fills: readonly ConditionDimension[]): boolean => {
   const key = conditionKeyOf(t.id);
   return fills.every(
     (d) => typeof d.fill !== 'string' || key[dimensionName(d.name)] === d.fill.trim().toLowerCase(),
@@ -592,15 +593,15 @@ const atTextFills = (t: DeviceTable, fills: readonly ConditionDimension[]): bool
  *  is left — which covers both an exact straddle (17 and 37 around 27) and a duplicated winning
  *  condition. */
 function fillMember(
-  pool: readonly DeviceTable[],
+  pool: readonly AnyTable[],
   fills: readonly ConditionDimension[],
-): DeviceTable | undefined {
+): AnyTable | undefined {
   let left = pool.filter((t) => atTextFills(t, fills));
   for (const d of fills) {
     if (typeof d.fill !== 'number') continue;
     const name = dimensionName(d.name);
     const fill = d.fill;
-    const dist = (t: DeviceTable): number => {
+    const dist = (t: AnyTable): number => {
       const v = conditionKeyOf(t.id)[name];
       return typeof v === 'number' ? Math.abs(v - fill) : NaN;
     };
@@ -613,15 +614,25 @@ function fillMember(
 /** The device's unique table at one condition — the ONE projection rule. `undefined` when no
  *  member claims the condition AND when several do: an ambiguous condition never resolves to a
  *  winner, here or anywhere else. */
-export function tableAt(f: CharacterizedDevice, key: ConditionKey): DeviceTable | undefined {
+export function tableAt(f: CharacterizedDevice, key: ConditionKey): AnyTable | undefined {
   if (f.duplicates.some((d) => sameCondition(d, key))) return undefined;
   return f.conditions.find((t) => sameCondition(conditionKeyOf(t.id), key));
+}
+
+/** `t` for an evaluation. Every table that the engine sizes on comes through here, so an evaluation
+ *  that asks for a table without its values stops with the name of that table. */
+export function valuesOf(t: AnyTable): DeviceTable;
+export function valuesOf(t: AnyTable | undefined): DeviceTable | undefined;
+export function valuesOf(t: AnyTable | undefined): DeviceTable | undefined {
+  if (t?.facts)
+    throw new Error(`The values of ${t.id.device} at ${conditionLabel(t)} are not read.`);
+  return t;
 }
 
 /** One table's swept-axis signature — the shape fact device QA and projection both compare.
  *  Conditions that disagree on it are not one device in any sense a sheet can rely on: a design
  *  that holds on one does not hold on the other. */
-export function axisSignature(t: DeviceTable): string {
+export function axisSignature(t: AnyTable): string {
   return t.grid.axes.map((a) => a.name).join(', ');
 }
 
@@ -804,7 +815,7 @@ export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): D
   };
   const resolve = (binding: string): DeviceTable | undefined => {
     const device = deviceOf(binding);
-    return device && !issue(binding) ? tableAt(device, key) : undefined;
+    return device && !issue(binding) ? valuesOf(tableAt(device, key)) : undefined;
   };
   const whyNot = (binding: string): UnresolvedDevice => {
     const kind = issue(binding)?.kind;
@@ -825,7 +836,7 @@ export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): D
  *  stops it from being evaluated. */
 export interface ConditionPreflight {
   /** `undefined` exactly when the primary device contributed a refusal. */
-  readonly primary: DeviceTable | undefined;
+  readonly primary: AnyTable | undefined;
   readonly issues: readonly ConditionIssue[];
 }
 
@@ -1132,7 +1143,7 @@ export interface PointProbe {
    *  condition's own point and ends. */
   readonly points: readonly PointAt[];
   /** The tables that the devices below `chain` are sized on, one for each condition that has one. */
-  tables(chain: readonly { readonly name: string }[]): DeviceTable[];
+  tables(chain: readonly { readonly name: string }[]): AnyTable[];
   /** The design with the params in `set` at those values, asked at `point` alone. */
   at(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
 }
@@ -1388,7 +1399,8 @@ function runPrepared(
   const toRun = held?.doc ?? prepared.doc;
   const runDoc = boundForRun(toRun, primaryDevice, deviceOf);
   const bindings = runDoc === toRun ? prepared.bindings : namedBindings(runDoc).bindings;
-  const { primary, issues } = preflightBindings(bindings, primaryDevice, key, deviceOf);
+  const preflight = preflightBindings(bindings, primaryDevice, key, deviceOf);
+  const { issues } = preflight;
   // A device with no single table here, a block's or the sheet's own, does not stop the design
   // from being sized: the engine sizes the rest, withholds what reads that device, and says so in
   // its verdict, so the run answers as runSheet does for the same sheet and tables. The issues
@@ -1406,6 +1418,7 @@ function runPrepared(
   // `runSheet`'s two halves, with its validation pass already in hand: the doc is resolved and
   // validated above, so this is exactly what it would return — an error-free validation neither
   // blocks the verdict nor changes a warning.
+  const primary = valuesOf(preflight.primary);
   // Where the sheet's own device gives no table, the engine is told why (DeviceResolver.ownDevice).
   const own =
     primary === undefined
@@ -1510,7 +1523,7 @@ function memberFor(
   key: ConditionKey,
   issues: ConditionIssue[],
   blocks?: readonly string[],
-): DeviceTable | undefined {
+): AnyTable | undefined {
   const issue = canProjectAt(device, key);
   if (issue) {
     issues.push({ ...issue, ...(blocks === undefined ? {} : { block: blocks[0], blocks }) });

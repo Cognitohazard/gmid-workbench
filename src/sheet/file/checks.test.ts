@@ -280,7 +280,13 @@ describe('the checks of a sheet file', () => {
     expect(said(withParts({ ...q1, nodes: { ...q1.nodes, b: 'bais' } }))).toEqual([
       'levels: levels holds node bias, which no terminal, component or port of this sheet names',
     ]);
-    expect(said(withParts(q1, q1))).toEqual(['elements: part "Q1": the name is used twice']);
+    expect(readSheet({ ...file(), elements: [q1, q1] }).findings).toMatchObject([
+      {
+        location: 'Q1',
+        path: ['elements', 1],
+        message: expect.stringContaining('both have the name'),
+      },
+    ]);
   });
 
   it('lead from a part that is not supported to its place in the file', () => {

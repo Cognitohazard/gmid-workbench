@@ -6,7 +6,7 @@
 import { extraScalar } from '../corners';
 import { axisSpan } from '../sheet/axisreads';
 import type { SpiceCard, SpiceModelFacts } from '../sheet/spiceprocess';
-import type { DeviceTable } from '../types';
+import type { AnyTable } from '../types';
 import { unitByTable } from './circuit';
 import { partOf } from './parts';
 import { definition } from './read';
@@ -63,7 +63,7 @@ function transistorOf(
 }
 
 /** The two lines of a table. A line that cannot be read counts as missing. */
-export function tableLines(table: DeviceTable): TableLines {
+export function tableLines(table: AnyTable): TableLines {
   const said = (key: string): string | undefined => extraScalar(table, key)?.toString().trim();
   const [text, models] = [said('netlist-device'), said('netlist-models')];
   const transistor = text === undefined ? undefined : transistorOf(text, axisSpan(table, 'l'));
@@ -85,7 +85,7 @@ export function tableLines(table: DeviceTable): TableLines {
 /** What a table says of a model of a netlist whose transistors read it. The unit and the copies of its
  *  transistor line count only for the model that the line names, because the designer can also give the
  *  table to a model that another process writes in its own way. */
-export function tableModelFacts(table: DeviceTable, model: string): SpiceModelFacts {
+export function tableModelFacts(table: AnyTable, model: string): SpiceModelFacts {
   const polarity = table.meta.polarity?.device;
   const lengths = axisSpan(table, 'l');
   const own = tableLines(table).transistor;

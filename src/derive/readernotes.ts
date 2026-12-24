@@ -4,7 +4,7 @@
 // Pure, DOM-free.
 
 import { namesOf } from '../expr';
-import type { DeviceTable } from '../types';
+import type { AnyTable } from '../types';
 import { SLOPES_OF_GM } from '../namespace';
 import { WIDEST_SLOPE_STEP, wideSlopeStep } from '../read';
 import { formatQuantity } from '../units';
@@ -42,7 +42,7 @@ export const expressionReadsNoted = (about: NotedFigures, src: string): boolean 
 export const CAPACITANCE_FIX = 'Load a table that holds the total gate capacitance.';
 
 /** Each note that `table` owes. `name` names the table in the sentences. */
-export function readerNotes(table: DeviceTable, name = 'the table'): ReaderNote[] {
+export function readerNotes(table: AnyTable, name = 'the table'): ReaderNote[] {
   const out: ReaderNote[] = [];
   if (table.meta.gateCapacitance === 'channel')
     out.push({

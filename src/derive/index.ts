@@ -7,7 +7,10 @@ import type {
   DerivedFallback,
   DeviceTable,
   Grid,
+  GridHeader,
   Scope,
+  StoredRead,
+  AnyTable,
   TableMeta,
   Value,
 } from '../types';
@@ -74,7 +77,7 @@ const gridSize = (grid: Grid): number => grid.shape.reduce((a, b) => a * b, 1);
 /** What a grid holds for the derived layer: what a read of it gives (quantitiesOf), then the scalars
  *  passed in. */
 export const tableHolds =
-  (grid: Grid, scalars: Readonly<Record<string, number>>) =>
+  (grid: GridHeader, scalars: Readonly<Record<string, number>>) =>
   (name: string): boolean =>
     givesQuantity(grid, name) || Object.prototype.hasOwnProperty.call(scalars, name);
 
@@ -175,7 +178,10 @@ export interface FallbackNote {
  * something reads the quantity is left to readerNotes. Omit `scalars` and a form reading the width
  * is judged as if the table had none (see tableScope).
  */
-export function derivedFallbacks(grid: Grid, scalars: Record<string, number> = {}): FallbackNote[] {
+export function derivedFallbacks(
+  grid: GridHeader,
+  scalars: Record<string, number> = {},
+): FallbackNote[] {
   const has = tableHolds(grid, scalars);
   const out: FallbackNote[] = [];
   for (const quantity of DERIVED_FORMS.keys()) {
@@ -228,8 +234,8 @@ const RATIO_NAME: Readonly<Record<string, string>> = { gm: 'gm/ID', gds: 'gm/gds
 
 /** One note for each quantity read between table points from its own column, because the ratio it is
  *  otherwise drawn through has no value at some point of the table. */
-const drawnNotes = (grid: Grid): FallbackNote[] =>
-  storedReads(grid).map(({ quantity, points }) => ({
+const drawnNotes = (reads: readonly StoredRead[]): FallbackNote[] =>
+  reads.map(({ quantity, points }) => ({
     quantity,
     missing: [],
     form: 'a curve through its own column between table points',
@@ -243,10 +249,10 @@ const drawnNotes = (grid: Grid): FallbackNote[] =>
  * did not declare (identityNotes) — the corner a result is that corner's by default, the 27 °C
  * its kT is taken at. What a sizing carries and what a device's noise line states.
  */
-export function tableFallbacks(table: DeviceTable): FallbackNote[] {
+export function tableFallbacks(table: AnyTable): FallbackNote[] {
   return [
     ...derivedFallbacks(table.grid, metaScalars(table.meta)),
-    ...drawnNotes(table.grid),
+    ...drawnNotes(table.facts ? table.facts.storedReads : storedReads(table.grid)),
     ...identityNotes(table.meta),
   ];
 }
@@ -282,7 +288,7 @@ export function fallbackMessage(n: FallbackNote): string {
  */
 export type NoiseSource = 'column' | 'measured' | 'estimated';
 
-export function noiseSource(grid: Grid): NoiseSource {
+export function noiseSource(grid: GridHeader): NoiseSource {
   if (grid.quantities.has('gamma')) return 'column';
   // A form that reads the table is a measurement; the last one reads nothing and is the stand-in.
   const form = derivedForm('gamma', (n) => grid.quantities.has(n));

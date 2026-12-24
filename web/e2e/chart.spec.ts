@@ -1092,13 +1092,13 @@ test('persistence: loaded devices survive a reload and can be forgotten', async 
 
   // Losing the registry sidecar (blocked/cleared localStorage) must NOT read as an
   // intentionally empty bench: the stored tables still restore, nothing is deleted.
-  await page.evaluate(() => localStorage.removeItem('gmid.devreg'));
+  await page.evaluate(() => localStorage.removeItem('gmid.tables'));
   await page.reload();
   await expect(deviceOptions(page)).toHaveCount(2);
 
   // A structurally corrupt registry (a list of non-uids) is equally non-authoritative:
   // it must not be trusted to delete stored tables.
-  await page.evaluate(() => localStorage.setItem('gmid.devreg', '{"order":[null]}'));
+  await page.evaluate(() => localStorage.setItem('gmid.tables', '{"order":[null]}'));
   await page.reload();
   await expect(deviceOptions(page)).toHaveCount(2);
 

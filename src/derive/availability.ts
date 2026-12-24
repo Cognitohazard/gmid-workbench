@@ -3,7 +3,7 @@
 // never from a second list. Every sentence the viewer, the sizer and the import say about a
 // missing column is built here, so the app and a script say the same thing. Pure, DOM-free.
 
-import type { DeviceTable } from '../types';
+import type { AnyTable } from '../types';
 import { BASE_QUANTITIES } from '../namespace';
 import { givesQuantity } from '../read';
 import {
@@ -73,7 +73,7 @@ function fewestLacking(
  * form, and what it lacks. A derived quantity whose only computable form reads nothing (γ without
  * `sth`) counts as not computed, as plottableQuantities counts it.
  */
-export function quantityAvailability(table: DeviceTable): Availability[] {
+export function quantityAvailability(table: AnyTable): Availability[] {
   const known = AVAILABILITY.get(table);
   if (known) return known;
   const grid = table.grid;
@@ -108,7 +108,7 @@ export function quantityAvailability(table: DeviceTable): Availability[] {
 }
 
 /** Each table's availability, worked out once: a table is not changed after import. */
-const AVAILABILITY = new WeakMap<DeviceTable, Availability[]>();
+const AVAILABILITY = new WeakMap<AnyTable, Availability[]>();
 
 /** What a table lacks, as a sentence names it: "a cgg column", "a # W: header", "cgg and cdd
  *  columns". */
@@ -145,7 +145,7 @@ export function unavailableText(a: Availability): string | undefined {
 
 /** The availability of one quantity on a table, by key; undefined for a key the namespace does
  *  not define. */
-export function availabilityOf(table: DeviceTable, key: string): Availability | undefined {
+export function availabilityOf(table: AnyTable, key: string): Availability | undefined {
   return quantityAvailability(table).find((a) => a.key === key);
 }
 
@@ -155,7 +155,7 @@ export function availabilityOf(table: DeviceTable, key: string): Availability | 
  * sentence about the expression for any other. Undefined where the table holds everything the
  * expression reads, or the expression does not parse (its own error says why).
  */
-export function expressionNeeds(table: DeviceTable, expr: string): string | undefined {
+export function expressionNeeds(table: AnyTable, expr: string): string | undefined {
   let names: readonly string[];
   try {
     names = compileExpr(expr).names;
@@ -176,7 +176,7 @@ export function expressionNeeds(table: DeviceTable, expr: string): string | unde
  * away: one sentence per missing input, naming the quantities that cannot be drawn or sized
  * without it. Inputs whose absence takes nothing away are not mentioned.
  */
-export function missingInputNotes(table: DeviceTable): { missing: string; message: string }[] {
+export function missingInputNotes(table: AnyTable): { missing: string; message: string }[] {
   const lost = new Map<string, string[]>();
   for (const a of quantityAvailability(table)) {
     if (a.available) continue;

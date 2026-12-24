@@ -5,13 +5,17 @@ import { describe, expect, it } from 'vitest';
 import {
   compareNetlist,
   conditionKeyOf,
+  conditionOf,
   groupDevices,
+  headerOf,
   readSpice,
   sizedNetlist,
   spiceCircuit,
   spiceText,
+  tableContentHash,
   withPreferred,
   DEFAULT_SETTINGS as settings,
+  type AnyTable,
   type ConditionRun,
   type DeviceTable,
   type PointTableErrors,
@@ -19,7 +23,15 @@ import {
 import { generateEkvDevice } from '../../src/demo/ekv';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
 import { readSheet } from '../../src/sheet/file/read';
-import { runJob, type JobKind, type JobResults, type SheetJob } from './sheetjobs';
+import {
+  jobRunner,
+  runJob,
+  type JobKind,
+  type JobReply,
+  type JobResults,
+  type SheetJob,
+  type ToWorker,
+} from './sheetjobs';
 
 const nmos = generateEkvDevice();
 /** The same numbers as a PMOS. */
@@ -132,5 +144,61 @@ describe('a sheet file in the tabs', () => {
     expect(compared.sizeDifferences).toEqual([]);
     expect(compared.onlySheet).toEqual([]);
     expect(compared.onlyNetlist).toEqual([]);
+  });
+});
+
+describe('jobRunner', () => {
+  const ss = (t: DeviceTable): DeviceTable => ({
+    ...t,
+    id: { device: t.id.device, condition: { ...conditionOf(t.id), corner: 'ss' } },
+  });
+  const tables = [nmos, pmos, ss(nmos), ss(pmos)];
+  const [n, p] = groupDevices(tables, { uidOf: tableContentHash });
+  const uid = (t: AnyTable): string => tableContentHash(t);
+  const keyAt = (corner: string) => ({ ...at, corner });
+  const job = (...corners: string[]): SheetJob => ({
+    ...{ kind: 'run', doc, settings, base: at },
+    keys: corners.map(keyAt),
+  });
+  const bench = {
+    primary: n,
+    deviceOf: Object.assign((name: string) => (name === 'pmos' ? p : undefined), {
+      byPolarity: deviceOf.byPolarity,
+    }),
+    refs: new Map(),
+  };
+  /** The request for `job`, with what the tables `without` their values say. */
+  const request = (id: number, job: SheetJob, without: readonly DeviceTable[]): ToWorker => ({
+    id,
+    job,
+    headers: without.map((t) => [uid(t), headerOf(t)]),
+    devices: [n, p].map((d) => ({
+      ...d,
+      conditions: d.conditions.map(uid),
+      nominal: d.nominal && uid(d.nominal),
+    })),
+    primary: n.deviceUid,
+    bindings: [['pmos', p.deviceUid]],
+    byPolarity: [['p', ['pmos']]],
+  });
+
+  it('evaluates on the tables that it holds, and reads the others only as headers', () => {
+    const replies: unknown[] = [];
+    const send = jobRunner((m) => replies.push(m));
+    const last = () => replies.at(-1) as JobReply;
+
+    for (const t of tables.slice(0, 2)) send({ table: [uid(t), t] });
+    send(request(1, job('tt'), tables.slice(2)));
+    expect(last()).toEqual({ id: 1, ok: true, result: runJob(job('tt'), bench) });
+
+    // A second condition: the two tables that it does not hold yet are enough.
+    for (const t of tables.slice(2)) send({ table: [uid(t), t] });
+    send(request(2, job('tt', 'ss'), []));
+    expect(last()).toEqual({ id: 2, ok: true, result: runJob(job('tt', 'ss'), bench) });
+
+    // A table that it was told to drop is not evaluated from its header.
+    send({ keep: tables.slice(2).map(uid) });
+    send(request(3, job('tt'), tables.slice(0, 2)));
+    expect(last()).toMatchObject({ id: 3, ok: false, error: expect.stringMatching(/not read/) });
   });
 });

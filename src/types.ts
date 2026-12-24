@@ -120,15 +120,54 @@ export type TableId =
       readonly condition?: never;
     };
 
-/** One characterized device table: a grid plus identity and metadata. */
-export interface DeviceTable {
+/** A quantity whose curve is drawn through its own column, because the table holds points above
+ *  vds = 0 where its value per `per` is not a positive number, and how many. */
+export interface StoredRead {
+  readonly quantity: string;
+  readonly per: string;
+  readonly points: number;
+}
+
+/** The axes of a grid and the names of its columns, without their values. A Grid is one. */
+export interface GridHeader extends Pick<Grid, 'axes' | 'shape'> {
+  readonly quantities: Pick<ReadonlyMap<string, unknown>, 'has' | 'size'> & {
+    keys(): Iterable<string>;
+  };
+}
+
+/** What a table says of itself, whether or not its values are in memory. */
+interface TableIdentity {
   readonly id: TableId;
-  readonly grid: Grid;
+  readonly grid: GridHeader;
   readonly meta: TableMeta;
   /** The pass-through columns the grid stores, carried through verbatim: `passthroughKeys(grid)`,
    *  the namespace's one reading of which columns those are. Absent when there are none. */
   readonly passthrough?: ReadonlySet<string>;
 }
+
+/** One characterized device table: a grid plus identity and metadata. */
+export interface DeviceTable extends TableIdentity {
+  readonly grid: Grid;
+  /** Only a table without values holds facts, so `facts` tells the two kinds apart. */
+  readonly facts?: undefined;
+}
+
+/** A table without its values (headerOf). */
+export interface TableHeader extends TableIdentity {
+  readonly facts: ValueFacts;
+}
+
+/** What the values of a table give to the functions that read no value themselves. */
+export interface ValueFacts {
+  /** `tableContentHash` of the table. */
+  readonly contentHash: string;
+  /** `storedReads` of its grid. */
+  readonly storedReads: readonly StoredRead[];
+}
+
+/** A table with or without its values. A function that reads no value takes this type, so the
+ *  compiler refuses a table without values where a value is read. */
+export type AnyTable = DeviceTable | TableHeader;
 
 /** A parsed dataset: one or more device tables, plus any QA warnings. */
 export interface Dataset {

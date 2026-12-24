@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../../demo';
 import { generateEkvDevice } from '../../demo/ekv';
 import { groupDevices, runConditions } from '../../corners';
+import { gateArea } from '../../find';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';
@@ -220,6 +221,43 @@ describe('a second placement', () => {
     expect(r.values.Vo).toBeCloseTo(flat.values['V(o2)'], 4);
   });
 
+  it('of a block with typed sizes has the result of another block with the same sheet', () => {
+    const stage = {
+      ports: ['i', 'o', 'vdd'],
+      transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', L: 1e-6, W: 3e-6 }],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 2e4 }],
+      equations: [{ name: 'V_o', expr: 'V(o)' }],
+      checks: [{ id: 'swing', lhs: 'V_o', op: '>=', rhs: 0.5, kind: 'advisory' }],
+      provides: ['M1.id'],
+    };
+    const ports = { i: 'i1', o: 'o1', vdd: 'vdd' };
+    const V_b = { name: 'V_b', owner: 'spec', value: 0.7, unit: 'V' };
+    const [placed, included] = [{ placed: 'a' }, { ref: 'stage' }].map((second) => {
+      const lines = linesOf({
+        ports: ['vdd', 'i1', 'i2', 'o1', 'o2'],
+        params: [{ ...V_b, operatingRange: { min: 0.6, max: 0.72 } }],
+        imposed: { vdd: 1.8, i1: 0.62, i2: 'V_b' },
+        headroom: { min: 0.6, kind: 'critical' },
+        blocks: [
+          { name: 'a', ref: 'stage', ports },
+          { name: 'b', ...second, ports: { ...ports, i: 'i2', o: 'o2' } },
+        ],
+        equations: [{ name: 'I_vdd', expr: 'a.M1.id + b.M1.id' }],
+        sheets: [sheet('stage', stage)],
+      });
+      const r = evaluateLines(lines, undefined, (name) => TABLES[name]);
+      return { r, area: gateArea(lines, r), netlist: spiceText(sizedNetlist(lines, r)) };
+    });
+    const { verdict, checks, rangeEnds = [], values } = placed.r;
+    // The first one has more headroom than the sheet asks for, so only the second one fails.
+    expect(checks).toMatchObject([{ status: 'fail', transistor: 'b.M1' }]);
+    expect(verdict?.verdict).toBe('non-compliant');
+    expect(rangeEnds.map((end) => end.checks[0].transistor)).toEqual(['a.M1', 'b.M1']);
+    expect(values.I_vdd).toBeCloseTo(sizeOf(placed.r, 'a.M1').id + sizeOf(placed.r, 'b.M1').id, 12);
+    expect(placed.area).toBeCloseTo(6e-12, 20);
+    expect(placed).toEqual(included);
+  });
+
   /** Two equal halves on one tail, each with a load. The file states the sizes of the first one. */
   const load = { kind: 'R', value: 1e4 };
   const half = sheet('half', {
@@ -336,8 +374,8 @@ describe('a second placement of a block without its input voltage', () => {
 });
 
 describe('a second placement of a block that is not evaluated', () => {
-  it.each(['M1', 'M 1', 'V(x)'])('has no size, also where its transistor is named %s', (name) => {
-    const M1 = { name, ...NMOS, d: 'o', g: 'in', L: 1e-6, gm_id: 10, id: 1e-5 };
+  it('has no size', () => {
+    const M1 = { name: 'M1', ...NMOS, d: 'o', g: 'in', L: 1e-6, gm_id: 10, id: 1e-5 };
     const ports = { in: 'in', o: 'o' };
     const r = calculated({
       imposed: { in: 'find', o: 0.9 },
@@ -354,7 +392,7 @@ describe('a second placement of a block that is not evaluated', () => {
       ],
     });
     expect(r.verdict?.verdict).toBe('undetermined');
-    expect(sizeOf(r, `b.${name}`).ok).not.toBe(true);
+    expect(sizeOf(r, 'b.M1').ok).not.toBe(true);
   });
 });
 

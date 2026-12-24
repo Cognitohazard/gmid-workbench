@@ -1,9 +1,10 @@
-import { DEFAULT_TEMP_C, conditionOf } from '@gmid/mostab-core';
 // Local persistence for loaded device tables — IndexedDB, because a characterization
 // grid (megabytes of Float64Array) is far past localStorage budgets and structured
 // clone stores Maps and typed arrays natively. Client-only like everything else: the
 // data never leaves the machine. Only a table the user chose to keep across reloads is
 // written here; a session-only table lives in memory and is never passed to putTable.
+// Each stored table has a second, small record, which holds everything but its values, so the app
+// starts without reading a table (TableEntry). Both are written and deleted together.
 // Every stored table is listed in Settings > Stored data (marked stored, with its size and
 // import date, a keep box that turns it session-only and deletes the stored copy, and a
 // Delete), "Remove every table" there wipes the store, and the gear carries a dot while
@@ -12,15 +13,40 @@ import { DEFAULT_TEMP_C, conditionOf } from '@gmid/mostab-core';
 // contexts) degrades to in-memory only, and the write and delete calls report whether they
 // took effect so the page can say so instead of showing a table as stored when it is not.
 
-import type { DeviceTable } from '@gmid/mostab-core';
+import {
+  DEFAULT_TEMP_C,
+  conditionOf,
+  headerOf,
+  type AnyTable,
+  type DeviceTable,
+  type QAWarning,
+  type TableHeader,
+} from '@gmid/mostab-core';
 
 const DB = 'gmid';
-const STORE = 'tables';
+/** The tables with their values. */
+const TABLES = 'tables';
+/** What the app keeps of each table without its values (TableEntry), under the same key. */
+const ENTRIES = 'entries';
+
+/** What the bench holds of a loaded table, and what the browser stores beside its values. The app
+ *  starts from these entries and reads the values of a table when something asks for them. */
+export interface TableEntry {
+  readonly table: TableHeader;
+  /** The size of its values (tableBytes). */
+  readonly bytes: number;
+  /** When it was imported (ms since the epoch); absent for a record stored before the date was
+   *  recorded. */
+  readonly importedAt?: number;
+  /** What the data checks found, and the build of the app whose checks they were. */
+  readonly warnings: readonly QAWarning[];
+  readonly checkedBy: string;
+}
 
 /**
- * What one stored record holds: the table and when it was imported (ms since the epoch).
- * Records written before the date was kept are the bare DeviceTable; both shapes are read
- * back (see unwrap), and a bare one simply has no import date.
+ * What one record of TABLES holds: the table and when it was imported. Records written before the date
+ * was kept are the bare DeviceTable; both shapes are read back (see unwrap), and a bare one simply has
+ * no import date.
  */
 interface StoredRecord {
   v: 1;
@@ -28,11 +54,20 @@ interface StoredRecord {
   importedAt?: number;
 }
 
+/** A build that changes the content hash of a table (tableContentHash) raises the version, so that the
+ *  next start makes every entry again. */
+interface StoredEntry {
+  v: 1;
+  entry: TableEntry;
+}
+
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
+    // Version 1 had no entries. The tables stay as they are, and the next start writes their entries.
+    const req = indexedDB.open(DB, 2);
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
+      for (const store of [TABLES, ENTRIES])
+        if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -58,15 +93,19 @@ function committed(tx: IDBTransaction): Promise<void> {
   });
 }
 
+/** One transaction over a table and its entry, so neither is ever stored or deleted alone. */
 async function txn<T>(
   mode: IDBTransactionMode,
-  run: (s: IDBObjectStore) => IDBRequest<T>,
+  run: (tables: IDBObjectStore, entries: IDBObjectStore) => Promise<T>,
 ): Promise<T> {
   const db = await open();
   try {
-    const tx = db.transaction(STORE, mode);
+    const tx = db.transaction([TABLES, ENTRIES], mode);
     // Both are awaited together so neither rejection goes unhandled.
-    const [result] = await Promise.all([req(run(tx.objectStore(STORE))), committed(tx)]);
+    const [result] = await Promise.all([
+      run(tx.objectStore(TABLES), tx.objectStore(ENTRIES)),
+      committed(tx),
+    ]);
     return result;
   } finally {
     db.close();
@@ -84,7 +123,9 @@ function inOrder(op: () => Promise<boolean>): Promise<boolean> {
 }
 
 /** Run a write; true when it committed, false when storage refused or is unavailable. */
-const attempt = <T>(run: (s: IDBObjectStore) => IDBRequest<T>): Promise<boolean> =>
+const attempt = (
+  run: (tables: IDBObjectStore, entries: IDBObjectStore) => Promise<unknown>,
+): Promise<boolean> =>
   inOrder(async () => {
     try {
       await txn('readwrite', run);
@@ -95,15 +136,28 @@ const attempt = <T>(run: (s: IDBObjectStore) => IDBRequest<T>): Promise<boolean>
   });
 
 /**
- * Store one table under its uid with its import date; re-storing the same uid replaces the old
- * copy. Resolves false when the write did not commit (storage blocked, full or unavailable).
- * The table must be a plain object: structured clone refuses a reactive proxy.
+ * Store one table with its entry under its uid; re-storing the same uid replaces the old copy.
+ * Resolves false when the write did not commit (storage blocked, full or unavailable). Both must be
+ * plain objects: structured clone refuses a reactive proxy.
  */
-export function putTable(uid: string, table: DeviceTable, importedAt?: number): Promise<boolean> {
+export function putTable(uid: string, table: DeviceTable, entry: TableEntry): Promise<boolean> {
+  const { importedAt } = entry;
   const record: StoredRecord =
     importedAt === undefined ? { v: 1, table } : { v: 1, table, importedAt };
   savesRunning++;
-  return attempt((s) => s.put(record, uid)).finally(() => savesRunning--);
+  return attempt((tables, entries) =>
+    Promise.all([req(tables.put(record, uid)), putIn(entries, uid, entry)]),
+  ).finally(() => savesRunning--);
+}
+
+const putIn = (entries: IDBObjectStore, uid: string, entry: TableEntry): Promise<unknown> =>
+  req(entries.put({ v: 1, entry } satisfies StoredEntry, uid));
+
+/** Store a new entry of a table. A table that is no longer stored gets none. */
+export function putEntry(uid: string, entry: TableEntry): Promise<boolean> {
+  return attempt(async (tables, entries) => {
+    if (await req(tables.count(uid))) await putIn(entries, uid, entry);
+  });
 }
 
 // Saves asked for that have not yet committed or failed. A page that closes while one runs loses
@@ -112,13 +166,31 @@ let savesRunning = 0;
 /** True while a table's save to the store has not yet finished. */
 export const savesPending = (): boolean => savesRunning > 0;
 
+/** Store a table under another uid with its new entry, and delete the record under the old one. A write
+ *  that does not commit leaves the table stored as it was, and resolves false. */
+export function moveTable(from: string, uid: string, entry: TableEntry): Promise<boolean> {
+  return attempt(async (tables, entries) => {
+    const raw: unknown = await req(tables.get(from));
+    if (raw === undefined) throw new Error('no stored table to move');
+    const { id, meta } = entry.table;
+    const table = { ...unwrap(raw).table, id, meta };
+    const record: StoredRecord = { v: 1, table, importedAt: entry.importedAt };
+    await Promise.all([
+      req(tables.put(record, uid)),
+      putIn(entries, uid, entry),
+      req(tables.delete(from)),
+      req(entries.delete(from)),
+    ]);
+  });
+}
+
 /** Delete one stored table; resolves false when the delete did not commit. */
 export function deleteTable(uid: string): Promise<boolean> {
-  return attempt((s) => s.delete(uid));
+  return attempt((...stores) => Promise.all(stores.map((s) => req(s.delete(uid)))));
 }
 
 export function clearTables(): Promise<boolean> {
-  return attempt((s) => s.clear());
+  return attempt((...stores) => Promise.all(stores.map((s) => req(s.clear()))));
 }
 
 /** A record as read back: the table (still unvalidated — see saneTable) and its import date
@@ -137,34 +209,64 @@ function unwrap(raw: unknown): { table: DeviceTable; importedAt?: number } {
 }
 
 /**
- * Every stored table WITH the key it is stored under; [] when storage is empty, and null when it
- * is unavailable, so a caller never reads an unreadable store as an empty one. The key matters:
- * it is the uid of the algorithm that stored the record, and deletion must target it — a uid
- * recomputed by a newer algorithm can differ, and deleting by the recomputed value would strand
- * the record invisibly.
+ * The key of every stored table with its entry, which a table that an earlier build stored is
+ * without; [] when storage is empty, and null when it is unavailable, so a caller never reads an
+ * unreadable store as an empty one. The key matters: it is the uid of the algorithm that stored the
+ * record, and deletion must target it — a uid recomputed by a newer algorithm can differ, and
+ * deleting by the recomputed value would strand the record invisibly.
  */
-export async function loadTables(): Promise<
-  { key: string; table: DeviceTable; importedAt?: number }[] | null
-> {
+export async function loadEntries(): Promise<{ key: string; entry?: TableEntry }[] | null> {
   try {
-    const db = await open();
-    try {
-      const s = db.transaction(STORE, 'readonly').objectStore(STORE);
-      // Same store, same transaction: both results are ordered by key, so the
-      // arrays align index-for-index.
-      const [keys, records] = await Promise.all([req(s.getAllKeys()), req(s.getAll())]);
-      return records.map((raw, i) => ({ key: String(keys[i]), ...unwrap(raw) }));
-    } finally {
-      db.close();
-    }
+    return await txn('readonly', async (tables, entries) => {
+      const [keys, held, records] = await Promise.all([
+        req(tables.getAllKeys()),
+        req(entries.getAllKeys()),
+        req(entries.getAll()),
+      ]);
+      const of = new Map(held.map((k, i) => [String(k), records[i] as StoredEntry]));
+      return keys.map((k) => {
+        const held = of.get(String(k));
+        return {
+          key: String(k),
+          entry: held?.v === 1 && saneEntry(held.entry) ? held.entry : undefined,
+        };
+      });
+    });
   } catch {
     return null;
   }
 }
 
+/** One stored table with its values, as its record holds it (still unvalidated — see saneTable), once
+ *  every write asked for before has ended; undefined when there is none under the key. Throws when the
+ *  store cannot be read. */
+export async function loadTable(
+  key: string,
+): Promise<{ table: DeviceTable; importedAt?: number } | undefined> {
+  await writes;
+  return txn('readonly', async (tables) => {
+    const raw: unknown = await req(tables.get(key));
+    return raw === undefined ? undefined : unwrap(raw);
+  });
+}
+
+/** The entry of a table whose values are at hand. */
+export const entryOf = (
+  table: DeviceTable,
+  warnings: readonly QAWarning[],
+  checkedBy: string,
+  importedAt?: number,
+): TableEntry => ({
+  table: headerOf(table),
+  bytes: tableBytes(table),
+  warnings,
+  checkedBy,
+  importedAt,
+});
+
 /** Approximate size of a table's stored record in bytes: its axis vectors and quantity
  *  columns, which are all but a few hundred bytes of it. */
-export function tableBytes(dt: DeviceTable): number {
+function tableBytes(dt: DeviceTable): number {
   let n = 0;
   for (const a of dt.grid.axes) n += a.values.byteLength;
   for (const col of dt.grid.quantities.values()) n += col.byteLength;
@@ -195,7 +297,25 @@ export function withRecordedFill(dt: DeviceTable): DeviceTable {
  * handed to interpolation.
  */
 export function saneTable(dt: DeviceTable | undefined): dt is DeviceTable {
-  if (!dt?.id?.device || !(dt.grid?.quantities instanceof Map)) return false;
+  if (!dt?.id?.device || !(dt.grid?.quantities instanceof Map) || !saneHeader(dt)) return false;
+  const n = dt.grid.shape.reduce((a, b) => a * b, 1);
+  if (dt.grid.quantities.size === 0) return false;
+  for (const [k, col] of dt.grid.quantities)
+    if (typeof k !== 'string' || !(col instanceof Float64Array) || col.length !== n) return false;
+  return true;
+}
+
+/** The same check of a stored entry. One that fails is made again from its table. */
+const saneEntry = (e: TableEntry | undefined): boolean =>
+  !!e?.table?.id?.device &&
+  e.table.grid?.quantities instanceof Set &&
+  typeof e.table.facts?.contentHash === 'string' &&
+  Array.isArray(e.table.facts.storedReads) &&
+  Array.isArray(e.warnings) &&
+  saneHeader(e.table);
+
+/** The part of the check that reads no column. */
+function saneHeader(dt: AnyTable): boolean {
   // The record of filled-in identity is read with `includes` everywhere a label or a nominal is
   // decided, so a stored one has to be the list the importer writes.
   const filled: unknown = dt.meta?.filled;
@@ -220,7 +340,6 @@ export function saneTable(dt: DeviceTable | undefined): dt is DeviceTable {
   const { axes, shape } = dt.grid;
   if (!Array.isArray(axes) || axes.length === 0) return false;
   if (!Array.isArray(shape) || shape.length !== axes.length) return false;
-  let n = 1;
   for (let i = 0; i < axes.length; i++) {
     const a = axes[i];
     if (typeof a?.name !== 'string' || !(a.values instanceof Float64Array)) return false;
@@ -229,10 +348,6 @@ export function saneTable(dt: DeviceTable | undefined): dt is DeviceTable {
       if (!Number.isFinite(a.values[j])) return false;
       if (j > 0 && a.values[j] <= a.values[j - 1]) return false;
     }
-    n *= a.values.length;
   }
-  if (dt.grid.quantities.size === 0) return false;
-  for (const [k, col] of dt.grid.quantities)
-    if (typeof k !== 'string' || !(col instanceof Float64Array) || col.length !== n) return false;
   return true;
 }
