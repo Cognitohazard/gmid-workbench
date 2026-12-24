@@ -27,6 +27,10 @@ const TERMINALS_OF: Readonly<Record<string, readonly string[]>> = {
 export const terminalName = (kind: string, i: number): string =>
   TERMINALS_OF[kind]?.[i] ?? String(i + 1);
 
+/** The keys of the global nodes that a circuit has. */
+export const globalNodes = (circuit: SpiceCircuit, file: SpiceFile): string[] =>
+  circuit.nodes.map((n) => n.key).filter((k) => isGlobalNode(k, file));
+
 /** The nodes that others can reach, without ground, where `at` gives the node that a key stands for. A
  *  global node is one of them, because another circuit reaches it by its name. */
 export function outerNodes(
@@ -34,8 +38,8 @@ export function outerNodes(
   file: SpiceFile,
   at: (key: string) => string,
 ): string[] {
-  const global = circuit.nodes.map((n) => n.key).filter((k) => isGlobalNode(k, file));
-  return [...new Set([...circuit.ports, ...global].map(at))].filter((k) => k !== '0');
+  const all = [...circuit.ports, ...globalNodes(circuit, file)];
+  return [...new Set(all.map(at))].filter((k) => k !== '0');
 }
 
 /** The parts of a circuit on the nodes that `at` gives. */

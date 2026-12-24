@@ -186,9 +186,63 @@ XS n${calls} out en 0 switch
     expect(listed(circuitFromNetlist(text, { circuit: 'ota' }))).toEqual(OTA_LINES);
   });
 
+  it('has the global nodes of a circuit inside as terminals of its box', () => {
+    const row = Array.from({ length: 16 }, (_, i) => `X${i} n${i} n${i + 1} inv`).join('\n');
+    const text = `.global vdd vss
+.subckt pull y a
+M1 y a vdd vdd pch W=1u L=1u
+R1 y 0 1meg
+.ends
+.subckt inv a y
+M0 y a vss vss nch W=1u L=1u
+M2 y a vdd vdd pch W=1u L=1u
+X1 y a pull
+.ends
+.subckt top n0 n16
+${row}
+.ends`;
+    const plain = circuitFromNetlist(text);
+    expect(plain.ports).toEqual(['n0', 'n16', 'vss', 'vdd']);
+    expect(plain.parts[0]).toMatchObject({
+      name: 'X0',
+      terminals: [
+        { name: 'a', node: 'n0', side: 'left' },
+        { name: 'y', node: 'n1', side: 'right' },
+        { name: 'vss', node: 'vss', side: 'bottom' },
+        { name: 'vdd', node: 'vdd', side: 'top' },
+        { name: 'gnd', node: 'gnd' },
+      ],
+    });
+    const drawing = drawCircuit(plain);
+    expect(faultsOf(drawing, plain)).toEqual([]);
+    expect(new Set(drawing.rails.map((r) => r.node))).toEqual(new Set(['vdd', 'vss', 'gnd']));
+  });
+
+  it('has a box on the global node where a port of its circuit has the name of one', () => {
+    const text = chain(6).replace(/^/, '.global vss\n');
+    const plain = circuitFromNetlist(text);
+    const box = plain.parts.find((p) => p.name === 'X0');
+    expect(box && 'terminals' in box && box.terminals[4]).toEqual({
+      name: 'vss',
+      node: 'vss',
+      side: 'bottom',
+    });
+    expect(reasons(plain)).toEqual(
+      expect.arrayContaining(['vss is a global node, so ota uses it in place of its port vss.']),
+    );
+  });
+
   it('says what is wrong inside a call too', () => {
     const plain = circuitFromNetlist(chain(6).replace('M1 a inp', '@@ what\nM1 a inp'));
     expect(plain.unread.map((u) => u.text)).toEqual(['@@ what']);
+  });
+
+  it('says that two circuits call each other', () => {
+    const ring = `.subckt p a b\nX1 a b q\n.ends\n.subckt q a b\nX1 a b p\n.ends\n`;
+    const plain = circuitFromNetlist(ring + chain(6).replace('XS ', 'XP in out p\nXS '));
+    expect(plain.circuit).toBe('top');
+    expect(plain.unread.map((u) => u.reason)).toEqual(['XP.X1.X1 calls p from inside p.']);
+    expect(plain.parts).toHaveLength(8);
   });
 });
 

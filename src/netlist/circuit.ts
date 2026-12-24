@@ -53,11 +53,11 @@ function partCount(def: Definition, open: ReadonlySet<Definition> = new Set()): 
 }
 
 /** Whether a subcircuit only gives one part another name, as many processes do for a transistor. */
-function isOnePart(def: Definition): boolean {
+function isOnePart(def: Definition, open: ReadonlySet<Definition> = new Set()): boolean {
   const [only, ...more] = def.parts;
-  if (!only || more.length) return false;
+  if (!only || more.length || open.has(def)) return false;
   const called = only.letter === 'X' ? definitionOf(only.model!, def) : undefined;
-  return !called || (called !== def && isOnePart(called));
+  return !called || isOnePart(called, new Set([...open, def]));
 }
 
 /** The key of a node by its name as written (CircuitNode.key). */
@@ -255,6 +255,27 @@ export function spiceCircuit(
       : times(above, valued(p, `the number of copies of ${full}`, own, frame));
   };
 
+  /** The global nodes that the parts of `def` and of its calls are on, by key, with their names. */
+  const globalsOf = (
+    def: Definition,
+    found = new Map<string, string>(),
+    seen = new Set<Definition>(),
+  ): Map<string, string> => {
+    if (seen.has(def)) return found;
+    seen.add(def);
+    const ports = new Set(def.ports.map(keyOf));
+    for (const p of def.parts) {
+      for (const raw of p.nodes) {
+        const key = keyOf(raw);
+        if (isGlobal(key) || (isGlobalNode(key, file) && !ports.has(key)))
+          if (!found.has(key)) found.set(key, raw);
+      }
+      const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
+      if (called) globalsOf(called, found, seen);
+    }
+    return found;
+  };
+
   /** Add the parts of `def` to the result. `path` is the calls that lead to it, each with a dot,
    *  `ports` the nodes that its ports stand for, and `above` the copies of those calls. */
   const open = (
@@ -288,12 +309,6 @@ export function spiceCircuit(
           remark(out.unread, p, `${full} calls ${called.name} from inside ${called.name}.`);
           continue;
         }
-        if (closed && !isOnePart(called) && root.inner.get(called.name.toLowerCase()) === called) {
-          const nodes = p.nodes.map(nodeOf);
-          const { name: model, ports: names } = called;
-          out.others.push({ name: full, kind: 'X', nodes, model, ports: names, copies, ...at });
-          continue;
-        }
         const extra = [...p.given.keys()].find((k) => k !== 'm' && !called.params.has(k));
         if (extra !== undefined)
           note(p, `${p.name} gives the parameter ${extra}, and ${called.name} does not have it.`);
@@ -310,6 +325,19 @@ export function spiceCircuit(
             );
           }
         });
+        if (closed && !isOnePart(called) && root.inner.get(called.name.toLowerCase()) === called) {
+          // The global nodes of the circuit inside are terminals of the part too.
+          const reached = new Map(called.ports.map((port) => [keyOf(port), port]));
+          for (const [key, as] of globalsOf(called))
+            if (!reached.has(key)) reached.set(key, key === '0' ? 'gnd' : as);
+          const nodes = [...reached].map(([key, as]) =>
+            isGlobal(key) ? node(key, as) : (map.get(key) ?? node(key, as)),
+          );
+          const { name: model } = called;
+          const named = { model, ports: [...reached.values()] };
+          out.others.push({ name: full, kind: 'X', nodes, ...named, copies, ...at });
+          continue;
+        }
         const inside = calledFrame(called, frame, p.given, full);
         for (const name of inside.unsure)
           note(

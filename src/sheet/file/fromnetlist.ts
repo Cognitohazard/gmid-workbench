@@ -12,10 +12,11 @@
 
 import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { amount, over, same, times } from '../../netlist/amount';
-import { isGlobalNode, keyOf, spiceCircuit } from '../../netlist/circuit';
+import { keyOf, spiceCircuit } from '../../netlist/circuit';
 import {
   connectedParts,
   heldBySources,
+  globalNodes,
   outerNodes,
   setsVoltage,
   terminalName,
@@ -200,7 +201,7 @@ function drawingOf(
   const benchAt = probesJoined(around).keyOf;
   const { names, outside } = drawing;
   /** The node of the circuit that a node of the test bench is. */
-  const global = circuit.nodes.map((n) => n.key).filter((k) => isGlobalNode(k, file));
+  const global = globalNodes(circuit, file);
   const onto = new Map([['0', '0'], ...global.map((k) => [benchAt(k), at(k)] as const)]);
   // Two ports on one node of the test bench stay two ports, with a wire between them. What the test
   // bench has there goes to the port with its name, or else to one that is not only an input. A
