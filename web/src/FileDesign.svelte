@@ -10,8 +10,11 @@
     sheetFile,
     type DeviceLookup,
   } from '@gmid/mostab-core';
-  import { tick, type Snippet } from 'svelte';
+  import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
+  import ErrorMark from './ErrorMark.svelte';
+  import ErrorReason from './ErrorReason.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
@@ -22,21 +25,22 @@
     ELEMENT_WORDS,
     idOf,
     inWords,
+    markOf,
     nodeName,
+    nodeRowId,
     setByOptions,
     type FieldOffer,
     type FieldView,
     type FileRows,
     type OutsideRow,
-    type RequirementResult,
-    type RequirementRow,
     type TransistorRow,
   } from './filerows';
-  import { escapeHtml, qLabel } from './labels';
+  import { NO_VALUES, type FileValues } from './filevalues';
+  import { escapeHtml, htmlPlain, qLabel } from './labels';
+  import { isNarrow } from './narrow';
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
-  import type { ValueFor } from './sheetnames';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
 
@@ -49,8 +53,8 @@
     onGo,
     before,
     after,
-    valueFor = () => undefined,
-    resultFor = () => undefined,
+    tableError,
+    values = NO_VALUES,
   }: {
     host: FileHost;
     rows: FileRows;
@@ -65,12 +69,20 @@
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
+    /** What the heading of a section says about the table errors of its numbers. */
+    tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
-    valueFor?: ValueFor;
-    resultFor?: (row: RequirementRow) => RequirementResult | undefined;
+    values?: FileValues;
   } = $props();
 
+  type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';
+  const valueFor = $derived(values.valueFor);
+
   type Path = sheetFile.EntryPath;
+  type ErrorMarkOf = ComponentProps<typeof ErrorMark>['mark'];
+
+  /** What the row of a transistor shows of the design. */
+  const SHOWN = ['W', 'id', 'vgs', 'vds'] as const;
 
   const file = $derived(host.counted!.file);
   const nodes = $derived(
@@ -90,8 +102,9 @@
   async function focusField(id: string): Promise<void> {
     await tick();
     const field = element('data-field', id);
-    if (field) field.focus();
-    else onGo(id);
+    field?.focus();
+    // A field that is not there leads to its row, and the row of a field can be off the canvas.
+    if (!field || document.activeElement !== field) onGo(id);
   }
   /** Goes back to the button that opened what is closed now, or to `Undo` where the button is gone. */
   async function focusOpener(id: string): Promise<void> {
@@ -108,6 +121,27 @@
     if (refused === undefined && sheetFile.at(host.counted!.file, path.slice(0, 3)) === undefined)
       void focusOpener(idOf(path.slice(0, 3)));
     return refused;
+  }
+
+  // ── The canvas
+  const VIEWS = [
+    ['rows', 'Rows'],
+    ['canvas', 'Canvas'],
+  ] as const;
+  const isOnCanvas = $derived(host.canvas.view === 'canvas' && !isNarrow.current);
+  const isPicked = (id: string): boolean => isOnCanvas && host.canvas.row === id;
+  /** Shows a row under the canvas. After a key, the cursor goes to its first field, one that is left to
+   *  set before the others. */
+  async function openRow(id: string, byKey: boolean): Promise<void> {
+    host.canvas.row = id;
+    await tick();
+    const row = element('data-row', id);
+    row?.scrollIntoView({ block: 'nearest' });
+    if (!byKey || !row) return;
+    const fields = [...row.querySelectorAll<HTMLElement>('[data-field]')];
+    const left = new Set(rows.left.map(({ to }) => to));
+    const first = fields.find((f) => left.has(f.dataset.field!)) ?? fields[0];
+    (first ?? row.querySelector('button'))?.focus();
   }
 
   /** Puts a name into the line that has the cursor, or opens the form of what has this name. */
@@ -235,16 +269,18 @@
 
   function removePart(path: Path): void {
     close();
+    host.canvas.row = undefined;
     make(sheetFile.remove(file, path));
   }
 
-  const nodeId = (name: string): string => `node.${name}`;
   const renameNode =
     (from: string) =>
     (_key: string, to: string): string | undefined => {
       const refused = make(sheetFile.rename(file, 'node', from, nodeOf(to)));
-      if (refused === undefined) editing = nodeId(to);
-      return refused;
+      if (refused !== undefined) return refused;
+      if (isPicked(nodeRowId(from))) host.canvas.row = nodeRowId(to);
+      editing = nodeRowId(to);
+      return undefined;
     };
 
   /** The width of each transistor in the netlist [m]. */
@@ -315,10 +351,12 @@
   } = {},
 )}
   {@const note = rows.notes.get(view.id)}
+  {@const found = values.foundFor(view)}
   <span class="fieldcell"
     ><span class="fieldbox"
       ><FileField
         {view}
+        {found}
         hint={options.hint}
         size={options.size}
         isWrong={rows.messages.has(view.id)}
@@ -330,7 +368,8 @@
           const next = rows.nextLeft(view.id);
           if (next !== undefined) void focusField(next);
         }}
-      />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
+      />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span
+        >{/if}<ErrorMark mark={found?.mark} about={htmlPlain(view.labelHtml)} /></span
     >{#if note}<span class="note" data-note
         >{#if note.by}{@const { by } = note}<button
             type="button"
@@ -354,7 +393,7 @@
 
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
-  <div class="row trow" data-row={id}>
+  <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     {@render nameButton(id, escapeHtml(row.name), row.circuit, `${row.name}.`)}
     <span class="length"
       ><span class="narrow">L</span>
@@ -401,10 +440,13 @@
       {/each}
       {#if !row.width && !row.setBy.length}<span class="tie">the circuit</span>{/if}
     </span>
-    {#each ['W', 'id', 'vgs', 'vds'] as q (q)}
+    {#each SHOWN as q (q)}
       <span class="value {q}"
         ><span class="narrow">{@html qLabel(q)}</span>
-        <FileValue what={`${q} of ${row.name}`} value={undefined} /></span
+        <FileValue
+          what={`${qLabel(q)} of ${row.name}`}
+          value={valueFor(`${row.name}.${q}`)}
+        /></span
       >
     {/each}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
@@ -417,6 +459,7 @@
       ),
     )}
     {@render below(id)}
+    {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
         <PartForm
@@ -432,15 +475,23 @@
   </div>
 {/snippet}
 
-<!-- The message of a row or a field, on a line of its own under the row. -->
-{#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.get(id)?.html}<div
-      class="below"
-    >
-      {@render message(id)}
+<!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
+     warning, because the value stays. -->
+{#snippet below(id: string, isSaid = false)}{#if !isSaid}{#if rows.messages.get(id)?.html}<div
+        class="below"
+      >
+        {@render message(id)}
+      </div>{/if}{#if rows.unitNotes.has(id)}<p class="below near" data-unit-note>
+        {rows.unitNotes.get(id)}
+      </p>{/if}{/if}{/snippet}
+
+{#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
+      <ErrorReason {mark} />
     </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under({ id, range, unit }: FieldView, isUnderField = false)}
+{#snippet under(view: FieldView, isUnderField = false)}
+  {@const { id, range, unit } = view}
   {#if range}<div class="below between" class:underfield={isUnderField} data-range>
       between {@render field(range.min, { hasUnit: false })} and
       {@render field(range.max, { hasUnit: false })}
@@ -448,11 +499,13 @@
     </div>{/if}
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
+  {@render reason(values.foundFor(view)?.mark)}
 {/snippet}
 
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
-  <div class="row orow" data-row={idOf(row.path.slice(0, 2))}>
+  {@const rowId = idOf(row.path.slice(0, 2))}
+  <div class="row orow" data-row={rowId} data-is-picked={isPicked(rowId) || undefined}>
     <span class="what">
       {#if row.wordPath || row.part}
         {@render nameButton(
@@ -504,28 +557,46 @@
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
-      <h3>Requirements</h3>
+      <h3><span>Requirements {@render tableError?.('requirements')}</span></h3>
       <Requirements
         {file}
         {rows}
         {field}
         {under}
         {below}
-        {valueFor}
-        {resultFor}
+        numberFor={values.numberFor}
+        resultFor={values.resultFor}
         onChange={make}
         {onGo}
       />
     </section>
     <section class="equations" aria-label="Equations">
-      <h3>Equations</h3>
-      <Equations {file} {rows} {field} {under} {below} {valueFor} onChange={make} />
+      <h3><span>Equations {@render tableError?.('equations')}</span></h3>
+      <Equations
+        {file}
+        {rows}
+        {field}
+        {under}
+        {below}
+        {valueFor}
+        numberFor={values.numberFor}
+        onChange={make}
+      />
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
 
-  <div class="right">
+  <div class="right" class:canvas={isOnCanvas} data-parts>
     <div class="tools">
+      {#if !isNarrow.current}
+        <div class="seg" role="group" aria-label="Show">
+          {#each VIEWS as [view, label] (view)}<button
+              type="button"
+              aria-pressed={host.canvas.view === view}
+              onclick={() => (host.canvas.view = view)}>{label}</button
+            >{/each}
+        </div>
+      {/if}
       <button
         type="button"
         class="btn"
@@ -534,9 +605,22 @@
         onclick={() => host.undo()}>Undo</button
       >
     </div>
+    {#if isOnCanvas}
+      <div class="drawing">
+        <Canvas
+          bind:show={host.canvas.show}
+          openRow={host.canvas.row}
+          drawings={host.canvas.drawings}
+          counted={host.counted!}
+          {rows}
+          {values}
+          onOpen={openRow}
+        />
+      </div>
+    {/if}
     <section aria-label="Transistors">
       <h3>
-        Transistors
+        <span>Transistors {@render tableError?.('transistors')}</span>
         <span class="links">
           {#if canTakeWidths}<button
               type="button"
@@ -572,8 +656,7 @@
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>
-          {#each ['W', 'id', 'vgs', 'vds'] as q (q)}<span class="value">{@html qLabel(q)}</span
-            >{/each}
+          {#each SHOWN as q (q)}<span class="value">{@html qLabel(q)}</span>{/each}
         </div>
       {/if}
       {#each rows.groups as group (group.rows[0].index)}
@@ -615,11 +698,12 @@
 
     <div class="pair">
       <section aria-label="Nodes">
-        <h3>Nodes</h3>
+        <h3><span>Nodes {@render tableError?.('nodes')}</span></h3>
         {#each rows.nodes as row (row.name)}
-          {@const id = nodeId(row.name)}
+          {@const id = nodeRowId(row.name)}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
-          <div class="row nrow" data-row={id}>
+          {@const value = valueFor(nodeVoltageName(row.name))}
+          <div class="row nrow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
@@ -627,14 +711,14 @@
               <span class="value"
                 ><FileValue
                   what={voltage}
-                  value={number === undefined ? undefined : { html: escapeHtml(number) }}
+                  value={number === undefined ? value : { html: escapeHtml(number) }}
                 /></span
               >
             {:else}
               <span class="value"
                 ><FileValue
                   what={voltage}
-                  value={undefined}
+                  {value}
                   onOpen={row.path && (() => open(row.path!))}
                 /></span
               >
@@ -667,7 +751,7 @@
         </h3>
         {#each rows.components as row (idOf(row.path))}
           {@const id = idOf(row.path)}
-          <div class="row crow" data-row={id}>
+          <div class="row crow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove', row.name)}
             {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
               >{/if}
@@ -720,7 +804,8 @@
       <section aria-label="Blocks">
         <h3>Blocks</h3>
         {#each rows.blocks as row (idOf(row.path))}
-          <div class="row brow" data-row={idOf(row.path)}>
+          {@const id = idOf(row.path)}
+          <div class="row brow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             <span class="what"
               ><span class="name plain">{row.name}</span>
               <span class="ends">{[row.sheet, row.ports].filter(Boolean).join(', ')}</span></span
@@ -796,9 +881,26 @@
   }
   .tools {
     display: flex;
-    justify-content: flex-end;
     gap: var(--s-2);
     margin-bottom: var(--s-3);
+  }
+  .tools > .btn {
+    margin-left: auto;
+  }
+  .drawing {
+    min-width: 0;
+    margin-bottom: var(--s-3);
+  }
+  /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
+     it shares its sizes with. */
+  .canvas h3,
+  .canvas section:not(:has([data-is-picked])),
+  .canvas .group:not(:has([data-is-picked])),
+  .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+    display: none;
+  }
+  .canvas [data-is-picked] {
+    background: var(--accent-tint);
   }
   .link {
     padding: 0;
@@ -892,6 +994,10 @@
   }
   .trow .below {
     grid-column: 2 / -1;
+  }
+  .near {
+    margin: 0 0 var(--s-1);
+    color: var(--near);
   }
   .orow .underfield {
     grid-column: 2 / -1;

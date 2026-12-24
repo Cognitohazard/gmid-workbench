@@ -8,13 +8,7 @@
 // Pure; zero DOM.
 
 import { isAlike, mistakeIn, namesOn, nearName, type Mistake } from '../../expr/typing';
-import {
-  compareUnits,
-  statedUnit,
-  unitSpelling,
-  type UnitClash,
-  type UnitRead,
-} from '../../expr/units';
+import { unitSpelling } from '../../expr/units';
 import {
   nodeCapacitanceName,
   nodeOfCapacitance,
@@ -24,15 +18,22 @@ import {
 } from '../../expr';
 import { CONSTANTS } from '../../constants';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
-import { andList, spellUnit } from '../../units';
+import { andList } from '../../units';
 import { loopedEquations } from '../depends';
 import { nodesIn } from '../flat';
 import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../lines';
-import { GROUND, IDENTIFIER, PROVIDE_SEP } from '../types';
-import { unitsOfExpression } from '../units';
+import { DEVICE_NAMES, GROUND, IDENTIFIER, PROVIDE_SEP } from '../types';
+import { unitWords, unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
 import { factorText, fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
-import { FIND, expressionsOf, type FileEquation, type FileParam, type FileSheet } from './form';
+import {
+  FIND,
+  expressionsOf,
+  type FileCheck,
+  type FileEquation,
+  type FileParam,
+  type FileSheet,
+} from './form';
 import { withDots, withJoinedNames } from './names';
 import { readSheet } from './read';
 import type { EntryPath } from './text';
@@ -70,10 +71,15 @@ export interface LineReader {
    *  line of each correction. Undefined for a number, and for the name of an equation that has a line of
    *  its own, because that line has the mistake. */
   mistakeAt(path: EntryPath): Mistake | undefined;
+  /** Units that don't fit in the equation, the requirement or the field at `path`, in a few words, such
+   *  as `V plus A` or `This gives S, not 1/V`. They are no mistake: the calculation gives the value all
+   *  the same, so nothing waits for it. */
+  unitClashAt(path: EntryPath): string | undefined;
   /** The names that nothing defines, in the order in which their lines stand. */
   readonly missing: readonly MissingName[];
-  /** What an expression waits for, directly or through equations: the names that nothing defines, the
-   *  values that are left to set, and the equations with a mistake. */
+  /** What an expression waits for before the sheet can be calculated, directly or through equations: the
+   *  names that nothing defines and the equations with a mistake. The result says what else a value
+   *  waits for (SheetResult.waitsFor). */
   waitsFor(expr: string): readonly string[];
 }
 
@@ -112,31 +118,17 @@ function quantityAt(file: FileSheet, path: EntryPath): string {
   return list === 'transistors' || list === 'blocks' ? `${name}.${param ?? key}` : name;
 }
 
-const spelled = (u: UnitRead): string => spellUnit(unitSpelling(u)) || 'a pure number';
+/** The names of the columns in the table of a transistor, by the name of the transistor. Undefined while it
+ *  has no table. */
+export type ColumnsOf = (transistor: string) => Iterable<string> | undefined;
 
-/** Two units that don't fit, in a few words: `V plus A`. */
-function clashWords({ how, left, right, fn }: UnitClash): string {
-  const [a, b] = [spelled(left), spelled(right)];
-  switch (how) {
-    case 'add':
-      return `${a} plus ${b}`;
-    case 'subtract':
-      return `${a} minus ${b}`;
-    case 'compare':
-      return `${a} compared with ${b}`;
-    case 'parallel':
-      return `${a} in parallel with ${b}`;
-    case 'choose':
-      return `${a} or ${b}`;
-    case 'pass':
-      return `${fn} takes ${b}, not ${a}`;
-  }
-}
-
-/** Reads the lines of a sheet. `lines` are those of the reader (`readSheet`), if they are there already. */
+/** Reads the lines of a sheet. `lines` are those of the reader (`readSheet`), if they are there already.
+ *  With `columnsOf`, a line can read a column that only the table of a transistor has. While there is no
+ *  table, a quantity that no table must have is no mistake, because the table can have it. */
 export function lineReader(
   file: FileSheet,
   lines: LinedSheet | undefined = readSheet(file).lines,
+  columnsOf?: ColumnsOf,
 ): LineReader {
   /** The quantity in the field of each typed value, by the name that the value has from its field. */
   const own = new Map(
@@ -150,11 +142,20 @@ export function lineReader(
   const nodes = lines ? nodesIn(lines) : new Set<string>();
   const transistors = listOf(file, 'transistors').map((t) => String(t.name));
   const blocks = (lines ? membersOf(lines) : []).filter((m) => !transistors.includes(m.name));
+  /** The columns that only the table of a transistor has. */
+  const columns = new Map(
+    transistors.map((t) => [
+      t,
+      [...(columnsOf?.(t) ?? [])].filter((c) => IDENTIFIER.test(c) && !DEVICE_NAMES.has(c)),
+    ]),
+  );
+  /** The transistors whose table can still have any column. */
+  const withoutTable = new Set(columnsOf && transistors.filter((t) => !columnsOf(t)));
 
   const readable: readonly ReadableName[] = [
     ...values.map((name) => ({ name, of: 'value' }) as const),
     ...[
-      ...transistors.flatMap((t) => OFFERED.map((q) => `${t}.${q}`)),
+      ...transistors.flatMap((t) => [...OFFERED, ...columns.get(t)!].map((q) => `${t}.${q}`)),
       ...blocks.flatMap(namesProvided).map(withDots),
     ].map((name) => ({ name, of: 'quantity' }) as const),
     ...[...nodes].map((n) => ({ name: nodeVoltageName(n), of: 'node' }) as const),
@@ -184,7 +185,10 @@ export function lineReader(
   function isNew(name: string): boolean {
     const [part, ...quantity] = name.split('.');
     // A block whose sheet is not there can have every name.
-    if (quantity.length) return blocks.some((b) => b.name === part && !namesProvided(b).length);
+    if (quantity.length)
+      return (
+        withoutTable.has(part) || blocks.some((b) => b.name === part && !namesProvided(b).length)
+      );
     return (
       IDENTIFIER.test(name) &&
       !name.includes(PROVIDE_SEP) &&
@@ -213,11 +217,7 @@ export function lineReader(
   /** The mistake of an expression, with a name of a part that has no such quantity told apart. */
   function mistakeOf(expr: string, names: readonly string[]): Mistake | undefined {
     const found = mistakeIn(expr, names, unitOf, isNew);
-    if (!found) {
-      const clash = lines && unitsOfExpression(lines, withJoinedNames(expr)).clash;
-      return clash && { kind: 'units', at: [], word: clashWords(clash), fixes: [] };
-    }
-    if (found.kind !== 'unknown-name') return found;
+    if (found?.kind !== 'unknown-name') return found;
     const [part, ...quantity] = found.word.split('.');
     if (!parts.has(part)) return known.has(part) ? found : ofNoPart(found, part);
     if (quantity.length) return { ...found, kind: 'unknown-quantity' };
@@ -257,44 +257,68 @@ export function lineReader(
     return { kind: 'loop', at: [], word: loop[0] === read.name ? says : '', fixes: [] };
   }
 
+  /** The other width that the width at `path` is stated from. */
+  const widthAt = (path: EntryPath): ReturnType<typeof widthFrom> =>
+    path[0] === 'transistors' && path[2] === 'W' ? widthFrom(at(file, path)) : undefined;
+
   function mistakeAt(path: EntryPath): Mistake | undefined {
-    const inFile = at(file, path);
-    const width = path[0] === 'transistors' && path[2] === 'W' ? widthFrom(inFile) : undefined;
+    const width = widthAt(path);
     // The field of a width such as `k*M6.W` holds the factor.
-    if (width?.times === undefined) return mistakeOfField(path, inFile);
+    if (width?.times === undefined) return mistakeOfField(path, at(file, path));
     const found = mistakeOfField(path, width.times);
     const fixes = found?.fixes.map((f) => ({ ...f, line: `${factorText(f.line)}*${width.of}.W` }));
     return found && { ...found, fixes: fixes! };
   }
 
-  /** The mistake of what the field at `path` says. */
-  function mistakeOfField(path: EntryPath, said: unknown): Mistake | undefined {
+  /** The expression in the field at `path`, where `said` stands in the file. What another name gives has
+   *  its message where that name stands, so here it is that name alone (`isOther`). */
+  function expressionIn(path: EntryPath, said: unknown): { text: unknown; isOther: boolean } {
     const field = fieldAt(file, path);
     const definition = entryOf(file, 'value', said);
-    // What another name gives has its message where that name stands, so here only its unit counts.
-    const isOther = definition && !(field && ownName(file, path, field));
+    const isOther = !!definition && !(field && ownName(file, path, field));
     const key = definition?.[0] === 'equations' ? 'expr' : 'value';
-    const text = definition && !isOther ? at(file, [...definition, key]) : said;
+    return { text: definition && !isOther ? at(file, [...definition, key]) : said, isOther };
+  }
+
+  /** The mistake of what the field at `path` says. */
+  function mistakeOfField(path: EntryPath, said: unknown): Mistake | undefined {
+    const { text, isOther } = expressionIn(path, said);
     if (typeof text !== 'string' || text === FIND) return undefined;
     const quantity = quantityAt(file, path);
     if (namesOn(text, known).includes(quantity))
       return { kind: 'loop', at: [], word: `${quantity} reads itself`, fixes: [] };
+    if (isOther) return undefined;
     const names = [...known].filter((name) => name !== quantity);
-    const found = isOther
-      ? undefined
-      : (mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`));
-    if (found || !lines) return found;
-    const { unit } = unitsOfExpression(lines, withJoinedNames(text));
-    const stated = (field ?? unitsOfNumber(file, path))?.unit;
-    const needed = statedUnit(quantity, stated ?? unitOf(quantity));
-    return unit && compareUnits(unit, needed) === 'differ'
-      ? {
-          kind: 'units',
-          at: [],
-          word: `This gives ${spelled(unit)}, not ${spelled(needed)}`,
-          fixes: [],
-        }
-      : undefined;
+    return mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`);
+  }
+
+  function unitClashAt(path: EntryPath): string | undefined {
+    if (!lines) return undefined;
+    const said = at(file, path);
+    const { name, expr, unit, lhs, rhs } = (said ?? {}) as Partial<FileEquation & FileCheck>;
+    const inNames = (e: unknown): string => withJoinedNames(String(e));
+    if (path[0] === 'equations' && path.length === 2)
+      return unitWords(lines, {
+        exprs: [inNames(expr)],
+        what: String(name),
+        unit: { kind: 'declared', unit },
+      });
+    if (path[0] === 'checks' && path.length === 2)
+      return unitWords(lines, {
+        exprs: [lhs, rhs].map(inNames),
+        what: String(lhs),
+        unit: { kind: 'sides', unit },
+        requirement: said,
+      });
+    const { text } = expressionIn(path, widthAt(path)?.times ?? said);
+    if (typeof text !== 'string' || text === FIND) return undefined;
+    const what = quantityAt(file, path);
+    const stated = (fieldAt(file, path) ?? unitsOfNumber(file, path))?.unit;
+    return unitWords(lines, {
+      exprs: [inNames(text)],
+      what,
+      unit: { kind: 'needed', unit: stated ?? unitOf(what) },
+    });
   }
 
   const places = placesOf(file, known, isNew);
@@ -338,8 +362,7 @@ export function lineReader(
     const entry = (definition ? at(file, definition) : {}) as Partial<FileParam & FileEquation>;
     const { value, expr } = entry;
     const isWrong = expr !== undefined && firstMistake(`${name} = ${expr}`, 'equation');
-    const isOpen = definition?.[0] === 'params' && value === undefined;
-    const own = isWrong || isOpen || places.some((m) => m.name === name);
+    const own = isWrong || places.some((m) => m.name === name);
     waits.set(name, own ? [name] : waitsFor(String(expr ?? value ?? '')));
     return waits.get(name)!;
   }
@@ -352,6 +375,7 @@ export function lineReader(
     unitOf,
     mistakeIn: firstMistake,
     mistakeAt,
+    unitClashAt,
     missing,
     waitsFor,
   };

@@ -5,7 +5,17 @@
 
 import { sheetFile } from '@gmid/mostab-core';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { fileRows, idOf, placeAt, type CountedFile, type FileRows, type Turn } from './filerows';
+import type { Show } from './canvas';
+import type { Drawings } from './drawaside';
+import {
+  fileRows,
+  idOf,
+  placeAt,
+  type CountedFile,
+  type FileRows,
+  type Known,
+  type Turn,
+} from './filerows';
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
@@ -16,12 +26,25 @@ const MOST_CHANGES = 200;
 export interface FileHostOpts {
   readonly file: () => FileSheet | undefined;
   readonly store: (file: FileSheet) => void;
+  /** What the tables and the calculation tell of the file. */
+  readonly known?: () => Known;
   /** The file as it was made and what takes it back, such as the import of a netlist. `undo` does that
    *  after the last change is taken back. */
   readonly made?: () => { readonly file: FileSheet; readonly undo: () => void } | undefined;
 }
 
+/** The canvas of an open sheet, as the designer left it. */
+export interface CanvasState {
+  /** What the switch shows. */
+  view: 'rows' | 'canvas';
+  /** The id of the row under it, which is that of the part clicked last. */
+  row?: string;
+  show: Show;
+  readonly drawings: Drawings;
+}
+
 export interface FileHost {
+  readonly canvas: CanvasState;
   /** The file with its lines and its count. Undefined while no file is open. */
   readonly counted: CountedFile | undefined;
   readonly rows: FileRows | undefined;
@@ -29,6 +52,8 @@ export interface FileHost {
   make(change: sheetFile.Change): string | undefined;
   /** Puts a typed text into the field at `path`, or gives the reason why it can't be there. */
   type(path: Path, text: string): string | undefined;
+  /** Puts numbers in SI units in the place of values, by the names that the file has for them. */
+  setValues(values: Readonly<Record<string, number>>): void;
   /** Shows the field of `to` in the row of a transistor. What `from` states goes. */
   pick(transistor: number, from: string, to: string): void;
   /** Shows the field or the fields of a place that states nothing yet. */
@@ -42,7 +67,7 @@ export interface FileHost {
   undo(): void;
 }
 
-export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost {
+export function fileHost({ file: opened, store, known, made }: FileHostOpts): FileHost {
   // The bench keeps its state in proxies, and the functions of the core read a file many times.
   const file = $derived.by(() => {
     const now = opened();
@@ -74,7 +99,7 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
     const { lines, findings } = sheetFile.readSheet(file);
     return lines && { file, lines, findings, count: sheetFile.countStatements(lines, { last }) };
   });
-  const rows = $derived(counted && fileRows(counted, { quantities, places, turns }));
+  const rows = $derived(counted && fileRows(counted, { quantities, places, turns }, known?.()));
 
   function make(change: sheetFile.Change): string | undefined {
     if ('refused' in change) return change.refused;
@@ -94,7 +119,15 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
     store(before);
   }
 
+  const canvas = $state<CanvasState>({
+    view: 'rows',
+    show: 'headroom',
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
+    drawings: new Map(),
+  });
+
   return {
+    canvas,
     get counted() {
       return counted;
     },
@@ -111,6 +144,18 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
       if ('file' in change && sheetFile.at(change.file, range) === undefined)
         places.delete(idOf(range));
       return refused;
+    },
+    setValues(values) {
+      if (!file) return;
+      let next = file;
+      let path: Path = [];
+      for (const [name, value] of Object.entries(values)) {
+        const entry = sheetFile.entryOf(file, 'value', name);
+        if (entry?.[0] !== 'params') continue;
+        path = [...entry, 'value'];
+        next = sheetFile.withEntry(next, path, value);
+      }
+      make({ file: next, path });
     },
     pick(transistor, from, to) {
       if (!file) return;

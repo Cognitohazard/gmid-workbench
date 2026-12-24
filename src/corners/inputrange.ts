@@ -23,13 +23,13 @@ import {
   type SheetVar,
 } from '../sheet';
 import {
-  coveredBy,
   inSaturation,
   leastHeadroomFor,
-  leastHeadroomsOf,
+  leastHeadroomsIn,
   replaceTyped,
   solvedRelation,
   type LinedSheet,
+  type PlacedHeadroom,
   type TransistorLine,
 } from '../sheet/lines';
 import { flatCircuit } from '../sheet/flat';
@@ -190,32 +190,6 @@ function inputOf(sheet: LinedSheet): Input | undefined {
 
 // --- the transistors that must be in saturation ---------------------------------------------------
 
-/** A critical least headroom, of the sheet or of a block. */
-interface Least {
-  /** The blocks down to the sheet that states it, and its limit in the names of that sheet. */
-  readonly path: readonly string[];
-  readonly min: string;
-  /** Its key in the tree of check results. */
-  readonly key: string;
-  /** The transistors that it covers, by block path. */
-  readonly devices: readonly string[];
-}
-
-function leastIn(sheet: LinedSheet, path: readonly string[] = []): Least[] {
-  const prefix = path.map((name) => name + PATH_SEP).join('');
-  return [
-    ...leastHeadroomsOf(sheet)
-      .filter(({ kind }) => isHardCheck(kind))
-      .map((h) => ({
-        path,
-        min: h.min,
-        key: prefix + h.id,
-        devices: coveredBy(sheet, h, prefix).map(({ device }) => device),
-      })),
-    ...sheet.blocks.flatMap((b) => (b.doc ? leastIn(b.doc, [...path, b.name]) : [])),
-  ];
-}
-
 /** A name that nothing in the sheet has. */
 function freeName(sheet: LinedSheet, name: string): string {
   const taken = [...sheet.params, ...sheet.equations].some((x) => x.name === name);
@@ -288,7 +262,11 @@ type Read =
     }
   | { readonly at?: undefined; readonly items: readonly Item[] };
 
-function readOf(res: SheetResult | undefined, input: Input, limits: readonly Least[]): Read {
+function readOf(
+  res: SheetResult | undefined,
+  input: Input,
+  limits: readonly PlacedHeadroom[],
+): Read {
   const run = { checks: res?.checks ?? [], blocks: res?.blocks, items: res?.items };
   const checks = treeCheckResults(run);
   const least = new Map<string, number>();
@@ -364,7 +342,7 @@ class Design {
   /** Ground and the supply. */
   readonly rails: readonly [number, number];
   readonly lines: ReadonlyMap<string, TransistorLine>;
-  readonly #least: readonly Least[];
+  readonly #least: readonly PlacedHeadroom[];
   readonly #values: SheetResult['values'];
 
   constructor(
@@ -374,7 +352,7 @@ class Design {
     readonly set: Readonly<Record<string, number>>,
   ) {
     const res = evaluateHeld(held, set);
-    this.#least = leastIn(held.sheet);
+    this.#least = leastHeadroomsIn(held.sheet).filter(({ kind }) => isHardCheck(kind));
     this.start = readOf(res, input, this.#least);
     this.lines = new Map(
       inSaturation(held.sheet).flatMap(({ device, line }) =>

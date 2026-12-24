@@ -8,7 +8,9 @@ import {
   type Circuit,
   type Part,
   type PlacedTransistor,
+  type Terminal,
 } from '@gmid/circuit-drawing';
+import { boxOf, otherPart } from '../netlist/otherpart';
 import {
   blockWires,
   formatOf,
@@ -488,8 +490,26 @@ export function gateNodesOf(levels: Iterable<Level>, device: string): string[] |
 
 /** A flat circuit as the plain list that a drawing is made from. */
 export interface CircuitOfSheet extends Circuit {
-  /** The transistors that are not in the list, because they name too few nodes. */
+  /** The transistors that name too few nodes, and the other parts that name none. They are not in the
+   *  list. */
   readonly undrawn: readonly string[];
+}
+
+/** The parts of a sheet that are not in the flat circuit: those that are not supported, and the blocks whose
+ *  own sheet is not there, each as a box with its ports. */
+function othersOf({ at, doc, inst, rename }: FlatSheet): Part[] {
+  const terminalsIn = (nodes: unknown): Terminal[] =>
+    Object.entries(isObject(nodes) ? nodes : {}).flatMap(([name, node]) =>
+      wireOk(node) ? [{ name, node: rename(node) }] : [],
+    );
+  return [
+    ...(doc.unsupported ?? []).map(({ name, nodes, model }) =>
+      otherPart(childPath(inst, name), terminalsIn(nodes), model),
+    ),
+    ...doc.blocks
+      .filter((b) => !at.kids.has(b.name))
+      .map((b) => boxOf(childPath(inst, b.name), terminalsIn(b.ports), b.ref ?? b.placed)),
+  ];
 }
 
 export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
@@ -505,10 +525,13 @@ export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
       kind: element.kind,
       between: [from, to],
     });
+  const others = sheets.flatMap(othersOf);
+  const isBare = (p: Part): boolean => 'terminals' in p && !p.terminals.length;
+  parts.push(...others.filter((p) => !isBare(p)));
   const open = sheets.flatMap((s) => s.open);
   return {
     parts,
     ports: [...portsOf(sheets[0]), ...open, ...[...levels, ...toFind].map((n) => n.wire)],
-    undrawn: [...unwired, ...halfWired],
+    undrawn: [...unwired, ...halfWired, ...others.filter(isBare).map((p) => p.name)],
   };
 }

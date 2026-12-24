@@ -79,7 +79,7 @@ import {
 } from './states';
 import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
-import type { StructureFinding, StructureProblem } from './gate';
+import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { OnePointReason } from './onepoint';
 import type { ProofDirection, ProofReason } from './proof';
@@ -2224,28 +2224,42 @@ function structureFix(f: StructureFinding): Line {
   }
 }
 
-/** Statements in a sentence: all of them, or where there are more than seven, the first five and how
+/** What a list in a text shows: all of it, or where there are more than seven, the first five and how
  *  many more. */
-const someOf = (places: readonly StatementPlace[]): Line =>
-  andLines([
-    ...places.slice(0, places.length > 7 ? 5 : 7).map(placeLine),
-    ...(places.length > 7 ? [t`${String(places.length - 5)} more`] : []),
-  ]);
+export const shortList = <T>(all: readonly T[]): { shown: readonly T[]; more: number } => {
+  const shown = all.length > 7 ? all.slice(0, 5) : all;
+  return { shown, more: all.length - shown.length };
+};
+
+/** Statements in a sentence, as many as a list shows. */
+const someOf = (places: readonly StatementPlace[]): Line => {
+  const { shown, more } = shortList(places);
+  return andLines([...shown.map(placeLine), ...(more ? [t`${String(more)} more`] : [])]);
+};
+
+/** The two parts of the name of a statement, such as `gm_id` of `M1`. A value of the top sheet and the
+ *  voltage of a node have no second part. */
+export function placeWords({ sheet, list, name, key }: StatementPlace): {
+  what: string;
+  of?: string;
+} {
+  const inside = sheet.split(PATH_SEP).filter(Boolean);
+  const words = (what: string, whose: readonly string[]) =>
+    whose.length ? { what, of: whose.join('.') } : { what };
+  if (list === 'params') return words(name, inside);
+  if (key !== undefined) return words(key, [...inside, name]);
+  if (list === 'imposed' && nodeOfName(name) === undefined)
+    return words(nodeVoltageName(name), inside);
+  // A current that the sheet requires is named after its transistor, such as `M1__id`.
+  const parts = name.split(PROVIDE_SEP);
+  return words(parts.pop() as string, [...inside, ...parts]);
+}
 
 /** A statement of a sheet file as a sentence names it, such as "gm/ID of M1" or "V(out)". */
-export function placeLine({ sheet, list, name, key }: StatementPlace): Line {
-  const inside = sheet.split(PATH_SEP).filter(Boolean);
-  const of = (what: Line, whose: readonly string[]): Line =>
-    whose.length ? t`${what} of ${nm(whose.join('.'))}` : what;
-  const quantity = (q: string): Line => (q === 'gm_id' ? t`gm/ID` : deviceQuantity(q));
-  if (list === 'params') return of([nm(name)], inside);
-  if (key !== undefined) return of(quantity(key), [...inside, name]);
-  if (list === 'imposed' && nodeOfName(name) === undefined)
-    return of([nm(nodeVoltageName(name))], inside);
-  // A current that the sheet requires is named after its transistor, such as `M1__id`.
-  const parts = name.split('__');
-  const last = parts.pop() as string;
-  return of(parts.length ? quantity(last) : [nm(last)], [...inside, ...parts]);
+export function placeLine(place: StatementPlace): Line {
+  const { what, of } = placeWords(place);
+  if (of === undefined) return [nm(what)];
+  return t`${what === 'gm_id' ? 'gm/ID' : deviceQuantity(what)} of ${nm(of)}`;
 }
 
 /** What another name of the slope of gm stands for, where `names` holds one that is read of a
@@ -2299,10 +2313,7 @@ function structureLines(p: StructureFinding): Line[] {
           ? t`One of ${places} is one too many, because the others already give it.`
           : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
       case 'one-way':
-        return oneWayLine(
-          p.netlist!,
-          p.netlist!.devices!.map((d) => [nm(d)]),
-        );
+        return upperFirst(t`${oneWayClause(p.netlist!)}.`);
       case 'pick':
         return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
     }
@@ -2322,9 +2333,12 @@ function structureLines(p: StructureFinding): Line[] {
 const distinctLines = (ls: readonly Line[]): Line[] =>
   ls.filter((l, k) => ls.findIndex((m) => lineText(m) === lineText(l)) === k);
 
-/** A node whose currents all flow one way, with the parts that carry them. */
-const oneWayLine = ({ wires = [], way }: NetlistAbout, parts: readonly Line[]): Line =>
-  t`The current of ${andLines(parts)} ${way === 'in' ? 'arrives at' : 'leaves'} node ${nm(wires[0])}, but nothing ${way === 'in' ? 'takes it from there' : 'brings it there'}.`;
+/** The clause of a node whose currents all flow one way, with the parts that carry them. */
+const oneWayClause = (
+  { wires = [], devices = [], way }: NetlistAbout,
+  parts: readonly Line[] = devices.map((d) => [nm(d)]),
+): Line =>
+  t`the current of ${andLines(parts)} ${way === 'in' ? 'arrives at' : 'leaves'} node ${nm(wires[0])}, but nothing ${way === 'in' ? 'takes it from there' : 'brings it there'}`;
 
 /** A problem of the netlist check, with the wires and the devices it is about. Its devices are
  *  named as the sheet at `at` (the item's path) names them: its own device as `givens`, a part by
@@ -2379,7 +2393,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
     case 'one-way':
-      return [oneWayLine(n, parts)];
+      return [upperFirst(t`${oneWayClause(n, parts)}.`)];
     case 'unbalanced':
       return [
         t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
@@ -3555,8 +3569,8 @@ const parentGivesNo = (inputs: readonly string[] | undefined): Line =>
     ? t`its parent sheet gives it no value for ${andLines(inputs.map((n) => [nm(n)]))}`
     : t`its parent sheet gives it no value`;
 
-/** Why a block, or the sheet's own device where there is none, has no table to size on, and what to
- *  do: the message of the evaluation. */
+/** Why the block or the transistor `block`, or the sheet's own device without one, has no table to size on, and what
+ *  to do: the message of the evaluation. */
 export const noTableMessage = (
   block: string | undefined,
   d: Omit<NonNullable<NotReadData['device']>, 'binding'>,
@@ -3565,7 +3579,7 @@ export const noTableMessage = (
   const what =
     block === undefined
       ? t`The device of this sheet is not sized`
-      : t`Block ${nm(block)} is not calculated`;
+      : t`${d.isTransistor ? 'Transistor' : 'Block'} ${nm(block)} is not calculated`;
   return lineText(t`${what}, because ${why}. ${fix}`);
 };
 
@@ -3592,16 +3606,52 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
   }
 };
 
+/** What a value of a sheet file waits for, as the findings of the count that say it. */
+const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] => [
+  ...blockers.flatMap(({ why, at, names = [], netlist }): StructureFinding[] =>
+    why === 'unresolved' || why === 'one-way'
+      ? [{ why, names, relations: [lineText(placeLine(at))], statements: [at], netlist }]
+      : [],
+  ),
+  ...(['left', 'many', 'pick'] as const).flatMap((why) => {
+    const statements = blockers.flatMap((b) => (b.why === why ? [b.at] : []));
+    const names = statements.map((at) => lineText(placeLine(at)));
+    return statements.length ? [{ why, names, relations: [], statements }] : [];
+  }),
+];
+
+/** The clause of an item that a sheet file does not determine: what is left to set, to correct or to take
+ *  away before it has a value. */
+const blockersClause = (blockers: readonly Blocker[]): Line =>
+  andLines(
+    findingsOn(blockers).map(({ why, names, statements, netlist }) => {
+      if (why === 'unresolved') return t`nothing defines ${andLines(names.map((n) => [nm(n)]))}`;
+      if (why === 'one-way') return oneWayClause(netlist!);
+      const places = someOf(statements ?? []);
+      const [is, it] = statements?.length === 1 ? ['is', 'a value'] : ['are', 'values'];
+      if (why === 'left') return t`${places} ${is} left to set`;
+      return why === 'many'
+        ? t`${places} ${is} one too many`
+        : t`no statement gives ${places} ${it}`;
+    }),
+  );
+
+/** Why a name of a sheet file has no number, from what it waits for (SheetResult.waitsFor). */
+export const waitsText = (blockers: readonly Blocker[]): string =>
+  lineText(t`Not calculated, because ${blockersClause(blockers)}.`);
+
 /** The clause a withheld item's sentence gives for the failed item it depends on: one for each
  *  cause, so the not-proved cause never reads as a proof. */
 export function withheldClause(r: WithheldOn): Line {
+  if (r.blockers?.length) return blockersClause(r.blockers);
   if (r.frame === 'parent') return parentGivesNo(r.inputs);
   if (r.frame === 'design') return withheldClause({ ...r, frame: undefined });
   const n = itemName(r);
   if (r.unfound) return t`no value was found for ${n}`;
   switch (r.cause) {
     case 'not-read':
-      if (r.device) return noTableClause(r.device, n);
+      if (r.device)
+        return noTableClause(r.device, r.isTransistor ? t`transistor ${blockSegment(r.path)}` : n);
       return r.kind !== 'sheet'
         ? t`the engine cannot read ${n}`
         : r.path.length
@@ -3755,7 +3805,8 @@ const COUNTED: Readonly<Record<Item['kind'], readonly [one: string, many: string
 export function waitingLines(items: readonly Item[]): Line[] {
   // A block waits on its parent in the parent's words; counted here, it waits on the same item
   // as everything else that does, where the pointer says which.
-  const reasonOf = ([on]: readonly WithheldOn[]): Line =>
+  // What each one waits for in the count is the text of its own item.
+  const reasonOf = ([{ blockers: _, ...on }]: readonly WithheldOn[]): Line =>
     withheldClause(on.cause ? { ...on, frame: undefined } : on);
   const pathOf = (i: Item): string => i.path.map((n) => n + PATH_SEP).join('');
   const blocks = items.flatMap((i): [Item, string, string][] =>
@@ -3804,6 +3855,8 @@ function rootFix(
   rooted: (r: Item) => Item = (r) => r,
 ): Line | undefined {
   for (const r of on) {
+    const [first] = findingsOn(r.blockers ?? []);
+    if (first) return upperFirst(structureFix(first));
     if (r.frame === 'parent') continue;
     const among = r.frame === 'design' ? design : list;
     const root = among && pointedAt(r, among);
@@ -4029,15 +4082,16 @@ export function verdictText(
     unresolved.set(k, at);
   }
   for (const { of, blocks } of unresolved.values()) {
-    const { problem } = of;
+    const { problem, isTransistor } = of;
     // The sheet's own device has no block path: it is "this sheet", said first.
     const own = blocks.includes('');
     const named = blocks.filter((b) => b !== '');
+    const word = isTransistor ? 'transistor' : 'block';
     const blockWords =
       named.length > 1
-        ? t`blocks ${andLines(named.map((b) => [nm(b)]))}`
+        ? t`${word}s ${andLines(named.map((b) => [nm(b)]))}`
         : named.length
-          ? t`block ${nm(named[0])}`
+          ? t`${word} ${nm(named[0])}`
           : t``;
     const who = own ? (named.length ? t`this sheet and ${blockWords}` : t`this sheet`) : blockWords;
     const which = blocks.length > 1 ? t`${who} are` : t`${who} is`;

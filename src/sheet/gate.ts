@@ -91,11 +91,31 @@ export interface StructureProblem extends StructureFinding {
   readonly fix: string;
 }
 
+/** What a value waits for in a sheet file: a statement that is missing (`left`), one that is too many
+ *  (`many`), one that reads a name which nothing defines (`unresolved`), a value to find that nothing
+ *  picks (`pick`), or the voltage of a node whose currents all flow one way (`one-way`). */
+export interface Blocker {
+  readonly why: 'left' | 'many' | 'unresolved' | 'pick' | 'one-way';
+  readonly at: StatementPlace;
+  /** The names that nothing defines. */
+  readonly names?: readonly string[];
+  /** The node whose currents all flow one way, and the transistors on it. */
+  readonly netlist?: NetlistAbout;
+}
+
+/** The same with the unknowns that have no one value because of it alone, by their ids, and with those that
+ *  have one all the same. */
+export interface OpenBlocker extends Blocker {
+  readonly open: Iterable<string>;
+  readonly settled: ReadonlySet<string>;
+}
+
 /** What the count of the statements of a sheet file finds, and the unknowns that have no one value because
  *  of it, by their ids. */
 export interface Counted {
   readonly findings: readonly StructureFinding[];
   readonly open: Iterable<string>;
+  readonly blockers?: readonly OpenBlocker[];
   /** Whether validation refuses the netlist, so that what it says is a finding already. */
   readonly refused?: boolean;
 }
@@ -121,6 +141,8 @@ export interface GateOptions {
    *  it waits on. An example is the current of a part that is not supported, by the path of its sheet and
    *  its name. What reads one of them waits on the same. */
   readonly without?: ReadonlyMap<string, Origin>;
+  /** The first transistor that has no table, so the graph has no relation of it. */
+  readonly noTable?: Origin;
 }
 
 /** What the gate withholds at one level, and why. */
@@ -162,6 +184,8 @@ export interface StructureGates {
   readonly levels: ReadonlyMap<string, StructureGate>;
   /** Each unknown that is not calculated, by its id, with what withholds it. */
   readonly withheld: ReadonlyMap<string, Origin>;
+  /** What each unknown of a sheet file waits for, by its id. */
+  readonly blockers: ReadonlyMap<string, readonly Blocker[]>;
   /** Each transistor whose line states a quantity that follows from the transistor itself, by its
    *  level, with the quantities on the loop. No search finds one of them, so the transistor fails. */
   readonly loops: ReadonlyMap<string, readonly string[]>;
@@ -204,12 +228,15 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   const { counted } = opts;
 
   /** Those of `from` and everything that reads one of them, directly or through others. An imposed
-   *  param is a value: nothing is reached through it. */
-  const reachedFrom = (from: Iterable<string>): Set<string> =>
+   *  param is a value: nothing is reached through it, nor through one of `settled`. */
+  const reachedFrom = (
+    from: Iterable<string>,
+    settled: ReadonlySet<string> = new Set(),
+  ): Set<string> =>
     reach(from, (u) =>
       readersIn(r)
         .get(u)
-        ?.filter((v) => !imposed.has(v)),
+        ?.filter((v) => !imposed.has(v) && !settled.has(v)),
     );
 
   /** The unknowns `open`, which have no value, with what has none because of them. A transistor with an
@@ -238,6 +265,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       return !by || (isNode && by.kind === 'value' && by.expr === undefined) ? [id] : [];
     });
 
+  /** What a search with no relation left withholds. */
+  const unsearched = new Set<string>();
   /** What has no value because a statement, or the current of a part, is missing. */
   const open = new Set(openIn([...(counted?.open ?? []), ...(opts.without?.keys() ?? [])]));
 
@@ -315,8 +344,11 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       // each voltage does not fit the circuit. No search has a result to rely on then.
       const names = counted.refused ? [] : unset(open).map(nameOf);
       const solved = r.relations.flatMap((x) => (x.determines === null ? [`p:${x.about}`] : []));
-      if (names.length)
-        add({ why: 'under', names, relations: [] }, [...unset(new Set()), ...solved]);
+      if (names.length) {
+        for (const u of [...unset(new Set()), ...solved]) unsearched.add(u);
+        if (opts.noTable) for (const u of reachedFrom(unsearched)) withheld.set(u, opts.noTable);
+        else add({ why: 'under', names, relations: [] }, unsearched);
+      }
     }
     if (!found.length) continue;
 
@@ -352,6 +384,22 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   for (const [id, from] of opts.without ?? [])
     for (const u of reachedFrom(openIn([id]))) if (!withheld.has(u)) withheld.set(u, from);
 
+  // The calculation can take a value from a quantity that is open, though the sheet settles the value in
+  // another way. The value doesn't wait for that quantity, unless it would then wait for nothing.
+  const waiting = new Map<string, readonly Blocker[]>();
+  const through = new Map<string, readonly Blocker[]>();
+  for (const { open, settled, ...blocker } of counted?.blockers ?? []) {
+    const from = openIn(open);
+    for (const u of reachedFrom(from)) through.set(u, [...(through.get(u) ?? []), blocker]);
+    for (const u of reachedFrom(from, settled))
+      waiting.set(u, [...(waiting.get(u) ?? []), blocker]);
+  }
+  const blockers = new Map([...through, ...waiting]);
+  // A search has a relation again when each of them is gone.
+  if (counted?.blockers?.length)
+    for (const u of reachedFrom(unsearched))
+      if (!blockers.has(u)) blockers.set(u, counted.blockers);
+
   // A loop through transistors is the failure of each of them, and what reads it waits on the first.
   const loops = new Map<string, readonly string[]>();
   for (const cycle of r.cycles) {
@@ -385,7 +433,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       )
       .map((x) => x.about),
   );
-  return { levels, withheld, loops, unread };
+  return { levels, withheld, blockers, loops, unread };
 }
 
 /**

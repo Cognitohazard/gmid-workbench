@@ -472,7 +472,7 @@ A device is usually read between two stored points of its table, so a number can
 amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
 (`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
 
-Marks show in the check rows, the values, the operating points, the solved
+Marks show in the check rows, the values, the transistors, the operating points, the solved
 fields, the cards of the blocks, the corners and the fields of the Viewer. There, a number with no mark has an error
 of 1 % or less. These places have no marks:
 
@@ -635,10 +635,86 @@ transistor keeps a quantity that the sheet gives already, with the same reason.
 A range is also to correct when it can't be right. The message is `The lowest value is above the
 highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
 
-A number that is not calculated is a hatch, and its text for a screen reader says what it waits for.
+**Each row shows the numbers of the result beside its fields** (`filevalues.ts`). `Transistors` has W, I_D,
+V_GS and V_DS, `Nodes` has the voltages, and a requirement has its value and its margin. These rules
+hold:
+
+- A value that the tool finds stands on the sunk ground of its field, in place of `find`.
+- A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
+  it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
+  and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
+  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Without a
+  table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
+  it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
+  there`.
+- A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
+  Sensitivity tab and the Sweep tab say `gm/ID of M1`.
+
+**The line under the title always says what stops the numbers.** It gives the first of these that the sheet
+has, and each name leads to its field or its row:
+
+- What is to correct, and then what is left to set.
+- A value to find that nothing sets, for example `Undetermined at tt · 1 choice open: gm/ID of M3`.
+- A table that is missing and each part without a law, for example `Undetermined at tt · no table for nch` or
+  `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the import.
+- A search without a result, for example `Undetermined at tt · no value found for V(tail)`. The reasons
+  open from `why`.
+
+`Check at` stands above the requirements. The table of the conditions, the chips of the corners and the
+line on what the result rests on stand below the equations, so the requirements stay at the top of the
+tab. These three are hidden while something is left to set, to correct or to choose, because no corner has
+a verdict then.
+
+The [table error](#the-table-error) of a number follows it in its row, and its reason opens under the row.
+The headings of `Requirements`, `Equations` and `Transistors` tell whether the errors are calculated. The
+heading of `Nodes` says `table error not calculated`, because the estimate does not cover the voltages.
+
+A choice of this sheet has no range for a chart. So the Sweep tab takes the range that the Sensitivity tab
+looks in.
 
 Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
 then the equations. In a narrow group, the numbers of a transistor stand under its fields.
+
+### The canvas of a sheet with a circuit
+
+The switch `Rows | Canvas` stands above the right column of the
+[Design tab](#the-design-tab-of-a-sheet-with-a-circuit). `Canvas` draws the circuit from its
+connections, in place of the groups (`Canvas.svelte`). A sheet opens in `Rows`, and the switch keeps its place while
+the sheet is open. Below 760 px there is no switch, because the letters of a drawing are too small
+there.
+
+**A click on a part or on the name of a node opens its row under the drawing.** There you type its
+values. Only this one row stands there, and a transistor brings those that take their sizes from one
+another. A part inside a block opens the row of the block. Tab goes from part to part, and Enter
+opens the row with the cursor in its first field, or in the first one that is left to set. A link in
+the line under the title also opens the row of its field.
+
+**Each transistor shows one number,** and `show` picks it: the headroom, gm/ID, I_D, W, or `off`.
+Every choice has the same room, so no part moves when you change it. A diode-connected transistor
+shows no headroom, because it is always in saturation. A component shows its value, and a node with
+a name shows its voltage, as in `VOUT 1.503 V`. The canvas calculates nothing, so each number is one
+of the result. `/////` stands for a number that is not calculated.
+
+**The colours have the same meaning as in the rows:**
+
+- A blue part has something that is left to set.
+- A red part has a value to correct. The pointer on it shows the message of its row.
+- A grey part stands outside the circuit, for example a load. It has the word of its row, such as
+  `output capacitor`.
+- A red number alone tells that the transistor has less headroom than the sheet requires. Without
+  that requirement, it has to be at least 0 V. With `off`, the headroom stands there in red.
+
+A bias current is no symbol. It stands as the value of its port, for example `IB 5 µA`, and the port
+opens the row of the current. The pointer on a part shows what is left to set, what the number waits
+for, or what the headroom has to be.
+
+A bipolar transistor and a diode have their symbols, though the tool does not calculate them. Any
+other part is a box with its terminals. Such a part shows no number, and the row that it opens says
+`not supported`. A block whose sheet is missing is a box too. A part that names too few nodes can't
+be drawn, so a line under the drawing names it and leads to its row.
+
+One component draws every schematic of the app (`Schematic.svelte`), so the canvas and the
+[drawing of a netlist](#a-new-sheet) look and scroll alike.
 
 ### A length found from the requirements
 
@@ -1223,7 +1299,6 @@ The list offers `headroom` only on a requirement line. These messages occur only
 | --------------------------------------------------- | ----------------------------------------------- | ------------------------------ |
 | `2*M1.gmm`                                          | M1 has no gmm.                                  | `use M1.gm`                    |
 | `M1*2`                                              | M1 needs a quantity, such as M1.ro.             | none                           |
-| `V(out) + M1.id`                                    | V plus A.                                       | none                           |
 | `2*10 pF`                                           | A unit stands only beside a single number.      | `use 2*10p`                    |
 | `M9.gm`, and there is no M9                         | M9 is not defined.                              | none, or the nearest name      |
 | `10 mega`                                           | 10 mega is not a number.                        | none                           |
@@ -1244,9 +1319,15 @@ because the calculation can search for the value.
 
 **An expression in a field gets the same check as a line.** This holds for each value of a transistor, a
 component, a node and a source, and for the ratio of a mirror. The field is red, and the message stands
-under its row with its button. If the unit of the expression is another one than that of the field, the
-message names both. For `M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` A new name gets its
-empty line in the equations.
+under its row with its button. A new name gets its empty line in the equations.
+
+**Units that don't fit give a note and no mistake.** The line `a1 = V(out) + M1.id` keeps its number, and
+`V plus A.` stands below it in the warning colour. A field whose expression has another unit gets such a
+note too. For `M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` The note doesn't count as `to
+correct`, and it changes no verdict, because the number can still be the one that the designer wants.
+
+**A line can read each column of the table.** After `M1.`, the list also offers a column that only the table
+of M1 has, such as `rg`. While M1 has no table, such a name waits for the table and is no mistake.
 
 **A limit is shown with a prefix also where its unit is not known.** So `GBW >= 10M` reads `10 M`. The unit
 stands beside it as soon as an equation gives one, for example `Hz` from `GBW = M1.gm/(2*pi*C1)`. The
@@ -1621,7 +1702,7 @@ focus is on the row of a model, its transistors light up in the drawing and its 
   such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
   blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
 - **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
-  full blue. A box under the pointer is filled with `--tint`, and a box with the focus has the ring of
+  full blue. A box under the pointer has a pale fill, and a box with the focus has the ring of
   every field around it.
 - **A wide drawing** scrolls sideways in its pane, so that its smallest letters are at least 9 px high.
   Above 100 transistors in one drawing the text comes first, because the drawing then takes seconds. It

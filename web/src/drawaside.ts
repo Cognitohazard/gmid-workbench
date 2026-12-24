@@ -3,6 +3,9 @@
 import { drawAgain, drawCircuit, type Circuit, type Drawing } from '@gmid/mostab-core';
 import DrawingWorker from './drawing.worker.ts?worker&inline';
 
+/** The last drawing of each circuit, by the name of the circuit, and what it was made from. */
+export type Drawings = Map<string, { readonly from: string; readonly drawing: Drawing }>;
+
 /** Draws a circuit and gives the drawing to `done`. The parts stay where they are in `before`, an earlier
  *  drawing of the circuit. The result stops the work. A browser that can't run the worker draws on the
  *  page. */

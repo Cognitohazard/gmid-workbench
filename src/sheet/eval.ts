@@ -419,7 +419,11 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const imposed = Object.keys(options.imposed ?? {});
   let byImposed = GATES.get(graph);
   if (!byImposed) GATES.set(graph, (byImposed = new Map()));
-  const key = `${options.cornerCheck === true}:${imposed.join()}`;
+  // A transistor with no table gives nothing, so what no relation gives then waits on it.
+  const [noTable] = [...levels].flatMap(([path, { unread }]) =>
+    [...unread].flatMap(([{ name }, { device }]) => (device ? [`${path}${name}${PATH_SEP}`] : [])),
+  );
+  const key = `${options.cornerCheck === true}:${imposed.join()}:${noTable ?? ''}`;
   let gates = byImposed.get(key);
   if (!gates) {
     const count = file && countedIn(file);
@@ -430,9 +434,10 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
     gates = structureGates(graph, {
       imposed,
       ...(count && {
-        counted: { findings, open, refused: tree.refused },
+        counted: { ...count.counted, findings, open, refused: tree.refused },
         without: new Map([...(count.without ?? []), ...openCapacitances(tree)]),
       }),
+      ...(noTable === undefined ? {} : { noTable: { level: noTable, name: '' } }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];

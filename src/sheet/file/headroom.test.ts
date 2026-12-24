@@ -10,7 +10,7 @@ import { describe as describeItem, lineText } from '../describe';
 import { evaluateLines } from '../eval';
 import { entryOfItem } from '../items';
 import { checkLabelOf, checkSideText, checkUnitOf } from '../labels';
-import { runSheet, sweepSheet, withParams } from '../index';
+import { askedHeadrooms, runSheet, sweepSheet, withParams } from '../index';
 import { REFS, sheet, table } from '../library.fixtures';
 import { checkMarginText, millivoltText } from '../quantity';
 import { marginOf, type CheckResult, type SheetBlockReport, type SheetResult } from '../types';
@@ -203,6 +203,66 @@ describe('the least headroom of a sheet file', () => {
     expect(low).toMatchObject({ transistor: 'M1', status: 'pass' });
     expect(high).toMatchObject({ transistor: 'M2', status: 'fail' });
     expect(res.verdict?.verdict).toBe('non-compliant');
+  });
+});
+
+describe('the headroom that a sheet asks of each transistor', () => {
+  const asked = (file: FileSheet) =>
+    askedHeadrooms(linesIn(file), run(file)).map(({ device, here, least, isShort }) => ({
+      device,
+      headroom: here?.headroom,
+      least,
+      isShort,
+    }));
+
+  it('is the most that the sheet and its blocks ask, and saturation where none does', () => {
+    const inner = stack({
+      headroom: least(0.1),
+      transistors: [M1, { ...M2, headroom: least(0.02) }],
+    });
+    const res = run(withBlock(inner));
+    const [m1, m2, m9] = ['cas.M1', 'cas.M2', 'M9'].map((path) =>
+      expect.closeTo(headroomIn(res, path), 9),
+    );
+    expect(asked(withBlock(inner))).toEqual([
+      { device: 'cas.M1', headroom: m1, least: 0.1, isShort: true },
+      { device: 'cas.M2', headroom: m2, least: 0.02, isShort: false },
+      { device: 'M9', headroom: m9, least: 0, isShort: false },
+    ]);
+    expect(asked(withBlock(inner, { headroom: least(0.05, 'advisory') }))).toMatchObject([
+      { least: 0.1, isShort: true },
+      { least: 0.05, isShort: false },
+      { least: 0.05, isShort: false },
+    ]);
+  });
+
+  it('is met where the check of the sheet passes on its limit', () => {
+    const here = headroomIn(run(stack()), 'M1');
+    for (const [above, status] of [
+      [1e-6, 'amber'],
+      [1e-3, 'fail'],
+    ] as const) {
+      const file = stack({ headroom: least(here * (1 + above)) });
+      expect(checkIn(run(file))).toMatchObject({ transistor: 'M1', status });
+      expect(asked(file).map((h) => h.isShort)).toEqual([status === 'fail', false]);
+    }
+  });
+
+  it('is missed by a transistor out of saturation, whatever the sheet asks', () => {
+    expect(asked(stack({}, { V_mid: 0.1 }))).toMatchObject([
+      { device: 'M1', least: 0, isShort: true },
+      { device: 'M2', least: 0, isShort: false },
+    ]);
+  });
+
+  it('is there without a headroom for a transistor that is not sized, and not for a diode', () => {
+    const wide = { ...M1, L: 1e-3 };
+    expect(asked(stack({ headroom: least(0.05), transistors: [wide, M2] }))).toMatchObject([
+      { device: 'M1', headroom: undefined, least: 0.05, isShort: false },
+      { device: 'M2', least: 0.05, isShort: false },
+    ]);
+    const diode = { ...M2, g: 'out' };
+    expect(asked(stack({ transistors: [M1, diode] })).map((h) => h.device)).toEqual(['M1']);
   });
 });
 

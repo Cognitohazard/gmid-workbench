@@ -15,7 +15,7 @@ test('verdict words: no file of the app writes a verdict word of its own', () =>
       .replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
   const found: string[] = [];
   for (const f of readdirSync('src')) {
-    if (!/\.(ts|svelte)$/.test(f)) continue;
+    if (!/\.(ts|svelte)$/.test(f) || f.endsWith('.test.ts')) continue;
     strip(readFileSync(`src/${f}`, 'utf8'))
       .split('\n')
       .forEach((line, i) => {

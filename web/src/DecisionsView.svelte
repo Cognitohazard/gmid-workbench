@@ -5,7 +5,12 @@
   // full evaluations of the design, sized and solved again. A cell with no number opens its reason
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
   // and columns are named as the sheet panel names them; a click shows the scripting names.
-  import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
+  import {
+    paramLabelOf,
+    type LinedSheet,
+    type SheetDoc,
+    type SheetSensitivity,
+  } from '@gmid/mostab-core';
   import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
@@ -15,7 +20,7 @@
     outdated = false,
   }: {
     rows: readonly SheetSensitivity[];
-    doc?: SheetDoc;
+    doc?: SheetDoc | LinedSheet;
     /** The rows are of the sheet before its last change, so they show in grey. */
     outdated?: boolean;
   } = $props();

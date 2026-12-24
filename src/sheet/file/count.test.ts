@@ -1074,6 +1074,9 @@ describe('a part whose entry has a mistake', () => {
     const broken = withKeys(sheet as FileSheet, list, name, keys);
     expect(readSheet(broken).findings).toHaveLength(1);
     expect(asks(broken)).toEqual([]);
+    // Nor does a value wait for anything else, except for a name that the part no longer defines.
+    const { blockers = [] } = countedIn(readSheet(broken).lines!).counted;
+    expect(blockers.filter(({ why }) => why !== 'unresolved')).toEqual([]);
     const without = (sheet as FileSheet)[list]!.filter((x) => x.name !== name);
     expect(asks({ ...sheet, [list]: without })).not.toEqual([]);
   });

@@ -246,6 +246,57 @@ describe('the lines of a file', () => {
   });
 });
 
+it('a value that is named after its field has the words of the field as its label', () => {
+  const choice = (name: string, value: number, more = {}) => ({
+    ...{ name, owner: 'choice' as const, value, unit: '' },
+    ...more,
+  });
+  const { params } = linesOfSheet(
+    small({
+      ports: ['in'],
+      imposed: { in: 'V_in' },
+      params: [
+        choice('V_in', 0.6),
+        choice('gm_id_M1', 12),
+        choice('L_M1', 5e-7, { label: 'length of the pair' }),
+        choice('m_M2', 2),
+        choice('gm_id_out', 10),
+      ],
+      transistors: [
+        {
+          name: 'M1',
+          type: 'n',
+          d: 'out',
+          g: 'in',
+          s: 'gnd',
+          b: 'gnd',
+          L: 'L_M1',
+          gm_id: 'gm_id_M1',
+        },
+        { name: 'M2', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 'L_M1', W: 'm_M2*M1.W' },
+        {
+          name: 'M3',
+          type: 'n',
+          d: 'out',
+          g: 'out',
+          s: 'gnd',
+          b: 'gnd',
+          L: 'L_M1',
+          gm_id: 'gm_id_out',
+        },
+      ],
+    }),
+  );
+  expect(params.map((p) => [p.name, p.label])).toEqual([
+    ['V_in', 'V(in)'],
+    ['gm_id_M1', 'gm/ID of M1'],
+    ['L_M1', 'length of the pair'],
+    ['m_M2', 'width ratio of M2 to M1'],
+    // The designer chose this name, so it stays.
+    ['gm_id_out', undefined],
+  ]);
+});
+
 describe('the names in a file', () => {
   const inner = {
     ports: ['out'],

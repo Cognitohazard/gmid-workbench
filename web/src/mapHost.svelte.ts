@@ -30,7 +30,7 @@ export type MapAxes = readonly [string, string];
 
 /** What a run of the sheet reads. */
 interface Inputs {
-  readonly doc: SheetDoc;
+  readonly doc: SheetDoc | LinedSheet;
   readonly keys: readonly ConditionKey[];
   readonly base: ConditionKey | undefined;
   readonly settings: Settings;
@@ -46,9 +46,10 @@ export interface MapHostOpts {
   readonly question: () => ErrorQuestion | undefined;
   readonly inputs: () => Inputs;
   readonly axes: () => MapAxes | undefined;
-  /** The sheet as the designer wrote it, and how a changed one is stored. */
-  readonly sheet: () => SheetDoc;
-  readonly store: (doc: SheetDoc) => void;
+  /** The sheet as the designer wrote it. */
+  readonly sheet: () => SheetDoc | LinedSheet;
+  /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
+  readonly write: (values: Readonly<Record<string, number>>) => () => void;
   readonly failed: (kind: 'map' | 'place', error: string) => void;
   readonly answered: (kind: 'map' | 'place') => void;
 }
@@ -124,7 +125,7 @@ export function mapHost(o: MapHostOpts): MapHost {
   let map = $state.raw<ChoiceMap>();
   let running = $state(false);
   let last = $state.raw<{ x: number; y: number; runs: readonly ConditionRun[] }>();
-  let written = $state.raw<{ from: SheetDoc; axes: MapAxes; x: number; y: number }>();
+  let written = $state.raw<{ takeBack: () => void; axes: MapAxes; x: number; y: number }>();
   /** An edit since, or another pair of choices, ends the offer to undo. */
   const used = $derived.by(() => {
     if (!written || written.axes.join() !== axes?.join()) return undefined;
@@ -207,25 +208,13 @@ export function mapHost(o: MapHostOpts): MapHost {
     },
     use: (x, y) => {
       if (!axes) return;
-      const from = o.sheet();
-      written = { from, axes, x, y };
-      o.store(withParams(from, { [axes[0]]: x, [axes[1]]: y }));
+      written = { takeBack: o.write({ [axes[0]]: x, [axes[1]]: y }), axes, x, y };
     },
     get used() {
       return used;
     },
     undo: () => {
-      if (used) {
-        const { params, findOrder } = used.from;
-        const sheet = o.sheet();
-        o.store({
-          ...sheet,
-          params: sheet.params.map((p) =>
-            used.axes.includes(p.name) ? (params.find((q) => q.name === p.name) ?? p) : p,
-          ),
-          ...(findOrder ? { findOrder } : {}),
-        });
-      }
+      used?.takeBack();
       written = undefined;
     },
   };

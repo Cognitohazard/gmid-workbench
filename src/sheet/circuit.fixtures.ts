@@ -18,7 +18,7 @@ export function flatOf(
   parts: Record<string, string | readonly string[]>,
   ports: readonly string[] = [],
 ): FlatCircuit {
-  const doc = { ports } as unknown as FlatSheet['doc'];
+  const doc = { ports, blocks: [] as const } as unknown as FlatSheet['doc'];
   const sheet = { inst: '', doc, rename: (w: string) => w } as FlatSheet;
   const devices: FlatDevice[] = [];
   const elements: FlatElement[] = [];

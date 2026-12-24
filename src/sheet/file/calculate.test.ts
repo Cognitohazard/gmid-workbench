@@ -3,14 +3,24 @@
 // first, and has a number only for what does not depend on it.
 
 import { describe, expect, it } from 'vitest';
-import { signedMirrorDemo } from '../../demo';
+import { signedMirrorDemo, withColumns } from '../../demo';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
-import { findingMessage, lineText, textOf, verdictReason, verdictText } from '../describe';
+import {
+  findingMessage,
+  lineText,
+  placeLine,
+  rowReason,
+  textOf,
+  verdictReason,
+  verdictText,
+  waitsText,
+} from '../describe';
 import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
+import { noValueText } from '../items';
 import { isImposed, verdictOf } from '../states';
 import { searchSets, treeOf } from '../structure';
 import type { SheetResult } from '../types';
@@ -1390,6 +1400,161 @@ describe('a sheet with a statement too few or too many', () => {
         );
       });
       expect([what, numbers]).toEqual([what, []]);
+      const { withheld = {}, waitsFor = {} } = res;
+      const unsaid = Object.keys(withheld).filter((n) => withheld[n] === '' && !waitsFor[n]);
+      expect([what, unsaid]).toEqual([what, []]);
     }
+  });
+
+  /** The OTA with two equations that wait on different things. */
+  const waiting = (over: Parameters<typeof ota>[0]): FileSheet =>
+    ota({
+      equations: [
+        { name: 'x', expr: 'V(x)*2' },
+        { name: 'y', expr: 'x + M5.gm' },
+      ],
+      checks: [{ id: 'gate', kind: 'critical', lhs: 'V(vb)', op: '>=', rhs: '0.1' }],
+      ...over,
+    });
+
+  /** Why a row of the sheet has no number, as the result says it. */
+  const rowsOf = (file: FileSheet): Record<string, string> => {
+    const { items = [] } = calculated(file);
+    return Object.fromEntries(
+      items
+        .filter((i) => i.status !== 'ok' && ['x', 'y', 'gate'].includes(i.name))
+        .map((i) => [i.name, rowReason(i, items)]),
+    );
+  };
+
+  it('tells of each value what it waits for, and not all that the sheet lacks', () => {
+    const params = [{ name: 'I_tail', owner: 'choice', unit: 'A' }];
+    expect(rowsOf(waiting({ params }))).toEqual({
+      y: 'Not calculated, because I_tail is left to set.',
+    });
+    const both = waiting({ params, transistors: changed('M5', 'gm_id').transistors });
+    expect(rowsOf(both)).toEqual({
+      y: 'Not calculated, because the width of M5 and I_tail are left to set.',
+      gate: 'Not calculated, because the width of M5 and I_tail are left to set.',
+    });
+    // The result has it for each name, those of a transistor included.
+    const { waitsFor = {} } = calculated(both);
+    const names = (of: string) =>
+      waitsFor[of]?.map(({ why, at }) => [why, lineText(placeLine(at))]);
+    expect(names('M5__vgs')).toEqual([
+      ['left', 'the width of M5'],
+      ['left', 'I_tail'],
+    ]);
+    // The current and gm/ID of M1 give its gm, whatever the size of M5 is.
+    expect(names('M1__gm')).toEqual([['left', 'I_tail']]);
+    const typed = waiting({ transistors: changed('M5', 'gm_id').transistors });
+    expect(calculated(typed).values['M1__gm']).toBeGreaterThan(0);
+    expect(waitsFor['V(x)']).toBeUndefined();
+  });
+
+  it('tells of a value that waits on a name that nothing defines', () => {
+    const file = waiting({ imposed: { ...ota().imposed, vdd: 'nope' } });
+    const why = 'Not calculated, because nothing defines nope.';
+    expect(rowsOf(file)).toMatchObject({ x: why, y: why });
+    // The sheet states the size of M6, and its row still waits for its drain voltage.
+    const { waitsFor = {} } = calculated({
+      ...file,
+      transistors: [
+        ...file.transistors!,
+        { ...wired('M6', 'n', 'x vb gnd gnd'), L: 1e-6, W: 1e-6 },
+      ],
+    });
+    for (const name of ['V(vdd)', 'V(x)', 'M6__W'])
+      expect(waitsFor[name]).toMatchObject([{ why: 'unresolved', names: ['nope'] }]);
+  });
+
+  it('tells of a value that waits on a node with currents that all flow one way', () => {
+    const both = ['M6', 'M7'].map((name) => ({
+      ...wired(name, 'n', 'z vb gnd gnd'),
+      ...{ L: 1e-6, W: 1e-6 },
+    }));
+    const file = waiting({ transistors: [...ota().transistors!, ...both] });
+    const res = calculated({ ...file, equations: [{ name: 'x', expr: '2*V(z)' }] });
+    expect(noValueText(res.items!, 'x')).toBe(
+      'Not calculated, because the current of M6 and M7 leaves node z, but nothing brings it there.',
+    );
+    expect(waitsText(res.waitsFor!['V(z)'])).toBe(noValueText(res.items!, 'x'));
+    expect(res.values.M5__gm).toBeGreaterThan(0);
+  });
+
+  it('tells of a value that waits on a statement too many', () => {
+    expect(rowsOf(waiting({ transistors: changed('M5', 'W', 1e-6).transistors })).gate).toMatch(
+      /^Not calculated, because .+ is one too many\.$/,
+    );
+  });
+});
+
+it('names the voltage that a transistor waits for, where its search finds none', () => {
+  // At this input no voltage of the tail gives M1 its gm/ID.
+  const res = calculated(ota({ imposed: { vdd: 1.8, inp: 0.2, inn: 0.2, vb: 'find' } }));
+  const why = (name: string) => noValueText(res.items!, name);
+  expect([why('V(tail)'), why('M1__W'), why('M5__W')]).toMatchInlineSnapshot(`
+    [
+      "Not calculated, because no value was found for V(tail).",
+      "Not calculated, because no value was found for V(tail).",
+      "Not calculated, because no value was found for V(tail).",
+    ]
+  `);
+});
+
+it('names the voltage that was not found where a transistor waits for another one', () => {
+  const { path, doc } = libraryEntries().find((e) => e.path === 'otas/folded-cascode-ota')!;
+  const { lines } = readSheet(converted(path, doc));
+  const [low] = evaluateLines(lines!, table, undefined, { settings }).rangeEnds!;
+  // The search for the drain voltage of the input pair fails, so its tail voltage is not calculated either.
+  for (const name of ['V(fold)', 'V(tail)', 'in__gm', 'tail__gm'])
+    expect([name, noValueText(low.items!, name)]).toEqual([
+      name,
+      'Not calculated, because no value was found for V(fold).',
+    ]);
+});
+
+describe('a column that only the table of a transistor has', () => {
+  const file = ota({
+    equations: [
+      { name: 'x', expr: 'M1.rg*2' },
+      { name: 'y', expr: 'V(x)*2' },
+    ],
+    checks: [{ id: 'gate', kind: 'critical', lhs: 'V(vb)', op: '>=', rhs: '0.1' }],
+  });
+  const said = (res: SheetResult): string[] => [
+    res.verdict!.verdict,
+    ...verdictText(res.verdict!).map((line) => lineText(line)),
+    ...(res.items ?? [])
+      .filter((i) => i.name === 'x' && i.status !== 'ok')
+      .map((i) => rowReason(i, res.items ?? [])),
+  ];
+
+  it('has a value', () => {
+    const res = calculated(file, withColumns(table, { rg: 120 }));
+    expect(res.values.x).toBeCloseTo(240, 9);
+    expect(said(res)).toEqual(['feasible']);
+  });
+
+  it('is missing where the table has no such column', () => {
+    expect(said(calculated(file))).toMatchInlineSnapshot(`
+      [
+        "undetermined",
+        "The verdict is undetermined, because the statements do not determine x.",
+        "Not calculated, because the statements of the sheet do not determine one design. Nothing defines M1__rg, which x reads.",
+      ]
+    `);
+  });
+
+  it('waits for the table where the transistor has none', () => {
+    const nch = file.transistors!.map((t) => (t.name === 'M1' ? { ...t, device: 'nch' } : t));
+    const res = calculated({ ...file, transistors: nch });
+    expect(said(res)).toMatchInlineSnapshot(`
+      [
+        "undetermined",
+        "The verdict is undetermined, because no table of nch is loaded, and transistor M1 is sized on it. Load a table of nch.",
+        "Not calculated, because transistor M1 has no table.",
+      ]
+    `);
   });
 });

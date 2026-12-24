@@ -96,8 +96,8 @@ describe('the device of a transistor', () => {
   it('is named with the transistor where no table of it is loaded', () => {
     const r = calculated(placed({ M1: 'other' }));
     expect(verdictOf(r)).toEqual([
-      'The verdict is undetermined, because no table of other is loaded, and block a.M1 is sized ' +
-        'on it. Load a table of other.',
+      'The verdict is undetermined, because no table of other is loaded, and transistor a.M1 is ' +
+        'sized on it. Load a table of other.',
     ]);
     expect(sizeOf(r, 'M2').ok).toBe(true);
   });
@@ -109,7 +109,7 @@ describe('the device of a transistor', () => {
     });
     expect(verdictOf(r)).toEqual([
       'The verdict is undetermined, because the table of pch is of the other channel type, and ' +
-        'blocks a.M1 and M2 are sized on it. Give them a device of their own channel type.',
+        'transistors a.M1 and M2 are sized on it. Give them a device of their own channel type.',
     ]);
   });
 });

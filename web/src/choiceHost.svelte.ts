@@ -38,6 +38,8 @@ export interface ChoiceHostOpts {
   readonly sheet: () => unknown;
   /** Whether the tab is open. */
   readonly open: () => boolean;
+  /** Whether something else on the screen needs `searched`. */
+  readonly needsSearched?: () => boolean;
   readonly failed: (kind: ChoiceJob, error: string) => void;
   readonly answered: (kind: ChoiceJob) => void;
 }
@@ -120,7 +122,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     );
   });
   $effect(() => {
-    const to = o.open() ? question : undefined;
+    const to = o.open() || o.needsSearched?.() ? question : undefined;
     if (!to) return withdraw('searched');
     const { bench, primary, refs, job } = to;
     const about = answerTo(to);

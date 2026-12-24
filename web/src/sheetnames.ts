@@ -11,7 +11,7 @@ import {
 import { valueText } from './eng';
 import type { TypedName } from './ExpressionField.svelte';
 import { ELEMENT_WORDS, nodeName, type ShownValue } from './filerows';
-import { escapeHtml, htmlPlain, qLabel } from './labels';
+import { escapeHtml, qLabel } from './labels';
 import { FUNCTIONS } from './typingwords';
 import { inList } from './viewernames';
 
@@ -19,6 +19,9 @@ const { at, entryOf, listOf, unitsIn } = sheetFile;
 
 /** The value of a name in the design, or what it waits for. Undefined where it is not calculated. */
 export type ValueFor = (name: string) => ShownValue | undefined;
+
+/** The number of a name in the design, as text with its unit. Undefined where it has none. */
+export type NumberFor = (name: string) => string | undefined;
 
 /** What a value or an equation is: its label, its expression or the kind of its component. */
 function meaningOfValue(file: sheetFile.FileSheet, name: string): string {
@@ -39,7 +42,7 @@ export function sheetNames(
   file: sheetFile.FileSheet,
   reader: sheetFile.LineReader,
   kind: sheetFile.LineKind,
-  valueFor: ValueFor,
+  numberFor: NumberFor,
 ): TypedName[] {
   /** The number that a designer typed for a value, which needs no calculation. */
   const typedNumber = (name: string): string | undefined => {
@@ -55,8 +58,7 @@ export function sheetNames(
         meaning: CONSTANT_LABELS[name],
         detail: spellUnit(CONSTANT_UNITS[name] ?? ''),
       };
-    const value = valueFor(name);
-    const detail = value && 'html' in value ? htmlPlain(value.html) : typedNumber(name);
+    const detail = numberFor(name) ?? typedNumber(name);
     const shown = { name, detail, isOpen: detail === undefined };
     if (of === 'value') return { ...shown, meaning: meaningOfValue(file, name) };
     if (of === 'node')

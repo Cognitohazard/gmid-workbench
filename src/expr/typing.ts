@@ -220,10 +220,9 @@ export interface Fix {
  *  - `unknown-quantity`: a transistor or a block without the quantity, such as `M1.gmm`;
  *  - `part`: a transistor or a block without a quantity, where `word` is one that it has;
  *  - `not-number`: a number with a word after it that is no unit and no name, such as `10 mega`;
- *  - `units`: units that don't fit, where `word` says which, such as `V plus A`;
  *  - `loop`: equations that read each other, where `word` says which, such as `a and b read each other`.
  *    It is empty in each of them but the first one, which has the message. */
-export type MistakeOfLine = 'unknown-quantity' | 'part' | 'not-number' | 'units' | 'loop';
+export type MistakeOfLine = 'unknown-quantity' | 'part' | 'not-number' | 'loop';
 
 /** The mistakes that an expression has beside the forms that the parser refuses:
  *
