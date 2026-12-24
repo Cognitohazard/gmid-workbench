@@ -237,7 +237,7 @@ The app makes no network request after the page loads, and it collects no teleme
 
 ## Development
 
-The repository has two packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
+The repository has three packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `@gmid/circuit-drawing`, in `drawing/`, draws the schematic of a circuit from its connections, and other programs can use it by itself. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
 
 Core, from the repository root:
 

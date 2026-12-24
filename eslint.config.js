@@ -1,5 +1,5 @@
-// Flat ESLint config for both packages: the pure-TS core (src/) and the Svelte 5
-// web app (web/src, web/e2e). Style/formatting is prettier's job — this lints for
+// Flat ESLint config for the three packages: the pure-TS core (src/), the circuit drawing
+// (drawing/src) and the Svelte 5 web app (web/src, web/e2e). Style/formatting is prettier's job — this lints for
 // correctness smells only, so the rule set stays close to the recommended presets.
 import tseslint from 'typescript-eslint';
 import svelte from 'eslint-plugin-svelte';
@@ -95,7 +95,13 @@ export default tseslint.config(
   {
     // A value joins its unit with a no-break space (UNIT_SPACE), which a reviewer cannot see in
     // source: write it as UNIT_SPACE, the escape \u00a0 or &nbsp;, never as the character.
-    files: ['src/**/*.ts', 'web/src/**/*.ts', 'web/src/**/*.svelte', 'web/e2e/**/*.ts'],
+    files: [
+      'src/**/*.ts',
+      'drawing/src/**/*.ts',
+      'web/src/**/*.ts',
+      'web/src/**/*.svelte',
+      'web/e2e/**/*.ts',
+    ],
     rules: {
       'no-irregular-whitespace': [
         'error',
@@ -136,6 +142,23 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         { patterns: [{ ...VERSION_3, group: [...VERSION_3.group, '!./file/scale'] }] },
+      ],
+    },
+  },
+  {
+    // Any program can use the circuit drawing by itself, so it reads nothing of the workbench.
+    files: ['drawing/src/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\.(/|$)|vitest$)',
+              message: 'The circuit drawing imports only its own files.',
+            },
+          ],
+        },
       ],
     },
   },

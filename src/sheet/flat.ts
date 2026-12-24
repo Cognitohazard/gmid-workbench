@@ -3,6 +3,7 @@
 // the check of the wiring, the netlist export and the comparison with a schematic read this list, so
 // they agree on which node is which. It holds names and expressions, and no values. Pure; zero DOM.
 
+import { idleResistors, type Circuit, type Part } from '@gmid/circuit-drawing';
 import {
   blockWires,
   formatOf,
@@ -20,6 +21,7 @@ import {
   PROVIDE_SEP,
   TERMINALS,
   blockPath,
+  childPath,
   isObject,
   type DeviceNodes,
   type SheetElement,
@@ -132,22 +134,6 @@ export const portsOf = ({ doc, rename }: FlatSheet): string[] =>
     typeof w === 'string' ? [rename(w)] : [],
   );
 
-/** Whether a node that something outside a circuit can hold is a supply: it carries the body of a
- *  transistor and the drain of none of that type. A MOS capacitor, which has its drain and its source on
- *  one node, does not count. The transistors on a node tell what it is, whatever its name. */
-export const isSupply = (
-  wire: string,
-  transistors: readonly {
-    readonly polarity: 'n' | 'p' | undefined;
-    readonly nodes: Pick<DeviceNodes, 'd' | 's' | 'b'>;
-  }[],
-): boolean =>
-  wire === GROUND ||
-  (['n', 'p'] as const).some((k) => {
-    const on = transistors.filter((t) => t.polarity === k && t.nodes.d !== t.nodes.s);
-    return on.some((t) => t.nodes.b === wire) && !on.some((t) => t.nodes.d === wire);
-  });
-
 /** One transistor of the flat circuit. */
 export interface FlatDevice {
   /** `givens` for the top sheet's own transistor; else the block path, dots between blocks. */
@@ -160,6 +146,10 @@ export interface FlatDevice {
   /** The path of the sheet that declares its nodes. */
   readonly inst: string;
 }
+
+/** What a message names one placement of a transistor by: `in`, or `pair[1]` where it has several. */
+export const placedName = ({ name, wires }: FlatDevice, placement: number): string =>
+  wires.length > 1 ? `${name}[${placement}]` : name;
 
 /** A voltage that a sheet imposes on a node (`levels`). */
 export interface FlatLevel {
@@ -308,9 +298,8 @@ function read(all: readonly Level[]): FlatCircuit {
 
 /**
  * The names of the resistors of `doc` that carry no DC current because of how they are wired, such as
- * a nulling resistor in series with a compensation capacitor. One end of each is on a node where
- * every other component is a capacitor. That node is no port, has no imposed voltage, and touches no
- * transistor and no block. Both ends are then at one DC voltage, whatever the value.
+ * a nulling resistor in series with a compensation capacitor (idleResistors). The node between the two is
+ * no port, has no imposed voltage, and touches no transistor and no block.
  */
 export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const out = new Set<string>();
@@ -325,15 +314,7 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
     for (const at of Array.isArray(joins) ? joins : [joins])
       if (isObject(at)) for (const w of Object.values(at)) outside.add(w);
-  for (const e of elements) {
-    if (e.kind !== 'R' || e.between[0] === e.between[1]) continue;
-    const deadEnd = e.between.some((w) => {
-      if (outside.has(w)) return false;
-      const others = elements.filter((x) => x !== e && x.between.includes(w));
-      return others.length > 0 && others.every((x) => x.kind === 'C');
-    });
-    if (deadEnd) out.add(e.name);
-  }
+  for (const { name } of idleResistors(elements, outside)) out.add(name);
   return out;
 }
 
@@ -342,4 +323,38 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
 export function gateNodesOf(levels: Iterable<Level>, device: string): string[] | undefined {
   const dev = flatCircuit(levels).devices.find((d) => d.name === device);
   return dev && [...new Set(dev.wires.map((n) => n.g))];
+}
+
+/** A flat circuit as the plain list that a drawing is made from. */
+export interface CircuitOfSheet extends Circuit {
+  /** The transistors that are not in the list, because they name too few nodes or their table states no
+   *  channel type. */
+  readonly undrawn: readonly string[];
+}
+
+export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
+  const { sheets, devices, elements, levels, unwired, halfWired } = flat;
+  const parts: Part[] = [];
+  const undrawn = [...unwired, ...halfWired];
+  for (const device of devices) {
+    const { name, line, wires } = device;
+    const kind = line.polarity;
+    if (kind === undefined) undrawn.push(name);
+    else
+      wires.forEach(({ d, g, s, b }, i) =>
+        parts.push({ name: placedName(device, i), kind, d, g, s, b }),
+      );
+  }
+  for (const { sheet, element, from, to } of elements)
+    parts.push({
+      name: childPath(sheet.inst, element.name),
+      kind: element.kind,
+      between: [from, to],
+    });
+  const open = sheets.flatMap((s) => s.open);
+  return {
+    parts,
+    ports: [...portsOf(sheets[0]), ...open, ...levels.map((l) => l.wire)],
+    undrawn,
+  };
 }

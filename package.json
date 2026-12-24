@@ -19,15 +19,16 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p drawing",
     "test": "vitest run",
     "test:watch": "vitest",
     "build": "node scripts/build-core.mjs",
-    "lint": "eslint src web/src web/e2e",
+    "lint": "eslint src drawing/src web/src web/e2e",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@gmid/circuit-drawing": "file:drawing",
     "jsep": "^1.4.0"
   },
   "devDependencies": {

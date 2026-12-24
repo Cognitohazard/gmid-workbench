@@ -1,11 +1,10 @@
 // Read a drawing back into nodes, as a person reads it: from the points where lines, dots, terminals and
 // names meet, and not from the node that the drawing states for each line. The end of a line, a dot, a
 // terminal and a name each join every line at their point, also where two lines cross there. A bare
-// crossing joins nothing. Outside the vitest glob, and not exported from the package.
+// crossing joins nothing. A test compares what it reads with the circuit. Pure; zero DOM.
 
-import type { FlatCircuit } from '../sheet/flat';
-import { GROUND, childPath } from '../sheet/types';
 import type { Drawing } from '.';
+import { GROUND, type Circuit } from './parts';
 import { LETTER, REACH, nameBox, terminalsOf, type PlacedPart } from './symbols';
 
 /** The terminals that one node joins, such as `M1.d`, and the names that the drawing shows on it. The two
@@ -101,27 +100,21 @@ const inOrder = (nodes: readonly ReadNode[]): ReadNode[] =>
     .sort((a, b) => (a.terminals.join() < b.terminals.join() ? -1 : 1));
 
 /** The nodes of a circuit in the same form, each with its name. */
-export function nodesOf(flat: FlatCircuit): ReadNode[] {
+function nodesOf({ parts }: Circuit): ReadNode[] {
   const at = new Map<string, string[]>();
   const put = (node: string, terminal: string): void => {
     at.set(node, [...(at.get(node) ?? []), terminal]);
   };
-  for (const { name, wires } of flat.devices)
-    wires.forEach((on, i) => {
-      for (const t of ['d', 'g', 's'] as const)
-        put(on[t], `${name}${wires.length > 1 ? `[${i}]` : ''}.${t}`);
-    });
-  for (const e of flat.elements) {
-    const name = childPath(e.sheet.inst, e.element.name);
-    const alike = e.element.kind === 'R' || e.element.kind === 'C';
-    put(e.from, alike ? name : `${name}.1`);
-    put(e.to, alike ? name : `${name}.2`);
-  }
+  for (const p of parts)
+    if ('between' in p) {
+      const alike = p.kind === 'R' || p.kind === 'C';
+      p.between.forEach((w, i) => put(w, alike ? p.name : `${p.name}.${i + 1}`));
+    } else for (const t of ['d', 'g', 's'] as const) put(p[t], `${p.name}.${t}`);
   return inOrder([...at].map(([node, terminals]) => ({ terminals, names: [node] })));
 }
 
 /** What a reader could take wrongly or not see, one line for each place. */
-export function unclear(d: Drawing): string[] {
+function unclear(d: Drawing): string[] {
   const out: string[] = [];
   const segments = segmentsOf(d);
   const [right, bottom] = [d.left + d.width - 1, d.top + d.height - 1];
@@ -217,7 +210,7 @@ export function touching(d: Drawing): string[] {
 
 /** The body node of each transistor: what the drawing says, or ground and the supply where it says
  *  nothing. */
-export function bodiesOf(d: Drawing): Map<string, string> {
+function bodiesOf(d: Drawing): Map<string, string> {
   const supply = d.rails.map((r) => r.node).find((w) => w !== GROUND);
   return new Map(
     d.parts.flatMap(({ part }) =>
@@ -226,4 +219,26 @@ export function bodiesOf(d: Drawing): Map<string, string> {
         : [],
     ),
   );
+}
+
+/** What a drawing shows in another way than its circuit has it, and what a reader could take wrongly. It
+ *  is empty for each drawing. */
+export function faultsOf(d: Drawing, circuit: Circuit): string[] {
+  const own = new Map(nodesOf(circuit).map(({ terminals, names }) => [terminals.join(), names[0]]));
+  const read = new Map(readBack(d).map(({ terminals, names }) => [terminals.join(), names]));
+  const ends = new Set([...d.ports, ...d.rails].map((e) => e.node));
+  const used = new Set(own.values());
+  const bodies = bodiesOf(d);
+  return [
+    ...[...own].filter(([ts]) => !read.has(ts)).map(([ts, node]) => `${node} does not join ${ts}`),
+    ...[...read.keys()].filter((ts) => !own.has(ts)).map((ts) => `${ts} are joined`),
+    ...[...read].flatMap(([ts, names]) =>
+      names.filter((w) => own.has(ts) && w !== own.get(ts)).map((w) => `${w} stands at ${ts}`),
+    ),
+    ...circuit.ports.filter((w) => used.has(w) && !ends.has(w)).map((w) => `no port ${w}`),
+    ...circuit.parts.flatMap((p) =>
+      'b' in p && bodies.get(p.name) !== p.b ? [`the body of ${p.name} is not at ${p.b}`] : [],
+    ),
+    ...unclear(d),
+  ];
 }
