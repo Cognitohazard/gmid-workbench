@@ -79,9 +79,11 @@ export interface Blocker {
   readonly at: StatementPlace;
 }
 
-/** The same with the unknowns that have no one value because of it alone, by their ids. */
+/** The same with the unknowns that have no one value because of it alone, by their ids, and with those that
+ *  have one all the same. */
 export interface OpenBlocker extends Blocker {
   readonly open: Iterable<string>;
+  readonly settled: ReadonlySet<string>;
 }
 
 /** What the count of the statements of a sheet file finds, and the unknowns that have no one value because
@@ -189,12 +191,15 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   const { counted } = opts;
 
   /** Those of `from` and everything that reads one of them, directly or through others. An imposed
-   *  param is a value: nothing is reached through it. */
-  const reachedFrom = (from: Iterable<string>): Set<string> =>
+   *  param is a value: nothing is reached through it, nor through one of `settled`. */
+  const reachedFrom = (
+    from: Iterable<string>,
+    settled: ReadonlySet<string> = new Set(),
+  ): Set<string> =>
     reach(from, (u) =>
       readersIn(r)
         .get(u)
-        ?.filter((v) => !imposed.has(v)),
+        ?.filter((v) => !imposed.has(v) && !settled.has(v)),
     );
 
   /** What the count leaves open. A transistor with an open quantity is not sized, so it has no width. One
@@ -335,10 +340,17 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   for (const [id, from] of opts.without ?? [])
     for (const u of reachedFrom([id])) if (!withheld.has(u)) withheld.set(u, from);
 
-  const blockers = new Map<string, readonly Blocker[]>();
-  for (const { open, ...blocker } of counted?.blockers ?? [])
-    for (const u of reachedFrom(openIn({ open })))
-      blockers.set(u, [...(blockers.get(u) ?? []), blocker]);
+  // The calculation can take a value from a quantity that is open, though the sheet settles the value in
+  // another way. The value doesn't wait for that quantity, unless it would then wait for nothing.
+  const waiting = new Map<string, readonly Blocker[]>();
+  const through = new Map<string, readonly Blocker[]>();
+  for (const { open, settled, ...blocker } of counted?.blockers ?? []) {
+    const from = openIn({ open });
+    for (const u of reachedFrom(from)) through.set(u, [...(through.get(u) ?? []), blocker]);
+    for (const u of reachedFrom(from, settled))
+      waiting.set(u, [...(waiting.get(u) ?? []), blocker]);
+  }
+  const blockers = new Map([...through, ...waiting]);
   // A search has a relation again when each of them is gone.
   if (counted?.blockers?.length)
     for (const u of reachedFrom(unsearched))

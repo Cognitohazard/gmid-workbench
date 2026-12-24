@@ -156,25 +156,25 @@ function countOf(
     blockers: () => {
       // The sheet with every statement that is missing, and without each one that is too many.
       const complete = relations.filter((r) => !settled.isOver(r));
-      const openWithout = (isGone: (r: Relation) => boolean): readonly string[] =>
-        openWith(complete.filter((r) => !isGone(r)));
+      const lacking = (isGone: (r: Relation) => boolean): Pick<OpenBlocker, 'open' | 'settled'> => {
+        const open = new Set(openWith(complete.filter((r) => !isGone(r))));
+        return { open, settled: new Set(unknowns.filter((u) => !open.has(u))) };
+      };
       return [
         ...left.map(({ at }) => ({
           why: 'left' as const,
           at,
-          open: openWithout((r) =>
-            places.includes(r) ? isSame(r.at!, at) : all.absent.get(r.id) === at,
-          ),
+          ...lacking((r) => (places.includes(r) ? isSame(r.at!, at) : all.absent.get(r.id) === at)),
         })),
         ...tooMany.map(({ one, conflict }) => ({
           why: 'many' as const,
           at: one.statements[0],
-          open: openWithout((r) => unsure.has(r) && conflict.includes(r)),
+          ...lacking((r) => unsure.has(r) && conflict.includes(r)),
         })),
         ...unpicked.map(({ id, at }) => ({
           why: 'pick' as const,
           at,
-          open: openWithout((r) => r.id === `f:${id}`),
+          ...lacking((r) => r.id === `f:${id}`),
         })),
       ];
     },
