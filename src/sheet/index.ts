@@ -147,6 +147,7 @@ export * from './properties';
 export * from './examples';
 export * from './spice';
 export * from './axisreads';
+export * as sheetFile from './file';
 
 /** What a public evaluation takes besides its document and its devices. */
 export interface RunOptions {

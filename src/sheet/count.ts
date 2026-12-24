@@ -13,6 +13,7 @@ import {
   isOfPoint,
   placeOfValue,
   sheetPath,
+  type CircuitNode,
   type NodeKind,
   type Relation,
   type Said,
@@ -189,6 +190,24 @@ const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: bool
 // Still to set
 // ---------------------------------------------------------------------------------------------
 
+/** Where the voltage of a node is stated. Something outside the sheet imposes that of a supply and that of
+ *  a gate. At any other node the currents balance, so a voltage there is one that the design must reach. */
+const placeOfVoltage = ({ kind, sheet, name }: CircuitNode): StatementPlace => ({
+  sheet,
+  ...(kind === 'balanced'
+    ? { list: 'required', name: nodeVoltageName(name) }
+    : { list: 'imposed', name }),
+});
+
+/** Where the voltage of each node of a sheet is stated, by the name of the node. The nodes inside its
+ *  blocks are not there. */
+export const voltagePlaces = (sheet: LinedSheet): ReadonlyMap<string, StatementPlace> =>
+  new Map(
+    [...new Relations(sheet).nodes.values()]
+      .filter((node) => !node.sheet)
+      .map((node) => [node.name, placeOfVoltage(node)]),
+  );
+
 /** What a transistor states about its branch and its nodes, and not about itself. */
 const BRANCH: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
 
@@ -228,14 +247,8 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
   for (const { id, p, lv } of all.open) add([id], placeOfValue(lv, p));
 
   const addNodes = (kind: NodeKind, isIn = (_wire: string): boolean => true): void => {
-    for (const [w, { kind: is, sheet, name }] of all.nodes)
-      if (is === kind && isIn(w))
-        add([nodeId(w)], {
-          sheet,
-          ...(kind === 'balanced'
-            ? { list: 'required', name: nodeVoltageName(name) }
-            : { list: 'imposed', name }),
-        });
+    for (const [w, node] of all.nodes)
+      if (node.kind === kind && isIn(w)) add([nodeId(w)], placeOfVoltage(node));
   };
   // A loop gives the voltage of a gate that it drives, and so does a transistor with a known source and
   // a stated gm/ID.
