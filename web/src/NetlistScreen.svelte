@@ -113,12 +113,16 @@
   {:else if netlist.source}
     <div class="cols">
       <div class="text">
-        <h3>
-          Netlist <span class="hint"
-            >grey text is not used: simulation commands and layout parameters</span
-          >
-        </h3>
-        <NetlistText text={netlist.source.text} unused={netlist.source.spice.unusedLines} {lit} />
+        <NetlistText text={netlist.source.text} unused={netlist.source.spice.unusedLines} {lit}>
+          {#snippet heading(hasGrey: boolean)}
+            <h3>
+              Netlist
+              {#if hasGrey}<span class="hint"
+                  >grey text is not used: simulation commands and layout parameters</span
+                >{/if}
+            </h3>
+          {/snippet}
+        </NetlistText>
       </div>
       <div class="asked">
         {#if netlist.refused}

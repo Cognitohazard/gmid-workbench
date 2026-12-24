@@ -1,10 +1,15 @@
 <script lang="ts">
   // The text of a netlist. What the reader does not use is grey, and the lines of some parts can light up.
+  import type { Snippet } from 'svelte';
+
   let {
+    heading,
     text,
     unused,
     lit = [],
   }: {
+    /** What stands above the text. It is told whether some of the text is grey. */
+    heading: Snippet<[boolean]>;
     text: string;
     /** The first line of each statement that describes no circuit, from 1. */
     unused: readonly number[];
@@ -26,20 +31,25 @@
         const isComment = /^\s*(\*|$)/.test(line);
         // A line that starts with a plus sign goes on with the statement before it.
         if (!isComment && !/^\s*\+/.test(line)) first = i + 1;
-        return { line, first: isComment ? 0 : first, isGrey: isComment || grey.has(first) };
+        const isGrey = isComment || grey.has(first);
+        // Every second piece is a parameter of the layout.
+        const pieces = isGrey ? [line] : line.split(LAYOUT);
+        return { first: isComment ? 0 : first, isGrey, pieces };
       });
   });
+  const hasGrey = $derived(
+    lines.some(({ isGrey, pieces }) => pieces.length > 1 || (isGrey && pieces[0].trim() !== '')),
+  );
 </script>
 
+{@render heading(hasGrey)}
 <div class="netlist" data-netlist-text>
-  {#each lines as { line, first, isGrey }, i (i)}<div
+  {#each lines as { first, isGrey, pieces }, i (i)}<div
       class:grey={isGrey}
       class:lit={lit.includes(first)}
     >
-      {#if isGrey}{line ||
-          ' '}{:else}{#each line.split(new RegExp(LAYOUT, 'gi')) as piece, k (k)}{#if k % 2}<span
-              class="grey">{piece}</span
-            >{:else}{piece}{/if}{/each}{/if}
+      {#each pieces as piece, k (k)}{#if k % 2}<span class="grey">{piece}</span>{:else}{piece ||
+            '\u00a0'}{/if}{/each}
     </div>{/each}
 </div>
 

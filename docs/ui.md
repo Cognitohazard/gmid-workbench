@@ -347,13 +347,13 @@ The badge and the line under the head row follow the worst point that is checked
 each end of the operating range, and each condition that `Check at` selects. The first line that
 applies decides:
 
-| What the engine found | Badge | Line |
-|-|-|-|
-| No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine |
-| A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
-| The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
-| A corner has no answer, or was not calculated. | `? undetermined` | `Undetermined at CM_dc = 0.95 V`, then the reason |
-| Every point passes. | `✓ feasible` | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV` |
+| What the engine found                                | Badge             | Line                                                                     |
+| ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
+| No design exists where the design is sized.          | `⊘ infeasible`    | the proof, in the words of the engine                                    |
+| A critical requirement fails at a point.             | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
+| The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V`             |
+| A corner has no answer, or was not calculated.       | `? undetermined`  | `Undetermined at CM_dc = 0.95 V`, then the reason                        |
+| Every point passes.                                  | `✓ feasible`      | `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV`         |
 
 The badge, the first word of the line, the header of the SPICE export and the header of the
 copied results give the same word. A designer can copy a netlist from a sheet that fails only at a
@@ -382,7 +382,7 @@ after a dot. Each name in the line opens its row.
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A sheet that is checked at several conditions** counts them, as in `Feasible at 5 of 5
-  conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
+conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
   corners differ in condition. A width has no corner, because it is the same at every one. A design
   that is sized at one condition and checked at another counts as two conditions.
 - **A corner where the sized design has no operating point** has the corner after the ✗. The proof
@@ -1009,20 +1009,20 @@ and then it gives the last accepted expression back.
 The message has a button for each clear correction, two at most. The app never corrects a line by
 itself, because only the designer knows what the line means. These are the messages:
 
-| Typed                | Message                                              | Buttons                    |
-| -------------------- | ---------------------------------------------------- | -------------------------- |
-| `2 gm`               | A \* is missing.                                     | `add it`                   |
-| `gmm`                | gmm is not defined.                                  | `use gm`                   |
-| `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
-| `10K`                | 10K has two meanings.                                | `use 10k`, `use 10`        |
-| `4k*T`               | 4k has two meanings.                                 | `use 4e3`, `use 4*k`       |
-| `1.5V`               | A number has no unit here.                           | `use 1.5`                  |
-| `gm*ro1 \|\| ro2`    | Put the parallel part in brackets.                   | `use gm*(ro1 \|\| ro2)`    |
-| `cgs \|\| cgd`       | Capacitors in parallel add.                          | `use cgs + cgd`            |
-| `gm \|\| gds`        | Conductances in parallel add.                        | `use gm + gds`             |
-| `ro \|\| gm`         | \|\| is for resistances only.                        | none                       |
-| `sqrt gm`            | Put what sqrt reads in brackets.                     | none                       |
-| `ft`, without `cgg`  | ft needs the cgg column, which this table lacks.     | none                       |
+| Typed               | Message                                          | Buttons                 |
+| ------------------- | ------------------------------------------------ | ----------------------- |
+| `2 gm`              | A \* is missing.                                 | `add it`                |
+| `gmm`               | gmm is not defined.                              | `use gm`                |
+| `log(av0)`          | log has two meanings.                            | `use log10`, `use ln`   |
+| `10K`               | 10K has two meanings.                            | `use 10k`, `use 10`     |
+| `4k*T`              | 4k has two meanings.                             | `use 4e3`, `use 4*k`    |
+| `1.5V`              | A number has no unit here.                       | `use 1.5`               |
+| `gm*ro1 \|\| ro2`   | Put the parallel part in brackets.               | `use gm*(ro1 \|\| ro2)` |
+| `cgs \|\| cgd`      | Capacitors in parallel add.                      | `use cgs + cgd`         |
+| `gm \|\| gds`       | Conductances in parallel add.                    | `use gm + gds`          |
+| `ro \|\| gm`        | \|\| is for resistances only.                    | none                    |
+| `sqrt gm`           | Put what sqrt reads in brackets.                 | none                    |
+| `ft`, without `cgg` | ft needs the cgg column, which this table lacks. | none                    |
 
 The name on a button is the nearest name that the field can read (`meantName` in
 `src/expr/typing.ts`). A name that differs only in its case, `_` or `.` comes first, then one with a
@@ -1346,7 +1346,7 @@ no foot.
 `+ sheet` opens a menu (`AddSheetMenu.svelte`). `From a netlist…` and `Empty` come first, because a
 designer starts from their own circuit. The sheets that the designer imported follow under
 `My library`, and that group is left out while there are none. `Examples` then names three sheets that
-the app ships, and `all 48` lists every one in its place. The menu closes when you press Escape or
+the app ships, and a last entry such as `all 48` lists every one in its place. The menu closes when you press Escape or
 when the focus leaves it.
 
 `From a netlist…` opens the file picker at once, and the screen behind it also takes pasted text. When
