@@ -244,6 +244,13 @@ describe('the lines of a file', () => {
 });
 
 describe('the names in a file', () => {
+  const inner = {
+    ports: ['out'],
+    transistors: [
+      { name: 'ref', type: 'n', d: 'out', g: 'out', s: 'x', b: 'gnd', L: 5e-7, id: 'I1' },
+    ],
+    provides: ['ref.vgs'],
+  };
   const lines = linesOfSheet(
     small({
       transistors: [
@@ -251,15 +258,7 @@ describe('the names in a file', () => {
         { name: 'M2', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 'M1.L', W: '2*M1.W' },
       ],
       blocks: [{ name: 'bias', ref: 'bias', ports: { out: 'in' } }],
-      sheets: [
-        copy('bias', {
-          ports: ['out'],
-          transistors: [
-            { name: 'ref', type: 'n', d: 'out', g: 'out', s: 'x', b: 'gnd', L: 5e-7, id: 'I1' },
-          ],
-          provides: ['ref.W'],
-        }),
-      ],
+      sheets: [copy('bias', inner)],
     }),
   );
   const tree = treeOf(lines);
@@ -278,7 +277,16 @@ describe('the names in a file', () => {
 
   it('a sheet reads each quantity of its transistors, and none that no transistor has', () => {
     expect(ids('M1__gm/M1__gds + M1__noname', '')).toEqual(['d:M1.gm', 'd:M1.gds', '? M1__noname']);
-    expect(ids('bias__ref__W + bias__ref__L', '')).toEqual(['d:bias.ref.W', '? bias__ref__L']);
+    expect(ids('M1__L + bias__ref__gm', '')).toEqual(['d:M1.L', '? bias__ref__gm']);
+  });
+
+  it('a sheet reads the W and L of each transistor in a block, whatever the block provides', () => {
+    expect(ids('bias__ref__W + bias__ref__L', '')).toEqual(['d:bias.ref.W', 'd:bias.ref.L']);
+    const outer = { blocks: [{ name: 'b', ref: 'bias' }], sheets: [copy('bias', inner)] };
+    const nested = linesOfSheet(
+      small({ blocks: [{ name: 'a', ref: 'outer' }], sheets: [copy('outer', outer)] }),
+    );
+    expect(treeOf(nested).reads('a__b__ref__L', '').ids).toEqual(['d:a.b.ref.L']);
   });
 
   it('reads a column of the table under its own name, where the table is known', () => {

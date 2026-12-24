@@ -35,7 +35,6 @@ import {
 } from '../namespace';
 import { CONSTANTS } from '../constants';
 import {
-  DEVICE_NAMES,
   GROUND,
   MAX_BLOCK_DEPTH,
   META_PUBLISHED,
@@ -51,6 +50,7 @@ import {
   assignments,
   belowOf,
   isLine,
+  isQuantity,
   linesOf,
   passedTo,
   placeOf,
@@ -421,7 +421,7 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
       : is('nothing');
   if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
     return meaningOf(sheet, name, from);
-  const quantity = !!lv.line && DEVICE_NAMES.has(name) && !META_PUBLISHED.has(name);
+  const quantity = !!lv.line && isQuantity(lv.line, name) && !META_PUBLISHED.has(name);
   const own = quantity && lv.line?.states[name]?.expr.trim() !== name;
   const given = !!lv.line && post && (from.gives?.(lv.path, name) ?? own);
   if (lv.params.some((p) => p.name === name)) return is(given ? 'device' : 'param');

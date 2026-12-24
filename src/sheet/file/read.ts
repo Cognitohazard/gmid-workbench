@@ -30,6 +30,7 @@ import {
   TERMINALS,
   childPath,
   isObject,
+  joinProvide,
   type DeviceNodes,
   type SheetAxis,
   type SheetCheck,
@@ -645,9 +646,11 @@ function linesOfFile(
         0 ||
       transistors.some((t) => t.nodes) ||
       blocks.some((b) => b.ports);
+    const sizes = isBlock ? sizesIn({ transistors, blocks: lined }) : [];
     return {
       ...rest,
       title: sheet.title ?? '',
+      ...(sizes.length ? { provides: [...new Set([...(rest.provides ?? []), ...sizes])] } : {}),
       ...(circuit ? {} : { nodes: 'none' }),
       params: params.map(valueLine),
       equations: equations.flatMap((e) => line<SheetEquation, FileEquation>(e, IN_LINES.equation)),
@@ -666,6 +669,15 @@ function linesOfFile(
   const lines = sheetLines(file, isBlock);
   return { lines: isBlock ? lines : withCopies(lines), notYet, notInFile };
 }
+
+/** The length and the width of each transistor in a block. The parent can read them, whatever the block
+ *  provides. */
+const sizesIn = ({ transistors, blocks }: Pick<LinedSheet, 'transistors' | 'blocks'>): string[] => [
+  ...transistors.flatMap(({ name }) => ['L', 'W'].map((q) => joinProvide(name, q))),
+  ...blocks.flatMap(({ name, doc }) =>
+    doc ? sizesIn(doc).map((read) => joinProvide(name, read)) : [],
+  ),
+];
 
 // ---------------------------------------------------------------------------------------------
 // The file
