@@ -207,6 +207,13 @@ const OPS: Readonly<Record<string, CheckOp>> = {
 };
 const TURNED: Readonly<Record<CheckOp, CheckOp>> = { '>=': '<=', '<=': '>=', '==': '==' };
 
+/** The same requirement with its two sides exchanged: `x <= y` is `y >= x`. */
+export const turned = ({ lhs, op, limit }: Required<RequirementLine>): RequirementLine => ({
+  lhs: limit,
+  op: TURNED[op],
+  limit: lhs,
+});
+
 /** The comparisons of a line that do not stand in brackets. */
 const comparisonsOf = (line: string): RegExpExecArray[] =>
   [...line.matchAll(COMPARISONS)].filter(({ index }) => {
@@ -229,7 +236,7 @@ export function readRequirement(line: string): RequirementLine | Refused {
   const right = line.slice(at + (found?.[0].length ?? 0)).trim();
   if (left && !isNumber(left)) return { lhs: left, op, ...(right ? { limit: right } : {}) };
   if (right && !isNumber(right))
-    return { lhs: right, op: TURNED[op], ...(left ? { limit: left } : {}) };
+    return left ? turned({ lhs: left, op, limit: right }) : { lhs: right, op: TURNED[op] };
   return { refused: 'Write the name of a result, such as gain >= 40 dB.' };
 }
 

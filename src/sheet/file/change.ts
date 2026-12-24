@@ -14,6 +14,7 @@
 // Pure; zero DOM.
 
 import { LOGIC_WORDS } from '../../expr';
+import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
 import { GROUND, IDENTIFIER, idSepProblem, PROVIDE_SEP } from '../types';
 import {
@@ -55,6 +56,7 @@ import {
   type FileElement,
   type FileEquation,
   type FileParam,
+  type FilePlaced,
   type FileSheet,
 } from './form';
 import { reads, type NameKind } from './names';
@@ -68,14 +70,22 @@ import {
   readEquation,
   readRequirement,
   readTyped,
+  turned,
   type Refused,
   type RequirementLine,
   type Typed,
   type TypedNumber,
 } from './typed';
 
-/** The file after a change, with the path of the entry that it is about, or why it is not made. */
-export type Change = { readonly file: FileSheet; readonly path: EntryPath } | Refused;
+/** The file after a change, with the path of the entry that it is about. */
+interface Made {
+  readonly file: FileSheet;
+  readonly path: EntryPath;
+}
+
+/** The file after a change, or why it is not made. A refusal can offer the change that is clearly meant
+ *  instead, with the line that states it. */
+export type Change = Made | (Refused & { readonly fixes?: readonly (Fix & Made)[] });
 
 // ---------------------------------------------------------------------------------------------
 // What is refused
@@ -341,6 +351,10 @@ export function rename(file: FileSheet, kind: NameKind, from: string, to: string
   return accepted(file, next, path);
 }
 
+/** The refusal of a line, with the change that is meant instead, if that one can be made. */
+const refusedFor = (refused: string, fix: Fix, meant: Change): Change =>
+  'refused' in meant ? { refused } : { refused, fixes: [{ ...fix, ...meant }] };
+
 /** Where the sheet keeps the headroom that a line limits: of every transistor in saturation (`headroom`)
  *  or of one of them (`M9.headroom`). Undefined where the line is about another result, such as an
  *  equation of the designer with that name. */
@@ -351,10 +365,7 @@ function headroomPlace(file: FileSheet, lhs: string): EntryPath | Refused | unde
   const part = entryOf(file, 'part', name);
   if (!part) return { refused: `This sheet has no ${name}.` };
   if (part[0] !== 'transistors') return undefined;
-  const placed = at(file, [...part, 'placed']);
-  return typeof placed === 'string'
-    ? { refused: `${name} has the headroom of ${placed}. Write ${placed}.headroom.` }
-    : [...part, 'headroom'];
+  return [...part, 'headroom'];
 }
 
 /**
@@ -363,16 +374,18 @@ function headroomPlace(file: FileSheet, lhs: string): EntryPath | Refused | unde
  * note, and its limit where only that is typed again.
  *
  * `headroom >= 50 mV` is the headroom of every transistor in saturation, and `M9.headroom` that of M9.
- * The sheet has a key for each of them, and `row` can be the path of such a key.
+ * The sheet has a key for each of them, and `row` can be the path of such a key. A line with the headroom
+ * on its right side, such as `2*V_t <= headroom`, is read from there.
  */
 export function typeRequirement(file: FileSheet, line: string, row?: EntryPath): Change {
   const read = readRequirement(line);
   if ('refused' in read) return read;
   if (row && at(file, row) === undefined) return GONE;
-  const { lhs, op, limit = '' } = read;
+  const { limit: right = '' } = read;
+  const isTurned = !headroomPlace(file, read.lhs) && headroomPlace(file, right);
+  const { lhs, op, limit = '' } = isTurned ? turned({ ...read, limit: right }) : read;
   const place = headroomPlace(file, lhs);
-  if (place && 'refused' in place) return place;
-  if (place) return changed(file, withHeadroom(file, place, { op, limit }, row), place);
+  if (place) return 'refused' in place ? place : typeHeadroom(file, place, { lhs, op, limit }, row);
 
   const isCheck = row?.[0] === 'checks';
   const base = row && !isCheck ? without(file, row) : file;
@@ -413,16 +426,40 @@ export function typeRequirement(file: FileSheet, line: string, row?: EntryPath):
 const kindAt = (file: FileSheet, row: EntryPath = []): unknown =>
   at(file, [...row, 'kind']) ?? 'critical';
 
-/** The sheet with the headroom that a line states at `place`, and without the requirement that the line
- *  replaces. A headroom that is there already stays critical or advisory. */
+/** The change that a line about headroom makes at `place` (`headroomPlace`), or why it states none. */
+function typeHeadroom(
+  file: FileSheet,
+  place: EntryPath,
+  { lhs, op, limit }: Required<RequirementLine>,
+  row?: EntryPath,
+): Change {
+  if (limit === '') return { refused: 'Write a limit, such as headroom >= 50 mV.' };
+  const by = (path: EntryPath): Change => changed(file, withHeadroom(file, path, limit, row), path);
+  const lineFor = (name: string): Fix => ({
+    line: `${name} >= ${limit}`,
+    use: `${name} >= ${limit}`,
+  });
+  const isLeast = op === '>=';
+
+  const { name, placed } = at(file, place.slice(0, -1)) as Partial<FilePlaced>;
+  if (placed !== undefined) {
+    const refused = `${name} has the headroom of ${placed}. Write ${placed}.headroom.`;
+    const first = entryOf(file, 'part', placed);
+    return first && isLeast
+      ? refusedFor(refused, lineFor(`${placed}.headroom`), by([...first, 'headroom']))
+      : { refused };
+  }
+  return isLeast ? by(place) : refusedFor('Headroom needs a lower limit.', lineFor(lhs), by(place));
+}
+
+/** The sheet with a headroom at `place`, and without the requirement that its line replaces. A headroom
+ *  that is there already stays critical or advisory. */
 function withHeadroom(
   file: FileSheet,
   place: EntryPath,
-  { op, limit }: Omit<Required<RequirementLine>, 'lhs'>,
+  limit: string,
   row?: EntryPath,
 ): FileSheet | Refused {
-  if (op !== '>=') return { refused: 'Headroom needs a lower limit.' };
-  if (limit === '') return { refused: 'Write a limit, such as headroom >= 50 mV.' };
   const typed = readTyped(limit, { unit: 'V' });
   if ('refused' in typed) return typed;
   const isOther = row !== undefined && !(isWithin(row, place) && row.length === place.length);
@@ -487,9 +524,11 @@ function typeNumber(
   const by = definition ?? entryOf(next, 'value', at(next, path));
   const entry = by && at(next, by);
   const present = by ? (at(entry, ['value']) ?? at(entry, ['expr'])) : at(next, path);
-  if (present === undefined) return changed(file, withTyped(next, path, text), path);
+  const typed = changed(file, withTyped(next, path, text), path);
+  if (present === undefined) return typed;
   const { unit: of, displayUnit } = by ? unitsIn(entry) : field!;
   const shown =
     typeof present === 'number' ? formatDisplay(present, of, displayUnit, false, true) : present;
-  return { refused: `${name} is ${String(shown)} already.` };
+  const fix = { line: `${name} = ${text}`, use: text };
+  return refusedFor(`${name} is ${String(shown)} already.`, fix, typed);
 }

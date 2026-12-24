@@ -12,7 +12,6 @@ import {
   stated,
   withEntry,
   withRenamed,
-  type NewNames,
 } from './entries';
 import { fieldsOf, ownName, withFieldNames, withoutUnread } from './fields';
 import {
@@ -24,6 +23,47 @@ import {
 } from './form';
 import { withReads } from './names';
 import type { EntryPath } from './text';
+
+/** The quantities of the part `name` that an expression reads, such as `W` or `ref.W`. */
+function quantitiesRead(expression: string, name: string): string[] {
+  const found: string[] = [];
+  withReads(expression, (part, of, quantity) => {
+    if (of === 'part' && part === name) found.push(quantity.slice(1));
+    return part;
+  });
+  return found;
+}
+
+/** The fields of the transistors and the blocks that read the part `name`, with what each one says. */
+const statementsOn = (file: FileSheet, name: string): { path: EntryPath; text: string }[] =>
+  fieldsOf(file).flatMap(({ path }) => {
+    const text = at(file, path);
+    return ['transistors', 'blocks'].includes(String(path[0])) &&
+      typeof text === 'string' &&
+      quantitiesRead(text, name).length
+      ? [{ path, text }]
+      : [];
+  });
+
+/**
+ * The sheet in which the part at `heir` takes the place of a removed one, `name`, for each part that is a
+ * second copy of it, and for each transistor and block that takes only quantities from it that both have.
+ */
+function withHeir(
+  file: FileSheet,
+  name: string,
+  heir: EntryPath,
+  isShared: (quantity: string) => boolean,
+): FileSheet {
+  const to = String(at(file, [...heir, 'name']));
+  let next = file;
+  for (const [i, { placed }] of listOf(file, heir[0] as 'transistors' | 'blocks').entries())
+    if (placed === name) next = withEntry(next, [heir[0], i, 'placed'], to);
+  for (const { path, text } of statementsOn(file, name))
+    if (!isWithin(path, heir) && quantitiesRead(text, name).every(isShared))
+      next = withEntry(next, path, inNewNames(text, { part: new Map([[name, to]]) }));
+  return next;
+}
 
 /** What a transistor states about its place in the circuit and not about its size. */
 const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
@@ -49,15 +89,6 @@ function withoutTransistor(file: FileSheet, index: number): FileSheet {
   );
   const isSame = (said: unknown, quantity: string): boolean =>
     typeof said === 'string' && said.trim() === `${name}.${quantity}`;
-  /** The quantities of the removed transistor that a text reads. */
-  const readOf = (text: string): string[] => {
-    const found: string[] = [];
-    withReads(text, (part, of, quantity) => {
-      if (of === 'part' && part === name) found.push(quantity.slice(1));
-      return part;
-    });
-    return found;
-  };
 
   const all = listOf(next, 'transistors') as Partial<FileSized & FilePlaced>[];
   // A second placement comes first, because it has the region and the headroom of the removed one. If it
@@ -71,45 +102,61 @@ function withoutTransistor(file: FileSheet, index: number): FileSheet {
       t.device === device,
   );
   const partner = second >= 0 ? second : tied;
-  const heir = String(all[partner]?.name);
-  const names: NewNames = { part: new Map([[name, heir]]) };
   if (partner >= 0) {
     const { placed, ...own } = all[partner];
     // A second placement can't state a table, a region or a headroom, so it has those of the first one.
     const rest = placed === undefined ? {} : { device, region, headroom, simplifications };
-    const taken = withRenamed({ transistors: [{ ...rest, ...sizes } as FileTransistor] }, names)
-      .transistors[0];
+    const taken = withRenamed(
+      { transistors: [{ ...rest, ...sizes } as FileTransistor] },
+      { part: new Map([[name, String(own.name)]]) },
+    ).transistors[0];
     const kept = Object.entries(own).filter(([key, said]) => !isSame(said, key));
-    const states = stated(Object.entries({ ...taken, ...Object.fromEntries(kept) }));
-    next = withEntry(next, ['transistors', partner], states);
-    for (const [i, t] of all.entries())
-      if (i !== partner && t.placed === name)
-        next = withEntry(next, ['transistors', i, 'placed'], heir);
+    const heir = ['transistors', partner];
+    next = withEntry(next, heir, stated(Object.entries({ ...taken, ...Object.fromEntries(kept) })));
+    next = withHeir(next, name, heir, (q) => q === 'W' || q === 'L' || Object.hasOwn(sizes, q));
   }
 
-  const shared = ['W', 'L', ...Object.keys(sizes)];
-  for (const { path } of fieldsOf(next)) {
-    const [list, i, key] = path;
-    const text = at(next, path);
-    if (!['transistors', 'blocks'].includes(String(list)) || typeof text !== 'string') continue;
-    const read = readOf(text);
-    if (!read.length) continue;
-    const follows = partner >= 0 && !(list === 'transistors' && i === partner);
-    const same = isSame(text, read[0]) ? sizes[read[0]] : undefined;
-    if (follows && read.every((quantity) => shared.includes(quantity)))
-      next = withEntry(next, path, inNewNames(text, names));
-    else if (same !== undefined && !readOf(String(same)).length) next = withEntry(next, path, same);
-    else if (list === 'transistors') next = withEntry(next, ['transistors', i, key], undefined);
+  for (const { path, text } of statementsOn(next, name)) {
+    const [read] = quantitiesRead(text, name);
+    const same = isSame(text, read) ? sizes[read] : undefined;
+    if (same !== undefined && !quantitiesRead(String(same), name).length)
+      next = withEntry(next, path, same);
+    else if (path[0] === 'transistors') next = withEntry(next, path, undefined);
   }
   return next;
 }
 
+/** The sheet without a block. The first second copy of it takes over its sheet, its values and its tables,
+ *  and the other copies follow that one. Both have the same sizes, so a width or a length that is taken
+ *  from a transistor in the removed one then comes from the copy. */
+function withoutBlock(file: FileSheet, index: number): FileSheet {
+  const gone = listOf(file, 'blocks')[index];
+  const { name, ref, placed, device, params, devices, simplifications } = gone;
+  const next = withEntry(file, ['blocks', index], undefined);
+  const copies = listOf(next, 'blocks');
+  const copy = copies.findIndex((block) => name !== undefined && block.placed === name);
+  if (copy < 0 || namesIn(next, 'part').includes(name)) return next;
+  const { placed: _, ...own } = copies[copy];
+  const heir = ['blocks', copy];
+  const taken = {
+    ...{ ref, placed, device, simplifications, ...own },
+    params: (params ?? own.params) && { ...params, ...own.params },
+    devices: (devices ?? own.devices) && { ...devices, ...own.devices },
+  };
+  return withHeir(withEntry(next, heir, stated(Object.entries(taken))), name!, heir, (quantity) =>
+    /\.[WL]$/.test(quantity),
+  );
+}
+
 /** The sheet without an entry, and without what only that entry needs (`remove`). */
 export function without(file: FileSheet, path: EntryPath): FileSheet {
-  const isTransistor = path[0] === 'transistors' && path.length === 2;
-  let next = isTransistor
-    ? withoutTransistor(file, path[1] as number)
-    : withEntry(file, path, undefined);
+  const [list, index] = path.length === 2 ? path : [];
+  let next =
+    list === 'transistors'
+      ? withoutTransistor(file, index as number)
+      : list === 'blocks'
+        ? withoutBlock(file, index as number)
+        : withEntry(file, path, undefined);
   const owned = fieldsOf(file)
     .filter((f) => isWithin(f.path, path))
     .map(({ path: way, field }) => ownName(file, way, field));

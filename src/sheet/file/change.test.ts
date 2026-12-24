@@ -43,6 +43,16 @@ function refused(change: Change): string {
   return change.refused;
 }
 
+/** The one change that a refusal offers instead, with the line that states it. */
+function fixOf(change: Change): { line: string; use: string; file: FileSheet } {
+  refused(change);
+  const { fixes = [] } = change as Extract<Change, { refused: string }>;
+  expect(fixes).toHaveLength(1);
+  const [{ line, use, file }] = fixes;
+  return { line, use, file: frozen(file) };
+}
+const hasFix = (change: Change): boolean => 'fixes' in change;
+
 const ota = (): FileSheet => frozen(example('five-transistor-ota'));
 
 const M1 = { name: 'M1', type: 'n', d: 'x', g: 'in', s: 'gnd', b: 'gnd' } as const;
@@ -513,6 +523,18 @@ describe('a line with one number', () => {
       sheet({ elements: [{ name: 'RL', kind: 'R', between: ['out', 'gnd'], value }] });
     expect(refused(typeEquation(by('V_out/I_d'), 'RL = 1k'))).toBe('RL is V_out/I_d already.');
     expect(refused(typeEquation(by(2000), 'RL = 1k'))).toBe('RL is 2\u00a0kΩ already.');
+
+    // The number can still take its place, as if it were typed in the field of the value.
+    expect(fixOf(typeEquation(set, 'CL = 10 pF'))).toEqual({
+      line: 'CL = 10 pF',
+      use: '10 pF',
+      file: made(typeValue(set, ['params', 0, 'value'], '10 pF')),
+    });
+    expect(fixOf(typeEquation(by('V_out/I_d'), 'RL = 1k')).file).toEqual(
+      made(typeValue(by('V_out/I_d'), ['elements', 0, 'value'], '1k')),
+    );
+    expect(hasFix(typeEquation(set, 'CL = 10 V'))).toBe(false);
+    expect(hasFix(typeEquation(set, 'pole = 10 MHz'))).toBe(false);
   });
 
   it('takes the place of an equation, with its label and its unit', () => {
@@ -696,6 +718,67 @@ describe('removing a transistor', () => {
   });
 });
 
+describe('removing a block', () => {
+  const inner = sheet({ transistors: [{ ...M1, name: 'ref' }], provides: ['ref.W', 'ref.L'] });
+  const a = {
+    ...{ name: 'a', ref: 'x', device: 'lvt', devices: { ref: 'hvt' }, note: 'left' },
+    ...{ ports: { vb: 'n1' }, params: { I_ref: 'I_ref_a', L_ref: 'L_a' } },
+  };
+  const b = { name: 'b', placed: 'a', ports: { vb: 'n2' } };
+  const file = sheet({
+    params: [
+      { name: 'I_ref_a', owner: 'choice', value: 1e-6 },
+      { name: 'L_a', owner: 'choice', value: 1e-6 },
+    ],
+    blocks: [a, b, { name: 'c', placed: 'a' }, { name: 'd', ref: 'x', params: { W: 'a.ref.W' } }],
+    transistors: [{ ...M1, L: 'a.ref.L', W: '2*a.ref.W', id: 'a.ref.id' }],
+    equations: [{ name: 'y', expr: 'a.ref.gm + a.ref.W' }],
+    sheets: [{ name: 'x', sheet: inner }],
+  });
+
+  it('gives its sheet, its values and its tables to the first copy, and the others follow', () => {
+    const next = made(remove(file, ['blocks', 0]));
+    expect(next).toEqual({
+      ...file,
+      params: [{ name: 'I_ref_b', owner: 'choice', value: 1e-6 }, file.params![1]],
+      blocks: [
+        {
+          ...{ name: 'b', ref: 'x', device: 'lvt', devices: { ref: 'hvt' } },
+          ...{ ports: { vb: 'n2' }, params: { I_ref: 'I_ref_b', L_ref: 'L_a' } },
+        },
+        { name: 'c', placed: 'b' },
+        { name: 'd', ref: 'x', params: { W: 'b.ref.W' } },
+      ],
+      // Both have one size, but each has its own current.
+      transistors: [{ ...M1, L: 'b.ref.L', W: '2*b.ref.W', id: 'a.ref.id' }],
+    });
+  });
+
+  it('leaves what a copy states itself', () => {
+    const own = { ...b, device: 'rf', params: { I_ref: 2e-6 } };
+    const two = sheet({ blocks: [a, own], sheets: file.sheets });
+    expect(made(remove(two, ['blocks', 0])).blocks).toEqual([
+      {
+        ...{ name: 'b', ref: 'x', device: 'rf', devices: a.devices, ports: b.ports },
+        params: { I_ref: 2e-6, L_ref: 'L_a' },
+      },
+    ]);
+  });
+
+  it('leaves a copy of a copy on the first block', () => {
+    const chain = sheet({ blocks: [a, b, { name: 'c', placed: 'b' }], sheets: file.sheets });
+    expect(made(remove(chain, ['blocks', 1])).blocks).toEqual([a, { name: 'c', placed: 'a' }]);
+  });
+
+  it('removes a copy alone, and the sheet with the last block of it', () => {
+    const one = made(remove(made(remove(file, ['blocks', 2])), ['blocks', 1]));
+    expect(one).toEqual({ ...file, blocks: [a, file.blocks![3]] });
+    const none = made(remove(made(remove(one, ['blocks', 1])), ['blocks', 0]));
+    expect([none.blocks, none.sheets]).toEqual([undefined, undefined]);
+    expect(none.transistors).toEqual(file.transistors);
+  });
+});
+
 describe('a line about headroom', () => {
   const line = 'headroom >= 50 mV';
   const file = sheet({ transistors: [M1, { ...M2, placed: 'M1' }] });
@@ -704,7 +787,6 @@ describe('a line about headroom', () => {
     const next = typeRequirement(file, line);
     expect(next).toMatchObject({ path: ['headroom'] });
     expect(made(next)).toEqual({ ...file, headroom: { min: 0.05, kind: 'critical' } });
-    expect(made(typeRequirement(file, 'headroom >= 2*V_t')).headroom!.min).toBe('2*V_t');
     const advisory = made(setKey(made(next), ['headroom', 'kind'], 'advisory'));
     for (const row of [undefined, ['headroom']])
       expect(made(typeRequirement(advisory, 'headroom >= 80 mV', row))).toEqual({
@@ -713,13 +795,33 @@ describe('a line about headroom', () => {
       });
   });
 
+  it('stands on either side of the line', () => {
+    const least = made(typeRequirement(file, 'headroom >= 2*V_t'));
+    expect(least.headroom!.min).toBe('2*V_t');
+    expect(made(typeRequirement(file, '2*V_t <= headroom'))).toEqual(least);
+    expect(made(typeRequirement(file, '50 mV <= headroom'))).toEqual(
+      made(typeRequirement(file, line)),
+    );
+    expect(made(typeRequirement(file, 'V_m <= M1.headroom'))).toEqual(
+      made(typeRequirement(file, 'M1.headroom >= V_m')),
+    );
+    expect(fixOf(typeRequirement(file, '2*V_t >= headroom'))).toMatchObject({
+      use: 'headroom >= 2*V_t',
+      file: least,
+    });
+  });
+
   it('is that of one transistor after its name', () => {
     const next = typeRequirement(file, 'M1.headroom >= 100 mV');
     expect(next).toMatchObject({ path: ['transistors', 0, 'headroom'] });
     expect(made(next).transistors![0]).toEqual({ ...M1, headroom: { min: 0.1, kind: 'critical' } });
-    expect(refused(typeRequirement(file, 'M2.headroom >= 100 mV'))).toBe(
-      'M2 has the headroom of M1. Write M1.headroom.',
-    );
+    const second = typeRequirement(file, 'M2.headroom >= 100 mV');
+    expect(refused(second)).toBe('M2 has the headroom of M1. Write M1.headroom.');
+    const line = 'M1.headroom >= 100 mV';
+    expect(fixOf(second)).toEqual({ line, use: line, file: made(next) });
+    expect(hasFix(typeRequirement(file, 'M2.headroom <= 100 mV'))).toBe(false);
+    const round = sheet({ transistors: [{ ...M1, placed: 'M1' }] });
+    expect(hasFix(typeRequirement(round, 'M1.headroom >= 100 mV'))).toBe(false);
     expect(refused(typeRequirement(file, 'M3.headroom >= 100 mV'))).toBe('This sheet has no M3.');
   });
 
@@ -727,6 +829,11 @@ describe('a line about headroom', () => {
     const low = 'Headroom needs a lower limit.';
     expect(refused(typeRequirement(file, 'headroom <= 50 mV'))).toBe(low);
     expect(refused(typeRequirement(file, 'headroom == 50 mV'))).toBe(low);
+    expect(fixOf(typeRequirement(file, 'headroom <= 50 mV'))).toEqual({
+      line,
+      use: line,
+      file: made(typeRequirement(file, line)),
+    });
     expect(refused(typeRequirement(file, 'headroom'))).toMatch(/Write a limit/);
     expect(refused(typeRequirement(file, 'headroom >= 5 A'))).toBe('5 A is not a number in V.');
   });
@@ -736,6 +843,9 @@ describe('a line about headroom', () => {
     const next = made(typeRequirement(own, line));
     expect(next.headroom).toBeUndefined();
     expect(next.checks).toMatchObject([{ lhs: 'headroom', rhs: 'headroom_min' }]);
+    expect(made(typeRequirement(own, '2*V_t <= headroom')).checks).toMatchObject([
+      { lhs: '2*V_t', op: '<=', rhs: 'headroom' },
+    ]);
   });
 
   it('takes the place of another requirement, and gives it up', () => {
@@ -1043,6 +1153,7 @@ describe('any change', () => {
           const change = changeOf(file, number);
           if ('refused' in change) {
             expect(change.refused).toMatch(/^\S.*\.$/);
+            for (const fix of change.fixes ?? []) expect(readSheet(fix.file).findings).toEqual([]);
             continue;
           }
           changes++;
