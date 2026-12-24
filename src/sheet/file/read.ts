@@ -9,6 +9,9 @@
 //
 // Pure; zero DOM.
 
+import { fingerFaults, type FingerFault } from '../fingers';
+import { andList } from '../../units';
+import { FINGERS } from '../../namespace';
 import type { QAWarning } from '../../types';
 import {
   isDrainOnSource,
@@ -21,6 +24,7 @@ import {
   type Statement,
   type TransistorLine,
   type UnsupportedPart,
+  FINGER,
 } from '../lines';
 import {
   FORMAT_VERSION,
@@ -62,7 +66,7 @@ import {
   type Shape,
 } from './form';
 import { sizesOf, withCopies } from './copies';
-import { LISTS_OF, listOf, refOf, type Lists } from './entries';
+import { LISTS_OF, at as valueAt, listOf, refOf, type Lists } from './entries';
 import { withJoinedNames, withReads } from './names';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
@@ -275,8 +279,12 @@ const headroom = ({ min, kind }: FileHeadroom): object => ({
   headroom: { min: said(min), ...lineKind(kind) },
 });
 
+const fingerWidth = (width: Expression): object => ({
+  [FINGER]: typeof width === 'number' ? width : said(width),
+});
+
 /** The quantities of a transistor that the calculation can start from. */
-const STATED: ReadonlySet<string> = new Set(['L', ...GIVENS_KEYS]);
+const STATED: ReadonlySet<string> = new Set(['L', FINGERS, ...GIVENS_KEYS]);
 
 const DESCRIBED = { label: APART, note: APART } as const;
 
@@ -315,6 +323,7 @@ const IN_LINES: {
     ...Object.fromEntries(QUANTITIES.map((q) => [q, APART])),
     ...{ d: APART, g: APART, s: APART, b: APART, placed: APART },
     type: 'polarity',
+    Wf: fingerWidth,
     headroom,
     testbench: APART,
     [BOTH_WAYS]: LATER,
@@ -351,6 +360,7 @@ const IN_LINES: {
     checks: APART,
     sheets: APART,
     metadata: APART,
+    Wf: fingerWidth,
     headroom,
     sigmas: LATER,
     goal: LATER,
@@ -532,7 +542,16 @@ function linesOfFile(
       return [q, { expr: said(value), written: said(value) }];
     });
     const [rest] = line<TransistorLine, FileTransistor>(t, IN_LINES.transistor);
-    return { ...rest, states: Object.fromEntries(states), entries: [] };
+    return { ...rest, states: withWidth(t.name, Object.fromEntries(states)), entries: [] };
+  };
+
+  /** The statements of a transistor with its width in place of its number of fingers, which gives the
+   *  width (fingersIn). One that states both has one statement too many, so it keeps both. */
+  const withWidth = (name: string, all: Record<string, Statement>): Record<string, Statement> => {
+    const { [FINGERS]: fingers, ...states } = all;
+    if (!fingers || states.W) return all;
+    const width = `(${fingers.written})*${joinProvide(name, FINGER)}`;
+    return { ...states, W: { expr: width, written: width, key: FINGERS } };
   };
 
   /** A line at the nodes of `t`, which has the sizes of `first`. */
@@ -658,7 +677,44 @@ function linesOfFile(
   };
 
   const lines = sheetLines(file, isBlock);
-  return { lines: isBlock ? lines : withCopies(lines), notYet, notInFile };
+  if (isBlock) return { lines, notYet, notInFile };
+  const whole = withCopies(lines);
+  // Two blocks can have one sheet, and the finger widths of a loop have one fault.
+  const told = new Set<string>();
+  const { written } = at(file);
+  for (const fault of fingerFaults(whole)) {
+    const path = pathOf(written as unknown as FileSheet, fault.at);
+    const id = fault.loop ? [...fault.loop].sort().join() : String(path);
+    // The count names a choice without a value.
+    if (fault.why === 'open' || !path || told.has(id)) continue;
+    told.add(id);
+    const entry = [...entries.values()].find((e) => String(e.path) === String(path.slice(0, -1)));
+    const place = keyOf(entry ?? at(file), String(path.at(-1)));
+    const message = fingerMessage(fault, String(valueAt(written, path)));
+    if (fault.why === 'find') notYet.push({ ...place, message });
+    else report(place, message);
+  }
+  return { lines: whole, notYet, notInFile };
+}
+
+/** What is wrong with a finger width that has no number. `said` is what the file says for it. */
+function fingerMessage({ of, why, loop = [] }: FingerFault, said: string): string {
+  const width = `The finger width of ${of || 'the sheet'}`;
+  switch (why) {
+    case 'find':
+      return `${width} can't be found yet. Type one.`;
+    case 'unknown':
+      return `${width} reads ${said}, and the sheet does not define it.`;
+    case 'loop':
+      return loop.length > 1
+        ? `${andList(loop)} take their finger width from each other. Type one of them.`
+        : `${width} is taken from itself. Type one.`;
+    default:
+      return (
+        `${width} selects a table, so it can't depend on a ${why}. ` +
+        `Type a number, or read a choice or the finger width of another transistor.`
+      );
+  }
 }
 
 /** The length and the width of each transistor in a block. The parent can read them, whatever the block
@@ -746,7 +802,7 @@ export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined
     const written = Object.keys(within[list] ?? {}).find((left) => said(left) === name);
     return [...path, list, written ?? name];
   }
-  if (list === 'headroom') return [...path, list];
+  if (list === 'headroom' || list === FINGER) return [...path, list];
   const index = indexIn(within, list, name);
   if (index < 0) return undefined;
   const keys = key === undefined ? [] : list === 'blocks' ? ['params', key] : [key];

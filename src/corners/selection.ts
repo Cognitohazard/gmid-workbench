@@ -10,7 +10,7 @@
 // Pure; zero DOM.
 
 import type { ConditionKey } from '../types';
-import { conditionKeyId, conditionKeyOf, sameCondition } from '../condition';
+import { conditionKeyId, sameCondition } from '../condition';
 import { rangePoints, type RangePoint, type SheetDoc } from '../sheet/types';
 import type { LinedSheet } from '../sheet/lines';
 import type { CharacterizedDevice } from './index';
@@ -72,7 +72,7 @@ export function baseOf(
 ): ConditionKey | undefined {
   if (selection.base) return selection.base;
   // A nominal condition more than one table claims is still where the nominal design is sized.
-  return device?.nominal ? conditionKeyOf(device.nominal.id) : device?.ambiguousAt;
+  return device?.nominal ?? device?.ambiguousAt;
 }
 
 /** The conditions the selection names, each once and in the selection's order (`'all'`: the

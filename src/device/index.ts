@@ -23,6 +23,7 @@ import {
 } from '../lookup';
 import { offHull } from '../grid';
 import { slopeEndAt, type SlopeEnd } from '../read';
+import { fingerWidthOf } from '../finger';
 import { UNIT_SPACE, formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
 import { CONSTANTS, MARGIN_SNAP_REL, thermalScalars } from '../constants';
@@ -130,6 +131,9 @@ export interface SizeResult {
   /** The sentence that says that the device is too narrow to be drawn, where it is. It is also in
    *  `warnings`. A design sheet leaves it out there, because its own check says it. */
   tooNarrow?: string;
+  /** The sentence that says that the device is narrower than one finger of the table, where it is and
+   *  can still be drawn. It is also in `warnings`. */
+  partFinger?: string;
   /**
    * The coordinates this sizing was asked for and the table does not hold: `l` (the length), `vgs`
    * (a gate voltage supplied rather than solved), each as one record of what was asked and what
@@ -585,6 +589,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
         `${formatQuantity(minWidth, 'm')}.`
       : undefined;
   if (tooNarrow) warnings.push(tooNarrow);
+  const finger = fingerWidthOf(q.table);
+  // One that can't be drawn is told so, and no more.
+  const partFinger =
+    !tooNarrow && finger !== undefined && W < finger * (1 - MARGIN_SNAP_REL)
+      ? `W of ${formatQuantity(W, 'm')} is less than one finger of the table, ` +
+        `${formatQuantity(finger, 'm')}, so the table describes a wider transistor.`
+      : undefined;
+  if (partFinger) warnings.push(partFinger);
   // Bound targets and sizing outputs win over anything reconstructed above; id_w is the
   // (width-invariant) current density; `w0` records the characterization width so a consumer
   // can refer an unknown pass-through column (not rescaled) by hand.
@@ -647,6 +659,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     warnings,
     unavailable,
     ...(tooNarrow ? { tooNarrow } : {}),
+    ...(partFinger ? { partFinger } : {}),
     fallbacks,
     readerNotes: notes,
     outside,

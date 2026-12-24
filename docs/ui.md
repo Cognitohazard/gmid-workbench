@@ -909,10 +909,10 @@ outside the table is read at the end of the table, and a line under its field sa
 
 **Each mark and each note stands at the value that it is about** (`notesAt`). A mark in the label of W
 says whether the size can be built from the table. A ✓ is a size inside the table, a ! is a width below
-the smallest width of the table, and a ✗ is a gm/ID above what the table reaches. The reason of a ! or a
-✗ is a line under the field. For example, a line under W says `W of 310 nm is below the smallest width
-of the table, 420 nm.` A typed value that this length does not reach turns its field red. The reason
-under it gives the range, for example `gm/ID is 40. At this L the table has 1.088 to 29.54.` (`outsideText`
+the smallest width of the table or below one finger of it, and a ✗ is a gm/ID above what the table
+reaches. The reason of a ! or a ✗ is a line under the field. For example, a line under W says `W of
+310 nm is below the smallest width of the table, 420 nm.` A typed value that this length does not
+reach turns its field red. The reason under it gives the range, for example `gm/ID is 40. At this L the table has 1.088 to 29.54.` (`outsideText`
 in `correct.ts`), and the next line gives the lengths that work. On many tables gm/g_ds falls again
 toward weak inversion, so one value can stand at several gate voltages. The reason then says `At this L,
 gm/gds rises and falls along VGS, so it does not set the operating point.` Where only such a curve
@@ -1014,7 +1014,8 @@ The second row of the window summarizes the data-quality checks (`.qa.sum` in `A
 one line, and it opens only on a click or a key, so the views start right under it. The closed line
 names the table on the screen in `--mono`, with the full name in its tooltip. It also gives the
 counts of the problems. If the line is too short, the device name gets shorter, but the counts never
-do.
+do. The finger width, where the device has several, stands after the name and never gets shorter
+either, as in `sky130_fd_pr… · 4 µm finger · tt` (`tableNameParts`).
 
 A clean table reads ✓ and `no warnings`. The closed line gives only the counts. A problem that
 repeats at several lengths counts once. The tooltip of the line says how the lengths fold, for
@@ -1067,7 +1068,17 @@ so the line that counts the points not drawn leaves those points out.
 ### Header chips
 
 A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does
-nothing on a click. A condition chip (`.chip.cond`) is a button that selects the condition on the
+nothing on a click. A device with tables of several finger widths has one entry for each of them in a
+menu, with the finger width in its name, such as `nch · 4 µm finger` (`fingerName`). Its chip in the
+header names all of them, such as `nch · 1, 4 µm finger`. The condition chips are those of the finger
+width on the screen, so a click on one never changes the finger width. A switch to another process
+shows the finger width nearest to the one on the screen.
+
+A sheet of the library has no field for a finger width. Where its device has tables of several, the
+message says only `Remove the tables of the other widths.`, because a message never asks for a field
+that the screen doesn't have.
+
+A condition chip (`.chip.cond`) is a button that selects the condition on the
 screen. A star marks the nominal condition, and a ring marks the condition on the screen
 (`.chip.cond.on`). The last chip, `…`, opens a menu with two actions. One makes the condition on
 the screen the nominal condition, or clears that choice. The other, `Conditions of every table…`,
@@ -1323,6 +1334,9 @@ The Picker has one primary button, which names its count and its condition, for 
 `Search 24 sheets at tt` (`Picker.svelte`). Until you designate a nominal condition, the button is
 disabled and gives that reason. A line beside it gives the bounds of each search, for example
 `each sheet: 1500 ms or 200 evaluations, from Settings`. A button on that line opens those settings.
+
+A sheet that is not searched has its reason above the list. Sheets with the same reason share one
+line, which names them, or says `No circuit is searched.` where it is all of them.
 
 Under each target that you type, a `critical` box says if the search must reach it. A target starts
 as critical, and the input noise starts as advisory. The box replaces the kind that the library sheet
@@ -1670,7 +1684,9 @@ supply voltage, and you can remove one. The screen opens on new files before the
 and it opens again on the tables that the bench holds.
 
 The rows are grouped by the process that their file declares. Each row shows the file, the
-process, the device, the polarity and the value in each dimension. It ends with a count of the
+process, the device, the polarity and the value in each dimension. Where a device has tables of
+several finger widths, a column `Finger` gives that of each file, and it can't be typed over
+(`rowFingers`). Two files at one condition then don't look like doubles. The row ends with a count of the
 data-quality findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`).
 A click on the count lists the findings under the row, each with the code of its rule. A file that
 is not imported has a line of its own, which names the file, the lines or the column at fault, and

@@ -10,7 +10,7 @@
 // Zero DOM.
 
 import { LOGIC_WORDS } from '../../expr';
-import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
+import { BASE_QUANTITIES, DERIVED_QUANTITIES, FINGERS } from '../../namespace';
 import { BINDABLE } from '../../device';
 import {
   CHECK_OPS,
@@ -113,6 +113,9 @@ interface Placement extends Described {
  */
 export interface FileSized extends Placement {
   device?: string;
+  /** The width of one finger [m], in place of the one that the sheet states: a number, a choice or the
+   *  finger width of another transistor, `M1.Wf`. It selects the table. */
+  Wf?: Expression;
   /** Saturation where it is left out. */
   region?: Region | 'none';
   diode?: boolean;
@@ -226,6 +229,8 @@ export interface FileSheet {
   transistors?: FileTransistor[];
   elements?: (FileElement | FileUnsupported)[];
   equations?: FileEquation[];
+  /** The finger width of every transistor in the sheet and in its blocks that states none. */
+  Wf?: Expression;
   headroom?: FileHeadroom;
   /** The number of sigmas of the mismatch at which each critical requirement must hold. Without it, the
    *  sheet is calculated without mismatch. One that is used as a block takes that of the sheet around
@@ -395,6 +400,8 @@ const orFind = ({ is, ...value }: Single): Single => ({
   is: (x) => x === FIND || is(x),
 });
 const EXPRESSION = withQuantities('a number or an expression', (x) => isNumber(x) || isName(x));
+/** The reader says which expressions can be one (fingerFaults), and that the tool can't find one yet. */
+const FINGER_WIDTH = orFind(EXPRESSION);
 const PROVIDED = withQuantities('a name', isName);
 const MARK: Single = { takes: 'true or false', is: (x) => typeof x === 'boolean' };
 const PORT: Single = {
@@ -483,6 +490,7 @@ export const QUANTITIES: readonly string[] = [
   ...new Set([
     'L',
     'W',
+    FINGERS,
     'gm_id',
     'id',
     'gm',
@@ -520,15 +528,18 @@ export const TRANSISTOR_KEYS: Table<FileSized> = {
   diode: MARK,
   [BOTH_WAYS]: MARK,
   testbench: MARK,
+  Wf: FINGER_WIDTH,
   headroom: HEADROOM,
   simplifications: SIMPLIFICATIONS,
   note: TEXT,
 };
 
 const SIZED: EntryKind = (() => {
-  const { headroom, simplifications, note, ...first } = TRANSISTOR_KEYS;
+  const { Wf, headroom, simplifications, note, ...first } = TRANSISTOR_KEYS;
   const states = Object.fromEntries(QUANTITIES.map((q) => [q, EXPRESSION]));
-  return { noun: 'transistor', keys: { ...first, ...states, headroom, simplifications, note } };
+  const { L, ...others } = states;
+  const keys = { ...first, L, Wf, ...others, headroom, simplifications, note };
+  return { noun: 'transistor', keys };
 })();
 
 const ELEMENT = kind<FileElement>('component', {
@@ -647,6 +658,7 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
     list: { entry: (e) => (e.kind === 'unsupported' ? UNSUPPORTED : ELEMENT) },
   },
   equations: { list: EQUATION },
+  Wf: FINGER_WIDTH,
   headroom: HEADROOM,
   sigmas: SIGMAS,
   checks: { list: CHECK },

@@ -5,11 +5,12 @@
 // conventions into magnitudes, recording the polarity that was applied.
 
 import type { Axis, DeviceTable, Grid, Polarity, QAWarning, AnyTable, TableMeta } from '../types';
-import type { CharacterizedDevice } from '../corners';
-import { conditionOf, tableTempC } from '../condition';
+import type { CharacterizedDevice, ConditionKey } from '../corners';
+import { conditionOf, extraScalar, tableTempC } from '../condition';
+import { FINGER_WIDTH, byFinger, fingerName, fingerWidthOf } from '../finger';
 import {
   axisSignature,
-  extraScalar,
+  fingersOf,
   deviceIdentityOf,
   pdkOf,
   sameCondition,
@@ -845,6 +846,7 @@ export function validate(table: DeviceTable): QAWarning[] {
     ...unsetFindings(table),
     ...unreadableHeaders(table),
     ...netlistLines(table),
+    ...unreadFinger(table),
     ...smallestWidth(table),
     ...idSign(table),
   );
@@ -1275,9 +1277,28 @@ const netlistLines = (table: DeviceTable): QAWarning[] =>
     location: key,
   }));
 
-/** A smallest width above the width that the table was simulated at: the simulated device could then
- *  not be drawn, so one of the two headers is wrong. */
-function smallestWidth({ meta: { W, minWidth } }: DeviceTable): QAWarning[] {
+/** A finger width that cannot be read. The width of the whole transistor then stands in for it. */
+function unreadFinger(table: DeviceTable): QAWarning[] {
+  const said = extraScalar(table, FINGER_WIDTH);
+  if (said === undefined || Number(said) > 0) return [];
+  return [
+    {
+      rule: 'unreadable-header',
+      severity: 'warning',
+      message:
+        `its # ${FINGER_WIDTH}: header reads "${said}", which could not be read — it should be a ` +
+        `number of metres above zero (4e-6, not 4u); it is kept as written, so the table counts as ` +
+        `that of a transistor with one finger`,
+      location: FINGER_WIDTH,
+    },
+  ];
+}
+
+/** A smallest width above the finger width that the table was simulated at: the simulated device could
+ *  then not be drawn, so one of the two headers is wrong. */
+function smallestWidth(table: DeviceTable): QAWarning[] {
+  const { minWidth } = table.meta;
+  const W = fingerWidthOf(table);
   if (W === undefined || minWidth === undefined || minWidth <= W) return [];
   return [
     {
@@ -1285,7 +1306,7 @@ function smallestWidth({ meta: { W, minWidth } }: DeviceTable): QAWarning[] {
       severity: 'warning',
       message:
         `its # min_width: header gives ${formatQuantity(minWidth, 'm')}, which is above the ` +
-        `width of the simulated device, ${formatQuantity(W, 'm')} — that device could not be ` +
+        `finger width of the simulated device, ${formatQuantity(W, 'm')} — that device could not be ` +
         `drawn, so check both headers`,
       location: 'min_width',
     },
@@ -1373,16 +1394,33 @@ function axisSummary(axis: Axis): string {
  * defect — and gating on it would refuse valid data.
  */
 export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
-  const out: QAWarning[] = [];
-  const conditions = f.conditions;
+  const widths = byFinger(f.conditions);
+  const loaded = fingersOf(f);
+  return [
+    ...widths.flatMap(({ width, tables }) =>
+      validateFinger(fingerName(f.device, width, loaded), tables, f.duplicates),
+    ),
+    ...provenance(f),
+  ];
+}
 
-  for (const key of f.duplicates) {
+/** The checks across the tables of one finger width. A design reads the tables of each width by
+ *  themselves, so two widths can hold different sweeps. `device` names the tables. */
+function validateFinger(
+  device: string,
+  conditions: readonly AnyTable[],
+  duplicates: readonly ConditionKey[],
+): QAWarning[] {
+  const out: QAWarning[] = [];
+
+  for (const key of duplicates) {
     const n = conditions.filter((t) => sameCondition(conditionKeyOf(t.id), key)).length;
+    if (n < 2) continue;
     const label = conditionLabel(key);
     out.push({
       rule: 'device-duplicate-condition',
       severity: 'error',
-      message: `${n} loaded tables claim "${f.device}" at ${conditionText(key)} — nothing evaluates at an ambiguous condition; remove all but one of them, or replace it explicitly`,
+      message: `${n} loaded tables claim "${device}" at ${conditionText(key)} — nothing evaluates at an ambiguous condition; remove all but one of them, or replace it explicitly`,
       location: label,
     });
   }
@@ -1393,8 +1431,8 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
     out.push({
       rule: 'device-axes',
       severity: 'error',
-      message: `conditions of "${f.device}" sweep different axes — ${describe(axisSets)} — a design fixed on one is not fixed on the other`,
-      location: f.device,
+      message: `conditions of "${device}" sweep different axes — ${describe(axisSets)} — a design fixed on one is not fixed on the other`,
+      location: device,
     });
   } else {
     // Compared on the sample points themselves, reported as ranges: two sweeps can share
@@ -1407,22 +1445,10 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
       out.push({
         rule: 'device-sweep-range',
         severity: 'warning',
-        message: `conditions of "${f.device}" were swept over different ranges, step sizes or sample points — ${describe(byFact(conditions, (t) => t.grid.axes.map(axisSummary).join(' | ')))} — each table is read as imported, so an operating point reachable at one condition may be out of range at another`,
-        location: f.device,
+        message: `conditions of "${device}" were swept over different ranges, step sizes or sample points — ${describe(byFact(conditions, (t) => t.grid.axes.map(axisSummary).join(' | ')))} — each table is read as imported, so an operating point reachable at one condition may be out of range at another`,
+        location: device,
       });
     }
-  }
-
-  const widths = byFact(conditions, (t) =>
-    t.meta.W === undefined ? '' : t.meta.W.toExponential(3),
-  );
-  if (widths.size > 1) {
-    out.push({
-      rule: 'device-width',
-      severity: 'warning',
-      message: `conditions of "${f.device}" were characterized at different widths — ${describe(widths)} — sizing rescales from each table's own width, so compare the sized results, not the raw columns`,
-      location: f.device,
-    });
   }
 
   // Non-axis columns only: the grid materializes every axis as a column too, and an axis
@@ -1445,15 +1471,24 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
       rule: 'device-quantities',
       severity: 'warning',
       message:
-        `conditions of "${f.device}" carry different quantity columns — ${describe(columns)} — ` +
+        `conditions of "${device}" carry different quantity columns — ${describe(columns)} — ` +
         `author math that reads a column one of them lacks goes na at that condition` +
         (noise.size > 1
           ? `, and the thermal-noise figures fall back where a column they read is missing ` +
             `(noise: ${describe(noise)})`
           : ''),
-      location: f.device,
+      location: device,
     });
   }
+
+  return out;
+}
+
+/** Whether the tables of a device can be of one device, by where they come from. */
+function provenance(f: CharacterizedDevice): QAWarning[] {
+  const out: QAWarning[] = [];
+  const { conditions } = f;
+  if (conditions.length < 2) return out;
 
   // Provenance says two different things depending on whether the process namespace is
   // declared. Undeclared, it is the only evidence about IDENTITY — whether these tables are
@@ -1463,16 +1498,16 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
   // and any undeclared member means its membership was INFERRED, which is exactly when the
   // identity evidence must stay visible, whichever file the user happened to import first.
   if (conditions.some((t) => pdkOf(t) === '')) {
-    const provenance = byFact(conditions, (t) =>
+    const origins = byFact(conditions, (t) =>
       [extraScalar(t, 'source') ?? '', t.meta.simulator ?? '', t.meta.date ?? '']
         .filter((s) => s !== '')
         .join(' / '),
     );
-    if (provenance.size > 1) {
+    if (origins.size > 1) {
       out.push({
         rule: 'device-provenance',
         severity: 'warning',
-        message: `"${f.device}" was grouped by device name alone and its conditions record different provenance — ${describe(provenance)} — declare "# pdk:" in the exports to confirm these are one device or to separate them`,
+        message: `"${f.device}" was grouped by device name alone and its conditions record different provenance — ${describe(origins)} — declare "# pdk:" in the exports to confirm these are one device or to separate them`,
         location: f.device,
       });
     }

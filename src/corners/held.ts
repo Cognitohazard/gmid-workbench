@@ -16,10 +16,10 @@ import {
 } from '../sheet';
 import { cornerCheckDoc } from '../sheet/coverage';
 import { openCircuit, type Circuit } from '../sheet/circuit';
-import { channelLookup, evaluateLines } from '../sheet/eval';
+import { boundTo, evaluateLines } from '../sheet/eval';
+import { fingerOf, withFingers } from '../sheet/fingers';
 import { belowOf, isLine, mapMembers, type LinedSheet } from '../sheet/lines';
 import { devicesOf } from '../sheet/devices';
-import { bindDeclaredPolarity } from '../sheet/polarity';
 import { openedSheet } from '../sheet/resolve';
 import { atRangeEnd } from '../sheet/sized';
 import { hasDesign } from '../sheet/states';
@@ -66,11 +66,7 @@ function holdDesign(
   settings: HeldOptions['settings'],
 ): HeldDesign {
   const held = cornerCheckDoc(doc, sized);
-  const bound = bindDeclaredPolarity(
-    withoutRange(held.doc),
-    primary?.meta.polarity?.device,
-    channelLookup(resolve, primary),
-  ).doc;
+  const bound = boundTo(withoutRange(held.doc), primary, resolve).doc;
   const tables = new Map<string, DeviceTable>();
   for (const [device, { table }] of devicesOf(bound, { table: primary }, resolve))
     if (table) tables.set(device, table);
@@ -78,8 +74,10 @@ function holdDesign(
   const own = (d: LinedSheet, path: string): LinedSheet =>
     mapMembers(d, (b) => {
       if (!belowOf(b)) return b;
-      const device = childPath(path, b.name);
-      return isLine(b) ? { ...b, device } : { ...b, device, doc: b.doc && own(b.doc, device) };
+      const at = childPath(path, b.name);
+      // A block has no table where only its transistors state their finger widths.
+      const device = isLine(b) || tables.has(at) ? at : undefined;
+      return isLine(b) ? { ...b, device } : { ...b, device, doc: b.doc && own(b.doc, at) };
     });
   const sheet = own(bound, '');
   return { sheet, tables, complete: held.unrecorded.length === 0, settings };
@@ -134,14 +132,15 @@ export function heldAt(
   const at = (k: ConditionKey): ConditionRun => runs.find((r) => sameCondition(r.key, k))!;
   const [run, sized] = [at(key), at(base)];
   if (!sized.result?.items || !hasDesign(sized.result.items)) return { run, sized };
+  const sheet = openedSheet(doc, refs).doc;
   return {
     run,
     sized,
     design: holdDesign(
-      openedSheet(doc, refs).doc,
+      sheet,
       sized.result,
-      valuesOf(tableAt(primaryDevice, key)),
-      projectingResolver(deviceOf, key),
+      valuesOf(tableAt(primaryDevice, key, fingerOf(withFingers(sheet)))),
+      projectingResolver(deviceOf, key, primaryDevice),
       settings,
     ),
   };

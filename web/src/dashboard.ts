@@ -3,6 +3,10 @@
 // per family value, at the shared operating-point bias. The canonical preset is the
 // classic gm/ID design set, auto-built for whatever device loads.
 import {
+  byFinger,
+  deviceUidOf,
+  fingerPart,
+  fingerWidthOf,
   plottableQuantities,
   metaScalars,
   fixTable,
@@ -118,10 +122,27 @@ export function reduceForSizing(
 }
 
 /** A loaded device's display identity — `device · corner · temp °C`, each field its file did not
- *  declare marked `(assumed)` (TableMeta.filled). Human-readable but NOT unique (two
- *  metadata-less or same-corner imports can collide), so it is for DISPLAY only. */
-export function deviceKey(t: AnyTable): string {
-  return [assumed(t, 'device', t.id.device), tableConditionText(t)].filter(Boolean).join(' · ');
+ *  declare marked `(assumed)` (TableMeta.filled). Where the tables `among` it are of several finger
+ *  widths of the device, it names its own. Human-readable but NOT unique (two metadata-less or
+ *  same-corner imports can collide), so it is for DISPLAY only. */
+export function deviceKey(t: AnyTable, among: readonly AnyTable[] = []): string {
+  const device = deviceNameOf(t, among, assumed(t, 'device', t.id.device));
+  return [device, tableConditionText(t)].filter(Boolean).join(' · ');
+}
+
+/** The name of the device of a table, with the finger width where the tables `among` it are of
+ *  several. */
+export const deviceNameOf = (t: AnyTable, among: readonly AnyTable[], name = t.id.device): string =>
+  [name, fingerOf(t, among)].filter(Boolean).join(' · ');
+
+/** The finger width of a table, where the tables `among` it are of several of its device. */
+function fingerOf(t: AnyTable, among: readonly AnyTable[]): string {
+  const uid = deviceUidOf(t);
+  const loaded = byFinger(among.filter((o) => deviceUidOf(o) === uid));
+  return fingerPart(
+    fingerWidthOf(t),
+    loaded.flatMap(({ width }) => width ?? []),
+  );
 }
 
 /** A table as the QA strip names it: its device, the process it declares (`# pdk:`) and its
@@ -132,21 +153,25 @@ export function tableName(t: AnyTable): string {
   return [device, rest].filter(Boolean).join(' · ');
 }
 
-/** tableName in two parts: the device, and what follows it (the process and the condition), so a
- *  line too narrow for both can let the device give way and keep what tells the tables apart. */
-export function tableNameParts(t: AnyTable): { device: string; rest: string } {
+/** tableName in two parts: the device, and what follows it (the finger width, the process and the
+ *  condition), so a line too narrow for both can let the device give way and keep what tells the tables
+ *  apart. */
+export function tableNameParts(
+  t: AnyTable,
+  among: readonly AnyTable[] = [],
+): { device: string; rest: string } {
   return {
     device: assumed(t, 'device', t.id.device),
-    rest: [pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
+    rest: [fingerOf(t, among), pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
   };
 }
 
 /** Each table's name (tableName), told apart where two read the same: two tables that claim the
- *  same device, process and condition (a duplicate QA reports) each add their place on the bench,
- *  so no two names on screen read the same. */
+ *  same device, finger width, process and condition (a duplicate QA reports) each add their place on
+ *  the bench, so no two names on screen read the same. */
 export function tableNames(ts: readonly AnyTable[]): { device: string; rest: string }[] {
-  const parts = ts.map(tableNameParts);
-  const names = ts.map(tableName);
+  const parts = ts.map((t) => tableNameParts(t, ts));
+  const names = parts.map(({ device, rest }) => [device, rest].join(' · '));
   const seen = new Map<string, number>();
   for (const n of names) seen.set(n, (seen.get(n) ?? 0) + 1);
   return parts.map((p, i) =>

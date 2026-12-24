@@ -69,7 +69,14 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
+import {
+  endEntryNotWellFormed,
+  holdWaitsOn,
+  isFingerProblem,
+  pointerTo,
+  rootsFirst,
+  verdictOf,
+} from './states';
 import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
 import type { StructureFinding, StructureProblem } from './gate';
@@ -1575,14 +1582,16 @@ function statementFalseText(d: StatementFalseData): Line[] {
   ];
 }
 
-function notReadText(d: NotReadData): Line[] {
+function notReadText(d: NotReadData, ref?: ItemRef): Line[] {
   // A device with no table to size on: what is wrong with it, as the verdict says it.
-  if (d.device)
-    return [
-      upperFirst(
-        t`${UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device.candidates)[0]}.`,
-      ),
-    ];
+  if (d.device) {
+    // A transistor is named by its name alone, and no block.
+    const who =
+      ref && (ref.kind === 'sheet' && ref.path.length ? [blockSegment(ref.path)] : itemName(ref));
+    const has = who && t`${who} has`;
+    const [why] = UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), { ...d.device, has });
+    return [upperFirst(t`${why}.`)];
+  }
   const where = d.where.replace(/"/g, '');
   if (d.why === 'format' && d.field) return keyLines(keyHolder(d), d.field);
   const reason =
@@ -3179,7 +3188,7 @@ export function textOf(f: Finding, ref?: ItemRef): FindingText {
 function linesOf(c: Cause, ref?: ItemRef): Line[] {
   switch (c.kind) {
     case 'not-read':
-      return notReadText(c.data);
+      return notReadText(c.data, ref);
     case 'not-supported':
       return [
         ...(ref ? [t`${notSupported([ref])}.`] : []),
@@ -3337,7 +3346,7 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
 };
 
 function notReadFix(d: NotReadData): Line | undefined {
-  if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device.candidates)[1];
+  if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device)[1];
   const where = d.where.replace(/"/g, '');
   if (d.why === 'format')
     switch (d.field?.problem) {
@@ -3552,7 +3561,7 @@ export const noTableMessage = (
   block: string | undefined,
   d: Omit<NonNullable<NotReadData['device']>, 'binding'>,
 ): string => {
-  const [why, fix] = UNRESOLVED_TEXT[d.problem](nm(d.name), d.candidates);
+  const [why, fix] = UNRESOLVED_TEXT[d.problem](nm(d.name), d);
   const what =
     block === undefined
       ? t`The device of this sheet is not sized`
@@ -3575,6 +3584,11 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
       return t`the tables of ${n} do not sweep the same axes`;
     case 'other-type':
       return t`${n} has a table of the other channel type`;
+    case 'finger-open':
+    case 'several-fingers':
+      return t`${n} has no finger width`;
+    case 'finger-not-loaded':
+      return t`${n} has no table for its finger width`;
   }
 };
 
@@ -3945,7 +3959,7 @@ export function stopClause(s: SampleStop): Line | undefined {
   const [f] = stopRoots(s);
   if (!f) return undefined;
   const d = unresolvedDevice(f);
-  return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d.candidates)[0] : failedClause(f);
+  return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d)[0] : failedClause(f);
 }
 
 /** The text of each item that a sample without a design rests on, with its fix. */
@@ -4005,29 +4019,17 @@ export function verdictText(
   // A block whose device has no table to size on: one clause for each device and reason, naming
   // every block sized on it and the one fix. What follows from those blocks is withheld, and says
   // so in its own list; it names no fix of its own.
-  const unresolved = new Map<
-    string,
-    {
-      device: string;
-      problem: UnresolvedDevice;
-      blocks: string[];
-      candidates?: readonly string[];
-    }
-  >();
+  const unresolved = new Map<string, { of: Unresolved; blocks: string[] }>();
   for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
     const d = unresolvedDevice(f);
     if (!d) continue;
-    const k = `${d.problem}\u0000${d.name}`;
-    const at = unresolved.get(k) ?? {
-      device: d.name,
-      problem: d.problem,
-      blocks: [] as string[],
-      ...(d.candidates ? { candidates: d.candidates } : {}),
-    };
+    const k = `${d.problem}\u0000${d.name}\u0000${d.finger ?? ''}`;
+    const at = unresolved.get(k) ?? { of: d, blocks: [] };
     at.blocks.push(f.path.join('.'));
     unresolved.set(k, at);
   }
-  for (const { device, problem, blocks, candidates } of unresolved.values()) {
+  for (const { of, blocks } of unresolved.values()) {
+    const { problem } = of;
     // The sheet's own device has no block path: it is "this sheet", said first.
     const own = blocks.includes('');
     const named = blocks.filter((b) => b !== '');
@@ -4037,14 +4039,13 @@ export function verdictText(
         : named.length
           ? t`block ${nm(named[0])}`
           : t``;
-    const which = own
-      ? named.length
-        ? t`this sheet and ${blockWords} are`
-        : t`this sheet is`
-      : named.length > 1
-        ? t`${blockWords} are`
-        : t`${blockWords} is`;
-    const [why, fix] = UNRESOLVED_TEXT[problem](nm(device), candidates, blocks.length);
+    const who = own ? (named.length ? t`this sheet and ${blockWords}` : t`this sheet`) : blockWords;
+    const which = blocks.length > 1 ? t`${who} are` : t`${who} is`;
+    const [why, fix] = UNRESOLVED_TEXT[problem](nm(of.name), {
+      ...of,
+      blocks: blocks.length,
+      has: blocks.length > 1 ? t`${who} have` : t`${who} has`,
+    });
     // A block that declares a type no single loaded device has is not sized on any: it declares it.
     const typed = problem === 'no-type' || problem === 'unchosen';
     const rel = typed
@@ -4052,10 +4053,12 @@ export function verdictText(
         ? t`${blockWords} declare that type`
         : t`${blockWords} declares that type`
       : t`${which} sized on it`;
+    // What is wrong with a finger width names its transistors already.
+    const what = isFingerProblem(problem) ? why : t`${why}, and ${rel}`;
     lines.push(
       lead
-        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${why}, and ${rel}. ${fix}`
-        : upperFirst(t`${why}, and ${rel}. ${fix}`),
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${what}. ${fix}`
+        : upperFirst(t`${what}. ${fix}`),
     );
   }
   if (v.verdict === 'undetermined')
@@ -4151,20 +4154,16 @@ export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined
 };
 
 /** The device a failed block names that gives no table here, and why (NotReadData.device). */
-export const unresolvedDevice = (f: {
-  readonly cause: Cause;
-}):
-  | {
-      readonly name: string;
-      readonly problem: UnresolvedDevice;
-      readonly candidates?: readonly string[];
-    }
-  | undefined => (f.cause.kind === 'not-read' ? f.cause.data.device : undefined);
+export const unresolvedDevice = (f: { readonly cause: Cause }): Unresolved | undefined =>
+  f.cause.kind === 'not-read' ? f.cause.data.device : undefined;
+
+/** A device that gives no table, and why. */
+type Unresolved = Omit<NonNullable<NotReadData['device']>, 'binding'>;
 
 /** What a device that gives no table is, and its one fix, as the condition issue says them. */
 const UNRESOLVED_TEXT: Record<
   UnresolvedDevice,
-  (device: Segment, candidates?: readonly string[], blocks?: number) => [Line, Line]
+  (device: Segment, of: UnresolvedOf) => [what: Line, fix: Line]
 > = {
   'not-loaded': (d) => [t`no table of ${d} is loaded`, t`Load a table of ${d}.`],
   // A block that declares its channel type and names no device: the device is "a p-channel
@@ -4173,18 +4172,51 @@ const UNRESOLVED_TEXT: Record<
     t`no ${d} is loaded`,
     t`Load a ${d.text.replace(/ device( of this process)?$/, '')} table.`,
   ],
-  unchosen: (d, candidates = [], blocks = 1) => [
+  unchosen: (d, { candidates = [], blocks = 1 }) => [
     t`more than one ${d} is loaded`,
     t`Bind ${blocks > 1 ? 'them' : 'it'} to one of: ${andLines(candidates.map((c) => [nm(c)]))}.`,
   ],
   'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),
   ambiguous: (d) => deviceProblemText('ambiguous', d, t`this condition`),
   incompatible: (d) => deviceProblemText('incompatible', d, t`this condition`),
-  'other-type': (d, _, blocks = 1) => [
+  'other-type': (d, { blocks = 1 }) => [
     t`the table of ${d} is of the other channel type`,
     t`Give ${blocks > 1 ? 'them' : 'it'} a device of ${blocks > 1 ? 'their' : 'its'} own channel type.`,
   ],
+  'finger-open': fingerProblemText,
+  'several-fingers': (d, of) => fingerProblemText(d, of, false),
+  'finger-not-loaded': fingerProblemText,
 };
+
+/** What the text of a device that gives no table reads beside its name. */
+interface UnresolvedOf extends Pick<Unresolved, 'candidates' | 'finger'> {
+  /** How many blocks are on the device. */
+  readonly blocks?: number;
+  /** The blocks that the finger width is about, with the verb. */
+  readonly has?: Line;
+}
+
+/** Why no table is that of the finger width of some transistors, and the fix. `hasKey` says whether the
+ *  format of the sheet has a key for a finger width. */
+export function fingerProblemText(
+  device: Segment,
+  { candidates = [], finger, has = t`it has` }: UnresolvedOf,
+  hasKey = true,
+): [what: Line, fix: Line] {
+  const loaded = t`${device} has tables for ${andLines(candidates.map((c) => t`${c}`))}`;
+  if (finger === undefined)
+    return [
+      t`${has} no finger width, and ${loaded}`,
+      hasKey
+        ? t`Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.`
+        : t`Remove the tables of the other widths.`,
+    ];
+  const width = quantityText(finger, 'm');
+  return [
+    t`${has} a finger width of ${width}, and ${loaded}`,
+    t`Load tables of ${device} for ${width}, or type a finger width that is loaded.`,
+  ];
+}
 
 /** What is wrong with a loaded device at a condition (`at`), and its one fix: the one wording the
  *  verdict (verdictText) and the condition issue (conditionIssueText) both give. Any number of

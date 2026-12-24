@@ -23,6 +23,7 @@
     type Process,
     UNDECLARED,
   } from './processswitch';
+  import { shownAt } from './families';
 
   interface Props {
     processes: readonly Process[];
@@ -140,7 +141,7 @@
   }
   /** What a candidate's table holds, as the design shows it: its length and drain-voltage spans. */
   function holds(f: CharacterizedDevice): string {
-    const t = f.nominal ?? f.conditions[0];
+    const t = shownAt(f, f.nominal, undefined) ?? f.conditions[0];
     if (!t) return '';
     const span = (axis: string, word: string, unit: string): string => {
       const s = axisSpan(t, axis);

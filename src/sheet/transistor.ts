@@ -14,6 +14,8 @@ import {
   engineNameReason,
   passthroughKeys,
   passthroughName,
+  FINGERS,
+  fingersIn,
 } from '../namespace';
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
@@ -21,7 +23,8 @@ import { offHull } from '../grid';
 import { beyondHeld, lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
-import { inNamesOfSheet, type TransistorLine } from './lines';
+import { fingerWidthOf } from '../finger';
+import { fingerOn, inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
 import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
@@ -526,17 +529,21 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
+    ...(res.partFinger
+      ? { partFinger: { table: table.id.device, finger: fingerWidthOf(table)! } }
+      : {}),
     ...(passthrough.length ? { passthrough } : {}),
     ...reportOn(table, at, res.readerNotes.length > 0),
   };
   // The notes about fallback forms are a fact about the table, like `noise`, so they are carried
   // beside it on the report, once per device rather than once per warning list. So are the readout
   // figures it could not compute, which a sheet reads only where it names them. A width that is too
-  // small fails the check that the engine adds.
+  // small fails the check that the engine adds. A run names every transistor below one finger once.
   const fellBack = new Set([
     ...res.fallbacks.map(fallbackMessage),
     ...res.unavailable,
     ...(res.tooNarrow ? [res.tooNarrow] : []),
+    ...(res.partFinger ? [res.partFinger] : []),
     ...res.readerNotes.map((n) => n.note),
   ]);
   return {
@@ -544,6 +551,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     quantities: {
       ...quantities,
       ...placeRead(line, at, stated),
+      ...fingersOf(line, table, res.W),
       ceiling: res.ceiling,
       feasible: res.feasible ? 1 : 0,
     },
@@ -578,6 +586,12 @@ function placeRead(
   return { L, ...(vds === undefined ? {} : { vds }), ...(vsb === undefined ? {} : { vsb }) };
 }
 
+/** The number of fingers of a transistor as a quantity of it, where a sheet reads it. */
+const fingersOf = (line: TransistorLine, table: DeviceTable, W: number): Record<string, number> => {
+  const Wf = isQuantity(line, FINGERS) ? fingerOn(line, table) : undefined;
+  return Wf === undefined ? {} : { [FINGERS]: fingersIn(W, Wf) };
+};
+
 /** What the report of a sized transistor says about its table, which owes notes to its readers where
  *  `noted` is set, and about its bias point. */
 function reportOn(
@@ -610,7 +624,14 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
   for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
-  Object.assign(quantities, { W, w0: W0, vgs, id: 0, ...placeRead(line, at, stated) });
+  Object.assign(quantities, {
+    W,
+    w0: W0,
+    vgs,
+    id: 0,
+    ...placeRead(line, at, stated),
+    ...fingersOf(line, table, W),
+  });
   const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
   if (perturbed) quantities[perturbed.key] *= perturbed.factor;
   const sized = { ok: true, W, L: at.L, W0, vgs, id: 0, ...(perturbed ? { perturbed } : {}) };
@@ -785,6 +806,7 @@ export function tableNames(
     ...selector,
     ...(folded ? ['vds'] : []),
     ...(inNamesOfSheet(line) ? ['L', 'vds', 'vsb'] : []),
+    ...Object.keys(fingersOf(line, table, NaN)),
   ]);
   const columns = new Map<string, string | undefined>();
   const notes: QAWarning[] = [];
