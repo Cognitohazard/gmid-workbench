@@ -75,6 +75,7 @@ import {
 } from './form';
 import { meanVoltage, nodeVoltage, withDots, withJoinedNames, withNames, withSizes } from './names';
 import { currentCount, equalHalves, heldBySource, loopPorts, nodeValues } from './nodevoltages';
+import { withNewNames, type OldNames, type Renamed } from './oldnames';
 import { readSheet } from './read';
 
 // ---------------------------------------------------------------------------------------------
@@ -138,6 +139,8 @@ export interface ConversionReport {
   readonly removed: readonly Removed[];
   readonly toSet: readonly ToSet[];
   readonly sweeps: readonly Sweep[];
+  /** What has a new name, because the new file can't have the old one. */
+  readonly renamed: readonly (Renamed & { readonly sheet?: string })[];
 }
 
 export interface Converted {
@@ -152,7 +155,7 @@ export interface Converted {
  * converted as if it were used alone. A file of this format comes back as it is.
  */
 export function convertSheet(raw: unknown, options: ConvertOptions = {}): Converted {
-  const report = { removed: [], toSet: [], sweeps: [] };
+  const report: Run['report'] = { removed: [], toSet: [], sweeps: [], renamed: [] };
   if (isNew(raw)) return { file: raw, report };
   const refused = sheetRefusal(raw);
   if (refused !== undefined) return { refused, report };
@@ -177,7 +180,7 @@ const sheetOf = (hit: SheetRefHit | undefined): unknown =>
 /** What the conversions of a sheet and of its blocks share. */
 interface Run extends ConvertOptions {
   readonly library: SheetRefIndex;
-  readonly report: { removed: Removed[]; toSet: ToSet[]; sweeps: Sweep[] };
+  readonly report: { -readonly [K in keyof ConversionReport]: ConversionReport[K][number][] };
 }
 
 /** What an object holds under a name that the author of a sheet chose. */
@@ -282,16 +285,22 @@ interface Copy {
   readonly file: FileSheet;
   readonly as: BlockSheet;
   readonly gatePorts?: readonly string[];
+  /** The names of the sheet as it came. Absent for one that was in the new format already. */
+  readonly names?: OldNames;
 }
 
 class Conversion {
   readonly file: FileSheet;
+  /** The names of the old sheet, and the ones that they have in the new file. */
+  readonly names: OldNames;
   /** The name of the sheet's own transistor. */
   readonly own: string;
   /** The ports that the old sheet doesn't have. It types the voltage of each one, which the circuit
    *  gives. Only gates connect to such a node, so something outside the sheet drives it. */
   readonly gatePorts: string[] = [];
 
+  /** The old sheet with names that the new file can have. */
+  private readonly old: SheetDoc;
   /** The old sheet, with the names that its blocks have in the new format, and without their sheets. */
   private readonly doc: SheetDoc;
   private readonly lines: LinedSheet;
@@ -332,7 +341,7 @@ class Conversion {
   private readonly sources: Source[] = [];
 
   constructor(
-    private readonly old: SheetDoc,
+    old: SheetDoc,
     /** The sheet as it is stored, where a block with a `ref` alone holds no sheet. */
     private readonly stored: SheetDoc,
     private readonly run: Run,
@@ -341,7 +350,10 @@ class Conversion {
     /** The name of the copy in the report. */
     private readonly copy?: string,
   ) {
-    const { blocks } = linesOf(old);
+    this.names = withNewNames(old);
+    this.old = this.names.doc;
+    this.run.report.renamed.push(...this.names.renamed.map((x) => only({ sheet: copy, ...x })));
+    const { blocks } = linesOf(this.old);
     for (const block of blocks) this.readBlock(block);
     this.doc = this.withNewBlocks(blocks.map((b) => b.at));
     const lines = linesOf(this.doc);
@@ -371,7 +383,9 @@ class Conversion {
    *  read `bias__W`. The blocks at the indexes `at` have a sheet of their own, which goes. */
   private withNewBlocks(at: readonly number[]): SheetDoc {
     const { blocks } = this.old;
-    const bare = blocks?.map((b, i) => (at.includes(i) ? only({ ...b, doc: undefined }) : b));
+    const bare = blocks?.map((b, i) =>
+      at.includes(i) ? only({ ...this.toNewSheet(b), doc: undefined }) : b,
+    );
     // A param of a block or a node can have the name of a key that holds text (`chosen`).
     const renamed = (x: unknown, chosen = false): unknown => {
       if (typeof x === 'string') return this.newNames(x);
@@ -386,11 +400,25 @@ class Conversion {
     return renamed(only({ ...this.old, blocks: bare })) as SheetDoc;
   }
 
+  /** A block with the names that its new sheet has for the values and the ports. */
+  private toNewSheet(block: SheetBlock): SheetBlock {
+    const { names } = this.blocks.get(block.name) ?? {};
+    if (!names) return block;
+    const under = <V>(held: Record<string, V> | undefined, to: (name: string) => string) =>
+      held && Object.fromEntries(Object.entries(held).map(([k, v]) => [to(k), v]));
+    return only({
+      ...block,
+      params: under(block.params, names.read),
+      ports: under(block.ports, names.node),
+    });
+  }
+
   /** An expression with each quantity of a block under the name that the new sheet of the block has. */
   private newNames(expr: string): string {
     return withNames(expr, (name) => {
       const [block, inside] = splitProvide(name) ?? [];
-      const as = block && inside && this.blocks.get(block)?.as.newName(inside);
+      const copy = block === undefined ? undefined : this.blocks.get(block);
+      const as = inside && copy?.as.newName(copy.names?.read(inside) ?? inside);
       return as ? withJoinedNames(`${block}.${as}`) : name;
     });
   }
@@ -903,8 +931,10 @@ class Conversion {
     return isOpen && currentCount(this.tree, node) === 1;
   }
 
+  /** The names of the parts of the circuit. */
   private members(): string[] {
-    return [...this.lines.transistors, ...this.lines.blocks].map((x) => x.name);
+    const { transistors, blocks } = this.lines;
+    return [...transistors, ...blocks, ...(this.doc.elements ?? [])].map((x) => x.name);
   }
 
   private simplifications(
@@ -915,9 +945,8 @@ class Conversion {
 
   /** The current from outside at a port, as a part that is there where the sheet is used alone. */
   private sourceAt({ port, value, type }: Source): FileElement {
-    const names = [...this.members(), ...(this.doc.elements ?? []).map((e) => e.name)];
     return {
-      name: this.free(`i_${port}`, names),
+      name: this.free(`i_${port}`, this.members()),
       kind: 'I',
       between: type === 'p' ? [port, GROUND] : [GROUND, port],
       value,
@@ -951,13 +980,14 @@ class Conversion {
       let file: FileSheet;
       let own = ownName(path);
       let gatePorts: readonly string[] | undefined;
+      let names: OldNames | undefined;
       if (isNew(doc)) file = doc;
       else {
         const stored = embedded ?? (hit && 'doc' in hit ? hit.doc : doc);
-        ({ file, own, gatePorts } = new Conversion(doc, stored, this.run, path, inReport));
+        ({ file, own, gatePorts, names } = new Conversion(doc, stored, this.run, path, inReport));
       }
       const libraryVersion = embedded || path === undefined ? undefined : versionOf?.(path);
-      copy = { name, text, libraryVersion, file, as: asBlock(file, own), gatePorts };
+      copy = { name, text, libraryVersion, file, as: asBlock(file, own), gatePorts, names };
       this.copies.set(name, copy);
     }
     this.blocks.set(block, copy);

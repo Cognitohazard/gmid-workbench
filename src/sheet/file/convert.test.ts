@@ -760,7 +760,8 @@ describe('a library that is in the new format', () => {
 describe('what comes in', () => {
   it('gives a file of this format back as it is', () => {
     const sheet = example('five-transistor-ota');
-    expect(convert(sheet)).toEqual({ file: sheet, report: { removed: [], toSet: [], sweeps: [] } });
+    const report = { removed: [], toSet: [], sweeps: [], renamed: [] };
+    expect(convert(sheet)).toEqual({ file: sheet, report });
   });
 
   it('refuses what is not a sheet, with the reason', () => {

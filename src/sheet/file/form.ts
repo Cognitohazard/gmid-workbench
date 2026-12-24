@@ -376,7 +376,7 @@ const readable = (
 });
 const VALUE_NAME = readable('value', (x) => (x === FIND ? reservedName(x) : unreadableName(x)));
 const PART = readable('part', unreadableName);
-const NODE: Single = { ...NAME, names: 'node' };
+const NODE = readable('node', unreadableName);
 /** A value that can name a quantity of a transistor. It does so with a dot. */
 const withQuantities = (takes: string, is: (x: unknown) => boolean): Single => ({
   takes,

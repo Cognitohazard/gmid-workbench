@@ -404,6 +404,12 @@ describe('the check of a file', () => {
       'transistors/0/name',
     ],
     [
+      'a node whose name an equation would read as a difference',
+      at({ d: 'out-1' }),
+      "out-1 can't be a name, because a dash is not allowed in one. Write out_1, for example.",
+      'transistors/0/d',
+    ],
+    [
       'an equation whose name has a space',
       { equations: [{ name: 'A 0', expr: '2' }] },
       "A 0 can't be a name, because a space is not allowed in one. Write A_0, for example.",
