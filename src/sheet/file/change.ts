@@ -13,11 +13,10 @@
 //
 // Pure; zero DOM.
 
-import { LOGIC_WORDS } from '../../expr';
 import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
 import { countStatements, type StatementPlace } from '../count';
-import { GROUND, IDENTIFIER, idSepProblem, PROVIDE_SEP } from '../types';
+import { GROUND, idSepProblem } from '../types';
 import {
   appended,
   at,
@@ -57,7 +56,8 @@ import {
 } from './fields';
 import {
   FIND,
-  reservedName,
+  refusedName,
+  unreadableName,
   type FileCheck,
   type FileElement,
   type FileEquation,
@@ -103,19 +103,17 @@ export type Change = Made | (Refused & { readonly fixes?: readonly (Fix & Made)[
 // What is refused
 // ---------------------------------------------------------------------------------------------
 
-const isLegal = (name: string): boolean =>
-  IDENTIFIER.test(name) && !name.includes(PROVIDE_SEP) && !LOGIC_WORDS.has(name);
-
 const GONE = { refused: 'This entry is no longer in the sheet.' };
 
 /** Whether `path` goes through an entry that a list of the sheet doesn't have. */
 const isGone = (file: FileSheet, path: EntryPath): boolean =>
   path.some((step, i) => typeof step === 'number' && at(file, path.slice(0, i + 1)) === undefined);
 
-const illegal = (name: string): string =>
-  LOGIC_WORDS.has(name)
-    ? reservedName(name)
-    : `${name} can't be a name. Use letters, digits and single _, and start with a letter.`;
+/** Why a requirement can't have a name. The report joins its name to others with these separators. */
+function requirementProblem(name: string): string | undefined {
+  const wrong = idSepProblem(name);
+  return wrong && refusedName(name, wrong, name.replaceAll(wrong, '-'));
+}
 
 /** Whether a name stands for the reference node in a netlist, which reads `GND` as `gnd`. */
 const isGround = (node: string): boolean => node.toLowerCase() === GROUND;
@@ -136,15 +134,14 @@ function nameProblem(before: FileSheet, after: FileSheet): string | undefined {
     for (const name of now) {
       if (typeof name !== 'string') continue;
       if (count(now, name) > Math.max(1, count(old, name))) return TAKEN[kind](name);
-      const isRight = kind === 'requirement' ? !idSepProblem(name) : isLegal(name);
-      if (!isRight && !old.includes(name)) return illegal(name);
+      const problem = kind === 'requirement' ? requirementProblem(name) : unreadableName(name);
+      if (problem && !old.includes(name)) return problem;
     }
   }
   const nodes = nodesOf(before);
   const added = [...nodesOf(after)].filter((node) => !nodes.has(node));
   if (added.some((node) => node !== GROUND && isGround(node))) return SECOND_GROUND;
-  const wrong = added.find((node) => !isLegal(node));
-  return wrong === undefined ? undefined : illegal(wrong);
+  return added.map(unreadableName).find((problem) => problem !== undefined);
 }
 
 /** What the sheet around a block can name in it. */
@@ -184,7 +181,7 @@ function accepted(before: FileSheet, after: FileSheet, path: EntryPath): Change 
   const wrong = found.find(
     (f) => !messages.has(f.message) && (found.length > known.length || isWithin(f.path, path)),
   );
-  const refused = wrong?.message ?? nameProblem(before, after) ?? lostInBlock(before, after);
+  const refused = nameProblem(before, after) ?? wrong?.message ?? lostInBlock(before, after);
   return refused === undefined ? { file: after, path } : { refused };
 }
 
@@ -493,7 +490,8 @@ export function rename(file: FileSheet, kind: NameKind, from: string, to: string
     kind === 'node' ? (nodesOf(file).has(from) ? [] : undefined) : entryOf(file, kind, from);
   if (!path) return { refused: `This sheet has no ${from}.` };
   if (from === to) return { file, path };
-  if (!isLegal(to)) return { refused: illegal(to) };
+  const problem = unreadableName(to);
+  if (problem) return { refused: problem };
 
   const isComponent =
     kind !== 'node' &&

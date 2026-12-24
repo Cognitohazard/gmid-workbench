@@ -369,6 +369,36 @@ describe('the check of a file', () => {
       'equations/0/name',
     ],
     [
+      'a transistor whose name an equation would read as a difference',
+      at({ name: 'x-y' }),
+      "x-y can't be a name, because a dash is not allowed in one. Write x_y, for example.",
+      'transistors/0/name',
+    ],
+    [
+      'a node whose name an equation would read as a difference',
+      at({ d: 'out-1' }),
+      "out-1 can't be a name, because a dash is not allowed in one. Write out_1, for example.",
+      'transistors/0/d',
+    ],
+    [
+      'an equation whose name has a space',
+      { equations: [{ name: 'A 0', expr: '2' }] },
+      "A 0 can't be a name, because a space is not allowed in one. Write A_0, for example.",
+      'equations/0/name',
+    ],
+    [
+      'a value whose name starts with a digit',
+      { params: [{ name: '1M', owner: 'spec', value: 2 }] },
+      "1M can't be a name, because it starts with a digit. Write x1M, for example.",
+      'params/0/name',
+    ],
+    [
+      'a component with the name of a node voltage',
+      { elements: [{ name: 'V(x)', kind: 'R', between: ['x', 'gnd'], value: 1 }] },
+      "V(x) can't be a name, because ( is not allowed in one. Write V_x, for example.",
+      'elements/0/name',
+    ],
+    [
       'an entry that is not one',
       { params: [5] },
       'entry 1 of params is 5. It takes an object.',
@@ -531,6 +561,30 @@ describe('the check of a file', () => {
       { blocks: [{ name: 'a', ref: 'x' }], sheets: [copy('x'), copy('x')] },
       'Sheet x is there twice. Keep one of the two.',
       'sheets/1',
+    ],
+    [
+      'a component with the name of a transistor',
+      { ...at({}), elements: [{ name: 'M1', kind: 'R', between: ['x', 'gnd'], value: 1 }] },
+      'Entry 1 of transistors and entry 1 of elements both have the name M1. Rename one.',
+      'elements/0',
+    ],
+    [
+      'two components with one name in a sheet that a block uses',
+      {
+        blocks: [{ name: 'a', ref: 'x' }],
+        sheets: [
+          copy('x', {
+            elements: ['R1', 'R2', 'R1'].map((name) => ({
+              name,
+              kind: 'R',
+              between: ['x', 'gnd'],
+              value: 1,
+            })),
+          }),
+        ],
+      },
+      'Entry 1 of elements and entry 3 of elements in sheet x both have the name R1. Rename one.',
+      'sheets/0/sheet/elements/2',
     ],
     [
       'a mistake inside a sheet that a block uses',
