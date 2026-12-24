@@ -4,7 +4,7 @@
 import type { FlatCircuit } from '../sheet/flat';
 import { circuitToDraw, isTransistor } from './circuit';
 import { keepPlaces, type Kept } from './keep';
-import { layouts, mirrored, type Layout } from './place';
+import { layoutsOf, mirrored, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
@@ -21,8 +21,9 @@ export interface Drawing extends Routed {
   readonly undrawn: readonly string[];
 }
 
-/** How many orders of the columns get their lines found. */
-const TRIES = 24;
+/** How many orders of the columns get their lines found: at first those with the lowest estimates, and then
+ *  in each round the best neighbours of the best one. */
+const TRIES = { first: 16, near: 8 } as const;
 /** How many times the lines of the best one are found again, each with the others in place. */
 const AGAIN = 3;
 /** What a crossing costs. The parts stand where few lines cross. Once they have their places, a line
@@ -41,18 +42,25 @@ export function drawCircuit(flat: FlatCircuit, kept: Kept = {}): Drawing {
   );
   const nodes = { supplies, grounds, ports, byName };
 
-  const [first, ...others] = layouts(circuit, TRIES);
+  const layouts = layoutsOf(circuit);
+  const [first, ...others] = layouts.best(TRIES.first);
   let best = first;
   let least = Infinity;
-  const offer = (l: Layout): void => {
+  /** Find the lines of a layout, and keep it where it costs less than the best one. */
+  const offer = (l: Layout): boolean => {
     const under = least - l.cost;
     const r = route({ ...l, ...nodes, crossing: CROSSING.places, again: 0, under });
-    if (!r || l.cost + r.cost >= least) return;
+    if (!r || l.cost + r.cost >= least) return false;
     best = l;
     least = l.cost + r.cost;
+    return true;
   };
   for (const l of [first, ...others]) offer(l);
-  for (const { part } of best.parts) if (isTransistor(part)) offer(mirrored(circuit, best, part));
+  for (let better = true; better;) better = layouts.near(best, TRIES.near).filter(offer).length > 0;
+  // A gate on its other side can make room for the next one to turn as well, so each has up to two tries.
+  const gates = best.parts.map((q) => q.part).filter(isTransistor);
+  for (let i = 0, still = 0; still < gates.length && i < 2 * gates.length; i++)
+    still = offer(mirrored(circuit, best, gates[i % gates.length])) ? 0 : still + 1;
 
   const placed = keepPlaces(best, kept);
   const keptPorts = kept.ports;
