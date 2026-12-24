@@ -32,9 +32,7 @@ export const STRUCTURE = '';
  *    the value of that name;
  *  - `left`: statements that a sheet file still needs (countStatements);
  *  - `many`: statements of a sheet file of which one is too many (countStatements);
- *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick;
- *  - `condition`: a requirement of a sheet file that a sized design meets by a voltage that moves with
- *    the condition. Which one moves is not worked out, so only the design point has a result. */
+ *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick. */
 export type StructureWhy =
   | 'under'
   | 'cycle'
@@ -43,8 +41,7 @@ export type StructureWhy =
   | 'duplicate'
   | 'left'
   | 'many'
-  | 'pick'
-  | 'condition';
+  | 'pick';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {

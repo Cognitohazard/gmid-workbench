@@ -1859,7 +1859,9 @@ function rangeProblems(doc: LinedSheet): QAWarning[] {
       }
     }
   }
-  if (doc.operatingRange?.length || doc.operatingAxes?.length) out.push(...complianceReach(doc));
+  // The wiring of a sheet from a file gives each current at a range end, and the sizes are numbers there.
+  if (!doc.fromFile && (doc.operatingRange?.length || doc.operatingAxes?.length))
+    out.push(...complianceReach(doc));
   return out;
 }
 

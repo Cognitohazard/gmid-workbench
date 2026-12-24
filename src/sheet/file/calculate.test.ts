@@ -3,7 +3,6 @@
 // first, and has a number only for what does not depend on it.
 
 import { describe, expect, it } from 'vitest';
-import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { lineText, verdictReason, verdictText } from '../describe';
@@ -11,76 +10,23 @@ import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
-import type { LinedSheet } from '../lines';
-import { DEFAULT_SETTINGS } from '../settings';
 import { isImposed, verdictOf } from '../states';
 import { searchSets, treeOf } from '../structure';
-import type { SheetBlockReport, SheetDoc, SheetResult, SizingReport } from '../types';
-import { convertSheet } from './convert';
+import type { SheetResult } from '../types';
+import {
+  apart,
+  converted,
+  ota,
+  settings,
+  sizesOf,
+  wired,
+  withoutMirrorBias,
+} from './circuits.fixtures';
 import type { FileSheet, FileSized, FileTransistor } from './form';
 import { readSheet } from './read';
 
-/** Searches that end close enough to their roots to compare two ways to write one circuit. */
-const settings = {
-  ...DEFAULT_SETTINGS,
-  solveTolRel: 1e-12,
-  solveEvaluations: 1e5,
-  solveSweeps: 40,
-};
-
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
   evaluateLines(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
-
-/** What the author of a converted sheet still has to write. The earlier format does not say which voltage
- *  a supply has that only one current reads, and it types both outputs of a differential stage, though the
- *  circuit gives only their mean. */
-const BY_HAND: Readonly<Record<string, (file: FileSheet) => FileSheet>> = {
-  ...Object.fromEntries(
-    ['pmos-bias-diode', 'pmos-bias-reference', 'pmos-cascode-bias'].map((name) => [
-      `mirrors-bias/${name}`,
-      (file: FileSheet): FileSheet => ({ ...file, imposed: { vdd: 'VDD', ...file.imposed } }),
-    ]),
-  ),
-  ...Object.fromEntries(
-    [
-      'applications/gm-c-filter-pole',
-      'multistage/fd-telescopic-ota',
-      'multistage/fd-two-stage-ota',
-    ].map((path) => [
-      path,
-      (file: FileSheet): FileSheet => ({
-        ...file,
-        required: { '(V(outp) + V(outn))/2': Object.values(file.required!)[0] },
-      }),
-    ]),
-  ),
-};
-
-const converted = (path: string, doc: SheetDoc): FileSheet => {
-  const file = convertSheet(doc, { library: REFS, path }).file!;
-  return BY_HAND[path]?.(file) ?? file;
-};
-
-/** The size and the bias of each transistor by its path. The transistor of a small sheet has no name in
- *  the earlier format. */
-function sizesOf(res: SheetResult): Map<string, SizingReport> {
-  const out = new Map<string, SizingReport>();
-  const visit = (at: Pick<SheetBlockReport, 'sizing' | 'blocks'>, path: string): void => {
-    if (at.sizing) out.set(path, at.sizing);
-    for (const b of at.blocks ?? []) visit(b, path ? `${path}.${b.name}` : b.name);
-  };
-  visit(res, '');
-  return out;
-}
-
-const apart = (a: number, b: number): number =>
-  a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
-
-/** A transistor on its nodes, given in the order drain, gate, source and body. */
-function wired(name: string, type: 'n' | 'p', nodes: string) {
-  const [d, g, s, b] = nodes.split(' ');
-  return { name, type, d, g, s, b };
-}
 
 describe('a circuit of the earlier format, as a file', () => {
   for (const { path, doc } of [...libraryEntries(), { path: 'an LDO', doc: ldo }])
@@ -108,34 +54,6 @@ describe('a circuit of the earlier format, as a file', () => {
       expect(far).toEqual([]);
     });
 });
-
-/** A five-transistor OTA with the choices of its designer: a length and a gm/ID for the pair, the mirror
- *  and the tail, and the tail current. Nothing in it says how its node voltages are found. */
-const ota = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet =>
-  ({
-    formatVersion: 3,
-    title: 'five-transistor OTA',
-    params: [{ name: 'I_tail', owner: 'choice', value: 2e-5, unit: 'A' }],
-    ports: ['vdd', 'inp', 'inn', 'vb'],
-    imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, vb: 'find' },
-    transistors: [
-      { ...wired('M1', 'n', 'x inp tail gnd'), L: 5e-7, gm_id: 15 },
-      { ...wired('M2', 'n', 'out inn tail gnd'), L: 5e-7, W: 'M1.W' },
-      { ...wired('M3', 'p', 'x x vdd vdd'), L: 1e-6, gm_id: 10 },
-      { ...wired('M4', 'p', 'out x vdd vdd'), L: 1e-6, W: 'M3.W' },
-      { ...wired('M5', 'n', 'tail vb gnd gnd'), L: 1e-6, gm_id: 12, id: 'I_tail' },
-    ],
-    equations: [],
-    checks: [],
-    ...over,
-  }) as FileSheet;
-
-/** The transistors without the gm/ID of M3: a required output voltage then gives its gate voltage. */
-const withoutMirrorBias = (file: FileSheet): FileTransistor[] =>
-  file.transistors!.map((t) => {
-    const { gm_id: _, ...rest } = t as FileSized;
-    return t.name === 'M3' ? rest : t;
-  }) as FileTransistor[];
 
 describe('the searches of a circuit', () => {
   it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
@@ -560,51 +478,5 @@ describe('a sheet with a statement too few or too many', () => {
       });
       expect([what, numbers]).toEqual([what, []]);
     }
-  });
-});
-
-describe('a sized design of a sheet file at another condition', () => {
-  const condition = (corner: string, share: number): DeviceTable => ({
-    ...table,
-    id: { device: 'dev', condition: { corner, temp: 27 } },
-    grid: {
-      ...table.grid,
-      quantities: new Map(
-        [...table.grid.quantities].map(([name, column]) => [
-          name,
-          ['id', 'gm', 'gds', 'gmb'].includes(name) ? column.map((x) => share * x) : column,
-        ]),
-      ),
-    },
-  });
-  // The second one has less current at each voltage.
-  const [device] = groupDevices([condition('tt', 1), condition('ss', 0.8)]);
-  const at = (sheet: SheetDoc | LinedSheet): SheetResult => {
-    const [tt, ss] = device.keys;
-    const runs = runConditions(sheet, device, [ss], () => device, REFS, tt, { settings });
-    return runs.find((r) => r.key === ss)!.result!;
-  };
-
-  it.each([
-    'mirrors-bias/cascode-current-mirror',
-    'otas/degenerated-differential-pair',
-    'stages/cs-amp-resistive-load',
-  ])('keeps each width and gives the numbers of the earlier format: %s', (path) => {
-    const { doc } = libraryEntries().find((e) => e.path === path)!;
-    const [old, res] = [at(doc), at(readSheet(converted(path, doc)).lines!)];
-    expect(res.verdict?.verdict).toBe(old.verdict?.verdict);
-    // The gm/ID that a sheet types is a choice in the file, and not the gm/ID of its transistor there.
-    for (const c of old.checks.filter((x) => !['region', 'feasible-inversion'].includes(x.id!)))
-      expect(res.checks.find((x) => x.id === c.id)!.lhsValue / c.lhsValue).toBeCloseTo(1, 8);
-  });
-
-  it('says that nothing keeps a required voltage there yet', () => {
-    const file = ota({ required: { 'V(out)': 0.9 } });
-    const res = at(readSheet({ ...file, transistors: withoutMirrorBias(file) }).lines!);
-    expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.warnings.filter((w) => w.severity === 'error')[0].message).toBe(
-      'The sheet requires V(out), and the tool does not calculate yet what keeps it there at ' +
-        'another condition. Use the result at the design point.',
-    );
   });
 });

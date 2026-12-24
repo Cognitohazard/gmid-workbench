@@ -1456,6 +1456,9 @@ export interface SheetBlockReport {
    *  that asks for it (EvaluateOptions.operatingPoint), and only where the block sized. */
   point?: Record<string, number>;
   provides: Record<string, number>;
+  /** Every number of a block of a sheet file, by the names that the sheet of the block reads, as in
+   *  SheetResult.values. A corner check takes what stays in the block from here. */
+  values?: Record<string, number>;
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
   /** This block's own held expressions at this run (see SheetResult.holdValues). */

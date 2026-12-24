@@ -1,0 +1,454 @@
+// The sized design of a sheet from a file, as the lines of a new sheet: each transistor has its W and L
+// as numbers, and the circuit gives its operating point at another condition or at a range end. The
+// calculation reads these lines as it reads those of any other sheet.
+//
+// The wiring says what stays at the voltage or the current of the design point and what moves:
+//  - A node with an imposed voltage keeps the expression of the sheet, so VDD/2 moves with the supply.
+//  - A required voltage stays where a feedback loop holds it: each node that it reads is imposed or is a
+//    key of `feedback`. The gate that the loop drives moves.
+//  - A required voltage without a loop moves. The gate that took it stays at its voltage of the design
+//    point, as an ideal bias. At an end of its own operating range, the requirement stays and that gate
+//    moves, because the signal at the input brings the node there.
+//  - Each other gate that nothing in the sheet drives moves, and its transistor keeps its current, as from
+//    a mirror with a constant reference. Where the circuit gives that current already, as for a cascode,
+//    the gate stays at its voltage.
+//  - A requirement with a value that the tool finds, such as the error of a mirror, stays and gives that
+//    value again. A value that sets a component is part of the hardware, so it stays as it is.
+//
+// Pure; zero DOM.
+
+import { nodeVoltageName, scalarScope } from '../expr';
+import type { QAWarning } from '../types';
+import { countStatements } from './count';
+import type { SizedHardware } from './coverage';
+import { flatCircuit } from './flat';
+import {
+  isLine,
+  mapMembers,
+  type LinedSheet,
+  type LinedVar,
+  type SizedFrom,
+  type Statement,
+  type TransistorLine,
+} from './lines';
+import { quantityText } from './quantity';
+import { ENDS, Relations, type Said, type StatementPlace } from './relations';
+import { NO_WARN, evalFinite } from './scalar';
+import { typedReads } from './typedreads';
+import { partsOf, type Level } from './structure';
+import {
+  GROUND,
+  PATH_SEP,
+  blockPath,
+  joinProvide,
+  prefixBlockPath,
+  sameStructure,
+  structureOrigin,
+  type SheetBlockReport,
+  type SizingReport,
+} from './types';
+import { nodeId } from './voltages';
+
+/** One sheet of a design point, or one transistor of it. The top sheet and each block have this form. */
+interface DesignPoint {
+  readonly values?: Readonly<Record<string, number>>;
+  readonly sizing?: SizingReport;
+  readonly blocks?: readonly SheetBlockReport[];
+}
+
+/** What stays and what moves, which the wiring decides for every design of a sheet. A node, a requirement
+ *  and a component go by the path of their sheet with their name, and a transistor goes by its path. */
+interface Plan {
+  /** The gates that stay at their voltage of the design point. */
+  readonly still: Set<string>;
+  /** The nodes whose voltage the tool finds. */
+  readonly moving: Set<string>;
+  /** The transistors that keep their current. */
+  readonly currents: Set<string>;
+  /** The transistors whose line states no typed current. An ideal source stands in for one that keeps its
+   *  current. */
+  readonly assumed: Set<string>;
+  /** The requirements that do not hold away from the design point. */
+  readonly gone: Set<string>;
+  /** The statements of a transistor that give a value which the tool finds, as requirements. */
+  readonly added: Map<string, Record<string, string>>;
+  /** The values and the equations that keep the number of the design point, by their ids: each value to
+   *  find that is part of the hardware, and each name that is the whole value of such a part. */
+  readonly fixed: Set<string>;
+  /** The components whose value reads a result. */
+  readonly components: Set<string>;
+  readonly atEnds: SizedFrom['atEnds'][number][];
+  readonly typedReads: SizedFrom['typedReads'];
+}
+
+const PLANS = new WeakMap<LinedSheet, Plan>();
+
+/** The sized design that `base` reports for `sheet`, for another condition or an end of its range. */
+export function sizedDesign(sheet: LinedSheet, base: DesignPoint): SizedHardware {
+  const origin = structureOrigin(sheet);
+  let plan = PLANS.get(origin);
+  if (!plan) PLANS.set(origin, (plan = planOf(sheet, base)));
+  return withSizes(sheet, base, plan);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What stays and what moves
+// ---------------------------------------------------------------------------------------------
+
+const placeKey = ({ sheet, name }: { readonly sheet: string; readonly name: string }): string =>
+  `${sheet}${name}`;
+const statementKey = ({ sheet, list, name, key = '' }: StatementPlace): string =>
+  [sheet, list, name, key].join('\n');
+
+const isVoltage = (q: string | undefined): q is keyof typeof ENDS => Object.hasOwn(ENDS, q ?? '');
+
+function planOf(sheet: LinedSheet, base: DesignPoint): Plan {
+  const all = new Relations(sheet);
+  const { tree, nodes, driven, placed } = all;
+  const levels = [...tree.levels.values()];
+  const open = new Set(all.open.map(({ id }) => id));
+  const plan: Plan = {
+    still: new Set(),
+    moving: new Set(),
+    currents: new Set(),
+    assumed: new Set(),
+    gone: new Set(),
+    added: new Map(),
+    fixed: new Set(open),
+    components: new Set(),
+    atEnds: [],
+    typedReads: typedReads(all),
+  };
+
+  // --- what an expression follows from ---
+  const readsResult = (ids: Iterable<string>): boolean =>
+    [...all.behind(ids)].some(
+      (id) => open.has(id) || !['param', 'equation'].includes(partsOf(id).kind),
+    );
+  /** The values to find that a component reads. */
+  const hardware = new Set<string>();
+  /** The value of a part of the hardware that is only a name keeps the number that the part has. */
+  const fixName = (said: Pick<Said, 'expr' | 'binds'>): void => {
+    const id = all.namedBy(said);
+    if (id !== undefined && readsResult([id])) plan.fixed.add(id);
+  };
+  for (const { at, path } of levels)
+    for (const { name, value } of isLine(at) ? [] : (at.elements ?? [])) {
+      const expr = String(value);
+      const { ids, binds } = tree.reads(expr, path);
+      if (readsResult(ids)) plan.components.add(`${path}${name}`);
+      for (const id of all.behind(ids)) hardware.add(id);
+      fixName({ expr, binds });
+    }
+  for (const { at, said = [] } of all.statements)
+    if (at?.list === 'transistors' && (at.key === 'W' || at.key === 'L')) said.forEach(fixName);
+
+  // --- what each statement sets at the design point ---
+  const imposed = new Set(flatCircuit(levels).levels.map(({ wire }) => wire));
+  const free = [...nodes].filter(
+    ([w, { kind }]) => !imposed.has(w) && (kind === 'gates' || all.toFind.has(w)),
+  );
+  for (const [w, node] of free) if (!driven.has(w)) plan.moving.add(placeKey(node));
+  const ids = new Map([
+    ...free.map(([w, node]) => [placeKey(node), nodeId(w)] as const),
+    ...all.open.map(({ id }) => [id.slice(2), id] as const),
+  ]);
+  /** The unknown that each statement sets. */
+  const sets = new Map<string, string>();
+  for (const { at, setBy } of countStatements(withFound(sheet, plan)).found) {
+    const id = ids.get(
+      at.key && at.list === 'blocks' ? `${at.sheet}${at.name}.${at.key}` : placeKey(at),
+    );
+    if (setBy && id) sets.set(statementKey(setBy), id);
+  }
+  for (const [, node] of free) plan.moving.add(placeKey(node));
+
+  // --- the requirements ---
+  const feedback = sheet.feedback ?? {};
+  const isHeld = (w: string): boolean =>
+    w === GROUND || imposed.has(w) || Object.hasOwn(feedback, w);
+  /** The nodes whose voltages a statement reads, also as the voltages of a transistor. */
+  const wiresIn = (reads: ReadonlySet<string>): string[] =>
+    [...reads].flatMap((id) => {
+      const { kind, path, name } = partsOf(id);
+      if (kind === 'node') return [name];
+      const level = kind === 'device' && isVoltage(name) ? tree.levels.get(path) : undefined;
+      const on = level && placed.get(level);
+      return on ? ENDS[name as keyof typeof ENDS].map((end) => on[end]) : [];
+    });
+  /** The requirements between currents. They stay while the circuit doesn't give them already. */
+  const loose = new Set<string>();
+  for (const r of all.statements) {
+    const at = r.at as StatementPlace;
+    const isRequired = at.list === 'required';
+    const id = sets.get(statementKey(at));
+    const reads = all.behind(r.reads);
+    const isGate = id !== undefined && partsOf(id).kind === 'node';
+    if (id !== undefined && !isGate && !hardware.has(id) && reads.has(id)) {
+      if (isRequired) plan.fixed.delete(id);
+      else if (at.key !== 'W' && at.key !== 'L') {
+        plan.fixed.delete(id);
+        const line = tree.levels.get(`${at.sheet}${at.name}${PATH_SEP}`)!.line!;
+        const said = line.states[at.key!] as Statement;
+        const left = joinProvide(at.name, at.key!);
+        plan.added.set(at.sheet, { ...plan.added.get(at.sheet), [left]: said.expr });
+      }
+      continue;
+    }
+    const gate = isGate ? nodes.get(partsOf(id).name) : undefined;
+    if (!isRequired) {
+      // A stated drain voltage is a requirement on the nodes of the transistor.
+      if (gate && isVoltage(at.key) && at.key !== 'vgs') plan.still.add(placeKey(gate));
+      continue;
+    }
+    const wires = wiresIn(reads);
+    if (wires.length && wires.every(isHeld)) {
+      for (const w of wires) {
+        const moved = Object.hasOwn(feedback, w) ? nodes.get(feedback[w]) : undefined;
+        if (moved) plan.moving.add(placeKey(moved));
+      }
+      continue;
+    }
+    const isOfCurrents = [...reads].every((x) => {
+      const { kind, name } = partsOf(x);
+      return kind !== 'device' || ['id', 'W', 'L'].includes(name);
+    });
+    if (!wires.length && isOfCurrents) {
+      loose.add(placeKey(at));
+      continue;
+    }
+    plan.gone.add(placeKey(at));
+    if (!wires.length || !gate) continue;
+    plan.still.add(placeKey(gate));
+    const ranged = (r.said ?? [])
+      .map((said) => all.namedBy(said))
+      .find((x) => x !== undefined && all.ranged.has(x));
+    if (ranged === undefined) continue;
+    const [left, right] = (r.said ?? []).map(({ expr }) => expr);
+    const param = partsOf(ranged).name;
+    plan.atEnds.push({
+      param,
+      sheet: at.sheet,
+      left,
+      right,
+      gate: { sheet: gate.sheet, name: gate.name },
+    });
+  }
+
+  // --- the gates that are left ---
+  const count = () => countStatements(withSizes(sheet, base, plan).doc);
+  let counted = count();
+  for (let more = true; more && counted.tooMany.length;) {
+    const over = counted.tooMany.flatMap(({ statements }) =>
+      statements.filter((at) => at.list === 'required' && loose.has(placeKey(at))),
+    );
+    more = over.length > 0;
+    if (!more) break;
+    plan.gone.add(placeKey(over[0]));
+    loose.delete(placeKey(over[0]));
+    counted = count();
+  }
+  /** Whether the count is nearer to one design with `key` in `to`. Else it isn't added. */
+  const adds = (to: Set<string>, key: string): boolean => {
+    to.add(key);
+    const next = count();
+    const isBetter =
+      next.choices < counted.choices && next.tooMany.length <= counted.tooMany.length;
+    if (isBetter) counted = next;
+    else to.delete(key);
+    return isBetter;
+  };
+  const states = ({ line }: Level): boolean => line?.states.id !== undefined;
+  const isOnSupply = (lv: Level): boolean => {
+    const { s } = placed.get(lv)!;
+    return s === GROUND || imposed.has(s);
+  };
+  for (const { path, line } of placed.keys()) {
+    const id = line?.states.id;
+    if (!id || readsResult(tree.reads(id.written, path, false).ids)) plan.assumed.add(path);
+  }
+  const rank = (lv: Level): number => (states(lv) ? 0 : isOnSupply(lv) ? 1 : 2);
+  const byRank = (a: Level, b: Level): number => rank(a) - rank(b);
+  const gates = free.map(([w, node]) => ({
+    key: placeKey(node),
+    isDriven: driven.has(w),
+    on: [...placed.keys()].filter((lv) => placed.get(lv)!.g === w).sort(byRank),
+  }));
+  const last = (g: (typeof gates)[number]): number =>
+    (g.isDriven ? 10 : 0) + (g.on.length ? rank(g.on[0]) : 3);
+  for (const { key, on } of gates.sort((a, b) => last(a) - last(b))) {
+    if (!counted.choices) break;
+    if (plan.still.has(key)) continue;
+    if (!on.some(({ path }) => adds(plan.currents, path))) adds(plan.still, key);
+  }
+  return plan;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The lines
+// ---------------------------------------------------------------------------------------------
+
+/** The sheet with each of its sheets replaced by what `to` gives for it, from the innermost one out. */
+function mapSheets(
+  sheet: LinedSheet,
+  to: (sheet: LinedSheet, path: string) => LinedSheet,
+  path = '',
+): LinedSheet {
+  const below = mapMembers(sheet, (m) =>
+    isLine(m) || !m.doc ? m : { ...m, doc: mapSheets(m.doc, to, `${path}${m.name}${PATH_SEP}`) },
+  );
+  return to(below, path);
+}
+
+/** The nodes of the sheet at `path` that are in a set of places. */
+const nodesAt = (places: ReadonlySet<string>, path: string): string[] =>
+  [...places].flatMap((key) => {
+    const name = key.slice(path.length);
+    return key.startsWith(path) && !name.includes(PATH_SEP) ? [name] : [];
+  });
+
+/** The sheet with the voltage of each node in `moving` marked for the tool to find. */
+const withFound = (sheet: LinedSheet, { moving }: Pick<Plan, 'moving'>): LinedSheet =>
+  mapSheets(sheet, (s, path) => ({
+    ...s,
+    toFind: [...new Set([...(s.toFind ?? []), ...nodesAt(moving, path)])],
+  }));
+
+const numbered = (v: number): Statement => ({ expr: String(v), written: String(v) });
+
+function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardware {
+  const assumedSource: string[] = [];
+  const unrecorded: string[] = [];
+  const gates: SizedFrom['gates'][number][] = [];
+
+  const lineOf = (line: TransistorLine, path: string, sizing?: SizingReport): TransistorLine => {
+    if (!sizing?.ok) return line;
+    const size = { W: numbered(sizing.W), L: numbered(sizing.L) };
+    // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
+    if (!line.nodes) {
+      const { W, id = numbered(sizing.id) } = line.states;
+      const { vds, vsb } = line.states;
+      const states = W ? { ...line.states, ...size } : { vds, vsb, id, ...size };
+      return { ...line, states };
+    }
+    if (!plan.currents.has(path)) return { ...line, states: size };
+    const isAssumed = plan.assumed.has(path);
+    if (isAssumed) assumedSource.push(blockPath(path));
+    return { ...line, states: { ...size, id: isAssumed ? numbered(sizing.id) : line.states.id } };
+  };
+
+  const sheetOf = (s: LinedSheet, at: DesignPoint, path: string): LinedSheet => {
+    const values = { ...at.values };
+    const below = mapMembers(s, (m, i) => {
+      const under = `${path}${m.name}${PATH_SEP}`;
+      const report = at.blocks?.[i];
+      if (isLine(m)) return lineOf(m, under, report?.sizing);
+      if (!m.doc || !report) return m;
+      const given = Object.entries(m.params ?? {}).map(([name, expr]) => {
+        const value = plan.fixed.has(`p:${under}${name}`) ? report.values?.[name] : undefined;
+        return [name, value === undefined ? expr : String(value)];
+      });
+      return { ...m, params: Object.fromEntries(given), doc: sheetOf(m.doc, report, under) };
+    });
+    const scope = scalarScope(values);
+    const elements = s.elements?.map((e) => {
+      if (!plan.components.has(`${path}${e.name}`)) return e;
+      const value = evalFinite(String(e.value), values, scope, NO_WARN, e.name);
+      return value === undefined ? e : { ...e, value };
+    });
+    const params = s.params.map((p): LinedVar => {
+      if (!plan.fixed.has(`p:${path}${p.name}`) || !Number.isFinite(values[p.name])) return p;
+      const { open: _open, expr: _expr, ...rest } = p;
+      return { ...rest, value: values[p.name] };
+    });
+    const equations = s.equations.map((e) =>
+      plan.fixed.has(`e:${path}${e.name}`) && Number.isFinite(values[e.name])
+        ? { ...e, expr: String(values[e.name]) }
+        : e,
+    );
+    const levels = { ...(s.levels as Record<string, string> | undefined) };
+    const moving = nodesAt(plan.moving, path);
+    for (const w of moving) delete levels[w];
+    const still = nodesAt(plan.still, path);
+    for (const w of still) {
+      const value = values[nodeVoltageName(w)];
+      if (Number.isFinite(value)) {
+        levels[w] = String(value);
+        gates.push({ sheet: path, name: w, value });
+      } else unrecorded.push(`${path}${nodeVoltageName(w)}`);
+    }
+    const required = Object.entries(s.required ?? {}).filter(
+      ([left]) => !plan.gone.has(`${path}${left}`),
+    );
+    return {
+      ...below,
+      ...(elements ? { elements } : {}),
+      params,
+      equations,
+      levels,
+      toFind: [...new Set([...(s.toFind ?? []), ...moving])].filter((w) => !still.includes(w)),
+      required: { ...Object.fromEntries(required), ...plan.added.get(path) },
+    };
+  };
+  const doc = sheetOf(sheet, base, '');
+  return {
+    doc: { ...doc, sized: { gates, atEnds: plan.atEnds, typedReads: plan.typedReads } },
+    assumedSource,
+    unrecorded,
+  };
+}
+
+const AT_ENDS = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
+
+/**
+ * A sized design at an end of the operating range that gives the values `set`. A required voltage whose own
+ * range that is holds there, and the gate that took it moves. Any other sheet stays as it is.
+ */
+export function atRangeEnd(sheet: LinedSheet, set: Readonly<Record<string, number>>): LinedSheet {
+  const back = sheet.sized?.atEnds.filter(({ param }) => Object.hasOwn(set, param)) ?? [];
+  if (!back.length) return sheet;
+  const moves = new Set(back.map(({ gate }) => placeKey(gate)));
+  const holdsAgain = (of: LinedSheet): LinedSheet => ({
+    ...mapSheets(of, (s, path) => {
+      const gates = nodesAt(moves, path);
+      const own = back.filter((r) => r.sheet === path);
+      if (!gates.length && !own.length) return s;
+      const levels = Object.entries((s.levels ?? {}) as Record<string, string>);
+      return {
+        ...s,
+        levels: Object.fromEntries(levels.filter(([w]) => !gates.includes(w))),
+        toFind: [...(s.toFind ?? []), ...gates],
+        required: { ...s.required, ...Object.fromEntries(own.map((r) => [r.left, r.right])) },
+      };
+    }),
+    sized: {
+      ...of.sized!,
+      gates: of.sized!.gates.filter((gate) => !moves.has(placeKey(gate))),
+      atEnds: [],
+    },
+  });
+  // The ends of one design share a graph, because they differ only in typed values.
+  const origin = structureOrigin(sheet);
+  let known = AT_ENDS.get(origin);
+  if (!known) AT_ENDS.set(origin, (known = new Map()));
+  const key = [...moves].join();
+  let first = known.get(key);
+  if (!first) known.set(key, (first = holdsAgain(origin)));
+  if (origin === sheet) return first;
+  const out = holdsAgain(sheet);
+  sameStructure(out, first);
+  return out;
+}
+
+/** What a sized design says about each gate that stays at its voltage of the design point. */
+export const idealGateWarnings = ({ sized }: LinedSheet): QAWarning[] =>
+  (sized?.gates ?? []).map(({ sheet, name, value }) =>
+    prefixBlockPath(sheet.split(PATH_SEP).slice(0, -1), {
+      rule: 'sheet-ideal-bias',
+      severity: 'warning',
+      message:
+        `${nodeVoltageName(name)} stays at ${quantityText(value, 'V', 4)}, its value at the design ` +
+        `point. A real bias circuit moves it, so the results here are approximate.`,
+      location: name,
+    }),
+  );

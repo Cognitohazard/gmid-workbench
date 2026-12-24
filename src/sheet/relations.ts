@@ -31,6 +31,7 @@ import {
 import {
   COORDINATES,
   partsOf,
+  reach,
   treeOf,
   widthInvariant,
   type Level,
@@ -83,7 +84,7 @@ export interface CircuitNode {
 }
 
 /** The two terminals that each voltage of a transistor lies between. */
-const ENDS = { vgs: ['g', 's'], vds: ['d', 's'], vsb: ['b', 's'] } as const;
+export const ENDS = { vgs: ['g', 's'], vds: ['d', 's'], vsb: ['b', 's'] } as const;
 const VOLTAGES = Object.keys(ENDS) as (keyof typeof ENDS)[];
 
 /** Whether a quantity of a transistor belongs to its operating point, whatever its width is. */
@@ -188,6 +189,33 @@ export class Relations {
     for (const [lv, all] of this.quantities) this.table(lv, all);
     this.pointsAround(levels);
   }
+
+  // --- what follows from what ------------------------------------------------------------------
+
+  /** The unknowns that some values and equations follow from, with these. A walk goes no further than an
+   *  unknown that `isEnd` says is one. */
+  behind(ids: Iterable<string>, isEnd: (id: string) => boolean = () => false): Set<string> {
+    return reach(ids, (id) => (isEnd(id) ? undefined : this.given.get(id)?.reads));
+  }
+
+  /** The value or the equation that an expression is a name of, through the sheets around it. Undefined
+   *  for an expression that is more than a name. */
+  namedBy({ expr, binds }: Pick<Said, 'expr' | 'binds'>): string | undefined {
+    let id: string | undefined;
+    let next: string | undefined = binds[expr.trim()];
+    while (next !== undefined && this.given.has(next)) {
+      id = next;
+      const [said]: readonly Said[] = this.given.get(id)?.said ?? [];
+      next = said?.binds[said.expr.trim()];
+    }
+    return id;
+  }
+
+  /** Each value and equation with what gives it, by its id. */
+  private get given(): ReadonlyMap<string, Relation> {
+    return (this.givenBy ??= new Map(this.algebra.map((r) => [r.id, r])));
+  }
+  private givenBy?: ReadonlyMap<string, Relation>;
 
   // --- expressions -----------------------------------------------------------------------------
 

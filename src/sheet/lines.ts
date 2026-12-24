@@ -129,6 +129,40 @@ export interface UnsupportedPart {
   readonly nodes: Readonly<Record<string, string>>;
 }
 
+/** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`
+ *  for that of the block `bias`. */
+export interface NamePlace {
+  readonly sheet: string;
+  readonly name: string;
+}
+
+/** A quantity of the circuit that a statement gives a typed value, with what reads the value (typedReads). */
+export interface TypedRead {
+  /** The sheet of the statement, as a path, and the quantity as that sheet writes it. */
+  readonly sheet: string;
+  readonly left: string;
+  readonly typed: NamePlace;
+  readonly unit?: string;
+  readonly by: readonly NamePlace[];
+}
+
+/** What a sized design keeps apart from its sizes (sizedDesign). */
+export interface SizedFrom {
+  /** The gates that stay at their voltage of the design point, with that voltage. */
+  readonly gates: readonly (NamePlace & { readonly value: number })[];
+  /** Each required voltage that holds only at an end of its own operating range, which `param` has. The
+   *  gate moves there. */
+  readonly atEnds: readonly {
+    readonly param: string;
+    /** The sheet that requires it, as a path, and the two sides. */
+    readonly sheet: string;
+    readonly left: string;
+    readonly right: string;
+    readonly gate: NamePlace;
+  }[];
+  readonly typedReads: readonly TypedRead[];
+}
+
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
   /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
@@ -143,6 +177,8 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   readonly unsupported?: readonly UnsupportedPart[];
   /** For every transistor in the sheet and in its blocks (coveredBy). */
   readonly headroom?: LeastHeadroom;
+  /** On a sheet from a file whose transistors have the sizes of a design point. */
+  readonly sized?: SizedFrom;
 }
 
 /** A least headroom as the requirement that it is, of the sheet that states it. */
