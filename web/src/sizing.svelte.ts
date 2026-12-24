@@ -41,10 +41,10 @@ import {
 import { markedNoiseLabel } from './approx';
 import { outsideText } from './correct';
 import { LENGTH_AXIS, reduceForSizing, sizingBias, SWEEP_AXIS } from './dashboard';
-import { commitEng, fieldText, markInvalid, valueText } from './eng';
+import { commitEng, fieldText, markInvalid } from './eng';
 import type { ErrorMark } from './errorHost.svelte';
 import { errorText, estimateLine, gapText, reasonHtml } from './errortext';
-import { axisUnit } from './labels';
+import { axisUnit, qLabel } from './labels';
 import { loadJSON, saveJSON, SIZER_KEY } from './storage';
 
 // The quantities that can be typed: any two of {gm/ID, fT, gm/gds} × {ID, gm, W}. The first three are
@@ -269,7 +269,9 @@ export function createSizing(o: {
    *  typing until one of the two is released. */
   const stateOf = (k: BindKey): FieldState =>
     typed.includes(k)
-      ? 'typed'
+      ? sizing.outside?.key === k
+        ? 'bad'
+        : 'typed'
       : bind[k].trim() !== ''
         ? 'bad'
         : typed.length >= 2
@@ -279,9 +281,82 @@ export function createSizing(o: {
   interface Sized {
     result?: SizeResult;
     supplied?: Partial<Record<BindKey, number>>;
-    /** Why no size is possible, with its fix. */
+    /** Why no size is possible: as text, or as safe HTML at the field that it is about. */
     err?: string;
+    outside?: { key: BindKey; html: string };
+    /** What to do about it, as safe HTML. */
     fix?: string;
+  }
+  type Supplied = Partial<Record<BindKey, number>>;
+  /** The quantity of a typed pair that the core looks up in the table, with its value. */
+  function lookedUp(s: Supplied): [BindKey, number] {
+    const k = (['gm_id', 'ft', 'gm_gds'] as const).find((key) => s[key] !== undefined);
+    if (k) return [k, s[k]!];
+    if (s.W === undefined) return ['gm_id', s.gm! / s.id!];
+    return s.id !== undefined ? ['id', s.id] : ['gm', s.gm!];
+  }
+  /** The least and the greatest value of a quantity along the gate voltage, at one length and for a
+   *  transistor of width `W`, which only a current and a gm read. */
+  function rangeAt(
+    t: DeviceTable,
+    k: BindKey,
+    l: number,
+    W?: number,
+  ): [number, number] | undefined {
+    const at = { ...fixed, [LENGTH_AXIS]: l };
+    const grow = k === 'id' || k === 'gm' ? W! / t.meta.W! : 1;
+    try {
+      const all = deriveColumn(fixTable(t, at).grid, k, {
+        ...metaScalars(t.meta),
+        ...at,
+      });
+      const held = [...all].filter(Number.isFinite).map((v) => v * grow);
+      return held.length ? [Math.min(...held), Math.max(...held)] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  /** The reason why a typed pair has no size at this length, at the field of the value that it is about,
+   *  with the lengths that work. */
+  function noSizeHere(e: LookupError, t: DeviceTable, s: Supplied, works: number[]): Sized {
+    const [key, value] = lookedUp(s);
+    const holds = ([lo, hi]: readonly [number, number]): boolean => value >= lo && value <= hi;
+    const held =
+      e instanceof LookupRangeError ? ([e.min, e.max] as const) : rangeAt(t, key, L, s.W);
+    const name = qLabel(key);
+    const at = key === 'id' || key === 'gm' ? 'this L and W' : 'this L';
+    // A curve that turns back passes one value at several gate voltages, and the core reads none of
+    // them. The lengths that hold the value there are named, so the reader does not take it for a
+    // value that the device never has.
+    const turns = `turns back along V<sub>GS</sub>`;
+    const folded = works.length
+      ? []
+      : [...(lengths ?? [])].filter((l) => {
+          const r = rangeAt(t, key, l, s.W);
+          return r !== undefined && holds(r);
+        });
+    const list = (ls: readonly number[]): string =>
+      ls.map((l) => formatQuantity(l, 'm')).join(', ');
+    return {
+      ...(held
+        ? {
+            outside: {
+              key,
+              html: holds(held)
+                ? `At this L, ${name} ${turns}, so it does not set one operating point.`
+                : outsideText(
+                    { quantity: key, value, held, reads: [] },
+                    { unit: writtenUnit(key), at },
+                  ),
+            },
+          }
+        : { err: e.message }),
+      fix: works.length
+        ? `works at L = ${list(works)}`
+        : folded.length
+          ? `The table has it at L = ${list(folded)}, but ${name} ${turns} there. Type another quantity.`
+          : 'no characterized length on this device supports it',
+    };
   }
   const sizing = $derived.by((): Sized => {
     if (!lengths) return { err: NO_LENGTH_SWEEP };
@@ -296,18 +371,7 @@ export function createSizing(o: {
       // commonly folds near threshold). The answer runs the whole sizing at each length, so it never
       // names one that would fail in turn.
       if (!(e instanceof LookupError)) return { err: (e as Error).message };
-      const works = sizeableLengths(query);
-      const text = (v: number) =>
-        valueText(v, e instanceof LookupRangeError ? writtenUnit(e.key) : '');
-      return {
-        err:
-          e instanceof LookupRangeError
-            ? `${e.key} ${text(e.target)} is out of reach at this L — it reaches ${text(e.min)} … ${text(e.max)} here`
-            : e.message,
-        fix: works.length
-          ? `works at L = ${works.map((l) => formatQuantity(l, 'm')).join(', ')}`
-          : 'no characterized length on this device supports it',
-      };
+      return noSizeHere(e, slice, supplied, sizeableLengths(query));
     }
   });
   const result = $derived(sizing.result);
@@ -703,6 +767,9 @@ export function createSizing(o: {
     stateOf,
     get err() {
       return sizing.err;
+    },
+    get outside() {
+      return sizing.outside;
     },
     get fix() {
       return sizing.fix;

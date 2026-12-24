@@ -911,7 +911,11 @@ outside the table is read at the end of the table, and a line under its field sa
 says whether the size can be built from the table. A ✓ is a size inside the table, a ! is a width below
 the smallest width of the table, and a ✗ is a gm/ID above what the table reaches. The reason of a ! or a
 ✗ is a line under the field. For example, a line under W says `W of 310 nm is below the smallest width
-of the table, 420 nm.` Where no size exists, the line gives the reason and the lengths that work. A note
+of the table, 420 nm.` A typed value that this length does not reach turns its field red. The reason
+under it gives the range, for example `gm/ID is 40. At this L the table has 1.088 to 29.54.` (`outsideText`
+in `correct.ts`), and the next line gives the lengths that work. On many tables gm/g_ds falls again
+toward weak inversion, so one value can stand at several gate voltages. The reason then says `At this L,
+gm/gds turns back along VGS, so it does not set one operating point.` A note
 about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
 
 Where the sized width is at least 1.5 table widths, a line gives it as copies in parallel, in the
@@ -974,9 +978,16 @@ The colormap uses only the stretch whose colours hold a contrast of 3:1 against 
 theme (`viridisSpan` in `colormap.ts`). On a light ground, it stops before its light yellow end. On
 a dark ground, it starts after its dark purple end. The map uses the same stretch.
 
-Labels at the ends of the lines name the lines where they fit. The label of a length is in the colour of
-its line. Each other label is ink with a swatch, as on the margin chart. Where the labels do not fit, a
-key under the chart names the lines, and the other lengths then have markers.
+The name of a length stands at an end of its curve (`namesAtEnds` in `labelgeom.ts`). It touches the
+curve, and every other line is farther away, because the grey curves look alike and only the place of
+a name tells which curve it belongs to. The names stand at the end where more of them find such
+a place, and the rest at the other end. A name that finds none is not drawn. Where fewer than half of
+the other lengths would have a name, the chart names only the length of the transistor. The pointer
+names each curve. The name of the transistor's length is bold and in the accent colour, so it can also
+stand a short line away from its curve.
+
+The curves of each other family have labels with a swatch, as on the margin chart. Where a chart is too
+narrow for names, a key under it names the lines, and the other lengths then have markers.
 
 The menu of each chart lists the tables to overlay. It lists each condition of each loaded
 device, and a device with several conditions also has a box for all of them. Each table that you

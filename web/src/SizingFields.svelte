@@ -71,7 +71,8 @@
 {/snippet}
 
 <!-- One of the six quantities that can be typed: typed, worked out by the tool (sunk with no edge, and
-     read-only while a pair is in force), open for typing, or not a number (red, with the reason). -->
+     read-only while a pair is in force), open for typing, or red with the reason: not a number, or
+     a value that this length does not reach. -->
 {#snippet bindField(k: BindKey)}
   {@const st = sizing.stateOf(k)}
   {@const v = sizing.valueOf(k)}
@@ -115,9 +116,17 @@
     {/if}
   </div>
   <ErrorReason {mark} />
-  {#if st === 'bad'}
+  {#if sizing.outside?.key === k}
+    <p class="said bad" role="alert" data-outside>{@html sizing.outside.html}</p>
+    {@render fix()}
+  {:else if st === 'bad'}
     <p class="said bad" role="alert">{reasonOf(sizing.bind[k], BIND_UNIT[k])}</p>
   {/if}
+{/snippet}
+
+<!-- The lengths at which the typed pair has a size. -->
+{#snippet fix()}
+  {#if sizing.fix}<p class="said quiet" data-fix>{@html sizing.fix}</p>{/if}
 {/snippet}
 
 <!-- Whether the size can be built from this table: its mark stands at W, and the reason under it. -->
@@ -231,7 +240,7 @@
     {@render notesAt('W')}
     {#if sizing.err}
       <p class="said bad" data-no-size>{@html marked(sizing.err)}</p>
-      {#if sizing.fix}<p class="said quiet" data-fix>{sizing.fix}</p>{/if}
+      {@render fix()}
     {/if}
     {#if sizing.copies}
       {@const c = sizing.copies}
@@ -247,7 +256,7 @@
         You set <b>{@html qLabel(sizing.typed[0])}</b>. Type one more.
       {:else if sizing.typed.length === 2}
         You set <b>{@html qLabel(sizing.typed[0])}</b> and
-        <b>{@html qLabel(sizing.typed[1])}</b>. Release either to set another pair.
+        <b>{@html qLabel(sizing.typed[1])}</b>.
       {:else}
         You set {sizing.typed.length}:
         <b>{@html sizing.typed.map((k) => qLabel(k)).join(', ')}</b>. Release all but two.

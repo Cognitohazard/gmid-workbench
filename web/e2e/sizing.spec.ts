@@ -122,7 +122,10 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, noise and matching',
 
   // A gm/ID above what this length reaches gives no size, and says what the length reaches.
   await typeSizing(page, { gm_id: '60' });
-  await expect(col.locator('[data-no-size]')).toContainText('out of reach');
+  await expect(field(page, 'gm_id')).toHaveAttribute('data-state', 'bad');
+  await expect(col.locator('[data-outside]')).toHaveText(
+    /^gm\/ID is 60\. At this L the table has [\d.]+ to [\d.]+\.$/,
+  );
 
   // What is typed survives a reload with the bench.
   await page.reload();
@@ -140,11 +143,12 @@ test('size: fT sets the operating point, and an unreachable one names the length
   // device meets 30 GHz and the longest cannot.
   await typeLength(page, '2u');
   await typeSizing(page, { ft: '30G', id: '100u' });
-  const none = col.locator('[data-no-size]');
-  await expect(none).toContainText('out of reach');
-  // The range is written in engineering notation, not as raw floats.
-  await expect(none).toContainText('it reaches');
-  await expect(none).not.toContainText('e+');
+  // The field turns red, and the reason under it gives the range in engineering notation.
+  const none = col.locator('[data-no-size], [data-outside]');
+  await expect(field(page, 'ft')).toHaveAttribute('data-state', 'bad');
+  await expect(none).toHaveText(
+    /^fT is 30\u00a0GHz\. At this L the table has [\d.]+\u00a0[kMG]?Hz to [\d.]+\u00a0GHz\.$/,
+  );
   await expect(col.locator('[data-fix]')).toHaveText('works at L = 180\u00a0nm');
   // With no size there is no point on the charts and no number in the fields.
   await expect(page.locator('.grid .pchart').first()).toHaveAttribute('data-point', '');
@@ -158,10 +162,50 @@ test('size: fT sets the operating point, and an unreachable one names the length
   await expect(field(page, 'gm_id').locator('input')).not.toHaveValue('');
   await expect(field(page, 'gm_id').locator('input')).toHaveAttribute('readonly', '');
 
+  // The range of a current is the one at the typed W, so the reason names W too.
+  await typeSizing(page, { ft: '' });
+  await typeSizing(page, { id: '1', W: '1u' });
+  await expect(field(page, 'id')).toHaveAttribute('data-state', 'bad');
+  await expect(none).toContainText('At this L and W the table has');
+  await typeSizing(page, { W: '' });
+  await typeSizing(page, { ft: '30G' });
+
   // Two targets of the operating point and no size: both set the gate voltage, and the line says so.
   await typeSizing(page, { id: '' });
   await typeSizing(page, { gm_id: '15' });
   await expect(none).toContainText('both set the operating point');
+});
+
+test('size: a gm/gds curve that turns back at a length says so, and names the lengths that work', async ({
+  page,
+}) => {
+  await page.goto('/');
+  // At the shortest length, a tenfold gds near threshold makes gm/gds fall again toward low V_GS.
+  await loadEdited(page, 'demo-coarse.mostab.csv', (csv) => {
+    const lines = csv.split('\n');
+    const header = lines.findIndex((l) => l !== '' && !l.startsWith('#'));
+    const [L, vgs, gds] = ['L', 'VGS', 'GDS'].map((c) => lines[header].split(',').indexOf(c));
+    return lines
+      .map((line, i) => {
+        const cells = line.split(',');
+        if (i > header && Number(cells[L]) < 2e-7 && Number(cells[vgs]) < 0.4)
+          cells[gds] = String(10 * Number(cells[gds]));
+        return cells.join(',');
+      })
+      .join('\n');
+  });
+  const col = sizingFields(page);
+  await typeSizing(page, { gm_gds: '20', id: '10u' });
+  await expect(field(page, 'gm_gds')).toHaveAttribute('data-state', 'bad');
+  await expect(col.locator('[data-outside]')).toHaveText(
+    'At this L, gm/gds turns back along VGS, so it does not set one operating point.',
+  );
+  await expect(col.locator('[data-fix]')).toContainText('works at L = 500\u00a0nm');
+  // A gain above the whole curve is out of reach, whatever the shape of the curve.
+  await typeSizing(page, { gm_gds: '400' });
+  await expect(col.locator('[data-outside]')).toContainText(
+    'gm/gds is 400. At this L the table has',
+  );
 });
 
 test('size: the pair in force is named, the rest is worked out, and releasing one reopens the fields', async ({
@@ -178,7 +222,7 @@ test('size: the pair in force is named, the rest is worked out, and releasing on
   await expect(field(page, 'ft')).toHaveAttribute('data-state', 'open');
 
   await typeSizing(page, { id: '10u' });
-  await expect(pair).toContainText('You set gm/ID and ID.');
+  await expect(pair).toHaveText(/^\s*You set gm\/ID and ID\.\s*$/);
   // The other four are worked out: read-only, in engineering notation with the prefix only, because
   // the unit stands beside the field.
   for (const k of ['ft', 'gm_gds', 'gm', 'W']) {

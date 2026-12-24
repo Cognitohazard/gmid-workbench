@@ -103,6 +103,44 @@ test('viewer: the curve of the transistor is the accent one, and the other lengt
   expect(errors).toEqual([]);
 });
 
+test('viewer: the name of a length touches the end of its own curve, and no other curve ends nearer', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const charts = page.locator('.grid .pchart');
+  await expect(charts).toHaveCount(4);
+  type Point = [number, number];
+  let named = 0;
+  for (let i = 0; i < 4; i++) {
+    await charts.nth(i).scrollIntoViewIfNeeded();
+    await expect(charts.nth(i)).toHaveAttribute('data-curve-ends', /name/);
+    const [names, ends] = await charts.nth(i).evaluate((el) => [
+      JSON.parse(el.dataset.endLabels || '[]') as {
+        name: string;
+        leader: boolean;
+        box: number[];
+      }[],
+      JSON.parse(el.dataset.curveEnds!) as { name: string; left: Point; right: Point }[],
+    ]);
+    for (const { name, box, leader } of names) {
+      if (leader) continue; // a line joins the name to its curve
+      named++;
+      const from = ([x, y]: Point): number =>
+        Math.hypot(Math.max(box[0] - x, 0, x - box[2]), Math.max(box[1] - y, 0, y - box[3]));
+      const away = (e: (typeof ends)[number]): number => Math.min(from(e.left), from(e.right));
+      const own = away(ends.find((e) => e.name === name)!);
+      // The gap is 3 px, and a corner of the name can be the nearest part of it.
+      expect(own, `chart ${i}: ${name} touches its curve`).toBeLessThanOrEqual(5);
+      for (const e of ends)
+        if (e.name !== name)
+          expect(away(e), `chart ${i}: ${name} beside ${e.name}`).toBeGreaterThan(own);
+    }
+  }
+  expect(named).toBeGreaterThan(4);
+});
+
 test('viewer: a family other than the length takes the four series slots in order, each with its own hue, dash and marker', async ({
   page,
 }) => {

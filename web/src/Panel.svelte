@@ -581,7 +581,13 @@
             }
           : {}),
         ...(byLength
-          ? { endLabelLook: idx.map((i) => (isOwn(drawnMeta[i]) ? 'own' : 'other')) }
+          ? {
+              // The curve of the transistor on the table of the bench, or null where it has none.
+              ownLine:
+                idx
+                  .map((i, k) => (isOwn(drawnMeta[i]) && drawnMeta[i].tableIndex === 0 ? k : null))
+                  .find((k) => k !== null) ?? null,
+            }
           : {}),
         xLog,
         yLog: panelYLog,

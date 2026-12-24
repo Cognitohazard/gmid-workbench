@@ -5,6 +5,7 @@ import {
   entryFate,
   joinClips,
   marginPadding,
+  namesAtEnds,
   insideLeader,
   nearestClearSpot,
   pathHitsBox,
@@ -15,6 +16,7 @@ import {
   rangeSplits,
   spotNear,
   type LabelBox,
+  type NamedCurve,
 } from './labelgeom';
 
 const box = { x0: 10, x1: 20, y0: 10, y1: 20 };
@@ -340,5 +342,80 @@ describe('spotNear', () => {
   });
   it('never takes a row that runs out of the plot', () => {
     expect(spotNear({ x: 100, y: 4 }, 60, 104, [-9], 1, plot, () => false, 36)).toBeNull();
+  });
+});
+
+describe('namesAtEnds', () => {
+  const room = { x0: 0, x1: 300, y0: 0, y1: 200 };
+  /** Curves as straight lines from x = 20 to x = 200, by their heights at the two ends. */
+  const family = (ends: [number, number][], own = -1) => {
+    const curves: NamedCurve[] = ends.map(([l, r], line) => ({
+      line,
+      width: 40,
+      own: line === own,
+      left: { x: 20, y: l },
+      right: { x: 200, y: r },
+    }));
+    const paths = ends.map(([l, r], line) => ({ ...drawnPath([20, l, 200, r]), line }));
+    return { curves, places: namesAtEnds(curves, { paths, taken: [], room, dpr: 1 }) };
+  };
+  const away = (b: LabelBox, p: { x: number; y: number }): number =>
+    Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
+
+  it('puts each name beside the end of its curve, where the curves lie apart at the right', () => {
+    const { places } = family([
+      [100, 40],
+      [100, 80],
+      [100, 120],
+    ]);
+    expect(places.map((a) => a?.side)).toEqual(['right', 'right', 'right']);
+    expect(places.map((a) => a && (a.box.y0 + a.box.y1) / 2)).toEqual([40, 80, 120]);
+  });
+
+  it('puts them at the left where the curves lie apart only there', () => {
+    const { places } = family([
+      [40, 78],
+      [80, 80],
+      [120, 82],
+    ]);
+    expect(places.map((a) => a?.side)).toEqual(['left', 'left', 'left']);
+  });
+
+  it('places no name of the others where fewer than half of them would get one', () => {
+    // The curves of the bundle leave no room between their ends. Only the outer ones have a place.
+    const bundle: [number, number][] = [
+      [94, 94],
+      [97, 97],
+      [100, 100],
+      [103, 103],
+      [106, 106],
+    ];
+    expect(family(bundle).places).toEqual([null, null, null, null, null]);
+    // The name of the curve that stands out does not wait for the others.
+    expect(family(bundle, 0).places.map((a) => a !== null)).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it('never puts a name nearer to the end of another curve than to its own', () => {
+    let placed = 0;
+    // A fixed set of families, from curves on one another to curves far apart.
+    for (let seed = 1; seed <= 200; seed++) {
+      const at = (k: number): number => 20 + ((seed * 37 + k * k * 53 + k * seed * 11) % 160);
+      const { curves, places } = family([0, 1, 2, 3].map((k) => [at(k), at(k + 4)]));
+      places.forEach((a, k) => {
+        if (!a) return;
+        placed++;
+        const own = away(a.box, curves[k][a.side]);
+        for (const [j, c] of curves.entries())
+          if (j !== k)
+            for (const end of [c.left, c.right]) expect(away(a.box, end)).toBeGreaterThan(own);
+      });
+    }
+    expect(placed).toBeGreaterThan(200);
   });
 });

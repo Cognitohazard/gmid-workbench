@@ -10,8 +10,10 @@ import {
   type ExitFate,
   marginPadding,
   insideLeader,
+  namesAtEnds,
   nearestClearSpot,
   pathHitsBox,
+  boxesMeet,
   boxLeader,
   plotHeight,
   rangeSplits,
@@ -55,10 +57,10 @@ export interface ChartData {
   /** The words of each end label, where shorter than the line's label (the value alone, where the
    *  legend names the quantity too); absent ⇒ the line's label. */
   endLabelText?: readonly string[];
-  /** How each end label is written on a chart where one line stands out from the others: `own` in
-   *  bold in its line's colour, `other` in muted ink, both without the swatch, because the place tells
-   *  them apart. Absent ⇒ ink beside a swatch of the line. */
-  endLabelLook?: readonly ('own' | 'other')[];
+  /** The line that stands out from the others, or null where none of the lines does. Each other name
+   *  is then in muted ink with no swatch, and it is drawn only where it touches the end of its own line
+   *  (drawCurveNames). Absent ⇒ each end label has a swatch of its line. */
+  ownLine?: number | null;
   /** Optional per-line dash pattern (uPlot `[on, off]`); null/absent ⇒ a solid line.
    *  Used to distinguish overlaid devices (solid = primary, dashed = overlays). */
   lineDash?: (number[] | null)[];
@@ -721,7 +723,10 @@ export class ChartAdapter {
             this.drawPoint(self);
             this.drawSegmentTicks(self);
             this.drawBounds(self);
-            const shown = this.drawEndLabels(self);
+            const shown =
+              this.lastData.ownLine === undefined
+                ? this.drawEndLabels(self)
+                : this.drawCurveNames(self);
             // Where the names fall back to the key, each clip is still marked where it happens.
             if (!shown) this.drawClipTicks(self);
             this.drawLimits(self);
@@ -799,12 +804,6 @@ export class ChartAdapter {
   /** The words of line `i`'s end label. */
   private endText(i: number): string {
     return this.lastData.endLabelText?.[i] ?? this.lastData.lineLabels[i] ?? '';
-  }
-
-  /** Where the words of line `i`'s end label start after its swatch, in CSS px: at once where the
-   *  chart sets one line apart (endLabelLook). */
-  private endIndent(i: number): number {
-    return this.lastData.endLabelLook?.[i] ? 0 : 16;
   }
 
   /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
@@ -1409,6 +1408,107 @@ export class ChartAdapter {
   }
 
   /**
+   * The names of a family of curves of which one stands out (ownLine). The others look alike, so a name
+   * must stand at its curve: it touches an end of the curve, else it is not drawn (namesAtEnds). The name that stands out has the colour of
+   * its curve, so it can also stand a short leader away. The names are published on the chart's element
+   * (data-end-labels), and the two ends of every curve (data-curve-ends), so a test can hold each name
+   * to its curve. Says whether the chart is wide enough for names.
+   */
+  private drawCurveNames(self: uPlot): boolean {
+    this.el.dataset.endLabels = '';
+    this.el.dataset.curveEnds = '';
+    if (!this.labelGutter(self)) return false;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
+    const own = this.lastData.ownLine;
+    const paths = this.drawnPaths(self);
+    ctx.save();
+    const curves = this.lastData.lineLabels.flatMap((_, i) => {
+      const runs = paths.filter((p) => p.line === i).map((p) => p.ps);
+      if (!this.endLabels[i] || !runs.length) return [];
+      const last = runs[runs.length - 1];
+      ctx.font = i === own ? `600 ${font}` : font;
+      return {
+        line: i,
+        text: this.endText(i),
+        width: ctx.measureText(this.endText(i)).width,
+        own: i === own,
+        left: { x: runs[0][0], y: runs[0][1] },
+        right: { x: last[last.length - 2], y: last[last.length - 1] },
+      };
+    });
+    const plot = {
+      left: bbox.left,
+      right: bbox.left + bbox.width,
+      top: bbox.top,
+      bottom: bbox.top + bbox.height,
+      gap: 13 * dpr,
+      dpr,
+    };
+    const room = { x0: plot.left, x1: ctx.canvas.width, y0: 0, y1: plot.bottom };
+    const at = namesAtEnds(curves, { paths, taken: this.reserved, room, dpr });
+    const placed = curves.flatMap((c, k) => {
+      const a = at[k];
+      return a ? [{ c, box: a.box, end: c[a.side], lead: null as number[] | null }] : [];
+    });
+    // The curve that stands out is named also where its name does not touch it.
+    const missing = curves.find((c, k) => c.own && !at[k]);
+    if (missing) {
+      const taken = [...this.reserved, ...placed.map((p) => p.box)];
+      const blocked = (b: LabelBox): boolean =>
+        taken.some((o) => boxesMeet(o, b)) || paths.some((p) => pathHitsBox(p, b));
+      for (const end of [missing.right, missing.left]) {
+        const rows = [-1, 1, -2, 2].map((r) => end.y + r * plot.gap);
+        const spot = spotNear(end, missing.width, end.x, rows, 1, plot, blocked, MAX_LEAD * dpr);
+        if (!spot) continue;
+        placed.push({ c: missing, box: spot.box, end, lead: spot.lead });
+        break;
+      }
+    }
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.setLineDash([]);
+    for (const { c, box, lead } of placed) {
+      ctx.font = c.own ? `600 ${font}` : font;
+      const y = (box.y0 + box.y1) / 2;
+      if (lead) {
+        ctx.strokeStyle = this.colorAt(c.line);
+        ctx.lineWidth = dpr;
+        ctx.beginPath();
+        ctx.moveTo(lead[0], lead[1]);
+        ctx.lineTo(lead[2], lead[3]);
+        ctx.stroke();
+      }
+      // A halo of the ground colour, legible over the grid beneath.
+      ctx.lineWidth = 3 * dpr;
+      ctx.strokeStyle = this.tok.bg;
+      ctx.strokeText(c.text, box.x0, y);
+      ctx.fillStyle = c.own ? this.colorAt(c.line) : this.tok.muted;
+      ctx.fillText(c.text, box.x0, y);
+    }
+    ctx.restore();
+    const px = (...v: number[]): number[] => v.map((n) => Math.round(n / dpr));
+    this.el.dataset.endLabels = JSON.stringify(
+      placed.map(({ c, box, end, lead }) => ({
+        name: c.text,
+        labelY: px((box.y0 + box.y1) / 2)[0],
+        exitY: px(end.y)[0],
+        leader: lead !== null,
+        box: px(box.x0, box.y0, box.x1, box.y1),
+      })),
+    );
+    this.el.dataset.curveEnds = JSON.stringify(
+      curves.map((c) => ({
+        name: c.text,
+        left: px(c.left.x, c.left.y),
+        right: px(c.right.x, c.right.y),
+      })),
+    );
+    return true;
+  }
+
+  /**
    * Each labelled line's name where the line leaves the plot: in the right gutter, level with its
    * last drawn value, for a line that reaches the right edge; inside the plot, beside the point on
    * the top or bottom edge where it crosses, for one that leaves or comes into view through it. A
@@ -1488,11 +1588,6 @@ export class ChartAdapter {
       ctx.restore();
       return w;
     };
-    const look = (i: number) => this.lastData.endLabelLook?.[i];
-    const nameFont = (i: number): string => (look(i) === 'own' ? `600 ${font}` : font);
-    const nameWidth = (i: number): number => widthIn(this.endText(i), nameFont(i));
-    /** What a label takes beside its words: the swatch and the space around it. */
-    const wide = (i: number): number => (this.endIndent(i) + 4) * dpr;
 
     // Everything is placed before anything is drawn, so a fall back to the legend leaves no mark.
     // Inside the plot each label takes the nearest spot to its anchor, along its edge's first row or
@@ -1544,10 +1639,11 @@ export class ChartAdapter {
     const place = (e: (typeof edge)[number]): { at: Spot; two: boolean } | null => {
       const exit = { x: e.exitX, y: e.exitY };
       if (!e.clip) {
-        const one = spot(exit, wide(e.i) + nameWidth(e.i), e.up);
+        const one = spot(exit, 20 * dpr + ctx.measureText(this.endText(e.i)).width, e.up);
         return one ? { at: one, two: false } : null;
       }
-      const w2 = wide(e.i) + Math.max(nameWidth(e.i), widthIn(e.clip, smallFont));
+      const w2 =
+        20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
       const two = spot(exit, w2, e.up, 2);
       return two ? { at: two, two: true } : null;
     };
@@ -1621,7 +1717,6 @@ export class ChartAdapter {
       ctx.globalAlpha = 1;
     };
     const swatch = (i: number, x: number, y: number): void => {
-      if (look(i)) return;
       const dash = this.dashAt(i);
       ctx.strokeStyle = this.colorAt(i);
       ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
@@ -1633,16 +1728,9 @@ export class ChartAdapter {
     };
     /** Words on a halo of the ground colour, legible over the grid beneath; muted in the smaller
      *  type for a clip. */
-    const words = (
-      text: string,
-      x: number,
-      y: number,
-      small = false,
-      color?: string,
-      face?: string,
-    ): void => {
+    const words = (text: string, x: number, y: number, small = false, color?: string): void => {
       ctx.save();
-      if (small || face) ctx.font = face ?? smallFont;
+      if (small) ctx.font = smallFont;
       ctx.textAlign = 'left';
       ctx.lineWidth = 3 * dpr;
       ctx.setLineDash([]);
@@ -1651,12 +1739,6 @@ export class ChartAdapter {
       ctx.fillStyle = color ?? (small ? this.tok.muted : this.tok.ink);
       ctx.fillText(text, x, y);
       ctx.restore();
-    };
-    /** A line's name, after its swatch. */
-    const nameAt = (i: number, text: string, x: number, y: number): void => {
-      const own = look(i) === 'own';
-      const color = own ? this.colorAt(i) : look(i) ? this.tok.muted : undefined;
-      words(text, x + this.endIndent(i) * dpr, y, false, color, nameFont(i));
     };
     const placed: {
       name: string;
@@ -1749,13 +1831,7 @@ export class ChartAdapter {
         continue;
       }
       if (note) {
-        words(
-          fitSmall(clip ?? ''),
-          x0 + this.endIndent(i) * dpr,
-          y,
-          true,
-          ticked ? this.colorAt(i) : undefined,
-        );
+        words(fitSmall(clip ?? ''), x0 + 16 * dpr, y, true, ticked ? this.colorAt(i) : undefined);
         const named = placed[placed.length - 1];
         if (named) named.noteY = y / dpr;
         continue;
@@ -1778,7 +1854,8 @@ export class ChartAdapter {
       const route = lane ? [...lane, x0 - 2 * dpr, y] : [right, exitY, x0 - 2 * dpr, y];
       if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
-      nameAt(i, fitText(ctx, this.endText(i), maxText), x0, y);
+      ctx.fillStyle = this.tok.ink;
+      ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
       placed.push({
         name: this.endText(i),
         clip,
@@ -1789,19 +1866,15 @@ export class ChartAdapter {
         ...(ticked ? { ticked: true, noteColor: this.colorAt(i) } : {}),
       });
     }
-    // A label set left of its exit is joined at its right end, clear of its own words. Every leader is
-    // drawn before the words, so none runs over the name of another line.
-    const joined = inside.map((l) => ({
-      ...l,
-      route: insideLeader({ x: l.e.exitX, y: l.e.exitY }, l.at.from, l.at.box.x1, l.at.y, dpr),
-    }));
-    for (const { e, route } of joined) if (route) leaderTo(e.i, ...route);
-    for (const { e, at, two, route } of joined) {
+    for (const { e, at, two } of inside) {
       const { from, y, box } = at;
+      // A label set left of its exit is joined at its right end, clear of its own words.
+      const route = insideLeader({ x: e.exitX, y: e.exitY }, from, box.x1, y, dpr);
       const leader = route !== null;
+      if (route) leaderTo(e.i, ...route);
       swatch(e.i, from, y);
-      nameAt(e.i, two ? this.endText(e.i) : named(e.i, e.clip), from, y);
-      if (two && e.clip) words(e.clip, from + this.endIndent(e.i) * dpr, y + gap, true);
+      words(two ? this.endText(e.i) : named(e.i, e.clip), from + 16 * dpr, y);
+      if (two && e.clip) words(e.clip, from + 16 * dpr, y + gap, true);
       placed.push({
         name: named(e.i, e.clip),
         clip: e.clip,
@@ -1971,32 +2044,35 @@ export class ChartAdapter {
   }
 
   /** Every line drawn in the plot, in canvas pixels: each shown series as one polyline per
-   *  unbroken run of values, and the zero line. */
-  private drawnPaths(self: uPlot): DrawnPath[] {
+   *  unbroken run of values, with the index of its line, and the zero line. */
+  private drawnPaths(self: uPlot): (DrawnPath & { line?: number })[] {
     const xs = self.data[0];
-    const out: number[][] = [];
+    const out: (DrawnPath & { line?: number })[] = [];
     for (let s = 1; s < self.series.length; s++) {
       if (self.series[s].show === false) continue;
       const col = self.data[s];
       let run: number[] = [];
+      const add = (): void => {
+        if (run.length >= 4) out.push({ ...drawnPath(run), line: s - 1 });
+        run = [];
+      };
       for (let k = 0; k < col.length; k++) {
         const v = col[k];
         if (v == null || !Number.isFinite(v)) {
-          if (run.length >= 4) out.push(run);
-          run = [];
+          add();
           continue;
         }
         run.push(self.valToPos(xs[k] as number, 'x', true), self.valToPos(v, 'y', true));
       }
-      if (run.length >= 4) out.push(run);
+      add();
     }
     const { left, width } = self.bbox;
     const ys = self.scales.y;
     if (!this.yLog && ys.min != null && ys.max != null && ys.min < 0 && ys.max > 0) {
       const y = self.valToPos(0, 'y', true);
-      out.push([left, y, left + width, y]);
+      out.push(drawnPath([left, y, left + width, y]));
     }
-    return out.map(drawnPath);
+    return out;
   }
 
   private emitCursor(self: uPlot): void {
