@@ -261,25 +261,23 @@ export interface BoundPart {
   readonly path: string;
 }
 
-/**
- * The parts of a sheet, at any depth, whose device binding is exactly `binding`: a table's uid (a
- * binding written before bindings named devices, which a table under a new condition no longer answers
- * to) or a device's.
- */
+/** The parts of a sheet, at any depth, whose device binding is one that `isAsked` is true for. */
 export function partsBoundTo(
   doc: SheetDoc | LinedSheet | undefined,
-  binding: string,
+  isAsked: (binding: string) => boolean,
   at = '',
 ): BoundPart[] {
   if (!doc) return [];
   const lines = 'transistors' in doc ? doc.transistors : [];
   const own = (parts: readonly { name: string; device?: string }[], kind: BoundPart['kind']) =>
-    parts.filter((p) => p.device === binding).map((p) => ({ kind, path: at + p.name }));
+    parts
+      .filter(({ device }) => device !== undefined && isAsked(device))
+      .map(({ name }) => ({ kind, path: at + name }));
   return [
     ...own(lines, 'transistor'),
     ...(doc.blocks ?? []).flatMap((b) => [
       ...own([b], 'block'),
-      ...partsBoundTo(b.doc, binding, `${at}${b.name}.`),
+      ...partsBoundTo(b.doc, isAsked, `${at}${b.name}.`),
     ]),
   ];
 }

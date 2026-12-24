@@ -8,6 +8,8 @@ describe('the parts of a sheet that are bound to a device', () => {
     ...(device ? { device } : {}),
   });
 
+  const isNch = (binding: string): boolean => binding === 'nch';
+
   it('are the transistors of a sheet file, those in its blocks included', () => {
     const { lines } = sheetFile.readSheet({
       formatVersion: 3,
@@ -29,7 +31,7 @@ describe('the parts of a sheet that are bound to a device', () => {
         },
       ],
     });
-    expect(partsBoundTo(lines, 'nch')).toEqual([
+    expect(partsBoundTo(lines, isNch)).toEqual([
       { kind: 'transistor', path: 'M1' },
       { kind: 'transistor', path: 'X1.M1' },
     ]);
@@ -43,10 +45,10 @@ describe('the parts of a sheet that are bound to a device', () => {
         { name: 'cs', device: 'nch', doc: { ...inner, blocks: [{ name: 'a', device: 'nch' }] } },
       ],
     } as unknown as SheetDoc;
-    expect(partsBoundTo(doc, 'nch')).toEqual([
+    expect(partsBoundTo(doc, isNch)).toEqual([
       { kind: 'block', path: 'cs' },
       { kind: 'block', path: 'cs.a' },
     ]);
-    expect(partsBoundTo(undefined, 'nch')).toEqual([]);
+    expect(partsBoundTo(undefined, isNch)).toEqual([]);
   });
 });

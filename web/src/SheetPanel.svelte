@@ -1072,6 +1072,8 @@
     }
     host.make({ file: next, path });
   }
+  /** What stands between two parts of the line under the title. */
+  const SEP = ' · ';
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
     const sized = runs.find((r) => r.design === 'sized');
     // Only a run the engine sized around the missing devices: one refused for another reason too
@@ -4856,8 +4858,8 @@
       onclick={bench.openLoad}
       data-load-missing>{name}</button
     >{/snippet}
-  {#each missingDevices as m (m.name)}{' · no table for '}{@render load(m.name, m.blocks)}{/each}
-  {#each missingTypes as m (m.name)}{' · no '}{@render load(`${m.type} table`, m.blocks)}{/each}
+  {#each missingDevices as m (m.name)}{SEP}no table for {@render load(m.name, m.blocks)}{/each}
+  {#each missingTypes as m (m.name)}{SEP}no {@render load(`${m.type} table`, m.blocks)}{/each}
   {#each unchosenTypes as m (m.type)}<span data-bind-type
       >{` · choose the table of ${partWords(m.blocks)}: `}{#each m.candidates as b, k (b)}{k
           ? ', '
@@ -4884,8 +4886,10 @@
   {/if}
 {/snippet}
 {#snippet belowEquations()}
-  {@render conditionTable()}
-  {@render restsOn()}
+  <div class="belowequations">
+    {@render conditionTable()}
+    {@render restsOn()}
+  </div>
 {/snippet}
 <!-- What the headings of a sheet file say about the table errors of their numbers. -->
 {#snippet tableError(of: 'requirements' | 'equations' | 'transistors' | 'nodes')}
@@ -6527,6 +6531,11 @@
     flex: 1 1 0;
   }
   /* What the result rests on, under the checks: one wrapped line of muted facts. */
+  .belowequations {
+    display: grid;
+    gap: var(--s-2);
+    min-width: 0;
+  }
   .sstatus {
     display: flex;
     flex-wrap: wrap;
