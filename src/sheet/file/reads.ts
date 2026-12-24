@@ -25,7 +25,7 @@ import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../
 import { IDENTIFIER, PROVIDE_SEP } from '../types';
 import { unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
-import { fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
+import { factorText, fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
 import { FIND, expressionsOf, type FileEquation, type FileParam, type FileSheet } from './form';
 import { withDots, withJoinedNames } from './names';
 import { readSheet } from './read';
@@ -253,7 +253,7 @@ export function lineReader(
     // The field of a width such as `k*M6.W` holds the factor.
     if (width?.times === undefined) return mistakeOfField(path, inFile);
     const found = mistakeOfField(path, width.times);
-    const fixes = found?.fixes.map((f) => ({ ...f, line: `${f.line}*${width.of}.W` }));
+    const fixes = found?.fixes.map((f) => ({ ...f, line: `${factorText(f.line)}*${width.of}.W` }));
     return found && { ...found, fixes: fixes! };
   }
 
