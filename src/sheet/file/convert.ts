@@ -1030,7 +1030,7 @@ class Conversion {
     const all = expressionsOf(file);
     const kept = file.params?.filter(({ name, value }) => {
       if (!GENERIC.has(name)) return true;
-      if (!generic || all.some((x) => reads(String(x), name))) {
+      if (!generic || all.some((x) => reads(x, name))) {
         this.toSet({ what: name, is: value, why: 'coefficient' });
         return true;
       }

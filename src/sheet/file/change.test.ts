@@ -1,0 +1,776 @@
+// The changes to a sheet file: what each one writes, what follows it, and what is refused. No change
+// touches the file that it was given.
+
+import { describe, expect, it } from 'vitest';
+import { standardProblems } from '../describe';
+import {
+  add,
+  remove,
+  rename,
+  setKey,
+  typeEquation,
+  typeRequirement,
+  typeValue,
+  type Change,
+} from './change';
+import { EXAMPLES, example, numbersFrom } from './file.fixtures';
+import type { FileSheet } from './form';
+import { readSheet } from './read';
+import type { EntryPath } from './text';
+import { writeSheet } from './write';
+
+/** The value, which throws where a function writes into it. */
+function frozen<T>(value: T): T {
+  if (typeof value === 'object' && value !== null) {
+    Object.values(value).forEach(frozen);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+const sheet = (keys: Partial<FileSheet>): FileSheet =>
+  frozen({ formatVersion: 3, title: 't', ...keys });
+
+function made(change: Change): FileSheet {
+  if ('refused' in change) throw new Error(change.refused);
+  return frozen(change.file);
+}
+
+/** The reason of a refusal, which is a sentence for the screen. The names in it count as words. */
+function refused(change: Change): string {
+  if (!('refused' in change)) return 'not refused';
+  expect(standardProblems(change.refused.replace(/\w+(__|\.)\w+/g, 'x'))).toEqual([]);
+  return change.refused;
+}
+
+const ota = (): FileSheet => frozen(example('five-transistor-ota'));
+
+const M1 = { name: 'M1', type: 'n', d: 'x', g: 'in', s: 'gnd', b: 'gnd' } as const;
+const M2 = { name: 'M2', type: 'n', d: 'out', g: 'x', s: 'gnd', b: 'gnd' } as const;
+const R1 = { name: 'R1', kind: 'R', between: ['out', 'vdd'] } as const;
+
+/** The lines of a text that another one doesn't have. */
+const linesBeside = (text: string, other: string): string[] => {
+  const known = new Set(other.split('\n'));
+  return text.split('\n').filter((line) => !known.has(line));
+};
+
+it('builds a stage from an empty sheet', () => {
+  const steps: ((file: FileSheet) => Change)[] = [
+    (f) => setKey(f, ['ports'], ['vdd', 'in', 'out']),
+    (f) => typeValue(f, ['imposed', 'vdd'], '1.8'),
+    (f) => typeValue(f, ['required', 'V(out)'], '900m'),
+    (f) => add(f, 'transistors', { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' }),
+    (f) => add(f, 'elements', { name: 'RL', kind: 'R', between: ['vdd', 'out'] }),
+    (f) => typeValue(f, ['transistors', 0, 'gm_id'], '12'),
+    (f) => typeValue(f, ['transistors', 0, 'L'], '150 nm'),
+    (f) => typeEquation(f, 'A0 = M1.gm*(M1.ro || RL)'),
+    (f) => typeRequirement(f, 'A0 >= 20 dB'),
+    (f) => typeRequirement(f, 'M1.id <= 100u'),
+    (f) => typeEquation(f, 'RL = V_out/I_d'),
+    (f) => setKey(f, ['checks', 1, 'kind'], 'advisory'),
+    (f) => rename(f, 'part', 'M1', 'M2'),
+  ];
+  const built = steps.reduce((file, step) => made(step(file)), sheet({ title: 'stage' }));
+  expect(writeSheet(built)).toBe(`{
+  "formatVersion": 3,
+  "title": "stage",
+  "params": [
+    { "name": "V_vdd", "owner": "spec", "value": 1.8, "unit": "V" },
+    { "name": "V_out", "owner": "spec", "value": 0.9, "unit": "V" },
+    { "name": "gm_id_M2", "owner": "choice", "value": 12, "unit": "1/V" },
+    { "name": "L_M2", "owner": "choice", "value": 1.5e-7, "unit": "m" },
+    { "name": "A0_min", "owner": "spec", "value": 10, "unit": "V/V", "displayUnit": "dB" },
+    { "name": "M2_id_max", "owner": "spec", "value": 1e-4, "unit": "A" }
+  ],
+  "ports": ["vdd", "in", "out"],
+  "imposed": { "vdd": "V_vdd" },
+  "required": { "V(out)": "V_out" },
+  "transistors": [{ "name": "M2", "type": "n", "d": "out", "g": "in", "s": "gnd", "b": "gnd", "L": "L_M2", "gm_id": "gm_id_M2" }],
+  "elements": [{ "name": "RL", "kind": "R", "between": ["vdd", "out"], "value": "RL" }],
+  "equations": [
+    { "name": "A0", "expr": "M2.gm*(M2.ro || RL)" },
+    { "name": "RL", "expr": "V_out/I_d", "unit": "ohm" }
+  ],
+  "checks": [
+    { "id": "A0_min", "kind": "critical", "lhs": "A0", "op": ">=", "rhs": "A0_min" },
+    { "id": "M2_id_max", "kind": "advisory", "lhs": "M2.id", "op": "<=", "rhs": "M2_id_max" }
+  ]
+}
+`);
+});
+
+describe('typing a value', () => {
+  const two = sheet({ transistors: [M1, { ...M2, note: 'the output' }] });
+  const gmId = ['transistors', 0, 'gm_id'];
+
+  it('gives a number a name that follows from its field', () => {
+    const { params, transistors } = made(typeValue(two, gmId, '12'));
+    expect(params).toEqual([{ name: 'gm_id_M1', owner: 'choice', value: 12, unit: '1/V' }]);
+    expect(transistors).toEqual([{ ...M1, gm_id: 'gm_id_M1' }, two.transistors![1]]);
+  });
+
+  it('reads the prefix and the unit', () => {
+    for (const text of ['0.5 µm', '0.5u', '500n', '5e-7'])
+      expect(made(typeValue(two, ['transistors', 0, 'L'], text)).params).toEqual([
+        { name: 'L_M1', owner: 'choice', value: 5e-7, unit: 'm' },
+      ]);
+    expect(refused(typeValue(two, ['transistors', 0, 'L'], '5 V'))).toBe(
+      '5 V is not a number in m.',
+    );
+  });
+
+  it('puts another number into the same value', () => {
+    const once = made(typeValue(two, gmId, '12'));
+    const twice = made(typeValue(once, gmId, '15'));
+    expect(twice.params).toEqual([{ name: 'gm_id_M1', owner: 'choice', value: 15, unit: '1/V' }]);
+    expect(twice.transistors).toEqual(once.transistors);
+  });
+
+  it('takes the value away again when the field is cleared', () => {
+    const typed = made(typeValue(two, gmId, '12'));
+    expect(writeSheet(made(typeValue(typed, gmId, ' ')))).toBe(writeSheet(two));
+  });
+
+  it('changes a value for everything that is tied to it', () => {
+    const one = made(typeValue(two, ['transistors', 0, 'L'], '1u'));
+    const tied = made(typeValue(one, ['transistors', 1, 'L'], 'L_M1'));
+    expect(tied.params).toHaveLength(1);
+    const longer = made(typeValue(tied, ['transistors', 1, 'L'], '2u'));
+    expect(longer.params).toEqual([{ name: 'L_M1', owner: 'choice', value: 2e-6, unit: 'm' }]);
+    expect(longer.transistors).toEqual(tied.transistors);
+    // An expression in the field of M1 is one for both.
+    const both = made(typeValue(tied, ['transistors', 0, 'L'], '2*Lmin'));
+    expect(both.params).toBeUndefined();
+    expect(both.equations).toEqual([{ name: 'L_M1', expr: '2*Lmin', unit: 'm' }]);
+    expect(both.transistors).toEqual(tied.transistors);
+    // One in the field of M2 is only for M2.
+    const apart = made(typeValue(tied, ['transistors', 1, 'L'], '2*L_M1'));
+    expect(apart.params).toEqual(tied.params);
+    expect(apart.transistors![1]).toMatchObject({ L: '2*L_M1' });
+  });
+
+  it('gives a field that is cleared first a value of its own', () => {
+    const one = made(typeValue(two, ['transistors', 0, 'L'], '1u'));
+    const tied = made(typeValue(one, ['transistors', 1, 'L'], 'L_M1'));
+    const untied = made(typeValue(tied, ['transistors', 1, 'L'], ''));
+    expect(writeSheet(untied)).toBe(writeSheet(one));
+    expect(made(typeValue(untied, ['transistors', 1, 'L'], '2u')).params).toMatchObject([
+      { name: 'L_M1', value: 1e-6 },
+      { name: 'L_M2', value: 2e-6 },
+    ]);
+  });
+
+  it('leaves a value that the designer named, when an expression takes its place', () => {
+    const named = sheet({
+      params: [{ name: 'Lmin', owner: 'choice', value: 1.5e-7, unit: 'm' }],
+      transistors: [
+        { ...M1, L: 'Lmin' },
+        { ...M2, L: 'Lmin' },
+      ],
+    });
+    const next = made(typeValue(named, ['transistors', 0, 'L'], '2*Lmin'));
+    expect(next).toEqual({
+      ...named,
+      transistors: [{ ...M1, L: '2*Lmin' }, named.transistors![1]],
+    });
+    expect(made(typeValue(named, ['transistors', 0, 'L'], 'L_M2')).params).toEqual(named.params);
+  });
+
+  it('keeps a number with a range, a label or a note', () => {
+    const file = ota();
+    const field = ['transistors', 1, 'gm_id'];
+    const typed = made(typeValue(file, field, '14'));
+    expect(linesBeside(writeSheet(typed), writeSheet(file))).toEqual([
+      '    { "name": "gm_id_in", "label": "gm/ID of in", "owner": "choice", "value": 14, "unit": "S/A", "range": { "min": 6, "max": 18 } },',
+    ]);
+    const open = made(typeValue(file, field, ''));
+    expect(open.transistors).toEqual(file.transistors);
+    expect(linesBeside(writeSheet(open), writeSheet(file))).toEqual([
+      '    { "name": "gm_id_in", "label": "gm/ID of in", "owner": "choice", "unit": "S/A", "range": { "min": 6, "max": 18 } },',
+    ]);
+    expect(refused(typeValue(file, field, '2*gm_id_ld'))).toBe(
+      'gm_id_in has a range, so it takes a number. Remove the range first.',
+    );
+    const noRange = made(setKey(file, ['params', 11, 'range'], undefined));
+    const equation = made(typeValue(noRange, field, '2*gm_id_ld'));
+    expect(equation.equations!.at(-1)).toEqual({
+      name: 'gm_id_in',
+      label: 'gm/ID of in',
+      expr: '2*gm_id_ld',
+      unit: 'S/A',
+    });
+    expect(made(typeValue(equation, field, '12')).params!.at(-1)).toMatchObject({
+      name: 'gm_id_in',
+      label: 'gm/ID of in',
+      value: 12,
+    });
+  });
+
+  it('keeps the value of a component under the name of the component', () => {
+    const file = sheet({ elements: [{ ...R1, between: ['out', 'vdd'], value: 'R1' }] });
+    const field = ['elements', 0, 'value'];
+    const number = made(typeValue(file, field, '10k'));
+    expect(number.params).toEqual([{ name: 'R1', owner: 'choice', value: 10_000, unit: 'ohm' }]);
+    const equation = made(typeValue(number, field, 'V_ref/I_div'));
+    expect(equation).toEqual({
+      ...file,
+      equations: [{ name: 'R1', expr: 'V_ref/I_div', unit: 'ohm' }],
+    });
+    const open = made(typeValue(equation, field, ''));
+    expect(open.params).toEqual([{ name: 'R1', owner: 'choice', unit: 'ohm' }]);
+    expect(open.elements).toEqual(file.elements);
+  });
+
+  it('takes a voltage at a node, and a number that a block is given', () => {
+    const node = made(typeValue(two, ['required', 'V(out)'], '0.9 V'));
+    expect(node.required).toEqual({ 'V(out)': 'V_out' });
+    expect(node.params).toEqual([{ name: 'V_out', owner: 'spec', value: 0.9, unit: 'V' }]);
+    expect(writeSheet(made(typeValue(node, ['required', 'V(out)'], '')))).toBe(writeSheet(two));
+
+    const block = {
+      name: 'bias',
+      ref: 'mirror',
+      ports: { out: 'x' },
+    };
+    const copy = sheet({
+      ports: ['out'],
+      params: [{ name: 'I_ref', owner: 'choice', value: 1e-6, unit: 'A', displayUnit: 'µA' }],
+    });
+    const parent = sheet({ blocks: [block], sheets: [{ name: 'mirror', sheet: copy }] });
+    const given = made(typeValue(parent, ['blocks', 0, 'params', 'I_ref'], '20'));
+    expect(given.blocks).toEqual([{ ...block, params: { I_ref: 'I_ref_bias' } }]);
+    expect(given.params).toEqual([
+      { name: 'I_ref_bias', owner: 'choice', value: 2e-5, unit: 'A', displayUnit: 'µA' },
+    ]);
+  });
+
+  it('takes the numbers of a value and of its range, in the unit of the value', () => {
+    const file = made(typeValue(two, ['transistors', 0, 'L'], '1u'));
+    const low = made(typeValue(file, ['params', 0, 'range', 'min'], '150n'));
+    const both = made(typeValue(low, ['params', 0, 'range', 'max'], '2 µm'));
+    expect(both.params).toMatchObject([{ value: 1e-6, range: { min: 1.5e-7, max: 2e-6 } }]);
+    const one = made(typeValue(both, ['params', 0, 'range', 'min'], ''));
+    expect(one.params).toMatchObject([{ range: { max: 2e-6 } }]);
+    expect(writeSheet(made(typeValue(one, ['params', 0, 'range', 'max'], '')))).toBe(
+      writeSheet(file),
+    );
+    expect(refused(typeValue(file, ['params', 0, 'range', 'min'], '1 V'))).toBe(
+      '1 V is not a number in m.',
+    );
+    expect(refused(typeValue(file, ['params', 0, 'value'], '2*Lmin'))).toMatch(/takes a number/);
+  });
+
+  it('drops the value that was found when another one is typed', () => {
+    const found = { value: 13, for: 'x' };
+    const file = sheet({
+      params: [{ name: 'gm_id_M1', owner: 'choice', value: 13, unit: 'S/A', found }],
+      transistors: [{ ...M1, gm_id: 'gm_id_M1' }],
+    });
+    for (const path of [gmId, ['params', 0, 'value']])
+      expect(made(typeValue(file, path, '14')).params).toEqual([
+        { name: 'gm_id_M1', owner: 'choice', value: 14, unit: 'S/A' },
+      ]);
+  });
+
+  it('takes the headroom as a voltage, and the text of an equation as it is', () => {
+    const file = sheet({
+      headroom: { min: 0.1, kind: 'advisory' },
+      equations: [{ name: 'a', expr: 'b' }],
+    });
+    expect(made(typeValue(file, ['headroom', 'min'], '50 mV')).headroom!.min).toBe(0.05);
+    expect(made(typeValue(file, ['equations', 0, 'expr'], ' 2*(b ')).equations![0].expr).toBe(
+      '2*(b',
+    );
+    expect(refused(typeValue(file, ['equations', 0, 'expr'], ''))).toMatch(/expr/);
+  });
+});
+
+describe('a line', () => {
+  const file = sheet({ equations: [{ name: 'T0', expr: 'beta*A_ea' }] });
+
+  it('adds a requirement with its limit as a value', () => {
+    const next = made(typeRequirement(file, 'T0 >= 45 dB'));
+    expect(next.checks).toEqual([
+      { id: 'T0_min', kind: 'critical', lhs: 'T0', op: '>=', rhs: 'T0_min' },
+    ]);
+    expect(next.params).toMatchObject([
+      { name: 'T0_min', owner: 'spec', unit: 'V/V', displayUnit: 'dB' },
+    ]);
+    expect(next.params![0].value).toBeCloseTo(177.83, 2);
+  });
+
+  it('keeps the limit in decibels where the result is in decibels', () => {
+    const decibels = sheet({ equations: [{ name: 'T0', expr: '20*log10(beta*A_ea)' }] });
+    expect(made(typeRequirement(decibels, '45 dB <= T0')).params).toEqual([
+      { name: 'T0_min', owner: 'spec', value: 45, unit: 'dB' },
+    ]);
+  });
+
+  it('takes the unit of the result', () => {
+    const unit = sheet({ equations: [{ name: 'GBW', expr: 'gm/CL', unit: 'Hz' }] });
+    expect(made(typeRequirement(unit, 'GBW > 10M')).params).toEqual([
+      { name: 'GBW_min', owner: 'spec', value: 1e7, unit: 'Hz' },
+    ]);
+    expect(made(typeRequirement(unit, 'M1.vov <= 200 mV')).params).toEqual([
+      { name: 'M1_vov_max', owner: 'spec', value: 0.2, unit: 'V' },
+    ]);
+    expect(refused(typeRequirement(unit, 'GBW >= 3 V'))).toBe('3 V is not a number in Hz.');
+  });
+
+  it.each([
+    ['dB', 'A = dB(x)', 'T0 = A - 3', 45, undefined],
+    ['V/V', 'A = x*y', 'T0 = A*2', 177.827941003892, 'dB'],
+  ])('keeps a limit of 45 dB for a result in %s, in each order', (unit, A, T0, value, shown) => {
+    const x = sheet({
+      params: [
+        { name: 'x', owner: 'spec', value: 9 },
+        { name: 'y', owner: 'spec', value: 9 },
+      ],
+    });
+    const steps: ((f: FileSheet) => Change)[] = [
+      (f) => typeEquation(f, A),
+      (f) => typeEquation(f, T0),
+      (f) => typeRequirement(f, 'T0 >= 45 dB'),
+    ];
+    for (const order of ['012', '021', '102', '120', '201', '210']) {
+      const file = [...order].reduce((f, i) => made(steps[Number(i)](f)), x);
+      const limit = { name: 'T0_min', owner: 'spec', value, unit };
+      expect(file.params!.at(-1)).toEqual(shown ? { ...limit, displayUnit: shown } : limit);
+    }
+  });
+
+  it('keeps a limit where it is when the result changes to decibels and back', () => {
+    const ratio = made(typeRequirement(made(typeEquation(sheet({}), 'T0 = 2*3')), 'T0 >= 45 dB'));
+    const range = made(setKey(ratio, ['params', 0, 'operatingRange'], { max: 1000 }));
+    const decibels = made(typeEquation(range, 'T0 = dB(2*3)', 0));
+    expect(decibels.params).toEqual([
+      { name: 'T0_min', owner: 'spec', value: 45, unit: 'dB', operatingRange: { max: 60 } },
+    ]);
+    const back = made(typeValue(decibels, ['equations', 0, 'expr'], '2*3'));
+    expect(back.params).toEqual(range.params);
+
+    // A number without a unit was typed for the ratio.
+    const plain = made(typeRequirement(sheet({ equations: ratio.equations }), 'T0 >= 100'));
+    expect(made(typeEquation(plain, 'T0 = dB(2*3)', 0)).params).toMatchObject([
+      { value: 40, unit: 'dB' },
+    ]);
+    const zero = made(typeRequirement(sheet({ equations: ratio.equations }), 'T0 >= 0'));
+    expect(refused(typeEquation(zero, 'T0 = dB(2*3)', 0))).toBe(
+      'The limit of T0 has no value in dB. Change it first.',
+    );
+  });
+
+  it('keeps an angle where it is, and leaves a limit that the designer named', () => {
+    const angle = made(typeRequirement(sheet({}), 'PM >= 60 deg'));
+    expect(made(typeEquation(angle, 'PM = 180 - deg(atan(2))')).params).toEqual(angle.params);
+    expect(made(typeEquation(angle, 'PM = pi - atan(2)')).params).toEqual([
+      { name: 'PM_min', owner: 'spec', value: 1.0471975511966, unit: 'rad' },
+    ]);
+    const named = sheet({
+      params: [{ name: 'gain', owner: 'spec', value: 45, unit: 'dB' }],
+      checks: [{ id: 'a', kind: 'critical', lhs: 'T0', op: '>=', rhs: 'gain' }],
+    });
+    expect(made(typeEquation(named, 'T0 = 2*3')).params).toEqual(named.params);
+  });
+
+  it('follows the equation of a result past the unit beside it, and into a block', () => {
+    const stated = sheet({ equations: [{ name: 'T0', expr: 'dB(3)', unit: 'dB' }] });
+    const limit = made(typeRequirement(stated, 'T0 >= 45 dB'));
+    const ratio = made(typeEquation(limit, 'T0 = 3', 0));
+    expect(ratio.equations).toEqual([{ name: 'T0', expr: '3' }]);
+    expect(ratio.params).toMatchObject([{ unit: 'V/V', displayUnit: 'dB' }]);
+
+    const amp = (expr: string): FileSheet =>
+      sheet({ equations: [{ name: 'A0', expr }], provides: ['A0'] });
+    const parent = sheet({
+      blocks: [{ name: 'amp', ref: 'x' }],
+      sheets: [{ name: 'x', sheet: amp('dB(3)') }],
+    });
+    const inBlock = made(typeRequirement(parent, 'amp.A0 >= 40 dB'));
+    expect(inBlock.params).toMatchObject([{ name: 'amp_A0_min', value: 40, unit: 'dB' }]);
+    expect(made(setKey(inBlock, ['sheets', 0, 'sheet'], amp('3'))).params).toMatchObject([
+      { value: 100, unit: 'V/V', displayUnit: 'dB' },
+    ]);
+  });
+
+  it('adds a requirement without a limit, or with an expression as its limit', () => {
+    expect(made(typeRequirement(file, 'T0')).params).toEqual([{ name: 'T0_min', owner: 'spec' }]);
+    const next = made(typeRequirement(file, 'T0 <= 2*A_max'));
+    expect(next.checks).toMatchObject([{ id: 'T0_max', op: '<=', rhs: '2*A_max' }]);
+    expect(next.params).toBeUndefined();
+  });
+
+  it('gives a second requirement on the same result its own names', () => {
+    const twice = made(typeRequirement(made(typeRequirement(file, 'T0 >= 45')), 'T0 >= 50'));
+    expect(twice.checks).toMatchObject([
+      { id: 'T0_min', rhs: 'T0_min' },
+      { id: 'T0_min_2', rhs: 'T0_min_2' },
+    ]);
+  });
+
+  it('puts a requirement in the place of another one', () => {
+    const first = made(typeRequirement(file, 'T0 >= 45'));
+    const noted = made(setKey(first, ['checks', 0, 'note'], 'for the error'));
+    const limit = made(typeRequirement(noted, 'T0 >= 50', 0));
+    expect(limit.params).toEqual([{ name: 'T0_min', owner: 'spec', value: 50 }]);
+    expect(limit.checks).toEqual(noted.checks);
+    const other = made(typeRequirement(limit, 'PM >= 60 deg', 0));
+    expect(other.params).toEqual([{ name: 'PM_min', owner: 'spec', value: 60, unit: 'deg' }]);
+    expect(other.checks).toEqual([{ ...noted.checks![0], id: 'PM_min', lhs: 'PM', rhs: 'PM_min' }]);
+    const named = made(setKey(other, ['checks', 0, 'id'], 'stability'));
+    expect(made(typeRequirement(named, 'PM <= 2*PM_low', 0))).toEqual(
+      sheet({
+        equations: file.equations,
+        checks: [{ ...named.checks![0], op: '<=', rhs: '2*PM_low' }],
+      }),
+    );
+  });
+
+  it('says why a line is no requirement', () => {
+    expect(refused(typeRequirement(file, '45 dB >= 40'))).toMatch(/Write the name of a result/);
+    expect(refused(typeRequirement(file, '1 <= T0 <= 2'))).toMatch(/one limit/);
+  });
+
+  it('adds an equation, replaces one, and refuses a second one of the same name', () => {
+    const next = made(typeEquation(file, 'beta = R2/(R1 + R2)'));
+    expect(next.equations).toEqual([...file.equations!, { name: 'beta', expr: 'R2/(R1 + R2)' }]);
+    const labelled = made(setKey(next, ['equations', 0, 'label'], 'loop gain'));
+    expect(made(typeEquation(labelled, 'T = beta*A', 0)).equations![0]).toEqual({
+      name: 'T',
+      label: 'loop gain',
+      expr: 'beta*A',
+    });
+    expect(refused(typeEquation(next, 'T0 = 5'))).toBe('T0 is defined already.');
+    expect(refused(typeEquation(next, 'beta = 5', 0))).toBe('beta is defined already.');
+    expect(refused(typeEquation(next, 'M1.gm = 5'))).toMatch(/M1\.gm can't be a name/);
+    expect(refused(typeEquation(next, 'M1__gm = 5'))).toMatch(/M1__gm can't be a name/);
+    expect(refused(typeEquation(next, 'T0'))).toMatch(/Write a name/);
+  });
+
+  it('puts an equation in the place of a value that is open', () => {
+    const open = made(add(file, 'elements', { ...R1, between: ['out', 'vdd'] }));
+    const next = made(typeEquation(open, 'R1 = V_ref/I_div'));
+    expect(next.params).toBeUndefined();
+    expect(next.equations![1]).toEqual({ name: 'R1', expr: 'V_ref/I_div', unit: 'ohm' });
+    const set = made(typeValue(open, ['elements', 0, 'value'], '1k'));
+    expect(refused(typeEquation(set, 'R1 = V_ref/I_div'))).toBe('R1 is defined already.');
+  });
+});
+
+describe('adding and removing', () => {
+  const file = sheet({ transistors: [M1] });
+
+  it('adds a part, with a name for each number in it', () => {
+    const next = made(add(file, 'transistors', { ...M2, L: 1e-6, W: 'M1.W' }));
+    expect(next.transistors).toEqual([M1, { ...M2, L: 'L_M2', W: 'M1.W' }]);
+    expect(next.params).toEqual([{ name: 'L_M2', owner: 'choice', value: 1e-6, unit: 'm' }]);
+    expect(writeSheet(made(remove(next, ['transistors', 1])))).toBe(writeSheet(file));
+  });
+
+  it('puts an entry at a place in its list', () => {
+    const change = add(file, 'transistors', M2, 0);
+    expect(made(change).transistors).toEqual([M2, M1]);
+    expect(change).toMatchObject({ path: ['transistors', 0] });
+  });
+
+  it('adds a component whose value is still to be set', () => {
+    const next = made(add(file, 'elements', { ...R1, between: ['out', 'vdd'] }));
+    expect(next.elements).toEqual([{ ...R1, value: 'R1' }]);
+    expect(next.params).toEqual([{ name: 'R1', owner: 'choice', unit: 'ohm' }]);
+    expect(writeSheet(made(remove(next, ['elements', 0])))).toBe(writeSheet(file));
+  });
+
+  it('refuses a name that is there already, or that is no name', () => {
+    expect(refused(add(file, 'transistors', { ...M2, name: 'M1' }))).toBe(
+      'M1 is a part of the circuit already.',
+    );
+    expect(refused(add(file, 'elements', { ...R1, between: ['a', 'b'], name: 'M1' }))).toBe(
+      'M1 is a part of the circuit already.',
+    );
+    for (const name of ['M 1', '1M', 'M__1', 'a.b'])
+      expect(refused(add(file, 'transistors', { ...M2, name }))).toContain(
+        `${name} can't be a name`,
+      );
+    expect(refused(add(file, 'transistors', { ...M2, d: 'a b' }))).toContain("can't be a name");
+    const operator = "or is a logical operator, so it can't be a name.";
+    expect(refused(add(file, 'transistors', { ...M2, name: 'or' }))).toBe(operator);
+    expect(refused(typeEquation(file, 'or = 2'))).toBe(operator);
+  });
+
+  it('leaves what reads a removed part, and a length that another one has', () => {
+    const tied = sheet({
+      params: [
+        { name: 'L_M1', owner: 'choice', value: 1e-6 },
+        { name: 'gm_id_M1', owner: 'choice', value: 12 },
+      ],
+      transistors: [
+        { ...M1, L: 'L_M1', gm_id: 'gm_id_M1' },
+        { ...M2, L: 'L_M1' },
+      ],
+      equations: [{ name: 'gain', expr: 'M1.gm*Rout' }],
+    });
+    const next = made(remove(tied, ['transistors', 0]));
+    expect(next.params).toEqual([tied.params![0]]);
+    expect(next.equations).toEqual(tied.equations);
+  });
+
+  it('removes the value of a component also where an equation reads it', () => {
+    const read = sheet({
+      params: [{ name: 'R1', owner: 'choice', value: 1000 }],
+      elements: [{ ...R1, between: ['a', 'b'], value: 'R1' }],
+      equations: [{ name: 'pole', expr: '1/(2*pi*R1*C)' }],
+    });
+    expect(made(remove(read, ['elements', 0]))).toEqual(sheet({ equations: read.equations }));
+  });
+
+  it('removes the copy of a sheet with the last block that uses it', () => {
+    const block = { name: 'b1', ref: 'x' };
+    const two = sheet({
+      blocks: [block, { ...block, name: 'b2' }],
+      sheets: [
+        { name: 'x', sheet: sheet({}) },
+        { name: 'other', sheet: sheet({}) },
+      ],
+    });
+    const one = made(remove(two, ['blocks', 0]));
+    expect(one.sheets).toHaveLength(2);
+    expect(made(remove(one, ['blocks', 0])).sheets).toEqual([two.sheets![1]]);
+  });
+
+  it('refuses a path that leads to nothing', () => {
+    const gone = 'This entry is no longer in the sheet.';
+    expect(refused(remove(file, ['transistors', 1]))).toBe(gone);
+    expect(refused(remove(file, ['imposed', 'vdd']))).toBe(gone);
+    expect(refused(setKey(file, ['transistors', 3, 'd'], 'x'))).toBe(gone);
+    expect(refused(typeValue(file, ['transistors', 1, 'L'], '1u'))).toBe(gone);
+    expect(refused(typeEquation(file, 'a = 2', 0))).toBe(gone);
+    expect(refused(typeRequirement(file, 'a >= 2', 0))).toBe(gone);
+  });
+
+  it('refuses a key that the entry needs, or a value that it cannot hold', () => {
+    expect(refused(setKey(file, ['transistors', 0, 'type'], undefined))).toMatch(/type/);
+    expect(refused(setKey(file, ['transistors', 0, 'region'], 'off'))).toMatch(/takes/);
+    expect(refused(setKey(file, ['title'], undefined))).toMatch(/title/);
+  });
+});
+
+it('finds a transistor that states its drain current by its name', () => {
+  const file = sheet({
+    params: [{ name: 'I_x', owner: 'choice', value: 1e-6, unit: 'A' }],
+    transistors: [{ ...M1, id: 'I_x' }],
+    equations: [{ name: 'gain', expr: 'M1.gm' }],
+  });
+  expect(refused(add(file, 'transistors', { ...M2, name: 'M1' }))).toBe(
+    'M1 is a part of the circuit already.',
+  );
+  const renamed = made(rename(file, 'part', 'M1', 'M5'));
+  expect(renamed.transistors).toEqual([{ ...M1, name: 'M5', id: 'I_x' }]);
+  expect(renamed.equations![0].expr).toBe('M5.gm');
+  const typed = made(typeValue(file, ['transistors', 0, 'id'], 'I_x*1.1'));
+  expect(typed.transistors).toEqual([{ ...M1, id: 'I_x*1.1' }]);
+  expect(made(typeValue(typed, ['transistors', 0, 'id'], '2u')).params).toMatchObject([
+    { name: 'I_x' },
+    { name: 'id_M1', value: 2e-6, unit: 'A' },
+  ]);
+});
+
+describe('renaming', () => {
+  it('changes a transistor everywhere, with the numbers that were typed for it', () => {
+    const file = ota();
+    const next = made(rename(file, 'part', 'in', 'M1'));
+    const text = writeSheet(next);
+    expect(next.params!.map((p) => p.name)).toContain('gm_id_M1');
+    expect(next.transistors![1]).toMatchObject({ name: 'M1', L: 'L_M1', gm_id: 'gm_id_M1' });
+    expect(next.transistors![2]).toMatchObject({ name: 'inr', L: 'L_M1', W: 'M1.W' });
+    expect(text).toContain('"1/(M1.gds + ld.gds)"');
+    expect(text).toContain('"label": "gm/ID of in"');
+    expect(text).not.toMatch(/\bin\.|L_in|gm_id_in/);
+  });
+
+  it.each([
+    ['part', 'in', 'M1'],
+    ['part', 'bias', 'ref'],
+    ['part', 'CL', 'C_load'],
+    ['value', 'CL', 'C_load'],
+    ['value', 'Av', 'gain'],
+    ['value', 'L_tail', 'L_1'],
+    ['node', 'out', 'vout'],
+    ['node', 'tail', 'com'],
+  ] as const)('gives the same file after renaming the %s %s to %s and back', (kind, from, to) => {
+    const file = ota();
+    const there = made(rename(file, kind, from, to));
+    expect(writeSheet(there)).not.toBe(EXAMPLES['five-transistor-ota']);
+    expect(writeSheet(made(rename(there, kind, to, from)))).toBe(EXAMPLES['five-transistor-ota']);
+  });
+
+  it('keeps apart a value, a part and a node with one name', () => {
+    const file = sheet({
+      params: [{ name: 'in', owner: 'spec', value: 1 }],
+      ports: ['in'],
+      transistors: [{ ...M1, d: 'gnd', name: 'in', note: 'in' }],
+      equations: [{ name: 'y', expr: 'in*in.gm + V(in) - V( in )*sin(in)' }],
+      metadata: {
+        canvas: { parts: { in: [0, 1], M9: 'hide' }, ports: { in: ['left', 2] } },
+        sweeps: { in: { min: 0 } },
+        heading: 'in',
+      },
+    });
+    const value = made(rename(file, 'value', 'in', 'x'));
+    expect(value.equations![0].expr).toBe('x*in.gm + V(in) - V( in )*sin(x)');
+    expect(value.metadata).toEqual({ ...file.metadata, sweeps: { x: { min: 0 } } });
+    const part = made(rename(file, 'part', 'in', 'x'));
+    expect(part.equations![0].expr).toBe('in*x.gm + V(in) - V( in )*sin(in)');
+    expect(part.transistors).toEqual([{ ...file.transistors![0], name: 'x' }]);
+    expect(part.metadata).toEqual({
+      ...file.metadata,
+      canvas: { parts: { x: [0, 1], M9: 'hide' }, ports: { in: ['left', 2] } },
+    });
+    const node = made(rename(file, 'node', 'in', 'x'));
+    expect(node.equations![0].expr).toBe('in*in.gm + V(x) - V( x )*sin(in)');
+    expect(node.transistors).toEqual([{ ...file.transistors![0], g: 'x' }]);
+    expect(node.ports).toEqual(['x']);
+    expect(node.metadata).toMatchObject({
+      canvas: { parts: { in: [0, 1] }, ports: { x: ['left', 2] } },
+    });
+  });
+
+  it('renames a result with its limit and its requirement', () => {
+    const file = made(
+      typeRequirement(sheet({ equations: [{ name: 'T0', expr: 'a' }] }), 'T0 >= 45 dB'),
+    );
+    const next = made(rename(file, 'value', 'T0', 'Av'));
+    expect(next.checks).toMatchObject([{ id: 'Av_min', lhs: 'Av', rhs: 'Av_min' }]);
+    expect(next.params).toMatchObject([{ name: 'Av_min' }]);
+  });
+
+  it('refuses a name that is taken, and the ground', () => {
+    const file = ota();
+    expect(refused(rename(file, 'part', 'in', 'ld'))).toBe('ld is a part of the circuit already.');
+    expect(refused(rename(file, 'value', 'Av', 'CL'))).toBe('CL is defined already.');
+    expect(refused(rename(file, 'part', 'CL', 'Av'))).toBe('Av is defined already.');
+    expect(refused(rename(file, 'node', 'mir', 'out'))).toMatch(/would join the two/);
+    expect(refused(rename(file, 'node', 'gnd', 'vss'))).toMatch(/0 V/);
+    expect(refused(rename(file, 'node', 'mir', 'gnd'))).toMatch(/0 V/);
+    expect(refused(rename(file, 'part', 'M9', 'M8'))).toBe('This sheet has no M9.');
+    expect(refused(rename(file, 'value', 'Av', 'A.v'))).toMatch(/can't be a name/);
+  });
+});
+
+describe('the copy of a sheet', () => {
+  const reference = sheet({
+    ports: ['vb'],
+    params: [{ name: 'I_ref', owner: 'choice', value: 1e-6, unit: 'A' }],
+    transistors: [
+      { ...M1, name: 'ref' },
+      { ...M2, name: 'spare' },
+    ],
+    provides: ['ref.W'],
+  });
+  const file = sheet({
+    blocks: [{ name: 'bias', ref: 'x', ports: { vb: 'n1' }, params: { I_ref: 'I' } }],
+    transistors: [{ ...M1, W: 'bias.ref.W' }],
+    sheets: [{ name: 'x', sheet: reference }],
+  });
+  const place = ['sheets', 0, 'sheet'];
+
+  it('can change where this sheet does not read it', () => {
+    const inside = made(rename(reference, 'part', 'spare', 'M2'));
+    expect(made(setKey(file, place, inside)).sheets![0].sheet).toEqual(inside);
+  });
+
+  it.each([
+    ['part', 'ref', 'M1', 'ref.W'],
+    ['value', 'I_ref', 'I', 'I_ref'],
+    ['node', 'vb', 'gate', 'vb'],
+  ] as const)('refuses to rename its %s %s, which this sheet reads', (kind, from, to, read) => {
+    const inside = made(rename(reference, kind, from, to));
+    expect(refused(setKey(file, place, inside))).toContain(`uses ${read} of bias`);
+  });
+
+  it('is changed as a sheet of its own', () => {
+    expect(refused(setKey(file, [...place, 'title'], 'y'))).toMatch(/by itself/);
+    expect(refused(typeValue(file, [...place, 'params', 0, 'value'], '2u'))).toMatch(/by itself/);
+  });
+});
+
+describe('any change', () => {
+  const PLACES = [
+    ['title'],
+    ['params', 0, 'value'],
+    ['params', 9, 'operatingRange', 'min'],
+    ['params', 11, 'range', 'max'],
+    ['imposed', 'vdd'],
+    ['required', 'V(out)'],
+    ['transistors', 0, 'W'],
+    ['transistors', 1, 'L'],
+    ['transistors', 1, 'gm_id'],
+    ['transistors', 2, 'W'],
+    ['elements', 0, 'value'],
+    ['equations', 2, 'expr'],
+    ['headroom', 'min'],
+    ['checks', 0, 'rhs'],
+    ['blocks', 0, 'params', 'I_ref'],
+    ['metadata', 'canvas', 'parts', 'in'],
+    ['goal', 'min'],
+    ['sheets', 0, 'sheet'],
+  ] satisfies EntryPath[];
+  const TEXTS = ['', '12', '0.5 µm', '45 dB', '2*L_ld', 'in.gm/CL', 'CL', 'V(out)', '(', '1 V'];
+  const NAMES = ['in', 'ld', 'CL', 'Av', 'out', 'vdd', 'gnd', 'L_in', 'bias', 'st1', 'x', 'a b'];
+  const LINES = ['Av >= 40 dB', 'x', 'GBW', '3 V <= Av', 'z = 2', 'Av = 3', '', '= >='];
+
+  function changeOf(file: FileSheet, number: () => number): Change {
+    const one = <T>(list: readonly T[]): T => list[Math.floor(number() * list.length)];
+    const kind = one(['part', 'value', 'node'] as const);
+    return one([
+      () => typeValue(file, one(PLACES), one(TEXTS)),
+      () => setKey(file, one(PLACES), one([undefined, 5, 'x', null, {}])),
+      () => rename(file, kind, one(NAMES), one(NAMES)),
+      () => remove(file, one(PLACES).slice(0, 1 + Math.floor(number() * 3))),
+      () => typeRequirement(file, one(LINES), one([undefined, 0, 40])),
+      () => typeEquation(file, one(LINES), one([undefined, 0, 40])),
+      () => add(file, 'transistors', { ...M1, name: one(NAMES), L: 1e-6 }),
+      () => add(file, 'elements', { ...R1, name: one(NAMES), between: ['x', 'out'] }),
+    ])();
+  }
+
+  it.each(Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[])(
+    'leaves %s a file that can be read, or is refused',
+    (name) => {
+      const number = numbersFrom(1);
+      let changes = 0;
+      for (let run = 0; run < 20; run++) {
+        let file = frozen(example(name));
+        for (let i = 0; i < 15; i++) {
+          const change = changeOf(file, number);
+          if ('refused' in change) {
+            expect(change.refused).toMatch(/^\S.*\.$/);
+            continue;
+          }
+          changes++;
+          file = frozen(change.file);
+          expect(readSheet(file).findings).toEqual([]);
+          expect(JSON.parse(writeSheet(file))).toEqual(file);
+        }
+      }
+      expect(changes).toBeGreaterThan(60);
+    },
+  );
+
+  it('does not fail on a damaged file', () => {
+    const number = numbersFrom(2);
+    const damage = (value: unknown, depth: number): unknown => {
+      if (number() < 0.06) return [null, 5, 'x', [], {}, [null], { name: 3 }][depth % 7];
+      if (Array.isArray(value)) return value.map((x) => damage(x, depth + 1));
+      if (typeof value !== 'object' || value === null) return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([key, x]) => [key, damage(x, depth + key.length)]),
+      );
+    };
+    for (let run = 0; run < 150; run++) {
+      const damaged = damage(example('two-stage-ota'), 0) as object;
+      const file = frozen({ ...damaged, formatVersion: 3 }) as FileSheet;
+      for (let i = 0; i < 5; i++) expect(() => changeOf(file, number)).not.toThrow();
+    }
+  });
+});
