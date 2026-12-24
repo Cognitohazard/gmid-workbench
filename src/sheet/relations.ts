@@ -402,7 +402,7 @@ export class Relations {
       this.ofCopies.add(w);
       if (kind === 'balanced' || kind === 'part') continue;
       const form = add(voltage(w), voltage(first), -1);
-      this.laws.push({ id: `s:${w}`, reads: [nodeId(w), nodeId(first)], form });
+      this.laws.push({ id: `f:${w}`, reads: [nodeId(w), nodeId(first)], form });
     }
     for (const lv of levels)
       for (const name of isLine(lv.at) ? [] : (lv.at.toFind ?? [])) {
