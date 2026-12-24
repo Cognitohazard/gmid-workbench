@@ -26,11 +26,14 @@
   let {
     host,
     rows,
+    widths,
     before,
     after,
   }: {
     host: FileHost;
     rows: FileRows;
+    /** The width of each transistor in the netlist that the sheet is from [m]. */
+    widths?: Readonly<Record<string, number>>;
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
@@ -146,6 +149,11 @@
     (kind: 'node', from: string) =>
     (_key: string, to: string): string | undefined =>
       make(sheetFile.rename(file, kind, from, to));
+
+  /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
+  const canTakeWidths = $derived(
+    !!widths && sheetFile.unsizedTransistors(file).some((name) => name in widths),
+  );
 
   /** The indices of a tied group that take their size from another transistor. */
   const followers = (group: FileRows['groups'][number]): number[] =>
@@ -373,9 +381,18 @@
     <section aria-label="Transistors">
       <h3>
         Transistors
-        <button type="button" class="link" onclick={() => (editing = 'transistors')}
-          >+ transistor</button
-        >
+        <span class="links">
+          {#if canTakeWidths}<button
+              type="button"
+              class="link"
+              title="Give each transistor that no other one sizes its width in the netlist"
+              onclick={() => make(sheetFile.takeWidths(file, widths!))}
+              data-take-widths>take W from the netlist</button
+            >{/if}
+          <button type="button" class="link" onclick={() => (editing = 'transistors')}
+            >+ transistor</button
+          >
+        </span>
       </h3>
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
@@ -588,6 +605,12 @@
     font: var(--t-head);
     font-size: calc(0.8125rem * var(--text-scale));
     border-bottom: 1px solid var(--muted);
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--s-3);
   }
   h4 {
     margin: var(--s-3) 0 0;

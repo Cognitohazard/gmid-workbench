@@ -160,7 +160,17 @@
   import { arrowStep } from './tabkeys';
   import { tick, untrack, type ComponentProps } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { bindingModelName, describeBinding, deviceLabel, type Bench } from './families';
+  import {
+    bindingModelName,
+    describeBinding,
+    deviceLabel,
+    deviceOfModel,
+    devicePdk,
+    modelFactsOf,
+    type Bench,
+  } from './families';
+  import type { Imported } from './netlistimport.svelte';
+  import Remarks from './Remarks.svelte';
   import { EMPTY_FILE, tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -239,6 +249,7 @@
   let {
     cfg: stored,
     file,
+    imported,
     sweep = '',
     sweep2 = '',
     restoreLost = undefined,
@@ -258,6 +269,8 @@
     cfg: SheetDoc;
     /** A sheet file. The panel then shows it, and `cfg` has nothing. */
     file?: sheetFile.FileSheet;
+    /** What came with a sheet from a netlist. */
+    imported?: Imported;
     sweep?: string;
     /** The second (×) sweep param: with `sweep` set too, the panel draws a 2-D feasibility map. */
     sweep2?: string;
@@ -317,7 +330,11 @@
   /** Evaluate the sheet as restored: the user's choice to drop the pieces it could not read, which
    *  replaces the stored copy like any edit. */
   const acceptRestore = (): void => onChange(stored);
-  const host = fileHost({ file: () => file, store: (changed) => onFile(changed) });
+  const host = fileHost({
+    file: () => file,
+    store: (changed) => onFile(changed),
+    made: () => imported,
+  });
   const rows = $derived(host.rows);
   const cfg = $derived<SheetDoc>(
     refusal ? REFUSED : file ? { ...REFUSED, title: file.title } : stored,
@@ -2986,11 +3003,10 @@
       const { doc } = boundBy(rrCut);
       return { title: cfg.title, doc, net: sizedNetlist(doc, result), table: spiceTable };
     },
-    // A loaded device of that name says what type it is.
+    // A loaded device of that name says what type it is, and its lengths tell the unit.
     (model) => {
-      const named = bench.devices.find((d) => d.device.toLowerCase() === model.toLowerCase());
-      const polarity = named?.conditions[0]?.meta.polarity?.device;
-      return polarity && { kind: 'mos', polarity };
+      const named = deviceOfModel(bench.devices, model, bench.primary && devicePdk(bench.primary));
+      return named && modelFactsOf(named);
     },
   );
   let netlistOpen = $state(false);
@@ -3557,6 +3573,8 @@
    *  sticky result column. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
+  /** The notes on the lines of the netlist that the sheet is from. */
+  const netlistNotes = $derived(imported?.notes ?? []);
   const noteCount = $derived(
     rangeNotes.length +
       restatedWarnings.length +
@@ -3568,7 +3586,7 @@
   /** What each tab holds now, after its label: the swept values, whether a map or feasible ranges are
    *  being calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
-    const notes = noteCount;
+    const notes = noteCount + netlistNotes.length;
     return {
       design: '',
       sweep: map.running
@@ -5035,7 +5053,7 @@
       hidden={tab !== 'design'}
       data-pane="design"
     >
-      {#if rows}<FileDesign {host} {rows} before={cornerControl} />{:else}
+      {#if rows}<FileDesign {host} {rows} widths={imported?.widths} before={cornerControl} />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button
             type="button"
@@ -6174,6 +6192,16 @@
             {#each blockPoints as b (b.key)}{@render opPoint(b.point, b.name)}{/each}
           </div>
         {/if}
+      {/if}
+      {#if imported && netlistNotes.length}
+        <div data-netlist-notes>
+          <div class="gh">
+            <span class="glabel">{imported.netlist}</span><span class="x"
+              >· {netlistNotes.length} {netlistNotes.length === 1 ? 'note' : 'notes'}</span
+            >
+          </div>
+          <Remarks remarks={netlistNotes} />
+        </div>
       {/if}
       <!-- Informational, and kept out of the warning list above: nothing went wrong — a range end
          reads a current the circuit as drawn moves there, or a device with no declared polarity is

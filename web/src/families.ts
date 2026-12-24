@@ -7,6 +7,7 @@
 // second definition of a device — only of how this app addresses one.
 
 import {
+  axisSpan,
   dimensionName,
   extraScalar,
   deviceIdentityOf,
@@ -19,6 +20,7 @@ import {
   type DeviceTable,
   type DeviceLookup,
   type CornerSelection,
+  type SpiceModelFacts,
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
 import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
@@ -126,12 +128,33 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
 }
 
 /** The channel type a device's tables declare (the first that declares one). */
-const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
+export const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
   f.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
 
 /** The device's process namespace as declared, or '' when its tables declare none. */
-const devicePdk = (f: CharacterizedDevice): string =>
+export const devicePdk = (f: CharacterizedDevice): string =>
   f.conditions[0] ? pdkOf(f.conditions[0]) : '';
+
+/** What the tables of a device say of the model of a netlist that it was characterized from. */
+export function modelFactsOf(f: CharacterizedDevice): SpiceModelFacts {
+  const [polarity, table] = [channelOf(f), f.nominal ?? f.conditions[0]];
+  const lengths = table && axisSpan(table, 'l');
+  return { kind: 'mos', ...(polarity ? { polarity } : {}), ...(lengths ? { lengths } : {}) };
+}
+
+/** The loaded device with the name of a model, as this app writes that name into a netlist too. Of
+ *  several with one name, it is the one of `process`, and otherwise none is chosen. */
+export function deviceOfModel(
+  devices: readonly CharacterizedDevice[],
+  model: string,
+  process?: string,
+): CharacterizedDevice | undefined {
+  const named = devices.filter(
+    (f) => spiceModelName(f.device).toLowerCase() === model.toLowerCase(),
+  );
+  const near = named.length > 1 ? named.filter((f) => devicePdk(f) === process) : named;
+  return near.length === 1 ? near[0] : undefined;
+}
 
 /** A device in a menu: the device name, its namespace when it has one, and how many
  *  conditions it holds — the fact that decides whether a corner mode has anything to choose. */

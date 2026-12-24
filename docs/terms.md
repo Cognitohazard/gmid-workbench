@@ -314,7 +314,7 @@ requirement item is any check, of any check kind. Its status is `ok`, `failed` o
 
 The library is the set of sheets that the app ships, together with each sheet that you imported. A
 block can refer to a library sheet by its id. The sheet menu lists imported sheets under
-`Your sheets`.
+`My library`.
 See [References](sheet-format.md#references).
 
 ## Margin

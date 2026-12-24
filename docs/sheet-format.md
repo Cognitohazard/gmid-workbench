@@ -1253,7 +1253,7 @@ binding is part of the sheet that includes it).
 
 Instead of embedding a child, a block may point at a sheet in the [library](terms.md#library).
 You import a sheet as a `.json` file through the same control as a CSV table. Imported sheets
-persist across reloads and appear in the picker under *Your sheets*:
+persist across reloads and appear in the picker under *My library*:
 
 ```json
 { "name": "ld2", "ref": "multistage/stage2-current-source-load",

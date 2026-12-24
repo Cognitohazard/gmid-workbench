@@ -128,6 +128,7 @@ export function readSpice(text: string): SpiceFile {
     circuits: [],
     candidates: [],
     unused: 0,
+    unusedLines: [],
     files: [],
     unread: [],
     root,
@@ -158,8 +159,12 @@ export function readSpice(text: string): SpiceFile {
     const unread = (reason: string): void => void def.unread.push({ ...st, reason });
     const word = /^\S*/.exec(st.text)![0].toLowerCase();
     if (MOVES.test(st.text)) for (const w of st.text.toLowerCase().split(/[\s,()]+/)) moved.add(w);
-    if (control || word === '.control') {
+    const unused = (): void => {
       file.unused++;
+      file.unusedLines.push(st.line);
+    };
+    if (control || word === '.control') {
+      unused();
       control = word !== '.endc';
       continue;
     }
@@ -172,7 +177,7 @@ export function readSpice(text: string): SpiceFile {
     if (word === '.if') conditions++;
     if (word === '.endif') conditions = Math.max(0, conditions - 1);
     if (/^\.(if|elseif|else|endif)$/.test(word) || UNUSED.test(word)) {
-      file.unused++;
+      unused();
       if (/^\.(include|inc|incl|lib)$/.test(word)) {
         const [, name, section] = wordsOf(st.text) ?? [];
         const path = (name?.text ?? '').replace(/^["']|["']$/g, '');

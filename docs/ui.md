@@ -1341,6 +1341,53 @@ The foot of the dialog says that the sheet does not change and that the netlist 
 It shows where you open a file, answer about models or pair the parts of another circuit. A result has
 no foot.
 
+### A new sheet
+
+`+ sheet` opens a menu (`AddSheetMenu.svelte`). `From a netlist…` and `Empty` come first, because a
+designer starts from their own circuit. The sheets that the designer imported follow under
+`My library`, and that group is left out while there are none. `Examples` then names three sheets that
+the app ships, and `all 48` lists every one in its place. The menu closes when you press Escape or
+when the focus leaves it.
+
+`From a netlist…` opens the file picker at once, and the screen behind it also takes pasted text. When
+the netlist and the loaded tables say everything, the sheet opens in the Design tab without a
+question. The lengths, the pairs, the mirrors, the components and the sources of the testbench are then
+filled in, and the line under the title names what is left to set.
+
+The screen of the import stays (`NetlistScreen.svelte`) when the netlist leaves something to the
+designer:
+
+- The file has several circuits that the sheet can be of.
+- A model has no table, or the file does not say whether it is an NMOS or a PMOS.
+- The unit of L and W is not clear, or W can be the width of one finger or of all fingers. The unit
+  is not asked when only one unit puts each length inside its table.
+- A line that can hold a part or a value was not read. `Make the sheet` works at once, because the
+  screen only has to show the line. Commands of a simulation never open the screen.
+
+The text of the netlist stands beside the questions, and below 760 px above them. The text that no part of
+the sheet comes from is grey. The lines of a model light up while the pointer or the focus is on the
+row of that model.
+
+Each model has one list of the loaded tables, grouped by NMOS and PMOS. A model takes the table with its
+name without a question. A type that only the name of the model tells is used, and
+`type guessed from the name` stands under it. `no table` leaves the transistors without results, and
+the sheet asks for that table by its name. A model that the file calls as a subcircuit also has the
+entry `not a transistor`. A field without an answer has the dashed edge of an open field, and the reason
+of the disabled `Make the sheet` names it.
+
+The browser keeps the table that you picked for a model, so the next netlist takes it too. Settings
+lists these tables under Stored data, each with its own delete button. The browser keeps nothing of
+the netlist.
+
+These things go with the new sheet until the page loads again:
+
+- Undo takes the sheet back after the last change is taken back, and it shows the sheet from before.
+- `take W from the netlist` stands beside `+ transistor` while no transistor has a size. It fills in
+  the widths, so the sheet calculates the circuit as the netlist has it.
+- What the reader says about lines that it used stands in Details, under the name of the file. The label
+  of the tab counts these notes. They never open the screen of the import, because no answer to them
+  is needed.
+
 ### Export, empty screens, import and settings
 
 Copy results and the SPICE export share one Export menu in the head row of the sheet panel
@@ -1363,7 +1410,8 @@ the sheet, with the extension `.sp`.
 
 An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
 empty bench, an empty tab, the Sheets view and the Picker view use it. The empty bench is the app
-with no tables loaded, and it offers only Load tables.
+with no tables loaded, and it offers only Load tables. The Sheets view has two actions,
+`From a netlist…` and `Examples`, and the second one opens the menu of a new sheet at that group.
 
 The import screen (`ImportScreen.svelte`) asks for the device and the condition of each table. The
 process corner and the temperature have defaults, and you can change them. A value that the importer

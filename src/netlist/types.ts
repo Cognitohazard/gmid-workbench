@@ -183,6 +183,8 @@ export interface SpiceFile {
   /** The number of lines that describe no circuit: simulation commands, outputs, options and the
    *  names of other files. Comments and empty lines are not counted. */
   unused: number;
+  /** The first line of each of them. */
+  unusedLines: number[];
   /** The other files that this one reads. Their content is not read. `library` marks one that holds the
    *  models or the standard cells of a process, so it sets no parameter of the circuit. */
   files: { line: number; path: string; library?: true }[];

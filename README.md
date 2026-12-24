@@ -44,7 +44,7 @@ Open `web/dist/index.html` in a browser. The file also works on another machine,
 - Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
 - Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
 
-**Then open a view.** The app has four views. **Viewer** plots the tables. **Sizer** sizes one transistor from two requirements. **Sheets** opens a design sheet from the library or from a file. **Picker** searches the library for a topology that meets a given specification.
+**Then open a view.** The app has four views. **Viewer** plots the tables. **Sizer** sizes one transistor from two requirements. **Sheets** opens a design sheet from your own SPICE netlist, from the library or from a file. **Picker** searches the library for a topology that meets a given specification.
 
 ## Loading data
 

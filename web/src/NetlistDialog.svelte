@@ -24,8 +24,6 @@
     uncheckedPorts,
     undecidedText,
     type ComparedComponent,
-    type CircuitQuestion,
-    type CircuitRemark,
     type DeviceTypePair,
     type DifferenceText,
     type Line,
@@ -34,21 +32,23 @@
     type SpiceModelFacts,
   } from '@gmid/mostab-core';
   import { tick, untrack, type Snippet } from 'svelte';
+  import AnswerRow from './AnswerRow.svelte';
   import Dialog from './Dialog.svelte';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
-  import { PASTED, type NetlistCompare } from './netlistcompare.svelte';
+  import type { NetlistCompare } from './netlistcompare.svelte';
+  import { sizeQuestions } from './netlistquestions';
+  import NetlistSource from './NetlistSource.svelte';
+  import Remarks from './Remarks.svelte';
 
   let { compare, onclose }: { compare: NetlistCompare; onclose: () => void } = $props();
 
   /** Whether the dialog asks for a netlist, in place of a result. */
   let opening = $state(untrack(() => !compare.file));
-  let pasted = $state('');
   /** What is open in the result: a difference by its sentence, and a closed line by its name. */
   let open: Record<string, boolean> = $state({});
   let showWhy = $state(false);
   let resultBox: HTMLElement | undefined = $state();
-  let input: HTMLInputElement | undefined = $state();
 
   const file = $derived(compare.file);
   const read = $derived(compare.read);
@@ -64,22 +64,8 @@
     opening = false;
     open = {};
     showWhy = false;
-    pasted = '';
     said = {};
     changing = false;
-  }
-  async function takeFile(files: FileList | null): Promise<void> {
-    const f = files?.[0];
-    if (f) take(f.name, await f.text());
-    if (input) input.value = '';
-  }
-  function openAnother(): void {
-    opening = true;
-    input?.click();
-  }
-  /** The first time, the file picker of the browser opens with the dialog. */
-  function pickAtOnce(node: HTMLInputElement): void {
-    if (opening) node.click();
   }
 
   // ── What the file does not say. The channel type is asked for each model. The unit and the width
@@ -114,15 +100,9 @@
     told: (model) => [...(text.startsWith(' ') ? [nm(model)] : []), { kind: 'text', text }],
   });
   const asked = $derived.by((): Asked[] => {
-    const of = (ask: CircuitQuestion['ask']): CircuitQuestion[] =>
-      compare.questions.filter((q) => q.ask === ask);
-    const [unit] = of('unit');
-    const once = (key: 'unit' | 'width', text: string, options: Asked['options']): Asked[] => {
-      const models = of(key).map((q) => q.model);
-      return models.length ? [{ key, text: [{ kind: 'text', text }], models, options }] : [];
-    };
+    const channels = compare.questions.filter((q) => q.ask === 'channel');
     return [
-      ...of('channel').map((q): Asked => ({
+      ...channels.map((q): Asked => ({
         key: q.model,
         text: [
           { kind: 'text', text: 'Is ' },
@@ -137,18 +117,11 @@
         ],
         named: channelInName(q.model),
       })),
-      ...once(
-        'unit',
-        `In what unit are L and W?${unit?.example ? ` The file writes ${unit.example}.` : ''}`,
-        [
-          option('um', 'µm', { unit: 1e-6 }, 'L and W are in µm'),
-          option('m', 'm', { unit: 1 }, 'L and W are in m'),
-        ],
-      ),
-      ...once('width', 'Is W the width of one finger or of all fingers?', [
-        option('one', 'one finger', { width: 'one-finger' }, 'W is the width of one finger'),
-        option('all', 'all fingers', { width: 'all-fingers' }, 'W is the width of all fingers'),
-      ]),
+      ...sizeQuestions(compare.questions).map((q): Asked => ({
+        ...q,
+        text: text(q.text),
+        options: q.options.map((o) => option(o.value, o.label, o.facts, o.told)),
+      })),
     ];
   });
   /** The answer that the comparison uses now. A model that is no transistor has no other answer. */
@@ -332,13 +305,6 @@
         : ', '
       : ''}<code>{name}</code>{/each}{/snippet}
 
-{#snippet remark(r: CircuitRemark)}
-  <div class="remark">
-    <code>{r.text}</code>
-    <p>{r.reason}</p>
-  </div>
-{/snippet}
-
 {#snippet group(title: string, note = '')}
   <h3>
     {title}{#if note}<span class="hn">{note}</span>{/if}
@@ -386,7 +352,7 @@
 {/snippet}
 
 {#snippet notRead()}
-  {#each read?.unread ?? [] as r (`${r.line} ${r.reason}`)}{@render remark(r)}{/each}
+  <Remarks remarks={read?.unread ?? []} />
   {#if file?.spice.unused}
     <p class="muted">
       {plural(file.spice.unused, read?.unread.length ? 'other line' : 'line')}
@@ -403,7 +369,7 @@
 {/snippet}
 
 {#snippet noteList()}
-  {#each notes as r (`${r.line} ${r.reason}`)}{@render remark(r)}{/each}
+  <Remarks remarks={notes} />
 {/snippet}
 
 {#snippet answerList()}
@@ -535,59 +501,32 @@
             >{/each}
         </select>
       {/if}
-      <button class="btn another" onclick={openAnother} data-netlist-another
+      <button class="btn another" onclick={() => (opening = true)} data-netlist-another
         >Open another file</button
       >
     {/if}
-    <input
-      type="file"
-      class="hidden"
-      bind:this={input}
-      use:pickAtOnce
-      tabindex="-1"
-      aria-label="SPICE netlist"
-      onchange={(e) => takeFile(e.currentTarget.files)}
-    />
   {/snippet}
 
   {#if opening}
-    <div class="take">
-      <p>
-        <button class="btn primary" onclick={() => input?.click()} data-netlist-open
-          >Open a file</button
-        >
-      </p>
-      <label for="netlist-text">Or paste a SPICE netlist:</label>
-      <textarea id="netlist-text" rows="8" spellcheck="false" bind:value={pasted} data-netlist-paste
-      ></textarea>
-      <p class="acts">
-        <button
-          class="btn"
-          use:disabledWhy={pasted.trim() ? null : { reason: 'no text is pasted yet', inline: true }}
-          title={pasted.trim() ? undefined : 'no text is pasted yet'}
-          onclick={() => take(PASTED, pasted)}
-          data-netlist-take>Compare</button
-        >
+    <NetlistSource action="Compare" onTake={take}>
+      {#snippet back()}
         {#if file}<button class="btn quiet" onclick={() => (opening = false)}
             >Back to {file.name}</button
           >{/if}
-      </p>
-    </div>
+      {/snippet}
+    </NetlistSource>
   {:else if asking}
     <div class="asked">
       {#each asked as q (q.key)}
-        <div class="q" data-netlist-question={q.key}>
-          <span id="ask-{q.key}">{@render line(q.text)}</span>
-          <span class="seg" role="group" aria-labelledby="ask-{q.key}">
-            {#each q.options as o (o.value)}<button
-                type="button"
-                aria-pressed={answerOf(q) === o.value}
-                onclick={() => (said[q.key] = o.value)}
-                data-answer={o.value}>{o.label}</button
-              >{/each}
-          </span>
-          {#if q.named && !said[q.key]}<span class="muted">from the name</span>{/if}
-        </div>
+        <AnswerRow
+          options={q.options}
+          value={answerOf(q)}
+          note={q.named && !said[q.key] ? 'from the name' : undefined}
+          onPick={(value) => (said[q.key] = value)}
+          data-netlist-question={q.key}
+        >
+          {#snippet question()}{@render line(q.text)}{/snippet}
+        </AnswerRow>
       {/each}
       <p>
         <button
@@ -791,9 +730,7 @@
           {/if}
           {#if read.unread.length}
             <div data-not-read>
-              {#each read.unread.slice(0, FEW) as r (`${r.line} ${r.reason}`)}{@render remark(
-                  r,
-                )}{/each}
+              <Remarks remarks={read.unread.slice(0, FEW)} />
               {#if read.unread.length > FEW}
                 <p class="muted">
                   {read.unread.length - FEW} more {read.unread.length - FEW === 1 ? 'is' : 'are'} listed
@@ -837,7 +774,7 @@
       {refused ?? 'This file has no transistor that can be read. Open a SPICE netlist.'}
     </p>
     {#if !refused}
-      {#each read?.unread ?? [] as r (`${r.line} ${r.reason}`)}{@render remark(r)}{/each}
+      <Remarks remarks={read?.unread ?? []} />
     {/if}
   {/if}
 </Dialog>
@@ -854,9 +791,6 @@
   /* The file button and Close stand together at the end of the head. */
   .another ~ :global(.close) {
     margin-left: 0;
-  }
-  .hidden {
-    display: none;
   }
   .cols {
     display: grid;
@@ -1076,24 +1010,10 @@
     text-align: right;
     white-space: nowrap;
   }
-  .remark {
-    margin-bottom: var(--s-1);
-  }
-  .remark p {
-    color: var(--muted);
-  }
-  .take,
   .asked {
     display: grid;
     gap: var(--s-2);
   }
-  textarea {
-    width: 100%;
-    font: var(--t-value);
-    padding: var(--s-1) var(--s-2);
-    resize: vertical;
-  }
-  .acts,
   .q {
     display: flex;
     flex-wrap: wrap;

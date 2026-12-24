@@ -153,11 +153,9 @@ describe('the widths of a netlist', () => {
   const { file, stated } = sheetFromNetlist(LDO);
   const ldo = file!;
   const widths = Object.fromEntries(Object.entries(stated).map(([name, s]) => [name, s.W!]));
-  const named = (f: FileSheet, indices: readonly number[]): string[] =>
-    indices.map((i) => f.transistors![i].name);
 
   it('go to each transistor that no other one sizes', () => {
-    expect(named(ldo, unsizedTransistors(ldo))).toEqual(['M0', 'M1', 'M3', 'M7', 'MP']);
+    expect(unsizedTransistors(ldo)).toEqual(['M0', 'M1', 'M3', 'M7', 'MP']);
     const { file: next, refused } = { refused: undefined, ...takeWidths(ldo, widths) } as {
       file: FileSheet;
       refused?: string;
@@ -180,6 +178,6 @@ describe('the widths of a netlist', () => {
     const isOff = sheetFromNetlist(
       '.subckt a x vdd\nM1 x x 0 0 nch w=1u l=1u\nM2 0 vdd 0 0 nch w=9u l=9u\n.ends\n.model nch nmos',
     ).file!;
-    expect(named(isOff, unsizedTransistors(isOff))).toEqual(['M1']);
+    expect(unsizedTransistors(isOff)).toEqual(['M1']);
   });
 });

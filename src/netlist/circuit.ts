@@ -2,6 +2,7 @@
 // opened, every node is named by one key, and every size is a number in SI units where the file and
 // the process determine it. What they do not determine is a question or a note, never a guess.
 
+import { onSpan } from '../sheet/axisreads';
 import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
 import { definitionOf, modelOf } from './parts';
 import { isTransistor } from './read';
@@ -28,10 +29,7 @@ const SIZE_RANGE = { L: [1e-9, 1e-3], W: [1e-9, 0.1] } as const;
 /** The unit [m] that puts the length `L` into the range of its table, where only one does. */
 function unitByTable(L?: number, lengths?: readonly [number, number]): number | undefined {
   if (L === undefined || !lengths) return undefined;
-  // The last digits of a length that was scaled can differ from those of the table.
-  const isInside = (l: number): boolean =>
-    l >= lengths[0] * (1 - 1e-9) && l <= lengths[1] * (1 + 1e-9);
-  const [unit, other] = [1, 1e-6].filter((u) => isInside(L * u));
+  const [unit, other] = [1, 1e-6].filter((u) => onSpan(L * u, lengths));
   return other === undefined ? unit : undefined;
 }
 

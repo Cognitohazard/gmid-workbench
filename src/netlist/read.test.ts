@@ -149,7 +149,7 @@ describe('the circuits of a file', () => {
 
   it('counts the commands of every simulator as lines that describe no circuit', () => {
     const f = readSpice('t\nM1 a a 0 0 nch w=1u l=1u\n.backanno\n.lin\n.protect\n.unprotect\n.END');
-    expect([f.unread, f.unused]).toEqual([[], 5]);
+    expect([f.unread, f.unused, f.unusedLines]).toEqual([[], 5, [3, 4, 5, 6, 7]]);
   });
 
   it('finds a subcircuit defined inside another from there only', () => {

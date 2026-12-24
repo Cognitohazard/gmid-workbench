@@ -151,26 +151,24 @@ function kindOf(
     : 'current mirrors, matched';
 }
 
-/** The transistors that can still take their widths from a netlist, by their index: each one that no other
+/** The names of the transistors that can still take their widths from a netlist: each one that no other
  *  one sizes. There is none as soon as one of them states what sizes it, such as a gm/ID. */
-export function unsizedTransistors(file: FileSheet): number[] {
+export function unsizedTransistors(file: FileSheet): string[] {
   const all = transistorsOf(file);
   // A transistor without a region carries no current, and it has its width from the start.
   const own = [...all.keys()].filter((i) => !widthTie(file, i) && all[i].region !== 'none');
   const isSized = (i: number): boolean =>
     QUANTITIES.some((q) => q !== 'L' && !OF_ITS_PLACE.has(q) && all[i][q] !== undefined);
-  return own.some(isSized) ? [] : own;
+  return own.some(isSized) ? [] : own.map((i) => String(all[i].name));
 }
 
 /** The sheet in which each transistor that nothing sizes has its width [m] of `widths`, by its name. */
 export function withWidths(file: FileSheet, widths: Readonly<Record<string, number>>): FileSheet {
   let next = file;
-  for (const i of unsizedTransistors(file)) {
-    const name = String(transistorsOf(file)[i].name);
-    if (Object.hasOwn(widths, name))
-      next = withNamed(next, ['transistors', i, 'W'], quantityField(name, 'W'), {
-        value: widths[name],
-      });
+  for (const name of unsizedTransistors(file)) {
+    const path = Object.hasOwn(widths, name) ? entryOf(file, 'part', name) : undefined;
+    if (path)
+      next = withNamed(next, [...path, 'W'], quantityField(name, 'W'), { value: widths[name] });
   }
   return next;
 }
