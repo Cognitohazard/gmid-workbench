@@ -21,7 +21,7 @@ import { offHull } from '../grid';
 import { lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
-import type { TransistorLine } from './lines';
+import { isQuantity, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
 import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
@@ -520,7 +520,12 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
   ]);
   return {
     report,
-    quantities: { ...quantities, ceiling: res.ceiling, feasible: res.feasible ? 1 : 0 },
+    quantities: {
+      ...quantities,
+      ...lengthOf(line, at.L),
+      ceiling: res.ceiling,
+      feasible: res.feasible ? 1 : 0,
+    },
     // The drain voltage the region check compares: the one the givens STATE, which the table holds
     // (a stated drain voltage it does not hold was refused above). On a diode diagonal the folded
     // table's own column is the drain voltage.
@@ -534,6 +539,10 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     notes: res.warnings.filter((m) => !fellBack.has(m)),
   };
 }
+
+/** The length of a transistor as a quantity of it, where a sheet reads it by the name `L`. */
+const lengthOf = (line: TransistorLine, L: number): Record<string, number> =>
+  isQuantity(line, 'L') ? { L } : {};
 
 /** What the report of a sized transistor says about its table, which owes notes to its readers where
  *  `noted` is set, and about its bias point. */
@@ -567,7 +576,7 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
   for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
-  Object.assign(quantities, { W, w0: W0, vgs, id: 0 });
+  Object.assign(quantities, { W, w0: W0, vgs, id: 0, ...lengthOf(line, at.L) });
   const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
   if (perturbed) quantities[perturbed.key] *= perturbed.factor;
   const sized = { ok: true, W, L: at.L, W0, vgs, id: 0, ...(perturbed ? { perturbed } : {}) };
@@ -660,6 +669,7 @@ export function operatingPoint(
     point: {},
     quantities: {
       ...Object.fromEntries(Object.entries(quantities).filter(([k]) => widthInvariant(k))),
+      ...lengthOf(line, read.at.L),
       ceiling,
       feasible: feasible ? 1 : 0,
     },
@@ -720,7 +730,12 @@ export function tableNames(
   const folded =
     line.diode === true && table.grid.axes.some((a) => a.name === 'vds' && a.values.length > 1);
   const selector = BINDABLE.filter((k) => line.states[k] !== undefined);
-  const gives = new Set([...namesGiven(table), ...selector, ...(folded ? ['vds'] : [])]);
+  const gives = new Set([
+    ...namesGiven(table),
+    ...selector,
+    ...(folded ? ['vds'] : []),
+    ...Object.keys(lengthOf(line, NaN)),
+  ]);
   const columns = new Map<string, string | undefined>();
   const notes: QAWarning[] = [];
   const note = (column: string, message: string): void =>
