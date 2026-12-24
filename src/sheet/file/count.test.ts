@@ -781,6 +781,20 @@ describe('a part that is not supported', () => {
     Object.fromEntries(counted(sheet).withheld);
   const atNode = { required: { 'V(x)': 0.7 } };
 
+  it('leaves the voltage of a supply to a source, also where the supply is no port', () => {
+    const X1 = { name: 'X1', kind: 'unsupported', nodes: { a: 'x', b: 'vdd', c: 'gnd' } };
+    const { gm_id: _, ...M2 } = { ...M3, g: 'in', W: 2e-6 };
+    const sheet = {
+      ...file({ transistors: [{ ...M1, W: 1e-6 }, M2], elements: [X1] }),
+      ports: ['in'],
+    };
+    expect(countOf({ ...sheet, imposed: { in: 0.6 } }).left).toEqual([
+      'imposed/vdd',
+      'required/V(x)',
+    ]);
+    expect(countOf({ ...sheet, imposed: { in: 0.6, vdd: 1.8 }, ...atNode })).toEqual(RIGHT);
+  });
+
   it('sets no voltage, so the voltage of its node is still to set', () => {
     const sheet = file({ transistors: [{ ...M1, W: 1e-6 }] });
     expect(countOf(sheet).left).toEqual(['required/V(x)']);

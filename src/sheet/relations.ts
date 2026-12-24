@@ -84,6 +84,10 @@ export interface CircuitNode {
   readonly name: string;
 }
 
+/** Each placement of a transistor, as the test for a supply reads it. */
+const transistorsOf = ({ devices }: FlatCircuit) =>
+  devices.flatMap(({ line: { polarity }, wires }) => wires.map((nodes) => ({ polarity, nodes })));
+
 /** The two terminals that each voltage of a transistor lies between. */
 const ENDS = { vgs: ['g', 's'], vds: ['d', 's'], vsb: ['b', 's'] } as const;
 const VOLTAGES = Object.keys(ENDS) as (keyof typeof ENDS)[];
@@ -337,9 +341,12 @@ export class Relations {
     const loose = portsWithoutSheet(levels);
     const onPart = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
     this.unsupported = flat.unsupported;
-    /** Whether a node with a part is a supply: a source holds it, or it is a port with no drain on it. */
-    const isSupply = (w: string, currents: readonly NodeCurrent[]): boolean =>
+    const transistors = transistorsOf(flat);
+    /** Whether something outside gives the voltage of a node with a part: a source holds it, it is a
+     *  supply of the transistors, or it is a port with no drain on it. */
+    const isGiven = (w: string, currents: readonly NodeCurrent[]): boolean =>
       flat.levels.some(({ wire }) => wire === w) ||
+      isSupply(w, transistors) ||
       (portsOf(flat.sheets[0]).includes(w) && !currents.some((c) => 'device' in c && c.on.d === w));
     const feeds = feedsThroughResistors(flat, () => 1);
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
@@ -347,7 +354,7 @@ export class Relations {
       const feed = feeds.get(w);
       const isFed =
         rule === 'part'
-          ? isSupply(w, currents)
+          ? isGiven(w, currents)
           : feed === undefined
             ? rule !== 'balanced'
             : feed === w;
@@ -455,11 +462,9 @@ export class Relations {
 
   /** Finds the nodes that a capacitor joins to a signal. One to ground or to a supply only keeps a bias
    *  voltage quiet, so its node still needs a source. */
-  private couplings({ devices, elements }: FlatCircuit): void {
-    const transistors = devices.flatMap(({ line: { polarity }, wires }) =>
-      wires.map((nodes) => ({ polarity, nodes })),
-    );
-    for (const { element, from, to } of elements) {
+  private couplings(flat: FlatCircuit): void {
+    const transistors = transistorsOf(flat);
+    for (const { element, from, to } of flat.elements) {
       if (element.kind !== 'C') continue;
       if (!isSupply(to, transistors)) this.coupled.add(from);
       if (!isSupply(from, transistors)) this.coupled.add(to);
