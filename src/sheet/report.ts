@@ -4,7 +4,7 @@
 // quantity again. A trial of a search asks for it only where the trial gives no number and the
 // search has to say why. Pure; zero DOM.
 
-import { namesOf } from '../expr';
+import { namesOf, nodeOfName } from '../expr';
 import { partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
@@ -1547,7 +1547,9 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
   });
   const notes = [
     ...unknowns.flatMap((u, i) => {
-      const said = top ? ranges[i].wires : !u.range.author;
+      // The sheet doesn't write a value for a node that the circuit leaves open.
+      const isNode = nodeOfName(u.p.name) !== undefined;
+      const said = top ? ranges[i].wires && !isNode : !u.range.author;
       return said && !refused.includes(u) ? [note(u, ranges[i].note)] : [];
     }),
     ...calculated.flatMap((c) => {

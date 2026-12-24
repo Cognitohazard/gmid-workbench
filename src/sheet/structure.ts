@@ -1279,7 +1279,11 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
     return { id, how: { expr: `${sign === 1 ? '' : '-'}${nameOf(by)}`, at: '', binds } };
   });
   const copies = same.map(({ id, how }) => relationOf(id, 'node', '', '', id, boundOf(how)));
-  const relations = [...b.relations, ...tables, ...copies];
+  const sources = netlist.sources.map((e) => {
+    const how = b.bound(e.sheet.at, String(e.element.value), true);
+    return relationOf(componentId(e), 'component', '', '', componentId(e), how);
+  });
+  const relations = [...b.relations, ...tables, ...sources, ...copies];
   const given = new Set(relations.map((x) => x.determines));
   const chosen = new Set([
     ...netlist.currents.map((s) => s.id),
