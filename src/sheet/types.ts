@@ -786,7 +786,7 @@ export const TERMINALS: readonly ('d' | 'g' | 's' | 'b')[] = ['d', 'g', 's', 'b'
 export const NODE_KEYS: ReadonlySet<string> = new Set([...TERMINALS, 'intent']);
 
 /** The reference wire: potential 0 everywhere, never listed in `levels`. */
-export const GROUND = 'gnd';
+export { GROUND } from '@gmid/circuit-drawing';
 
 /** The document format this engine writes. A document with no `formatVersion` is read in the
  *  earlier format; one that states another number is not read (see SheetDoc.formatVersion). */

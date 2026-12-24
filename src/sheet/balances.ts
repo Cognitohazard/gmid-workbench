@@ -3,7 +3,8 @@
 // currents, and the check for a single operating point (onepoint.ts) reads the changes. It holds
 // names and no values. Pure; zero DOM.
 
-import { portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
+import { currentInto } from '@gmid/circuit-drawing';
+import { placedName, portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, scale, type Poly } from './linear';
 import { GROUND, childPath, type DeviceNodes } from './types';
 
@@ -25,26 +26,18 @@ export type NodeCurrent = {
   | { readonly element: FlatElement }
 );
 
-/** Into a wire, the sign of a device's current at one terminal: an n device draws its current in at
- *  the drain and returns it at the source, a p device the other way. */
-const currentInto = (polarity: 'n' | 'p' | undefined, t: 'd' | 's'): 1 | -1 =>
-  (polarity === 'p') === (t === 'd') ? 1 : -1;
-
 /** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
- *  with one, or a transistor that is a capacitor. `isIn` picks the transistors for another reader. */
-export function currentsAt(
-  { devices, elements }: FlatCircuit,
-  isIn = (device: FlatDevice): boolean => !device.line.capacitor,
-): Map<string, NodeCurrent[]> {
+ *  with one, or a transistor that is a capacitor. */
+export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
   const out = new Map<string, NodeCurrent[]>();
   const put = (w: string, c: NodeCurrent): void => {
     const list = out.get(w);
     if (list) list.push(c);
     else out.set(w, [c]);
   };
-  for (const device of devices.filter(isIn))
+  for (const device of devices.filter((d) => !d.line.capacitor))
     device.wires.forEach((on, i) => {
-      const placed = `${device.name}${device.wires.length > 1 ? `[${i}]` : ''}`;
+      const placed = placedName(device, i);
       for (const end of ['d', 's'] as const) {
         const into = currentInto(device.line.polarity, end);
         put(on[end], { terminal: `${placed}.${end}`, into, device, on, end, placed });

@@ -1,10 +1,9 @@
-// What a drawing of a circuit shows, read from the flat circuit of a sheet: the parts, the columns that
+// What a drawing of a circuit shows, read from its connections: the parts, the columns that
 // they stand in from the supply down to ground, and the nodes that need a line, a rail or a port. It
 // reads no value and gives no place. Pure; zero DOM.
 
-import { branchesOf, currentParts, type Branch, type SeriesPart } from '../sheet/branches';
-import { isSupply, portsOf, type FlatCircuit } from '../sheet/flat';
-import { GROUND, childPath } from '../sheet/types';
+import { branchesOf, type Branch, type SeriesPart } from './branches';
+import { GROUND, currentInto, idleResistors, isSupply, type Circuit, type Part } from './parts';
 
 /** A part of a drawing. Current passes it from `upper` to `lower`, so `upper` is drawn above. */
 export interface DrawnPart extends SeriesPart {
@@ -34,10 +33,8 @@ export interface CircuitToDraw {
   readonly bridges: readonly (readonly DrawnPart[])[];
   readonly supplies: ReadonlySet<string>;
   readonly grounds: ReadonlySet<string>;
-  /** The nodes that something outside connects to: the ports of the sheet and the imposed voltages. */
+  /** The ports of the circuit that a part is on, without the supplies and ground. */
   readonly ports: ReadonlyMap<string, { readonly input: boolean }>;
-  /** The parts that name too few nodes to be drawn. */
-  readonly undrawn: readonly string[];
 }
 
 export const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
@@ -213,31 +210,44 @@ function markBias(
   }
 }
 
-export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
-  const [top] = flat.sheets;
-  const outside = new Set([
-    ...portsOf(top),
-    ...flat.sheets.flatMap((s) => s.open ?? []),
-    ...flat.levels.map((l) => l.wire),
-  ]);
-  outside.delete(GROUND);
+/** A part with the way that direct current passes it. A transistor that is a capacitor has both its ends
+ *  on one node. */
+const currentPart = (p: Part): DrawnPart => {
+  const { name, kind } = p;
+  if ('between' in p) {
+    const [upper, lower] = p.between;
+    return {
+      name,
+      kind,
+      upper,
+      lower,
+      either: kind !== 'I',
+      ...(kind === 'V' ? { plus: upper } : {}),
+    };
+  }
+  const [upper, lower] = currentInto(p.kind, 'd') === -1 ? [p.d, p.s] : [p.s, p.d];
+  return { name, kind, upper, lower, either: false, gate: p.g, body: p.b };
+};
 
-  const current = currentParts(flat);
-  const on = flat.devices.flatMap(({ line: { polarity }, wires }) =>
-    wires.map((nodes) => ({ polarity, nodes })),
-  );
-  const gates = new Set(on.map((t) => t.nodes.g));
-  const kindOf = (p: (typeof current)[number]): DrawnPart['kind'] =>
-    'element' in p ? p.element.element.kind : p.device.line.polarity === 'p' ? 'p' : 'n';
-  const parts = current.map((p): DrawnPart => ({
-    name: p.name,
-    kind: kindOf(p),
-    upper: p.upper,
-    lower: p.lower,
-    either: p.either,
-    ...('on' in p ? { gate: p.on.g, body: p.on.b } : {}),
-    ...('element' in p && p.element.element.kind === 'V' ? { plus: p.element.from } : {}),
-  }));
+/** The parts that direct current passes, and those that it doesn't: the capacitors, and the resistors in
+ *  series with one. */
+export function partsIn({ parts, ports }: Circuit): { passed: DrawnPart[]; idle: DrawnPart[] } {
+  const components = parts.filter((p) => 'between' in p);
+  const joined = parts.flatMap((p) => ('g' in p ? [p.d, p.g, p.s, p.b] : []));
+  const resistors = idleResistors(components, new Set([GROUND, ...ports, ...joined]));
+  const isIdle = (p: Part): boolean => 'between' in p && (p.kind === 'C' || resistors.has(p));
+  return {
+    passed: parts.filter((p) => !isIdle(p)).map(currentPart),
+    idle: parts.filter(isIdle).map((p) => ({ ...currentPart(p), either: true })),
+  };
+}
+
+export function circuitToDraw(circuit: Circuit): CircuitToDraw {
+  const outside = new Set(circuit.ports.filter((w) => w !== GROUND));
+  const { passed: parts, idle } = partsIn(circuit);
+  const transistors = circuit.parts.filter((p) => 'g' in p);
+  const gates = new Set(transistors.map((p) => p.g));
+  const on = transistors.map((p) => ({ polarity: p.kind, nodes: p }));
 
   const ends = new Set([...outside, GROUND]);
   const held = (w: string): boolean => isSupply(w, on);
@@ -256,20 +266,10 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
     return body === undefined || usual ? rest : { ...rest, body };
   };
 
-  // Parts with no direct current, and resistors that no rail or transistor gives a direction.
-  const loose: DrawnPart[] = flat.elements
-    .filter((e) => e.idle || e.element.kind === 'C')
-    .map((e) => ({
-      name: childPath(e.sheet.inst, e.element.name),
-      kind: e.element.kind,
-      upper: e.from,
-      lower: e.to,
-      either: true,
-    }));
   const busy = new Set([...outside, GROUND, ...gates, ...parts.flatMap((p) => [p.upper, p.lower])]);
   const runs: Run[] = [];
   const bridges: Run[] = [];
-  for (const b of [...branches, ...branchesOf(loose, busy)]) {
+  for (const b of [...branches, ...branchesOf(idle, busy)]) {
     const [a, z] = [b.parts[0].upper, last(b.parts).lower];
     if (b.directed) runs.push(b.parts.map(shown));
     else if (supplies.has(a) || grounds.has(z)) runs.push([...b.parts]);
@@ -293,7 +293,7 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
   const ports = new Map(
     [...outside]
       .filter(
-        (w) => !isRail(w) && (busy.has(w) || loose.some((p) => p.upper === w || p.lower === w)),
+        (w) => !isRail(w) && (busy.has(w) || idle.some((p) => p.upper === w || p.lower === w)),
       )
       .map((w) => [w, { input: enters(w) }]),
   );
@@ -303,6 +303,5 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
     supplies,
     grounds,
     ports,
-    undrawn: [...flat.unwired, ...flat.halfWired],
   };
 }

@@ -2,14 +2,8 @@
 // supplies and the ports. Nothing marks a part by hand.
 
 import { describe, expect, it } from 'vitest';
-import { flatOf } from '../sheet/circuit.fixtures';
-import { flatCircuit, type FlatCircuit } from '../sheet/flat';
-import { REFS, loadLibrary } from '../sheet/library.fixtures';
-import { linesOf } from '../sheet/lines';
-import { resolveSheetRefs } from '../sheet/resolve';
-import { treeOf } from '../sheet/structure';
-import type { SheetDoc } from '../sheet/types';
 import { circuitToDraw, type CircuitToDraw } from './circuit';
+import { circuitOf } from './circuits.fixtures';
 
 const runs = (all: readonly { readonly name: string }[][]): string[] =>
   all.map((run) => run.map((p) => p.name).join(' ')).sort();
@@ -25,7 +19,7 @@ const bridges = (c: CircuitToDraw): string[] =>
     )
     .sort();
 const draw = (parts: Record<string, string>, ports: string[]): CircuitToDraw =>
-  circuitToDraw(flatOf(parts, ports));
+  circuitToDraw(circuitOf(parts, ports));
 
 /** The same netlist with its lines from the last to the first, and each resistor and capacitor with its
  *  two nodes the other way round. */
@@ -180,41 +174,5 @@ describe('the nodes that something outside connects to', () => {
       ['s', true],
       ['out', false],
     ]);
-  });
-});
-
-describe('the library circuits', () => {
-  const flat = (doc: SheetDoc): FlatCircuit =>
-    flatCircuit(treeOf(linesOf(resolveSheetRefs(doc, REFS).doc)).levels.values());
-  /** The sheet with its components from the last to the first, each resistor and capacitor turned. */
-  const other = (doc: SheetDoc): SheetDoc => ({
-    ...doc,
-    elements:
-      doc.elements &&
-      [...doc.elements].reverse().map((e) => {
-        const [a, b] = e.between;
-        return e.kind === 'R' || e.kind === 'C' ? { ...e, between: [b, a] as [string, string] } : e;
-      }),
-  });
-  it.each(loadLibrary())('$file has the same columns in another order', ({ doc }) => {
-    const [a, b] = [circuitToDraw(flat(doc)), circuitToDraw(flat(other(doc)))];
-    expect(columns(b)).toEqual(columns(a));
-    expect(bridges(b)).toEqual(bridges(a));
-  });
-
-  it('have the compensation resistor beside its capacitor', () => {
-    const { doc } = loadLibrary().find((s) => s.file.includes('two-stage-miller'))!;
-    expect(bridges(circuitToDraw(flat(doc)))).toEqual(['Cc Rz']);
-    expect(bridges(circuitToDraw(flat(other(doc))))).toEqual(['Cc Rz']);
-  });
-
-  it('return a transistor that names too few nodes', () => {
-    const { doc } = loadLibrary().find((s) => s.file.includes('cs-amp-current-source'))!;
-    const [first, ...rest] = doc.blocks!;
-    const { d: _, ...nodes } = first.nodes as unknown as Record<string, string>;
-    const half = { ...first, nodes: nodes as unknown as typeof first.nodes };
-    const c = circuitToDraw(flat({ ...doc, blocks: [half, ...rest] }));
-    expect(c.undrawn).toEqual([first.name]);
-    expect(columns(c).join()).not.toContain(first.name);
   });
 });
