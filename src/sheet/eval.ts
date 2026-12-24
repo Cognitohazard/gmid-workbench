@@ -42,7 +42,7 @@ import {
 } from './coverage';
 import { openCapacitances } from './capacitance';
 import { countedIn } from './count';
-import { searchSets, type CircuitGraph } from './structure';
+import { givenBy, searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
@@ -87,7 +87,7 @@ import {
   belowOf,
   formatOf,
   isLine,
-  isUnsupported,
+  unsupportedPart,
   membersOf,
   placeOf,
   type LinedSheet,
@@ -303,10 +303,12 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
     const count = file && countedIn(file);
     // What the lines leave out goes first, because it can be the reason for what the count finds.
     const findings = [...leftOutOf(file), ...(count?.counted.findings ?? [])];
+    const readers = graph.relations.filter((x) => x.unplaced?.some((q) => tree.leftOutAt(q)));
+    const open = [...(count?.counted.open ?? []), ...readers.map(givenBy)];
     gates = structureGates(graph, {
       imposed,
       ...(count && {
-        counted: { ...count.counted, findings, refused: tree.refused },
+        counted: { findings, open, refused: tree.refused },
         without: new Map([...(count.without ?? []), ...openCapacitances(tree)]),
       }),
       duplicates: (path) => {
@@ -317,7 +319,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
       waits: (path, name) => {
         const [block] = splitProvide(name) ?? [];
         const level = levels.get(path);
-        if (level && !isLine(level.at) && isUnsupported(level.at, block)) return true;
+        if (level && !isLine(level.at) && unsupportedPart(level.at, block)) return true;
         const member = level?.place.members.find((m) => m.name === block);
         // The graph has no level for a block without a sheet, nor for one nested too deep.
         return !!level && !!member && (!belowOf(member) || level.depth >= MAX_BLOCK_DEPTH);

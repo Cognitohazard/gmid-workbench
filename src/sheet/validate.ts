@@ -65,7 +65,7 @@ import {
   idealBiasOf,
   inNamesOfSheet,
   isLine,
-  isUnsupported,
+  unsupportedPart,
   leastHeadroomsOf,
   membersOf,
   namesProvided,
@@ -384,7 +384,7 @@ function provideCoverage(doc: LinedSheet): QAWarning[] {
       const split = splitProvide(name);
       if (!split || reported.has(name)) continue;
       // What reads a part that is not supported is withheld on the part, whose item says why.
-      if (isUnsupported(doc, split[0])) continue;
+      if (unsupportedPart(doc, split[0])) continue;
       // A table column read under its affixed name, which no static list can enumerate.
       if (readsAffixedColumn(doc, name)) continue;
       const [blockName] = split;

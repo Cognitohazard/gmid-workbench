@@ -1007,3 +1007,59 @@ describe('a part that is not supported', () => {
     expect(withheld).toHaveProperty('d:a.M3.id', ['a.Q1', 'b.Q1']);
   });
 });
+
+describe('a part whose entry has a mistake', () => {
+  const [M1, M2] = [
+    { name: 'M1', type: 'n', d: 'x', g: 'x', s: 'gnd', b: 'gnd', L: 5e-7, gm_id: 12 },
+    { name: 'M2', type: 'n', d: 'out', g: 'x', s: 'gnd', b: 'gnd', L: 5e-7, W: 1e-6 },
+  ];
+  const R = (name: string, between: string[]) => ({ name, kind: 'R', between, value: 1e4 });
+  const mirror = {
+    ...{ formatVersion: 3, title: 'a mirror', ports: ['out'], equations: [], checks: [] },
+    elements: [
+      { name: 'V1', kind: 'V', between: ['vdd', 'gnd'], value: 1.8 },
+      R('R1', ['vdd', 'x']),
+      R('RL', ['vdd', 'out']),
+    ],
+    transistors: [M1, M2],
+  };
+  const nulled = {
+    ...mirror,
+    elements: [
+      ...[...mirror.elements, R('Rz', ['out', 'z'])],
+      { name: 'Cz', kind: 'C', between: ['z', 'x'], value: 1e-12 },
+    ],
+  };
+  const gates = {
+    ...{ ...mirror, title: 'two transistors on one gate node', imposed: { x: 'find' } },
+    elements: [mirror.elements[0], R('R1', ['vdd', 'y']), R('RL', ['vdd', 'out'])],
+    transistors: [{ ...M1, d: 'y', W: 1e-6 }, M2],
+  };
+  const follower = {
+    ...{ ...mirror, title: 'a source follower', imposed: { vdd: 1.8, in: 1.2 } },
+    elements: [{ name: 'I1', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+    transistors: [{ ...M1, d: 'vdd', g: 'in', s: 'out', b: 'out' }],
+  };
+  const asks = (sheet: object): string[] => {
+    const { left, tooMany } = countStatements(readSheet(sheet).lines!);
+    return [...left, ...tooMany.flatMap((x) => x.statements.map((at) => ({ at })))].map(
+      ({ at }) => `${at.list}/${at.name}`,
+    );
+  };
+
+  it.each<[string, object, 'elements' | 'transistors', string, object]>([
+    ['the source of a supply', mirror, 'elements', 'V1', { value: '' }],
+    ['the load of a node', mirror, 'elements', 'RL', { value: '' }],
+    ['the transistor that sets a gate voltage', gates, 'transistors', 'M1', { type: 'q' }],
+    ['the current source of a follower', follower, 'elements', 'I1', { value: '' }],
+    ['the capacitor after a resistor', nulled, 'elements', 'Cz', { value: '' }],
+    ['that capacitor without its nodes', nulled, 'elements', 'Cz', { between: undefined }],
+  ])('leaves nothing else to correct: %s', (_what, sheet, list, name, keys) => {
+    expect(countOf(sheet)).toEqual(RIGHT);
+    const broken = withKeys(sheet as FileSheet, list, name, keys);
+    expect(readSheet(broken).findings).toHaveLength(1);
+    expect(asks(broken)).toEqual([]);
+    const without = (sheet as FileSheet)[list]!.filter((x) => x.name !== name);
+    expect(asks({ ...sheet, [list]: without })).not.toEqual([]);
+  });
+});

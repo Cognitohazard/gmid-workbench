@@ -67,6 +67,7 @@ import {
   readsScalar,
   restated,
   solvedRelation,
+  unsupportedPart,
   type SolvedStatement,
   type LinedSheet,
   type LinedVar,
@@ -2204,6 +2205,14 @@ export class SheetTree {
       const of = splitProvide(name)?.[0];
       return members.some((m) => m.name === of && !belowOf(m)) ? [] : [name];
     });
+  }
+
+  /** Whether a name with its path, such as `ota.M4__gds`, is of a part that is left out for a mistake. */
+  leftOutAt(full: string): boolean {
+    const start = full.lastIndexOf(PATH_SEP) + 1;
+    const { at } = this.at(full.slice(0, start));
+    const of = splitProvide(full.slice(start))?.[0];
+    return !isLine(at) && unsupportedPart(at, of)?.leftOut !== undefined;
   }
 
   /** What the expression that a parent sets for a param reads, or undefined for an unknown that no

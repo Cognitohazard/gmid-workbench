@@ -46,15 +46,16 @@ import {
   belowOf,
   inNamesOfSheet,
   isLine,
-  isUnsupported,
   leastHeadroomsOf,
   membersOf,
   openedOf,
   placeOf,
   smallSheetOf,
+  unsupportedPart,
   type LinedSheet,
   type LineEntry,
   type TransistorLine,
+  type UnsupportedPart,
 } from './lines';
 import { expressionSites } from './sites';
 import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
@@ -123,8 +124,10 @@ export const structureCause = (
 });
 
 /** Whether a sheet has a part of that name that is not supported. */
-const isPart = (at: At | undefined, name: string | undefined): boolean =>
-  !!at && !isLine(at) && isUnsupported(at, name);
+const isPart = (at: At | undefined, name: string | undefined): boolean => {
+  const part = !at || isLine(at) ? undefined : unsupportedPart(at, name);
+  return !!part && !part.leftOut;
+};
 
 /** The item a withheld name traces back to (SheetResult.withheld): the sheet's own, where the
  *  structure gate withheld it; the device; a part that is not supported, here or in a block; a param of
@@ -285,13 +288,17 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       (twice.length
         ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
         : { kind: 'sheet', path: [], name: '', status: 'ok' }),
-    ...(isLine(at) ? [] : (at.unsupported ?? [])).map(({ name }): Item => ({
-      kind: 'part',
-      path: [],
-      name,
-      status: 'failed',
-      cause: { kind: 'not-supported', data: {} },
-    })),
+    // The finding of the sheet names each part that is left out for a mistake.
+    ...(isLine(at) ? [] : (at.unsupported ?? [])).flatMap(({ name, leftOut }): Item[] =>
+      leftOut
+        ? []
+        : [
+            {
+              ...{ kind: 'part', path: [], name, status: 'failed' },
+              cause: { kind: 'not-supported', data: {} },
+            },
+          ],
+    ),
   ];
   // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
   const isBelow = place.tree.isFromFile && place.path !== '' && !sheetWritten && !twice.length;
@@ -683,10 +690,13 @@ function readerOf(
     const m = tree.meaning(n, path);
     return { ...m, blocks: m.at.path.slice(path.length).split(PATH_SEP).slice(0, -1) };
   };
+  /** The part that a name is of, where it is not supported or left out. */
+  const partOf = (n: string): UnsupportedPart | undefined =>
+    isLine(sheet) ? undefined : unsupportedPart(sheet, splitProvide(n)?.[0]);
   // A name that a block provides and has no value for is declared: the block lists it.
   const declared = (n: string): boolean =>
     meaning(n).kind !== 'nothing' ||
-    isPart(sheet, splitProvide(n)?.[0]) ||
+    partOf(n) !== undefined ||
     meaning(n).blocks.length > 0 ||
     Object.hasOwn(res.values, n) ||
     Object.hasOwn(res.withheld ?? {}, n);
@@ -719,7 +729,13 @@ function readerOf(
     if (i && i.status !== 'ok') return i;
     if (kind === 'capacitance') return behindNode(n) ?? tracedBy(n);
     const block = splitProvide(n)?.[0];
-    if (block && isPart(sheet, block)) return find({ kind: 'part', path: [], name: block });
+    const part = partOf(n);
+    if (part)
+      return find(
+        part.leftOut
+          ? { kind: 'sheet', path: [], name: '' }
+          : { kind: 'part', path: [], name: part.name },
+      );
     return (
       tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
     );
@@ -1326,7 +1342,7 @@ export function entryOfItem(
   }
   if (kind === 'sheet' || kind === 'device') return undefined;
   if (kind === 'part')
-    return isUnsupported(at, name) ? { sheet: within, list: 'elements', name } : undefined;
+    return unsupportedPart(at, name) ? { sheet: within, list: 'elements', name } : undefined;
   if (kind === 'requirement') {
     if (at.checks.some((c) => c.id === name)) return { sheet: within, list: 'checks', name };
     const least = leastHeadroomsOf(at).find((h) => h.id === name);

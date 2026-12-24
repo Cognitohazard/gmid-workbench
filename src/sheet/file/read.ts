@@ -10,6 +10,7 @@
 // Pure; zero DOM.
 
 import type { QAWarning } from '../../types';
+import { wireOk } from '../flat';
 import {
   isDrainOnSource,
   wiredDiode,
@@ -429,6 +430,32 @@ export function inParent(file: FileSheet): FileSheet {
   };
 }
 
+type PartList = (typeof LISTS_OF.part)[number];
+
+/** A part whose entry has a mistake, on the nodes that the entry names. */
+function partLeftOut(name: string, list: PartList, entry: unknown): UnsupportedPart {
+  const written = isObject(entry) ? entry : {};
+  const on =
+    list === 'transistors'
+      ? Object.fromEntries(TERMINALS.map((k) => [k, written[k]]))
+      : list === 'blocks'
+        ? (written.ports ?? {})
+        : (written.between ?? written.nodes);
+  const ends = Object.entries(isObject(on) || Array.isArray(on) ? on : { '': on });
+  const isNode = (at: [string, unknown]): at is [string, string] => wireOk(at[1]);
+  const nodes = Object.fromEntries(ends.filter(isNode));
+  // A port of a block can be on no node.
+  const isWhole =
+    isObject(entry) &&
+    ends.every((at) => isNode(at) || (list === 'blocks' && at[1] === null)) &&
+    (list !== 'elements' || ends.length > 1);
+  const component = written.kind === 'C' ? 'capacitor' : 'other';
+  return {
+    ...{ name, nodes, leftOut: list === 'transistors' ? 'transistor' : component },
+    ...(isWhole ? {} : { anywhere: true }),
+  };
+}
+
 function linesOfFile(
   { sheet: file, entries, report }: Checked,
   isBlock = false,
@@ -574,6 +601,27 @@ function linesOfFile(
     return { ...doc, transistors };
   };
 
+  /** The parts of a sheet that are not in its lines because their entries have a mistake. `held` has the
+   *  entries that are there. The sheet around a block does not see its test bench. */
+  const partsLeftOut = (
+    whole: FileSheet,
+    held: Readonly<Record<PartList, readonly { readonly name: string }[]>>,
+    isBlock: boolean,
+  ): UnsupportedPart[] =>
+    LISTS_OF.part.flatMap((list) => {
+      const written = at(whole).written[list];
+      const isHeld = new Set(held[list].map((part) => at(part).path.at(-1)));
+      const names = new Set(held[list].map(({ name }) => name));
+      if (written !== undefined && !Array.isArray(written))
+        return [partLeftOut(list, list, written)];
+      return (written ?? []).flatMap((entry: unknown, i) => {
+        const { name, testbench } = isObject(entry) ? entry : {};
+        if (isHeld.has(i) || (isBlock && testbench === true)) return [];
+        const isOwn = typeof name === 'string' && name.trim() !== '' && !names.has(name);
+        return [partLeftOut(isOwn ? name : `entry ${i + 1} of ${list}`, list, entry)];
+      });
+    });
+
   /** What the design must reach, as the lines write both sides. */
   const requiredOf = (sheet: FileSheet): [string, string][] =>
     Object.entries(sheet.required ?? {}).map(([left, right]) => [said(left), said(right)]);
@@ -613,9 +661,6 @@ function linesOfFile(
     const parts = elements.flatMap((e): SheetElement[] =>
       e.kind === 'unsupported' ? [] : line(e, IN_LINES.element),
     );
-    const unsupported = elements.flatMap((e): UnsupportedPart[] =>
-      e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes }] : [],
-    );
     const copies = copiesOf(sheet);
     for (const b of whole.blocks ?? [])
       if (b.ref !== undefined && !copies.has(b.ref)) notInFile.push(keyOf(at(b), 'ref'));
@@ -627,6 +672,17 @@ function linesOfFile(
       return { ...rest, at: i, ...(passed ? { params: passed } : {}), ...(doc ? { doc } : {}) };
     });
     const transistors = transistorLines(sheet.transistors ?? [], blocks.length);
+    const lines = new Set(transistors.map(({ name }) => name));
+    const inLines = {
+      ...{ elements, blocks },
+      transistors: (sheet.transistors ?? []).filter(({ name }) => lines.has(name)),
+    };
+    const unsupported = [
+      ...elements.flatMap((e): UnsupportedPart[] =>
+        e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes }] : [],
+      ),
+      ...partsLeftOut(whole, inLines, isBlock),
+    ];
     const circuit =
       toFind.length +
         levels.length +
@@ -634,6 +690,7 @@ function linesOfFile(
         elements.length +
         (sheet.ports ?? []).length >
         0 ||
+      unsupported.some(({ nodes }) => Object.keys(nodes).length) ||
       transistors.some((t) => t.nodes) ||
       blocks.some((b) => b.ports);
     const sizes = isBlock ? sizesIn({ transistors, blocks: lined }) : [];
