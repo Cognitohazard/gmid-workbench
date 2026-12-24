@@ -2317,7 +2317,7 @@ load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rule
   choices. More rows follow beside this one only where it has another stretch or the smallest gate area.
 - **Designs.** The map names the design on the sheet, the one with the smallest gate area that was found,
   and the one with the most [room](terms.md#room). The gate area is the sum of W times L over every placed
-  transistor.
+  transistor. A design where a transistor has no size has no gate area.
 
 ```js
 const map = choiceMap(['L_in', 'L_ld'], doc, device, keys, deviceOf, refs, base);
