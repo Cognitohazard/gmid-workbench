@@ -11,6 +11,7 @@
 
 import { namesOf } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
+import { PER_WIDTH_KEYS } from '../namespace';
 import {
   DEVICE_NAMES,
   FORMAT_VERSION,
@@ -187,6 +188,12 @@ export interface HeadroomRequirement extends LeastHeadroom {
   /** The transistor that it is for. Absent for the one of the whole sheet. */
   readonly of?: TransistorLine;
 }
+
+/** Whether a sheet or a transistor reads a name as a scalar of its table (sheetScalars). The width of a
+ *  table is that of the transistor that was simulated for it. Each transistor of a sheet file has a width of
+ *  its own, `M1.W`, so the file does not read the width of a table. */
+export const readsScalar = (at: LinedSheet | TransistorLine, name: string): boolean =>
+  META_PUBLISHED.has(name) && (isLine(at) || !at.fromFile || !PER_WIDTH_KEYS.has(name));
 
 /** An entry of a sheet as the lines name it, or a key of one. */
 export interface LineEntry {

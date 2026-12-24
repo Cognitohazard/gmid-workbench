@@ -172,15 +172,33 @@ describe('a second circuit with the widths of the first', () => {
   });
 });
 
+describe('an equation that divides a current by a small capacitance', () => {
+  it('says nothing about that current', () => {
+    const { values, verdict } = calculated(
+      ota({ equations: [{ name: 'SR', expr: 'I_tail/1e-12', unit: 'V/s' }] }),
+    );
+    expect(verdict).toEqual(calculated(ota()).verdict);
+    expect(values.SR).toBe(values.I_tail / 1e-12);
+  });
+});
+
 describe('the statement that sizes a transistor', () => {
   it.each([
     ['otas/five-transistor-ota', 'in', 'gm'],
     ['otas/five-transistor-ota', 'ldr', 'W'],
+    ['otas/five-transistor-ota', 'in', 'W'],
     ['otas/differential-pair-tail', 'in', 'W'],
     ['otas/degenerated-differential-pair', 'in', 'gm'],
     ['otas/current-mirror-ota', 'in', 'W'],
     ['otas/current-mirror-ota', 'nmir', 'gm'],
     ['multistage/two-stage-miller-ota', 's2', 'gm'],
+    ['otas/telescopic-cascode-ota', 'in', 'W'],
+    ['otas/gain-boosted-cascode-ota', 'casc_p', 'W'],
+    ['otas/gain-boosted-cascode-ota', 'in', 'gm'],
+    ['mirrors-bias/nmos-bias-reference', 'ref', 'gm'],
+    ['mirrors-bias/nmos-cascode-bias', 'casc', 'gm'],
+    ['mirrors-bias/degenerated-current-mirror', 'ref', 'gm'],
+    ['mirrors-bias/beta-multiplier-bias', 'm1', 'gm'],
   ])('of %s can be another one: %s states its %s in place of its gm/ID', (path, name, quantity) => {
     const { doc } = libraryEntries().find((e) => e.path === path)!;
     const file = converted(path, doc);
@@ -302,6 +320,42 @@ describe('a circuit whose currents follow from one another', () => {
   });
 });
 
+describe('common-source stages with resistor loads and typed widths', () => {
+  /** Stages one after the other, each with its output on the gate of the next one. */
+  const stages = (input: number, R: number, widths: readonly number[]): SheetResult =>
+    calculated({
+      ...ota({ params: [], ports: ['in', 'vdd'], imposed: { in: input, vdd: 1.5 } }),
+      transistors: widths.map((W, i) => ({
+        ...wired(`M${i + 1}`, 'n', `o${i + 1} ${i ? `o${i}` : 'in'} gnd gnd`),
+        L: 5e-7,
+        W,
+      })),
+      elements: widths.map((_, i) => ({
+        name: `R${i + 1}`,
+        kind: 'R',
+        between: ['vdd', `o${i + 1}`],
+        value: R,
+      })),
+    });
+
+  it('are found from the input to the output, up to one that is outside its table', () => {
+    const [one, two] = [[1e-5], [1e-5, 1e-6]].map((widths) => stages(0.5, 5e3, widths));
+    expect(one.verdict!.verdict).toBe('feasible');
+    expect(two.values['V(o1)']).toBeCloseTo(one.values['V(o1)'], 9);
+    expect(two.values['V(o2)']).toBeUndefined();
+    expect(two.warnings.find((w) => w.severity === 'error')!.message).toMatch(
+      /^Transistor M2 asks for a gate-source voltage of 1.22\sV. The table holds/,
+    );
+  });
+
+  it('balance where only leakage flows', () => {
+    const { verdict, values } = stages(0, 2e3, [1e-5]);
+    expect(verdict!.verdict).toBe('feasible');
+    expect(values['V(o1)']).toBeCloseTo(1.5, 5);
+    expect(values.M1__id).toBeLessThan(1e-9);
+  });
+});
+
 describe('the voltage of a node by its name', () => {
   it('is read in an equation and in a check', () => {
     const res = calculated(
@@ -374,6 +428,54 @@ describe('a sheet with a mistake', () => {
     const { unknowns, relations } = treeOf(readSheet(ota(over)).lines!).graph;
     const ids = new Set(unknowns.map((u) => u.id));
     expect(relations.flatMap((x) => x.reads).filter((id) => !ids.has(id))).toEqual([]);
+  });
+});
+
+describe('the width of the table', () => {
+  const M1 = { ...wired('M1', 'n', 'x x gnd gnd'), L: 5e-7 };
+  const diode = (rest: object): SheetResult => {
+    const file = {
+      formatVersion: 3,
+      title: 'a diode',
+      ports: ['vdd'],
+      imposed: { vdd: 1.5 },
+      transistors: [{ ...M1, gm_id: 12 }],
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'x'], value: 1e-5 }],
+      ...rest,
+    };
+    return calculated(file as unknown as FileSheet);
+  };
+
+  it.each<[string, object]>([
+    ['an equation', { equations: [{ name: 'a', expr: '2*w' }] }],
+    ['a requirement', { checks: [{ id: 'c', kind: 'critical', lhs: 'w', op: '<=', rhs: 1 }] }],
+    ['a required voltage', { transistors: [M1], required: { 'V(x)': '6e4*w' } }],
+    ['the width of a transistor', { transistors: [{ ...M1, W: 'w' }] }],
+    ['the gm/ID of a transistor', { transistors: [{ ...M1, gm_id: '1.2e6*w' }] }],
+    ['a source', { elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'x'], value: 'w' }] }],
+    ['a supply', { imposed: { vdd: '1.5e5*w' } }],
+  ])('has no name that a sheet can read: %s', (_, rest) => {
+    const res = diode(rest);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.a).toBeUndefined();
+  });
+
+  it('is named as a name that nothing defines', () => {
+    const { warnings } = diode({ equations: [{ name: 'a', expr: '2*w' }] });
+    expect(warnings.map((w) => w.message)).toEqual([
+      'Nothing defines w, which a reads. Define w, or change a.',
+    ]);
+  });
+
+  it('leaves the name to the designer, and the temperature of the table to read', () => {
+    const { values } = diode({
+      params: [{ name: 'w', owner: 'spec', value: 3 }],
+      equations: [
+        { name: 'a', expr: '2*w' },
+        { name: 'b', expr: 'T' },
+      ],
+    });
+    expect(values).toMatchObject({ a: 6, b: 300.15 });
   });
 });
 

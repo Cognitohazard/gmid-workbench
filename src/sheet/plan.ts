@@ -228,7 +228,10 @@ export function chooseWithSearches(
     const tries = [...waits]
       .sort((x, y) => (sources.get(y) ?? 0) - (sources.get(x) ?? 0) || cmp(x, y))
       .map((id) => attempt([...searched, id]));
-    best = tries.reduce((a, b) => (isFurther(b, a) ? b : a));
+    const whole = tries.filter(isClosed);
+    best = whole.length
+      ? whole.reduce((a, b) => (b.known.size < a.known.size ? b : a))
+      : tries.reduce((a, b) => (isFurther(b, a) ? b : a));
   }
 }
 
@@ -237,6 +240,18 @@ interface Attempt {
   readonly plan: Choices;
   readonly known: Known;
 }
+
+/** Whether each value that is searched for has a statement to meet that reads known values alone. The
+ *  search then waits on nothing that comes after it. A quantity of a transistor is known with its current,
+ *  because a transistor is sized as a whole. */
+const isClosed = ({ plan, known }: Attempt): boolean => {
+  const isKnown = (id: string): boolean =>
+    known.has(id) && (!id.startsWith('d:') || known.has(`${id.slice(0, id.lastIndexOf('.'))}.id`));
+  return (
+    plan.unmet.filter(({ binds }) => Object.values(binds).every(isKnown)).length >=
+    plan.searched.length
+  );
+};
 
 /** Whether one attempt leaves fewer values without a giver than another. */
 const isFurther = (a: Attempt, b: Attempt): boolean =>
@@ -380,9 +395,10 @@ export function chooseGivers(
   };
 
   /** Whether the nodes of a transistor and the width on its line give its current. */
-  const isByNodes = ({ id, W, placed, isAsked }: SizedLine): boolean => {
+  const isByNodes = ({ id, W, placed, isScaled }: SizedLine): boolean => {
     const vgs = `${id.slice(0, -'id'.length)}vgs`;
-    return placed === 'open' && !!isAsked && [W, vgs].every((x) => known.by(x)?.startsWith('g:'));
+    const own = placed === 'open' ? [W, vgs] : [vgs];
+    return !!isScaled && own.every((x) => known.by(x)?.startsWith('g:'));
   };
   /** The transistors that wait for their current density. */
   const waiting = (): SizedLine[] =>
@@ -409,9 +425,9 @@ export function chooseGivers(
   };
   /** Gives each transistor whose current and width are known its current density: from the current
    *  densities of others where it can be, and else as the ratio of the two, which its sizing reads. */
-  const placeSized = (): void => {
+  const placeSized = (): boolean => {
     const now = waiting().filter((l) => known.has(l.id) && known.has(l.W) && !isByNodes(l));
-    if (!now.length) return;
+    if (!now.length) return false;
     const { densities } = flows.given(known, amounts, said);
     for (const { density } of now) {
       const row = densities.get(density);
@@ -420,6 +436,7 @@ export function chooseGivers(
       if (by) give(density, product(by));
       else known.add(density);
     }
+    return true;
   };
 
   /** Each statement about a current or a value, with its two sides. */
@@ -544,16 +561,19 @@ export function chooseGivers(
       undefined,
     );
   for (;;) {
-    placeSized();
+    if (!left) placeSized();
     const flowing = [...currentChoices(), ...valueChoices()];
     const nodes = all.flatMap((s) => (used.has(s) ? [] : (choiceOf(s) ?? [])));
-    const ready = first([
+    const possible = [
       ...flowing.filter(({ how }) => has(how)),
       ...nodes.filter(
         ({ giver }) =>
           has(giver) && (giver.by?.kind === STATEMENT_KINDS.anchor || !held.has(giver.wire)),
       ),
-    ]);
+    ];
+    const ready = first(possible);
+    // The gate voltages that the typed gm/ID of transistors give come before those that currents give.
+    if (left && !possible.some((c) => c.order[0] === RANK.sized) && placeSized()) continue;
     const isLate = !ready || ready.order[0] > RANK.share;
     const next = (isLate && first(shareChoices())) || ready;
     if (next) {
@@ -598,8 +618,11 @@ export function chooseGivers(
     // The table then gives such a current, and a search has to meet what the circuit says about it. Other
     // currents can follow from what the circuit says, so the balances alone don't show it.
     const tabled = new Map<string, Row>();
-    for (const { id, density } of lines.filter(isByNodes)) {
-      const own = said.get(id);
+    const hasNodes = ({ id }: SizedLine): boolean =>
+      ['vds', 'vsb'].every((q) => known.has(`${id.slice(0, -'id'.length)}${q}`));
+    for (const line of lines.filter(isByNodes)) {
+      const { id, density } = line;
+      const own = hasNodes(line) ? said.get(id) : undefined;
       if (!own || sums.termsOf(flows.valueOf(own)).has(density)) continue;
       tabled.set(id, own);
       for (const of of [amounts, said, branches]) of.delete(id);
