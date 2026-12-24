@@ -1117,10 +1117,12 @@ function openOf(
   });
   const read = new Set(shared.laws.flatMap((law) => law.reads));
   const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));
-  const empty = nodes.filter((w) => shared.absent.has(`s:${w}`)).map(nodeId);
   const values = new Map(nodes.map((w) => [searchOf(w).id, nodeId(w)]));
   const rankOf = placesIn(shared, flat, values);
-  return { ...required, open: { finds, equal, searchOf, nodes, empty, rankOf } };
+  return {
+    ...required,
+    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf },
+  };
 }
 
 /** What two unknowns of a sheet file, or two relations, are compared by: the place of the node or of the
@@ -1342,8 +1344,6 @@ function movedBy(
 interface ToMeet {
   /** The values of the sheet that stand for what is searched for. */
   readonly values: readonly string[];
-  /** Those of them that don't wait for the designer. */
-  readonly open: readonly string[];
   readonly said: Map<string, Equality>;
   readonly relations: readonly { readonly id: string; readonly reads: readonly string[] }[];
 }
@@ -1356,19 +1356,22 @@ function toMeet(
   more: readonly Equality[],
   readsOf: (id: string) => readonly string[] | undefined,
 ): ToMeet {
-  const { searchOf, empty, rankOf } = left!;
+  const { searchOf, waiting, rankOf } = left!;
   const { searched } = plan;
   const values = searched.map((id) =>
     id.startsWith('n:') ? searchOf(id.slice('n:'.length)).id : id,
   );
-  const open = values.filter((_, i) => !empty.includes(searched[i]));
   const behind = (ids: Iterable<string>): Set<string> =>
     reach(ids, (v) => readsOf(v)?.filter((u) => u !== v));
   const openIn = (ids: Iterable<string>): Set<string> => {
     const reached = behind(ids);
-    return new Set(open.filter((id) => reached.has(id)));
+    return new Set(values.filter((id) => reached.has(id)));
   };
-  const all = [...plan.unmet, ...more];
+  // Nothing meets a statement about something that waits for the designer.
+  const all = [...plan.unmet, ...more].filter(
+    ({ binds }) =>
+      !waiting.size || ![...behind(Object.values(binds))].some((id) => waiting.has(id)),
+  );
   const others = all.filter((x) => !x.ratio);
   const ratios = finest(
     all.flatMap((x) => x.ratio ?? []),
@@ -1385,7 +1388,7 @@ function toMeet(
     id,
     reads: [...behind(Object.values(binds))],
   }));
-  return { values, open, said, relations };
+  return { values, said, relations };
 }
 
 /** How many values have to be searched for together in the largest group of a choice. */
@@ -1395,14 +1398,14 @@ function largestGroup(
   relations: readonly StructureRelation[],
 ): number {
   const byId = new Map(relations.map((x) => [x.id, x.reads]));
-  const { open, relations: said } = toMeet(netlist, plan, [], (id) => {
+  const { values, relations: said } = toMeet(netlist, plan, [], (id) => {
     const how = id.startsWith('n:')
       ? plan.givers.get(id.slice('n:'.length))
       : plan.currents.get(id);
     const given = how ?? plan.shares.get(id);
     return given ? Object.values(given.binds) : byId.get(known.by(id) ?? '');
   });
-  const { components } = decomposeGraph({ unknowns: open, relations: said });
+  const { components } = decomposeGraph({ unknowns: values, relations: said });
   return Math.max(0, ...components.map((x) => x.length));
 }
 
@@ -1417,17 +1420,17 @@ function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
-  const { values, open, said, relations } = toMeet(netlist, plan, b.unmet, (id) => reads.get(id));
+  const { values, said, relations } = toMeet(netlist, plan, b.unmet, (id) => reads.get(id));
   const movesOf = movedBy(netlist, plan, reads);
   const pairs = relations.flatMap(({ id, reads }) => {
     const by = Object.values(said.get(id)!.binds).map(movesOf);
-    return open.flatMap((value) => {
+    return values.flatMap((value) => {
       if (!reads.includes(value)) return [];
       const sum = by.reduce((all, x) => all + (x.get(value) ?? 0), 0);
       return [{ balance: id, value, moves: Math.max(sum / by.length, LEAST) }];
     });
   });
-  const { matching, over } = decomposeGraph({ unknowns: open, relations }, strongestPairs(pairs));
+  const { matching, over } = decomposeGraph({ unknowns: values, relations }, strongestPairs(pairs));
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
   for (const id of over) said.delete(id);

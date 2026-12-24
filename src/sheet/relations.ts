@@ -34,12 +34,14 @@ import {
 } from './lines';
 import {
   COORDINATES,
+  decomposeGraph,
   partsOf,
   reach,
   treeOf,
   widthInvariant,
   type Level,
   type SheetTree,
+  type StructureGraph,
 } from './structure';
 import { expressionSites } from './sites';
 import { GROUND, PATH_SEP, type DeviceNodes } from './types';
@@ -96,6 +98,9 @@ const VOLTAGES = Object.keys(ENDS) as (keyof typeof ENDS)[];
 export const isOfPoint = (quantity: string): boolean =>
   quantity === 'L' || widthInvariant(quantity);
 
+/** The law that joins the gm/ID of a transistor and its V_GS, by its id. */
+const POINT_LAW = /^t:(d:.*)gm_id$/;
+
 /** The path of the sheet that a transistor or a value of a level stands in. */
 export const sheetPath = (lv: Level): string =>
   isLine(lv.at) && lv.parent ? lv.parent.path : lv.path;
@@ -136,6 +141,12 @@ export interface Undefined {
   readonly at: StatementPlace;
   readonly names: readonly string[];
 }
+
+/** Relations as a graph of the unknowns that they read. */
+export const graphOf = (relations: readonly Relation[]): StructureGraph => ({
+  unknowns: [...new Set(relations.flatMap((r) => r.reads))],
+  relations,
+});
 
 /** The relations of a sheet with those of its blocks. */
 export class Relations {
@@ -461,6 +472,31 @@ export class Relations {
         if (i) this.current(device.at, device.line, of);
       });
     }
+  }
+
+  /** Each value and each node voltage that the tool finds, as a relation that gives it. A value needs a
+   *  range or has to be an operating point. */
+  finds(): Relation[] {
+    const values = this.open.filter(
+      ({ id, p }) => p.open !== 'empty' && (hasRange(p) || this.points.has(id)),
+    );
+    const nodes = [...this.toFind.keys()].filter((w) => this.nodes.get(w)!.kind !== 'balanced');
+    return [...values.map(({ id }) => id), ...nodes.map(nodeId)].map((id) => ({
+      id: `f:${id}`,
+      reads: [id],
+    }));
+  }
+
+  /** The unknowns that have no value before the designer sets something more. A V_GS from a gm/ID waits
+   *  for the other two voltages of the transistor too. */
+  waiting(): ReadonlySet<string> {
+    const all = [...this.laws, ...this.algebra, ...this.statements, ...this.known];
+    const given = all.flatMap((r): Relation[] => {
+      if (this.absent.has(r.id)) return [];
+      const at = POINT_LAW.exec(r.id)?.[1];
+      return [at === undefined ? r : { ...r, reads: [...r.reads, `${at}vds`, `${at}vsb`] }];
+    });
+    return new Set(decomposeGraph(graphOf([...given, ...this.finds()])).under);
   }
 
   /** For a node of a second copy, the same node of the first one, where each is a node of its block alone. */

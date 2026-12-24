@@ -132,8 +132,9 @@ export interface Open {
   readonly searchOf: (wire: string) => Share;
   /** The nodes that something in the circuit reads. */
   readonly nodes: readonly string[];
-  /** The nodes that wait for the designer, by their unknowns. */
-  readonly empty: readonly string[];
+  /** The unknowns that have no value before the designer sets something more. Nothing is searched for one
+   *  of them. */
+  readonly waiting: ReadonlySet<string>;
   /** What two unknowns, or two relations, are compared by where either would do: their places in the
    *  circuit (ranksOf). */
   readonly rankOf: (id: string) => string;
@@ -181,7 +182,6 @@ function ordered(stated: Stated & { readonly open: Open }): Stated & { readonly 
       finds: inOrder(open.finds, (f) => rankOf(f.id)),
       equal: inOrder(open.equal, ({ form }) => rowOf(form, (x) => ids.get(x) ?? x)),
       nodes: inOrder(open.nodes, (w) => rankOf(nodeId(w))),
-      empty: inOrder(open.empty, rankOf),
     },
   };
 }
@@ -265,24 +265,23 @@ export function chooseWithSearches(
   isWidthFirst: boolean,
 ): { readonly plan: NodePlan; readonly known: Known } {
   const stated = ordered(given);
-  const { rankOf } = stated.open;
+  const { rankOf, waiting } = stated.open;
   /** How many transistors have their source on each node. */
   const sources = new Map<string, number>();
   for (const { gate, b } of stated.voltages)
     if (gate) sources.set(nodeId(b), (sources.get(nodeId(b)) ?? 0) + 1);
   const attempt = (sets: SearchSets): Attempt => {
     const has = known();
-    return { plan: chooseGivers(stated, read, has, sets, isWidthFirst)!, known: has, sets };
+    const plan = chooseGivers(stated, read, has, sets, isWidthFirst)!;
+    return { plan, known: has, sets, waits: plan.waits.filter((id) => !waiting.has(id)) };
   };
-  let best = attempt([stated.open.empty]);
-  for (;;) {
-    const { waits } = best.plan;
-    if (!waits.length) return best;
+  let best = attempt([]);
+  while (best.waits.length) {
     // The search after a closed set starts another one, so that the closed set stays as it is.
     const [before, last] = isClosed(best)
       ? [best.sets, []]
       : [best.sets.slice(0, -1), best.sets.at(-1)!];
-    const tries = [...waits]
+    const tries = [...best.waits]
       .sort((x, y) => (sources.get(y) ?? 0) - (sources.get(x) ?? 0) || cmp(rankOf(x), rankOf(y)))
       .map((id) => attempt([...before, [...last, id]]));
     const whole = tries.filter(isClosed);
@@ -290,6 +289,7 @@ export function chooseWithSearches(
       ? whole.reduce((a, b) => (b.known.size < a.known.size ? b : a))
       : tries.reduce((a, b) => (isFurther(b, a) ? b : a));
   }
+  return best;
 }
 
 /** The nodes and the values that a search finds, by their unknowns, in sets that are searched one after the
@@ -301,6 +301,8 @@ interface Attempt {
   readonly plan: Choices;
   readonly known: Known;
   readonly sets: SearchSets;
+  /** The nodes and the values that still need a giver, without those that wait for the designer. */
+  readonly waits: readonly string[];
 }
 
 /** Whether each value that is searched for has a statement to meet that reads known values alone. The
@@ -317,9 +319,7 @@ const isClosed = ({ plan, known }: Attempt): boolean => {
 
 /** Whether one attempt leaves fewer values without a giver than another. */
 const isFurther = (a: Attempt, b: Attempt): boolean =>
-  !a.plan.waits.length === !b.plan.waits.length
-    ? a.known.size > b.known.size
-    : !a.plan.waits.length;
+  !a.waits.length === !b.waits.length ? a.known.size > b.known.size : !a.waits.length;
 
 /**
  * Chooses what gives each node its voltage and each branch its current. `known` holds the unknowns that

@@ -15,6 +15,7 @@ import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
 import {
   Relations,
+  graphOf,
   isOfPoint,
   placeOfValue,
   sheetPath,
@@ -26,7 +27,7 @@ import {
   type StatementPlace,
   type Undefined,
 } from './relations';
-import { decomposeGraph, partsOf, reach, type Level, type StructureGraph } from './structure';
+import { decomposeGraph, partsOf, reach, type Level } from './structure';
 import { PATH_SEP } from './types';
 import { nodeId } from './voltages';
 
@@ -121,10 +122,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
 
   // The tool finds each of these values, so one counts as set where no statement gives it.
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
-  const finds = [
-    ...marked.filter(({ id, p }) => hasRange(p) || all.points.has(id)).map(({ id }) => id),
-    ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
-  ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
+  const finds = all.finds();
   const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds, ...unread];
   const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
@@ -202,11 +200,6 @@ const saidIn = (
   names: statements.map((at) => lineText(placeLine(at))),
   relations: [],
   statements,
-});
-
-const graphOf = (relations: readonly Relation[]): StructureGraph => ({
-  unknowns: [...new Set(relations.flatMap((r) => r.reads))],
-  relations,
 });
 
 /** Which relation sets each unknown, and which ones are left over. */
