@@ -114,6 +114,19 @@ test('a sheet is the circuit of the netlist that the app writes from it', async 
   await expect(dlg.locator('[data-port]')).toHaveCount(0);
   await opened(page, 'ports');
   await expect(dlg.locator('[data-port-by="names"]')).toHaveCount(5);
+  await expect(closed(page, 'notes')).toHaveCount(0);
+
+  // A part that does nothing is no difference, and a note names it.
+  const idle = ['Roff out vdd 1k m=0', 'Rshort out out 1k'];
+  await openAnother(page, text.replace(/^\.end$/m, [...idle, '.end'].join('\n')), '5t-ota.sp');
+  await expect(dlg.locator('[data-no-difference]')).toHaveText(SAME);
+  await expect(closed(page, 'notes')).toContainText('2');
+  await opened(page, 'notes');
+  await expect(closed(page, 'notes')).toContainText('Roff has zero copies, so it is left out.');
+  await expect(closed(page, 'notes')).toContainText(
+    'Rshort has both ends on one node, so it is left out.',
+  );
+  await dlg.screenshot({ path: `${SCREENS}/netlist-notes.png` });
 
   // Escape closes it and gives focus back to the line, which now carries the result.
   await page.keyboard.press('Escape');

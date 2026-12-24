@@ -86,11 +86,12 @@ export interface NetlistElement {
   sheet: string;
 }
 
-/** A wire some sheet of the tree holds (`levels`), with the level it is held at. */
+/** A wire that some sheet of the tree holds at a voltage from outside, with that voltage. */
 export interface NetlistLevel {
   wire: string;
   value?: number;
-  expr: string;
+  /** The imposed voltage as written; absent where the tool finds the voltage. */
+  expr?: string;
   sheet: string;
 }
 
@@ -271,11 +272,18 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
     const value = inst ? wiring && reported(wiring) : valueIn(src, scope);
     return value !== undefined ? { value } : {};
   };
-  const levels = flat.levels.flatMap(({ sheet, written, wire, expr }): NetlistLevel[] =>
-    typeof expr === 'string'
-      ? [{ wire, ...valueOf(sheet, expr, (w) => w.levels[written]), expr, sheet: sheet.inst }]
-      : [],
-  );
+  const walked = res.nodes.levels;
+  const levels = [
+    ...flat.levels.flatMap(({ sheet, written, wire, expr }): NetlistLevel[] =>
+      typeof expr === 'string'
+        ? [{ wire, ...valueOf(sheet, expr, (w) => w.levels[written]), expr, sheet: sheet.inst }]
+        : [],
+    ),
+    ...flat.toFind.map(({ sheet, wire }): NetlistLevel => {
+      const value = walked[wire]?.level;
+      return { wire, ...(value !== undefined ? { value } : {}), sheet: sheet.inst };
+    }),
+  ];
   const elements = flat.elements.map(({ sheet, element, from, to }): NetlistElement => {
     const { name, kind, value: expr } = element;
     return {
@@ -288,7 +296,6 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
     };
   });
 
-  const walked = res.nodes.levels;
   const held = new Set(levels.map((l) => l.wire));
   const wires: SizedNetlist['wires'] = {};
   const name = (w: string): void => {
@@ -865,7 +872,11 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       if (ports.has(w)) portSources.set(w, card);
     }
   };
-  for (const l of net.levels) source(l.wire, l.value, `imposed by the sheet (${l.expr})`, false);
+  for (const { wire, value, expr } of net.levels) {
+    const what =
+      expr === undefined ? 'a node whose voltage the tool finds' : `imposed by the sheet (${expr})`;
+    source(wire, value, what, false);
+  }
   for (const p of net.ports) source(p.wire, p.level, 'a port', true);
 
   for (const { wire: w, input: x } of loops) {
