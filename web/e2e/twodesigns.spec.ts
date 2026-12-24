@@ -232,6 +232,33 @@ test('the list opens the comparison with a netlist, and the cursor comes back', 
   await expect(bar('Compare')).toBeFocused();
 });
 
+test('another sheet from the list opens beside a sheet file, which keeps its kept designs', async ({
+  page,
+}) => {
+  const { type, field } = await open(page, whole());
+  const { sheet, bar } = comparison(page);
+  await bar('Keep').click();
+  await type('gm/ID of M1', '15');
+  const list = sheet.locator('[data-sheet-select]');
+  const count = sheet.locator('[data-sheets-open]');
+  await expect(count).toHaveText('1 open');
+
+  await list.selectOption('0:0');
+  await expect(count).toHaveText('2 open');
+  await list.selectOption('open:0');
+  await list.selectOption('empty');
+  await expect(count).toHaveText('3 open');
+  // A sheet that is still empty gives its place to the next one.
+  await list.selectOption('0:0');
+  await expect(count).toHaveText('3 open');
+
+  await list.selectOption('open:0');
+  await expect(field('gm/ID of M1')).toHaveValue('15');
+  await bar('Compare').click();
+  await expect(comparison(page).list).toContainText(/^kept \d\d:\d\d · gm\/ID of M1 12/);
+  await expect(bar('Undo')).toHaveAttribute('aria-disabled', 'false');
+});
+
 test('settings list each kept design with its size, and delete it', async ({ page }) => {
   await open(page, whole());
   const { bar } = comparison(page);

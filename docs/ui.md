@@ -1514,7 +1514,7 @@ the table names it.
 
 `Use the kept design` puts a kept design in the place of the present one, and `Undo` takes that back.
 `delete` removes it. The kept designs are stored with their sheet, so they come back after a reload.
-They go away when another sheet takes the panel. Stored data in the settings lists each of them.
+They close with it. Stored data in the settings lists each of them.
 
 ### The comparison with a netlist
 
@@ -1765,8 +1765,13 @@ narrow form when the column is narrow. The width of a panel changes
 with the window, the grid and the font settings. For example, the Sizer uses two columns from a
 width of 40 rem. The Viewer holds only charts.
 
-The Sheets view shows one sheet at a time, which you select by its title. The sheet has its own
-scroll box, so the page itself never scrolls and the tabs of the views stay in place. From a sheet
+The Sheets view shows one sheet at a time, which you select by its title. When a sheet file is open, a
+library sheet or an empty sheet that you pick from that list opens as one more sheet. The file then keeps
+its changes and its kept designs. A picked sheet takes the place of a sheet that is still empty, and of a
+sheet in the earlier format.
+
+The sheet has its own scroll box, so the page itself never scrolls and the tabs of the views stay in
+place. From a sheet
 panel width of 64 rem, the Design tab shows the design column and the result column side by side.
 The result column is sticky under the tabs. When the result is taller than the window, the result column scrolls by
 itself, so the checks stay beside the choices that you change. Below 64 rem, a Design and Result

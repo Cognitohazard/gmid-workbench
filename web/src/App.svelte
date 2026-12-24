@@ -880,11 +880,7 @@
     // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
     // Another sheet in the panel is not the one from the netlist.
-    if (patch.sheet || patch.file === EMPTY_FILE) {
-      imported.delete(cfg.id);
-      // Nor are the kept designs those of another sheet.
-      delete cfg.kept;
-    }
+    if (patch.sheet || patch.file === EMPTY_FILE) imported.delete(cfg.id);
     if (!cfg.kept?.length) delete cfg.kept;
     // A sheet panel has a document or a file.
     if (patch.file) delete cfg.sheet;
@@ -3055,6 +3051,7 @@
                   titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
                   onOpen: (k) => (dd.activeSheet = k),
+                  onNew: openSheet,
                   files: dd.sheets.flatMap((p) =>
                     p.file && p.id !== cfg.id
                       ? [{ id: p.id, title: sheetTitle(p), file: p.file }]

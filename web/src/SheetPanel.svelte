@@ -183,6 +183,7 @@
     verdictLoss,
     type CornersBefore,
     type KeptDesign,
+    type Panel as DashPanel,
   } from './dashboard';
   import {
     SERIES,
@@ -319,6 +320,8 @@
       titles: readonly string[];
       active: number;
       onOpen: (i: number) => void;
+      /** Opens another sheet beside this one. */
+      onNew: (content: Pick<DashPanel, 'sheet' | 'file'>) => void;
       /** The other open sheets that are sheet files, which a design can be compared with. */
       files: readonly OpenSheet[];
     };
@@ -2911,13 +2914,23 @@
       open?.onOpen(Number(value.slice(5)));
       return;
     }
+    // A sheet file stays open with its kept designs, because `Undo` can't bring back a sheet that gave
+    // its place to another one. An empty sheet has nothing to lose.
+    const isWorkedOn =
+      file && (!!kept?.length || JSON.stringify(file) !== JSON.stringify(EMPTY_FILE));
+    const beside = isWorkedOn ? open?.onNew : undefined;
     if (value === 'empty') {
-      onFile(EMPTY_FILE);
+      if (beside) beside({ file: EMPTY_FILE });
+      else onFile(EMPTY_FILE);
       return;
     }
     const [gi, si] = value.split(':').map(Number);
     const src = menu[gi]?.sheets[si];
     if (!src) return;
+    if (beside) {
+      beside({ sheet: cloneDoc(src) });
+      return;
+    }
     sheetSlot += 1;
     opened.clear();
     openedWith = valuesOf(src);
@@ -4930,23 +4943,20 @@
 
 <!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
 {#snippet keepAndCompare()}
-  <!-- Another sheet in this panel starts without the comparison of the one before. -->
-  {#key sheetSlot}
-    <KeepAndCompare
-      counted={host.counted!}
-      rows={rows!}
-      runs={answeredRun?.runs ?? []}
-      isCalculating={!answeredRun && evaluator.busy('run')}
-      before={host.before}
-      {kept}
-      onKept={onKept!}
-      sheets={open?.files ?? []}
-      {bench}
-      {refs}
-      onUse={(design) => host.make({ file: design, path: [] })}
-      onNetlist={wiring ? openNetlist : undefined}
-    />
-  {/key}
+  <KeepAndCompare
+    counted={host.counted!}
+    rows={rows!}
+    runs={answeredRun?.runs ?? []}
+    isCalculating={!answeredRun && evaluator.busy('run')}
+    before={host.before}
+    {kept}
+    onKept={onKept!}
+    sheets={open?.files ?? []}
+    {bench}
+    {refs}
+    onUse={(design) => host.make({ file: design, path: [] })}
+    onNetlist={wiring ? openNetlist : undefined}
+  />
 {/snippet}
 
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result
