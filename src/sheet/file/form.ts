@@ -188,6 +188,8 @@ export interface FileCheck extends Described {
   rhs: Expression;
   /** The tolerance of `==`, in percent. */
   tolPct?: number;
+  /** The number of sigmas of the mismatch at which it must hold, in place of the one of the sheet. */
+  sigmas?: number;
   displayUnit?: string;
   justification?: string;
 }
@@ -214,6 +216,10 @@ export interface FileSheet {
   elements?: (FileElement | FileUnsupported)[];
   equations?: FileEquation[];
   headroom?: FileHeadroom;
+  /** The number of sigmas of the mismatch at which each critical requirement must hold. Without it, the
+   *  sheet is calculated without mismatch. One that is used as a block takes that of the sheet around
+   *  it. */
+  sigmas?: number;
   checks?: FileCheck[];
   goal?: FileGoal;
   /** The names that a sheet may read when it uses this one as a block, such as `Rout` and `M1.W`. */
@@ -312,6 +318,12 @@ const joinedIn = (x: unknown): string | undefined =>
   typeof x === 'string' ? joinedNames(x)[0] : undefined;
 
 const NUMBER: Single = { takes: 'a number', is: isNumber };
+/** A number of sigmas. A sheet without one has no key for it, so that zero is not a second way to say
+ *  the same. */
+const SIGMAS: Single = {
+  takes: 'a number above zero',
+  is: (x) => isNumber(x) && (x as number) > 0,
+};
 const TEXT: Single = { takes: 'text', is: isText };
 const NAME: Single = { takes: 'a name', is: isName };
 const VALUE_NAME: Single = {
@@ -554,6 +566,7 @@ const CHECK = entry<FileCheck>('requirement', {
   op: needed(word(...CHECK_OPS)),
   rhs: needed(EXPRESSION),
   tolPct: NUMBER,
+  sigmas: SIGMAS,
   displayUnit: TEXT,
   justification: TEXT,
   note: TEXT,
@@ -589,6 +602,7 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   },
   equations: { list: EQUATION },
   headroom: HEADROOM,
+  sigmas: SIGMAS,
   checks: { list: CHECK },
   goal: { single: word('none'), or: { entry: ({ max }) => (max === undefined ? LEAST : MOST) } },
   provides: { list: PROVIDED },

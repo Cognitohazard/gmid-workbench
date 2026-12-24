@@ -89,10 +89,30 @@ export interface LinedBlock extends Omit<SheetBlock, 'doc'> {
   readonly doc?: LinedSheet;
 }
 
+/** A value of a sheet. One that is open, or that `expr` gives, has the number NaN. */
+export interface LinedVar extends SheetVar {
+  /** What gives a value that is no number. */
+  readonly expr?: string;
+  /** Whether a sheet file states no value for it. */
+  readonly open?: true;
+}
+
+/** A part of the circuit that no table and no law here describes. Its nodes are known, and its currents
+ *  are not. */
+export interface UnsupportedPart {
+  readonly name: string;
+  /** Each terminal and its node. */
+  readonly nodes: Readonly<Record<string, string>>;
+}
+
 /** A sheet with each of its transistors as a line. */
-export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks'> {
+export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
+  params: LinedVar[];
   readonly transistors: readonly TransistorLine[];
   readonly blocks: readonly LinedBlock[];
+  /** What the design must reach exactly: the two sides of each entry are equal. */
+  readonly required?: Readonly<Record<string, string>>;
+  readonly unsupported?: readonly UnsupportedPart[];
 }
 
 /** A member of a sheet: one of its named transistors, or one of its blocks. */
@@ -303,7 +323,7 @@ export function wiredDiode(n: unknown): boolean {
 }
 
 /** Whether every placement puts the drain on the source node, and the gate on another. */
-const isDrainOnSource = (n: unknown): boolean =>
+export const isDrainOnSource = (n: unknown): boolean =>
   !!placementsOf(n)?.every((p) => typeof p.d === 'string' && p.d === p.s && p.g !== p.d);
 
 /** Whether a transistor is a capacitor from its gate to its other three terminals. Its drain and its

@@ -548,7 +548,8 @@ describe('a library that is in the new format', () => {
     const passed = (over: object) => withBias({ ...own, ...over }).file!.blocks![0].params?.x;
     expect(passed({})).toBeUndefined();
     expect(passed({ headroom: { min: 'x', kind: 'advisory' } })).toBe(2);
-    expect(passed({ goal: { min: 'x*ref.W' } })).toBe(2);
+    // The goal of a sheet is not there where the sheet is a block.
+    expect(passed({ goal: { min: 'x*ref.W' } })).toBeUndefined();
   });
 
   it('lists a block whose file has a mistake in it as one without a sheet', () => {

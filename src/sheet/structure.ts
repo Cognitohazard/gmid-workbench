@@ -147,6 +147,8 @@ export interface StructureGraph {
 export interface Decomposition {
   /** Unknown → the relation it is matched to. */
   matching: ReadonlyMap<string, string>;
+  /** The relations that no unknown is left for, in the order of the list. */
+  left: string[];
   /** Relations in the over-determined part: the ones left over, and every relation an
    *  alternating path from one reaches. Empty for a square graph. */
   over: string[];
@@ -1021,10 +1023,11 @@ class Follows {
 // Matching and decomposition.
 
 /**
- * A maximum matching (Hopcroft–Karp) and the Dulmage–Mendelsohn decomposition it induces.
- * `prefer` seeds the matching with relation → unknown pairs to try first, so a solved param's
- * own relation is matched to it where a maximum matching allows; the parts and the components do
- * not depend on which maximum matching is found.
+ * A maximum matching and the Dulmage–Mendelsohn decomposition it induces. Each relation in turn takes
+ * an unknown, so the ones that are left over are the last in the list that a maximum matching can leave
+ * out. `prefer` seeds the matching with relation → unknown pairs to try first, so a solved param's own
+ * relation is matched to it where a maximum matching allows. The parts and the components do not depend
+ * on which maximum matching is found.
  */
 export function decomposeGraph(
   g: StructureGraph,
@@ -1041,56 +1044,36 @@ export function decomposeGraph(
   }
   const matchU = new Map<string, string>();
   const matchR = new Map<string, string>();
-  if (prefer)
-    for (const [r, u] of prefer)
-      if (
-        adjR.has(r) &&
-        !matchR.has(r) &&
-        !matchU.has(u) &&
-        (adjR.get(r) as string[]).includes(u)
-      ) {
-        matchR.set(r, u);
-        matchU.set(u, r);
-      }
+  const pair = (r: string, u: string): void => {
+    matchR.set(r, u);
+    matchU.set(u, r);
+  };
+  for (const [r, u] of prefer ?? [])
+    if (!matchR.has(r) && !matchU.has(u) && adjR.get(r)?.includes(u)) pair(r, u);
 
-  // Hopcroft–Karp, unknowns on the left.
-  const INF = Number.POSITIVE_INFINITY;
-  const dist = new Map<string, number>();
-  const bfs = (): boolean => {
-    const queue: string[] = [];
-    let found = false;
-    for (const u of g.unknowns) {
-      if (!matchU.has(u)) {
-        dist.set(u, 0);
-        queue.push(u);
-      } else dist.set(u, INF);
-    }
-    for (let i = 0; i < queue.length; i++) {
-      const u = queue[i];
-      for (const r of adjU.get(u) as string[]) {
-        const v = matchR.get(r);
-        if (v === undefined) found = true;
-        else if (dist.get(v) === INF) {
-          dist.set(v, (dist.get(u) as number) + 1);
-          queue.push(v);
+  /** Gives `start` an unknown on the shortest way through the relations that can take another one. */
+  const match = (start: string): void => {
+    const from = new Map<string, string>();
+    const queue = [start];
+    for (const r of queue)
+      for (const u of adjR.get(r) as string[]) {
+        if (from.has(u)) continue;
+        from.set(u, r);
+        const by = matchU.get(u);
+        if (by !== undefined) {
+          queue.push(by);
+          continue;
         }
+        for (let free: string | undefined = u; free !== undefined;) {
+          const taker = from.get(free) as string;
+          const given = matchR.get(taker);
+          pair(taker, free);
+          free = given;
+        }
+        return;
       }
-    }
-    return found;
   };
-  const dfs = (u: string): boolean => {
-    for (const r of adjU.get(u) as string[]) {
-      const v = matchR.get(r);
-      if (v === undefined || (dist.get(v) === (dist.get(u) as number) + 1 && dfs(v))) {
-        matchU.set(u, r);
-        matchR.set(r, u);
-        return true;
-      }
-    }
-    dist.set(u, INF);
-    return false;
-  };
-  while (bfs()) for (const u of g.unknowns) if (!matchU.has(u)) dfs(u);
+  for (const { id } of g.relations) if (!matchR.has(id)) match(id);
 
   // Dulmage–Mendelsohn: the under-determined part is what alternating paths from unmatched
   // unknowns reach (unknown → any relation → its matched unknown); the over-determined part is
@@ -1137,6 +1120,7 @@ export function decomposeGraph(
   }
   return {
     matching: matchU,
+    left: g.relations.map((r) => r.id).filter((r) => !matchR.has(r)),
     over: g.relations.map((r) => r.id).filter((r) => over.has(r)),
     under: g.unknowns.filter((u) => under.has(u)),
     components: tarjan(well, edges),

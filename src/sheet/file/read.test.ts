@@ -49,16 +49,11 @@ describe('the examples', () => {
   it('reads both without a finding, and names what is not calculated yet', () => {
     const ota = readText(EXAMPLES['five-transistor-ota']);
     expect(ota.findings).toEqual([]);
-    expect(ways(ota.notYet)).toEqual(['headroom']);
+    expect(ways(ota.notYet)).toEqual(['headroom', 'required/V(out)']);
     const twoStage = readText(EXAMPLES['two-stage-ota']);
     expect(twoStage.findings).toEqual([]);
     const first = 'sheets/0/sheet';
-    expect(ways(twoStage.notYet).sort()).toEqual([
-      'elements/0/testbench',
-      `${first}/blocks/0/testbench`,
-      `${first}/elements/0/testbench`,
-      `${first}/params/4/value`,
-    ]);
+    expect(ways(twoStage.notYet).sort()).toEqual(['required/V(out)', `${first}/params/4/value`]);
   });
 
   it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
@@ -167,9 +162,37 @@ describe('the lines of a file', () => {
     expect(operatingAxes).toEqual([{ param: 'VDD', lo: '1.8', hi: '2' }]);
   });
 
-  it('reads an imposed and a required voltage as the voltage of the node', () => {
-    const { levels } = linesOfSheet(small({ required: { 'V( out )': '0.9' } }));
-    expect(levels).toEqual({ vdd: 'VDD', out: '0.9' });
+  it('keeps what a source imposes apart from what the design must reach', () => {
+    const { levels, required } = linesOfSheet(
+      small({ required: { 'V( out )': 0.9, 'M1.id': 'M2.id/2' } }),
+    );
+    expect(levels).toEqual({ vdd: 'VDD' });
+    expect(required).toEqual({ 'V( out )': '0.9', M1__id: 'M2__id/2' });
+  });
+
+  it('reads a sheet as a block without its test bench', () => {
+    const load = { name: 'Rt', kind: 'R', between: ['out', 'gnd'], value: 1e5 };
+    const inner = {
+      ports: ['in', 'vdd', 'out'],
+      imposed: { vdd: 'VDD', bias: 0.6 },
+      required: { 'V(out)': 0.9, 'V(vdd) - V(out)': 0.9, 'V(out) - V(x)': 0.2, 'M1.id': 'I1' },
+      feedback: { out: 'in' },
+      goal: { min: 'M1.W' },
+      sigmas: 3,
+      elements: [
+        { ...load, testbench: true },
+        { ...load, name: 'R1' },
+      ],
+    } as const;
+    const blocks = [{ name: 'a', ref: 'a' }];
+    const { lines, notYet } = readSheet(small({ blocks, sheets: [copy('a', inner)] }));
+    const { levels, required, elements, ...rest } = lines!.blocks[0].doc!;
+    expect(levels).toEqual({ bias: '0.6' });
+    expect(required).toEqual({ 'V(out) - V(x)': '0.2', M1__id: 'I1' });
+    expect(elements!.map((e) => e.name)).toEqual(['R1']);
+    expect(rest).not.toHaveProperty('feedback');
+    expect(ways(notYet).filter((way) => /goal|sigmas/.test(way))).toEqual([]);
+    expect(linesOfSheet(small({ elements: inner.elements })).elements).toHaveLength(2);
   });
 
   it('says of a sheet without a node that it is not a circuit', () => {
@@ -241,6 +264,12 @@ describe('what the calculation does not read yet', () => {
   it.each<[string, Partial<Record<keyof FileSheet, unknown>>, string[]]>([
     ['an open choice', { params: [{ name: 'L1', owner: 'choice' }] }, ['params/0/value']],
     ['a goal', { goal: { min: 'M1.W' } }, ['goal']],
+    ['a number of sigmas', { sigmas: 3 }, ['sigmas']],
+    [
+      'the number of sigmas of one requirement',
+      { checks: [{ id: 'c', kind: 'critical', lhs: 1, op: '>=', rhs: 0, sigmas: 4.5 }] },
+      ['checks/0/sigmas'],
+    ],
     [
       'a mark for both ways',
       { transistors: [{ ...M1, [BOTH_WAYS]: true }] },
@@ -282,6 +311,7 @@ describe('what the calculation does not read yet', () => {
     const { findings, notYet, file, lines } = readSheet(raw);
     expect(findings).toEqual([]);
     expect(ways(notYet)).toEqual(paths);
+    expect(notYet[0].message).toMatch(/ yet\.$/);
     expect(file).toBe(raw);
     expect(lines).toBeDefined();
   });
@@ -409,12 +439,7 @@ describe('the check of a file', () => {
       'doc is not a key of block a.',
       'blocks/0/doc',
     ],
-    [
-      'a voltage that is stated twice',
-      { required: { 'V(vdd)': 1 } },
-      'The voltage of node vdd is stated twice. Keep one of the two.',
-      'required/V(vdd)',
-    ],
+    ['zero sigmas', { sigmas: 0 }, 'sigmas is 0. It takes a number above zero.', 'sigmas'],
     [
       'a sheet that no block uses',
       { sheets: [{ name: 'x', sheet: small() }] },

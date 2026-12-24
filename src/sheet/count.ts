@@ -1,0 +1,323 @@
+// The count of the statements of a sheet. A circuit needs a certain number of them, and each has to
+// say something that the rest of the sheet doesn't. The count names each statement that is one too many,
+// with the others that can go in its place, and each place where one is missing.
+//
+// A maximum matching gives each unknown the one relation that sets it (relations.ts). A statement that
+// is left over is one too many, and an unknown that is left over is still to set. Pure; zero DOM.
+
+import { nodeVoltageName, type ExprNode } from '../expr';
+import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
+import { type LinedSheet } from './lines';
+import {
+  Relations,
+  isOfPoint,
+  placeOfValue,
+  sheetPath,
+  type NodeKind,
+  type Relation,
+  type Said,
+  type StatementPlace,
+} from './relations';
+import { decomposeGraph, partsOf, reach, type Level, type StructureGraph } from './structure';
+import { PATH_SEP } from './types';
+import { nodeId } from './voltages';
+
+export type { StatementPlace } from './relations';
+
+/** Statements that repeat or contradict each other, so that one of them has to go. */
+export interface TooMany {
+  /** The statement to clear first, and then the others that can go in its place. */
+  readonly statements: readonly StatementPlace[];
+  /** The one of them that says nothing new after those that stay before it. Absent where it is an
+   *  equation or a law of the circuit. */
+  readonly last?: StatementPlace;
+  /** The nodes whose current balance takes part in it. One of a block has the path of the block before
+   *  it, as in `bias.vb`. */
+  readonly balances: readonly string[];
+}
+
+/** A statement that is missing. */
+export interface LeftToSet {
+  readonly at: StatementPlace;
+  /** The other places where a statement would do the same. */
+  readonly instead: readonly StatementPlace[];
+}
+
+export interface StatementCount {
+  readonly tooMany: readonly TooMany[];
+  readonly left: readonly LeftToSet[];
+  /** The open choices that only a search can find, and that have no range to search. */
+  readonly noRange: readonly StatementPlace[];
+}
+
+export interface CountOptions {
+  /** Which statements stay where there are too many: the ones with the lower number. */
+  readonly order?: (at: StatementPlace) => number;
+  /** The statement that the designer changed last. It is the first one to clear. */
+  readonly last?: StatementPlace;
+}
+
+/** Counts the statements of a sheet with those of its blocks. */
+export function countStatements(sheet: LinedSheet, options: CountOptions = {}): StatementCount {
+  const { order = keepFirst, last } = options;
+  const all = new Relations(sheet);
+  const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
+  const said = distinct([...all.laws, ...all.algebra, ...statements]);
+  const conflicts: Relation[][] = [];
+
+  // A statement can be a sum of others, such as the current of a tail and those of its two halves. The
+  // matching can still find an unknown for it, so these go first.
+  const sums = said.filter((r) => r.form);
+  const repeated = rankOf(sums.map((r) => unsettled(r.form!, all.fixed))).sums;
+  for (const { row, of } of repeated) conflicts.push([row, ...of].map((i) => sums[i]));
+  const out = new Set(repeated.map(({ row }) => sums[row]));
+
+  // The tool looks for such a choice itself, so it counts as set.
+  const found = all.open
+    .filter(({ id, p }) => p.range || all.points.has(id))
+    .map(({ id }): Relation => ({ id: `f:${id}`, reads: [id] }));
+  const given = [...said.filter((r) => !out.has(r)), ...all.known, ...found];
+  const before = decomposeGraph(graphOf(given));
+  const places = before.under.length ? placesToSet(all, new Set(before.under)) : [];
+  const relations = [...given, ...places];
+  const { matching, left } = places.length ? decomposeGraph(graphOf(relations)) : before;
+
+  const byId = new Map(relations.map((r) => [r.id, r]));
+  const settledBy = (u: string): Relation | undefined => byId.get(matching.get(u) ?? '');
+  const over = new Set(left);
+  /** A relation that is left over, and then each one that could be left over in its place. */
+  const conflictOf = (r: Relation): Relation[] => {
+    const next = (id: string) => byId.get(id)!.reads.flatMap((u) => matching.get(u) ?? []);
+    return [...reach([r.id], next)].map((id) => byId.get(id)!);
+  };
+  for (const r of said) if (over.has(r.id)) conflicts.push(conflictOf(r));
+
+  const spare = places.filter((r) => over.has(r.id)).map(conflictOf);
+  const missing = places
+    .filter((r) => !over.has(r.id))
+    .map((r) => {
+      const others = spare.filter((swaps) => swaps.includes(r));
+      return { at: r.at!, instead: others.map(([other]) => other.at!) };
+    });
+
+  const without = new Set<Relation | undefined>([undefined, ...found, ...places]);
+  const noRange = all.open.filter(({ id }) => {
+    if (without.has(settledBy(id)) || all.points.has(id)) return false;
+    const loop = reach([id], (u) => settledBy(u)?.reads);
+    return !followsIn(loop, id, relations, all.points);
+  });
+  return {
+    tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
+    left: [...all.specs.map((at) => ({ at, instead: [] })), ...missing],
+    noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
+  };
+}
+
+const graphOf = (relations: readonly Relation[]): StructureGraph => ({
+  unknowns: [...new Set(relations.flatMap((r) => r.reads))],
+  relations,
+});
+
+/** The relations without a second one of the same name, for which the sheet is refused. */
+const distinct = (relations: readonly Relation[]): Relation[] => {
+  const seen = new Set<string>();
+  return relations.filter(({ id }) => !seen.has(id) && seen.add(id));
+};
+
+/** A form without the terms that only values with a number are in. A value alone stays, because it can
+ *  be opened. */
+const unsettled = (form: Poly, fixed: ReadonlySet<string>): Poly =>
+  new Map(
+    [...form].filter(([key]) => {
+      const factors = factorsOf(key);
+      return factors.length === 1 || factors.some((id) => !fixed.has(id));
+    }),
+  );
+
+/** The order in which statements stay: the currents, the voltages of nodes, and then the sizes. With
+ *  this order, statements that disagree on a current are named without the rest of the circuit. */
+const keepFirst = ({ list, key }: StatementPlace): number =>
+  list === 'transistors' ? (key === 'id' ? 0 : 2) : 1;
+
+// ---------------------------------------------------------------------------------------------
+// One too many
+// ---------------------------------------------------------------------------------------------
+
+/** A conflict as the designer sees it, or undefined where no statement can go. */
+function tooManyOf(
+  relations: readonly Relation[],
+  { tree, nodes }: Relations,
+  last: StatementPlace | undefined,
+): TooMany | undefined {
+  const statements = relations.flatMap((r) => r.at ?? []);
+  if (!statements.length) return undefined;
+  /** Whether the line of a transistor states more than the two quantities that most have. */
+  const isFull = ({ sheet, name }: StatementPlace): boolean => {
+    const line = tree.levels.get(name ? `${sheet}${name}${PATH_SEP}` : sheet)?.line;
+    return Object.values(line?.states ?? {}).filter(Boolean).length > 2;
+  };
+  // The sheet of a block comes after the one around it.
+  const rank = (at: StatementPlace): number =>
+    last && isSame(at, last)
+      ? -1
+      : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at));
+  return {
+    statements: statements.sort((a, b) => rank(a) - rank(b)),
+    last: relations[0].at,
+    balances: relations.flatMap(({ node }) => {
+      const at = node === undefined ? undefined : nodes.get(node);
+      return at ? [`${at.sheet}${at.name}`] : [];
+    }),
+  };
+}
+
+const isSame = (a: StatementPlace, b: StatementPlace): boolean =>
+  a.sheet === b.sheet && a.list === b.list && a.name === b.name && a.key === b.key;
+
+/** Which statement to clear first: a typed current, one of a transistor that states more than two
+ *  quantities, and then what the design must reach. A length and the voltage of a source come late,
+ *  because a designer seldom gives these up. A value can stay open instead. */
+const clearFirst = ({ list, key }: StatementPlace, isFull: boolean): number => {
+  if (list === 'required') return 2;
+  if (list === 'transistors') return key === 'id' ? 0 : key === 'L' ? 4 : isFull ? 1 : 3;
+  return list === 'imposed' ? 5 : 6;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Still to set
+// ---------------------------------------------------------------------------------------------
+
+/** What a transistor states about its branch and its nodes, and not about itself. */
+const BRANCH: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
+
+/**
+ * Each place where a statement can stand that sets something in `under`, the usual ones first. A designer
+ * gives each transistor its length and one more statement, mostly its gm/ID. Then come the open values,
+ * the voltages that come from outside, the currents, the other node voltages, and the rest of what a
+ * transistor can state.
+ */
+function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
+  const out: Relation[] = [];
+  const add = (reads: string[], at: StatementPlace): void =>
+    void (reads.some((id) => under.has(id)) && out.push({ id: `+:${out.length}`, reads, at }));
+  const lines = [...all.tree.levels.values()].flatMap((lv) =>
+    lv.line ? [{ lv, line: lv.line }] : [],
+  );
+  const addQuantity = (
+    lv: Level,
+    name: string,
+    key: string,
+    reads = [`d:${lv.path}${key}`],
+  ): void => add(reads, { sheet: sheetPath(lv), list: 'transistors', name, key });
+  const addEach = (q: string): void => {
+    for (const { lv, line } of lines) if (!line.states[q]) addQuantity(lv, line.name, q);
+  };
+
+  addEach('L');
+  for (const { lv, line } of lines) {
+    const own = Object.keys(line.states).filter((q) => line.states[q] && !BRANCH.has(q));
+    if (own.length > (line.states.L ? 1 : 0)) continue;
+    // The size where the voltages give the operating point already.
+    const usual =
+      line.region === 'triode' || line.region === 'none' ? ['W', 'gm_id'] : ['gm_id', 'W'];
+    const ids = usual.map((q) => `d:${lv.path}${q}`);
+    addQuantity(lv, line.name, usual[under.has(ids[0]) ? 0 : 1], ids);
+  }
+  for (const { id, p, lv } of all.open) add([id], placeOfValue(lv, p));
+
+  const addNodes = (kind: NodeKind, isIn = (_wire: string): boolean => true): void => {
+    for (const [w, { kind: is, sheet, name }] of all.nodes)
+      if (is === kind && isIn(w))
+        add([nodeId(w)], {
+          sheet,
+          ...(kind === 'balanced'
+            ? { list: 'required', name: nodeVoltageName(name) }
+            : { list: 'imposed', name }),
+        });
+  };
+  // A transistor with a known source and a stated gm/ID gives the voltage of its gate.
+  const given = new Set(
+    lines.flatMap(({ lv, line }) => {
+      const on = all.placed.get(lv);
+      const isPoint = (q: string): boolean => isOfPoint(q) && q !== 'L' && !BRANCH.has(q);
+      const hasPoint = Object.keys(line.states).some((q) => line.states[q] && isPoint(q));
+      return on && hasPoint && !under.has(nodeId(on.s)) ? [on.g] : [];
+    }),
+  );
+  addNodes('fed');
+  addNodes('gates', (w) => !given.has(w));
+  addEach('id');
+  addNodes('gates', (w) => given.has(w));
+  addNodes('balanced');
+  // In a circuit, only the nodes give a drain voltage.
+  for (const q of [...(all.nodes.size ? [] : ['vds']), 'gm_id', 'W']) addEach(q);
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The range of a search
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Whether the unknown `id` of a loop follows in steps that each have one answer, once the voltages, the
+ * lengths and the gm/IDs of the loop are known. The circuit and the table limit these, so a search for
+ * one of them needs no range from the designer. A current that has to give a bandwidth into the
+ * capacitance of its own transistor doesn't follow: gm and the capacitance both grow with the width.
+ */
+function followsIn(
+  loop: ReadonlySet<string>,
+  id: string,
+  relations: readonly Relation[],
+  points: ReadonlySet<string>,
+): boolean {
+  const isPoint = (u: string): boolean => {
+    const { kind, name } = partsOf(u);
+    return kind === 'node' || points.has(u) || (kind === 'device' && isOfPoint(name));
+  };
+  const known = new Set([...loop].filter(isPoint));
+  const inLoop = relations.filter((r) => r.reads.every((u) => loop.has(u)));
+  for (let before = -1; before !== known.size && !known.has(id);) {
+    before = known.size;
+    for (const { reads, said = [], gives = [] } of inLoop) {
+      const [next, ...more] = new Set(reads.filter((u) => !known.has(u)));
+      if (next !== undefined && !more.length && (gives.includes(next) || isIsolated(next, said)))
+        known.add(next);
+    }
+  }
+  return known.has(id);
+}
+
+/** The functions that can be undone. */
+const ONE_TO_ONE: ReadonlySet<string> = new Set([
+  ...['sqrt', 'exp', 'ln', 'log10', 'dB', 'tan', 'atan', 'deg', 'par'],
+]);
+
+/** Whether an unknown stands once in some expressions, and only under operations that can be undone. */
+function isIsolated(id: string, said: readonly Said[]): boolean {
+  let times = 0;
+  /** Whether each operation around the unknown in `n` can be undone. */
+  const isUndone = (n: ExprNode, binds: Said['binds']): boolean => {
+    const before = times;
+    const all = (nodes: readonly ExprNode[]): boolean =>
+      nodes.map((x) => isUndone(x, binds)).every(Boolean);
+    switch (n.type) {
+      case 'Literal':
+        return true;
+      case 'Identifier':
+        if (Object.hasOwn(binds, n.name) && binds[n.name] === id) times++;
+        return true;
+      case 'UnaryExpression':
+        return all([n.argument]) && (times === before || n.operator !== '!');
+      case 'BinaryExpression':
+        return all([n.left, n.right]) && (times === before || '+-*/^'.includes(n.operator));
+      case 'CallExpression': {
+        const name = n.callee.type === 'Identifier' ? n.callee.name : '';
+        return all(n.arguments) && (times === before || ONE_TO_ONE.has(name));
+      }
+      case 'ConditionalExpression':
+        return all([n.test, n.consequent, n.alternate]) && times === before;
+    }
+  };
+  const nodes = said.map(({ expr, binds }) => ({ node: parseExpr(expr), binds }));
+  return nodes.every(({ node, binds }) => node && isUndone(node, binds)) && times === 1;
+}

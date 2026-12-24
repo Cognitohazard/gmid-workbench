@@ -7,7 +7,7 @@ import { GROUND, PROVIDE_SEP } from '../types';
 import { expressionsOf, type Expression, type FileSheet, type FileSized } from './form';
 import { MISMATCH, type Sized } from './mismatch';
 import { nodeOfVoltage, reads, withDots } from './names';
-import { readSheet } from './read';
+import { inParent, linesInParent } from './read';
 
 /** Where a value of a block comes in from outside: the voltage of a port, or the current there. */
 interface AtPort {
@@ -44,7 +44,7 @@ export function asBlock(file: FileSheet, own: string): BlockSheet {
       (t): t is FileSized & Sized =>
         t.placed === undefined && MISMATCH.every((q) => provides.has(`${t.name}.${q}`)),
     ),
-    lines: readSheet(inParent(file)).lines,
+    lines: linesInParent(file),
   };
 }
 
@@ -72,21 +72,4 @@ function valuesAtPorts(file: FileSheet): Map<string, AtPort> {
     if (!others.some((x) => reads(x, name))) found.set(name, at);
   }
   return found;
-}
-
-/** A sheet without what belongs to its test bench: the marked parts and the voltages of its ports. */
-function inParent(file: FileSheet): FileSheet {
-  const { ports = [], imposed = {}, required = {}, elements, transistors, blocks } = file;
-  const stays = (part: { testbench?: boolean }): boolean => !part.testbench;
-  const inside = (node: string | undefined): boolean => !node || !ports.includes(node);
-  return {
-    ...file,
-    imposed: Object.fromEntries(Object.entries(imposed).filter(([node]) => inside(node))),
-    required: Object.fromEntries(
-      Object.entries(required).filter(([left]) => inside(nodeOfVoltage(left))),
-    ),
-    elements: elements?.filter(stays) ?? [],
-    transistors: transistors?.filter(stays) ?? [],
-    blocks: blocks?.filter(stays) ?? [],
-  };
 }
