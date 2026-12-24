@@ -120,7 +120,7 @@ const NOT_AT_DESIGN = {
   'otas/current-mirror-ota': 'V_tail: two-axes',
   'otas/degenerated-differential-pair': 'V_tail: two-axes',
   'otas/differential-pair-tail': 'V_tail: two-axes',
-  'otas/five-transistor-ota': 'V_tail: cycle',
+  'otas/five-transistor-ota': 'V_tail: no-rule',
   'otas/folded-cascode-ota': 'V_fold: two-axes',
   'otas/gain-boosted-cascode-ota': 'V_br: no-rule',
   'otas/telescopic-cascode-ota': 'V_a: two-axes',

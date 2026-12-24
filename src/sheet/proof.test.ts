@@ -126,14 +126,10 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
   });
 
   it('is not a proof where a width at a fixed gm/ID moves with the body bias', () => {
-    const doc = pairTooHigh();
-    const reads = { lhs: 'CM_in + 1000*in__W', rhs: 'CM_dc' };
-    const r = runSheet(
-      simplified(withParams(doc, { V_tail: { designConstraint: reads } })),
-      tableOf(),
-      undefined,
-      REFS,
-    );
+    const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+      CM_dc: { value: 1.75, max: 1.8 },
+    });
+    const r = runSheet(simplified(doc), tableOf(), undefined, REFS);
     const c = searchCause(r.simplified?.items, 'V_tail');
     expect(c).toMatchObject({
       kind: 'no-crossing',
@@ -147,7 +143,9 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
     expect(expectStandard(c)).toContain(
       'The engine has no rule for how the width of transistor in moves with V_tail.',
     );
-    expect(r.verdict?.verdict).not.toBe('infeasible');
+    const full = searchCause(r.items, 'V_tail');
+    expect(full.kind).toBe('no-crossing');
+    expect(r.verdict?.verdict).toBe('undetermined');
   });
 
   it('shows a relation that no device reads with no table check', () => {
