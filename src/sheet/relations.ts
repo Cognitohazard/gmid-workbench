@@ -457,9 +457,9 @@ export class Relations {
         name: line.name,
         key,
       };
-      const is = this.is(this.quantity(lv, key), said.written, lv.path, false);
+      const is = this.is(this.quantity(lv, key), said.written, said.at ?? lv.path, false);
       this.statements.push({ id: `g:${lv.path}${key}`, ...is, at });
-      if (isOfPoint(key)) this.isPoint(said.written, lv.path, false);
+      if (isOfPoint(key)) this.isPoint(said.written, said.at ?? lv.path, false);
     }
     if (this.placed.has(lv)) return;
     const id = (q: string): string => `d:${lv.path}${q}`;
