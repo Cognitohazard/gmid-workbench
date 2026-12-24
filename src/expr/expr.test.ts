@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createEngine, parse, syntaxAt } from './index';
+import { createEngine, namesOf, nodeOfName, parse, scalarScope, syntaxAt } from './index';
 import { printExpr } from './print';
 import { ExprError } from '../types';
 import type { Scope, Value } from '../types';
@@ -204,6 +204,14 @@ describe('createEngine — compile metadata (names)', () => {
     const c = eng.compile('gm/id + sqrt(cgg) * pi');
     expect(c.src).toBe('gm/id + sqrt(cgg) * pi');
     expect([...c.names].sort()).toEqual(['cgg', 'gm', 'id']);
+  });
+
+  it('reads V(out) as one name, apart from a value and a function of the name V', () => {
+    expect(namesOf('V( out ) - V*out + par(V(x), 2)')).toEqual(['V(out)', 'V', 'out', 'V(x)']);
+    expect(createEngine().evaluate('V(out)/2', scalarScope({ 'V(out)': 1, out: 5 }))).toBe(0.5);
+    expect(() => createEngine().evaluate('V(out + 1)', scalarScope({ out: 1 }))).toThrow('V');
+    expect(nodeOfName('V(out)')).toBe('out');
+    expect(nodeOfName('V')).toBeUndefined();
   });
 
   it('a compiled expr re-evaluates against different scopes', () => {

@@ -31,6 +31,7 @@ import {
 } from './transistor';
 import { isConstantName } from './types';
 import { refusalAt } from './units';
+import { nodeId } from './voltages';
 
 // ---------------------------------------------------------------------------------------------
 // The order
@@ -490,6 +491,7 @@ function meant({ of, values, sized, points }: Pass, m: NameMeaning): number | un
   const { kind, name } = m;
   const { path } = m.at;
   const at = (id: string): number | undefined => values[of.order.cell.get(id) as number];
+  if (kind === 'node') return at(nodeId(name));
   if (kind === 'param' || kind === 'equation') return at(`${kind[0]}:${path}${name}`);
   const level = of.circuit.levels.get(path);
   const size = sized.get(path)?.quantities;

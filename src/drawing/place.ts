@@ -2,18 +2,18 @@
 // lie between two columns. The caller finds the lines of each layout (route.ts) and keeps the best. Pure;
 // zero DOM.
 
-import { isTransistor, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
+import { isTransistor, last, type CircuitToDraw, type DrawnPart } from './circuit';
 import { EDGE, MARGIN, apart, framed, type Placed } from './keep';
 import {
   COLUMN,
   ROW,
-  across,
-  bestOrders,
+  ordersOf,
   outward,
+  placesOf,
   prepare,
-  rowsOf,
   sidesOf,
   unusual,
+  type Order,
   type Prepared,
 } from './order';
 import { LETTER, REACH, nameBox, type PlacedPart } from './symbols';
@@ -22,6 +22,7 @@ import { LETTER, REACH, nameBox, type PlacedPart } from './symbols';
 const MOST = 18;
 
 export interface Layout extends Placed {
+  readonly order: Order;
   /** What the places cost to read beside their lines: an unusual order of the columns, and a
    *  differential pair that is not a mirror image. */
   readonly cost: number;
@@ -29,20 +30,15 @@ export interface Layout extends Placed {
 
 /** How far a part and its name reach to one side of its middle, and the name of its gate node where
  *  nothing else in the drawing meets that node. */
-function reachOf({ faces }: Prepared, p: DrawnPart, side: 1 | -1, to: 1 | -1): number {
-  const name = nameBox({ part: p, x: 0, y: 0, side });
-  const alone = p.gate !== undefined && !faces.get(p)!.length;
+function reachOf({ parts, faces }: Prepared, i: number, side: 1 | -1, to: 1 | -1): number {
+  const part = parts[i];
+  const name = nameBox({ part, x: 0, y: 0, side });
+  const alone = part.gate !== undefined && !faces[i].length;
   const gate =
-    p.gate === undefined || side !== to ? 1 : REACH + 1 + (alone ? p.gate.length * LETTER : 0);
+    part.gate === undefined || side !== to
+      ? 1
+      : REACH + 1 + (alone ? part.gate.length * LETTER : 0);
   return Math.max(gate, to === 1 ? name.x2 : -name.x1);
-}
-
-/** The places of the parts of a layout that stand in columns: the column of each, counted from 0, its row
- *  and the side of its gate. */
-interface Standing {
-  readonly step: ReadonlyMap<DrawnPart, number>;
-  readonly row: ReadonlyMap<DrawnPart, number>;
-  readonly side: ReadonlyMap<DrawnPart, 1 | -1>;
 }
 
 /** A run of parts that lies down in a gap between two columns. Gap 0 is on the left of all columns. */
@@ -56,15 +52,20 @@ interface Lying {
 const yOf = (row: number): number => EDGE + ROW * (row - 1);
 
 /** The gap and the height of each bridge: near what it connects, and between two rows. */
-function bridgesOf(p: Prepared, gaps: number, { step, row, side }: Standing): Lying[] {
-  const { circuit, rows } = p;
+function bridgesOf(
+  p: Prepared,
+  gaps: number,
+  steps: Float64Array,
+  side: readonly (1 | -1)[],
+): Lying[] {
+  const { circuit, rows, parts, home, row } = p;
   const pinsOf = (w: string): { x: number; y: number }[] =>
-    [...step].flatMap(([q, x]) => {
-      const y = yOf(row.get(q)!);
+    parts.flatMap((q, i) => {
+      const [x, y] = [steps[home[i]], yOf(row[i])];
       return [
         ...(q.upper === w ? [{ x, y: y - REACH }] : []),
         ...(q.lower === w ? [{ x, y: y + REACH }] : []),
-        ...(q.gate === w ? [{ x: x + (REACH / COLUMN) * side.get(q)!, y }] : []),
+        ...(q.gate === w ? [{ x: x + (REACH / COLUMN) * side[i], y }] : []),
       ];
     });
   const lanes = Array.from({ length: rows + 1 }, (_, r) => [
@@ -102,23 +103,19 @@ function bridgesOf(p: Prepared, gaps: number, { step, row, side }: Standing): Ly
 const OUTSIDE = 4;
 
 /** The places for one order of the columns. */
-function layOut(
-  p: Prepared,
-  order: readonly Column[],
-  row: ReadonlyMap<DrawnPart, number>,
-): Layout {
-  const { circuit, rows } = p;
-  const steps = across(p, order);
-  const step = new Map<DrawnPart, number>();
-  for (const [c, cx] of steps) for (const q of c.parts) step.set(q, cx);
-  const side = sidesOf(p, step, row);
-  const laid = bridgesOf(p, order.length, { step, row, side });
+function layOut(p: Prepared, order: Order): Layout {
+  const { circuit, rows, columns, row } = p;
+  const steps = placesOf(p, order);
+  const side = sidesOf(p, steps);
+  const laid = bridgesOf(p, order.length, steps, side);
 
   // Two names in one gap stand side by side, with a bridge between them.
   const reach = (at: number, s: 1 | -1): number =>
     Math.max(
       0,
-      ...[...step].flatMap(([q, sx]) => (sx === at ? [reachOf(p, q, side.get(q) ?? -1, s)] : [])),
+      ...columns.flatMap((c, i) =>
+        steps[i] === at ? c.map((q) => reachOf(p, q, side[q], s)) : [],
+      ),
     );
   const long = (gap: number): number =>
     Math.max(0, ...laid.filter((l) => l.gap === gap).map((l) => 2 * REACH * l.run.length));
@@ -139,12 +136,15 @@ function layOut(
     if (a < 0 || b >= xs.length) return x + COLUMN;
     return Math.round(xs[a] + (xs[b] - xs[a]) * (cx - a));
   };
-  const parts: PlacedPart[] = [...step].map(([q, sx]) => ({
-    part: q,
-    x: place(sx),
-    y: yOf(row.get(q)!),
-    side: side.get(q) ?? -1,
-  }));
+  const inOrder = [...order, ...p.between.map(([c]) => c)];
+  const parts: PlacedPart[] = inOrder.flatMap((c) =>
+    columns[c].map((q) => ({
+      part: p.parts[q],
+      x: place(steps[c]),
+      y: yOf(row[q]),
+      side: side[q],
+    })),
+  );
   for (const { run, gap, y, turned } of laid) {
     const from = gap === 0 ? MARGIN - 2 : xs[gap - 1];
     const to = gap === order.length ? from + wide[gap] : gap === 0 ? xs[0] : xs[gap];
@@ -160,15 +160,27 @@ function layOut(
   const width = outer + MARGIN + (wide[order.length] ? 2 : 0) + 1;
   return {
     ...framed(apart([], parts), width, yOf(rows) + EDGE + 1),
-    cost: unusual(p, steps) + unevenPairs(circuit, parts),
+    order,
+    cost: unusual(p, steps, order.length) + unevenPairs(circuit, parts),
   };
 }
 
-/** The places of the parts for the orders of the columns with the lowest estimates. */
-export function layouts(circuit: CircuitToDraw, count: number): Layout[] {
+/** The layouts that are worth drawing. It gives each order of the columns once. */
+export interface Layouts {
+  /** Those with the lowest estimates, the best first. */
+  readonly best: (count: number) => Layout[];
+  /** Those with the lowest estimates in which one column moves, or two change places. */
+  readonly near: (layout: Layout, count: number) => Layout[];
+}
+
+export function layoutsOf(circuit: CircuitToDraw): Layouts {
   const p = prepare(circuit);
-  const row = rowsOf(p);
-  return bestOrders(p, row, count).map((order) => layOut(p, order, row));
+  const orders = ordersOf(p);
+  const layOutAll = (all: readonly Order[]): Layout[] => all.map((order) => layOut(p, order));
+  return {
+    best: (count) => layOutAll(orders.best(count)),
+    near: ({ order }, count) => layOutAll(orders.near(order, count)),
+  };
 }
 
 /** The same places with the gate of one part on its other side. */

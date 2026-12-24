@@ -70,11 +70,6 @@ export const KCL_TOL_REL = DEFAULT_SETTINGS.kclTolRel;
 const wiresOwnDevice = (doc: LinedSheet): boolean =>
   formatOf(doc) === 2 && placementsOf(doc.nodes) !== undefined;
 
-/** Into a wire, the sign of a device's current at one terminal: an n device draws its current in at
- *  the drain and returns it at the source, a p device the other way. */
-export const currentInto = (polarity: 'n' | 'p' | undefined, t: 'd' | 's'): 1 | -1 =>
-  (polarity === 'p') === (t === 'd') ? 1 : -1;
-
 // ---------------------------------------------------------------------------------------------
 // The format contract
 // ---------------------------------------------------------------------------------------------

@@ -5,7 +5,6 @@
 
 import { portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, scale, type Poly } from './linear';
-import { currentInto } from './nodes';
 import { GROUND, childPath, type DeviceNodes } from './types';
 
 /** A direct current at a node: the drain or source of a transistor, or one end of a component. */
@@ -25,6 +24,11 @@ export type NodeCurrent = {
     }
   | { readonly element: FlatElement }
 );
+
+/** Into a wire, the sign of a device's current at one terminal: an n device draws its current in at
+ *  the drain and returns it at the source, a p device the other way. */
+const currentInto = (polarity: 'n' | 'p' | undefined, t: 'd' | 's'): 1 | -1 =>
+  (polarity === 'p') === (t === 'd') ? 1 : -1;
 
 /** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
  *  with one, or a transistor that is a capacitor. `isIn` picks the transistors for another reader. */

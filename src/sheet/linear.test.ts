@@ -113,6 +113,14 @@ describe('the product of two forms', () => {
   });
 });
 
+describe('the size of a name', () => {
+  it('is the name or its negative where its sign is known, and else a term of its own', () => {
+    const size = (sign: 1 | -1): string => canon(normalizeSrc('abs(x)', plain, () => sign));
+    expect([size(1), size(-1)]).toEqual(['1*x', '-1*x']);
+    expect(canon(form('abs(x)'))).toBe('1*abs(1*x)');
+  });
+});
+
 describe('the rank count', () => {
   it('counts p - q and 2p - 2q as one constraint', () => {
     expect(rankOf([poly({ p: 1, q: -1 }), poly({ p: 2, q: -2 })]).rank).toBe(1);
@@ -132,6 +140,12 @@ describe('the rank count', () => {
 
   it('keeps the first maximal independent set in the order given', () => {
     const rows = [poly({ x: 1 }), poly({ x: 2 }), poly({ y: 1 }), poly({ x: 1, y: 1 })];
-    expect(rankOf(rows)).toEqual({ rank: 2, independent: [0, 2] });
+    expect(rankOf(rows)).toMatchObject({ rank: 2, independent: [0, 2] });
+  });
+
+  it('gives each other row as a sum of the independent ones that it needs', () => {
+    // The last row is x + y, and z takes no part in it.
+    const rows = [poly({ x: 1, y: -1 }), poly({ z: 1 }), poly({ y: 1 }), poly({ x: 1, y: 1 })];
+    expect(rankOf(rows).sums).toEqual([{ row: 3, of: [0, 2] }]);
   });
 });

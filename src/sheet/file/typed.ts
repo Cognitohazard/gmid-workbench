@@ -95,8 +95,13 @@ export interface TypedNumber {
   readonly units?: UnitOf;
 }
 
+/** Why a text or a change is not taken. */
+export interface Refused {
+  readonly refused: string;
+}
+
 /** What a text says: a number, an expression, or why it is neither. */
-export type Typed = TypedNumber | { readonly expression: string } | { readonly refused: string };
+export type Typed = TypedNumber | { readonly expression: string } | Refused;
 
 const NUMBER_AND_REST = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(\S.*)$/s;
 const WORD = /^[\p{L}_°%][\p{L}\d_]*$/u;
@@ -108,10 +113,21 @@ const samePowers = (a: UnitRead, b: UnitRead): boolean =>
 /** The scales that the spelling of a unit names, as in `rad/s`. The powers of a unit don't show them. */
 const scalesIn = (unit: string): string => (unit.match(/\b(?:dB|deg|rad)\b/g) ?? []).join();
 
+/** Whether the text after a number can be a unit, such as `V/s`, `V/sqrt(Hz)`, `m^2` or `1/V`. The rest
+ *  of an expression is none: `180 - deg(x)` is not 180 of the unit `- deg(x)`. */
+function canBeUnit(text: string): boolean {
+  const factors = text.replace(/^1\s*\//, '').replace(/\^\s*(?:-?[\d.]+|\([-\d./]+\))/g, '');
+  return (
+    /^\s*[\p{L}°%√]/u.test(factors) &&
+    !/[-+\d]/.test(factors) &&
+    !/(?<!\p{L})(?!sqrt\b)\p{L}+\s*\(/u.test(factors)
+  );
+}
+
 /** A number with a unit that is not spelled as the field spells it, such as `45 dB` for a ratio. */
 function withItsUnit(text: string, { unit }: UnitOf): TypedNumber | 'other unit' | undefined {
   const [, digits, stated] = NUMBER_AND_REST.exec(asciiMinus(text)) ?? [];
-  if (stated === undefined) return undefined;
+  if (stated === undefined || !canBeUnit(stated)) return undefined;
   const read = statedUnit(stated, stated);
   if (read.unstated.length) return undefined;
   const ten = read.powers[read.powers.length - 1];
@@ -191,6 +207,13 @@ const OPS: Readonly<Record<string, CheckOp>> = {
 };
 const TURNED: Readonly<Record<CheckOp, CheckOp>> = { '>=': '<=', '<=': '>=', '==': '==' };
 
+/** The same requirement with its two sides exchanged: `x <= y` is `y >= x`. */
+export const turned = ({ lhs, op, limit }: Required<RequirementLine>): RequirementLine => ({
+  lhs: limit,
+  op: TURNED[op],
+  limit: lhs,
+});
+
 /** The comparisons of a line that do not stand in brackets. */
 const comparisonsOf = (line: string): RegExpExecArray[] =>
   [...line.matchAll(COMPARISONS)].filter(({ index }) => {
@@ -202,7 +225,7 @@ const comparisonsOf = (line: string): RegExpExecArray[] =>
  * Reads a line as a requirement: `T0 >= 45 dB`, `45 dB <= T0`, or `T0` alone, which is at least a
  * value that is still to be typed. The signs `>` and `<` are read as `>=` and `<=`.
  */
-export function readRequirement(line: string): RequirementLine | { readonly refused: string } {
+export function readRequirement(line: string): RequirementLine | Refused {
   const isNumber = (text: string): boolean => 'value' in readTyped(text);
   const [found, second] = comparisonsOf(line);
   if (second) return { refused: 'A requirement has one limit. Write a line for each limit.' };
@@ -213,12 +236,12 @@ export function readRequirement(line: string): RequirementLine | { readonly refu
   const right = line.slice(at + (found?.[0].length ?? 0)).trim();
   if (left && !isNumber(left)) return { lhs: left, op, ...(right ? { limit: right } : {}) };
   if (right && !isNumber(right))
-    return { lhs: right, op: TURNED[op], ...(left ? { limit: left } : {}) };
+    return left ? turned({ lhs: left, op, limit: right }) : { lhs: right, op: TURNED[op] };
   return { refused: 'Write the name of a result, such as gain >= 40 dB.' };
 }
 
 /** Reads a line as an equation, `T0 = beta*A_ea`. */
-export function readEquation(line: string): EquationLine | { readonly refused: string } {
+export function readEquation(line: string): EquationLine | Refused {
   const [found] = comparisonsOf(line);
   const name = line.slice(0, found?.index ?? 0).trim();
   const expr = line.slice((found?.index ?? 0) + 1).trim();

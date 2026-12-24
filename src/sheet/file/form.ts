@@ -150,7 +150,8 @@ export interface FileBlock extends Described {
   name: string;
   /** The name of the sheet that it is, which the file carries in `sheets`. */
   ref?: string;
-  /** The block that this one is a second copy of: the same sizes at its own voltages. */
+  /** The block that this one is a second copy of: the same sizes at its own voltages. A second copy has
+   *  only its name, its ports, `testbench`, a label and a note of its own. */
   placed?: string;
   /** Whether the block is left out where this sheet is itself a block. */
   testbench?: boolean;
@@ -187,6 +188,8 @@ export interface FileCheck extends Described {
   rhs: Expression;
   /** The tolerance of `==`, in percent. */
   tolPct?: number;
+  /** The number of sigmas of the mismatch at which it must hold, in place of the one of the sheet. */
+  sigmas?: number;
   displayUnit?: string;
   justification?: string;
 }
@@ -213,6 +216,10 @@ export interface FileSheet {
   elements?: (FileElement | FileUnsupported)[];
   equations?: FileEquation[];
   headroom?: FileHeadroom;
+  /** The number of sigmas of the mismatch at which each critical requirement must hold. Without it, the
+   *  sheet is calculated without mismatch. One that is used as a block takes that of the sheet around
+   *  it. */
+  sigmas?: number;
   checks?: FileCheck[];
   goal?: FileGoal;
   /** The names that a sheet may read when it uses this one as a block, such as `Rout` and `M1.W`. */
@@ -311,6 +318,12 @@ const joinedIn = (x: unknown): string | undefined =>
   typeof x === 'string' ? joinedNames(x)[0] : undefined;
 
 const NUMBER: Single = { takes: 'a number', is: isNumber };
+/** A number of sigmas. A sheet without one has no key for it, so that zero is not a second way to say
+ *  the same. */
+const SIGMAS: Single = {
+  takes: 'a number above zero',
+  is: (x) => isNumber(x) && (x as number) > 0,
+};
 const TEXT: Single = { takes: 'text', is: isText };
 const NAME: Single = { takes: 'a name', is: isName };
 const VALUE_NAME: Single = {
@@ -492,11 +505,21 @@ const UNSUPPORTED = kind<FileUnsupported>('part', {
   note: TEXT,
 });
 
-const BLOCK = kind<FileBlock>('block', {
+const SECOND_BLOCK = kind<
+  Pick<FileBlock, 'name' | 'label' | 'placed' | 'testbench' | 'ports' | 'note'>
+>('second copy', {
+  name: needed(PART),
+  label: TEXT,
+  placed: PART,
+  testbench: MARK,
+  ports: { names: PORT },
+  note: TEXT,
+});
+
+const BLOCK = kind<Omit<FileBlock, 'placed'>>('block', {
   name: needed(PART),
   label: TEXT,
   ref: TEXT,
-  placed: PART,
   testbench: MARK,
   device: NAME,
   ports: { names: PORT },
@@ -543,6 +566,7 @@ const CHECK = entry<FileCheck>('requirement', {
   op: needed(word(...CHECK_OPS)),
   rhs: needed(EXPRESSION),
   tolPct: NUMBER,
+  sigmas: SIGMAS,
   displayUnit: TEXT,
   justification: TEXT,
   note: TEXT,
@@ -571,13 +595,14 @@ export const SHEET: EntryKind = kind<FileSheet>('sheet', {
   imposed: { names: EXPRESSION, by: NODE },
   required: { names: EXPRESSION, by: EXPRESSION },
   feedback: { names: NODE, by: NODE },
-  blocks: { list: { entry: () => BLOCK } },
+  blocks: { list: { entry: ({ placed }) => (placed === undefined ? BLOCK : SECOND_BLOCK) } },
   transistors: { list: { entry: ({ placed }) => (placed === undefined ? SIZED : SECOND) } },
   elements: {
     list: { entry: (e) => (e.kind === 'unsupported' ? UNSUPPORTED : ELEMENT) },
   },
   equations: { list: EQUATION },
   headroom: HEADROOM,
+  sigmas: SIGMAS,
   checks: { list: CHECK },
   goal: { single: word('none'), or: { entry: ({ max }) => (max === undefined ? LEAST : MOST) } },
   provides: { list: PROVIDED },

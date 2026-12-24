@@ -63,7 +63,7 @@ export interface TransistorLine extends Pick<
   /** The name of the block that writes it, or `''` for the sheet's own transistor. The sheet's own
    *  is placed by the sheet's `nodes`. */
   readonly name: string;
-  /** Its index in the file's `blocks`: its place in the order of evaluation, and its report's.
+  /** Its index among the members of the sheet: its place in the order of evaluation, and its report's.
    *  Absent for the sheet's own transistor, which is evaluated after every block. */
   readonly at?: number;
   readonly polarity?: 'n' | 'p';
@@ -89,10 +89,50 @@ export interface LinedBlock extends Omit<SheetBlock, 'doc'> {
   readonly doc?: LinedSheet;
 }
 
+/** A value of a sheet. One that is open, or that `expr` gives, has the number NaN. */
+export interface LinedVar extends SheetVar {
+  /** What gives a value that is no number. */
+  readonly expr?: string;
+  /** Whether a sheet file states no value for it. */
+  readonly open?: true;
+}
+
+/** A part of the circuit that no table and no law here describes. Its nodes are known, and its currents
+ *  are not. */
+export interface UnsupportedPart {
+  readonly name: string;
+  /** Each terminal and its node. */
+  readonly nodes: Readonly<Record<string, string>>;
+}
+
 /** A sheet with each of its transistors as a line. */
-export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks'> {
+export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
+  params: LinedVar[];
   readonly transistors: readonly TransistorLine[];
   readonly blocks: readonly LinedBlock[];
+  /** What the design must reach exactly: the two sides of each entry are equal. */
+  readonly required?: Readonly<Record<string, string>>;
+  readonly unsupported?: readonly UnsupportedPart[];
+}
+
+/** An entry of a sheet as the lines name it, or a key of one. */
+export interface LineEntry {
+  /** The sheet that it is in, as a path: `''` for the top one, `bias.` for that of the block `bias`. */
+  readonly sheet: string;
+  readonly list:
+    | 'params'
+    | 'transistors'
+    | 'elements'
+    | 'blocks'
+    | 'equations'
+    | 'checks'
+    | 'imposed'
+    | 'required';
+  /** The name of the entry, the `id` of a check, or the left side of a `required` entry. */
+  readonly name: string;
+  /** The key of the entry. For a transistor, the quantity, and for a block, the value that it
+   *  sets. */
+  readonly key?: string;
 }
 
 /** A member of a sheet: one of its named transistors, or one of its blocks. */
@@ -311,7 +351,7 @@ export function wiredDiode(n: unknown): boolean {
 }
 
 /** Whether every placement puts the drain on the source node, and the gate on another. */
-const isDrainOnSource = (n: unknown): boolean =>
+export const isDrainOnSource = (n: unknown): boolean =>
   !!placementsOf(n)?.every((p) => typeof p.d === 'string' && p.d === p.s && p.g !== p.d);
 
 /** Whether a transistor is a capacitor from its gate to its other three terminals. Its drain and its

@@ -1570,7 +1570,8 @@ the difference of 5 %.
 All currents come before the typed voltages in the order of the statements, so a resistor in series with
 a device has its voltage drop. For example, you put 1 kΩ between the output and the drain of `in`, and its
 `vds` still reads `V_out - V_tail`. The device then sits below the output by the drop. The wiring check
-compares the `vds` with that voltage.
+compares the `vds` with that voltage. Sometimes the sheet puts both ends of a resistor at one voltage. The
+resistor then gets its current from the law, and the wiring check names it with its voltage drop.
 
 Sometimes only such an `id` reads a solved parameter, and the relation of the parameter states the
 balance of a node once more. The relation then holds at every value of the parameter, so there is nothing

@@ -201,11 +201,15 @@ export function normalize(
   }
 }
 
-/** The polynomial an expression stands for, or one opaque factor spelling the source when the
- *  parser refuses it. */
-export function normalizeSrc(src: string, resolve: Resolver): Poly {
+/** The polynomial an expression stands for (see normalize), or one opaque factor spelling the source
+ *  when the parser refuses it. */
+export function normalizeSrc(
+  src: string,
+  resolve: Resolver,
+  signOf?: (name: string) => 1 | -1 | undefined,
+): Poly {
   const node = parseExpr(src);
-  return node ? normalize(node, resolve) : atomPoly(`src(${src.replace(/\s+/g, '')})`);
+  return node ? normalize(node, resolve, signOf) : atomPoly(`src(${src.replace(/\s+/g, '')})`);
 }
 
 /** Whether a polynomial is linear in atoms the caller resolved: every monomial is the constant or
@@ -274,24 +278,42 @@ export function selectorRoot(
 /** The relative size below which a coefficient left over by elimination is rounding, not a term. */
 const RANK_TOL = 1e-9;
 
+/** The rank of a list of linear forms (rankOf). */
+export interface Rank {
+  readonly rank: number;
+  /** The rows that raised it, by index: the first maximal independent set in the order of the list. */
+  readonly independent: number[];
+  /** Each other row, with the independent rows that it is a sum of, all by index. */
+  readonly sums: { readonly row: number; readonly of: readonly number[] }[];
+}
+
 /**
- * The rank of a list of linear forms, by elimination in the order given, and which rows raised it
- * — the first maximal independent set in that order. The constant term is a column like any atom,
- * so a row that reduces to a nonzero constant (two levels that contradict) counts. A row is
- * treated as zero when every coefficient left is below RANK_TOL of its largest original one.
+ * The rank of a list of linear forms, by elimination in the order given. The constant term is a column
+ * like any atom, so a row that reduces to a nonzero constant (two levels that contradict) counts. A row
+ * is treated as zero when every coefficient left is below RANK_TOL of its largest original one.
  */
-export function rankOf(rows: readonly Poly[]): { rank: number; independent: number[] } {
-  const basis: { pivot: string; row: Poly }[] = [];
+export function rankOf(rows: readonly Poly[]): Rank {
+  const basis: { pivot: string; row: Poly; from: ReadonlyMap<number, number> }[] = [];
   const independent: number[] = [];
+  const sums: { row: number; of: number[] }[] = [];
   rows.forEach((original, i) => {
     let row = new Map(original);
+    const from = new Map<number, number>();
     const size = Math.max(0, ...[...original.values()].map(Math.abs));
-    for (const { pivot, row: b } of basis) {
+    for (const { pivot, row: b, from: by } of basis) {
       const c = row.get(pivot);
-      if (c !== undefined && c !== 0) row = add(row, b, -c / (b.get(pivot) as number));
+      if (c === undefined || c === 0) continue;
+      const k = -c / (b.get(pivot) as number);
+      row = add(row, b, k);
+      for (const [j, x] of by) from.set(j, (from.get(j) ?? 0) + k * x);
     }
     for (const [m, c] of row) if (Math.abs(c) <= RANK_TOL * size) row.delete(m);
-    if (row.size === 0) return;
+    if (row.size === 0) {
+      const most = Math.max(0, ...[...from.values()].map(Math.abs));
+      const of = [...from].filter(([, x]) => Math.abs(x) > RANK_TOL * most).map(([j]) => j);
+      sums.push({ row: i, of: of.sort((a, b) => a - b) });
+      return;
+    }
     let pivot = '';
     let best = -1;
     for (const [m, c] of row)
@@ -299,8 +321,8 @@ export function rankOf(rows: readonly Poly[]): { rank: number; independent: numb
         best = Math.abs(c);
         pivot = m;
       }
-    basis.push({ pivot, row });
+    basis.push({ pivot, row, from: from.set(i, 1) });
     independent.push(i);
   });
-  return { rank: basis.length, independent };
+  return { rank: basis.length, independent, sums };
 }

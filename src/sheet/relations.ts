@@ -1,0 +1,433 @@
+// The laws of a circuit and the statements of its sheet as relations between the same unknowns: the
+// node voltages, the currents, the sizes and the values. The count of the statements (count.ts) matches
+// them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
+// the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
+
+import { nodeOfName, nodeVoltageName } from '../expr';
+import { nodeRules, type NodeCurrent } from './balances';
+import { componentId } from './currents';
+import {
+  flatCircuit,
+  nodesIn,
+  statesWiring,
+  wireAt,
+  type FlatDevice,
+  type FlatElement,
+} from './flat';
+import { signsOf } from './forms';
+import { add, atomPoly, normalizeSrc, type Poly } from './linear';
+import {
+  isLine,
+  passedTo,
+  solvedRelation,
+  type LineEntry,
+  type LinedSheet,
+  type LinedVar,
+  type TransistorLine,
+} from './lines';
+import {
+  COORDINATES,
+  partsOf,
+  treeOf,
+  widthInvariant,
+  type Level,
+  type SheetTree,
+} from './structure';
+import { GROUND, PATH_SEP, type DeviceNodes } from './types';
+import { nodeId } from './voltages';
+
+/** A place in a sheet where a statement stands, or where one can stand. */
+export interface StatementPlace extends LineEntry {
+  readonly list: 'params' | 'transistors' | 'elements' | 'blocks' | 'imposed' | 'required';
+}
+
+/** An expression, with the unknown that each name in it stands for. */
+export interface Said {
+  readonly expr: string;
+  readonly binds: Readonly<Record<string, string>>;
+}
+
+export interface Relation {
+  readonly id: string;
+  readonly reads: readonly string[];
+  /** The relation as a sum that is zero. Absent where it is no such sum, as for the table of a
+   *  transistor. */
+  readonly form?: Poly;
+  /** The expressions in it. */
+  readonly said?: readonly Said[];
+  /** The unknowns outside its expressions that follow from it when all the others are known. */
+  readonly gives?: readonly string[];
+  /** Where the designer can clear the statement, or fill it in. */
+  readonly at?: StatementPlace;
+  /** The node whose currents it balances. */
+  readonly node?: string;
+}
+
+/** What gives the voltage of a node: the balance of its currents, or something outside the sheet, which
+ *  feeds it or drives the gates on it. */
+export type NodeKind = 'balanced' | 'fed' | 'gates';
+
+/** A node of the circuit, with the sheet that names it and its name there. */
+export interface CircuitNode {
+  readonly kind: NodeKind;
+  readonly sheet: string;
+  readonly name: string;
+}
+
+/** The two terminals that each voltage of a transistor lies between. */
+const ENDS = { vgs: ['g', 's'], vds: ['d', 's'], vsb: ['b', 's'] } as const;
+const VOLTAGES = Object.keys(ENDS) as (keyof typeof ENDS)[];
+
+/** Whether a quantity of a transistor belongs to its operating point, whatever its width is. */
+export const isOfPoint = (quantity: string): boolean =>
+  quantity === 'L' || widthInvariant(quantity);
+
+/** The path of the sheet that a transistor or a value of a level stands in. */
+export const sheetPath = (lv: Level): string =>
+  isLine(lv.at) && lv.parent ? lv.parent.path : lv.path;
+
+/** Where a value gets a number. The sheet around a block sets the values of the block. */
+export const placeOfValue = (
+  { at, path, member, parent }: Level,
+  { name }: LinedVar,
+): StatementPlace =>
+  parent && member && !isLine(at)
+    ? { sheet: parent.path, list: 'blocks', name: member.name, key: name }
+    : { sheet: path, list: 'params', name, key: 'value' };
+
+/** Whether an unknown is a voltage of a transistor that is never negative while it conducts. */
+const isPositive = (id: string): boolean => {
+  const { kind, name } = partsOf(id);
+  return kind === 'device' && (name === 'vgs' || name === 'vds');
+};
+
+/** What the unknowns of one placement of a transistor start with. */
+const placementId = ({ at }: FlatDevice, i: number): string =>
+  i ? `d:${at.path.slice(0, -PATH_SEP.length)}[${i}]${PATH_SEP}` : `d:${at.path}`;
+
+/** The unknown that stands for a current at a node. */
+const currentId = (c: NodeCurrent): string =>
+  'device' in c
+    ? `${placementId(c.device, c.device.wires.indexOf(c.on))}id`
+    : componentId(c.element);
+
+/** The voltage of a node as a form. */
+const voltage = (wire: string): Poly => (wire === GROUND ? new Map() : atomPoly(nodeId(wire)));
+/** The voltages between two nodes, as the unknowns that they read. */
+const ends = (a: string, b: string): string[] =>
+  a === b ? [] : [a, b].filter((w) => w !== GROUND).map((w) => nodeId(w));
+
+/** The relations of a sheet with those of its blocks. */
+export class Relations {
+  /** What holds in each circuit: the tables, the wiring and Kirchhoff's current law. */
+  readonly laws: Relation[] = [];
+  /** The equations, and each value with a number or an expression. */
+  readonly algebra: Relation[] = [];
+  readonly statements: Relation[] = [];
+  /** What is known without a statement, or is reported in another way. Each counts only where nothing
+   *  else gives the unknown. */
+  readonly known: Relation[] = [];
+  /** The open choices, each with the level of its sheet. */
+  readonly open: { readonly id: string; readonly p: LinedVar; readonly lv: Level }[] = [];
+  /** What is still to set in any case: each spec without a value, and each node that is fed from outside
+   *  and that no statement names. */
+  readonly missing: StatementPlace[] = [];
+  /** The values with a number. */
+  readonly fixed = new Set<string>();
+  /** The values that are an operating point: a length, a gm/ID or a voltage. */
+  readonly points = new Set<string>();
+  /** The nodes of the circuit by their names there. Empty for a sheet that is no circuit. */
+  readonly nodes = new Map<string, CircuitNode>();
+  /** The nodes that a loop outside the sheet drives. */
+  readonly driven: ReadonlySet<string>;
+  /** The left sides of `required` that give the voltage which such a loop holds. */
+  readonly regulated: ReadonlySet<string>;
+  /** Each transistor on the nodes of its first placement. */
+  readonly placed = new Map<Level, DeviceNodes>();
+  readonly tree: SheetTree;
+  private readonly quantities = new Map<Level, Set<string>>();
+
+  constructor(sheet: LinedSheet) {
+    this.tree = treeOf(sheet);
+    this.driven = new Set(Object.values(sheet.feedback ?? {}));
+    this.regulated = new Set(
+      Object.keys(sheet.feedback ?? {}).map((node) => nodeVoltageName(node)),
+    );
+    const levels = [...this.tree.levels.values()];
+    for (const lv of levels) this.values(lv);
+    for (const lv of levels) if (!isLine(lv.at)) this.required(lv, lv.at);
+    const isCircuit = statesWiring(sheet) && sheet.nodes !== 'none';
+    if (isCircuit) this.circuit(levels);
+    for (const lv of levels) if (lv.line) this.transistor(lv, lv.line, isCircuit);
+    for (const [lv, all] of this.quantities) this.table(lv, all);
+    this.pointsAround(levels);
+  }
+
+  // --- expressions -----------------------------------------------------------------------------
+
+  /** What an expression reads, and its form. Each quantity of a transistor gets its table. */
+  private read(expr: string, path: string, post = true) {
+    const { ids, binds } = this.tree.reads(expr, path, post);
+    for (const { kind, path: at, name } of ids.map(partsOf)) {
+      const lv = this.tree.levels.get(at);
+      if (kind === 'device' && lv) this.quantity(lv, name);
+    }
+    const form = normalizeSrc(
+      expr,
+      (name) => (Object.hasOwn(binds, name) ? atomPoly(binds[name]) : undefined),
+      // The size of a gate or a drain voltage is that voltage, because the transistor conducts.
+      (name) => (Object.hasOwn(binds, name) && isPositive(binds[name]) ? 1 : undefined),
+    );
+    return { reads: ids, form, said: { expr, binds } };
+  }
+
+  /** The relation that an unknown is what an expression says. */
+  private is(id: string, expr: string, path: string, post = true): Omit<Relation, 'id'> {
+    const { reads, form, said } = this.read(expr, path, post);
+    const sum = add(atomPoly(id), form, -1);
+    return { reads: [id, ...reads], form: sum, said: [said], gives: [id] };
+  }
+
+  /** The relation that two expressions are equal. */
+  private equal(left: string, right: string, path: string): Omit<Relation, 'id'> {
+    const [a, b] = [left, right].map((x) => this.read(x, path));
+    const reads = [...a.reads, ...b.reads];
+    return { reads, form: add(a.form, b.form, -1), said: [a.said, b.said] };
+  }
+
+  /** A quantity of a transistor, as an unknown. */
+  private quantity(lv: Level, q: string): string {
+    const all = this.quantities.get(lv);
+    if (all) all.add(q);
+    else this.quantities.set(lv, new Set([q]));
+    return `d:${lv.path}${q}`;
+  }
+
+  // --- the operating point ---------------------------------------------------------------------
+
+  /** Notes that a value is an operating point, where `expr` is that value and nothing else. */
+  private isPoint(expr: string, path: string, post = true): void {
+    const { binds } = this.tree.reads(expr, path, post);
+    const name = expr.trim();
+    if (Object.hasOwn(binds, name) && partsOf(binds[name]).kind === 'param')
+      this.points.add(binds[name]);
+  }
+
+  /** What is an operating point in a block is one in the sheet around it too. `levels` has each sheet
+   *  after the one around it. */
+  private pointsAround(levels: readonly Level[]): void {
+    for (const { path, params, member, parent } of [...levels].reverse())
+      for (const { name } of params) {
+        const over = member && passedTo(member, name);
+        if (over !== undefined && parent && this.points.has(`p:${path}${name}`))
+          this.isPoint(over, parent.path, false);
+      }
+  }
+
+  // --- the values and the equations ------------------------------------------------------------
+
+  private values(lv: Level): void {
+    const { path, member, parent } = lv;
+    for (const p of lv.params as readonly LinedVar[]) {
+      const id = `p:${path}${p.name}`;
+      const own: StatementPlace = {
+        sheet: sheetPath(lv),
+        list: 'params',
+        name: p.name,
+        key: 'value',
+      };
+      const over = member && passedTo(member, p.name);
+      const solved = solvedRelation(p);
+      if (solved) {
+        this.open.push({ id, p, lv });
+        const equal = this.equal(solved.lhs, solved.rhs, path);
+        this.statements.push({ id: `c:${path}${p.name}`, ...equal, at: own });
+      } else if (over !== undefined && parent)
+        this.algebra.push({ id, ...this.is(id, over, parent.path, false) });
+      else if (p.expr !== undefined) this.algebra.push({ id, ...this.is(id, p.expr, path) });
+      else if (p.open && p.role !== 'spec') this.open.push({ id, p, lv });
+      else {
+        // The tool looks for no spec, so one without a value is still to set in any case.
+        if (p.open) this.missing.push(placeOfValue(lv, p));
+        else this.fixed.add(id);
+        // A choice can stay open in place of its number, and a spec can't.
+        const at = p.role === 'spec' ? undefined : own;
+        this.algebra.push({ id, reads: [id], form: atomPoly(id), gives: [id], at });
+      }
+    }
+    for (const { name, expr } of lv.equations) {
+      const id = `e:${path}${name}`;
+      this.algebra.push({ id, ...this.is(id, expr, path) });
+    }
+  }
+
+  /** What the design of a sheet must reach. */
+  private required({ path }: Level, { required = {} }: LinedSheet): void {
+    for (const [left, right] of Object.entries(required)) {
+      const at: StatementPlace = { sheet: path, list: 'required', name: left };
+      this.statements.push({ id: `r:${path}${left}`, ...this.equal(left, right, path), at });
+      if (nodeOfName(left.replace(/\s/g, '')) !== undefined) this.isPoint(right, path);
+    }
+  }
+
+  // --- the circuit -----------------------------------------------------------------------------
+
+  private circuit(levels: readonly Level[]): void {
+    const flat = flatCircuit(levels);
+    for (const { sheet, wire, written, expr } of flat.levels) {
+      const { path } = sheet.at;
+      const at: StatementPlace = { sheet: path, list: 'imposed', name: written };
+      const is = this.is(nodeId(wire), String(expr), path);
+      this.statements.push({ id: `l:${path}${written}`, ...is, at });
+      this.isPoint(String(expr), path);
+    }
+    for (const e of flat.elements) this.component(e);
+
+    const names = new Map(
+      [...flat.sheets]
+        .reverse()
+        .flatMap(({ at, doc, rename }) =>
+          [...nodesIn(doc)].map((name) => [rename(name), { sheet: at.path, name }] as const),
+        ),
+    );
+    const enter = (w: string, kind: NodeKind): void =>
+      void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
+    const loose = looseNodes(levels);
+    for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
+      if (w === GROUND) continue;
+      const isBalanced = rule === 'balanced' && !loose.has(w);
+      enter(w, isBalanced ? 'balanced' : 'fed');
+      if (!isBalanced) continue;
+      const reads = currents.map(currentId);
+      const form = currents.reduce<Poly>(
+        (sum, c, i) => add(sum, atomPoly(reads[i]), c.into),
+        new Map(),
+      );
+      this.laws.push({ id: `k:${w}`, reads, form, gives: reads, node: w });
+    }
+    for (const w of loose) this.known.push({ id: `s:${w}`, reads: [nodeId(w)] });
+
+    for (const device of flat.devices) {
+      this.placed.set(device.at, device.wires[0]);
+      device.wires.forEach((on, i) => {
+        for (const w of [on.d, on.g, on.s, on.b])
+          if (w !== GROUND && !this.nodes.has(w)) enter(w, 'gates');
+        const of = placementId(device, i);
+        const { m, k } = signsOf(device.line.polarity, { axis: 1 });
+        for (const q of VOLTAGES) {
+          const [a, b] = ENDS[q].map((end) => on[end]);
+          const id = `${of}${q}`;
+          const across = add(voltage(a), voltage(b), -1);
+          const form = add(atomPoly(id), across, q === 'vsb' ? -k : -m);
+          this.laws.push({ id: `w:${id}`, reads: [id, ...ends(a, b)], form });
+        }
+        // A second placement has the same size, with voltages and a current of its own.
+        if (i) this.current(device.at, device.line, of);
+      });
+    }
+    // No law gives the voltage of a node that is fed from outside, so a statement has to name it.
+    const read = new Set(this.laws.flatMap(({ reads }) => reads));
+    const named = new Set([...this.statements, ...this.known].flatMap(({ reads }) => reads));
+    // An older sheet can state it as the voltage of a transistor.
+    for (const { line, wires } of flat.devices)
+      if (line.states.vds || line.states.vsb)
+        for (const { d, s, b } of wires) for (const w of [d, s, b]) named.add(nodeId(w));
+    for (const [w, { kind, sheet, name }] of this.nodes) {
+      const id = nodeId(w);
+      if (kind !== 'fed' || !read.has(id) || named.has(id)) continue;
+      this.missing.push({ sheet, list: 'imposed', name });
+      this.laws.push({ id: `s:${w}`, reads: [id] });
+    }
+  }
+
+  /** The law of a component. A capacitor has none here, because it carries no direct current. */
+  private component(e: FlatElement): void {
+    const { element, sheet, from, to, idle } = e;
+    const id = componentId(e);
+    const value = String(element.value);
+    const { reads, form, said } = this.read(value, sheet.at.path);
+    const { path } = sheet.at;
+    const at: StatementPlace | undefined =
+      typeof element.value === 'number'
+        ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
+        : undefined;
+    const across = add(voltage(from), voltage(to), -1);
+    if (idle) this.laws.push({ id, reads: ends(from, to), form: across });
+    else if (element.kind === 'R')
+      this.laws.push({
+        id,
+        reads: [id, ...ends(from, to), ...reads],
+        said: [said],
+        gives: [id],
+        at,
+      });
+    else if (element.kind === 'V') {
+      const sum = add(across, form, -1);
+      this.laws.push({ id, reads: [...ends(from, to), ...reads], form: sum, said: [said], at });
+    } else if (element.kind === 'I') this.laws.push({ id, ...this.is(id, value, path), at });
+  }
+
+  /** The table of a transistor, which gives its current at its size and its voltages. */
+  private current({ path }: Level, line: TransistorLine, of: string): void {
+    const id = `${of}id`;
+    const point = [`d:${path}W`, `d:${path}L`, ...VOLTAGES.map((q) => `${of}${q}`)];
+    this.laws.push({
+      id: `t:${id}`,
+      reads: [id, ...(line.capacitor ? [] : point)],
+      gives: [id, `d:${path}W`],
+    });
+  }
+
+  /** What the line of a transistor states, and what stands in for its nodes where it has none. */
+  private transistor(lv: Level, line: TransistorLine, isCircuit: boolean): void {
+    for (const q of [...COORDINATES, 'gm_id']) this.quantity(lv, q);
+    this.current(lv, line, `d:${lv.path}`);
+    for (const [key, said] of Object.entries(line.states)) {
+      if (!said) continue;
+      const at: StatementPlace = {
+        sheet: sheetPath(lv),
+        list: 'transistors',
+        name: line.name,
+        key,
+      };
+      const is = this.is(this.quantity(lv, key), said.written, lv.path, false);
+      this.statements.push({ id: `g:${lv.path}${key}`, ...is, at });
+      if (isOfPoint(key)) this.isPoint(said.written, lv.path, false);
+    }
+    if (this.placed.has(lv)) return;
+    const id = (q: string): string => `d:${lv.path}${q}`;
+    if (line.diode) this.laws.push({ id: `w:${id('vds')}`, reads: [id('vds'), id('vgs')] });
+    // The body is on the source where the line doesn't say otherwise. A transistor of a circuit that
+    // isn't on its nodes yet is named for that, and the circuit then gives its current.
+    for (const q of isCircuit ? ['vsb', 'vds', 'id'] : ['vsb'])
+      this.known.push({ id: `s:${id(q)}`, reads: [id(q)] });
+  }
+
+  /** The table gives each other quantity at the size and the voltages. */
+  private table({ path }: Level, all: ReadonlySet<string>): void {
+    const point = ['L', ...VOLTAGES].map((q) => `d:${path}${q}`);
+    for (const q of all) {
+      if (COORDINATES.includes(q)) continue;
+      const id = `d:${path}${q}`;
+      const gives = [id, ...(widthInvariant(q) ? [] : [`d:${path}W`])];
+      this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });
+    }
+  }
+}
+
+/** The nodes of a part whose currents are not known: one that has no law here, or a block whose sheet is
+ *  missing. No balance holds there, and the part can give the voltage. */
+function looseNodes(levels: readonly Level[]): Set<string> {
+  const loose = new Set<string>();
+  for (const lv of levels) {
+    if (isLine(lv.at)) continue;
+    const { unsupported = [], blocks } = lv.at;
+    const parts = [
+      ...unsupported.map((part) => part.nodes),
+      ...blocks.flatMap((b) => (b.doc ? [] : [b.ports ?? {}])),
+    ];
+    for (const w of parts.flatMap((nodes) => Object.values(nodes)))
+      if (typeof w === 'string' && w !== GROUND) loose.add(wireAt(lv, w));
+  }
+  return loose;
+}
