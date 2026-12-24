@@ -46,10 +46,9 @@ export type UnresolvedDevice =
   | 'no-type'
   /** The same, where several are: the designer binds it to one (`candidates`). */
   | 'unchosen'
-  /** The device has tables of several finger widths (`candidates`) and the transistor has none, or the
-   *  finger width of the transistor has no value yet. */
+  /** The finger width of the transistor has no value yet. `candidates` are those that the device has. */
   | 'finger-open'
-  /** The same, in a sheet of a format that has no key for a finger width. */
+  /** The device has tables of several finger widths (`candidates`) and the sheet states none. */
   | 'several-fingers'
   /** The device has no table of the finger width of the transistor. `candidates` are those it has. */
   | 'finger-not-loaded';

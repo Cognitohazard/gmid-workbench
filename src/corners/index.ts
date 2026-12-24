@@ -691,8 +691,8 @@ export type ConditionIssueKind =
  *  - `ambiguous-condition`: two or more tables of `device` claim this condition.
  *  - `incompatible-table`: the tables of `device` do not sweep the same axes, so none projects.
  *  - `finger-width`: the tables of `device` are for the finger widths `loaded` [m], and none is for
- *    `finger`; without `finger`, there are several and the blocks state none. `hasNoKey`: the format of
- *    the sheet has no key for a finger width.
+ *    `finger`; without `finger`, there are several and the blocks have none. `hasNoKey`: the sheet
+ *    states none, not even one without a value.
  *  - `invalid-sheet-or-ref`: validation found an error; `on` is the item it is on, in the item list
  *    the declined run carries (ConditionRun.items), the same list and cause the sheet shows.
  *  - `runtime-evaluation`: the run did not complete; `on` is the failed items whose number is not
@@ -975,7 +975,7 @@ function preflightTables(
     if (!issue || (issue.kind === 'finger-width' && !isRead)) continue;
     issues.push({
       ...issue,
-      ...(issue.kind === 'finger-width' && !sheet.fromFile ? { hasNoKey: true } : {}),
+      ...(issue.kind === 'finger-width' && finger === undefined ? { hasNoKey: true } : {}),
       ...(blocks.length ? { block: blocks[0], blocks } : {}),
     });
     isOwnTold ||= !blocks.length;

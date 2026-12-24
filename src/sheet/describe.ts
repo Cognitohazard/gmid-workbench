@@ -4277,7 +4277,7 @@ interface UnresolvedOf extends Pick<Unresolved, 'candidates' | 'finger'> {
 }
 
 /** Why no table is that of the finger width of some transistors, and the fix. `hasKey` says whether the
- *  format of the sheet has a key for a finger width. */
+ *  sheet states a finger width, with or without a value. The app has no field to add one. */
 export function fingerProblemText(
   device: Segment,
   { candidates = [], finger, has = t`it has` }: UnresolvedOf,
