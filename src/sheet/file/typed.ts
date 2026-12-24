@@ -8,7 +8,7 @@ import { statedUnit, unitSpelling, type UnitRead } from '../../expr/units';
 import { namespaceUnit } from '../../namespace';
 import { asciiMinus, displayConversion, parseDisplay, spellUnit } from '../../units';
 import { ELEMENT_UNITS, isConstantName, type CheckOp } from '../types';
-import type { FileElement, FileParam } from './form';
+import type { FileChoice, FileElement, FileParam } from './form';
 import { nodeOfVoltage } from './names';
 import { rescaled, rounded } from './scale';
 
@@ -70,10 +70,10 @@ export function freeName(wanted: string, taken: ReadonlySet<string>): string {
   return name;
 }
 
-/** The entry that keeps a number typed in `field`. Without `value` it is open. */
+/** The entry that keeps a number typed in `field`, or the mark `find`. Without `value` it is empty. */
 export function namedValue(
   { name, owner, unit, displayUnit }: Field,
-  value: number | undefined,
+  value: FileChoice['value'],
   taken: ReadonlySet<string>,
 ): FileParam {
   return {
