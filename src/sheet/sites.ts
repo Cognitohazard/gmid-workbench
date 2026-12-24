@@ -18,6 +18,7 @@ import {
   type LinedSheet,
   type LinedVar,
   type TransistorLine,
+  FINGER,
 } from './lines';
 import {
   ELEMENT_UNITS,
@@ -103,6 +104,8 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
     const what = headroomLabel(of ? [of.name] : []);
     out.push({ exprs: [min], location: id, what, unit: needed('V'), requirement });
   }
+  if (typeof sheet.Wf === 'string')
+    add('givens', 'finger width', needed(namespaceUnit(FINGER)), sheet.Wf);
   for (const p of entries<LinedVar>(sheet.params)) {
     if (p.expr !== undefined) add(p.name, `value of ${p.name}`, needed(p.unit), p.expr);
     const relation = `relation of ${p.name}`;
@@ -130,7 +133,13 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
       const [what, unit] = [`${k} of ${m.name}`, ofParam(at && placeOf(at).params, k)];
       out.push({ exprs: [v], location: m.name, what, unit, beforeSizing });
     }
-    if (isLine(m) && inNamesOfSheet(m)) stated(m, `${m.name}.givens`, (k) => `${k} of ${m.name}`);
+    if (!isLine(m) || !inNamesOfSheet(m)) continue;
+    const location = `${m.name}.givens`;
+    stated(m, location, (k) => `${k} of ${m.name}`);
+    if (typeof m.Wf === 'string') {
+      const [what, unit] = [`${FINGER} of ${m.name}`, needed(namespaceUnit(FINGER))];
+      out.push({ exprs: [m.Wf], location, what, unit, beforeSizing });
+    }
   }
   for (const e of entries(sheet.operatingRange))
     for (const [k, v] of Object.entries(e.set ?? {}))

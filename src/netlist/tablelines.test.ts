@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { importMostab } from '../import';
 import { validate } from '../qa';
 import { resolveSheetRefs, runSheet } from '../sheet';
-import { REFS, atHalfMicron, table } from '../sheet/library.fixtures';
+import { REFS, atHalfMicron, wideTable } from '../sheet/library.fixtures';
 import { spiceModelFacts } from '../sheet/spiceprocess';
 import { sizedNetlist, spiceText, type SpiceTextOptions } from '../sheet/spice';
 import type { DeviceTable } from '../types';
@@ -13,6 +13,7 @@ import { spiceCircuit } from './circuit';
 import { readSpice } from './read';
 import { tableLines, tableModelFacts } from './tablelines';
 
+const table = wideTable();
 const DEVICE = 'X1 d g s b nch_lvt_mac l=30n w=1u nf=1 multi=1';
 const MODELS = ".lib '/pdk/models/top.l' tt";
 

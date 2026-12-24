@@ -321,6 +321,19 @@ describe('the canvas of a sheet that is not complete', () => {
     `);
   });
 
+  it('shows a part whose entry has a mistake in red, and does not call it unsupported', () => {
+    const elements = [{ name: 'R1', kind: 'R', between: ['out', 'gnd'], value: true }];
+    const { rows, counted } = opened(ota({ elements }));
+    expect(rows.unsupported).toEqual([]);
+    const look = canvasOf({ rows, counted }).parts.get('R1')!;
+    expect([line(look), ...look.notes]).toMatchInlineSnapshot(`
+      [
+        "no value, red, elements.0",
+        "value of component R1 is true. It takes a number or an expression.",
+      ]
+    `);
+  });
+
   it('names a part that has too few nodes to be drawn, with its row', () => {
     const transistors = [{ name: 'M1', type: 'n', d: 'x', g: 'inp' }];
     expect(canvasOf(opened(ota({ transistors }))).circuit.undrawn).toMatchInlineSnapshot(`

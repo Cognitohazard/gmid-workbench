@@ -25,7 +25,7 @@ export const foldedPmos = (): DeviceTable => signedMirrorDemo(foldedDemo());
 /** The demo device with a gm/ID that falls toward zero at the low end of vgs and stays there, as
  *  leakage makes it. */
 export function leakyDemo(): DeviceTable {
-  const t = generateDemoDevice();
+  const t = generateDemoDevice({ W: 10e-6 });
   const { quantities: q } = t.grid;
   const id = q.get('id')!;
   return withColumns(t, { id: id.map((i) => i + 1e-9) });

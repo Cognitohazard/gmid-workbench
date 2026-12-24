@@ -227,6 +227,14 @@ Feasible is one of the four verdicts of a sheet. It is about every point that is
 word for one point is [compliant](#compliance). It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
+## Finger width
+
+The finger width is the width of one finger of a transistor. A transistor is drawn as a number of equal
+fingers, so its width is the finger width times that number. Each finger width has tables of its own.
+The sheet file writes `Wf` on the sheet, or on one transistor. The number of fingers is `nf` there, and
+you can give it in place of the width `W`. See
+[The finger width](sheet-format.md#the-finger-width).
+
 ## Floating node
 
 A floating group is a group of nodes that no imposed voltage and no port reaches through the
@@ -362,7 +370,8 @@ lists what differs. The result never changes the verdict of the sheet. The scree
 
 The nominal condition is the condition that the bench designates as nominal. Sheets size there by
 default. Until you designate one, the app picks the tt condition nearest 27 °C. It picks none when
-two are equally near. The screen marks the nominal condition with a star. See
+two are equally near. It holds for the tables of every finger width of the device. The screen marks the
+nominal condition with a star. See
 [Header chips](ui.md#header-chips).
 
 ## Non-compliant

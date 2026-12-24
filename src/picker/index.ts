@@ -64,7 +64,8 @@ import type {
   SheetVar,
   Settings,
 } from '../sheet';
-import type { LinedSheet } from '../sheet/lines';
+import { fingerChoices } from '../sheet/fingers';
+import { asLines, type LinedSheet } from '../sheet/lines';
 import { openedSheet } from '../sheet/resolve';
 
 /** A sheet to search, as its document or as its lines. */
@@ -785,9 +786,13 @@ function missedTargetsOf(
 /** The knobs the search may move: the author's implementation choices (`choiceKnobs`, the same
  *  set the sensitivity readout ranks — so the ranking and the scan can never disagree about
  *  what is in play) narrowed to those with a finite slider range to scan across. A length the sheet
- *  gives to its own search is not moved: it is read at the value found for it. */
+ *  gives to its own search is not moved: it is read at the value found for it. Neither is a finger
+ *  width, because there is no table between two of them. */
 function knobsOf(doc: Sheet): Knob[] {
-  return choiceKnobs(doc).filter((p): p is Knob => sweepable(p) && !finds(p));
+  const fingers = fingerChoices(asLines(doc));
+  return choiceKnobs(doc).filter(
+    (p): p is Knob => sweepable(p) && !finds(p) && !fingers.has(p.name),
+  );
 }
 
 /** A knob is a param with a finite authored range — the guarantee `sweepable` states, carried

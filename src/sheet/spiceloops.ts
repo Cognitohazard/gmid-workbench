@@ -5,6 +5,7 @@
 import { grouped } from '@gmid/circuit-drawing';
 import { solveAt, withTies } from '../smallsignal/solve';
 import { componentTerms, given, transistorTerms } from '../smallsignal/terms';
+import { whyUnknown } from './flat';
 import type { SizedNetlist } from './spice';
 import { GROUND } from './types';
 
@@ -40,7 +41,7 @@ function movesIn(
   still: ReadonlySet<string>,
 ): (input: string, wires: readonly string[]) => SpiceLoop['move'] {
   const [part] = net.unsupported;
-  if (part) return () => ({ unknown: `${part.name} is not supported` });
+  if (part) return () => ({ unknown: whyUnknown(part) });
   for (const { path, quantities } of net.devices)
     for (const quantity of ['gm', 'gds'])
       if (given(quantities, quantity) === undefined) {

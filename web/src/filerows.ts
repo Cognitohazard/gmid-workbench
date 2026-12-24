@@ -534,10 +534,11 @@ const isPart = (e: AnyElement): e is sheetFile.FileElement =>
   e.between.length === 2 &&
   e.between.every((node) => typeof node === 'string');
 
-/** The parts that the tool can't calculate. One inside a block leads to the row of the block. */
+/** The parts that the tool can't calculate. One inside a block leads to the row of the block. A part whose
+ *  entry has a mistake is to correct, and not one of these. */
 function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
   const inside = ({ unsupported = [], blocks }: sheetFile.LinedSheet): string[] => [
-    ...unsupported.map((part) => part.name),
+    ...unsupported.filter((part) => !part.leftOut).map((part) => part.name),
     ...blocks.flatMap(({ name, doc }) => (doc ? inside(doc).map((n) => `${name}.${n}`) : [])),
   ];
   return inside(lines).map((name) => ({

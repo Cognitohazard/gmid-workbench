@@ -21,7 +21,7 @@ import { widthCopies } from '../device';
 import type { TableLines } from '../netlist/tablelines';
 import { scalarScope } from '../expr';
 import { andList, formatEng, formatQuantity } from '../units';
-import { flatCircuit, prefixAt, type FlatCircuit, type FlatSheet } from './flat';
+import { flatCircuit, prefixAt, whyUnknown, type FlatCircuit, type FlatSheet } from './flat';
 import { devicesOf } from './devices';
 import { valueIn } from './forms';
 import { asLines, formatOf, type LinedSheet } from './lines';
@@ -924,10 +924,11 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       note(`${name} ${ends.join(' ')}: ${String(el.expr)} did not evaluate, so it has no value`);
     else body.push([name, ...ends, spiceNumber(el.value)]);
   }
-  for (const { name, nodes } of net.unsupported)
+  // A part that is left out for a mistake does not always name its nodes.
+  for (const part of net.unsupported)
     note(
-      `${name} is not supported, so this netlist leaves it out. Its nodes are ` +
-        nodes.map(spiceNode).join(', '),
+      `${whyUnknown(part)}, so this netlist leaves it out.` +
+        (part.leftOut ? '' : ` Its nodes are ${part.nodes.map(spiceNode).join(', ')}`),
     );
 
   // Whether the circuit drawn balances a wire's current itself, so a source there would fight it.
