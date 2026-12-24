@@ -108,6 +108,20 @@ describe('the two ends of a value from outside', () => {
     expect([load.lo, load.hi]).toEqual([5e-14, 2e-11]);
   });
 
+  it('say which end of the asked range goes beyond them', () => {
+    const f = stage();
+    const { ends, isShort } = search('VIN', f);
+    expect(isShort).toEqual([false, false]);
+    const [lo, hi] = ends!.map(({ at }) => at);
+    const shortOf = (min: number, max: number) =>
+      search('VIN', withParam(f, 'VIN', { operatingRange: { min, max } })).isShort;
+    // An end can have more digits than the search gives, and lie before the next value.
+    expect(shortOf(lo * (1 - 1e-5), hi * (1 + 1e-5))).toEqual([false, false]);
+    expect(shortOf(lo - 1e-3, hi)).toEqual([true, false]);
+    expect(shortOf(lo, hi + 1e-3)).toEqual([false, true]);
+    expect(search('VDD', f).isShort).toBeUndefined();
+  });
+
   it('move with a range that is written with the value', () => {
     const f = withParam(stage(), 'VIN', { operatingRange: { min: 0.59, max: 'VDD - 1.15' } });
     const [lo, hi] = search('VDD', f).ends!;
@@ -139,6 +153,14 @@ describe('the two ends of a value from outside', () => {
     const { ends, none, fails } = search('CL', { ...f, checks });
     expect([ends, none!.why]).toEqual([undefined, 'never']);
     expect(fails!.map(({ id }) => id).sort()).toEqual(['high', 'higher']);
+  });
+
+  it('are none where no value gives an operating point, and then only this is said', () => {
+    // At the low end of the input, the output rises beyond what the table holds.
+    const f = withParam(stage(), 'VIN', { operatingRange: { min: 0.4, max: 0.65 } });
+    const { none, fails } = search('CL', f);
+    expect(none).toBeDefined();
+    expect(fails!.map(({ id, at }) => [id, at.rangeEnd])).toEqual([[undefined, 'VIN=lo']]);
   });
 
   it('need a value that is a number, and a range to work over where it is zero', () => {

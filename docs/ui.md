@@ -594,6 +594,9 @@ these groups:
   one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
   another. `design point` is the value at which the design is sized, and `must work over` is its
   operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
+  `works over, with these sizes` shows [how far the value can go](#how-far-a-value-from-outside-can-go).
+  The two inputs of a pair have one row where one value holds both, for example `vinp and vinn to GND`.
+  `untie` gives the second input a value of its own, with the same number.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
 A name opens the form with the connections of its part, and the cursor returns to the name when the form
@@ -671,6 +674,38 @@ looks in.
 
 Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
 then the equations. In a narrow group, the numbers of a transistor stand under its fields.
+
+### How far a value from outside can go
+
+The last column of `Outside the circuit` shows, for each supply, input, bias current and load, the
+[range over which the design works](terms.md#works-over) with its present sizes (`WorksOver.svelte`). The
+two ends stand above a bar, and the requirement that fails beyond each end stands below it. The bar has the
+marks of `BarTrack.svelte`:
+
+- The clear part is what works. It always takes the same part of the bar, so you see how close the design
+  point is to each end. Two bars have different scales for this reason.
+- A bracket is an end. An end with no bracket goes to the edge of the bar and reads `> 2.7 V` or `< 200 fF`
+  in grey, because nothing failed up to there. When you point at it, it says `nothing fails up to 2.7 V`.
+- The diamond is the design point. It is open, because you typed the value.
+- The thick line is the range in `must work over`. Its part beyond an end is red, and a red ✗ stands before
+  the value of that end.
+
+A click on the name of a requirement opens its row, as in the
+[feasible range of a choice](#the-feasible-range-of-each-choice). These texts take the place of the ends:
+
+- `none found` means that no value that was tried works while the other rows stay. Below it stand the
+  requirements that fail at every one of these values. They tell you to change another row or a size.
+- `none found · ≤ 7.87 µA, ≥ 12.3 µA` gives two ends that cross, and the bar shows the gap between them.
+- `no answer` stands below `none found` where no value gives an operating point.
+- `no range given` means that the value is zero and has no range to work over, so nothing says where to look.
+
+**The ranges start with a click on `Find how far each can go`,** because one range takes seconds. The button
+stands in the first row that has no range yet, where the next answer appears. It reads `Stop` while the
+search runs, and the ranges that are found stay after a stop. An edit clears the column and brings the
+button back. The verdict checks the range in `must work over` without this button.
+
+In a panel narrower than 36rem, the three parts of a row stand below one another, and each part has the name
+of its column.
 
 ### A length found from the requirements
 

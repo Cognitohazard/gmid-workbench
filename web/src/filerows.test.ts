@@ -1,7 +1,7 @@
 import { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { example } from '../../src/sheet/file/file.fixtures';
-import { ldoSheet } from '../../src/sheet/file/fromnetlist.fixtures';
+import { ldoSheet, otaNetlist } from '../../src/sheet/file/fromnetlist.fixtures';
 import { htmlPlain } from './labels';
 import {
   fileRows,
@@ -544,6 +544,49 @@ describe('what stands outside the circuit', () => {
       const { row, list } = rowOf(typed(complete, [path, '']), path);
       expect([row.word, row.field.isLeft, list]).toEqual([row.word, true, undefined]);
     }
+  });
+});
+
+describe('the two inputs of a pair', () => {
+  const ota = (vinn?: string): FileSheet =>
+    sheetFile.sheetFromNetlist(otaNetlist('1.1', vinn)).file!;
+  const inputs = (file: FileSheet) =>
+    rowsOf(file)
+      .outside.filter(({ word }) => word === 'input')
+      .map(({ between, field, param }) => [between, inField(field), param]);
+
+  it('have one row with one value, and two rows after they are untied', () => {
+    expect(inputs(ota())).toEqual([['vinp and vinn to GND', '1.1 V', 'V2']]);
+    const change = sheetFile.untieInputs(ota(), 'vinp');
+    expect(inputs((change as { file: FileSheet }).file)).toEqual([
+      ['vinp to GND', '1.1 V', 'V2'],
+      ['vinn to GND', '1.1 V', 'V_vinn'],
+    ]);
+    expect(inputs(ota('1.2'))).toHaveLength(2);
+  });
+
+  it('have one field, which a link to either input finds', () => {
+    const { outside, nodes, nameOf } = rowsOf(ota());
+    const nameAt = (name: string) => nameOf({ sheet: '', list: 'imposed', name });
+    const row = outside.find(({ word }) => word === 'input')!;
+    expect(row.nameHtml).toBeUndefined();
+    expect(nameAt('vinn')).toEqual(nameAt('vinp'));
+    for (const name of ['vinp', 'vinn'])
+      expect(nodes.find((n) => n.name === name)!.outside).toBe(row);
+  });
+
+  it('are left to set once while their field is empty', () => {
+    const { left, outside } = rowsOf(typed(ota(), [['imposed', 'vinp'], '']));
+    const { field } = outside.find(({ word }) => word === 'input')!;
+    expect(field.isLeft).toBe(true);
+    expect(left.filter(({ to }) => to === field.id)).toHaveLength(1);
+  });
+
+  it('show the name of their value where something else reads it', () => {
+    const file = typed(ota());
+    const read = { ...file, equations: [{ name: 'half', expr: 'V2/2' }] } as FileSheet;
+    const { nameHtml } = rowsOf(read).outside.find(({ word }) => word === 'input')!;
+    expect(htmlPlain(nameHtml!)).toBe('V2');
   });
 });
 

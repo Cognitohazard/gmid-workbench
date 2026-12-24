@@ -4,15 +4,15 @@
 //
 // Pure; zero DOM.
 
-import { isPair, isSupply } from '@gmid/circuit-drawing';
+import { grouped, isPair, isSupply } from '@gmid/circuit-drawing';
 import { flatCircuit } from '../flat';
 import type { LinedSheet } from '../lines';
 import { unionFind } from '../nodes';
 import { treeOf } from '../structure';
 import { GROUND, type SheetElement } from '../types';
 import { isMirrorInput, transistorsOf } from './bias';
-import { listOf } from './entries';
-import type { FileElement, FileSheet } from './form';
+import { entryOf, listOf, nodesOf } from './entries';
+import { FIND, type FileElement, type FileSheet } from './form';
 
 /** What something outside the circuit is for. The last four claim nothing. */
 export type OutsideWord =
@@ -54,19 +54,48 @@ export interface OutsideWords {
   readonly ofElement: (element: Pick<FileElement, 'kind' | 'between'>) => OutsideWord;
 }
 
+/** The transistors of a sheet with those of its blocks, and the nodes of the two sides of each pair. */
+function pairsIn(lines: LinedSheet) {
+  const transistors = transistorsOf(flatCircuit(treeOf(lines).levels.values()));
+  const isHeld = (node: string): boolean => isSupply(node, transistors);
+  const pairs = transistors.flatMap((a, i) =>
+    transistors.slice(i + 1).flatMap((b) => (isPair(a, b, isHeld) ? [[a.nodes, b.nodes]] : [])),
+  );
+  return { transistors, isHeld, pairs };
+}
+
+/** The two gate nodes of each differential pair. */
+export const inputPairs = (lines: LinedSheet): [string, string][] =>
+  pairsIn(lines).pairs.map(([a, b]) => [a.g, b.g]);
+
+/**
+ * The inputs of each differential pair that one value holds, as the nodes of its gates in the order of the
+ * sheet. Both nodes then have the name of that value, so a designer moves the two inputs together. Two
+ * other nodes with one value are no inputs of one pair.
+ */
+export function tiedInputs(file: FileSheet, lines: LinedSheet): string[][] {
+  const { imposed = {} } = file;
+  const { find, union } = unionFind();
+  const gates = new Set<string>();
+  for (const [a, b] of inputPairs(lines)) {
+    const [said, other] = [imposed[a], imposed[b]];
+    if (said !== other || said === FIND || !entryOf(file, 'value', said)) continue;
+    union(a, b);
+    gates.add(a).add(b);
+  }
+  const inOrder = [...nodesOf(file)].filter((node) => gates.has(node));
+  return [...grouped(inOrder, find).values()];
+}
+
 /** The words for what stands outside the circuit of a sheet. `lines` are those of `file`, with the
  *  transistors of its blocks. */
 export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
-  const transistors = transistorsOf(flatCircuit(treeOf(lines).levels.values()));
+  const { transistors, isHeld, pairs } = pairsIn(lines);
   const ports = new Set<unknown>(Array.isArray(file.ports) ? file.ports : []);
   const elements = (listOf(file, 'elements') as Partial<FileElement>[]).filter(
     (e): e is FileElement => e.kind !== undefined && Array.isArray(e.between),
   );
 
-  const isHeld = (node: string): boolean => isSupply(node, transistors);
-  const pairs = transistors.flatMap((a, i) =>
-    transistors.slice(i + 1).flatMap((b) => (isPair(a, b, isHeld) ? [[a.nodes, b.nodes]] : [])),
-  );
   const isTail = (node: string): boolean => !isHeld(node) && pairs.some(([{ s }]) => s === node);
   /** Whether what flows out of the circuit can leave it at a node. */
   const isOutput = (node: string): boolean =>

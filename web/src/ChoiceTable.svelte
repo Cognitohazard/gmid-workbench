@@ -19,17 +19,9 @@
   import { CONTROL_HELP } from './help';
   import FeasibleBar from './FeasibleBar.svelte';
   import { isRatioZero, signedRatio } from './labels';
+  import LimitName, { type LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
   import Why from './Why.svelte';
-
-  /** A limit as the table writes it. */
-  interface LimitWords {
-    readonly name: string;
-    /** What the requirement compares, and where it fails first. */
-    readonly title: string;
-    /** Opens the requirement in the Design tab, where it has a row or a card there. */
-    readonly open?: (e: MouseEvent) => void;
-  }
 
   let {
     doc,
@@ -98,39 +90,10 @@
     if (none?.why === 'conflict') return { low: none.far, high: none.near };
     return none && 'by' in none ? { low: none.by } : {};
   }
-
-  /** The limit whose words a tap opened: a device without a pointer shows no tooltip. */
-  let tapped = $state<string>();
-  const isTouch = (): boolean => matchMedia('(hover: none)').matches;
 </script>
 
-<svelte:window
-  onpointerdown={(e) => {
-    if (!(e.target as Element | null)?.closest?.('[data-limit]')) tapped = undefined;
-  }}
-/>
-
-{#snippet limit(name: string, side: 'low' | 'high', l: Limit | undefined)}
-  {#if l}
-    {@const words = limitOf(l)}
-    {@const key = `${name}:${side}`}
-    <span class="lim" data-limit={side}
-      >{#if words.open}<button
-          type="button"
-          title={words.title}
-          aria-expanded={tapped === key ? true : undefined}
-          onclick={(e) => {
-            if (isTouch()) tapped = tapped === key ? undefined : key;
-            else words.open?.(e);
-          }}>{words.name}</button
-        >{:else}<span title={words.title}>{words.name}</span>{/if}{#if tapped === key}<button
-          type="button"
-          class="tip"
-          data-limit-words
-          onclick={words.open}>{words.title}</button
-        >{/if}</span
-    >
-  {/if}
+{#snippet limit(side: 'low' | 'high', l: Limit | undefined)}
+  {#if l}<LimitName words={limitOf(l)} {side} />{/if}
 {/snippet}
 
 <div class="choices" data-choices>
@@ -215,7 +178,7 @@
                 /></span
               ></td
             >
-            <td class="low">{@render limit(name, 'low', low)}</td>
+            <td class="low">{@render limit('low', low)}</td>
             <td class="track"
               ><FeasibleBar
                 spoken={[
@@ -232,7 +195,7 @@
                 onAsk={() => host.find([name])}
               /></td
             >
-            <td class="high">{@render limit(name, 'high', high)}</td>
+            <td class="high">{@render limit('high', high)}</td>
             <td
               class="m range"
               class:quiet={!range?.ends && range?.none?.why !== 'conflict'}
@@ -319,8 +282,7 @@
     color: var(--muted);
     white-space: nowrap;
   }
-  .heads button,
-  .lim button {
+  .heads button {
     padding: 0;
     border: 0;
     background: none;
@@ -328,8 +290,7 @@
     color: var(--accent);
     cursor: pointer;
   }
-  .heads button:hover,
-  .lim button:hover {
+  .heads button:hover {
     text-decoration: underline;
   }
   .heads .on button {
@@ -367,33 +328,6 @@
   .high {
     padding: 0 var(--s-3) 0 var(--s-1);
     text-align: left;
-  }
-  .lim {
-    position: relative;
-  }
-  .lim button:not(.tip) {
-    text-align: inherit;
-  }
-  .lim > span {
-    color: var(--muted);
-  }
-  .lim .tip {
-    position: absolute;
-    z-index: 2;
-    top: 100%;
-    left: 0;
-    width: max-content;
-    max-width: 16rem;
-    padding: var(--s-1) var(--s-2);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-field);
-    background: var(--bg);
-    box-shadow: 0 2px 8px var(--shadow);
-    text-align: left;
-  }
-  .high .lim .tip {
-    left: auto;
-    right: 0;
   }
   /* The bar takes what the other columns leave. */
   .track {

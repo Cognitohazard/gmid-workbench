@@ -228,6 +228,7 @@
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
+  import { rangeQueue } from './rangeQueue.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import {
     errorHost,
@@ -390,6 +391,7 @@
     sens: 'The calculation of the changes for 1\u00a0%',
     searched: 'The preparation of the range of each choice',
     feasible: 'The search for the values that a choice can have',
+    worksover: 'The search for how far a value from outside the circuit can go',
     props: 'The readout of the device properties',
     find: 'The search for a length',
     findwhy: 'The calculation of the reasons for a length',
@@ -2290,10 +2292,20 @@
       return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
     });
   });
+  /** The answered run of a design whose verdict is decided, so that a requirement can end a range. */
+  const decidedRun = () => (result && !waiting && !undecided ? answeredRun : undefined);
+  /** How far each value from outside the circuit can go. */
+  const outsideRanges = rangeQueue({
+    kind: 'worksover',
+    background,
+    question: decidedRun,
+    failed: (kind, e) => failed(kind, e),
+    answered: (kind) => answered(kind),
+  });
   const choices = choiceHost({
     evaluator,
     background,
-    question: () => (result && !waiting && !undecided ? answeredRun : undefined),
+    question: decidedRun,
     check: () => (firstCheck ? changeColumns[0].id : undefined),
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
@@ -2308,6 +2320,10 @@
   ]);
   /** Opens the row or the card of a limit in the Design tab, where it has one. */
   const openLimit = (l: Limit): (() => void) | undefined => {
+    if (file) {
+      const row = l.id === undefined ? undefined : values.rowOf(l.id);
+      return row === undefined ? undefined : () => void goToField(row);
+    }
     const ref = l.id === undefined ? undefined : checkRef(l.id);
     return ref && linkable.has(itemKey(ref)) ? () => goToItem(ref) : undefined;
   };
@@ -5569,6 +5585,11 @@
           onGo={goToField}
           {values}
           {tableError}
+          reach={{
+            ranges: outsideRanges,
+            limitOf: limitWords,
+            notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
+          }}
           before={cornerControl}
           after={openItems ? undefined : belowEquations}
         />{:else}

@@ -117,6 +117,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   analysisUndetermined: `The verdict is ${VERDICT_WORDS.undetermined}, so no design stands to measure here. The lines under the verdict say why, and what to change.`,
   findRanges:
     'Finds, for each choice, the values at which every critical requirement holds while the other choices stay as they are.',
+  findReach:
+    'Finds, for each value from outside the circuit, how far it can go with the present sizes while every critical requirement holds. The other values stay as they are.',
   decisionsView:
     'How each result of the sheet moves with each choice you made. Each cell is the percent change of the result for a 1\u00a0% larger choice, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
   propertiesView:

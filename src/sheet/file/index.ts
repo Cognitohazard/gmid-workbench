@@ -15,6 +15,7 @@ export {
   typeFactor,
   typeValue,
   untie,
+  untieInputs,
   type Change,
 } from './change';
 export {
@@ -44,7 +45,7 @@ export {
 export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
 export { nodeOfVoltage, withDots, withJoinedNames } from './names';
 export { rangeFaults, type RangeFault } from './ranges';
-export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
+export { outsideWords, tiedInputs, type OutsideWord, type OutsideWords } from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
 export type { EntryPath } from './text';
 export {

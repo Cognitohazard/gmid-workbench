@@ -17,8 +17,11 @@ import type { Limit } from './result';
 export interface WorksOver extends FeasibleRange {
   /** The range that the design must work over, with its numbers at the design point. */
   readonly asked?: readonly [number, number];
+  /** Whether the design stops passing before the lower and the upper end of that range. Absent without the
+   *  range, or where no value that was tried passes. */
+  readonly isShort?: readonly [boolean, boolean];
   /** Where no value that was tried passes: the requirements that fail at each one that gives an operating
-   *  point. */
+   *  point, or that none of them gives one. */
   readonly fails?: readonly Limit[];
 }
 
@@ -60,21 +63,25 @@ function repeating(
   );
 }
 
-/** The requirements that fail at every value tried. A value where a point has no answer names none. */
+/** The requirements that fail at every value tried. A value where a point has no answer counts only where
+ *  every one is like that, and the missing answer is then what fails. */
 function failingAtAll(name: string, readings: Readings, { stops, value }: Steps): Limit[] {
   let left: Limit[] | undefined;
+  let unanswered: Limit | undefined;
   for (const n of stops) {
     const here = new Map<string, Limit>();
     const isAnswered = readings.deciding.every((point) => {
-      const { answered, margins, corner } = readings.at({ [name]: value(n) }, point);
+      const { answered, margins, corner, reason } = readings.at({ [name]: value(n) }, point);
       const at = readings.probe.points[point];
+      if (!answered)
+        unanswered ??= { at, ...(corner ? { corner } : {}), ...(reason ? { reason } : {}) };
       for (const [id, { marginPct }] of margins)
         if (marginPct < 0 && !here.has(id)) here.set(id, { id, at, ...(corner ? { corner } : {}) });
       return answered;
     });
     if (isAnswered) left = left ? left.filter(({ id }) => here.has(id!)) : [...here.values()];
   }
-  return left ?? [];
+  return left ?? (unanswered ? [unanswered] : []);
 }
 
 /**
@@ -113,11 +120,15 @@ export function worksOver(name: string, ...asked: SheetAsked): WorksOver {
   };
   const readings = new Readings(counted, { [name]: p.value });
   const got = rangeAround(p, readings, steps, 'nearest');
-  return {
-    name,
-    ...range,
-    searched: searchedIn({ steps, scale, ends: ['sweep', 'sweep'] }),
-    ...got,
-    ...(got.none ? { fails: failingAtAll(name, readings, steps) } : {}),
-  };
+  const place = { ...range, searched: searchedIn({ steps, scale, ends: ['sweep', 'sweep'] }) };
+  if (!got.ends) return { name, ...place, ...got, fails: failingAtAll(name, readings, steps) };
+  // The value one step beyond an end fails. An asked end closer than that step can have more digits.
+  const [lo, hi] = got.ends.map(({ by, at }, k) => {
+    const beyond = k === 0 ? steps.at(at) - 1 : steps.at(at) + 1;
+    const end = ends[k];
+    return (
+      !!by && end !== undefined && (k === 0 ? steps.at(end) <= beyond : steps.at(end) >= beyond)
+    );
+  });
+  return { name, ...place, ...got, ...(range.asked ? { isShort: [lo, hi] as const } : {}) };
 }

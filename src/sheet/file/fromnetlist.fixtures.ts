@@ -41,3 +41,21 @@ XR2 VFB GND GND sky130_fd_pr__res_high_po_0p35 L=195 mult=1 m=1
 
 /** The sheet from this netlist. The gm/ID of five transistors and two resistances are left to set. */
 export const ldoSheet = (): FileSheet => (sheetFromNetlist(LDO) as { file: FileSheet }).file;
+
+/** A five-transistor OTA with its bias diode, and the voltages of its two inputs. */
+export const otaNetlist = (vinp = '1.1', vinn = '1.1'): string => `5T OTA
+V1 vdd 0 1.8
+V2 vinp 0 ${vinp}
+V3 vinn 0 ${vinn}
+I1 vdd nb 20u
+M6 nb nb 0 0 nmos W=4u L=1u
+M5 tail nb 0 0 nmos W=4u L=1u
+M1 mir vinp tail 0 nmos W=10u L=0.5u
+M2 out vinn tail 0 nmos W=10u L=0.5u
+M3 mir mir vdd vdd pmos W=8u L=1u
+M4 out mir vdd vdd pmos W=8u L=1u
+CL out 0 2p
+.model nmos nmos
+.model pmos pmos
+.end
+`;

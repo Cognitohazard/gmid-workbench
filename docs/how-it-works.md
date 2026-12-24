@@ -123,6 +123,8 @@ The requirements of a sheet often limit a channel length on both sides. On the O
 
 The same search finds the [feasible range](terms.md#feasible-range) of a design choice. It starts at the present value and goes to both sides, until a critical requirement fails. For example, the tail current of an amplifier can go down to 23.2 µA, and below that the bandwidth fails. The result names the requirement that sets each end. The search tries some values in the range and not all, so it can miss a short stretch where a requirement fails. [The feasible range of a choice](sheet-format.md#the-feasible-range-of-a-choice) gives the rules.
 
+In a sheet with a circuit, the same search finds how far each value from [outside the circuit](terms.md#outside-the-circuit) can go. It moves one supply, input, bias current or load, and every W and L stays fixed. For example, the 5T OTA with a supply of 1.8 V works down to 1.783 V, and below that the gain fails. The result names the requirement that sets each end. [Works over](terms.md#works-over) gives the rules.
+
 ## Warnings when a table lacks a column
 
 Each derived quantity has one definition, in `src/namespace.ts`. Some definitions read a column that a table may not have. The definition then names the next-best form, called a [fallback](terms.md#fallback), and the result says that it was used. For example, the input-referred thermal noise reads the stored drain noise `sth` when the table has it. Without `sth`, the tool uses γ = 1.0. Without `gmb`, it leaves out the body-effect term. If a table states no temperature, the tool reads it at 27 °C. The sizing report of the device and the warnings of the sheet name the quantity, the missing column and the form used.

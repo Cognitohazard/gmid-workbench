@@ -4,6 +4,7 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  PATH_SEP,
   checkMarginText,
   createEngine,
   formatDisplay,
@@ -24,6 +25,7 @@ import {
 import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
 import {
+  idOf,
   markOf,
   noValueWords,
   numberText,
@@ -40,7 +42,7 @@ import type { ValueFor } from './sheetnames';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
-  readonly rows: Pick<FileRows, 'reader' | 'nameOf'>;
+  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'requirements'>;
   /** The numbers on the screen, which are those of the design at one condition. */
   readonly result: SheetResult;
   readonly key: ConditionKey;
@@ -56,6 +58,8 @@ export interface FileValues {
   readonly valueFor: ValueFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
+  /** The id of the row of a check: its requirement, or else the part that it is about. */
+  readonly rowOf: (check: string) => string | undefined;
 }
 
 /** The value of a field that is left to the tool. */
@@ -71,6 +75,7 @@ export const NO_VALUES: FileValues = {
   valueFor: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
+  rowOf: () => undefined,
 };
 
 /** What the calculation gives for a requirement. Without a limit it is only the value, and without a
@@ -251,7 +256,15 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  return { valueFor, resultFor, foundFor };
+  function rowOf(check: string): string | undefined {
+    const row = rows.requirements.find(({ path, of }) => checkOf(counted, path, of) === check);
+    if (row) return idOf(row.path);
+    const [part, inside] = check.split(PATH_SEP);
+    const place = inside === undefined ? undefined : sheetFile.entryOf(counted.file, 'part', part);
+    return place && idOf(place);
+  }
+
+  return { valueFor, resultFor, foundFor, rowOf };
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
