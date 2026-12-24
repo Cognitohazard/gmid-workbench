@@ -54,6 +54,7 @@ import {
   type SheetVar,
 } from '../types';
 import { asBlock, type BlockSheet } from './asblock';
+import { withCopies } from './copies';
 import {
   FILE_VERSION,
   FIND,
@@ -524,7 +525,7 @@ class Conversion {
       return place + (list === 'params' ? 3 : 2);
     };
     const { tooMany } = countStatements(
-      {
+      withCopies({
         ...this.lines,
         // A searched value that is the voltage of a node is no statement. The new file reads the node.
         params: params.map((p) =>
@@ -536,7 +537,7 @@ class Conversion {
         ),
         levels: Object.fromEntries(imposed),
         required: Object.fromEntries(required.map(([nodes, expr]) => [meanVoltage(nodes), expr])),
-      },
+      }),
       { order },
     );
     return new Set(

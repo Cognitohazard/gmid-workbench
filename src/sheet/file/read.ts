@@ -60,7 +60,8 @@ import {
   type Named,
   type Shape,
 } from './form';
-import { listOf, type Lists } from './entries';
+import { sizesOf, withCopies } from './copies';
+import { listOf, refOf, type Lists } from './entries';
 import { withJoinedNames, withReads } from './names';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
@@ -225,10 +226,6 @@ function check(raw: Readonly<Record<string, unknown>>): Checked {
 
 /** A key that the calculation doesn't read yet. */
 const LATER = Symbol('later');
-/** What the lines hold of a key that only the count of the statements and the checks read yet. */
-class Counted {
-  constructor(readonly as: object) {}
-}
 /** A key that no calculation reads, or that is read together with other entries (`linesOfFile`). */
 const APART = Symbol('apart');
 
@@ -307,9 +304,8 @@ const IN_LINES: {
   block: {
     ...DESCRIBED,
     params: APART,
-    placed: (placed) => new Counted({ placed }),
     testbench: APART,
-    devices: LATER,
+    devices: APART,
     simplifications,
   },
   equation: { label: APART, expr: inText('expr'), measures: LATER },
@@ -434,9 +430,6 @@ function linesOfFile(
       if (as === LATER) {
         later(entry, key);
         if (at(entry).kind.keys[key].needed) whole = false;
-      } else if (as instanceof Counted) {
-        later(entry, key);
-        Object.assign(out, as.as);
       } else Object.assign(out, typeof as === 'string' ? { [as]: value } : as);
     }
     return whole ? [out as L] : [];
@@ -464,24 +457,21 @@ function linesOfFile(
     return [{ param: p.name, lo: said(min), hi: said(max) }];
   };
 
-  /** Each transistor that states its sizes, with the second placements of it. */
-  const sizedOf = (all: readonly FileTransistor[]): [FileSized, FilePlaced[]][] => {
-    const sized = all.flatMap((t): [FileSized, FilePlaced[]][] => (isPlaced(t) ? [] : [[t, []]]));
-    for (const t of all.filter(isPlaced)) {
-      const first = sized.find(([{ name }]) => name === t.placed);
-      if (!first)
-        report(
-          keyOf(at(t), 'placed'),
-          `${at(t).says} takes the sizes of ${t.placed}, which is not a transistor with sizes.`,
-        );
-      else if (first[0].type !== t.type)
-        report(
-          keyOf(at(t), 'type'),
-          `${at(t).says} is of type ${t.type}, and ${t.placed} of type ${first[0].type}. Give both one type.`,
-        );
-      else first[1].push(t);
-    }
-    return sized;
+  /** The transistor that states the sizes of a second placement, or undefined with a finding. */
+  const firstOf = (t: FilePlaced, all: readonly FileTransistor[]): FileSized | undefined => {
+    const first = all.find((x): x is FileSized => !isPlaced(x) && x.name === t.placed);
+    if (!first)
+      report(
+        keyOf(at(t), 'placed'),
+        `${at(t).says} takes the sizes of ${t.placed}, which is not a transistor with sizes.`,
+      );
+    else if (first.type !== t.type)
+      report(
+        keyOf(at(t), 'type'),
+        `${at(t).says} is of type ${t.type}, and ${t.placed} of type ${first.type}. Give both one type.`,
+      );
+    else return first;
+    return undefined;
   };
 
   /** The blocks of a sheet without a second copy of something that is no block with a sheet. */
@@ -498,31 +488,66 @@ function linesOfFile(
       return isThere;
     });
 
-  const transistorLine = (
-    t: FileSized,
-    seconds: readonly FilePlaced[],
-    index: number,
-  ): TransistorLine => {
-    for (const second of seconds) line<unknown, FileTransistor>(second, IN_LINES.transistor);
-    const placements = [t, ...seconds].map(nodesOf);
-    const nodes = seconds.length ? placements.map((n) => n ?? ({} as DeviceNodes)) : placements[0];
+  /** The lines of the transistors of a sheet, each second placement with a line of its own. */
+  const transistorLines = (all: readonly FileTransistor[], start: number): TransistorLine[] => {
+    const sized = new Map(all.flatMap((t) => (isPlaced(t) ? [] : [[t, sizedLine(t)] as const])));
+    return all.flatMap((t, i): TransistorLine[] => {
+      if (!isPlaced(t)) return [onNodes(t, t, sized.get(t)!, start + i)];
+      line(t, IN_LINES.transistor);
+      const first = firstOf(t, all);
+      if (!first) return [];
+      return [onNodes(t, first, { ...sized.get(first)!, ...sizesOf(first.name) }, start + i)];
+    });
+  };
+
+  /** What a transistor with sizes says about itself, wherever it stands. */
+  const sizedLine = (t: FileSized): TransistorLine => {
     const states = QUANTITIES.filter((q) => t[q] !== undefined).map((q): [string, Statement] => {
       const value = t[q] as Expression;
       if (!STATED.has(q)) later(t, q);
       return [q, { expr: said(value), written: said(value) }];
     });
-    // The current of such a transistor is zero, and only its nodes give the voltage at its gate.
-    const isCapacitor = t.region === 'none' && t.W !== undefined && isDrainOnSource(nodes);
     const [rest] = line<TransistorLine, FileTransistor>(t, IN_LINES.transistor);
+    return { ...rest, states: Object.fromEntries(states), entries: [] };
+  };
+
+  /** A line at the nodes of `t`, which has the sizes of `first`. */
+  const onNodes = (
+    t: FileTransistor,
+    { region, W }: FileSized,
+    says: TransistorLine,
+    index: number,
+  ): TransistorLine => {
+    const nodes = nodesOf(t);
+    // The current of such a transistor is zero, and only its nodes give the voltage at its gate.
+    const isCapacitor = region === 'none' && W !== undefined && isDrainOnSource(nodes);
     return {
-      ...rest,
+      ...says,
+      name: t.name,
       at: index,
       ...(nodes ? { nodes } : {}),
       ...(wiredDiode(nodes) ? { diode: true } : {}),
       ...(isCapacitor ? { capacitor: true } : {}),
-      states: Object.fromEntries(states),
-      entries: [],
     };
+  };
+
+  /** The sheet of a block with the tables that the block gives its transistors. */
+  const withDevices = (b: FileBlock, doc: LinedSheet): LinedSheet => {
+    const { devices = {} } = b;
+    const given = Object.keys(devices).filter((name) => {
+      const line = doc.transistors.find((t) => t.name === name);
+      const place = keyOf(at(b), 'devices', name);
+      if (!line) report(place, `${at(b).says} has no transistor ${name}.`);
+      else if (line.placed !== undefined)
+        report(place, `${name} of ${at(b).says} has the table of ${line.placed}. Give it there.`);
+      return line?.placed === undefined;
+    });
+    if (!given.length) return doc;
+    const transistors = doc.transistors.map((t) => {
+      const name = t.placed ?? t.name;
+      return given.includes(name) ? { ...t, device: devices[name] } : t;
+    });
+    return { ...doc, transistors };
   };
 
   /** What the design must reach, as the lines write both sides. */
@@ -561,11 +586,9 @@ function linesOfFile(
     const levels = expressions(Object.fromEntries(held));
     const required = requiredOf(sheet);
     const axes = params.flatMap(axisOf);
-    const parts = elements.flatMap((e): SheetElement[] => {
-      if (e.kind !== 'unsupported') return line(e, IN_LINES.element);
-      later(e, 'kind');
-      return [];
-    });
+    const parts = elements.flatMap((e): SheetElement[] =>
+      e.kind === 'unsupported' ? [] : line(e, IN_LINES.element),
+    );
     const unsupported = elements.flatMap((e): UnsupportedPart[] =>
       e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes }] : [],
     );
@@ -575,12 +598,11 @@ function linesOfFile(
     const lined = blocks.map((b, i): LinedBlock => {
       const [rest] = line<LinedBlock, FileBlock>(b, IN_LINES.block);
       const passed = b.params && Object.fromEntries(expressions(b.params));
-      const doc = b.ref === undefined ? undefined : copies.get(b.ref);
+      const own = b.ref === undefined ? undefined : copies.get(b.ref);
+      const doc = own && withDevices(b, own);
       return { ...rest, at: i, ...(passed ? { params: passed } : {}), ...(doc ? { doc } : {}) };
     });
-    const transistors = sizedOf(sheet.transistors ?? []).map(([t, seconds], i) =>
-      transistorLine(t, seconds, blocks.length + i),
-    );
+    const transistors = transistorLines(sheet.transistors ?? [], blocks.length);
     const circuit =
       toFind.length +
         levels.length +
@@ -611,7 +633,8 @@ function linesOfFile(
     };
   };
 
-  return { lines: sheetLines(file, isBlock), notYet, notInFile };
+  const lines = sheetLines(file, isBlock);
+  return { lines: isBlock ? lines : withCopies(lines), notYet, notInFile };
 }
 
 /** The length and the width of each transistor in a block. The parent can read them, whatever the block
@@ -645,7 +668,8 @@ export function readSheet(raw: unknown): FileRead {
   return { file: raw as unknown as FileSheet, ...linesOfFile(checked), findings };
 }
 
-/** The lines of a sheet as a part of the sheet that uses it as a block. */
+/** The lines of a sheet as a part of the sheet that uses it as a block. The second copies in it have no
+ *  sheet yet (withCopies), because only the whole circuit says where the first ones stand. */
 export const linesInParent = (file: FileSheet): LinedSheet =>
   linesOfFile(check(file as unknown as Record<string, unknown>), true).lines;
 
@@ -676,7 +700,7 @@ export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined
   const path: (string | number)[] = [];
   let within = file;
   for (const block of sheet.split(PATH_SEP).slice(0, -1)) {
-    const ref = listOf(within, 'blocks')[indexIn(within, 'blocks', block)]?.ref;
+    const ref = refOf(within, listOf(within, 'blocks')[indexIn(within, 'blocks', block)] ?? {});
     const copy = indexIn(within, 'sheets', ref);
     if (copy < 0) return undefined;
     path.push('sheets', copy, 'sheet');

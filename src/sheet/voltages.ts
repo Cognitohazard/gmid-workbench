@@ -153,7 +153,7 @@ export function statementsOf(
     sheet: FlatCircuit['sheets'][number],
     rest: Pick<VoltageStatement, 'kind' | 'tie' | 'label' | 'through'>,
   ): void => {
-    const at = sheet.at;
+    const at = sheet.statedAt;
     const text = typeof src === 'number' ? String(src) : src;
     if (typeof text !== 'string') return;
     const place = `${rest.kind === STATEMENT_KINDS.anchor ? 'level' : 'element'} ${at.path}${rest.tie}`;

@@ -8,7 +8,7 @@
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { lineText, placeLine } from './describe';
-import type { Counted, StructureFinding } from './gate';
+import type { Counted, GateOptions, Origin, StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -70,6 +70,9 @@ export interface StatementCount {
   /** The values to find that only a search can give, and that have no range to search. A range has both of
    *  its ends. */
   readonly noRange: readonly StatementPlace[];
+  /** What nothing gives while a part is not supported, because it follows from the current of the part.
+   *  Each unknown comes with the names of the parts that it follows from. */
+  readonly withheld: ReadonlyMap<string, readonly string[]>;
   /** The unknowns that have no one value until each statement that is missing is there and each one that
    *  is too many is gone, by their ids in the structure of the sheet. A value to pick is one of them. */
   readonly open: ReadonlySet<string>;
@@ -110,13 +113,15 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     ...marked.filter(({ id, p }) => hasRange(p) || all.points.has(id)).map(({ id }) => id),
     ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
   ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
-  const given = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
+  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
+  const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
   const places = under.length ? placesToSet(all, new Set(under)) : [];
   const relations = [...given, ...places];
   const settled = settledIn(relations);
   for (const r of said) if (settled.isOver(r)) conflicts.push(settled.wayFrom(r));
 
+  const missing = places.filter((r) => !settled.isOver(r));
   const { settledBy } = settled;
   const without = new Set<Relation | undefined>([undefined, ...finds, ...places]);
   const noRange = marked.filter(({ id }) => {
@@ -132,27 +137,37 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
   return {
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left: leftToSet(all, places, settled),
+    left: leftToSet(all, stated, places, settled),
     ...foundIn(all, finds, settled),
     noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
+    withheld: withheldFor(all, [...stated, ...missing]),
     open: new Set(decomposeGraph({ unknowns, relations: certain }).under),
   };
 }
 
-/** What the count of a sheet finds, for the gate of its calculation (GateOptions.counted). */
-export function countedIn(sheet: LinedSheet): Counted {
-  const { tooMany, left, found, choices, open } = countStatements(sheet);
+/** What the count tells the gate of the calculation of a sheet. */
+type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted };
+
+/** What the count of a sheet finds, for the gate of its calculation. */
+export function countedIn(sheet: LinedSheet): CountedSheet {
+  const { tooMany, left, found, choices, open, withheld } = countStatements(sheet);
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
-  return {
-    findings: [
-      ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
-      ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
-      ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
-    ],
-    open,
-  };
+  const findings = [
+    ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
+    ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
+    ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
+  ];
+  // What follows from several parts waits on the first of them.
+  const without = new Map([...withheld].map(([id, [part]]) => [id, originOfPart(part)]));
+  return { counted: { findings, open }, without };
 }
+
+/** A part that is not supported, as what a quantity waits on. */
+const originOfPart = (part: string): Origin => {
+  const at = part.lastIndexOf(PATH_SEP) + 1;
+  return { level: part.slice(0, at), name: part.slice(at), isPart: true };
+};
 
 const saidIn = (
   statements: readonly StatementPlace[],
@@ -216,6 +231,56 @@ const unsettled = (form: Poly, fixed: ReadonlyMap<string, number>): Poly =>
  *  this order, statements that disagree on a current are named without the rest of the circuit. */
 const keepFirst = ({ list, key }: StatementPlace): number =>
   list === 'transistors' ? (key === 'id' ? 0 : 2) : 1;
+
+// ---------------------------------------------------------------------------------------------
+// The parts that are not supported
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The unknowns that the currents of the parts would give, each as a relation that counts it as set. Such a
+ * part sets no voltage that the count can rely on, so the voltage of its node is still to set. It gives one
+ * of the other currents at the node, because the currents there add up to zero with its own.
+ */
+function givenByParts(all: Relations, stated: readonly Relation[]): Relation[] {
+  if (!all.unsupported.length) return [];
+  const under = new Set(decomposeGraph(graphOf(stated)).under);
+  const voltages = [...all.nodes].flatMap(([w, { kind }]) =>
+    kind === 'part' && under.has(nodeId(w)) ? [{ id: `v:${w}`, reads: [nodeId(w)], node: w }] : [],
+  );
+  const { matching } = decomposeGraph(graphOf([...stated, ...voltages, ...all.unbalanced]));
+  // No statement can set the voltage of a node in a second copy of a block, so only the part gives it.
+  const byParts = [...voltages.filter(({ node }) => all.ofCopies.has(node)), ...all.unbalanced];
+  const ids = new Set(byParts.map(({ id }) => id));
+  return [...matching].flatMap(([u, id]) => (ids.has(id) ? [{ id: `s:${u}`, reads: [u] }] : []));
+}
+
+/** What `relations` don't give, by the parts at the nodes that it follows from (StatementCount.withheld).
+ *  The parts at a node itself come first. */
+function withheldFor(
+  { unsupported, unbalanced, nodes }: Relations,
+  relations: readonly Relation[],
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (!unsupported.length) return out;
+  const under = new Set(decomposeGraph(graphOf(relations)).under);
+  const readers = new Map<string, Relation[]>();
+  for (const r of relations)
+    for (const u of new Set(r.reads))
+      if (under.has(u)) readers.set(u, [...(readers.get(u) ?? []), r]);
+  for (const { name, nodes: on } of unsupported) {
+    const starts = [
+      ...on.filter((w) => nodes.get(w)?.kind === 'part').map(nodeId),
+      ...unbalanced.flatMap((r) => (on.includes(r.node!) ? r.reads : [])),
+    ].filter((u) => under.has(u));
+    const next = (u: string): string[] =>
+      (readers.get(u) ?? []).flatMap(({ reads }) => reads.filter((x) => under.has(x)));
+    for (const u of reach(starts, next)) {
+      const others = out.get(u) ?? [];
+      out.set(u, starts.includes(u) ? [name, ...others] : [...others, name]);
+    }
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------------------------
 // One too many
@@ -292,10 +357,10 @@ const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: bool
 // ---------------------------------------------------------------------------------------------
 
 /** Where the voltage of a node is stated. Something outside the sheet imposes that of a supply and that of
- *  a gate. At any other node the currents balance, so a voltage there is one that the design must reach. */
+ *  a gate. At any other node, a voltage is one that the design must reach. */
 const placeOfVoltage = ({ kind, sheet, name }: CircuitNode): StatementPlace => ({
   sheet,
-  ...(kind === 'balanced'
+  ...(kind === 'balanced' || kind === 'part'
     ? { list: 'required', name: nodeVoltageName(name) }
     : { list: 'imposed', name }),
 });
@@ -310,11 +375,26 @@ export const voltagePlaces = (sheet: LinedSheet): ReadonlyMap<string, StatementP
   );
 
 /** Each statement that is missing at one of `places`, and each field that is empty. */
-function leftToSet(all: Relations, places: readonly Relation[], settled: Settled): LeftToSet[] {
+function leftToSet(
+  all: Relations,
+  stated: readonly Relation[],
+  places: readonly Relation[],
+  settled: Settled,
+): LeftToSet[] {
   const [missing, spare] = [false, true].map((isSpare) =>
     places.filter((r) => settled.isOver(r) === isSpare),
   );
-  const swaps = spare.map(settled.wayFrom);
+  const swaps = spare.map((r) => {
+    const way = settled.wayFrom(r);
+    if (!all.unsupported.length) return way;
+    // A way through the current of a part that is not supported is none, because nothing gives it.
+    const openWith = (set: readonly Relation[]): number =>
+      decomposeGraph(graphOf([...stated, ...set])).under.length;
+    const open = openWith(missing);
+    return way.filter(
+      (out) => missing.includes(out) && openWith([...missing.filter((x) => x !== out), r]) <= open,
+    );
+  });
   const empty = [
     ...all.open.flatMap(({ id, p, lv }) =>
       p.open === 'empty' ? [{ id, at: placeOfValue(lv, p) }] : [],
@@ -355,8 +435,9 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
     const id = `+:${at.sheet}${at.list}/${at.name}/${at.key}`;
     if (reads.some((u) => under.has(u)) && !out.has(id)) out.set(id, { id, reads, at });
   };
+  // A second placement states nothing of its own.
   const lines = [...all.tree.levels.values()].flatMap((lv) =>
-    lv.line ? [{ lv, line: lv.line }] : [],
+    lv.line && lv.line.placed === undefined ? [{ lv, line: lv.line }] : [],
   );
   const addQuantity = (
     lv: Level,
@@ -382,7 +463,8 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
 
   const addNodes = (kind: NodeKind, isIn = (_wire: string): boolean => true): void => {
     for (const [w, node] of all.nodes)
-      if (node.kind === kind && isIn(w)) add([nodeId(w)], placeOfVoltage(node));
+      if (node.kind === kind && isIn(w) && !all.ofCopies.has(w))
+        add([nodeId(w)], placeOfVoltage(node));
   };
   // A loop gives the voltage of a gate that it drives, and so does a transistor with a known source and
   // a stated gm/ID.
@@ -396,6 +478,7 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
     }),
   ]);
   addNodes('fed');
+  addNodes('part');
   addNodes('gates', (w) => !given.has(w));
   addEach('id');
   addNodes('gates', (w) => given.has(w));

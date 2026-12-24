@@ -109,6 +109,7 @@ const held = (over: Partial<SizedNetlist>, ...nodes: string[]) =>
   loopsOf(
     {
       ...STAGES,
+      unsupported: [],
       feedback: nodes.map((wire) => ({ wire, input: 'in' })),
       ...over,
     } as SizedNetlist,
@@ -147,6 +148,11 @@ describe('the direction of a loop', () => {
     const [first, second] = STAGES.devices;
     const devices = [first, { ...second, quantities: { gm: 1e-3 } }];
     expect(held({ devices }, 'inv')[0].move).toEqual({ unknown: 'the result has no gds of M2' });
+  });
+
+  it('is not known where the circuit has a part that is not supported', () => {
+    const unsupported = [{ name: 'Q1', nodes: ['fol', 'inv', 'gnd'] }];
+    expect(held({ unsupported }, 'inv')[0].move).toEqual({ unknown: 'Q1 is not supported' });
   });
 });
 

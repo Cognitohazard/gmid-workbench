@@ -5,27 +5,13 @@
 
 import { isSupply, type PlacedTransistor } from '@gmid/circuit-drawing';
 import { nodeRules } from '../balances';
-import { flatCircuit, wireOk, type FlatCircuit } from '../flat';
+import { flatCircuit, transistorsOf } from '../flat';
 import type { LinedSheet } from '../lines';
 import { treeOf } from '../structure';
 import { GROUND } from '../types';
 import { namesIn } from './entries';
 import type { FileElement, FileSheet } from './form';
 import { freeName } from './typed';
-
-/** The transistors of a circuit whose type is known, each placement of one apart. */
-export const transistorsOf = ({ devices }: FlatCircuit): PlacedTransistor[] =>
-  devices.flatMap(({ line: { polarity }, wires }) =>
-    polarity ? wires.map((nodes) => ({ polarity, nodes })) : [],
-  );
-
-/** The nodes of the parts that have no law here. Such a part can bring a current. */
-const nodesOfUnsupported = ({ sheets }: FlatCircuit): Set<string> =>
-  new Set(
-    sheets.flatMap(({ doc: { unsupported = [] }, rename }) =>
-      unsupported.flatMap(({ nodes }) => Object.values(nodes).filter(wireOk).map(rename)),
-    ),
-  );
 
 /**
  * Whether a current into a node sets the gate voltage of the transistor that carries it, as at the input of
@@ -58,7 +44,8 @@ export function isMirrorInput(node: string, transistors: readonly PlacedTransist
 export function biasSources(file: FileSheet, lines: LinedSheet): Omit<FileElement, 'value'>[] {
   const flat = flatCircuit(treeOf(lines).levels.values());
   const transistors = transistorsOf(flat);
-  const unknown = nodesOfUnsupported(flat);
+  // A part that is not supported can bring a current.
+  const unknown = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
   const taken = new Set([...namesIn(file, 'part'), ...namesIn(file, 'value')].map(String));
   return [...nodeRules(flat, () => 1)].flatMap(([node, { currents, rule }]) => {
     if (rule !== 'fed' || unknown.has(node) || isSupply(node, transistors)) return [];
