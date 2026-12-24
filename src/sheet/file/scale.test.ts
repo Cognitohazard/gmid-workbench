@@ -18,7 +18,10 @@ describe('the scale of an expression', () => {
     ['dB', ['A', 'A - 3', '-A', 'A - dB(new)', '2*A', 'A/2', 'min(A, dB(x))', 'x > 1 ? A : 20']],
     ['deg', ['deg(atan(x))', '180 - deg(x)', '180 - (phi + deg(x))']],
     ['rad', ['atan(x)', 'pi/2 - atan(x) - atan(new)']],
-    ['plain', ['2', 'x', 'M1.gm*x', '10^(A/20)', 'log10(x)', '3*log10(x)', 'A > 3', 'V(out)']],
+    [
+      'plain',
+      ['2', 'x', 'M1.gm*x', '10^(A/20)', 'log10(x)', '3*log10(x)', 'A > 3', 'V(out)', 'C(out)'],
+    ],
     ['plain', ['x + pi', 'sqrt(A)', 'not x', 'constructor(x)', 'constructor*2', 'x^2']],
     // Nothing defines `new` yet, or the scale is not known.
     [undefined, ['new', '2*new', 'x + new', 'new*x', 'max(new, x)', 'atan(x)*180/pi', 'A*x']],

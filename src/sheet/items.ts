@@ -3,7 +3,7 @@
 // and the names it withheld, its checks, and its blocks' own lists under their names.
 
 import { checkUnit } from './labels';
-import { DERIVED_FORMS } from '../derive';
+import { DERIVED_FORMS, type FallbackNote } from '../derive';
 import { BASE_KEYS, SLOPES_OF_GM } from '../namespace';
 import {
   CHECK_OPS,
@@ -50,6 +50,7 @@ import {
   asLines,
   assignments,
   belowOf,
+  inNamesOfSheet,
   isLine,
   isUnsupported,
   leastHeadroomsOf,
@@ -62,9 +63,10 @@ import {
   type TransistorLine,
 } from './lines';
 import { expressionSites } from './sites';
-import { partsOf, reach, treeOf, type NameMeaning, type SheetTree } from './structure';
+import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
 import { expressionProblem, problemAt, unitsNotChecked } from './units';
 import { widthsNotChecked } from './widths';
+import { fallbacksBehind } from './calculated';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -90,6 +92,7 @@ import {
   verdictOf,
   withSimplifiedProof,
   type AtEnd,
+  type Attributes,
   type RunPoint,
   type SheetVerdict,
   type SizedVerdict,
@@ -310,6 +313,12 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         : onOf(written, ref),
     ];
   };
+  /** A value or an equation that has a number, with the lesser forms that it reads itself. */
+  const okValue = (name: string, expr: string | undefined): Item => ({
+    ...{ kind: 'value', path: [], name, status: 'ok' },
+    ...lesserForms('value', fallbacksBehind(res.calculated, namesOf(expr))),
+  });
+
   // One item for each name, so a name declared twice, which the structure gate withholds, is one
   // item.
   const listed = new Set<string>();
@@ -346,13 +355,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     void calculated.set(ref.name, () =>
       reading.noNumber(ref, [expr], () =>
         withSyntax(
-          valueCause(
-            `${what} "${ref.name}"`,
-            ref.name,
-            res.warnings,
-            reading.undeclared(expr),
-            reading.evidence([expr]),
-          ),
+          valueCause(`${what} "${ref.name}"`, ref.name, expr, res.warnings, reading),
           ref,
           at,
         ),
@@ -461,7 +464,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
             }
           : {}),
       });
-    } else out.push({ kind: 'value', path: [], name: p.name, status: 'ok' });
+    } else out.push(okValue(p.name, p.expr));
   }
 
   // The device.
@@ -482,18 +485,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         ? {
             ...ref,
             status: 'ok',
-            ...(s.fallbacks?.length
-              ? {
-                  attributes: {
-                    kind: 'device',
-                    fallbacks: s.fallbacks.map((f) => ({
-                      quantity: f.quantity,
-                      missing: f.missing,
-                      form: f.form,
-                    })),
-                  },
-                }
-              : {}),
+            ...lesserForms('device', s.fallbacks),
           }
         : on
           ? { ...ref, status: 'withheld', on }
@@ -509,7 +501,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
   for (const e of equations) {
     if (again(e.name)) continue;
     if (Number.isFinite(res.values[e.name])) {
-      out.push({ kind: 'value', path: [], name: e.name, status: 'ok' });
+      out.push(okValue(e.name, e.expr));
       continue;
     }
     const ref: ItemRef = { kind: 'value', path: [], name: e.name };
@@ -522,7 +514,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     // about, and withheld on what it reads otherwise.
     const about = res.structure?.find((q) => q.relations.includes(e.name));
     calculated.set(e.name, () =>
-      isBelow ||
+      (isBelow && !res.structure?.length) ||
       (sheetWritten?.status === 'failed' &&
         sheetWritten.cause.kind === 'not-determined' &&
         sheetWritten.cause.data.structure)
@@ -634,11 +626,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         Number.isFinite(r.rhsValue)
           ? reading.onTransistor(ref, r.transistor.split(PATH_SEP))
           : reading.noNumber(ref, [min], () =>
-              withSyntax(
-                valueCause(id, id, res.warnings, reading.undeclared(min), reading.evidence([min])),
-                ref,
-                at,
-              ),
+              withSyntax(valueCause(id, id, min, res.warnings, reading), ref, at),
             ),
       );
       continue;
@@ -702,6 +690,15 @@ function problemIn(at: At, expr: string, place?: SheetPlace): SyntaxProblem | un
     : problemAt(place.tree, expr, place.path, false);
 }
 
+/** The attributes of an item that is ok and that reads lesser forms. */
+const lesserForms = (
+  kind: 'value' | 'device',
+  notes: readonly FallbackNote[] = [],
+): { attributes?: Attributes } => {
+  const fallbacks = notes.map(({ quantity, missing, form }) => ({ quantity, missing, form }));
+  return fallbacks.length ? { attributes: { kind, fallbacks } } : {};
+};
+
 const isRegion = (r: unknown): r is Region => r === 'saturation' || r === 'triode';
 
 /**
@@ -716,6 +713,11 @@ function readerOf(
   find: (ref: ItemRef) => Item | undefined,
 ): {
   undeclared: (expr: string) => string | undefined;
+  /** That no entry declares `name`, with why where it or `other` reads a node. */
+  notDefined: (
+    name: string,
+    other?: string,
+  ) => Pick<CannotEvaluateData, 'name' | 'noNode'> & { why: 'not-defined' };
   evidence: (exprs: readonly string[]) => NoNumberEvidence;
   noNumber: (ref: ItemRef, exprs: readonly string[], cause: () => Cause) => Item;
   onDevice: (ref: ItemRef, cause: () => Cause) => Item;
@@ -763,11 +765,24 @@ function readerOf(
           : undefined;
     // A name that has no number though what it stands for has one is a quantity of the device.
     if (i && i.status !== 'ok') return i;
+    if (kind === 'capacitance') return behindNode(n) ?? tracedBy(n);
     const block = splitProvide(n)?.[0];
     if (block && isPart(sheet, block)) return find({ kind: 'part', path: [], name: block });
     return (
       tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
     );
+  };
+  /** What leaves a capacitor of this sheet without a value, where it is on the node that `n` reads. */
+  const behindNode = (n: string): Item | undefined => {
+    const parts = res.calculated?.find((c) => c.name === n)?.parts ?? [];
+    const here = parts.filter(
+      (p) => !p.terminals && p.value === undefined && p.of === path + p.of.split(PATH_SEP).at(-1),
+    );
+    return here
+      .flatMap((p) => namesOf(p.term))
+      .filter((name) => name !== n)
+      .map(itemOfName)
+      .find((i) => i && i.status !== 'ok');
   };
   const dependency = (i: Item): WithheldOn =>
     i.status === 'failed'
@@ -775,12 +790,26 @@ function readerOf(
       : i.status === 'withheld' && i.on[0]
         ? i.on[0]
         : { kind: i.kind, path: i.path, name: i.name, cause: 'cannot-evaluate' };
-  const undeclared = (expr: string): string | undefined => namesOf(expr).find((n) => !declared(n));
+  // The line of a transistor in a sheet file is in the names of that sheet, not in those of its table.
+  const around = isLine(sheet) && inNamesOfSheet(sheet) ? sheetOf(path.slice(0, -1)) : undefined;
+  const undeclared = (expr: string): string | undefined =>
+    around === undefined
+      ? namesOf(expr).find((n) => !declared(n))
+      : tree.undefinedIn(expr, around)[0];
   const has = (n: string): boolean => Number.isFinite(res.values[n]);
+  /** The column that the table of a transistor lacks for the capacitance of a node, and the
+   *  transistor. */
+  const lackingOn = (n: string): { name: string; by: ItemRef } | undefined => {
+    const of = res.calculated?.find((c) => c.name === n)?.parts.find((p) => p.lacks !== undefined);
+    if (of?.lacks === undefined) return undefined;
+    const at = of.of.startsWith(path) ? of.of.slice(path.length) : of.of;
+    return { name: of.lacks, by: { kind: 'device', path: at.split(PATH_SEP), name: OWN_DEVICE } };
+  };
   /** The column a sized device's table lacks for the quantity `n` names, and for a block's device
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
     const { kind, name, blocks } = meaning(n);
+    if (kind === 'capacitance') return lackingOn(n);
     // A read calculates a slope of gm, so a table lacks no column for it.
     if (SLOPES_OF_GM.has(name)) return undefined;
     if (!blocks.length) {
@@ -808,6 +837,11 @@ function readerOf(
   };
   return {
     undeclared,
+    notDefined: (name, other = name) => ({
+      why: 'not-defined',
+      name,
+      ...tree.noNodeIn([name, other], path),
+    }),
     evidence: (exprs) => {
       const missing = [...new Set(exprs.flatMap(namesOf))].filter(
         (n) => !has(n) && !(isConstantName(n) && !(n in res.values)),
@@ -1034,10 +1068,10 @@ function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 
   // A withheld item: what it waits on, resolved in turn, as the parent names it. A chain is
   // followed as far as the list goes, never round a loop.
   if (hit.status === 'withheld' && hit.on[0] && fullName(hit.on[0]) !== name) {
-    // This sheet waits on its own parent, whose items are not in this list.
+    // An item of this sheet waits on the sheet around it, whose items are not in this list.
     const [on] = hit.on;
     const isNamed = fromOf(on) !== undefined;
-    if (ownSheet(hit) && on.frame === 'parent' && !isNamed) return on;
+    if (!hit.path.length && on.frame === 'parent' && !isNamed) return on;
     const { frame: _frame, inputs: _inputs, ...next } = on as WithheldOn & { inputs?: unknown };
     if (depth >= items.length) return on;
     return resolveOn(items, isNamed ? on : (next as WithheldOn), path, depth + 1);
@@ -1067,7 +1101,7 @@ function splitCheckText(
 }
 
 /** What an expression that gives no number reads (readerOf). */
-type Reading = Pick<ReturnType<typeof readerOf>, 'undeclared' | 'evidence'>;
+type Reading = Pick<ReturnType<typeof readerOf>, 'undeclared' | 'notDefined' | 'evidence'>;
 
 /** What leaves an expression without a number where every item it reads is ok, as data: a column
  *  the table of a device it reads lacks, the names it reads that have no number, with the end of the
@@ -1092,24 +1126,25 @@ function missingColumn(key: string, has: (name: string) => boolean): string | un
 }
 
 /** Why an equation, a param that its relation gives or the limit of a least headroom has no number, from
- *  what its evaluation found: a syntax error, a name it reads that no entry declares (that name, as
- *  data), or what leaves it without a number. `where` is what the evaluation calls it. */
+ *  what the evaluation of `expr` found: a syntax error, a name it reads that no entry declares (that
+ *  name, as data), or what leaves it without a number. `where` is what the evaluation calls it. */
 function valueCause(
   where: string,
   name: string,
+  expr: string,
   warnings: readonly QAWarning[],
-  undeclared: string | undefined,
-  evidence: NoNumberEvidence,
+  reading: Reading,
 ): Cause {
   const parse = warnings.find((w) => w.severity === 'error' && w.location === where);
   if (parse)
     return { kind: 'cannot-evaluate', data: { why: 'syntax', name, reason: parse.message } };
+  const undeclared = reading.undeclared(expr);
   if (undeclared !== undefined)
-    return { kind: 'cannot-evaluate', data: { why: 'not-defined', name: undeclared, reason: '' } };
+    return { kind: 'cannot-evaluate', data: { reason: '', ...reading.notDefined(undeclared) } };
   const nonFinite = warnings.find((w) => w.rule === 'sheet-nonfinite' && w.location === name);
   return {
     kind: 'cannot-evaluate',
-    data: { name, reason: nonFinite?.message ?? '', ...evidence },
+    data: { name, reason: nonFinite?.message ?? '', ...reading.evidence([expr]) },
   };
 }
 
@@ -1168,7 +1203,7 @@ function requirementCause(
       name: r.id,
       reason: r.detail ?? '',
       ...(undeclared !== undefined
-        ? { why: 'not-defined' as const, name: undeclared }
+        ? reading.notDefined(undeclared, sides.rhs)
         : region || !failing.length
           ? { why: 'not-finite' as const }
           : reading.evidence(failing)),
@@ -1256,9 +1291,14 @@ function deviceCause(
       data: syntax
         ? { why: 'syntax', name: s.given, reason, given, syntax: { expression, ...syntax } }
         : undeclared !== undefined
-          ? { why: 'not-defined', name: undeclared, reason, given }
+          ? { reason, given, ...reading.notDefined(undeclared) }
           : { name: s.given, reason, ...reading.evidence([expression]), given },
     };
+  }
+  if (s?.given !== undefined && s.unread) {
+    const given = { quantity: s.given, expression: '' };
+    const data = { why: 'not-finite', name: s.given, reason, given, notFinite: s.unread } as const;
+    return { kind: 'cannot-evaluate', data };
   }
   return { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'givens', reason } };
 }
@@ -1618,6 +1658,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
   'sheet-channel-capacitance': 'never-an-error',
+  'sheet-node-capacitance': 'never-an-error',
   'sheet-flicker-slope': 'never-an-error',
   'sheet-gm-slope': 'never-an-error',
   'sheet-undeclared': 'never-an-error',

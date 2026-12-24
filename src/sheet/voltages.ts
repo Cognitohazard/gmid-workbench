@@ -5,7 +5,7 @@
 // is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
 import { REF, placedName, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
-import { axisPoly, givenPlace, sourceOf, type Forms } from './forms';
+import { axisPoly, givenPlace, sourceOf, typedOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
 import type { Level } from './structure';
@@ -67,15 +67,24 @@ export interface VoltageStatement {
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 
-/** The two nodes of a statement in the order of their names. */
-const pairOf = ({ a, b }: VoltageStatement): [string, string] => (cmp(a, b) <= 0 ? [a, b] : [b, a]);
+/** An order of statements that does not follow the order of the file: by their two nodes, and then by
+ *  what states them. `rankOf` gives what a node and a part are compared by, which is else their name. */
+export const statementOrder =
+  (rankOf?: (id: string) => string) =>
+  (x: VoltageStatement, y: VoltageStatement): number => {
+    const [[xa, xb], [ya, yb]] = [x, y].map(({ a, b }) =>
+      [a, b].map((w) => (rankOf ? rankOf(nodeId(w)) : w)).sort(cmp),
+    );
+    const [xp, yp] = [x, y].map(({ terminal, through }) => {
+      const id = terminal ? `d:${terminal.path}` : through;
+      return rankOf && id ? rankOf(id) : '';
+    });
+    const byNodes = cmp(xa, ya) || cmp(xb, yb) || x.kind - y.kind;
+    return byNodes || cmp(xp, yp) || cmp(x.inst, y.inst) || cmp(x.tie, y.tie);
+  };
 
-/** An order of statements that does not follow the order of the file. */
-export function byStatement(x: VoltageStatement, y: VoltageStatement): number {
-  const [xa, xb] = pairOf(x);
-  const [ya, yb] = pairOf(y);
-  return cmp(xa, ya) || cmp(xb, yb) || x.kind - y.kind || cmp(x.inst, y.inst) || cmp(x.tie, y.tie);
-}
+/** The order of statements by the names of what they are about. */
+export const byStatement = statementOrder();
 
 /** The term of a form that stands for the current of a component. */
 export const currentTerm = (label: string): string => `I(${label})`;
@@ -112,7 +121,6 @@ export function statementsOf(
   };
   for (const dev of flat.devices) {
     const { line, at, name } = dev;
-    const { states } = line;
     const signs = signsAt(dev);
     if (!signs) continue;
     // The nodes alone give a voltage that such a line doesn't state.
@@ -123,7 +131,7 @@ export function statementsOf(
     const drain = line.diode === true ? 'vgs' : 'vds';
     dev.wires.forEach((n, i) => {
       const state = (a: string, pair: TerminalPair, key: string, sign: 1 | -1): void => {
-        const src = states[key]?.written;
+        const src = typedOf(line, key, axis);
         if (isOpen && (pair === 'gs' ? false : src === undefined || line.diode)) return;
         say({
           a,
@@ -204,6 +212,9 @@ export interface Written {
 
 /** The unknown that stands for the voltage of a node. */
 export const nodeId = (wire: string): string => `n:${wire}`;
+
+/** The unknown that stands for the capacitance of a node. The relation of a solved value has the letter `c`. */
+export const capacitanceId = (wire: string): string => `C:${wire}`;
 
 /** The value that a search gives a node, by its path in the tree. */
 const SEARCHED_NODE = /^(.*)V\((\w+)\)$/;

@@ -153,6 +153,7 @@ const MISTAKES: readonly {
   { line: 'M8 = 3', says: 'M8 is a transistor.' },
   { line: 'M1.gm = 3', says: 'Type it in the row of M1.' },
   { line: 'V(VOUT) = 1.5', says: 'Type the voltage at the node.' },
+  { line: 'C(VOUT) = 1p', says: 'The tool adds up the capacitance of a node.' },
   { line: 'CL = 10 pF', says: 'CL is 4.7 µF already.', button: 'use 10 pF' },
 ];
 

@@ -87,8 +87,10 @@ export type Balance =
   | { readonly ratio: Product }
   | { readonly width: { readonly W: string; readonly form: Poly } };
 
-/** The golden ratio. The parts of its multiples after the point are spread evenly. */
-const GOLDEN = (1 + Math.sqrt(5)) / 2;
+/** A number between 1 and 2 for each whole number. No sum of them, each with a rational factor, is zero,
+ *  because the sines of the whole numbers are linearly independent. Two currents that are not equal
+ *  therefore never cancel. */
+const unrelated = (n: number): number => (3 + Math.sin(n)) / 2;
 
 /** The row that says that a current or a width is a sum of other ones. */
 const givenAs = (id: string, sum: Row): Row => new Map([...sum, [id, negative(ONE)]]);
@@ -132,6 +134,8 @@ export class FlowSystem {
     laws: readonly Poly[],
     private readonly lines: readonly SizedLine[],
     private readonly ids: ReadonlyMap<string, string>,
+    /** What two currents or widths are compared by, where either could be given. */
+    private readonly rankOf: (id: string) => string = (id) => id,
   ) {
     this.laws = laws.map((row) => new Map([...row].map(([id, c]) => [id, productOf([], c)])));
     this.widths = new Set(lines.map((l) => l.W));
@@ -234,16 +238,17 @@ export class FlowSystem {
         return sum && [...sum.values()].some((c) => c.k < 0) ? [[id, sum] as const] : [];
       }),
     );
+    const balance = (row: Row): Balance => {
+      const whole = row.size === 2 ? this.put(row, differences) : row;
+      return { currents: plainRow(isPlain(whole) ? whole : row) };
+    };
     const says: { readonly row?: Row; readonly own: Balance }[] = [
       ...[...tabled].map(([id, sum]) => {
         const row = givenAs(id, sum);
         const ratio = times(this.valueOf(sum), productOf([id]), -1);
-        return { row, own: isPlain(row) ? { currents: plainRow(row) } : { ratio } };
+        return { row, own: isPlain(row) ? balance(row) : { ratio } };
       }),
-      ...this.laws.map((row) => {
-        const whole = row.size === 2 ? this.put(row, differences) : row;
-        return { row, own: { currents: plainRow(isPlain(whole) ? whole : row) } };
-      }),
+      ...this.laws.map((row) => ({ row, own: balance(row) })),
       ...this.lines.flatMap((l) =>
         l.width && !isTied(l)
           ? [{ row: this.equal(l.W, l.width, all)[0], own: { width: { W: l.W, form: l.width } } }]
@@ -299,7 +304,7 @@ export class FlowSystem {
     const held = this.solve([...this.laws, ...widths, ...typed], (x) => this.rank(x, all));
     const point = new Map<string, number>();
     const valueOf = (x: string): number => {
-      if (!point.has(x)) point.set(x, 1 + (((point.size + 1) * GOLDEN) % 1));
+      if (!point.has(x)) point.set(x, unrelated(point.size + 1));
       return point.get(x)!;
     };
     for (const [x, row] of held) point.set(x, this.sums.slopesOf(this.valueOf(row), valueOf).value);
@@ -312,7 +317,7 @@ export class FlowSystem {
   /** The order in which a row gives one of its values: one that is not known, then a width, so that what
    *  stays is a known current. */
   private rank(x: string, known: Known): string {
-    return `${known.has(x) ? 1 : 0}${this.widths.has(x) ? 0 : 1}${x}`;
+    return `${known.has(x) ? 1 : 0}${this.widths.has(x) ? 0 : 1}${this.rankOf(x)}`;
   }
 
   /** The rows of the transistors, and those of the currents that something gives already. */

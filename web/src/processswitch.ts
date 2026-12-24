@@ -41,7 +41,7 @@ import {
   type SheetDoc,
 } from '@gmid/mostab-core';
 import { bindingOfDevice } from './families';
-import { deviceAt, devicesNamed, type PartPath } from './parts';
+import { devicesNamed, type PartPath } from './parts';
 import { storedKey } from './storage';
 
 /** A process on the bench: its grouping key (normalized) and its name as the tables spell it. */
@@ -395,7 +395,7 @@ export function outsideValues(
   );
   for (const r of typedAxisReads(doc)) {
     if (out.some((o) => o.param === r.param)) continue;
-    const t = tableFor(deviceAt(doc, r.path));
+    const t = tableFor(r.device);
     const value = values.get(r.param);
     const span = t ? axisSpan(t, r.axis) : undefined;
     if (!t || !span || value === undefined || onSpan(value, span)) continue;

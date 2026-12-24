@@ -550,7 +550,7 @@
         {field}
         {under}
         {below}
-        {valueFor}
+        numberFor={values.numberFor}
         resultFor={values.resultFor}
         onChange={make}
         {onGo}
@@ -558,7 +558,16 @@
     </section>
     <section class="equations" aria-label="Equations">
       <h3><span>Equations {@render tableError?.('equations')}</span></h3>
-      <Equations {file} {rows} {field} {under} {below} {valueFor} onChange={make} />
+      <Equations
+        {file}
+        {rows}
+        {field}
+        {under}
+        {below}
+        {valueFor}
+        numberFor={values.numberFor}
+        onChange={make}
+      />
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>

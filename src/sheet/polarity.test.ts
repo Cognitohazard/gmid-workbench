@@ -69,6 +69,17 @@ describe('a block that declares its channel type and names no device', () => {
     );
   });
 
+  it('is withheld with what is inside it, and only the block is named', () => {
+    // Each cascode of this amplifier is a block with a bias transistor of its own type in it.
+    const amp = sheet('multistage/fd-telescopic-ota.json');
+    const several: Record<string, DeviceTable> = { nch: nmos, pch: pmos, pch_lvt: pmos2 };
+    for (const tables of [{ nch: nmos }, several]) {
+      const res = runSheet(amp, nmos, resolver(tables), REFS);
+      expect(res.blocks?.find((b) => b.name === 'cbp')).toMatchObject({ provides: {}, checks: [] });
+      expect(mismatches(res.warnings)).toBe(0);
+    }
+  });
+
   it('is sized on its parent’s table, as before, where the caller does not say which devices are loaded', () => {
     // A script that passes no byPolarity, the goldens' runs among them, keeps today's behaviour.
     const plain = Object.assign((b: string) => ({ nch: nmos, pch: pmos })[b], {}) as DeviceResolver;

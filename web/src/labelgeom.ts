@@ -17,6 +17,10 @@ export function drawnPath(ps: number[]): DrawnPath {
   return b;
 }
 
+/** Whether two boxes share ground. */
+export const boxesMeet = (a: LabelBox, b: LabelBox): boolean =>
+  a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
 /** Whether a drawn line crosses or enters a box. */
 export function pathHitsBox(p: DrawnPath, b: LabelBox): boolean {
   if (p.x1 < b.x0 || p.x0 > b.x1 || p.y1 < b.y0 || p.y0 > b.y1) return false;
@@ -173,6 +177,105 @@ export function nearestClearSpot(
     }
   }
   return best;
+}
+
+/** The gap between a name and the end of its own curve, and the least gap to any other line, in CSS px.
+ *  A name that stands diagonally off its end is 4.2 px away, so its own curve is always the nearest. */
+const OWN_GAP = 3;
+const OTHER_GAP = 5;
+
+/** A curve whose name wants a place: its two ends, the width of the name, and the line that it is among
+ *  the drawn paths. `own` marks the curve that stands out from the others. Canvas pixels. */
+export interface NamedCurve {
+  line: number;
+  width: number;
+  own: boolean;
+  left: { x: number; y: number };
+  right: { x: number; y: number };
+}
+
+/**
+ * Places for the names of a family of curves that look alike. A name touches one end of its curve, beside
+ * it, above it or below it, and every other line is farther away, so the place alone tells which curve the
+ * name belongs to. The names go to the side of the plot where more of them find such a place, and the rest
+ * to the other side. A name with no such place is null. Where fewer than half of the other curves get
+ * a name, the ends do not separate them, and none of those names is placed. `room` is where names can
+ * stand, and `taken` is ground that is in use. Canvas pixels.
+ */
+export function namesAtEnds(
+  curves: readonly NamedCurve[],
+  ground: {
+    paths: readonly (DrawnPath & { line?: number })[];
+    taken: readonly LabelBox[];
+    room: LabelBox;
+    dpr: number;
+  },
+): ({ box: LabelBox; side: 'left' | 'right' } | null)[] {
+  const { paths, room, dpr } = ground;
+  const [gap, half] = [OWN_GAP * dpr, 5.5 * dpr];
+  const grown = (b: LabelBox, by: number): LabelBox => ({
+    x0: b.x0 - by,
+    x1: b.x1 + by,
+    y0: b.y0 - by,
+    y1: b.y1 + by,
+  });
+  const distance = (b: LabelBox, p: { x: number; y: number }): number =>
+    Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
+  /** The first clear box that touches the end of a curve on one side. */
+  const boxAt = (
+    c: NamedCurve,
+    side: 'left' | 'right',
+    taken: LabelBox[],
+  ): LabelBox | undefined => {
+    const { x, y } = c[side];
+    const [away, along] = side === 'right' ? [x + gap, x - c.width] : [x - gap - c.width, x];
+    const [above, below] = [y - gap - half, y + gap + half];
+    const places: [number, number][] = [
+      [away, y],
+      [away, above],
+      [away, below],
+      [along, above],
+      [along, below],
+    ];
+    return places
+      .map(([x0, yc]) => ({ x0, x1: x0 + c.width, y0: yc - half, y1: yc + half }))
+      .find((b) => {
+        // The coloured name of the curve that stands out only has to be nearer to its own curve.
+        const apart = c.own ? distance(b, c[side]) + dpr / 2 : OTHER_GAP * dpr;
+        return (
+          b.x0 >= room.x0 &&
+          b.x1 <= room.x1 &&
+          b.y0 >= room.y0 &&
+          b.y1 <= room.y1 &&
+          !taken.some((t) => boxesMeet(t, b)) &&
+          !paths.some((p) => pathHitsBox(p, grown(b, p.line === c.line ? dpr : apart)))
+        );
+      });
+  };
+  // The curve that stands out is named first, because its name matters most.
+  const order = curves.map((_, k) => k).sort((a, b) => +curves[b].own - +curves[a].own || a - b);
+  const placeFrom = (
+    sides: readonly ('left' | 'right')[],
+  ): { at: ReturnType<typeof namesAtEnds>; first: number } => {
+    const taken = [...ground.taken];
+    const at: ReturnType<typeof namesAtEnds> = curves.map(() => null);
+    let first = 0;
+    for (const side of sides) {
+      for (const k of order) {
+        const box = at[k] ? undefined : boxAt(curves[k], side, taken);
+        if (!box) continue;
+        at[k] = { box, side };
+        taken.push(box);
+        if (side === sides[0]) first++;
+      }
+    }
+    return { at, first };
+  };
+  const [right, left] = [placeFrom(['right', 'left']), placeFrom(['left', 'right'])];
+  const { at } = left.first > right.first ? left : right;
+  const others = curves.flatMap((c, k) => (c.own ? [] : [at[k]]));
+  const separate = 2 * others.filter((a) => a).length >= others.length;
+  return at.map((a, k) => (separate || curves[k].own ? a : null));
 }
 
 /**

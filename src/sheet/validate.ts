@@ -17,7 +17,15 @@ import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
 const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
-import { LOGIC_WORDS, createEngine, namesOf, nodeVoltageName, refusal, scalarScope } from '../expr';
+import {
+  LOGIC_WORDS,
+  createEngine,
+  namesOf,
+  nodeCapacitanceName,
+  nodeVoltageName,
+  refusal,
+  scalarScope,
+} from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, lineText, meantSlope, structureMessage } from './describe';
@@ -464,12 +472,19 @@ function refusalText(r: LevelRefusal): string {
       return `it reads a quantity of ${deviceName(r.device)}, and a node voltage derived from a device is never imposed`;
     case 'node':
       return `it reads ${nodeVoltageName(r.node)}, and an imposed voltage reads typed values only`;
+    case 'capacitance':
+      return `it reads ${nodeCapacitanceName(r.node)}, and an imposed voltage reads typed values only`;
     case 'equation':
       return `it reads equation "${r.name}"`;
     case 'analysis':
       return `it reads analysis "${r.name}"`;
   }
 }
+
+/** Those of `names`, which resolve to nothing, that refuse an expression. The count of the statements of
+ *  a sheet file names each of them, and the rest of the circuit is still calculated. */
+const unresolvedIn = (tree: SheetTree, names: readonly string[]): readonly string[] =>
+  tree.isFromFile ? [] : names;
 
 /** An expression with its whitespace removed — how an imposed level is compared with a hold. */
 export const spelled = (e: string): string => e.replace(/\s+/g, '');
@@ -526,12 +541,15 @@ export function levelEligibility(
 function levelReasons(tree: SheetTree, path: string, expr: string): LevelRefusal[] {
   const isAnalysis = analysesOf(tree);
   const unknown = (names: readonly string[]): LevelRefusal[] =>
-    names.map((name) => ({ reason: isAnalysis(name) ? 'analysis' : 'unresolved', name }));
+    unresolvedIn(tree, names).map((name) => ({
+      reason: isAnalysis(name) ? 'analysis' : 'unresolved',
+      name,
+    }));
   const reasonsOf = (id: string): LevelRefusal[] => {
     const { kind, path: at, name } = partsOf(id);
     if (kind === 'equation') return [{ reason: 'equation', name: at + name }];
     if (kind === 'device') return [{ reason: 'device', device: blockPath(at) }];
-    if (kind === 'node') return [{ reason: 'node', node: at + name }];
+    if (kind === 'node' || kind === 'capacitance') return [{ reason: kind, node: at + name }];
     const passed = tree.passed(id);
     if (passed) {
       const loop = tree.graph.cycles.find((c) => c.includes(id) && c.every((x) => tree.passed(x)));
@@ -576,11 +594,12 @@ export function configEligibility(
   expr: string,
 ): string[] {
   const { roots, unresolved, cycles, crossings } = exprProvenance(doc, level, expr);
+  const tree = treeOf(asLines(doc));
   const reasons: LevelRefusal[] = [
     ...(['solved', 'hold', 'unclassified'] as const).flatMap((cls) =>
       roots[cls].map((name) => ({ reason: 'class' as const, name, cls })),
     ),
-    ...unresolved.map((name) => ({ reason: 'unresolved' as const, name })),
+    ...unresolvedIn(tree, unresolved).map((name) => ({ reason: 'unresolved' as const, name })),
     ...cycles.map(({ via }) => ({ reason: 'cycle' as const, via })),
     ...crossings.device.map((device) => ({ reason: 'device' as const, device })),
     ...crossings.analysis.map((name) => ({ reason: 'analysis' as const, name })),
@@ -597,7 +616,8 @@ export function configEligibility(
  */
 function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): string[] {
   const p = exprProvenance(doc, level, expr);
-  const { levels } = treeOf(doc);
+  const tree = treeOf(doc);
+  const { levels } = tree;
   /** Whether a name is read from a block whose sheet is missing, which is reported for the block. */
   const isMissing = (name: string): boolean => {
     const own = name.lastIndexOf(PATH_SEP) + 1;
@@ -606,7 +626,7 @@ function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): s
     return members.some((m) => m.name === of && !belowOf(m));
   };
   return [
-    ...p.unresolved.flatMap((name) =>
+    ...unresolvedIn(tree, p.unresolved).flatMap((name) =>
       isMissing(name) ? [] : [refusalText({ reason: 'unresolved', name })],
     ),
     ...p.crossings.analysis.map((name) => refusalText({ reason: 'analysis', name })),
@@ -741,7 +761,8 @@ function treeNodesProblems(doc: LinedSheet): QAWarning[] {
       config(
         e?.value,
         `component "${String(e?.name)}" value`,
-        e?.kind === 'C' || idle.has(e?.name),
+        // The search for a value of a sheet file finds each component beside the transistors.
+        sheet.fromFile || e?.kind === 'C' || idle.has(e?.name),
       );
     for (const a of Array.isArray(sheet.analyses) ? sheet.analyses : [])
       config(a?.at, `analysis "${String(a?.name)}" at`);
@@ -1947,7 +1968,8 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
     );
     return out;
   }
-  if (!readable || out.length) return out;
+  // Of a sheet file, the calculation says it (runRangeEnd), and does not calculate the corners.
+  if (!readable || out.length || doc.fromFile) return out;
   // The design point should lie inside its own range: read each axis's ends at the design values.
   const design: Record<string, number> = Object.fromEntries(
     doc.params.filter((p) => Number.isFinite(p.value)).map((p) => [p.name, p.value]),

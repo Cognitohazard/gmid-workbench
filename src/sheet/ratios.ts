@@ -37,7 +37,8 @@ function* setsOf(values: readonly string[], n: number): Generator<string[]> {
 /**
  * Multiplies `ratios`, each of which has to be one, so that each reads as few values as it can. `readsOf`
  * gives the values that a factor reads, and `others` those that each further condition reads. The result
- * says the same as the ratios. A ratio that needs no other one is in it as it came.
+ * says the same as the ratios. A ratio that needs no other one is in it as it came. Equal choices follow
+ * `rankOf`.
  *
  * The smallest set of values comes first for which there are as many conditions that read nothing else.
  * The searches for these values then come first, so their values count as known for the next set.
@@ -46,13 +47,14 @@ export function finest(
   ratios: readonly Product[],
   readsOf: (factor: string) => ReadonlySet<string>,
   others: readonly ReadonlySet<string>[],
+  rankOf = (value: string): string => value,
 ): Product[] {
   const factors = new Map(
     ratios.flatMap(({ of }) => [...of.keys()].map((f) => [f, readsOf(f)] as const)),
   );
-  const values = [
-    ...new Set([...factors.values(), ...others].flatMap((reads) => [...reads])),
-  ].sort();
+  const values = [...new Set([...factors.values(), ...others].flatMap((reads) => [...reads]))].sort(
+    (x, y) => (rankOf(x) < rankOf(y) ? -1 : 1),
+  );
   const known = new Set<string>();
   const done: Product[] = [];
   let left = [...ratios];

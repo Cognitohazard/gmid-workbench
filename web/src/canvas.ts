@@ -187,7 +187,7 @@ export function canvasLooks(
     if (!view || view.state === 'empty') return {};
     const { number } = view;
     const typed = number === undefined ? undefined : { html: escapeHtml(number) };
-    return { value: typed ?? values.numberFor(view) ?? NOT_CALCULATED };
+    return { value: typed ?? values.valueIn(view) ?? NOT_CALCULATED };
   };
 
   /** The messages at the row of a part or a node, each as text. One is empty where its words stand at

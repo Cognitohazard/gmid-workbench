@@ -6,21 +6,24 @@
 // A quantity with no number gives none to what reads it. What stood in the way is read afterwards,
 // from the same order (report.ts). Pure; zero DOM.
 
-import { namesOf, nodeVoltageName } from '../expr';
+import { namesOf, nodeCapacitanceName, nodeVoltageName } from '../expr';
 import { compileExpr, DERIVED_FORMS } from '../derive';
 import { BINDABLE } from '../device';
-import type { CompiledExpr } from '../types';
+import type { CompiledExpr, Scope } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
 import { nodesIn } from './flat';
 import { inNamesOfSheet, isLine, namesProvided, solvedRelation, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import {
+  idOf,
   tarjan,
   widthInvariant,
   type CircuitGraph,
+  type RelationKind,
   type StructureRelation,
   type NameMeaning,
   type SheetTree,
+  type Summand,
 } from './structure';
 import {
   onLoop,
@@ -114,6 +117,13 @@ export interface Order {
     string,
     { readonly lhs: Reading; readonly rhs: Reading; readonly calculated: boolean }
   >;
+  /** What adds up to each capacitance of a node, by its id in the graph. */
+  readonly sums: ReadonlyMap<string, readonly Term[]>;
+}
+
+/** One term of a sum that the engine adds up by itself, with where its values come from. */
+export interface Term extends Summand {
+  readonly reading: Reading;
 }
 
 const ORDERS = new WeakMap<CircuitGraph, Order>();
@@ -156,7 +166,10 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
   /** A line's statement about a quantity, apart from the quantity as the sizing gives it back. */
   const statement = (level: string, name: string): string => `s:${level}${name}`;
 
-  const reading = (src: string, x: StructureRelation): Reading => {
+  const reading = (
+    src: string,
+    x: Pick<StructureRelation, 'level' | 'at' | 'binds' | 'scalars'> & { kind?: RelationKind },
+  ): Reading => {
     const cells = new Map<string, number>();
     const scalars = new Map<string, { level: string; name: string }>();
     const unplaced: string[] = [];
@@ -184,12 +197,25 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
     return { ...from, compiled };
   };
 
+  const termOf = (summand: Summand): Term => {
+    const { charge, said } = summand;
+    if (!charge) return { ...summand, reading: reading(said.expr, { ...said, level: said.at }) };
+    const names = charge.columns;
+    const cells = new Map(names.map((q) => [q, place(said.binds[q])]));
+    const from = { src: said.expr, level: said.at, names, cells, scalars: new Map(), unplaced: [] };
+    const value = ({ resolve }: Scope): number =>
+      charge.of(Object.fromEntries(names.map((q) => [q, resolve(q) as number]))) ?? NaN;
+    const compiled = { src: said.expr, names, calls: new Map(), eval: value };
+    return { ...summand, reading: { ...from, compiled } };
+  };
+
   // What each step reads, before any order.
   const steps = new Map<string, Step>();
   const reads = new Map<string, string[]>();
   const ids = (x: StructureRelation): string[] => Object.values(x.binds ?? {});
   const states = new Map<string, Map<string, number>>();
   const gives = new Map<string, Map<string, number>>();
+  const sums = new Map<string, readonly Term[]>();
   for (const u of graph.unknowns)
     if (u.kind === 'device') {
       let of = gives.get(u.level);
@@ -216,17 +242,19 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
       const r = reading(x.expr as string, x);
       steps.set(s, { kind: 'statement', cell: place(s), level: x.level, name, reading: r });
       reads.set(s, ids(x));
-    } else if (x.expr !== undefined) {
+    } else if (x.expr !== undefined || x.sum) {
       const u = kind.get(id)!;
+      const terms = x.sum?.map(termOf);
+      if (terms) sums.set(id, terms);
       steps.set(id, {
         kind: 'expression',
         id,
         cell: place(id),
         level: u.level,
         name: u.name.slice(u.level.length),
-        reading: reading(x.expr, x),
+        reading: terms ? sumOf(u.name, terms) : reading(x.expr as string, x),
       });
-      reads.set(id, ids(x));
+      reads.set(id, x.sum ? x.reads.slice(1) : ids(x));
     }
   }
   const transistor = (level: string, part: 'whole' | 'point' | 'size'): string => {
@@ -333,7 +361,29 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
     else givenBy.set(step.cell, step);
     if (step.kind === 'statement' && step.also !== undefined) givenBy.set(step.also, step);
   }
-  return { cell, levels: at, steps: order, givenBy, sides };
+  return { cell, levels: at, steps: order, givenBy, sides, sums };
+}
+
+/** The sum of some terms as one expression. Two terms can read the same name in two places of the circuit,
+ *  so each name there has the number of its term before it. */
+function sumOf(src: string, terms: readonly Term[]): Reading {
+  const cells = new Map<string, number>();
+  const scalars = new Map<string, { level: string; name: string }>();
+  const own = (i: number, name: string): string => `${i}:${name}`;
+  terms.forEach(({ reading }, i) => {
+    for (const [n, cell] of reading.cells) cells.set(own(i, n), cell);
+    for (const [n, scalar] of reading.scalars) scalars.set(own(i, n), scalar);
+  });
+  const names = terms.flatMap(({ reading }, i) => reading.names.map((n) => own(i, n)));
+  const unplaced = terms.flatMap(({ reading }) => reading.unplaced);
+  const from = { src, level: '', names, cells, scalars, unplaced };
+  if (terms.some(({ reading }) => reading.literal === undefined && !reading.compiled)) return from;
+  const value = ({ resolve }: Scope): number =>
+    terms.reduce((sum, { reading: { literal, compiled } }, i) => {
+      const of = literal ?? compiled!.eval({ resolve: (n) => resolve(own(i, n)) });
+      return sum + (typeof of === 'number' ? of : NaN);
+    }, 0);
+  return { ...from, compiled: { src, names, calls: new Map(), eval: value } };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -453,7 +503,7 @@ function scopeOf({ tree }: Circuit, level: CircuitLevel): ReadonlyMap<string, Na
       ...level.place.equations.map((e) => e.name),
       ...(isLine(level.at) || !level.at.fromFile
         ? []
-        : [...nodesIn(level.at)].map(nodeVoltageName)),
+        : [...nodesIn(level.at)].flatMap((n) => [nodeVoltageName(n), nodeCapacitanceName(n)])),
     ];
     scope = new Map(names.map((n) => [n, tree.meaning(n, level.path)]));
     known.set(level.path, scope);
@@ -498,6 +548,7 @@ function meant({ of, values, sized, points }: Pass, m: NameMeaning): number | un
   const { path } = m.at;
   const at = (id: string): number | undefined => values[of.order.cell.get(id) as number];
   if (kind === 'node') return at(nodeId(name));
+  if (kind === 'capacitance') return at(idOf(m));
   if (kind === 'param' || kind === 'equation') return at(`${kind[0]}:${path}${name}`);
   const level = of.circuit.levels.get(path);
   const size = sized.get(path)?.quantities;

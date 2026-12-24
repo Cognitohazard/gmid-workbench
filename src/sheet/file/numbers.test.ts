@@ -510,7 +510,7 @@ describe('a part that is not supported', () => {
     expect(withoutNumber(r)).toEqual({
       'a.M3.givens': 'Transistor a.M3 is not calculated, because a.Q1 is not supported.',
       'b.V(x)': 'V(x) in block b is not calculated, because b.Q1 is not supported.',
-      'b.M3.': 'Block b.M3 is not calculated, because a.Q1 is not supported.',
+      'b.M3.givens': 'Transistor b.M3 is not calculated, because a.Q1 is not supported.',
     });
     expect(r.values['V(n1)']).toBeGreaterThan(1);
   });

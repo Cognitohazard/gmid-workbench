@@ -21,7 +21,7 @@ import { offHull } from '../grid';
 import { lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
-import { inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
+import { inNamesOfSheet, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
 import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
@@ -524,7 +524,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     report,
     quantities: {
       ...quantities,
-      ...lengthOf(line, at.L),
+      ...placeRead(line, at, stated),
       ceiling: res.ceiling,
       feasible: res.feasible ? 1 : 0,
     },
@@ -544,9 +544,20 @@ const regionPoint = (
   vdsat: quantities.vdsat,
 });
 
-/** The length of a transistor as a quantity of it, where a sheet reads it by the name `L`. */
-const lengthOf = (line: TransistorLine, L: number): Record<string, number> =>
-  isQuantity(line, 'L') ? { L } : {};
+/** The length and the drain and body voltages that a transistor is read at, as quantities of it. The
+ *  sizing gives none of them back, because they are what it starts from. Only a sheet file has a name
+ *  for them, such as `M1.vds`. */
+function placeRead(
+  line: TransistorLine,
+  { L, bias }: { readonly L: number; readonly bias: Biased['bias'] },
+  stated: Stated,
+): Record<string, number> {
+  if (!inNamesOfSheet(line)) return {};
+  // A transistor connected as a diode has its drain voltage from the folded table.
+  const vds = line.diode === true ? undefined : stated('vds');
+  const vsb = stated('vsb') ?? bias.vsb;
+  return { L, ...(vds === undefined ? {} : { vds }), ...(vsb === undefined ? {} : { vsb }) };
+}
 
 /** What the report of a sized transistor says about its table, which owes notes to its readers where
  *  `noted` is set, and about its bias point. */
@@ -580,7 +591,7 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
   for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
-  Object.assign(quantities, { W, w0: W0, vgs, id: 0, ...lengthOf(line, at.L) });
+  Object.assign(quantities, { W, w0: W0, vgs, id: 0, ...placeRead(line, at, stated) });
   const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
   if (perturbed) quantities[perturbed.key] *= perturbed.factor;
   const sized = { ok: true, W, L: at.L, W0, vgs, id: 0, ...(perturbed ? { perturbed } : {}) };
@@ -629,23 +640,31 @@ function placed(
  *  such as gm/ID or V_GS, or its current or its gm for each metre of width. */
 export type Placement = { readonly [quantity: string]: number } | undefined;
 
-/** What places the operating point of a transistor: the one of its two quantities that does not scale
- *  with the width, or the ratio of the two that do. The circuit can give the current density of a
- *  transistor that its current and its width place. */
+/** The quantity that places the operating point of a transistor, and where two quantities place it by
+ *  their ratio, those two: the one of its two quantities that does not scale with the width, or the
+ *  ratio of the two that do. The circuit can give the current density of a transistor that its current
+ *  and its width place. */
+export function placedBy(
+  input: Pick<TransistorInput, 'states'>,
+  isGiven: (quantity: string) => boolean = (k) => input.states.has(k),
+): { readonly quantity: string; readonly ratio?: readonly [string, string] } | undefined {
+  const bound = boundBy(input);
+  const free = bound.find(widthInvariant);
+  if (free !== undefined) return { quantity: free };
+  if (isGiven('id_w')) return { quantity: 'id_w' };
+  const [scaled, other] = bound.filter((k) => k !== 'W' && isGiven(k));
+  if (other !== undefined) return { quantity: 'gm_id', ratio: ['gm', 'id'] };
+  return scaled === undefined ? undefined : { quantity: `${scaled}_w`, ratio: [scaled, 'W'] };
+}
+
+/** What places the operating point of a transistor, apart from its width (placedBy). */
 export function placement(input: Pick<TransistorInput, 'states' | 'stated'>): Placement {
   const { stated } = input;
-  const free = boundBy(input).find(widthInvariant);
-  if (free !== undefined) {
-    const v = stated(free);
-    return v === undefined ? undefined : { [free]: v };
-  }
-  const density = stated('id_w');
-  if (density !== undefined) return { id_w: density };
-  const [W, gm, id] = ['W', 'gm', 'id'].map(stated);
-  if (gm !== undefined && id !== undefined) return { gm_id: gm / id };
-  const scaled = boundBy(input).find((k) => k !== 'W');
-  const v = scaled === undefined ? undefined : stated(scaled);
-  return W === undefined || v === undefined ? undefined : { [`${scaled}_w`]: v / W };
+  const by = placedBy(input, (k) => stated(k) !== undefined);
+  if (!by) return undefined;
+  const { quantity, ratio } = by;
+  const [v, over] = ratio ? ratio.map(stated) : [stated(quantity), 1];
+  return v === undefined || over === undefined ? undefined : { [quantity]: v / over };
 }
 
 /**
@@ -680,7 +699,7 @@ export function operatingPoint(
     point: regionPoint(line, input, read),
     quantities: {
       ...Object.fromEntries(Object.entries(quantities).filter(([k]) => widthInvariant(k))),
-      ...lengthOf(line, read.at.L),
+      ...placeRead(line, read.at, input.stated),
       ceiling,
       feasible: feasible ? 1 : 0,
     },
@@ -752,7 +771,7 @@ export function tableNames(
     ...namesGiven(table),
     ...selector,
     ...(folded ? ['vds'] : []),
-    ...Object.keys(lengthOf(line, NaN)),
+    ...(inNamesOfSheet(line) ? ['L', 'vds', 'vsb'] : []),
   ]);
   const columns = new Map<string, string | undefined>();
   const notes: QAWarning[] = [];

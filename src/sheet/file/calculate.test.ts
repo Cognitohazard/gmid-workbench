@@ -3,10 +3,19 @@
 // first, and has a number only for what does not depend on it.
 
 import { describe, expect, it } from 'vitest';
-import { withColumns } from '../../demo';
+import { signedMirrorDemo, withColumns } from '../../demo';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
-import { lineText, placeLine, rowReason, verdictReason, verdictText } from '../describe';
+import {
+  findingMessage,
+  lineText,
+  placeLine,
+  rowReason,
+  textOf,
+  verdictReason,
+  verdictText,
+  waitsText,
+} from '../describe';
 import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
@@ -24,8 +33,8 @@ import {
   wired,
   withoutMirrorBias,
 } from './circuits.fixtures';
-import type { FileSheet, FileSized, FileTransistor } from './form';
-import { readSheet } from './read';
+import type { FileChoice, FileParam, FileSheet, FileSized, FileSpec, FileTransistor } from './form';
+import { readSheet, readText } from './read';
 
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
   evaluateLines(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
@@ -114,6 +123,27 @@ describe('a circuit with the choices of its designer and nothing more', () => {
       expect(back.values[v]).toBeCloseTo(res.values[v], 9);
   });
 
+  it('has no design where the tail has to be below ground, unless an ideal source is there', () => {
+    // With the inputs at 0.5 V, the pair needs its source at about -0.02 V.
+    const low = { vdd: 1.4, inp: 0.5, inn: 0.5 };
+    expect(calculated(ota({ imposed: { ...low, vb: 'find' } })).verdict?.verdict).toBe(
+      'infeasible',
+    );
+    const ideal = calculated(
+      ota({
+        imposed: low,
+        ports: ['vdd', 'inp', 'inn'],
+        transistors: ota().transistors!.filter((t) => t.name !== 'M5'),
+        elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
+      }),
+    );
+    expect(ideal.verdict?.verdict).toBe('undetermined');
+    expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
+      'This is not a proof. Current source I0 can take node tail below the other nodes. A solution ' +
+        'can then have V(tail) outside the range that was searched.',
+    );
+  });
+
   it('reads a transistor used as a capacitor at the voltage of its nodes', () => {
     const cap = { ...wired('MC', 'n', 'gnd out gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' };
     const back = calculated(ota({ transistors: [...ota().transistors!, cap] }));
@@ -184,6 +214,73 @@ describe('an equation that divides a current by a small capacitance', () => {
   });
 });
 
+describe('the length of a transistor that follows from another one', () => {
+  const diode = (name: string, node: string, L: string | number): FileTransistor => ({
+    ...{ name, type: 'n', d: node, g: node, s: 'gnd', b: 'gnd', gm_id: 12, L },
+  });
+  const three = (L: string | number, rest: Partial<FileSheet> = {}): Record<string, number> => {
+    const { values, verdict } = calculated({
+      formatVersion: 3,
+      title: 'three',
+      ports: ['vdd'],
+      imposed: { vdd: 1.5 },
+      transistors: [diode('M3', 'z', 'M2.L'), diode('M2', 'y', '1.5*M1.L'), diode('M1', 'x', L)],
+      elements: ['x', 'y', 'z'].map((node) => ({
+        ...{ name: `I_${node}`, kind: 'I', between: ['vdd', node], value: 1e-5 },
+      })),
+      equations: [
+        ...[1, 2, 3].map((i) => ({ name: `l${i}`, expr: `M${i}.L` })),
+        { name: 'gain', expr: 'M1.gm/M1.gds' },
+      ],
+      ...rest,
+    });
+    expect(verdict?.verdict).toBe('feasible');
+    return values;
+  };
+
+  it('is tied through a second transistor, with a factor', () => {
+    const { l2, l3 } = three(4e-7);
+    expect(l2).toBeCloseTo(6e-7, 15);
+    expect(l3).toBe(l2);
+  });
+
+  it('is found from a required gain, and from a required length', () => {
+    const find: FileParam[] = [{ name: 'l', owner: 'choice', value: 'find', unit: 'm' }];
+    const { gain, l1 } = three(4e-7);
+    const byGain = three('l', { params: find, required: { 'M1.gm/M1.gds': gain } });
+    expect(byGain.l1 / l1).toBeCloseTo(1, 6);
+    const byLength = three('l', { params: find, required: { 'M3.L': 6e-7 } });
+    expect(byLength.l1 / l1).toBeCloseTo(1, 6);
+  });
+});
+
+describe('a typed drain voltage of a p-channel transistor', () => {
+  const pmos = signedMirrorDemo(table);
+  const devices = Object.assign((id: string) => (id === 'p' ? pmos : undefined), {
+    byPolarity: (polarity: 'n' | 'p') => (polarity === 'p' ? ['p'] : []),
+  });
+  const sized = (file: object): SheetResult =>
+    evaluateLines(readSheet(file).lines!, table, devices, { settings, rangePoint: 'none' });
+  const line = { name: 'M1', type: 'p', L: 5e-7, gm_id: 12 };
+  const read = { formatVersion: 3, title: 'one', equations: [{ name: 'v', expr: 'M1.vds' }] };
+
+  it.each([0.6, -0.6])('is read by its size on a table with voltages below zero: %s', (vds) => {
+    const alone = sized({ ...read, transistors: [{ ...line, id: 1e-5, vds }] });
+    const onNodes = sized({
+      ...read,
+      ports: ['vdd', 'g'],
+      imposed: { vdd: 1.8, g: 'find' },
+      transistors: [{ ...line, d: 'x', g: 'g', s: 'vdd', b: 'vdd', vds }],
+      elements: [{ name: 'I1', kind: 'I', between: ['x', 'gnd'], value: 1e-5 }],
+    });
+    for (const res of [alone, onNodes]) {
+      expect(res.verdict?.verdict).toBe('feasible');
+      expect(res.values.v).toBeCloseTo(-0.6, 9);
+    }
+    expect(onNodes.values['V(x)']).toBeCloseTo(1.2, 9);
+  });
+});
+
 describe('the statement that sizes a transistor', () => {
   it.each([
     ['otas/five-transistor-ota', 'in', 'gm'],
@@ -191,9 +288,11 @@ describe('the statement that sizes a transistor', () => {
     ['otas/five-transistor-ota', 'in', 'W'],
     ['otas/differential-pair-tail', 'in', 'W'],
     ['otas/degenerated-differential-pair', 'in', 'gm'],
+    ['otas/current-mirror-ota', 'mload', 'W'],
     ['otas/current-mirror-ota', 'in', 'W'],
     ['otas/current-mirror-ota', 'nmir', 'gm'],
     ['multistage/two-stage-miller-ota', 's2', 'gm'],
+    ['multistage/two-stage-cascode-comp-ota', 'ld1', 'W'],
     ['otas/telescopic-cascode-ota', 'in', 'W'],
     ['otas/gain-boosted-cascode-ota', 'casc_p', 'W'],
     ['otas/gain-boosted-cascode-ota', 'in', 'gm'],
@@ -213,6 +312,53 @@ describe('the statement that sizes a transistor', () => {
     // The table is read along one curve for gm and along another one for gm/ID.
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
       expect(apart(was[n], is[n]), n).toBeLessThan(5e-4);
+  });
+});
+
+describe('an amplifier with a fixed width for each transistor', () => {
+  /** A sheet with the widths, the lengths and the inputs of its finished design as numbers. */
+  const withSizes = (path: string): [FileSheet, SheetResult['values']] => {
+    const file = converted(path, libraryEntries().find((e) => e.path === path)!.doc);
+    const { values } = calculated(file);
+    const inputs = file.ports!.filter((p) => file.imposed?.[p] === undefined);
+    const fixed = {
+      ...file,
+      imposed: {
+        ...file.imposed,
+        ...Object.fromEntries(inputs.map((p) => [p, values[`V(${p})`]])),
+      },
+      required: {},
+      params: file.params!.filter((p) => p.value !== 'find'),
+      transistors: file.transistors!.map((t) => {
+        const { name, type, d, g, s, b } = t as FileSized;
+        const [L, W] = ['L', 'W'].map((q) => values[`${name}__${q}`]);
+        return { name, type, d, g, s, b, L, W };
+      }),
+    };
+    return [fixed, values];
+  };
+
+  it.each([
+    ['otas/current-mirror-ota', [['V(nmir)', 'V(tail)'], ['V(out)']]],
+    ['otas/five-transistor-ota', [['V(out)', 'V(tail)']]],
+  ])('has the voltages of the design, with few searches at a time: %s', (path, sets) => {
+    const [file, was] = withSizes(path);
+    const is = calculated(file).values;
+    for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
+      expect(apart(was[n], is[n]), n).toBeLessThan(1e-3);
+    const { graph } = treeOf(readSheet(file).lines!);
+    expect(searchSets(graph).map((set) => [...set].sort())).toEqual(sets);
+  });
+
+  it('searches the voltage of a node with the balance of the currents there', () => {
+    const [file] = withSizes('otas/five-transistor-ota');
+    const { graph } = treeOf(readSheet(file).lines!);
+    const by = graph.relations.find((r) => r.id === 'c:V(tail)')!;
+    expect(by.reads.filter((id) => id.endsWith('.id')).sort()).toEqual([
+      'd:in.id',
+      'd:inr.id',
+      'd:tail.id',
+    ]);
   });
 });
 
@@ -276,12 +422,20 @@ describe('a circuit whose currents follow from one another', () => {
   });
 
   it('names a node whose currents do not balance, before any requirement that fails there', () => {
-    const { lines } = readSheet(ota({ params: [], ...telescopic }));
+    const stage = {
+      ports: ['vdd', 'in', 'vbp'],
+      imposed: { vdd: 1.5, in: 0.6, vbp: 0.8 },
+      transistors: [
+        { ...wired('M1', 'n', 'out in gnd gnd'), L, W: 2e-6 },
+        { ...wired('M2', 'p', 'out vbp vdd vdd'), L, W: 1e-6 },
+      ] as FileTransistor[],
+    };
+    const { lines } = readSheet(ota({ params: [], ...stage }));
     // A value that a script gives to a node voltage takes the node off its balance.
     const { items } = evaluateLines(lines!, table, undefined, {
       settings,
       rangePoint: 'none',
-      imposed: { 'V(d)': 1.5 },
+      imposed: { 'V(out)': 0.1 },
     });
     const solution = items!.filter((i) => !isImposed(i));
     expect(solution.filter((i) => i.status === 'failed' && i.cause.kind === 'fails')).not.toEqual(
@@ -290,11 +444,11 @@ describe('a circuit whose currents follow from one another', () => {
     const verdict = verdictOf(solution);
     expect(verdict.verdict).toBe('undetermined');
     expect(verdictReason(verdict, items).map(lineText)).toEqual([
-      'The currents of transistor M6 and transistor M8 do not balance at node d, so these values are ' +
+      'The currents of transistor M1 and transistor M2 do not balance at node out, so these values are ' +
         'not a solution of the circuit.',
     ]);
     expect(verdictText(verdict).map(lineText)).toEqual([
-      'The verdict is undetermined, because the currents at node d do not balance.',
+      'The verdict is undetermined, because the currents at node out do not balance.',
     ]);
   });
 
@@ -375,12 +529,311 @@ describe('the voltage of a node by its name', () => {
     });
   });
 
+  it('is one of the voltages and the length that an equation reads of a transistor', () => {
+    const of = ['L', 'vgs', 'vds', 'vsb'].map((q) => ({ name: `own_${q}`, expr: `M1.${q}` }));
+    const { values: v } = calculated(ota({ equations: of }));
+    expect(v).toMatchObject({ own_L: 5e-7, own_vsb: v['V(tail)'] });
+    expect(v.own_vds).toBeCloseTo(v['V(x)'] - v['V(tail)'], 12);
+    expect(v.own_vgs).toBeCloseTo(0.9 - v['V(tail)'], 9);
+  });
+
   it('is what a requirement keeps, with the statement that then has to go', () => {
     const file = ota({ required: { 'V(out)': 'V(vdd)/2' } });
     const res = calculated({ ...file, transistors: withoutMirrorBias(file) });
     expect(res.values['V(out)']).toBeCloseTo(0.9, 9);
     // The mirror takes the gate drive that puts the output there.
     expect(1.8 - res.values['V(x)']).toBeCloseTo(0.9, 6);
+  });
+});
+
+describe('what a sheet requires', () => {
+  it('is in the result with the value that the design has', () => {
+    const required = { 'V(out)': 0.9 };
+    const transistors = withoutMirrorBias(ota());
+    expect(calculated(ota({ required, transistors })).required).toEqual([
+      { name: 'V(out)', value: 0.9, required: 0.9, difference: 0 },
+    ]);
+    // Nothing defines this value, so there is no number to compare.
+    expect(calculated(ota({ required: { 'V(out)': 'mid' } })).required).toEqual([]);
+  });
+
+  it('holds within the tolerance of a search', () => {
+    const path = 'applications/sc-settling-to-ota-spec';
+    const { doc } = libraryEntries().find((e) => e.path === path)!;
+    const [beta] = calculated(converted(path, doc)).required!;
+    expect(beta.name).toBe('beta');
+    expect(beta.difference).toBe(beta.value - beta.required);
+    expect(Math.abs(beta.difference / beta.required)).toBeLessThan(1e-9);
+  });
+});
+
+describe('a resistor or a source whose value is to find', () => {
+  const stage = (kind: 'R' | 'I', value: string | number, rest: Partial<FileSheet>) =>
+    calculated({
+      formatVersion: 3,
+      title: 'one stage',
+      ports: ['vdd', 'in'],
+      imposed: { vdd: 1.5, in: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, gm_id: 12 }],
+      elements: [{ name: 'load', kind, between: ['vdd', 'x'], value }],
+      ...rest,
+    });
+  const find = (name: string, range?: FileChoice['range']): FileParam[] => [
+    { name, owner: 'choice', value: 'find', ...(range ? { range } : {}) },
+  ];
+  const required = { 'V(x)': 0.8, 'M1.id': 1e-5 };
+
+  it.each([
+    ['its voltage and its current', undefined, 'r', 7e4],
+    ['a search of its range', { min: 1e3, max: 1e6 }, 'r', 7e4],
+    ['the part of it that is to find', undefined, '2*r', 3.5e4],
+  ])('is a resistor that follows from %s', (_, range, value, r) => {
+    const { values, verdict } = stage('R', value, { params: find('r', range), required });
+    expect(verdict?.verdict).toBe('feasible');
+    expect(values.r / r).toBeCloseTo(1, 6);
+    expect(values['V(x)']).toBeCloseTo(0.8, 9);
+  });
+
+  it('is a source that follows from a required current, or from a required gm', () => {
+    const byCurrent = stage('I', 'i', { params: find('i'), required });
+    expect(byCurrent.values.i / 1e-5).toBeCloseTo(1, 9);
+    const byGm = stage('I', 'i', {
+      params: find('i', { min: 1e-6, max: 1e-4 }),
+      required: { 'V(x)': 0.8, 'M1.gm': 1.2e-4 },
+    });
+    expect(byGm.values.i / 1e-5).toBeCloseTo(1, 6);
+  });
+
+  it('is undetermined where its range holds no solution', () => {
+    const res = stage('R', 'r', { params: find('r', { min: 1e3, max: 1e4 }), required });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.r).toBeUndefined();
+  });
+
+  it.each([
+    ['vdd', 'in'],
+    ['vdd', 'in', 'x'],
+  ])('gives the supply over it, whether the output is a port or not: %s %s %s', (...ports) => {
+    const { values, verdict } = stage('R', 5e4, {
+      ports,
+      imposed: { vdd: 'find', in: 'find' },
+      required,
+    });
+    expect(verdict?.verdict).toBe('feasible');
+    expect(values['V(vdd)']).toBeCloseTo(0.8 + 1e-5 * 5e4, 9);
+  });
+
+  it('can stand beside a resistor that reads its transistor', () => {
+    const { values } = stage('R', '8/M1.gm', {
+      required: { 'M1.id': 1e-5 },
+      equations: [{ name: 'gain', expr: 'M1.gm*(V(vdd) - V(x))/M1.id' }],
+    });
+    expect(values.gain).toBeCloseTo(8, 9);
+  });
+});
+
+describe('something in a file that its lines leave out', () => {
+  const said = 'value of component R1 is true. It takes a number or an expression.';
+  const R1 = { name: 'R1', kind: 'R', between: ['out', 'gnd'], value: true };
+  const gain = (rhs: number, more: object = {}): Partial<FileSheet> =>
+    ({
+      equations: [{ name: 'Av', expr: 'M1.gm/(M2.gds + M4.gds)', ...more }],
+      checks: [{ id: 'gain', kind: 'critical', lhs: 'Av', op: '>=', rhs }],
+    }) as Partial<FileSheet>;
+  const withR1 = (over: Partial<FileSheet>): FileSheet =>
+    ota({ ...over, elements: [R1] as unknown as FileSheet['elements'] });
+
+  it('leaves the verdict undetermined, also where a requirement fails', () => {
+    expect(calculated(ota(gain(20))).verdict?.verdict).toBe('feasible');
+    for (const rhs of [20, 100])
+      for (const res of [
+        calculated(withR1(gain(rhs))),
+        runSheet(readSheet(withR1(gain(rhs))).lines!, table),
+      ]) {
+        expect(res.verdict?.verdict).toBe('undetermined');
+        expect(verdictReason(res.verdict!, res.items).map(lineText)).toEqual([said]);
+      }
+  });
+
+  it('is named before what the count finds', () => {
+    const params: FileParam[] = [{ name: 'I_tail', owner: 'choice', unit: 'A' }];
+    const { items, verdict } = calculated(withR1({ params }));
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
+      said,
+      'I_tail is left to set.',
+      'Give it a value.',
+    ]);
+  });
+
+  it.each([
+    ['a wrong key', gain(20, { unitt: '1' }), 'unitt is not a key of equation Av.'],
+    [
+      'a key that the tool does not calculate with yet',
+      gain(20, { measures: { what: 'gain', from: 'V(inp)', to: 'V(out)' } }),
+      'The tool does not calculate with measures of equation Av yet.',
+    ],
+  ])('can be %s', (_what, over, message) => {
+    const { verdict, items, values } = calculated(ota(over));
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
+    expect(values.Av).toBeGreaterThan(20);
+  });
+
+  it('can be a second key of one name in the text', () => {
+    const text = JSON.stringify(ota()).replace('"title"', '"title":"first","title"');
+    const { warnings, verdict } = evaluateLines(readText(text).lines!, table);
+    expect(verdict?.verdict).toBe('undetermined');
+    const errors = warnings.filter((w) => w.severity === 'error').map((w) => w.message);
+    expect(errors).toEqual(['The key title is written twice. Keep one of the two.']);
+  });
+
+  it.each([
+    ['M1', 'Entry 1 of transistors and entry 6 of transistors both have the name M1. Rename one.'],
+    ['M 1', "M 1 can't be a name, because a space is not allowed in one. Write M_1, for example."],
+  ])('can be a transistor by the name %s, and the others have their numbers', (name, message) => {
+    const second = { ...wired(name, 'n', 'out inn tail gnd'), L: 5e-7, gm_id: 10 };
+    const f = ota(gain(20));
+    const { verdict, items, values } = calculated({
+      ...f,
+      transistors: [...f.transistors!, second],
+    });
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
+    expect(values.Av).toBeGreaterThan(20);
+  });
+});
+
+describe('a gm/ID that the tool finds', () => {
+  const gm_id = (name: string, more: Partial<FileChoice> = {}): FileParam => ({
+    ...{ name, owner: 'choice', value: 'find', ...more },
+  });
+  const { params = [], transistors = [] } = ota();
+  const withKeys = (keys: Readonly<Record<string, object>>): FileTransistor[] =>
+    transistors.map((t) => ({ ...t, ...keys[t.name] }) as FileTransistor);
+  /** The OTA whose mirror states `g` as its gm/ID, with a required output voltage. */
+  const loaded = (g: FileParam, over: Partial<FileSheet> = {}): FileSheet =>
+    ota({
+      params: [...params, g],
+      transistors: withKeys({ M3: { gm_id: 'g' } }),
+      required: { 'V(out)': 1.1 },
+      ...over,
+    });
+
+  it('is that of the transistor, and needs no range', () => {
+    const file = loaded(gm_id('g'), { equations: [{ name: 'twice', expr: '2*g' }] });
+    const res = calculated(file);
+    expect(res.verdict?.verdict).toBe('feasible');
+    const { g, twice, 'V(x)': x } = res.values;
+    expect(x).toBeCloseTo(1.1, 5);
+    expect(g).toBe(res.values.M3__gm_id);
+    expect(twice).toBe(2 * g);
+    const searched = calculated(loaded(gm_id('g', { range: { min: 4, max: 25 } })));
+    expect(searched.values.g / g).toBeCloseTo(1, 4);
+  });
+
+  it('follows the current of the transistor that it biases', () => {
+    const M6 = { ...wired('M6', 'n', 'vb vb gnd gnd'), L: 1e-6, gm_id: 'g' };
+    const { imposed, ports } = ota();
+    const { vb: _, ...held } = imposed!;
+    const file = ota({
+      ports: ports!.filter((p) => p !== 'vb'),
+      imposed: held,
+      params: [gm_id('g')],
+      transistors: [...withKeys({ M5: { gm_id: undefined, id: undefined, W: 2e-5 } }), M6].map(
+        (t) => JSON.parse(JSON.stringify(t)) as FileTransistor,
+      ),
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'vb'], value: 1e-5 }],
+      required: { 'M5.id': 2e-5 },
+    });
+    const { verdict, values, blocks } = calculated(file);
+    expect(verdict?.verdict).toBe('feasible');
+    const [m5, m6] = ['M5', 'M6'].map((name) => blocks!.find((b) => b.name === name)!.sizing!);
+    expect(m5.id / 2e-5).toBeCloseTo(1, 6);
+    expect(values.g).toBe(values.M6__gm_id);
+    expect(m6.vgs).toBeCloseTo(m5.vgs, 12);
+  });
+
+  it('is what a requirement on it says', () => {
+    const { verdict, values } = calculated(loaded(gm_id('g'), { required: { g: '2*4' } }));
+    expect([verdict?.verdict, values.g]).toEqual(['feasible', 8]);
+  });
+
+  it('stays to pick where nothing gives it', () => {
+    expect(said(loaded(gm_id('g'), { required: {} }))).toEqual([
+      'undetermined',
+      'No statement gives g, and the tool does not pick a value from the requirements yet. ' +
+        'Give it a value, or a statement that sets it.',
+    ]);
+  });
+
+  it('is the value that a script imposes on it', () => {
+    const { lines } = readSheet(loaded(gm_id('g')));
+    const imposed = { g: 9 };
+    const res = evaluateLines(lines!, table, undefined, { imposed, rangePoint: 'none' });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.g).toBe(9);
+    expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
+  });
+});
+
+describe('an operating range that cannot be right', () => {
+  const across = (operatingRange: FileSpec['operatingRange'], rest: FileParam[] = []) => {
+    const { values, designPoint, verdict, rangeEnds, warnings } = runSheet(
+      readSheet({
+        formatVersion: 3,
+        title: 'one stage',
+        ports: ['vdd', 'in'],
+        imposed: { vdd: 1.5, in: 'vin' },
+        params: [{ name: 'vin', owner: 'spec', value: 0.5, unit: 'V', operatingRange }, ...rest],
+        transistors: [{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, W: 1e-5 }],
+        elements: [{ name: 'load', kind: 'R', between: ['vdd', 'x'], value: 5e3 }],
+      }).lines!,
+      table,
+    );
+    expect(designPoint?.verdict).toBe('compliant');
+    expect(values['V(x)']).toBeGreaterThan(0);
+    return {
+      verdict: verdict?.verdict,
+      ends: rangeEnds?.map((e) => e.verdict?.verdict),
+      says: rangeEnds!.map((e) =>
+        e.items!.flatMap((i) =>
+          i.status === 'failed' ? [findingMessage(textOf(i.cause, i)).replace(/\u00a0/g, ' ')] : [],
+        ),
+      ),
+      warnings,
+    };
+  };
+  const outside =
+    'The operating range of vin does not hold its value, 0.5 V. ' +
+    'Change the operating range of vin, or its value.';
+
+  it.each<[string, FileSpec['operatingRange'], string]>([
+    ['its two ends above the design point', { min: 0.52, max: 0.55 }, outside],
+    ['its one end above the design point', { min: 0.52 }, outside],
+    ['its one end below the design point', { max: 0.48 }, outside],
+    ['an end that is an expression', { min: 'low', max: 0.55 }, outside],
+    [
+      'its two ends in the wrong order',
+      { min: 0.55, max: 0.45 },
+      'The high end of vin is below its low end. ' +
+        'At this corner, vin would run from 0.55 V down to 0.45 V. ' +
+        'Set the high end of vin above its low end.',
+    ],
+  ])('leaves the design point its numbers: %s', (_, range, says) => {
+    const low: FileParam = { name: 'low', owner: 'spec', value: 0.52, unit: 'V' };
+    expect(across(range, [low])).toEqual({
+      verdict: 'undetermined',
+      ends: ['undetermined', 'undetermined'],
+      says: [[says], [says]],
+      warnings: [],
+    });
+  });
+
+  it('is right with the design point at one of its ends', () => {
+    expect(across({ min: 0.5, max: 0.55 })).toMatchObject({
+      verdict: 'feasible',
+      ends: ['compliant', 'compliant'],
+    });
   });
 });
 
@@ -481,6 +934,164 @@ describe('the width of the table', () => {
   });
 });
 
+describe('a value without a number, or a name that nothing defines', () => {
+  const unsized = { ...wired('M1', 'n', 'x x gnd gnd'), L: 5e-7 };
+  const on = { ...unsized, gm_id: 12 };
+  const source = (value: unknown) => [{ name: 'I1', kind: 'I', between: ['vdd', 'x'], value }];
+  const circuit = {
+    formatVersion: 3,
+    ports: ['vdd'],
+    imposed: { vdd: 1.8 },
+    transistors: [on],
+    elements: source(1e-5),
+  };
+  /** A transistor as a diode, with the same circuit once more as a block. */
+  const sheet = (over: object = {}, below: object = {}): FileSheet =>
+    ({
+      ...{ ...circuit, title: 'two diodes' },
+      blocks: [{ name: 'a', ref: 'cell', ports: { vdd: 'vdd' }, params: { g: 12 } }],
+      equations: [{ name: 'width', expr: 'M1.W' }],
+      sheets: [
+        {
+          name: 'cell',
+          sheet: {
+            ...{ ...circuit, title: 'a diode' },
+            params: [{ name: 'g', owner: 'spec', value: 12 }],
+            transistors: [{ ...on, gm_id: 'g' }],
+            equations: [{ name: 'w', expr: 'M1.W' }],
+            provides: ['w'],
+            ...below,
+          },
+        },
+      ],
+      ...over,
+    }) as unknown as FileSheet;
+  const passed = (g: unknown) => ({
+    blocks: [{ name: 'a', ref: 'cell', ports: { vdd: 'vdd' }, params: { g } }],
+  });
+  const stated = (over: object) => ({ transistors: [{ ...on, ...over }] });
+  const BOTH = ['width', 'a'];
+
+  it.each<[string, FileSheet, string, readonly string[]]>([
+    [
+      'the voltage of a supply',
+      sheet({ imposed: { vdd: 'nope' }, transistors: [on], elements: source(1e-5) }),
+      'Nothing defines nope, which V(vdd) reads. Define nope, or change V(vdd).',
+      BOTH,
+    ],
+    [
+      'a source',
+      sheet({ elements: source('nope') }),
+      'Nothing defines nope, which I1 reads. Define nope, or change I1.',
+      ['a'],
+    ],
+    [
+      'a source of a block',
+      sheet({}, { elements: source('nope') }),
+      'Nothing defines nope, which I1 of a reads. Define nope, or change I1 of a.',
+      ['width'],
+    ],
+    [
+      'a required voltage that is one too many',
+      sheet({ required: { 'V(x)': 'nope' } }),
+      'Nothing defines nope, which V(x) reads. Define nope, or change V(x).',
+      BOTH,
+    ],
+    [
+      'a required voltage that has to size the transistor',
+      sheet({ required: { 'V(x)': 'nope' }, transistors: [unsized] }),
+      'Nothing defines nope, which V(x) reads. Define nope, or change V(x).',
+      ['a'],
+    ],
+    [
+      'a requirement on a node that is not there',
+      sheet({ required: { 'V(y)': 0.5 } }),
+      'Nothing defines V(y). Define V(y).',
+      BOTH,
+    ],
+    [
+      'the gm/ID of a transistor',
+      sheet(stated({ gm_id: 'nope' })),
+      'Transistor M1 cannot be sized, because gm_id gives no number. ' +
+        'gm_id reads nope, and the sheet does not define nope. ' +
+        'Define nope, or change gm_id of transistor M1.',
+      ['a'],
+    ],
+    [
+      'the width of the table in a transistor',
+      sheet(stated({ gm_id: '1.2e6*w' })),
+      'Transistor M1 cannot be sized, because gm_id gives no number. ' +
+        'gm_id reads w, and the sheet does not define w. ' +
+        'Define w, or change gm_id of transistor M1.',
+      ['a'],
+    ],
+    [
+      'a value that a transistor reads',
+      sheet({
+        ...stated({ gm_id: 'g' }),
+        equations: [
+          { name: 'g', expr: '12/0' },
+          { name: 'width', expr: 'M1.W' },
+        ],
+      }),
+      'g gives no number. g divides by zero. Change g.',
+      ['a'],
+    ],
+    [
+      'a source that divides by zero',
+      sheet({ elements: source('1/0') }),
+      'Transistor M1 cannot be sized, because id gives no number. id reads I1, which gives no number.',
+      ['a'],
+    ],
+    [
+      'the value of a block',
+      sheet(passed('nope')),
+      'Block a is not calculated, because its parent sheet gives it no value for g. ' +
+        'The parent sheet does not define nope. Define nope in the parent sheet.',
+      ['width'],
+    ],
+  ])('is named: %s', (_, file, message, calculatedStill) => {
+    const res = calculated(file);
+    expect(res.warnings.find((w) => w.severity === 'error')?.message).toBe(message);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    const { width, a__w } = res.values;
+    const numbers = [Number.isFinite(width) && 'width', Number.isFinite(a__w) && 'a'];
+    expect(numbers.filter(Boolean)).toEqual(calculatedStill);
+  });
+
+  it('takes the value of the block where its own field is empty', () => {
+    const [whole, empty] = [12, ''].map((g) => calculated(sheet(passed(g))).values.a__w);
+    expect(empty).toBe(whole);
+  });
+
+  it('is the fault of the equation in a block that reads it', () => {
+    const equations = [
+      { name: 'w', expr: '2*nope' },
+      { name: 'twice', expr: '2*w' },
+    ];
+    const { items = [] } = calculated(sheet({}, { equations }));
+    const inBlock = items.filter((i) => i.path[0] === 'a' && i.status !== 'ok');
+    expect(inBlock).toMatchObject([
+      { name: 'w', status: 'failed', cause: { data: { names: ['nope'] } } },
+      { name: 'twice', status: 'withheld', on: [{ name: 'w', path: ['a'] }] },
+    ]);
+  });
+
+  it('is what each transistor waits on that reads it', () => {
+    const y = { name: 'I2', kind: 'I', between: ['vdd', 'y'], value: 1e-5 };
+    const M2 = { ...wired('M2', 'n', 'y y gnd gnd'), L: 5e-7, gm_id: 'M1.gm_id' };
+    const file = sheet({
+      transistors: [{ ...on, gm_id: 'nope' }, M2],
+      elements: [...source(1e-5), y],
+    });
+    const items = calculated(file).items!.filter((i) => i.kind === 'device' && i.path[0] !== 'a');
+    expect(items).toMatchObject([
+      { path: ['M1'], status: 'failed' },
+      { path: ['M2'], status: 'withheld', on: [{ kind: 'device', path: ['M1'] }] },
+    ]);
+  });
+});
+
 describe('a sheet with a statement too few or too many', () => {
   it('names what is left to set, and calculates what does not wait on it', () => {
     const whole = calculated(ota());
@@ -492,6 +1103,56 @@ describe('a sheet with a statement too few or too many', () => {
       expect(res.values[v]).toBeCloseTo(whole.values[v], 9);
     expect(sizesOf(res).get('M1')?.ok).not.toBe(true);
   });
+
+  it('names the current that is left to set, and no node voltage beside it', () => {
+    const file = changed('M5', 'id');
+    expect(said(file)).toEqual([
+      'undetermined',
+      'The drain current of M1 is left to set. Give it a value.',
+    ]);
+    const [whole, res] = [calculated(ota()), calculated(file)];
+    expect(res.values['V(tail)']).toBeCloseTo(whole.values['V(tail)'], 9);
+  });
+
+  it('has the voltages that follow without the current of a part that is not supported', () => {
+    const D1 = { name: 'D1', kind: 'unsupported', nodes: { a: 'tail', k: 'gnd' } };
+    const file = ota({ elements: [D1] });
+    const [whole, res] = [calculated(ota()), calculated(file)];
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because D1 is not supported.',
+    ]);
+    // The gm/ID of the pair sets V(tail) below its input voltage, whatever current it carries.
+    expect(res.values['V(tail)']).toBeCloseTo(whole.values['V(tail)'], 9);
+    const [sizes, all] = [res, whole].map(sizesOf);
+    expect(sizes.get('M5')!.W / all.get('M5')!.W).toBeCloseTo(1, 9);
+    for (const name of ['M1', 'M2', 'M3', 'M4']) expect(sizes.get(name)?.ok).not.toBe(true);
+    expect([...new Set(Object.values(res.withheld!))]).toEqual(['D1']);
+  });
+
+  it.each(['out', 'gnd'])(
+    'has the output voltage of a source follower with an unsupported part there, with its body on %s',
+    (body) => {
+      const IB = { name: 'IB', kind: 'I', between: ['out', 'gnd'], value: 1e-5 };
+      const L1 = { name: 'L1', kind: 'unsupported', nodes: { a: 'out', b: 'load' } };
+      const follower = (elements: unknown[]): FileSheet =>
+        ota({
+          params: [],
+          ports: ['vdd', 'in', 'out'],
+          imposed: { vdd: 1.8, in: 1.4 },
+          transistors: [{ ...wired('M1', 'n', `vdd in out ${body}`), L: 5e-7, gm_id: 15 }],
+          elements,
+          equations: [],
+          checks: [],
+        } as Partial<FileSheet>);
+      const [whole, res] = [[IB], [IB, L1]].map((elements) => calculated(follower(elements)));
+      expect(verdictText(res.verdict!).map(lineText)).toEqual([
+        'The verdict is undetermined, because L1 is not supported.',
+      ]);
+      // The gm/ID sets the output below the input, whatever current the transistor carries.
+      expect(res.values['V(out)']).toBeCloseTo(whole.values['V(out)'], 9);
+      expect(sizesOf(res).get('M1')?.ok).not.toBe(true);
+    },
+  );
 
   it('keeps the stated current of a transistor whose bias is left to set', () => {
     const file = changed('M5', 'gm_id');
@@ -628,6 +1289,36 @@ describe('a sheet with a statement too few or too many', () => {
       ['pick', 'V(vb)'],
     ]);
     expect(waitsFor['V(x)']).toBeUndefined();
+  });
+
+  it('tells of a value that waits on a name that nothing defines', () => {
+    const file = waiting({ imposed: { ...ota().imposed, vdd: 'nope' } });
+    const why = 'Not calculated, because nothing defines nope.';
+    expect(rowsOf(file)).toMatchObject({ x: why, y: why });
+    // The sheet states the size of M6, and its row still waits for its drain voltage.
+    const { waitsFor = {} } = calculated({
+      ...file,
+      transistors: [
+        ...file.transistors!,
+        { ...wired('M6', 'n', 'x vb gnd gnd'), L: 1e-6, W: 1e-6 },
+      ],
+    });
+    for (const name of ['V(vdd)', 'V(x)', 'M6__W'])
+      expect(waitsFor[name]).toMatchObject([{ why: 'unresolved', names: ['nope'] }]);
+  });
+
+  it('tells of a value that waits on a node with currents that all flow one way', () => {
+    const both = ['M6', 'M7'].map((name) => ({
+      ...wired(name, 'n', 'z vb gnd gnd'),
+      ...{ L: 1e-6, W: 1e-6 },
+    }));
+    const file = waiting({ transistors: [...ota().transistors!, ...both] });
+    const res = calculated({ ...file, equations: [{ name: 'x', expr: '2*V(z)' }] });
+    expect(noValueText(res.items!, 'x')).toBe(
+      'Not calculated, because the current of M6 and M7 leaves node z, but nothing brings it there.',
+    );
+    expect(waitsText(res.waitsFor!['V(z)'])).toBe(noValueText(res.items!, 'x'));
+    expect(res.values.M5__gm).toBeGreaterThan(0);
   });
 
   it('tells of a value that waits on a statement too many', () => {

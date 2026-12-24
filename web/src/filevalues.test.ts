@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
-import { ota, shown, withSpaces, words } from './filevalues.fixtures';
+import { ota, shown, withSpaces, words, wired } from './filevalues.fixtures';
 import { htmlPlain } from './labels';
 
 /** A requirement in one line: its mark, its value and its margin, then its worst point. */
@@ -195,6 +195,29 @@ describe('a sheet file with something missing', () => {
         "gain: waits for V(tail)",
         "M1.W: waits for V(tail)",
         "V(tail): not calculated, because the tool found no solution for V(tail)",
+      ]
+    `);
+  });
+
+  it('names what nothing defines, and says which currents have no way out of a node', () => {
+    const undefinedSupply = shown(ota({ imposed: { ...ota().imposed, vdd: 'nope' } }));
+    expect(cells(undefinedSupply, 'V(vdd)', 'V(x)', 'M3.vds')).toMatchInlineSnapshot(`
+      [
+        "V(vdd): waits for nope",
+        "V(x): waits for nope",
+        "M3.vds: waits for nope",
+      ]
+    `);
+    const extra = ['M6', 'M7'].map((name) => ({
+      ...wired(name, 'n', 'z vb gnd gnd'),
+      ...{ L: 1e-6, W: 1e-6 },
+    }));
+    const oneWay = shown(ota({ transistors: [...ota().transistors!, ...extra] }));
+    expect(cells(oneWay, 'V(z)', 'M6.vds', 'gain')).toMatchInlineSnapshot(`
+      [
+        "V(z): not calculated, because the current of M6 and M7 leaves node z, but nothing brings it there",
+        "M6.vds: not calculated, because the current of M6 and M7 leaves node z, but nothing brings it there",
+        "gain: 30.54",
       ]
     `);
   });
