@@ -39,6 +39,13 @@ describe('the message at a typed value outside its table', () => {
     );
   });
 
+  it('names what the range follows from, where the caller gives it', () => {
+    const o = { quantity: 'gm_id', value: 40, held: [1.088, 29.54] as const, reads: [] };
+    expect(outsideText(o, { unit: '1/V', at: 'this L' })).toBe(
+      'g<sub>m</sub>/I<sub>D</sub> is 40. At this L the table has 1.088 to 29.54.',
+    );
+  });
+
   it('says that the range of a gm/ID is the one at this bias', () => {
     const gmId = { ...L, param: 'gm_id_in', quantity: 'gm_id', value: 900, held: [1.4, 29.7] };
     expect(outsideText(gmId as unknown as TypedOutside, { unit: '1/V' })).toMatch(

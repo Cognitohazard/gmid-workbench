@@ -3,6 +3,8 @@
 // lengths are placed by their logarithm, because a table stores them closer together where they are
 // short. Every other family is placed linearly. Pure, DOM-free.
 
+import { LENGTH_AXIS, MAX_SLOTS } from './dashboard';
+
 /** The most values a family can have for its curves to be picked one by one with buttons. A denser
  *  family is drawn on the colour scale or sampled. */
 export const PICK_MAX = 16;
@@ -38,6 +40,36 @@ export function openingValues(name: string, values: readonly number[], n: number
   }
   return [...taken].sort((a, b) => a - b);
 }
+
+/** The values that a chart opens with where it can draw `values` of several tables: those that the
+ *  bench's own table stores (`own`), and others only in the places that fewer than `n` of them leave.
+ *  So drawing another table over a chart does not change the curves it opened with. */
+export function openingFamily(
+  name: string,
+  values: readonly number[],
+  own: readonly number[],
+  n: number,
+): number[] {
+  const first = openingValues(
+    name,
+    values.filter((v) => own.includes(v)),
+    n,
+  );
+  const rest = values.filter((v) => !own.includes(v)).slice(0, n - first.length);
+  return [...first, ...rest].sort((a, b) => a - b);
+}
+
+/** The lengths chosen in a viewer tab: the `stored` ones where a loaded table holds one of them, else
+ *  those a chart opens with. `held` ascend, and `own` are those of the bench's own table. An empty
+ *  choice holds no length. */
+export const chosenLengths = (
+  stored: readonly number[] | undefined,
+  held: readonly number[],
+  own: readonly number[],
+): readonly number[] =>
+  stored && (!stored.length || stored.some((v) => held.includes(v)))
+    ? stored
+    : openingFamily(LENGTH_AXIS, held, own, MAX_SLOTS / 2);
 
 /** The stored value nearest to the middle of the scale, the two ends left out, or null where there
  *  is none between them. */

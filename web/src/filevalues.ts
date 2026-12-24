@@ -14,6 +14,7 @@ import {
   scalarScope,
   sheetFile,
   treeCheckResults,
+  waitsText,
   worstPointByCheck,
   type Blocker,
   type CheckResult,
@@ -171,14 +172,16 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const cause = result.withheld?.[joined];
     if (!on.length && cause && cause !== joined && joined.split('__')[0] !== cause)
       return { waitsFor: [escapeHtml(cause)] };
-    return missing(on, noValueText(items, joined));
+    return missing(on, noValueText(items, joined) ?? (on.length ? waitsText(on) : undefined));
   }
 
-  /** What stands in place of a number: the fields that are left to set, by the names that the line under
-   *  the title has for them, else the sentence `why`. */
+  /** What stands in place of a number: the fields that are left to set and the names that nothing defines,
+   *  as the line under the title has them, else the sentence `why`. */
   function missing(on: readonly Blocker[], why: string | undefined): ShownValue | undefined {
-    if (on.length && on.every((b) => b.why !== 'many'))
-      return { waitsFor: [...new Set(on.map(({ at }) => rows.nameOf(at)))] };
+    if (on.length && on.every((b) => b.why !== 'many' && b.why !== 'one-way')) {
+      const names = on.flatMap((b) => b.names?.map((n) => qLabel(n)) ?? [rows.nameOf(b.at)]);
+      return { waitsFor: [...new Set(names)] };
+    }
     if (why === undefined) return undefined;
     return {
       why: why.replace(/^Not/, 'not').replace(/\.$/, '').replaceAll('the engine', 'the tool'),

@@ -140,9 +140,7 @@ describe('the named results a sweep follows', () => {
         // A value a block provides joins at the first sample that holds it, and the samples
         // before it name their item too.
         const [why] = gapGroups([{ on: c.on[i] }]);
-        expect(lineText(why.clause), `${c.name} at ${x}`).toBe(
-          'the engine found no solution for V_tail',
-        );
+        expect(lineText(why.clause), `${c.name} at ${x}`).toBe('V_tail has no solution');
       });
   });
 
@@ -155,9 +153,7 @@ describe('the named results a sweep follows', () => {
     const late = sweepSheet(low, 'CM_dc', table, 3, undefined, REFS);
     const id = late.values.find((c) => c.name === 'tail__id')!;
     expect(id.y.map((y) => y === null)).toEqual([true, false, false]);
-    expect(lineText(gapGroups([{ on: id.on[0] }])[0].clause)).toBe(
-      'the engine found no solution for V_tail',
-    );
+    expect(lineText(gapGroups([{ on: id.on[0] }])[0].clause)).toBe('V_tail has no solution');
   });
 
   it('are all gaps on a held sweep at a condition nothing was evaluated at', () => {

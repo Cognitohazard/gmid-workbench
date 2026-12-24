@@ -6,6 +6,10 @@ import {
   pickQuantity,
   selectTable,
   typeExpression,
+  chartMenu,
+  openNoise,
+  sizingFields,
+  typeSizing,
 } from './helpers';
 
 // A table that lacks a column says, where the reader looks, which quantity it costs and which
@@ -45,7 +49,7 @@ async function loadWithoutCgg(page: Page): Promise<void> {
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
 
-test('a table without cgg says what it costs, at import, in the picker, the chart and the sizer', async ({
+test('a table without cgg says what it costs, at import, in the picker, the chart and the fields', async ({
   page,
 }) => {
   await page.goto('/');
@@ -89,24 +93,24 @@ test('a table without cgg says what it costs, at import, in the picker, the char
 
   // An X that does not vary along the sweep draws nothing, and nothing is left on screen.
   await typeExpression(yCustom, 'gm');
+  await chartMenu(p0);
   const xSel = p0.locator('.qpick').first(); // Y is a typed field now, so X is the only list
   await pickQuantity(xSel, '__custom__');
   await typeExpression(expressionField(p0, 'X'), 'vth');
   await expect(p0.locator('.perr')).toContainText('does not vary with vgs, so nothing is drawn');
   await expect(p0.locator('canvas')).toHaveCount(0);
 
-  // The sizer shows no value for fT, and why, never "undefined".
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await sizer.getByPlaceholder('1/V').fill('15');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('[data-bind="ft"] input')).toHaveAttribute(
+  // The fields of a transistor show no value for fT, and why, never "undefined".
+  await typeSizing(page, { gm_id: '15', id: '100u' });
+  const fields = sizingFields(page);
+  await expect(fields.locator('[data-bind="ft"] input')).toHaveAttribute(
     'title',
     'no cgg column: this table gives no value for it',
   );
-  await expect(sizer).toContainText('fT needs the cgg column, which this table lacks');
-  await expect(sizer.locator('.warns code').first()).toHaveText('cgg');
-  await expect(sizer).not.toContainText('undefined');
+  const why = fields.locator('[data-note="ft"]');
+  await expect(why).toContainText('fT needs the cgg column, which this table lacks');
+  await expect(why.locator('code').first()).toHaveText('cgg');
+  await expect(fields).not.toContainText('undefined');
 });
 
 test('a table without the overlap capacitance says so where fT is read', async ({ page }) => {
@@ -131,15 +135,12 @@ test('a table without the overlap capacitance says so where fT is read', async (
   await pickQuantity(ySel, 'gm_gds');
   await expect(note).toHaveCount(0);
 
-  // The sizer shows fT, so it says it beside the result.
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await sizer.getByPlaceholder('1/V').fill('15');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.warns [data-reader-note]')).toHaveText(
+  // The fields of a transistor show fT, so the note stands under it.
+  await typeSizing(page, { gm_id: '15', id: '100u' });
+  await expect(sizingFields(page).locator('[data-note="ft"] [data-reader-note]')).toHaveText(
     'no overlap capacitance in the table · Cgg low, fT high',
   );
-  await page.screenshot({ path: 'e2e/__screens__/channel-capacitance-sizer.png' });
+  await page.screenshot({ path: 'e2e/__screens__/channel-capacitance-fields.png' });
 });
 
 test('a table without the slope of the flicker noise says so where the corner is read', async ({
@@ -167,17 +168,16 @@ test('a table without the slope of the flicker noise says so where the corner is
   await pickQuantity(p0.locator('.qpick').first(), 'gm_gds');
   await expect(note).toHaveCount(0);
 
-  // The noise over a band in the Sizer reads the slope.
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await sizer.getByPlaceholder('1/V').fill('15');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('[data-reader-note]')).toHaveText(
+  // The noise of a transistor over a band reads the slope.
+  await typeSizing(page, { gm_id: '15', id: '100u' });
+  const fold = await openNoise(page);
+  await expect(fold.locator('[data-reader-note]')).toHaveText(
     '≈ flicker slope 1 assumed · none in the table',
   );
   // It is a stand-in and no warning.
-  await expect(sizer.locator('.warns', { hasText: 'slope' })).toHaveCount(0);
-  await page.screenshot({ path: 'e2e/__screens__/flicker-slope-sizer.png', fullPage: true });
+  await expect(sizingFields(page).locator('[data-note]', { hasText: 'slope' })).toHaveCount(0);
+  await expect(fold.locator('summary .near')).toHaveCount(0);
+  await page.screenshot({ path: 'e2e/__screens__/flicker-slope-fields.png' });
 });
 
 test('a chart of a slope of gm is marked where the table has a wide step of vgs', async ({
@@ -201,7 +201,7 @@ test('a chart of a slope of gm is marked where the table has a wide step of vgs'
   await pickQuantity(page.locator('.grid .panel .qpick').first(), 'd2gm');
   const chart = page.locator('.grid .panel', { hasText: 'Second slope of gm' });
   const note = chart.locator('[data-reader-note]');
-  await expect(chart.locator('.ylabel')).toContainText('gm″');
+  await expect(chart.locator('.qtrigger').first()).toContainText('gm″');
   await expect(note).toHaveCount(0);
 
   await selectTable(page, 'nmos_wide');

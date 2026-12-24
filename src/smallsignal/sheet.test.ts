@@ -20,6 +20,8 @@ import { resolvedSheet } from '../sheet/resolve';
 import { solvedValuesIn, withParams, type SheetDoc } from '../sheet/types';
 import type { DeviceTable } from '../types';
 import {
+  ALL_SHARES,
+  TO_GATE,
   answer,
   apart,
   fromCurrents,
@@ -29,22 +31,13 @@ import {
   sharesOf,
   voltageAt,
   voltagesAt,
+  withShares,
 } from './smallsignal.fixtures';
 import { circuitOfSheet, type NoCircuit, type SheetCircuit } from './sheet';
 import { solveAt } from './solve';
 
-/** The demo device with columns for its other capacitances, as shares of its gate capacitance. */
-const withShares = (shares: Readonly<Record<string, number>>): DeviceTable => {
-  const { grid } = table;
-  const cgg = grid.quantities.get('cgg')!;
-  const more = Object.entries(shares).map(([k, x]) => [k, cgg.map((c) => c * x)] as const);
-  return { ...table, grid: { ...grid, quantities: new Map([...grid.quantities, ...more]) } };
-};
-/** The capacitances as a simulator exports them for a transistor in saturation: two terminals have the
- *  negative of the capacitance between them. */
-const TO_GATE = { cdd: 0.2, css: 0.8, cgd: -0.05, cgs: -0.85 };
 const charged = withShares(TO_GATE);
-const allCharged = withShares({ ...TO_GATE, cdg: -0.35, csg: -0.5, cds: 0.4, csd: 0.001 });
+const allCharged = withShares(ALL_SHARES);
 
 const linesIn = (doc: SheetDoc): LinedSheet => linesOf(resolvedSheet(doc, REFS).doc);
 

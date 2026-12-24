@@ -33,7 +33,7 @@ import {
   type FileSheet,
   type FileSpec,
 } from './form';
-import { nodeOfVoltage, withJoinedNames } from './names';
+import { nodeOfVoltage, nodeRead, withJoinedNames } from './names';
 import { rescaled, scaleOf, scaleOfUnit, type Scale } from './scale';
 import type { EntryPath } from './text';
 import {
@@ -83,7 +83,8 @@ export function resultsOf(file: FileSheet): (expr: unknown) => Result {
     return unit === undefined ? { units: {} } : { units: { unit }, scale: scaleOfUnit(unit) };
   };
   const ofExpression = (expr: string): Result => {
-    if (nodeOfVoltage(expr)) return { units: { unit: 'V' }, scale: 'plain' };
+    const read = nodeRead(expr);
+    if (read) return { units: { unit: read.letter === 'V' ? 'V' : 'F' }, scale: 'plain' };
     const scale = scaleOf(expr, (name) => ofName(name).scale);
     return { units: scale === undefined || scale === 'plain' ? {} : { unit: scale }, scale };
   };

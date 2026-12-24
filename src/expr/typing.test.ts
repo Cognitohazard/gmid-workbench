@@ -62,6 +62,16 @@ describe('the names that complete the word at the cursor', () => {
     expect(completionsAt('vo', 2, nodes)?.names).toEqual(['V(VOUT)', 'VOS']);
   });
 
+  it('are capacitances alone after C(, and both reads of a node after its own name', () => {
+    const nodes = ['V(VOUT)', 'V(net1)', 'C(VOUT)', 'C(net1)', 'CL'];
+    expect(completionsAt('gm/C(', 5, nodes)).toEqual({
+      span: { from: 3, to: 5 },
+      names: ['C(VOUT)', 'C(net1)'],
+    });
+    expect(completionsAt('V(n', 3, nodes)?.names).toEqual(['V(net1)']);
+    expect(completionsAt('vo', 2, nodes)?.names).toEqual(['V(VOUT)', 'C(VOUT)']);
+  });
+
   it('are not offered in a number or after a sign', () => {
     expect(at('10k')).toBeUndefined();
     expect(at('gm/')).toBeUndefined();
