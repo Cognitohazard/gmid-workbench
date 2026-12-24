@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest';
+import type { SheetBlock, SheetDoc, SheetResult } from '@gmid/mostab-core';
+import {
+  deviceAt,
+  devicesNamed,
+  partAt,
+  partsIn,
+  reportAt,
+  withDevice,
+  withPart,
+  type PartPath,
+} from './parts';
+
+const sheet = (title: string, blocks?: SheetBlock[]): SheetDoc => ({
+  title,
+  params: [],
+  equations: [],
+  checks: [],
+  ...(blocks && { blocks }),
+});
+
+/** An amplifier with a bias block, whose sheet has two transistors, and a load from the library. */
+const amp = sheet('amplifier', [
+  { name: 'in', device: 'nfet' },
+  {
+    name: 'bias',
+    device: 'lvt',
+    doc: sheet('bias', [{ name: 'ref' }, { name: 'out', device: 'hvt' }]),
+  },
+  { name: 'load', ref: 'loads/mirror' },
+]);
+
+describe('a transistor or a block of a sheet', () => {
+  it('is found by its names from the top sheet down', () => {
+    expect(partAt(amp, ['bias', 'out'])).toBe(amp.blocks![1].doc!.blocks![1]);
+    const missing: PartPath[] = [[], ['out'], ['in', 'ref'], ['load', 'ref']];
+    for (const path of missing) expect(partAt(amp, path)).toBeUndefined();
+    expect(partsIn(amp)).toEqual(['in', 'bias', 'load']);
+    expect(partsIn(amp, ['bias'])).toEqual(['ref', 'out']);
+    expect(partsIn(amp, ['load'])).toEqual([]);
+  });
+
+  it('has its result under the same names, whatever the order is', () => {
+    const report = { name: 'ref' };
+    const result = { blocks: [{ name: 'bias', blocks: [report] }, { name: 'in' }] };
+    expect(reportAt(result as unknown as SheetResult, ['bias', 'ref'])).toBe(report);
+    expect(reportAt(result as unknown as SheetResult, ['load'])).toBeUndefined();
+    expect(reportAt(undefined, ['in'])).toBeUndefined();
+  });
+
+  it('changes alone, and every other one stays the same object', () => {
+    const next = withPart(amp, ['bias', 'ref'], (part) => ({ ...part, ref: 'x' }));
+    expect(partAt(next, ['bias', 'ref'])).toEqual({ name: 'ref', ref: 'x' });
+    expect(partAt(next, ['bias', 'out'])).toBe(partAt(amp, ['bias', 'out']));
+    expect(partAt(next, ['in'])).toBe(partAt(amp, ['in']));
+    expect(partAt(amp, ['bias', 'ref'])).toEqual({ name: 'ref' });
+    expect(withPart(amp, ['load', 'ref'], () => ({ name: 'x' }))).toBe(amp);
+  });
+
+  it('is not found in a stored sheet whose blocks are no list', () => {
+    const odd = { ...amp, blocks: { in: {} } } as unknown as SheetDoc;
+    expect(partAt(odd, ['in'])).toBeUndefined();
+    expect(partsIn(odd)).toEqual([]);
+    expect(devicesNamed(odd)).toEqual([]);
+  });
+});
+
+describe('the device of a transistor or a block', () => {
+  it('is its own one, or that of the nearest block around it', () => {
+    expect(deviceAt(amp, ['bias', 'out'])).toBe('hvt');
+    expect(deviceAt(amp, ['bias', 'ref'])).toBe('lvt');
+    expect(deviceAt(amp, ['load'])).toBeUndefined();
+    expect(deviceAt(amp, [])).toBeUndefined();
+  });
+
+  it('is set by name, and goes back to the one around it', () => {
+    const next = withDevice(amp, ['bias', 'ref'], 'nfet');
+    expect(deviceAt(next, ['bias', 'ref'])).toBe('nfet');
+    expect(partAt(withDevice(next, ['bias', 'ref'], ''), ['bias', 'ref'])).toEqual({ name: 'ref' });
+  });
+
+  it('is listed with its path where the sheet names one, outside the sheets of the library', () => {
+    const [, , load] = amp.blocks!;
+    const own = [{ name: 'inside', device: 'nfet' }];
+    const withCopy = { ...amp, blocks: [...amp.blocks!, { ...load, doc: sheet('copy', own) }] };
+    expect(devicesNamed(withCopy)).toEqual([
+      { path: ['in'], device: 'nfet' },
+      { path: ['bias'], device: 'lvt' },
+      { path: ['bias', 'out'], device: 'hvt' },
+    ]);
+  });
+});
