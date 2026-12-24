@@ -376,7 +376,7 @@ describe('spiceText', () => {
         expect(c.slice(1, 5)).toEqual([p.d, p.g, p.s, p.b].map(spiceNode));
         expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
         // m copies of the sized width over m, so the total is the sized width.
-        const m = widthCopies(d.W!, d.W0!);
+        const [m] = widthCopies([d.W!], d.W0!);
         expect(valueOf(c[8])).toBe(m);
         expect(close(valueOf(c[6]) * m, d.W!)).toBe(true);
         expect(close(valueOf(c[7]), d.L!)).toBe(true);
@@ -522,6 +522,87 @@ describe('spiceText', () => {
       model: (d) => (d.polarity === 'p' ? 'pmos_demo' : 'nmos_demo'),
     });
     expect(cards(text).find((c) => c[0] === 'Mld')![5]).toBe('pmos_demo');
+  });
+
+  describe('gives matched transistors copies of one width', () => {
+    /** The copies on the card of each device, for a table characterized at 1 µm. The devices that
+     *  `change` returns something for are changed. */
+    const drawn = (
+      path: string,
+      change: (d: NetlistDevice) => Partial<NetlistDevice> = () => ({}),
+      model?: (d: NetlistDevice) => string,
+    ): { text: string; m: (at: string) => number; each: (at: string) => number } => {
+      const { doc, res } = run(path);
+      const net = sizedNetlist(doc, res);
+      const devices = net.devices.map((d) => ({ ...d, W0: 1e-6, ...change(d) }));
+      const text = spiceText({ ...net, devices }, model ? { model } : {});
+      const card = (at: string): string[] =>
+        cards(text).find(
+          (c) =>
+            c[0] ===
+            spiceInstance(
+              devices.find((d) => d.path === at)!,
+              0,
+            ),
+        )!;
+      return { text, m: (at) => valueOf(card(at)[8]), each: (at) => valueOf(card(at)[6]) };
+    };
+
+    it.each([
+      ['a mirror of one sheet', 'otas/current-mirror-ota.json', 'mload', 'moutp', 2],
+      [
+        'a bias and an output in two blocks',
+        'multistage/two-stage-miller-ota.json',
+        'bias',
+        'ld2',
+        3,
+      ],
+      ['an output with two placements', 'multistage/fd-two-stage-ota.json', 'bias', 'ld2', 3],
+      ['a resistor at one source', 'mirrors-bias/beta-multiplier-bias.json', 'm1', '', 4],
+      ['a bank of unit transistors', 'mirrors-bias/matched-mirror-bank.json', 'unit', '', 8],
+    ])('%s', (_, path, a, b, ratio) => {
+      const { text, m, each } = drawn(path);
+      expect(m(b)).toBe(ratio * m(a));
+      expect(each(b) / each(a)).toBeCloseTo(1, 5);
+      expect(text).toContain('* matched transistors: ');
+      expect(text).not.toContain('* the copies of ');
+    });
+
+    it('names those whose copies still differ', () => {
+      const [narrow, wide] = [0.6e-6, 0.8e-6];
+      const sizes: Record<string, number> = {
+        mload: narrow,
+        mload_f: narrow,
+        moutp: wide,
+        mfold: wide,
+      };
+      const { text, m } = drawn('otas/current-mirror-ota.json', (d) => ({
+        minWidth: 0.42e-6,
+        ...(d.path in sizes ? { W: sizes[d.path] } : {}),
+      }));
+      expect([m('mload'), m('moutp')]).toEqual([1, 1]);
+      expect(text.replace(/\n\* {3}/g, ' ')).toContain(
+        '* the copies of mload, mload_f, moutp, mfold are 0.6u to 0.8u wide, because no m near',
+      );
+    });
+
+    it('leaves a transistor of another model or another length on its own copies', () => {
+      const size = (d: NetlistDevice): Partial<NetlistDevice> =>
+        d.path === 'mload' ? { W: 4.38e-6 } : d.path === 'moutp' ? { W: 8.76e-6 } : { W: 30e-6 };
+      const path = 'otas/current-mirror-ota.json';
+      expect(drawn(path, size).m('moutp')).toBe(8);
+      const other = (d: NetlistDevice): string => (d.path === 'moutp' ? 'plvt' : d.polarity);
+      expect(drawn(path, size, other).m('moutp')).toBe(9);
+      const longer = drawn(path, (d) => ({
+        ...size(d),
+        ...(d.path === 'moutp' ? { L: d.L! * 1.5 } : {}),
+      }));
+      expect(longer.m('moutp')).toBe(9);
+    });
+
+    it('says nothing of matched transistors where there are none', () => {
+      expect(drawn('stages/cs-amp-resistive-load.json').text).not.toContain('matched transistors');
+    });
   });
 
   it('writes a device that did not size as a comment, and a sheet that is not a circuit with no cards', () => {

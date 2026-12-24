@@ -969,8 +969,8 @@ quantity shows in a solved field. To type in a solved field, you first clear one
 quantities.
 
 Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
-same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
-(`widthCopies`). A width is never split into copies below the smallest width of the table. The line
+layout that the SPICE export writes for a transistor that no other one has to match: m copies of
+W/m, so the total is the sized width (`widthCopies`). A width is never split into copies below the smallest width of the table. The line
 also shows how far each copy is from the table width, because the table describes a device at that
 width.
 

@@ -296,21 +296,53 @@ function atGateVoltage(
   return lookup(table, { l: L, vgs: used }, keys).values;
 }
 
+/** How much a step away from the table width counts, against copies that differ in width: 10 % more
+ *  or fewer copies than the table width asks for counts as much as copies that differ by 0.5 %. */
+const OFF_TABLE = 0.05;
+
 /**
- * The number of parallel copies that realize a sized width `W` from a table characterized at
- * width `W0`. It is W/W0 rounded to the nearest whole number, and at least 1. A table scales its
- * values by width as such copies do. A single wide device does not: on sky130 one 10 µm finger
- * carries up to 1.8 times the current that the 1 µm table predicts.
+ * The number of parallel copies that realize each sized width of a group of matched transistors, from
+ * a table characterized at width `W0`. A table scales its values by width as such copies do. A single
+ * wide device does not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm
+ * table predicts. So the copies are near `W0`. The current of a copy depends on its width, and two
+ * transistors carry currents in the ratio of their widths only where their copies are equally wide.
+ * So the group shares one width of copy as nearly as its widths allow.
+ *
+ * The narrowest transistor tries the numbers of copies near W/W0, and each other one takes the
+ * number that brings its copies nearest. The least sum of two parts decides: how far the copies
+ * differ in width, and how far the number is from W/W0 (OFF_TABLE). For one transistor, this is W/W0
+ * rounded to the nearest whole number, and at least 1.
  *
  * `smallest` is the smallest width that the process draws (TableMeta.minWidth), where it is known.
  * There are then never so many copies that each one is narrower than it, so a width at or above it
  * can always be drawn. Rounding alone never costs a copy.
  */
-export function widthCopies(W: number, W0: number, smallest?: number): number {
-  const nearest = Math.round(W / W0);
-  const most =
-    smallest === undefined ? Infinity : Math.floor((W / smallest) * (1 + MARGIN_SNAP_REL));
-  return Math.max(1, Math.min(nearest, most));
+export function widthCopies(widths: readonly number[], W0: number, smallest?: number): number[] {
+  const most = (W: number): number =>
+    smallest === undefined
+      ? Infinity
+      : Math.max(1, Math.floor((W / smallest) * (1 + MARGIN_SNAP_REL)));
+  const narrowest = Math.min(...widths);
+  const ideal = narrowest / W0;
+  const offTable = (m: number): number => (OFF_TABLE * Math.abs(m - ideal)) / Math.max(1, ideal);
+  const share = (m: number): { copies: number[]; cost: number } => {
+    const copies = widths.map((W) =>
+      Math.min(most(W), Math.max(1, Math.round(W / (narrowest / m)))),
+    );
+    const each = widths.map((W, i) => W / copies[i]);
+    return { copies, cost: Math.max(...each) / Math.min(...each) - 1 + offTable(m) };
+  };
+  // A number further from W/W0 than `reach` costs more than the nearest one does, so it cannot win.
+  const nearest = Math.min(most(narrowest), Math.max(1, Math.round(ideal)));
+  const reach = (share(nearest).cost * Math.max(1, ideal)) / OFF_TABLE;
+  const first = Math.max(1, Math.floor(ideal - reach));
+  const last = Math.min(most(narrowest), Math.ceil(ideal + reach));
+  let best = { copies: widths.map(() => 1), cost: Infinity };
+  for (let i = 0; i <= last - first; i++) {
+    const next = share(first + i);
+    if (next.cost <= best.cost) best = next;
+  }
+  return best.copies;
 }
 
 /** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
