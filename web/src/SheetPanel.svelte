@@ -2601,7 +2601,7 @@
    *  again at each value, and what is said of them. They are read from the sheet that it was made
    *  from. */
   const keptBy = (
-    job: { doc: SheetDoc; param: string; param2?: string } | undefined,
+    job: { doc: Pick<SheetDoc, 'params'>; param: string; param2?: string } | undefined,
   ): { lengths: KeptLength[]; note: string } => {
     const held = lengths.order.flatMap((n) => {
       const p = job?.doc.params.find((q) => q.name === n);

@@ -292,6 +292,8 @@ const IN_LINES: {
       if (value === FIND) return {};
       return typeof value === 'string' ? new Counted({ expr: said(value) }) : { value };
     },
+    // A sweep runs between `min` and `max`. The search and the feasible range read `range`.
+    range: (range) => ({ range, ...range }),
     operatingRange: APART,
   },
   transistor: {

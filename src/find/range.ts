@@ -3,7 +3,13 @@
 
 import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
-import { choiceKnobs, type RunOptions, type SheetDoc, type SheetRefIndex } from '../sheet';
+import {
+  choiceKnobs,
+  type LinedSheet,
+  type RunOptions,
+  type SheetDoc,
+  type SheetRefIndex,
+} from '../sheet';
 import { middle, placeFor, searchedIn, type SearchedRange } from './places';
 import { Readings } from './readings';
 import type { Limit, NoValue } from './result';
@@ -11,7 +17,7 @@ import { ChoiceSearch, type End, type Way } from './step';
 
 /** A sheet and the points it is checked at, as runConditions takes them. */
 export type SheetAsked = [
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,

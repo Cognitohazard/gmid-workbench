@@ -10,7 +10,7 @@
 
 import type { DeviceTable, OutsideTable } from '../types';
 import { chainOf, setterOf, statedBy } from './depends';
-import { linesOf } from './lines';
+import { asLines, type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
 import { treeOf, type Level } from './structure';
 import {
@@ -45,8 +45,8 @@ export interface AxisRead {
  * `doc` should be the tree with its references resolved (see resolveSheetRefs), so a library
  * block's own givens are followed; an unresolved reference is simply not entered.
  */
-export function typedAxisReads(doc: SheetDoc): AxisRead[] {
-  const tree = treeOf(linesOf(doc));
+export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
+  const tree = treeOf(asLines(doc));
   return [...tree.levels.values()].flatMap((lv) =>
     Object.keys(lv.line?.states ?? {}).flatMap((given) => {
       const axis = AXIS_OF_GIVEN[given];
@@ -82,10 +82,10 @@ export interface TypedOutside {
  * single entry to correct, so only the finding about the transistor names them.
  */
 export function typedOutside(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   res: Pick<SheetResult, 'sizing' | 'blocks'>,
 ): TypedOutside[] {
-  const tree = treeOf(linesOf(doc));
+  const tree = treeOf(asLines(doc));
   const found = new Map<string, TypedOutside>();
   const read = (path: readonly string[], o: OutsideTable): void => {
     const lv = tree.levels.get(path.map((b) => b + PATH_SEP).join(''));
