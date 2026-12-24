@@ -49,7 +49,7 @@ export function evalCheck(
 /** How far inside its limit a comparison is, and negative where it fails. A margin so small that
  *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec set by its own givens must not
  *  coin-flip on it. The verdict wants that margin, and a derivative wants `rawMargin`, the one before it. */
-function marginOf(
+function signedMargin(
   op: CheckOp,
   lhs: number,
   rhs: number,
@@ -97,7 +97,7 @@ function classify(
     };
   }
 
-  const { margin, rawMargin, snapped } = marginOf(check.op, lhs, rhs, tolPct);
+  const { margin, rawMargin, snapped } = signedMargin(check.op, lhs, rhs, tolPct);
   // The operands are finite (guarded above) but the margin itself may not be — a
   // non-finite tolPct poisons the '==' arithmetic, and NaN compares false against 0,
   // which would read as a silent pass. A margin that did not compute is `na`, never pass.
@@ -131,15 +131,16 @@ const REGION_OPS = { saturation: '>=', triode: '<=' } as const;
 
 /**
  * Whether a transistor is outside a region, at a drain-source voltage in the direction of its current. The
- * region check and the proof that a stretch of voltages holds no design (stretches.ts) both read this. A
- * transistor turned round, with its drain and its source exchanged, is outside each region: its line says
- * which terminal is the drain, and its table has no such point.
+ * proof that a stretch of voltages holds no design (stretches.ts) reads this. It takes the same margin as
+ * the region check, so the two agree at the limit. A transistor turned round, with its drain and its source
+ * exchanged, is outside each region: its line says which terminal is the drain, and its table has no such
+ * point.
  */
 export const isOutsideRegion = (
   region: keyof typeof REGION_OPS,
   vds: number,
   vdsat: number,
-): boolean => vds < 0 || marginOf(REGION_OPS[region], vds, vdsat).margin < 0;
+): boolean => vds < 0 || signedMargin(REGION_OPS[region], vds, vdsat).margin < 0;
 
 /**
  * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
