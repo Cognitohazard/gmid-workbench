@@ -1,4 +1,4 @@
-import type { BaseQuantity, DerivedQuantity, Grid } from './types';
+import type { BaseQuantity, DerivedQuantity, GridHeader } from './types';
 import { CONSTANTS, FLICKER_SLOPE_DEFAULT, GAMMA_DEFAULT_LABEL } from './constants';
 
 /**
@@ -346,7 +346,7 @@ export const isPassthroughKey = (key: string): boolean =>
   !BASE_KEYS.has(key) && !DERIVED_KEYS.has(key);
 
 /** The pass-through columns a grid stores, in column order (see isPassthroughKey). */
-export const passthroughKeys = (grid: Grid): string[] =>
+export const passthroughKeys = (grid: GridHeader): string[] =>
   [...grid.quantities.keys()].filter(isPassthroughKey);
 
 /** The names a sheet reads a sizing by beyond the namespace quantities and the selectors: `w0`,

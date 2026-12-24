@@ -1,15 +1,19 @@
 <script lang="ts">
-  // A field of a sheet file: a typed text, nothing, or `find`, which leaves the value to the tool. A
+  // A field of a sheet file: a typed text, nothing, or `find`, which leaves the value to the tool. Then
+  // it shows the number that the tool finds, and a typed number takes its place. A
   // click in an empty one that is left to set opens a list of what else can set it. A text that can't be
   // there stays, and the reason stands under the field until the next entry, while the file keeps what it
   // had.
+  import { untrack } from 'svelte';
   import { markInvalid } from './eng';
   import { htmlPlain } from './labels';
   import type { FieldOffer, FieldOffers, FieldView } from './filerows';
+  import type { FoundValue } from './filevalues';
   import OfferList from './OfferList.svelte';
 
   let {
     view,
+    found,
     isWrong = false,
     size = 'full',
     hint,
@@ -20,6 +24,8 @@
     onNext,
   }: {
     view: FieldView;
+    /** The number that the tool finds, or why there is none yet. Absent for a value that is not to find. */
+    found?: FoundValue;
     /** Whether a message stands at the field. */
     isWrong?: boolean;
     /** The field of a factor is short. */
@@ -39,6 +45,11 @@
   } = $props();
 
   const id = $props.id();
+  /** What the file has here. */
+  const given = $derived(view.text);
+  const text = $derived(found?.text ?? given);
+  /** What the field showed before the designer typed in it. */
+  let shown = '';
   let input = $state<HTMLInputElement>();
   let list = $state.raw<FieldOffers>();
   let chosen = $state(0);
@@ -56,15 +67,24 @@
     onPick?.(offer);
   }
 
+  const isTyped = (): boolean => input?.value !== shown;
+
+  function show(): void {
+    shown = text;
+    if (!input) return;
+    input.value = text;
+    markInvalid(input, null);
+  }
+
   /** Takes over what is typed, and tells whether the field holds something then. */
   function accept(): boolean {
     if (!input) return false;
-    const text = input.value.trim();
-    const refused = text === view.text ? undefined : onType(text);
-    markInvalid(input, refused ?? null);
+    const typed = input.value.trim();
+    const refused = !isTyped() || typed === text ? undefined : onType(typed);
     // The field shows what was understood.
-    if (refused === undefined) input.value = view.text;
-    return refused === undefined && text !== '';
+    if (refused === undefined) show();
+    else markInvalid(input, refused);
+    return refused === undefined && typed !== '';
   }
 
   function onKey(e: KeyboardEvent): void {
@@ -79,20 +99,22 @@
     } else if (e.key === 'ArrowDown') return openList();
     else if (e.key !== 'Escape') return;
     else if (input.value === '' && onTakeBack?.()) closeList();
-    else {
-      input.value = view.text;
-      markInvalid(input, null);
-      return;
-    }
+    else return show();
     e.preventDefault();
     e.stopPropagation();
   }
 
-  // A mark describes what was typed, so it goes when the file has something else here.
+  // Another text in the file replaces what was typed. A number that the tool finds in the meantime does
+  // not.
   $effect(() => {
-    void view.text;
+    void given;
     const field = input;
+    untrack(show);
     return () => field && markInvalid(field, null);
+  });
+  $effect(() => {
+    void text;
+    if (!isTyped()) untrack(show);
   });
 </script>
 
@@ -112,13 +134,15 @@
     aria-label={htmlPlain(view.labelHtml)}
     data-field={view.id}
     placeholder={hint}
-    title={view.text}
-    value={view.text}
+    title={found?.title ?? text}
     bind:this={input}
     onchange={() => void accept()}
     oninput={closeList}
     onclick={openList}
-    onblur={closeList}
+    onblur={() => {
+      closeList();
+      if (!isTyped()) show();
+    }}
     onkeydown={onKey}
   />{#if list}<OfferList
       id="{id}-list"

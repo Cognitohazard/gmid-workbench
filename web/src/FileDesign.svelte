@@ -10,8 +10,10 @@
     sheetFile,
     type DeviceLookup,
   } from '@gmid/mostab-core';
-  import { tick, type Snippet } from 'svelte';
+  import { tick, type ComponentProps, type Snippet } from 'svelte';
   import Equations from './Equations.svelte';
+  import ErrorMark from './ErrorMark.svelte';
+  import ErrorReason from './ErrorReason.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
@@ -22,21 +24,20 @@
     ELEMENT_WORDS,
     idOf,
     inWords,
+    markOf,
     nodeName,
     setByOptions,
     type FieldOffer,
     type FieldView,
     type FileRows,
     type OutsideRow,
-    type RequirementResult,
-    type RequirementRow,
     type TransistorRow,
   } from './filerows';
-  import { escapeHtml, qLabel } from './labels';
+  import { NO_VALUES, type FileValues } from './filevalues';
+  import { escapeHtml, htmlPlain, qLabel } from './labels';
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
-  import type { ValueFor } from './sheetnames';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
 
@@ -49,8 +50,8 @@
     onGo,
     before,
     after,
-    valueFor = () => undefined,
-    resultFor = () => undefined,
+    tableError,
+    values = NO_VALUES,
   }: {
     host: FileHost;
     rows: FileRows;
@@ -65,12 +66,20 @@
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
+    /** What the heading of a section says about the table errors of its numbers. */
+    tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
-    valueFor?: ValueFor;
-    resultFor?: (row: RequirementRow) => RequirementResult | undefined;
+    values?: FileValues;
   } = $props();
 
+  type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';
+  const valueFor = $derived(values.valueFor);
+
   type Path = sheetFile.EntryPath;
+  type ErrorMarkOf = ComponentProps<typeof ErrorMark>['mark'];
+
+  /** What the row of a transistor shows of the design. */
+  const SHOWN = ['W', 'id', 'vgs', 'vds'] as const;
 
   const file = $derived(host.counted!.file);
   const nodes = $derived(
@@ -315,10 +324,12 @@
   } = {},
 )}
   {@const note = rows.notes.get(view.id)}
+  {@const found = values.foundFor(view)}
   <span class="fieldcell"
     ><span class="fieldbox"
       ><FileField
         {view}
+        {found}
         hint={options.hint}
         size={options.size}
         isWrong={rows.messages.has(view.id)}
@@ -330,7 +341,8 @@
           const next = rows.nextLeft(view.id);
           if (next !== undefined) void focusField(next);
         }}
-      />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
+      />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span
+        >{/if}<ErrorMark mark={found?.mark} about={htmlPlain(view.labelHtml)} /></span
     >{#if note}<span class="note" data-note
         >{#if note.by}{@const { by } = note}<button
             type="button"
@@ -401,10 +413,13 @@
       {/each}
       {#if !row.width && !row.setBy.length}<span class="tie">the circuit</span>{/if}
     </span>
-    {#each ['W', 'id', 'vgs', 'vds'] as q (q)}
+    {#each SHOWN as q (q)}
       <span class="value {q}"
         ><span class="narrow">{@html qLabel(q)}</span>
-        <FileValue what={`${q} of ${row.name}`} value={undefined} /></span
+        <FileValue
+          what={`${qLabel(q)} of ${row.name}`}
+          value={valueFor(`${row.name}.${q}`)}
+        /></span
       >
     {/each}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
@@ -417,6 +432,7 @@
       ),
     )}
     {@render below(id)}
+    {#each SHOWN as q (q)}{@render reason(markOf(valueFor(`${row.name}.${q}`)))}{/each}
     {#if editing === id}
       <div class="below">
         <PartForm
@@ -432,15 +448,23 @@
   </div>
 {/snippet}
 
-<!-- The message of a row or a field, on a line of its own under the row. -->
-{#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.get(id)?.html}<div
-      class="below"
-    >
-      {@render message(id)}
+<!-- The message of a row or a field, on a line of its own under the row. Units that don't fit are a
+     warning, because the value stays. -->
+{#snippet below(id: string, isSaid = false)}{#if !isSaid}{#if rows.messages.get(id)?.html}<div
+        class="below"
+      >
+        {@render message(id)}
+      </div>{/if}{#if rows.unitNotes.has(id)}<p class="below near" data-unit-note>
+        {rows.unitNotes.get(id)}
+      </p>{/if}{/if}{/snippet}
+
+{#snippet reason(mark: ErrorMarkOf)}{#if mark?.open}<div class="below">
+      <ErrorReason {mark} />
     </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under({ id, range, unit }: FieldView, isUnderField = false)}
+{#snippet under(view: FieldView, isUnderField = false)}
+  {@const { id, range, unit } = view}
   {#if range}<div class="below between" class:underfield={isUnderField} data-range>
       between {@render field(range.min, { hasUnit: false })} and
       {@render field(range.max, { hasUnit: false })}
@@ -448,6 +472,7 @@
     </div>{/if}
   {@render below(id)}
   {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
+  {@render reason(values.foundFor(view)?.mark)}
 {/snippet}
 
 {#snippet outsideRow(row: OutsideRow)}
@@ -504,22 +529,31 @@
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
-      <h3>Requirements</h3>
+      <h3><span>Requirements {@render tableError?.('requirements')}</span></h3>
       <Requirements
         {file}
         {rows}
         {field}
         {under}
         {below}
-        {valueFor}
-        {resultFor}
+        numberFor={values.numberFor}
+        resultFor={values.resultFor}
         onChange={make}
         {onGo}
       />
     </section>
     <section class="equations" aria-label="Equations">
-      <h3>Equations</h3>
-      <Equations {file} {rows} {field} {under} {below} {valueFor} onChange={make} />
+      <h3><span>Equations {@render tableError?.('equations')}</span></h3>
+      <Equations
+        {file}
+        {rows}
+        {field}
+        {under}
+        {below}
+        {valueFor}
+        numberFor={values.numberFor}
+        onChange={make}
+      />
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
@@ -536,7 +570,7 @@
     </div>
     <section aria-label="Transistors">
       <h3>
-        Transistors
+        <span>Transistors {@render tableError?.('transistors')}</span>
         <span class="links">
           {#if canTakeWidths}<button
               type="button"
@@ -572,8 +606,7 @@
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>
-          {#each ['W', 'id', 'vgs', 'vds'] as q (q)}<span class="value">{@html qLabel(q)}</span
-            >{/each}
+          {#each SHOWN as q (q)}<span class="value">{@html qLabel(q)}</span>{/each}
         </div>
       {/if}
       {#each rows.groups as group (group.rows[0].index)}
@@ -615,10 +648,11 @@
 
     <div class="pair">
       <section aria-label="Nodes">
-        <h3>Nodes</h3>
+        <h3><span>Nodes {@render tableError?.('nodes')}</span></h3>
         {#each rows.nodes as row (row.name)}
           {@const id = nodeId(row.name)}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
+          {@const value = valueFor(nodeVoltageName(row.name))}
           <div class="row nrow" data-row={id}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
@@ -627,14 +661,14 @@
               <span class="value"
                 ><FileValue
                   what={voltage}
-                  value={number === undefined ? undefined : { html: escapeHtml(number) }}
+                  value={number === undefined ? value : { html: escapeHtml(number) }}
                 /></span
               >
             {:else}
               <span class="value"
                 ><FileValue
                   what={voltage}
-                  value={undefined}
+                  {value}
                   onOpen={row.path && (() => open(row.path!))}
                 /></span
               >
@@ -892,6 +926,10 @@
   }
   .trow .below {
     grid-column: 2 / -1;
+  }
+  .near {
+    margin: 0 0 var(--s-1);
+    color: var(--near);
   }
   .orow .underfield {
     grid-column: 2 / -1;

@@ -9,7 +9,13 @@
 import { nodeVoltageName, type ExprNode } from '../expr';
 import type { NetlistAbout } from '../types';
 import { lineText, placeLine } from './describe';
-import { originOfPart, type Counted, type GateOptions, type StructureFinding } from './gate';
+import {
+  originOfPart,
+  type Counted,
+  type GateOptions,
+  type OpenBlocker,
+  type StructureFinding,
+} from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -98,8 +104,14 @@ export interface CountOptions {
 }
 
 /** Counts the statements of a sheet with those of its blocks. */
-export function countStatements(sheet: LinedSheet, options: CountOptions = {}): StatementCount {
-  const { order = keepFirst, last } = options;
+export const countStatements = (sheet: LinedSheet, options?: CountOptions): StatementCount =>
+  countOf(sheet, options).count;
+
+/** The count, and what waits for each thing in it that the designer still has to do. */
+function countOf(
+  sheet: LinedSheet,
+  { order = keepFirst, last }: CountOptions = {},
+): { count: StatementCount; blockers: () => OpenBlocker[] } {
   const all = new Relations(sheet);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
@@ -147,23 +159,89 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     (r) => isRead(r) && !unsure.has(r) && !finds.includes(r) && !all.absent.has(r.id),
   );
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
+  const openWith = (known: readonly Relation[]): readonly string[] =>
+    decomposeGraph({ unknowns, relations: known }).under;
+  const left = leftToSet(all, stated, places, settled);
+  const { found, choices, unpicked } = foundIn(all, finds, settled);
+  const tooMany = conflicts.flatMap((conflict) => {
+    const one = tooManyOf(conflict, all, last);
+    return one ? [{ one, conflict }] : [];
+  });
   const [byMistake, withheld] = [true, false].map((isLeftOut) =>
     [...withheldFor(all, [...stated, ...missing])].filter(
       ([, parts]) => parts.some((x) => !!x.leftOut) === isLeftOut,
     ),
   );
   return {
-    unread: [...all.unread.values()].filter(({ names }) => names.length),
-    tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left: leftToSet(all, stated, places, settled),
-    oneWay: all.oneWay,
-    ...foundIn(all, finds, settled),
-    noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
-    withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
-    open: new Set([
-      ...decomposeGraph({ unknowns, relations: certain }).under,
-      ...byMistake.map(([id]) => id),
-    ]),
+    count: {
+      unread: [...all.unread.values()].filter(({ names }) => names.length),
+      tooMany: tooMany.map(({ one }) => one),
+      left,
+      oneWay: [...all.oneWay.values()],
+      found,
+      choices,
+      noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
+      withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
+      open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
+    },
+    blockers: () => {
+      // The sheet with every statement that is missing, and without each one that is too many. A missing
+      // statement can be what gives a value to find, so it goes before the values that the tool finds.
+      const filled = left.map(({ at }): Relation => {
+        const place = places.find((r) => isSame(r.at!, at));
+        const absent = [...all.absent].find(([, other]) => other === at)?.[0];
+        const open = all.open.find(({ p, lv }) => isSame(placeOfValue(lv, p), at));
+        const node = [...all.empty].find(([, other]) => isSame(other, at))?.[0];
+        return (
+          place ??
+          relations.find((r) => r.id === absent) ?? {
+            id: `+:${at.sheet}${at.list}/${at.name}`,
+            reads: [open ? open.id : nodeId(node!)],
+            at,
+          }
+        );
+      });
+      const others = given.filter((r) => !finds.includes(r) && !filled.includes(r));
+      const inOrder = [...others, ...filled, ...finds];
+      const { isOver } = settledIn(inOrder);
+      const complete = inOrder.filter((r) => !isOver(r));
+      const lacking = (isGone: (r: Relation) => boolean): Pick<OpenBlocker, 'open' | 'settled'> => {
+        const open = new Set(openWith(complete.filter((r) => !isGone(r))));
+        return { open, settled: new Set(unknowns.filter((u) => !open.has(u))) };
+      };
+      return [
+        ...unread.flatMap((r) => {
+          // One that reads only a part with a mistake waits for that part, which is a finding of its own.
+          const { at, names } = all.unread.get(r.id)!;
+          return names.length
+            ? [{ why: 'unresolved' as const, at, names, ...lacking((x) => x === r) }]
+            : [];
+        }),
+        ...[...all.oneWay].map(([id, netlist]) => ({
+          why: 'one-way' as const,
+          at: all.absent.get(id)!,
+          netlist,
+          ...lacking((r) => r.id === id),
+        })),
+        ...left.map(({ at }, i) => ({
+          why: 'left' as const,
+          at,
+          ...lacking((r) => r === filled[i]),
+        })),
+        ...tooMany.map(({ one, conflict }) => ({
+          why: 'many' as const,
+          at: one.statements[0],
+          ...lacking((r) => unsure.has(r) && conflict.includes(r)),
+        })),
+        ...unpicked
+          .filter(({ id }) => complete.some((r) => r.id === `f:${id}`))
+          .map(({ id, at }) => ({
+            why: 'pick' as const,
+            at,
+            ...lacking((r) => r.id === `f:${id}`),
+          })),
+      ];
+    },
   };
 }
 
@@ -172,7 +250,8 @@ type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted }
 
 /** What the count of a sheet finds, for the gate of its calculation. */
 export function countedIn(sheet: LinedSheet): CountedSheet {
-  const { unread, tooMany, left, oneWay, found, choices, open, withheld } = countStatements(sheet);
+  const { count, blockers } = countOf(sheet);
+  const { unread, tooMany, left, oneWay, found, choices, open, withheld } = count;
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
   const findings = [
@@ -195,7 +274,7 @@ export function countedIn(sheet: LinedSheet): CountedSheet {
   ];
   // What follows from several parts waits on the first of them.
   const without = new Map([...withheld].map(([id, [part]]) => [id, originOfPart(part)]));
-  return { counted: { findings, open }, without };
+  return { counted: { findings, open, blockers: blockers() }, without };
 }
 
 const saidIn = (
@@ -426,7 +505,7 @@ function leftToSet(
     ...[...all.empty].map(([w, at]) => ({ id: nodeId(w), at })),
   ].filter(({ at }) => !missing.some((r) => isSame(r.at!, at)));
   return [
-    ...all.missing.map((at) => ({ at, instead: [] })),
+    ...[...all.absent].flatMap(([id, at]) => (all.oneWay.has(id) ? [] : [{ at, instead: [] }])),
     ...missing.map((r) => {
       const others = spare.filter((_, i) => swaps[i].includes(r));
       return { at: r.at!, instead: others.map((other) => other.at!) };
@@ -522,7 +601,10 @@ function foundIn(
   all: Relations,
   finds: readonly Relation[],
   settled: Settled,
-): Pick<StatementCount, 'found' | 'choices'> {
+): Pick<StatementCount, 'found' | 'choices'> & {
+  /** The values that no statement sets, by their ids. */
+  readonly unpicked: readonly { readonly id: string; readonly at: StatementPlace }[];
+} {
   const picked = finds.filter((r) => !settled.isOver(r));
   const marks = [
     ...all.open.flatMap(({ id, p, lv }) =>
@@ -542,10 +624,11 @@ function foundIn(
       setBy.set(id, isOpen(r) ? undefined : r);
   // A part that is left out for a mistake can be what gives one of these, so nothing is to pick before that
   // part is corrected. No value follows from a capacitor.
-  const isGiver = ({ leftOut }: FlatUnknown): boolean => !!leftOut && leftOut !== 'capacitor';
+  const isLeft = all.unsupported.some(({ leftOut }) => !!leftOut && leftOut !== 'capacitor');
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
-    choices: all.unsupported.some(isGiver) ? 0 : picked.length,
+    choices: isLeft ? 0 : picked.length,
+    unpicked: isLeft ? [] : marks.filter(({ id }) => !setBy.get(id)),
   };
 }
 

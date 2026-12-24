@@ -5,11 +5,19 @@
   import { sheetFile } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import Equation from './Equation.svelte';
+  import ErrorReason from './ErrorReason.svelte';
   import FileValue from './FileValue.svelte';
-  import { idOf, waitingFor, type EquationRow, type FieldView, type FileRows } from './filerows';
+  import {
+    idOf,
+    lineValue,
+    markOf,
+    type EquationRow,
+    type FieldView,
+    type FileRows,
+  } from './filerows';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
-  import { sheetNames, type ValueFor } from './sheetnames';
+  import { sheetNames, type NumberFor, type ValueFor } from './sheetnames';
 
   let {
     file,
@@ -18,6 +26,7 @@
     under,
     below,
     valueFor,
+    numberFor,
     onChange,
   }: {
     file: sheetFile.FileSheet;
@@ -29,12 +38,13 @@
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
     valueFor: ValueFor;
+    numberFor: NumberFor;
     /** Makes a change, or gives the reason why it is refused. */
     onChange: (change: sheetFile.Change) => string | undefined;
   } = $props();
 
   const NEW = 'new.equation';
-  const names = $derived(sheetNames(file, rows.reader, 'equation', valueFor));
+  const names = $derived(sheetNames(file, rows.reader, 'equation', numberFor));
   let root = $state<HTMLElement>();
   /** The key of the row whose text is open. */
   let open = $state<string>();
@@ -123,12 +133,9 @@
           >use {near}</button
         >{/if}
       {#if !row.isWrong && open !== row.key}
-        <span class="value"
-          ><FileValue
-            what={row.name}
-            value={valueFor(row.name) ?? waitingFor(row.name, row.waitsFor)}
-          /></span
-        >
+        {@const value = lineValue(row.name, row.waitsFor, valueFor(row.name))}
+        <span class="value"><FileValue what={row.name} {value} /></span>
+        <ErrorReason mark={markOf(value)} />
       {/if}
       {@render below(row.id)}
     </div>

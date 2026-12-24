@@ -124,7 +124,12 @@ export interface UnreadBlock {
  * validation, is refused it here.
  */
 function blockRead(
-  { on, resolveDevice, depth }: { on: OnDevice; depth: number } & Pick<Asked, 'resolveDevice'>,
+  {
+    on,
+    resolveDevice,
+    depth,
+    isFromFile,
+  }: { on: OnDevice; depth: number; isFromFile?: boolean } & Pick<Asked, 'resolveDevice'>,
   block: Member,
   seen: Set<string>,
 ): { at: LinedSheet | TransistorLine; on: OnDevice } | UnreadBlock {
@@ -160,8 +165,11 @@ function blockRead(
   // A block without a table is refused here with the reason, before the sizing raises the general
   // "no device to size against".
   const own = deviceFor(block, on, resolveDevice);
-  if (own.without)
-    return { message: noTableMessage(name, own.without), device: own.without, own: true };
+  if (own.without) {
+    const device =
+      isFromFile && isLine(block) ? { ...own.without, isTransistor: true as const } : own.without;
+    return { message: noTableMessage(name, device), device, own: true };
+  }
   const { params } = placeOf(at);
   const notParams = Object.keys(block.params ?? {}).filter(
     (k) => !params.some((p) => p.name === k),
@@ -435,8 +443,9 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
     };
     levels.set(from.path, level);
     const seen = new Set<string>();
+    const isFromFile = !isLine(at) && at.fromFile;
     for (const member of place.members) {
-      const found = blockRead({ on, depth: from.depth, resolveDevice }, member, seen);
+      const found = blockRead({ on, depth: from.depth, resolveDevice, isFromFile }, member, seen);
       if (!('at' in found)) {
         unread.set(member, found);
         continue;

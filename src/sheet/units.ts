@@ -49,6 +49,36 @@ const spelled = (u: UnitRead): string => spellUnit(unitSpelling(u)) || 'a pure n
 /** The unit that a value is in, in a sentence. */
 const isIn = (u: UnitRead): string => `is ${spellUnit(unitSpelling(u)) ? 'in ' : ''}${spelled(u)}`;
 
+/** Units that don't fit in one place of a sheet: inside an expression, between the two sides of a
+ *  relation, between the scales of the two sides, or beside the unit that the place needs or declares. */
+type UnitFault =
+  | { readonly kind: 'inside'; readonly clash: UnitClash }
+  | {
+      readonly kind: 'sides' | 'needed' | 'declared';
+      readonly left: UnitRead;
+      readonly right: UnitRead;
+    }
+  | { readonly kind: 'scales'; readonly isLeft: boolean };
+
+/** What a finding says of the units in the entry `what`: `x adds V and A`. */
+function faultText(what: string, fault: UnitFault): string {
+  if (fault.kind === 'inside') return clashText(what, fault.clash);
+  if (fault.kind === 'scales')
+    return `${what} compares ${fault.isLeft ? 'dB with a ratio' : 'a ratio with dB'}`;
+  const { kind, left, right } = fault;
+  if (kind === 'sides') return `${what} compares ${spelled(left)} with ${spelled(right)}`;
+  return `${what} ${isIn(left)}, ${kind === 'needed' ? 'needs' : kind} ${spelled(right)}`;
+}
+
+/** The same in the few words that stand under the line or the field itself: `V plus A`. */
+function faultWords(fault: UnitFault): string {
+  if (fault.kind === 'inside') return clashWords(fault.clash);
+  if (fault.kind === 'scales')
+    return fault.isLeft ? 'dB compared with a ratio' : 'A ratio compared with dB';
+  const [a, b] = [spelled(fault.left), spelled(fault.right)];
+  return fault.kind === 'sides' ? `${a} compared with ${b}` : `This gives ${a}, not ${b}`;
+}
+
 /** What a clash inside an expression says of the entry `what`. */
 function clashText(what: string, { how, left, right, fn }: UnitClash): string {
   const [a, b] = [spelled(left), spelled(right)];
@@ -65,6 +95,25 @@ function clashText(what: string, { how, left, right, fn }: UnitClash): string {
       return `${what} chooses between ${a} and ${b}`;
     case 'pass':
       return `${what} gives ${a} to ${fn}, which needs ${b}`;
+  }
+}
+
+/** Two units inside an expression that don't fit, in a few words: `V plus A`. */
+function clashWords({ how, left, right, fn }: UnitClash): string {
+  const [a, b] = [spelled(left), spelled(right)];
+  switch (how) {
+    case 'add':
+      return `${a} plus ${b}`;
+    case 'subtract':
+      return `${a} minus ${b}`;
+    case 'compare':
+      return `${a} compared with ${b}`;
+    case 'parallel':
+      return `${a} in parallel with ${b}`;
+    case 'choose':
+      return `${a} or ${b}`;
+    case 'pass':
+      return `${fn} takes ${b}, not ${a}`;
   }
 }
 
@@ -205,50 +254,62 @@ function scaleReader(tree: UnitTree): (expr: string, path: string) => Scale | un
   return read;
 }
 
+/** What is wrong with the units in one place of a sheet; or the names whose missing unit leaves it
+ *  open. */
+function checkUnits(tree: UnitTree, site: PlacedExpressions): UnitFault | readonly string[] {
+  const { exprs, what, unit } = site;
+  const read = unitReader(tree);
+  const sides = exprs.map((e) => read(e, '', !site.beforeSizing));
+  const clash = sides.find((r) => r.clash)?.clash;
+  if (clash) return { kind: 'inside', clash };
+  const open = new Set(sides.flatMap((r) => r.open));
+  const against = (
+    left: UnitRead | undefined,
+    right: UnitRead,
+    kind: 'sides' | 'needed' | 'declared',
+  ): UnitFault | undefined => {
+    const found = left ? compareUnits(left, right) : 'same';
+    if (left && found === 'differ') return { kind, left, right };
+    if (Array.isArray(found)) for (const n of found) open.add(n);
+    return undefined;
+  };
+  const [first, second] = sides.map((r) => r.unit);
+  let wrong: UnitFault | undefined;
+  if (second) wrong = against(first, second, 'sides');
+  if (unit.kind !== 'none' && unit.unit !== undefined) {
+    const own = first?.number !== undefined && second ? second : first;
+    const kind = unit.kind === 'needed' ? 'needed' : 'declared';
+    wrong ??= against(own, statedUnit(what, unit.unit), kind);
+  } else if (unit.kind === 'needed') against(first, statedUnit(what, undefined), 'needed');
+  // A typed number has the scale of the other side.
+  if (
+    unit.kind === 'sides' &&
+    site.requirement &&
+    !sides.some((r) => r.unit?.number !== undefined)
+  ) {
+    const scale = scaleReader(tree);
+    const [a, b] = exprs.map((e) => scale(e, ''));
+    if ((a === 'dB' && b === 'plain') || (a === 'plain' && b === 'dB'))
+      wrong ??= { kind: 'scales', isLeft: a === 'dB' };
+  }
+  return wrong ?? [...open];
+}
+
+/** What the check of the units needs of a place, which is also there for a line that no sheet has yet. */
+type PlacedExpressions = Pick<ExpressionSite, 'exprs' | 'what' | 'unit' | 'beforeSizing'> & {
+  readonly requirement?: unknown;
+};
+
+/** The units that don't fit in expressions of `sheet`, in the few words that stand under them:
+ *  `V plus A`. Undefined where they fit or where that is not known. */
+export function unitWords(sheet: LinedSheet, place: PlacedExpressions): string | undefined {
+  const found = checkUnits(treeOf(sheet), place);
+  return 'kind' in found ? faultWords(found) : undefined;
+}
+
 /** The units of the expressions that one sheet writes. */
 function unitsOf(sheet: LinedSheet): SheetUnits {
   const tree = treeOf(sheet);
-  const read = unitReader(tree);
-  const scale = scaleReader(tree);
-
-  /** What is wrong with one place, in words; or the names whose missing unit leaves it open. */
-  const check = (site: ExpressionSite): string | readonly string[] => {
-    const { exprs, what, unit } = site;
-    const sides = exprs.map((e) => read(e, '', !site.beforeSizing));
-    const clash = sides.find((r) => r.clash)?.clash;
-    if (clash) return clashText(what, clash);
-    const open = new Set(sides.flatMap((r) => r.open));
-    const against = (
-      a: UnitRead | undefined,
-      b: UnitRead,
-      words: (a: UnitRead) => string,
-    ): string | undefined => {
-      const found = a ? compareUnits(a, b) : 'same';
-      if (a && found === 'differ') return `${what} ${words(a)} ${spelled(b)}`;
-      if (Array.isArray(found)) for (const n of found) open.add(n);
-      return undefined;
-    };
-    const [first, second] = sides.map((r) => r.unit);
-    let wrong: string | undefined;
-    if (second) wrong = against(first, second, (a) => `compares ${spelled(a)} with`);
-    if (unit.kind !== 'none' && unit.unit !== undefined) {
-      const word = unit.kind === 'needed' ? 'needs' : 'declared';
-      const own = first?.number !== undefined && second ? second : first;
-      wrong ??= against(own, statedUnit(what, unit.unit), (a) => `${isIn(a)}, ${word}`);
-    } else if (unit.kind === 'needed') against(first, statedUnit(what, undefined), () => '');
-    // A typed number has the scale of the other side.
-    if (
-      unit.kind === 'sides' &&
-      site.requirement &&
-      !sides.some((r) => r.unit?.number !== undefined)
-    ) {
-      const [a, b] = exprs.map((e) => scale(e, ''));
-      if (a === 'dB' && b === 'plain') wrong ??= `${what} compares dB with a ratio`;
-      if (a === 'plain' && b === 'dB') wrong ??= `${what} compares a ratio with dB`;
-    }
-    return wrong ?? [...open];
-  };
-
   const problems: QAWarning[] = [];
   const notChecked: UnitsNotChecked[] = [];
   for (const site of expressionSites(sheet)) {
@@ -268,12 +329,12 @@ function unitsOf(sheet: LinedSheet): SheetUnits {
         });
       continue;
     }
-    const found = check(site);
-    if (typeof found === 'string')
+    const found = checkUnits(tree, site);
+    if ('kind' in found)
       problems.push({
         rule: 'sheet-units',
         severity: 'warning',
-        message: found,
+        message: faultText(site.what, found),
         location: site.location,
       });
     else if (found.length) notChecked.push({ name: site.what, path: '', without: found });

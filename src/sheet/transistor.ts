@@ -4,7 +4,7 @@
 // be sized gives nothing, and its report says why. Pure; zero DOM.
 
 import { LookupRangeError, SizingQuantityError } from '../types';
-import type { AxisGap, DeviceTable, OutsideTable, QAWarning } from '../types';
+import type { AnyTable, AxisGap, DeviceTable, OutsideTable, QAWarning } from '../types';
 import { DERIVED_FORMS, fallbackMessage, noiseSource, readerNotes } from '../derive';
 import {
   AXIS_DEFAULT_BIAS,
@@ -770,10 +770,10 @@ export interface TableNames {
   readonly notes: readonly QAWarning[];
 }
 
-const GIVEN = new WeakMap<DeviceTable, ReadonlySet<string>>();
+const GIVEN = new WeakMap<AnyTable, ReadonlySet<string>>();
 
 /** The names that the sizing of a device gives on a table, pass-through columns aside. */
-function namesGiven(table: DeviceTable): ReadonlySet<string> {
+function namesGiven(table: AnyTable): ReadonlySet<string> {
   let given = GIVEN.get(table);
   if (!given) {
     const passed = new Set(passthroughKeys(table.grid).map(passthroughName));
@@ -791,6 +791,13 @@ function namesGiven(table: DeviceTable): ReadonlySet<string> {
   }
   return given;
 }
+
+/** Every name that a table gives a transistor of a sheet file, so also the columns that only this table
+ *  has. */
+export const namesOnTable = (table: AnyTable): string[] => [
+  ...namesGiven(table),
+  ...passthroughKeys(table.grid).map(passthroughName),
+];
 
 /**
  * The names a sheet reads the quantities of one of its transistors by. `used` holds the names that
