@@ -1929,8 +1929,8 @@ These things go with the new sheet until the page loads again:
   the netlist draws, such as `! Fingers differ from the netlist: nch`. [The sheet format](sheet-format.md#the-finger-width)
   says how near the two finger widths have to be. The numbers of the sheet are then not those of the
   netlist. A click opens both widths and what to do. The line goes when a table for such fingers is
-  loaded. Without this line, the finger width of the tables is taken into the sheet as a value, and it
-  stands under `Other values`.
+  loaded. On the canvas it stands above the drawing. Without this line, the finger width of the tables
+  is taken into the sheet as a value, and it stands under `Other values`.
 - Details lists the lines that were not read under `Not read`. What the reader says about the other lines
   follows under the name of the file, and the label of the tab counts both. These notes never open the
   screen of the import, because no answer to them is needed.

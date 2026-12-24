@@ -1,12 +1,6 @@
 // The boxes of the view Voltages: which part stands where, between which voltages, and with which headroom.
 
-import {
-  drawCircuit,
-  headroomOf,
-  sheetFile,
-  type Circuit,
-  type SheetDoc,
-} from '@gmid/mostab-core';
+import { drawCircuit, headroomOf, sheetFile, type Circuit, type SheetDoc } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { converted } from '../../src/sheet/file/circuits.fixtures';
 import { loadLibrary, table } from '../../src/sheet/library.fixtures';
