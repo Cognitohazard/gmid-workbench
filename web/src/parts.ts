@@ -64,13 +64,6 @@ export const withDevice = (doc: SheetDoc, path: PartPath, device: string | undef
     return rest;
   });
 
-/** The device that a transistor or a block reads: the one that it names, or that of the nearest block
- *  around it that names one. Undefined for the active device. */
-export const deviceAt = (doc: SheetDoc, path: PartPath): string | undefined =>
-  path
-    .map((_, i) => partAt(doc, path.slice(0, i + 1))?.device)
-    .findLast((device) => typeof device === 'string' && device !== '');
-
 /** Every transistor and block that names a device of its own, with its path. The inside of a sheet from
  *  the library belongs to the library, so nothing in it is listed. */
 export function devicesNamed(

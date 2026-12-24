@@ -10,11 +10,13 @@
 
 import type { OutsideTable, AnyTable } from '../types';
 import { chainOf, setterOf, statedBy } from './depends';
+import { devicesOf } from './devices';
 import { asLines, type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
 import { treeOf } from './structure';
 import {
   PATH_SEP,
+  blockPath,
   engineSolved,
   type SheetBlockReport,
   type SheetDoc,
@@ -35,6 +37,8 @@ export interface AxisRead {
   readonly param: string;
   /** The names from the top sheet down to the transistor that reads it: `[]` for the sheet's own. */
   readonly path: readonly string[];
+  /** The binding of its device. Absent for the device of the sheet. */
+  readonly device?: string;
   /** The table axis the value is read on (`l`, `vgs`, `vds`, `vsb`). */
   readonly axis: string;
 }
@@ -45,15 +49,18 @@ export interface AxisRead {
  * block's own givens are followed; an unresolved reference is simply not entered.
  */
 export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
-  const tree = treeOf(asLines(doc));
+  const sheet = asLines(doc);
+  const tree = treeOf(sheet);
+  const on = devicesOf(sheet);
   return [...tree.levels.values()].flatMap((lv) =>
     Object.keys(lv.line?.states ?? {}).flatMap((given) => {
       const axis = AXIS_OF_GIVEN[given];
       const by = axis && statedBy(tree, lv, given);
       const typed = by && !by.at.parent && by.at.params.find((p) => p.name === by.param);
-      return typed && !engineSolved(typed)
-        ? [{ param: typed.name, path: chainOf(lv).map((m) => m.name), axis }]
-        : [];
+      if (!typed || engineSolved(typed)) return [];
+      const device = on.get(blockPath(lv.path))?.device;
+      const path = chainOf(lv).map((m) => m.name);
+      return [{ param: typed.name, path, ...(device === undefined ? {} : { device }), axis }];
     }),
   );
 }
