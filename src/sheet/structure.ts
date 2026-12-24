@@ -69,6 +69,7 @@ import { openedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
 import {
   REF,
+  firstPlacementsFirst,
   flatCircuit,
   nodesIn,
   prefixAt,
@@ -970,7 +971,8 @@ interface Netlist extends Omit<Stated, 'shares'> {
 function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefined {
   const top = b.levels[0].at as LinedSheet;
   if (!statesWiring(top) || top.nodes === 'none') return undefined;
-  const flat = flatCircuit(b.levels);
+  // Of two equal halves, the one that is calculated then has the sizes that the sheet states.
+  const flat = firstPlacementsFirst(flatCircuit(b.levels));
   // A transistor that states no drain voltage is not sized, so its voltages relate no nodes.
   const signs = new Map<Level, TerminalSigns>();
   for (const { at, line } of flat.devices) {

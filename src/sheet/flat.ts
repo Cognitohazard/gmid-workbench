@@ -125,10 +125,7 @@ export function placedDevices(levels: Iterable<Level>): PlacedDevice[] {
 
 /** The level where what a sheet states is read: its own or, for a second copy of a block, that of the
  *  first (LinedSheet.from). */
-export function statedAt(lv: Level): Level {
-  const from = isLine(lv.at) ? undefined : lv.at.from;
-  return (from === undefined ? undefined : levelOf(lv, from)) ?? lv;
-}
+export const statedAt = (lv: Level): Level => (isLine(lv.at) ? undefined : firstOf(lv)) ?? lv;
 
 /** The level at a path in the circuit that `lv` stands in. */
 function levelOf(lv: Level, path: string): Level | undefined {
@@ -138,13 +135,19 @@ function levelOf(lv: Level, path: string): Level | undefined {
   return at;
 }
 
+/** The level that a second placement of a transistor or of a block takes its sizes from, or undefined
+ *  for a placement that states its own. */
+function firstOf(lv: Level): Level | undefined {
+  const { at, line, parent } = lv;
+  if (!isLine(at)) return at.from === undefined ? undefined : levelOf(lv, at.from);
+  if (line?.placed === undefined || !parent) return undefined;
+  return levelOf(lv, `${line.states.L?.at ?? parent.path}${line.placed}${PATH_SEP}`);
+}
+
 /** The level of the transistor that states the width and the length of the one at `lv`: that one itself,
  *  or the first one of a transistor that stands in the circuit more than once. */
 export function sizedAt(lv: Level): Level {
-  const { line, parent } = lv;
-  if (line?.placed === undefined || !parent) return lv;
-  const sheet = line.states.L?.at ?? parent.path;
-  const first = levelOf(lv, `${sheet}${line.placed}${PATH_SEP}`);
+  const first = firstOf(lv);
   return first ? sizedAt(first) : lv;
 }
 
@@ -355,6 +358,22 @@ function read(all: readonly Level[]): FlatCircuit {
       });
   }
   return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
+}
+
+/** The circuit with each transistor and each component after the one that it takes its sizes or its value
+ *  from. The order of the file decides between the others. */
+export function firstPlacementsFirst(flat: FlatCircuit): FlatCircuit {
+  const stepsTo = (lv: Level): number => {
+    const first = firstOf(lv);
+    return first ? 1 + stepsTo(first) : 0;
+  };
+  const inOrder = <T>(parts: readonly T[], levelOfPart: (part: T) => Level): T[] =>
+    [...parts].sort((x, y) => stepsTo(levelOfPart(x)) - stepsTo(levelOfPart(y)));
+  return {
+    ...flat,
+    devices: inOrder(flat.devices, ({ at }) => at),
+    elements: inOrder(flat.elements, ({ sheet }) => sheet.at),
+  };
 }
 
 /**

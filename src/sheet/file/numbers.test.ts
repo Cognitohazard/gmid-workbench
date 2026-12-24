@@ -178,29 +178,121 @@ describe('a second placement', () => {
     expect(r.values.step).toBeCloseTo(alone.values['V(o)'] - moved.values['V(o)'], 4);
   });
 
-  it('that is the other half of a differential circuit has the voltages of the first half', () => {
-    const half = sheet('half', {
-      ports: ['vdd', 'i', 't', 'o'],
-      transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', s: 't', L: 5e-7, gm_id: 12 }],
-      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 1e4 }],
-    });
-    const ports = { vdd: 'vdd', t: 't' };
-    const r = calculated({
+  it('of a block has the gate voltage inside it that the tool finds for the first one', () => {
+    const M1 = { name: 'M1', ...NMOS, d: 'o', g: 'g', L: 5e-7, gm_id: 12 };
+    const R1 = { name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 2e4 };
+    const imposed = { vdd: 1.8, vdd2: 1.5 };
+    const cell = {
       ports: ['vdd'],
-      imposed: { vdd: 1.8, ip: 0.9, in: 0.9 },
+      imposed: { g: 'find' },
+      required: { 'V(o)': 0.9 },
+      transistors: [M1],
+      elements: [R1],
+      equations: [{ name: 'Vo', expr: 'V(o)' }],
+      provides: ['Vo'],
+    };
+    const r = calculated({
+      ports: ['vdd', 'vdd2'],
+      imposed,
       blocks: [
-        { name: 'a', ref: 'half', ports: { ...ports, i: 'ip', o: 'op' } },
-        { name: 'b', placed: 'a', ports: { ...ports, i: 'in', o: 'on' } },
+        { name: 'a', ref: 'cell', ports: { vdd: 'vdd' } },
+        { name: 'b', placed: 'a', ports: { vdd: 'vdd2' } },
       ],
-      elements: [{ name: 'I1', kind: 'I', between: ['t', 'gnd'], value: 4e-5 }],
-      sheets: [half],
+      equations: [{ name: 'Vo', expr: 'b.Vo' }],
+      sheets: [sheet('cell', cell)],
+    });
+    const flat = calculated({
+      ports: ['vdd', 'vdd2'],
+      imposed: { ...imposed, g: 'find' },
+      required: cell.required,
+      transistors: [
+        M1,
+        { name: 'M2', placed: 'M1', type: 'n', d: 'o2', g: 'g', s: 'gnd', b: 'gnd' },
+      ],
+      elements: [R1, { ...R1, name: 'R2', between: ['vdd2', 'o2'] }],
     });
     expect(verdictOf(r)).toEqual([]);
-    expect(r.values['V(op)']).toBeCloseTo(1.6, 9);
-    expect(r.values['V(on)']).toBe(r.values['V(op)']);
-    // The tail is the one voltage to find.
-    expect(r.ranges?.map((x) => x.param)).toEqual(['V(t)']);
-    expectSame([r, 'b.M1'], [r, 'a.M1']);
+    for (const [path, name] of [
+      ['a.M1', 'M1'],
+      ['b.M1', 'M2'],
+    ])
+      expectSame([r, path], [flat, name]);
+    expect(r.values.Vo).toBeCloseTo(flat.values['V(o2)'], 4);
+  });
+
+  /** Two equal halves on one tail, each with a load. The file states the sizes of the first one. */
+  const load = { kind: 'R', value: 1e4 };
+  const half = sheet('half', {
+    ports: ['vdd', 'i', 't', 'o'],
+    transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', s: 't', L: 5e-7, gm_id: 12 }],
+    elements: [{ ...load, name: 'R1', between: ['vdd', 'o'] }],
+  });
+  const ports = { vdd: 'vdd', t: 't' };
+  const HALVES = {
+    blocks: [
+      { name: 'a', ref: 'half', ports: { ...ports, i: 'ip', o: 'op' } },
+      { name: 'b', placed: 'a', ports: { ...ports, i: 'in', o: 'on' } },
+    ],
+    transistors: [
+      { name: 'a', ...NMOS, d: 'op', g: 'ip', s: 't', L: 5e-7, gm_id: 12 },
+      { name: 'b', placed: 'a', type: 'n', d: 'on', g: 'in', s: 't', b: 'gnd' },
+    ],
+  };
+  it.each([
+    ['blocks', 'after'],
+    ['blocks', 'before'],
+    ['transistors', 'after'],
+    ['transistors', 'before'],
+  ] as const)(
+    'that is the other half has the voltages of the first half: %s, %s the first one in the file',
+    (list, place) => {
+      const [first, second] = HALVES[list];
+      const isBlock = list === 'blocks';
+      const loads = [
+        { ...load, name: 'R1', between: ['vdd', 'op'] },
+        { ...load, name: 'R2', between: ['vdd', 'on'] },
+      ];
+      const r = calculated({
+        ports: ['vdd'],
+        imposed: { vdd: 1.8, ip: 0.9, in: 0.9 },
+        [list]: place === 'after' ? [first, second] : [second, first],
+        elements: [
+          { name: 'I1', kind: 'I', between: ['t', 'gnd'], value: 4e-5 },
+          ...(isBlock ? [] : loads),
+        ],
+        sheets: isBlock ? [half] : [],
+      });
+      expect(verdictOf(r)).toEqual([]);
+      expect(r.values['V(op)']).toBeCloseTo(1.6, 9);
+      expect(r.values['V(on)']).toBe(r.values['V(op)']);
+      // The tail is the one voltage to find.
+      expect(r.ranges?.map((x) => x.param)).toEqual(['V(t)']);
+      expectSame([r, isBlock ? 'b.M1' : 'b'], [r, isBlock ? 'a.M1' : 'a']);
+    },
+  );
+});
+
+describe('a second placement of a block without its input voltage', () => {
+  it.each(['after', 'before'])('leaves the first one its numbers, %s it in the file', (place) => {
+    const cell = sheet('cell', {
+      ports: ['i', 'vdd'],
+      transistors: [{ name: 'M1', ...NMOS, d: 'o', g: 'i', L: 5e-7, gm_id: 12, gm: 4.8e-4 }],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'o'], value: 2e4 }],
+    });
+    const blocks = [
+      { name: 'a', ref: 'cell', ports: { i: 'i1', vdd: 'vdd' } },
+      { name: 'b', placed: 'a', ports: { i: 'i2', vdd: 'vdd' } },
+    ];
+    const r = calculated({
+      ports: ['vdd'],
+      imposed: { vdd: 1.8, i1: 'find', i2: 'find' },
+      blocks: place === 'after' ? blocks : blocks.reverse(),
+      sheets: [cell],
+    });
+    expect(verdictOf(r).join(' ')).toContain('do not determine one design');
+    expect(sizeOf(r, 'a.M1').ok).toBe(true);
+    expect(sizeOf(r, 'a.M1').id).toBeCloseTo(4e-5, 9);
+    expect(sizeOf(r, 'b.M1').ok).not.toBe(true);
   });
 });
 

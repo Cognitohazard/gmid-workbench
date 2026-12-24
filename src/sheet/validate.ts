@@ -666,7 +666,8 @@ export function netlistRefused(sheet: LinedSheet): boolean {
 function treeNodesProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   for (const { at: sheet, path } of sheetsOf(doc)) {
-    if (formatOf(sheet) !== 2) continue;
+    // A second copy of a block states nothing itself. Its values are checked in the first one.
+    if (formatOf(sheet) !== 2 || sheet.from !== undefined) continue;
     const level = path.join(PATH_SEP);
     const found: QAWarning[] = [];
     const levels: unknown = sheet.levels;
