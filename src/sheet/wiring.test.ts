@@ -562,6 +562,33 @@ describe('components', () => {
     },
   );
 
+  it('gives a resistor at the drain of the tail its current, where the sheet puts both of its ends at V_tail', () => {
+    const ota = resolvedSheet(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+    const withRs: SheetDoc = {
+      ...ota,
+      blocks: ota.blocks?.map((b) =>
+        b.name === 'tail' ? { ...b, nodes: { ...(b.nodes as DeviceNodes), d: 'x' } } : b,
+      ),
+      elements: [{ name: 'Rs', kind: 'R', between: ['tail', 'x'], value: 1e3 }],
+    };
+    const [without, off] = [ota, withRs].map((doc) => runSheet(doc, libraryTable));
+    // The typed voltages leave out the drop, so the sizes are the ones with no resistor.
+    const widths = (r: SheetResult) => r.blocks?.map((b) => b.sizing?.W);
+    expect(widths(off)).toEqual(widths(without));
+    expect(off.verdict?.verdict).toBe(without.verdict?.verdict);
+    const atX = off.nodes!.balance.find((b) => b.wire === 'x')!;
+    expect(atX.branches).toEqual([
+      { terminal: 'Rs', current: idOf(off, ['tail']) },
+      { terminal: 'tail.d', current: -idOf(off, ['tail']) },
+    ]);
+    // The tail carries 19 µA, which is 19 mV over 1 kΩ.
+    expect(idOf(off, ['tail'])).toBeCloseTo(19e-6, 8);
+    expect(wiring(without)).toEqual([]);
+    expect(wiring(off).map((w) => w.message)).toEqual([
+      expect.stringContaining('Component Rs puts node tail 19\u00a0mV above node x.'),
+    ]);
+  });
+
   it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
     // Two resistors to one more port share the current, and no imposed wire reaches the port.
     const doc = csStage('45000', 'floating');

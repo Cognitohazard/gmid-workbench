@@ -149,12 +149,14 @@ export function chooseGivers(
     ...resistors.flatMap((s): Choice[] => {
       const [id, x, y] = [s.through!, at(s.a), at(s.b)];
       if (branches.has(id) || !x || !y) return [];
-      const how = currentIn(s, x.root === y.root ? add(x.form, y.form, -1) : undefined);
+      const apart = x.root === y.root ? add(x.form, y.form, -1) : undefined;
+      const how = currentIn(s, apart);
       const use = (): void => {
         used.add(s);
         carry(id, how, atomPoly(terms.get(id)!));
       };
-      return [{ how, order: [RANK.ground], use }];
+      // Two nodes that the sheet puts at one voltage leave out the voltage drop, so they give no current.
+      return [{ how, order: [apart?.size === 0 ? RANK.assumed : RANK.ground], use }];
     }),
     ...[...currentsFrom(laws, (id) => known.has(id))].flatMap(([id, sum]): Choice[] => {
       if (!asked.has(id) || branches.has(id)) return [];
