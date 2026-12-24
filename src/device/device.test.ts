@@ -247,7 +247,7 @@ describe('sizeDevice (bind-any-2)', () => {
     expect(x).toBe(y);
   });
 
-  // A person who types 100u passes 100, which is a width of 100 m. The Sizer counts its copies too.
+  // A person who types 100u passes 100, which is a width of 100 m. The Viewer counts its copies too.
   it.each([
     ['one transistor', [100], [1e8]],
     ['a mirror', [100, 300], [1e8, 3e8]],

@@ -14,6 +14,9 @@ import {
   selectTable,
   addSheet,
   sheetTab,
+  chartMenu,
+  closeChartMenu,
+  lengthSwitches,
 } from './helpers';
 
 /** A label as the chart publishes it (data-end-labels); clear is set for one inside the plot. */
@@ -68,39 +71,97 @@ async function loadTwinPair(page: Page) {
   await confirmImport(page);
 }
 
-test('viewer: a family of curves takes the four series slots in order, each with its own hue, dash and marker', async ({
+test('viewer: the curve of the transistor is the accent one, and the other lengths are thin and named', async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
-  await confirmImport(page);
+  await loadDemo(page);
   const p0 = page.locator('.grid .panel').first();
-  // Every value is written by the one engineering formatter, with a space before its unit.
-  await expect.poll(() => curves(p0)).toContain('L = 180\u00a0nm');
-  await expect.poll(() => curves(p0)).toContain('L = 2\u00a0µm');
-  // The demo device holds four lengths: one per series slot, shortest first, in one chart, each
-  // named at its end where the chart has room (so no key repeats them under it).
+  // Every value is written by the one engineering formatter, with a space before its unit. The curve
+  // of the transistor is drawn last, over the others.
+  await expect.poll(() => curves(p0)).toMatch(/L = 2\u00a0µm.*L = 180\u00a0nm$/);
+  // Each curve is named at its end where the chart has room, so no key repeats the names under it.
   await expect(p0.locator('canvas')).toHaveCount(1);
   await expect(p0.locator('.cell')).toHaveAttribute('data-end-labels', 'shown');
   await expect(p0.locator('[data-chart-key]')).toHaveCount(0);
+  // One row of switches serves every chart. The length of the transistor is on, and stays on.
+  await expect(p0.locator('[data-slots]')).toHaveCount(0);
+  await expect(lengthSwitches(page)).toHaveCount(4);
+  const own = page.locator('[data-lengths] .own');
+  await expect(own).toHaveText('180\u00a0nm');
+  await expect(own).toHaveAttribute('aria-pressed', 'true');
+  await expect(own).toHaveAttribute('aria-disabled', 'true');
+  await expect(own).toHaveAccessibleDescription(/the length of the transistor/);
+  // The heading names what the chart plots and the slice that it is read at.
+  await expect(p0.locator('[data-chart-head]')).toContainText('Current density');
+  await expect(p0.locator('[data-chart-head]')).toContainText('nmos_demo');
+  // The axes carry their units.
+  await expect(p0.locator('.axlabel[data-axis="y"]')).toHaveText('A/m, log');
+  await expect(p0.locator('.xlabel')).toContainText('S/A');
+  expect(errors).toEqual([]);
+});
+
+test('viewer: the name of a length touches the end of its own curve, and no other curve ends nearer', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const charts = page.locator('.grid .pchart');
+  await expect(charts).toHaveCount(4);
+  type Point = [number, number];
+  let named = 0;
+  for (let i = 0; i < 4; i++) {
+    await charts.nth(i).scrollIntoViewIfNeeded();
+    await expect(charts.nth(i)).toHaveAttribute('data-curve-ends', /name/);
+    const [names, ends] = await charts.nth(i).evaluate((el) => [
+      JSON.parse(el.dataset.endLabels || '[]') as {
+        name: string;
+        leader: boolean;
+        box: number[];
+      }[],
+      JSON.parse(el.dataset.curveEnds!) as { name: string; left: Point; right: Point }[],
+    ]);
+    for (const { name, box, leader } of names) {
+      if (leader) continue; // a line joins the name to its curve
+      named++;
+      const from = ([x, y]: Point): number =>
+        Math.hypot(Math.max(box[0] - x, 0, x - box[2]), Math.max(box[1] - y, 0, y - box[3]));
+      const away = (e: (typeof ends)[number]): number => Math.min(from(e.left), from(e.right));
+      const own = away(ends.find((e) => e.name === name)!);
+      // The gap is 3 px, and a corner of the name can be the nearest part of it.
+      expect(own, `chart ${i}: ${name} touches its curve`).toBeLessThanOrEqual(5);
+      for (const e of ends)
+        if (e.name !== name)
+          expect(away(e), `chart ${i}: ${name} beside ${e.name}`).toBeGreaterThan(own);
+    }
+  }
+  expect(named).toBeGreaterThan(4);
+});
+
+test('viewer: a family other than the length takes the four series slots in order, each with its own hue, dash and marker', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
+  await p0.locator('select.fam').selectOption('vds');
+  await closeChartMenu(p0);
   const chips = p0.locator('[data-slots] .schip');
   const dashes = ['', '6 3', '2 2', '1 3'];
   const marks = ['circle', 'rect', 'path', 'path'];
   for (let i = 0; i < 4; i++) {
-    const line = chips.nth(i).locator('.sw line');
+    const chip = p0.locator(`[data-slots] .schip[data-slot="${i}"]`);
+    const line = chip.locator('.sw line');
     await expect(line).toHaveAttribute('stroke', `var(--s${i + 1})`);
     await expect(line).toHaveAttribute('stroke-dasharray', dashes[i]);
-    await expect(chips.nth(i).locator('.sw').locator(marks[i])).toHaveCount(1);
+    await expect(chip.locator('.sw').locator(marks[i])).toHaveCount(1);
   }
-  // The chart's header names what it plots and the slice it is read at.
-  await expect(p0.locator('[data-chart-head]')).toContainText('Current density');
-  await expect(p0.locator('[data-chart-head]')).toContainText('nmos_demo');
-  // Axis titles carry their units.
-  await expect(p0.locator('.ylabel')).toContainText('(A/m)');
-  await expect(p0.locator('.xlabel')).toContainText('(1/V)');
-  expect(errors).toEqual([]);
+  expect(await chips.count()).toBeGreaterThanOrEqual(4);
 });
 
 test('viewer: the overview draws the four gm/ID design charts, the fourth V_GS', async ({
@@ -123,7 +184,7 @@ test('viewer: the overview draws the four gm/ID design charts, the fourth V_GS',
   await expect(menu.filter({ hasText: 'V* vs gm/ID' })).toHaveCount(1);
 });
 
-test('viewer: a fifth length opens a second chart, and a length keeps its hue while it stays on', async ({
+test('viewer: a fifth other length opens a second chart, and the choice is one for every chart', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -132,64 +193,47 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
-  const slots = p0.locator('[data-slots]');
-  const chip = (label: string) => slots.locator('.schip', { hasText: label });
-  // Six lengths: four of them, spread from the shortest to the longest, one to each slot of one
-  // chart.
+  const on = page.locator('[data-lengths] .on');
+  const chip = (label: string) =>
+    lengthSwitches(page).filter({ hasText: new RegExp(`^${label}\u00a0`) });
+  // Six lengths: four of them, spread from the shortest to the longest.
+  await expect(on).toHaveText(['180\u00a0nm', '350\u00a0nm', '1\u00a0µm', '2\u00a0µm']);
   await expect(p0.locator('canvas')).toHaveCount(1);
-  await expect(chip('180\u00a0nm')).toHaveAttribute('data-slot', '0');
-  await expect(chip('350\u00a0nm')).toHaveAttribute('data-slot', '1');
-  await expect(chip('1\u00a0µm')).toHaveAttribute('data-slot', '2');
-  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '3');
-  await expect(chip('250\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
-  await expect(slots).toContainText('4 of 4 slots used: a fifth L opens a second chart');
-  // A fifth length opens a second chart; a sixth joins it.
-  await chip('250\u00a0nm').click();
-  await expect(chip('250\u00a0nm')).toHaveAttribute('data-slot', '4');
+  await expect(chip('250')).toHaveAttribute('aria-pressed', 'false');
+  // The shortest is the one of the transistor. A fourth other length joins the chart, and a fifth
+  // opens a second one.
+  await chip('250').click();
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await chip('500').click();
   await expect(p0.locator('canvas')).toHaveCount(2);
-  await chip('500\u00a0nm').click();
-  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '5');
-
-  // Switching the second length off empties its slot and repaints no other.
-  await chip('350\u00a0nm').click();
-  await expect(chip('350\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
-  await expect(chip('1\u00a0µm')).toHaveAttribute('data-slot', '2');
-  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '5');
+  await expect(page.locator('.grid .panel').nth(1).locator('canvas')).toHaveCount(2);
+  // The curve of the transistor is on both.
+  await expect.poll(async () => (await curves(p0)).split('L = 180\u00a0nm').length - 1).toBe(2);
+  // A length that is switched off leaves every chart.
+  await chip('350').click();
+  await chip('500').click();
+  await expect(p0.locator('canvas')).toHaveCount(1);
   await expect.poll(() => curves(p0)).not.toContain('L = 350\u00a0nm');
-  // Switching the fifth and sixth off closes the second chart.
-  await chip('250\u00a0nm').click();
-  await chip('500\u00a0nm').click();
-  await expect(p0.locator('canvas')).toHaveCount(1);
-  // A length switched back on takes the first empty slot, in the first chart.
-  await chip('500\u00a0nm').click();
-  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '1');
-  await expect(p0.locator('canvas')).toHaveCount(1);
-  await expect(chip('500\u00a0nm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
-
-  // The choice is kept with the panel across a reload.
+  // The choice is kept with the tab across a reload.
   await page.reload();
-  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
-  await expect(chip('350\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
-  // The last length on cannot be switched off.
-  await chip('500\u00a0nm').click();
-  await chip('1\u00a0µm').click();
-  await chip('2\u00a0µm').click();
-  await expect(chip('180\u00a0nm')).toHaveAttribute('aria-disabled', 'true');
+  await expect(on).toHaveText(['180\u00a0nm', '250\u00a0nm', '1\u00a0µm', '2\u00a0µm']);
+  // With every other length off, the curve of the transistor stays.
+  for (const l of ['250', '1', '2']) await chip(l).click();
+  await expect.poll(() => curves(p0)).toBe('L = 180\u00a0nm');
   expect(errors).toEqual([]);
 });
 
-test('viewer: thirteen lengths open on four, each other one has a button, and eight fill the charts', async ({
+test('viewer: thirteen lengths open on four, each other one has a switch, and eight fill the charts', async ({
   page,
 }) => {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
-  const slots = p0.locator('[data-slots]');
-  const chips = slots.locator('.schip');
+  const chips = lengthSwitches(page);
   await expect(chips).toHaveCount(13);
   // Four lengths evenly spaced by logarithm, on stored lengths.
-  await expect(slots.locator('.schip.on')).toHaveText([
+  await expect(page.locator('[data-lengths] .on')).toHaveText([
     '150\u00a0nm',
     '400\u00a0nm',
     '1\u00a0µm',
@@ -197,34 +241,16 @@ test('viewer: thirteen lengths open on four, each other one has a button, and ei
   ]);
   await expect(p0.locator('canvas')).toHaveCount(1);
   await expect(p0.locator('.cbar')).toHaveCount(0);
-  // A wrapped row of buttons starts under the first button, not under the label.
-  await page.setViewportSize({ width: 400, height: 900 });
-  const lefts = await chips.evaluateAll((els) => {
-    const at = els.map((e) => e.getBoundingClientRect());
-    return at.filter((b, i) => i === 0 || b.top > at[i - 1].top + 5).map((b) => Math.round(b.left));
-  });
-  expect(lefts.length).toBeGreaterThan(1);
-  expect(new Set(lefts).size).toBe(1);
-  // With two charts the buttons are grouped by chart, in order of length inside each group, also
-  // where a length took a place that another left.
-  await chips.filter({ hasText: '400\u00a0nm' }).click();
-  await chips.filter({ hasText: '1.4\u00a0µm' }).click();
-  await chips.filter({ hasText: '165\u00a0nm' }).click();
-  await expect(slots.locator('[data-chip-section="chart 1"] .schip')).toHaveText([
-    '150\u00a0nm',
-    '1\u00a0µm',
-    '1.4\u00a0µm',
-    '2\u00a0µm',
-  ]);
-  // With eight on, one line says why the others cannot be used, and each of them points at it.
-  for (const l of ['180\u00a0nm', '220\u00a0nm', '250\u00a0nm'])
+  // With eight other lengths on, one line says why the rest cannot be used, and each of them points
+  // at it.
+  for (const l of ['165\u00a0nm', '180\u00a0nm', '220\u00a0nm', '250\u00a0nm', '1.4\u00a0µm'])
     await chips.filter({ hasText: l }).click();
   await expect(p0.locator('canvas')).toHaveCount(2);
-  const why = 'all 8 curves are in use: hide one to show another';
-  await expect(p0.getByText(why)).toHaveCount(1);
-  const off = slots.locator('.schip:not(.on)');
-  await expect(off).toHaveCount(5);
-  for (let i = 0; i < 5; i++) {
+  const why = '8 other lengths are drawn: hide one to show another';
+  await expect(page.getByText(why)).toHaveCount(1);
+  const off = page.locator('[data-lengths] .schip:not(.on)');
+  await expect(off).toHaveCount(4);
+  for (let i = 0; i < 4; i++) {
     await expect(off.nth(i)).toHaveAttribute('aria-disabled', 'true');
     await expect(off.nth(i)).toHaveAccessibleDescription(why);
     await expect(off.nth(i)).not.toHaveAttribute('title');
@@ -238,17 +264,11 @@ test('viewer: all lengths at once take a logarithmic colour scale, and the choic
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
   const view = p0.locator('.plegend button');
   await expect(view).toHaveText('all curves');
-  // The button's other name does not push the panel's actions onto a second row, on any chart.
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const rows = () =>
-    page.locator('.grid .ptools').evaluateAll((els) => els.map((e) => e.clientHeight));
-  const before = await rows();
-  for (const b of await page.locator('.grid .plegend button').all()) await b.click();
-  expect(await rows()).toEqual(before);
+  await view.click();
   await expect(view).toHaveText('pick curves');
-  await expect(p0.locator('[data-slots]')).toHaveCount(0);
   await expect(p0.locator('.cbar .clabel')).toHaveText('L, log');
   await expect(p0.locator('.pfoot')).toContainText('color = L, log');
   // One stored length is named beside the bar, at its place on the logarithmic scale.
@@ -259,9 +279,11 @@ test('viewer: all lengths at once take a logarithmic colour scale, and the choic
   const at = (bar!.y + bar!.height - (mid!.y + mid!.height / 2)) / bar!.height;
   expect(at).toBeCloseTo(Math.log(0.56 / 0.15) / Math.log(2 / 0.15), 1);
   await page.reload();
-  await expect(view).toHaveText('pick curves', { timeout: 15_000 });
+  await expect(p0.locator('.cbar')).toBeVisible({ timeout: 15_000 });
+  await chartMenu(p0);
   await view.click();
-  await expect(p0.locator('[data-slots] .schip.on')).toHaveCount(4);
+  await expect(p0.locator('.cbar')).toHaveCount(0);
+  await expect.poll(async () => (await curves(p0)).split(', ').length).toBe(4);
 });
 
 test('viewer: an overlay is drawn for the lengths that are on, and hidden on the colour scale', async ({
@@ -280,10 +302,11 @@ test('viewer: an overlay is drawn for the lengths that are on, and hidden on the
   await page.keyboard.press('Escape');
   const p0 = page.locator('.grid .panel').first();
   // The view and the four lengths stay; each length now has a line for each condition.
-  await expect(p0.locator('[data-slots] .schip.on')).toHaveCount(4);
+  await expect(page.locator('[data-lengths] .on')).toHaveCount(4);
   await expect(p0.locator('[data-chart-key] > span')).toHaveCount(8);
   await expect(p0.locator('[data-chart-key]')).toContainText('ss');
   await expect(p0.locator('[data-overlay-hidden]')).toHaveCount(0);
+  await chartMenu(p0);
   const view = p0.locator('.plegend button');
   await view.click();
   await expect(p0.locator('[data-overlay-hidden]')).toHaveText(
@@ -317,11 +340,11 @@ test('viewer: a ticked table with no curve at the lengths that are on is named',
   await page.keyboard.press('Escape');
   const p0 = page.locator('.grid .panel').first();
   const note = p0.locator('[data-overlay-undrawn]');
-  // The demo device shares 1 µm and 2 µm with the four lengths the chart opens on.
+  // The demo device shares 1 µm and 2 µm with the four lengths the charts open on.
   await expect(p0.locator('[data-chart-key] > span')).toHaveCount(6);
   await expect(note).toHaveCount(0);
   for (const l of ['1\u00a0µm', '2\u00a0µm'])
-    await p0.locator('[data-slots] .schip.on', { hasText: l }).click();
+    await page.locator('[data-lengths] .on', { hasText: l }).click();
   await expect(note).toHaveText('! nmos_demo has no curve at the L values that are on.');
 });
 
@@ -465,6 +488,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await confirmImport(page);
     const p0 = page.locator('.grid .panel').first();
     // vds holds 19 values: too many for series, so the panel colours them by the colormap.
+    await chartMenu(p0);
     await p0.locator('select.fam').selectOption('vds');
     const strip = p0.locator('.cstrip');
     await expect(strip).toBeVisible();
@@ -494,21 +518,30 @@ for (const scheme of ['light', 'dark'] as const) {
   });
 }
 
-test('viewer: a length switch names the chart it is drawn in, or would open', async ({ page }) => {
+test('viewer: a value switch names the chart it is drawn in, or would open', async ({ page }) => {
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles('e2e/fixtures/demo-few-steps.mostab.csv');
   await confirmImport(page);
-  const slots = page.locator('.grid .panel').first().locator('[data-slots]');
-  const chip = (label: string) => slots.locator('.schip', { hasText: label });
-  await expect(chip('180\u00a0nm')).toHaveAttribute('title', /drawn in chart 1/);
+  const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
+  await p0.locator('select.fam').selectOption('vds');
+  await closeChartMenu(p0);
+  const chips = p0.locator('[data-slots] .schip');
+  await expect(p0.locator('[data-slots] .on').first()).toHaveAttribute('title', /drawn in chart 1/);
   // With four on, a fifth would open the second chart.
-  await expect(chip('250\u00a0nm')).toHaveAttribute('title', /click to draw it in chart 2/);
-  await chip('250\u00a0nm').click();
-  await expect(chip('250\u00a0nm')).toHaveAttribute('title', /drawn in chart 2/);
-  // With the first chart's lengths all off, the one chart shown is chart 1.
-  for (const l of ['180\u00a0nm', '350\u00a0nm', '1\u00a0µm', '2\u00a0µm']) await chip(l).click();
-  await expect(page.locator('.grid .panel').first().locator('canvas')).toHaveCount(1);
-  await expect(chip('250\u00a0nm')).toHaveAttribute('title', /drawn in chart 1/);
+  const off = p0.locator('[data-slots] .schip:not(.on)').first();
+  await expect(off).toHaveAttribute('title', /click to draw it in chart 2/);
+  const label = (await off.textContent())!.trim();
+  await off.click();
+  const fifth = chips.filter({ hasText: label });
+  await expect(fifth).toHaveAttribute('title', /drawn in chart 2/);
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  // With the values of the first chart all off, the one chart shown is chart 1.
+  for (const k of [0, 1, 2, 3]) await p0.locator(`[data-slots] .schip[data-slot="${k}"]`).click();
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(fifth).toHaveAttribute('title', /drawn in chart 1/);
 });
 
 test('viewer: the png export carries a header band, the axis titles and the charts together', async ({
@@ -518,8 +551,11 @@ test('viewer: the png export carries a header band, the axis titles and the char
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
-  await p0.locator('[data-slots] .schip', { hasText: '250\u00a0nm' }).click();
+  // Every length on: one of the transistor and five others, in two charts.
+  for (const l of ['250\u00a0nm', '500\u00a0nm'])
+    await lengthSwitches(page).filter({ hasText: l }).click();
   await expect(p0.locator('canvas')).toHaveCount(2);
+  await chartMenu(p0);
   const charts = (await p0.locator('.charts').boundingBox())!;
   const [download] = await Promise.all([
     page.waitForEvent('download'),

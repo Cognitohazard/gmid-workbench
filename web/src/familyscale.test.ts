@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { familyFraction, middleValue, openingValues } from './familyscale';
+import {
+  chosenLengths,
+  familyFraction,
+  middleValue,
+  openingFamily,
+  openingValues,
+} from './familyscale';
 
 const um = (...v: number[]) => v.map((x) => x * 1e-6);
 
@@ -23,6 +29,27 @@ describe('openingValues', () => {
 
   it('gives every value of a family of four or fewer', () => {
     expect(openingValues('l', um(0.18, 0.5), 4)).toEqual(um(0.18, 0.5));
+  });
+});
+
+describe('openingFamily', () => {
+  it('opens on the values of the own table, and on others only in the places those leave', () => {
+    const own = um(0.18, 0.25, 0.35, 0.5, 1, 2);
+    const held = um(0.15, 0.18, 0.25, 0.35, 0.5, 1, 2, 4);
+    expect(openingFamily('l', held, own, 4)).toEqual(openingValues('l', own, 4));
+    expect(openingFamily('l', um(0.15, 0.18, 1, 4), um(0.18, 1), 4)).toEqual(um(0.15, 0.18, 1, 4));
+  });
+});
+
+describe('chosenLengths', () => {
+  const held = um(0.18, 0.5, 1, 2);
+  it('keeps a choice of which a loaded table holds a length, and an empty one', () => {
+    expect(chosenLengths(um(0.35, 1), held, held)).toEqual(um(0.35, 1));
+    expect(chosenLengths([], held, held)).toEqual([]);
+  });
+  it('opens as new where there is no choice, or no table holds any of it', () => {
+    expect(chosenLengths(undefined, held, held)).toEqual(held);
+    expect(chosenLengths(um(0.35), held, held)).toEqual(held);
   });
 });
 

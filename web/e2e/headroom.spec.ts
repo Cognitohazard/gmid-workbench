@@ -1,13 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import {
-  addSheet,
-  confirmImport,
-  loadDemo,
-  pickSheet,
-  selectCondition,
-  sheetSide,
-  showView,
-} from './helpers';
+import { addSheet, confirmImport, pickSheet, selectCondition, sheetSide } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -161,15 +153,4 @@ test('at 400 px the line under the title breaks at a dot, and the list of transi
   await expect(sp.locator('[data-headrooms]')).toBeVisible();
   const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(wide[0]).toBeLessThanOrEqual(wide[1]);
-});
-
-test('sizer: the operating point is headed as the choice and the size as set by a target', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await showView(page, 'sizer');
-  const sizer = page.locator('aside.sizer');
-  await expect(sizer).toContainText('Operating point · your choice');
-  await expect(sizer).toContainText('Size · set by your target');
 });

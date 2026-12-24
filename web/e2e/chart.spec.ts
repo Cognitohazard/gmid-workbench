@@ -11,12 +11,19 @@ import {
   openSettings,
   selectTable,
   deviceOptions,
-  biasField,
   setBias,
   overlayTable,
   removeTable,
   dashMenu,
   overlayChoices,
+  chartMenu,
+  closeChartMenu,
+  openNoise,
+  sizingFields,
+  sweepAlong,
+  sweepSelect,
+  typeLength,
+  typeSizing,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -93,15 +100,21 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
     await expect(p0.locator('.perr'), `option "${v}" raised an error`).toHaveCount(0);
   }
 
-  // Hover a panel with spread curves (gm/gds) → the FULL operating point: the sweep
-  // coordinate (vgs) is recovered from the gm/ID cursor (invertX), then looked up.
+  // Hover a curve of a panel with spread curves (gm/gds) → the FULL operating point: the sweep
+  // coordinate (vgs) is recovered from the gm/ID cursor (invertX), then looked up. The point of a
+  // sized transistor gives a place on a curve.
   // The panel sits in the second row, and a mouse position below the viewport hovers nothing,
-  // so bring it into view before measuring where its canvas is.
+  // so bring it into view before measuring where its chart is.
+  await typeSizing(page, { gm_id: '20', id: '10u' });
   const gmgds = page.locator('.grid .panel').nth(2);
   await gmgds.scrollIntoViewIfNeeded();
-  const b = await gmgds.locator('canvas').boundingBox();
-  await page.mouse.move(b!.x + b!.width * 0.7, b!.y + b!.height * 0.4);
+  const chart = gmgds.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-point', /"x"/);
+  const at = JSON.parse((await chart.getAttribute('data-point'))!) as { x: number; y: number };
+  const b = await chart.boundingBox();
+  await page.mouse.move(b!.x + at.x, b!.y + at.y);
   await expect(gmgds.locator('.pfoot')).toContainText('vgs');
+  await expect(gmgds.locator('.pfoot')).toContainText('L = 180\u00a0nm');
   await expect(gmgds.locator('.pfoot')).toContainText('fT');
   await page.screenshot({ path: `${SCREENS}/panels.png`, fullPage: true });
 
@@ -139,7 +152,7 @@ test('quantity picker: keyboard navigation', async ({ page }) => {
   await expect(trigger).toBeFocused();
 });
 
-test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the sizer', async ({
+test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the matching and the noise corner', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -162,19 +175,17 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect.poll(() => curves(page.locator('.grid .panel').first())).toContain('L = ');
   await page.screenshot({ path: `${SCREENS}/import-mostab.png` });
 
-  // The matching panel seeds A_Vth / A_β from the table's Pelgrom metadata, not generic
-  // defaults: # AVT 3.5e-9 V·m → 3.5 mV·µm, # ABETA 2e-8 ·m → 2 %·µm.
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await expect(sizer.getByPlaceholder('mV·µm')).toHaveValue('3.5');
-  await expect(sizer.getByPlaceholder('%·µm')).toHaveValue('2');
-  await expect(sizer.locator('[data-from="avth"]')).toHaveText('from the device');
-  // The 1/f corner seeds from # FCO: 2e6 too, shown in engineering notation.
-  await expect(sizer.getByPlaceholder('Hz · e.g. 1 MHz')).toHaveValue('2 M'); // the label carries the unit
-  await expect(sizer.locator('[data-fco-from]')).toHaveText(
+  // The matching fields start from the table's Pelgrom metadata, not generic defaults:
+  // # AVT 3.5e-9 V·m → 3.5 mV·µm, # ABETA 2e-8 ·m → 2 %·µm.
+  const fold = await openNoise(page);
+  await expect(fold.locator('#sz-avth')).toHaveValue('3.5');
+  await expect(fold.locator('#sz-abeta')).toHaveValue('2');
+  await expect(fold.locator('[data-from="avth"]')).toHaveText('from the device');
+  // The 1/f corner starts from # FCO: 2e6 too, shown in engineering notation.
+  await expect(fold.locator('#sz-fco')).toHaveValue('2 M');
+  await expect(fold.locator('[data-fco-from]')).toHaveText(
     'from the device; type a value to override',
   );
-  await page.locator('[data-view="viewer"]').click(); // back to the viewer
 
   // Switch back to the demo with the device select (the import accumulated, so both are loaded).
   // QA follows the ACTIVE device: the import's gm-consistency warning is gone — the demo has its
@@ -248,259 +259,6 @@ test('templates: the menu only offers plots the active device can compute', asyn
   await expect(page.locator('.grid .panel').last().locator('.perr')).toHaveCount(0);
 });
 
-test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({
-  page,
-  context,
-}) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto('/');
-  await loadDemo(page);
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  await expect(sizer).toBeVisible();
-  await expect(sizer).toContainText('enter exactly two'); // nothing entered yet
-  await expect(sizer.locator('[data-pair]')).toContainText('Type any two');
-
-  // gm/ID = 15 (below the demo's ~30 ceiling) at ID = 100 µA.
-  await sizer.getByPlaceholder('1/V').fill('15');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-
-  await expect(sizer.locator('[data-bind="W"] input')).toHaveValue(/ [nµ]$/); // solved a width
-  await expect(sizer.locator('.feas.ok')).toBeVisible(); // 15 < ceiling → feasible
-
-  // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
-  // vds (not a hidden midpoint): set vds to 1.2 V in the viewer row and the sizer reads it.
-  await expect(sizer.locator('.bias')).toContainText('VDS');
-  await page.locator('[data-view="viewer"]').click();
-  await setBias(page, 'vds', '1.2');
-  await page.locator('[data-view="sizer"]').click();
-  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  // And a typed value commits BACK to the shared bias — the viewer row's field follows.
-  await sizer.locator('.bax input').first().fill('900m');
-  await sizer.locator('.bax input').first().dispatchEvent('change');
-  await page.locator('[data-view="viewer"]').click();
-  await expect(biasField(page, 'vds')).toHaveValue('900 m');
-  await page.locator('[data-view="sizer"]').click();
-  // An out-of-range value is CLAMPED to the table's swept range at commit — the
-  // readout must never claim an operating point the table cannot represent.
-  await sizer.locator('.bax input').first().fill('5');
-  await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
-  await expect(sizer.locator('.bnote')).toHaveText(
-    'VDS = 5\u00a0V is outside the table. The transistor is read at VDS = 1.2\u00a0V, where the ' +
-      'table ends.',
-  );
-  // The copied report says it too.
-  await sizer.getByRole('button', { name: 'copy' }).click();
-  expect((await page.evaluate(() => navigator.clipboard.readText())).split('\n')).toContain(
-    '# warning: vds = 5 V is outside the table. The transistor is read at vds = 1.2 V, where the ' +
-      'table ends.',
-  );
-  await sizer.locator('.bax input').first().fill('800m');
-  await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(sizer.locator('.bnote')).toHaveCount(0);
-  // Matching & noise budget: the sized geometry yields a Pelgrom offset, and the
-  // thermal-noise density sits in its own line, labelled with where its γ comes from — the
-  // demo table stores a gamma column of its own.
-  await expect(sizer).toContainText('Noise and matching');
-  await expect(sizer.locator('.budget')).toContainText('σ(Vos) pair');
-  // A percentage carries no SI prefix: σ(I)/I reads in plain percent, never milli-percent.
-  await expect(sizer.locator('.budget dd').last()).toHaveText(/^\d+(\.\d+)?\u00a0%$/);
-  // The demo declares neither Pelgrom coefficient: each is labelled a placeholder on its own, and
-  // the budget says what rests on them.
-  await expect(sizer.locator('[data-from="avth"]')).toContainText(
-    'placeholder: type your foundry’s value',
-  );
-  await expect(sizer.locator('[data-from="abeta"]')).toContainText(
-    'placeholder: type your foundry’s value',
-  );
-  await expect(sizer.locator('[data-match-note]')).toContainText(
-    'AVT and Aβ are generic placeholders',
-  );
-  // It names the coefficients as their fields are labelled, and the figures above it.
-  await expect(sizer.locator('[data-match-note]')).toContainText('every σ above rests');
-  await expect(sizer.locator('[data-match-note] sub').first()).toHaveText('VT');
-  await expect(sizer.locator('.noise')).toContainText('V/√Hz'); // thermal noise
-  await expect(sizer.locator('.noise small').first()).toHaveText('γ from the table');
-  // Total integrated input-referred noise (thermal + 1/f over the band); raising the
-  // 1/f corner increases it.
-  const rms = sizer.locator('.noise dd').last();
-  const rms0 = await rms.textContent();
-  await sizer.getByPlaceholder('Hz · e.g. 1 MHz').fill('100meg');
-  await expect(rms).not.toHaveText(rms0 ?? '');
-  // Offset tracks the matching coefficient — doubling A_Vth changes σ(Vth)
-  // (area-domain physics, separate from gm/ID).
-  const sigVth = sizer.locator('.budget dd').first();
-  const before = await sigVth.textContent();
-  await sizer.getByPlaceholder('mV·µm').fill('8'); // 2× A_Vth
-  await expect(sigVth).not.toHaveText(before ?? '');
-  // A typed A_Vth is labelled as entered; A_β alone is still a placeholder, and only the figures
-  // that read it are said to rest on it.
-  await expect(sizer.locator('[data-from="avth"]')).toHaveText('entered');
-  await expect(sizer.locator('[data-from="abeta"]')).toContainText('placeholder');
-  await expect(sizer.locator('[data-match-note]')).toContainText(
-    'Aβ is a generic placeholder (1\u00a0%·µm)',
-  );
-  await expect(sizer.locator('[data-match-note]')).toContainText('σ(Vos) and σ(I)/I above rest');
-  // Noise is independent of the matching coeffs: a garbage A_Vth hides the matching
-  // budget but the noise line stays visible.
-  await sizer.getByPlaceholder('mV·µm').fill('oops');
-  await expect(sizer.locator('.budget')).toHaveCount(0);
-  await expect(sizer.locator('.noise')).toContainText('V/√Hz');
-  await sizer.getByPlaceholder('mV·µm').fill('4'); // restore
-  await page.screenshot({ path: `${SCREENS}/size-panel.png` });
-
-  // An out-of-reach gm/ID (above the achievable ceiling) reports a clear error, in
-  // engineering notation and naming what the length CAN reach.
-  await sizer.getByPlaceholder('1/V').fill('60');
-  await expect(sizer.locator('.err')).toContainText('out of reach');
-
-  // The entered problem survives a reload with the bench: reopening the sizer brings
-  // back the typed bind pair, not a blank panel to refill.
-  await page.reload();
-  await page.locator('[data-view="sizer"]').click();
-  await expect(page.locator('aside.sizer').getByPlaceholder('1/V')).toHaveValue('60');
-  await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100 µ');
-});
-
-test('size: a spec-first bind — fT sets the operating point, and an unreachable one names the lengths that do', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  const lSelect = sizer.locator('select:not([data-sizer-device])').first();
-
-  // The demo's fT reaches ~171 GHz at L = 180 nm but only ~1.3 GHz at L = 2 µm, so 30 GHz
-  // is a target the shortest device meets and the longest cannot — the case where "which L?"
-  // is the actual design question.
-  await lSelect.selectOption({ label: '2 µm' });
-  await sizer.getByPlaceholder('Hz · e.g. 5G').fill('30G');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-
-  await expect(sizer.locator('.err')).toContainText('out of reach');
-  // The achievable range is restated in engineering notation, not raw floats.
-  await expect(sizer.locator('.err')).toContainText('it reaches');
-  await expect(sizer.locator('.err')).not.toContainText('e+');
-  // Exactly the lengths that work — a filter that dropped nothing would list all four.
-  await expect(sizer.locator('.hint')).toHaveText('works at L = 180\u00a0nm');
-
-  // Take that advice and the same spec sizes: fT is bound, so gm/ID and the width follow —
-  // and the device that comes back actually meets the 30 GHz it was sized to.
-  await lSelect.selectOption({ label: '180 nm' });
-  await expect(sizer.locator('.err')).toHaveCount(0);
-  await expect(sizer.locator('.feas.ok')).toBeVisible();
-  // fT is typed; gm/ID is worked out, so it sits in a sunk, read-only field.
-  await expect(sizer.locator('[data-bind="ft"]')).toHaveAttribute('data-state', 'typed');
-  await expect(sizer.locator('[data-bind="gm_id"] input')).not.toHaveValue('');
-  await expect(sizer.locator('[data-bind="gm_id"] input')).toHaveAttribute('readonly', '');
-
-  // Two operating-point targets and no size: they over-determine vgs and say so by name,
-  // rather than silently letting one win.
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('');
-  await sizer.getByPlaceholder('1/V').fill('15');
-  await expect(sizer.locator('.err')).toContainText('both set the operating point');
-});
-
-test('size: the pair in force is named, the rest is worked out, and releasing one reopens the fields', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  const field = (k: string) => sizer.locator(`[data-bind="${k}"]`);
-
-  await field('gm_id').locator('input').fill('15');
-  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID. Type one more.');
-  // One typed value determines nothing: every other field stays open for typing.
-  await expect(field('ft')).toHaveAttribute('data-state', 'open');
-
-  await field('id').locator('input').fill('10u');
-  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID and ID.');
-  // The two in force carry the accent tint; the other four are worked out: sunk, read-only, in
-  // engineering notation with the prefix only, since the label carries the unit.
-  await expect(field('gm_id').locator('label.fld')).toHaveClass(/\bchanged\b/);
-  await expect(field('id').locator('label.fld')).toHaveClass(/\bchanged\b/);
-  for (const k of ['ft', 'gm_gds', 'gm', 'W']) {
-    await expect(field(k)).toHaveAttribute('data-state', 'solved');
-    await expect(field(k).locator('input')).toHaveAttribute('readonly', '');
-  }
-  await expect(field('gm').locator('input')).toHaveValue('150 µ');
-  await expect(field('W').locator('input')).toHaveValue(/^\d+(\.\d+)? [nµ]$/);
-  await expect(sizer.locator('[data-out="vgs"] input')).toHaveValue(/ m$/);
-
-  // Releasing one of the two clears it; the worked-out values are withheld, never left standing,
-  // and the fields take typing again.
-  await sizer.getByRole('button', { name: 'release id' }).click();
-  await expect(field('id').locator('input')).toHaveValue('');
-  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID. Type one more.');
-  for (const k of ['ft', 'gm_gds', 'gm', 'W', 'id']) {
-    await expect(field(k)).toHaveAttribute('data-state', 'open');
-    await expect(field(k).locator('input')).toHaveValue('');
-  }
-  await expect(sizer.locator('[data-out="vgs"] input')).toHaveValue('');
-
-  // A different pair: gm/ID with W, and now ID is the worked-out one.
-  await field('W').locator('input').fill('1u');
-  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID and W.');
-  await expect(field('id')).toHaveAttribute('data-state', 'solved');
-  await expect(field('id').locator('input')).toHaveValue(/ µ$/);
-});
-
-test('size: two columns where its container is wide, one where it is narrow', async ({ page }) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  const top = (label: string) =>
-    sizer
-      .locator('.gh', { hasText: new RegExp('^\\s*' + label) })
-      .evaluate((el) => el.getBoundingClientRect());
-
-  // In its full-width tab: operating point and bias on the left, size and noise on the right,
-  // side by side.
-  let op = await top('Operating point');
-  let size = await top('Size');
-  expect(size.left).toBeGreaterThan(op.left + 200);
-  expect(Math.abs(size.top - op.top)).toBeLessThan(4);
-  const bias = await top('Bias');
-  expect(bias.left).toBeCloseTo(op.left, 0);
-
-  // In a 400 px window it falls back to one column: size below the operating point and its bias.
-  await page.setViewportSize({ width: 400, height: 900 });
-  op = await top('Operating point');
-  size = await top('Size');
-  expect(size.top).toBeGreaterThan(op.top);
-  expect(size.left).toBeCloseTo(op.left, 0);
-});
-
-test('size: a coefficient that is a placeholder, not from the process, reads amber with its note', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await loadDemo(page);
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  // The demo declares no Pelgrom coefficients: both fields are the amber placeholder state.
-  const abeta = sizer.locator('label.fld', { has: page.locator('#sz-abeta') });
-  await expect(abeta).toHaveClass(/\bout\b/);
-  await expect(sizer.locator('[data-from="abeta"]')).toHaveText(
-    'placeholder: type your foundry’s value',
-  );
-  await expect(sizer.locator('[data-from="abeta"]')).toHaveClass(/\bout\b/);
-  // Typing the foundry's value replaces the placeholder: the field turns white and says so.
-  await sizer.locator('#sz-abeta').fill('0.8');
-  await expect(abeta).not.toHaveClass(/\bout\b/);
-  await expect(sizer.locator('[data-from="abeta"]')).toHaveText('entered');
-  // A_VT is still the placeholder.
-  await expect(sizer.locator('label.fld', { has: page.locator('#sz-avth') })).toHaveClass(
-    /\bout\b/,
-  );
-});
-
 test('export: csv copies the plotted curves, png downloads the chart image', async ({
   page,
   context,
@@ -509,6 +267,7 @@ test('export: csv copies the plotted curves, png downloads the chart image', asy
   await page.goto('/');
   await loadDemo(page);
   const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
 
   // csv → clipboard: a header row (x + one label per curve) and numeric rows.
   await p0.locator('button.csv').click();
@@ -542,12 +301,13 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   // Fan gm/gds over vds (25 values > 8) → a colormap + colorbar, NOT a 25-swatch legend
   // that would bury the chart.
   const pg = page.locator('.grid .panel').nth(2);
+  await chartMenu(pg);
   await pg.locator('select.fam').selectOption('vds');
   await expect(pg.locator('.cbar')).toBeVisible();
   await expect(pg.locator('.cbar')).toContainText('1.2'); // colorbar max label
   await expect(pg.locator('.plegend')).toContainText('colorbar');
-  // The legend control lives in the panel toolbar, not its own row above the chart.
-  await expect(pg.locator('.ptools .plegend')).toBeVisible();
+  // The control of the legend is in the menu of the chart, not in a row of its own above it.
+  await expect(pg.locator('[data-chart-menu] .plegend')).toBeVisible();
   expect(await pg.locator('.pfoot .sw').count()).toBeLessThanOrEqual(1); // no swatch dump
 
   // Switch to a sampled subset: N=5 → 5 discrete legend swatches, no colorbar; the sampled
@@ -576,13 +336,15 @@ test('near-constant X (gm/ID swept over L) draws with a non-fatal warning', asyn
   await page.goto('/');
   await loadDemo(page);
   const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
   await p0.locator('select.fam').selectOption('vds'); // family ≠ l so the sweep ≠ family
-  await page.locator('.viewbar .axis select').selectOption('l'); // gm/ID barely varies along L
+  await closeChartMenu(p0);
+  await sweepAlong(page, 'l'); // gm/ID barely varies along L
   await expect(p0.locator('.pwarn')).toContainText(/nearly constant/i);
   await expect(p0.locator('canvas')).toBeVisible(); // non-fatal — the chart still draws
 });
 
-test('one gm/ID at several gate voltages: the Sizer and the charts say which one they read', async ({
+test('one gm/ID at several gate voltages: the fields and the charts say which one they read', async ({
   page,
 }) => {
   await page.goto('/');
@@ -596,59 +358,31 @@ test('one gm/ID at several gate voltages: the Sizer and the charts say which one
   expect(await note.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  const gmId = sizer.locator('[data-bind="gm_id"] input');
-  const warns = sizer.locator('.warns').first();
-  await gmId.fill('20');
-  await sizer.locator('[data-bind="id"] input').fill('10u');
-  await expect(warns).toContainText('at 3 gate voltages');
-  await expect(warns).toContainText('the nearest to strong inversion');
-  await gmId.fill('25');
-  await expect(warns).toContainText('times as wide');
-  await gmId.fill('12');
-  await expect(sizer.locator('.warns').filter({ hasText: 'gate voltages' })).toHaveCount(0);
+  const said = sizingFields(page).locator('[data-note="gm_id"]');
+  await typeSizing(page, { gm_id: '20', id: '10u' });
+  await expect(said).toContainText('at 3 gate voltages');
+  await expect(said).toContainText('the nearest to strong inversion');
+  await typeSizing(page, { gm_id: '25' });
+  await expect(said).toContainText('times as wide');
+  await typeSizing(page, { gm_id: '12' });
+  await expect(said).toHaveCount(0);
 });
 
-test('a panel that does not fan L exposes an L bias slider (no silent first-L bias)', async ({
+test('a chart that does not draw one curve for each length is held at the length of the transistor', async ({
   page,
 }) => {
   await page.goto('/');
-  // The device with one bias axis: what is counted below is the viewer row's bias fields, and a
-  // table with a body-bias sweep would put a second pinned axis in it from the start.
+  // A table with one bias axis: vds. A table with a body-bias sweep has a second field.
   await loadDemoNoVsb(page);
-  const fields = page.locator('[data-viewbar] [data-bias]');
-  // Overview: every panel fans L → only the vds field is shown (L would be inert).
-  await expect(fields).toHaveCount(1);
-  await expect(fields).toHaveAttribute('data-bias', 'vds');
-  // Make the first panel single-curve (family = none): it now pins L, so the L field must
-  // appear — otherwise L would be silently fixed to its first node with no control.
-  await page.locator('.grid .panel').first().locator('select.fam').selectOption('');
-  await expect(fields).toHaveCount(2);
-  await expect(fields.first()).toHaveAttribute('data-bias', 'l'); // l axis, first
-  await expect(fields.last()).toHaveAttribute('data-bias', 'vds');
-});
-
-test('a bias typed past the sweep reads the end of the table, and the viewer row says so', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await loadDemoNoVsb(page);
-  const note = page.locator('[data-viewbar] [data-bias-note="vds"]');
-  await expect(note).toHaveCount(0);
-
-  // Past the top: the field reads the top of the sweep, and the row names both values.
-  await setBias(page, 'vds', '5');
-  await expect(biasField(page, 'vds')).toHaveValue('1.2');
-  await expect(note).toHaveText(
-    "vds = 5\u00a0V is outside the table — clamped to 1.2\u00a0V, the table's top",
-  );
-  // Below the bottom: the same, at the other end.
-  await setBias(page, 'vds', '-1');
-  await expect(note).toContainText("the table's bottom");
-  // A value inside the sweep clears it.
-  await setBias(page, 'vds', '800m');
-  await expect(note).toHaveCount(0);
+  await expect(sizingFields(page).locator('[data-bias]')).toHaveCount(1);
+  await typeLength(page, '300n');
+  const p0 = page.locator('.grid .panel').first();
+  await chartMenu(p0);
+  await p0.locator('select.fam').selectOption('');
+  // The heading of the chart, which the exported image repeats, names the length it is held at.
+  await expect(p0.locator('.pslice')).toContainText('L 300\u00a0nm');
+  await setBias(page, 'vds', '700m');
+  await expect(p0.locator('.pslice')).toContainText('700\u00a0mV');
 });
 
 test('columns follow the window: charts shrink back and do not overlap (2 → 1 → 2 columns)', async ({
@@ -778,7 +512,7 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  // The device with one bias axis: "one shared bias slider" below is a statement about a table
+  // The device with one bias axis: "one bias field" below is a statement about a table
   // that has only vds left to pin.
   await loadDemoNoVsb(page);
 
@@ -789,16 +523,17 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   await expect(p0.locator('.qpick').first()).toHaveAttribute('data-value', 'id_w'); // first canonical Y
   await expect(p0.locator('.qpick').nth(1)).toHaveAttribute('data-value', 'gm_id'); // the X picker reads gm_id
 
-  // One shared bias field (vds): vgs is the sweep, l is every panel's family. Setting it
-  // re-slices every panel with no error (fT / ID-W are vds-sensitive, gm/ID is not).
-  await expect(page.locator('[data-viewbar] [data-bias]')).toHaveCount(1);
-  await expect(page.locator('[data-viewbar] [data-bias]')).toHaveAttribute('data-bias', 'vds');
+  // One bias field (vds): vgs is the sweep, and L has a field of its own. Setting it re-slices
+  // every panel with no error (fT / ID-W are vds-sensitive, gm/ID is not).
+  await expect(sizingFields(page).locator('[data-bias]')).toHaveCount(1);
+  await expect(sizingFields(page).locator('[data-bias]')).toHaveAttribute('data-bias', 'vds');
   await setBias(page, 'vds', '1.0');
   await expect(page.locator('.grid canvas')).toHaveCount(4);
   await expect(page.locator('.grid .perr')).toHaveCount(0);
 
   // Table view of a panel: the resampled curves as a numeric grid (X column + one column
   // per L), no canvas. Toggling reuses the same derived data.
+  await chartMenu(p0);
   await p0.getByRole('button', { name: 'table', exact: true }).click();
   await expect(p0.locator('table')).toBeVisible();
   await expect(p0.locator('canvas')).toHaveCount(0);
@@ -807,12 +542,12 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // Degeneracy guard: gm/ID is ~constant along a vds sweep, so switching the sweep to vds
   // flags every panel instead of drawing a collapsed smear.
-  await page.locator('.viewbar .axis select').selectOption('vds');
+  await sweepAlong(page, 'vds');
   await expect(page.locator('.grid .perr').first()).toContainText(/does not vary|monoton/i);
   // A panel that says nothing is drawn shows no chart from before.
   const flagged = page.locator('.grid .panel').filter({ has: page.locator('.perr') });
   await expect(flagged.first().locator('canvas')).toHaveCount(0);
-  await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
+  await sweepAlong(page, 'vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
   // table now, so three canvases).
@@ -1010,7 +745,7 @@ test('settings: the panel opens on-screen even when the toolbar wraps', async ({
   expect(box!.x + box!.width).toBeLessThanOrEqual(vw + 1); // nor off the right
 });
 
-test('axis scale: titles toggle linear⇄log, defaults apply, derived equation renders', async ({
+test('axis scale: units toggle linear⇄log, defaults apply, derived equation renders', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -1021,8 +756,9 @@ test('axis scale: titles toggle linear⇄log, defaults apply, derived equation r
 
   // Panel 0 is I_D/W vs gm/ID: id_w defaults to a log Y (decade-spanning FOM), gm/ID to linear X.
   const p0 = page.locator('.grid .panel').first();
-  await expect(p0.locator('.ylabel .logtag')).toBeVisible();
-  await expect(p0.locator('.xlabel .logtag')).toHaveCount(0);
+  const [y, x] = ['y', 'x'].map((a) => p0.locator(`.axlabel[data-axis="${a}"]`));
+  await expect(y).toContainText('log');
+  await expect(x).not.toContainText('log');
 
   // The picker menu renders each derived quantity's definition (id_w → I_D/W) — the whole point
   // of the custom dropdown, since a native <select> can't show subscripts or fractions.
@@ -1031,14 +767,14 @@ test('axis scale: titles toggle linear⇄log, defaults apply, derived equation r
   await expect(yPick.locator('.qopt[data-value="id_w"] .qeq')).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // Clicking the Y title flips it to linear and rebuilds the chart (canvas stays up, no error).
-  await p0.locator('.ylabel .axlabel').click();
-  await expect(p0.locator('.ylabel .logtag')).toHaveCount(0);
+  // Clicking the unit of Y flips it to linear and rebuilds the chart (canvas stays up, no error).
+  await y.click();
+  await expect(y).not.toContainText('log');
   await expect(p0.locator('canvas')).toBeVisible();
 
   // Clicking the X title flips it to log — this is the path that used to crash on tiny magnitudes.
-  await p0.locator('.xlabel .axlabel').click();
-  await expect(p0.locator('.xlabel .logtag')).toBeVisible();
+  await x.click();
+  await expect(x).toContainText('log');
   await expect(p0.locator('canvas')).toBeVisible();
 
   expect(errors).toEqual([]);
@@ -1061,8 +797,9 @@ test('axis scale: a log request on non-positive data renders linear and drops th
 
   // Request a log Y: the chart can't log non-positive data, so it must render linear AND the axis
   // must not claim "log" — the effective scale, not the request, drives the tag.
-  await p0.locator('.ylabel .axlabel').click();
-  await expect(p0.locator('.ylabel .logtag')).toHaveCount(0);
+  const y = p0.locator('.axlabel[data-axis="y"]');
+  await y.click();
+  await expect(y).not.toContainText('log');
   await expect(p0.locator('canvas')).toBeVisible();
   // And the note line says why, rather than only the axis title's hover.
   await expect(p0.locator('[data-scale-note]')).toHaveText(
@@ -1120,11 +857,12 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
   const p0 = page.locator('.grid .panel').first();
   await expect(p0.locator('select.fam')).toHaveValue('l');
   // An edit makes the canonical panel the user's own, so a device swap keeps it.
+  await chartMenu(p0);
   await p0.locator('button[title="switch chart / table"]').click();
   await p0.locator('button[title="switch chart / table"]').click();
+  await closeChartMenu(p0);
   // Sweep the drain voltage, which the demo device sweeps.
-  const sweepSel = page.locator('label.axis', { hasText: 'sweep' }).locator('select');
-  await sweepSel.selectOption('vds');
+  await sweepAlong(page, 'vds');
 
   // A device with neither a length nor a drain-voltage sweep: the panel draws one curve and the
   // bench sweeps vgs, each saying so, and neither choice is erased.
@@ -1144,6 +882,6 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('[data-family-note]')).toHaveCount(0);
   await expect(page.locator('[data-sweep-note]')).toHaveCount(0);
-  await expect(sweepSel).toHaveValue('vds');
+  await expect(sweepSelect(page)).toHaveValue('vds');
   await expect(page.locator('.grid .panel').last().locator('select.fam')).toHaveValue('l');
 });
