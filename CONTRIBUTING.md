@@ -46,8 +46,8 @@ Run these locally on the head you push, and report the results:
 | Format | `npm run format:check` (root) | every change |
 | Svelte | `npm run check` (`web/`), zero errors and zero warnings | every change |
 | Offline build | `npm run build` (`web/`) | every change |
-| Core tests | `npm test` (root) | any change under `src/`, `sheets/`, `data/`, `scripts/`, `tools/`, or to the root build files |
-| Browser tests | `npm run test:e2e -- <spec files>` (`web/`), the specs related to the change | any change under `web/` or `src/` |
+| Core tests | `npm test` (root) | any change under `src/`, `drawing/`, `sheets/`, `data/`, `scripts/`, `tools/`, or to the root build files |
+| Browser tests | `npm run test:e2e -- <spec files>` (`web/`), the specs related to the change | any change under `web/`, `src/` or `drawing/` |
 
 Run only the browser specs related to the change. These are the specs of each screen that the
 change alters, and the specs that exercise the code that it changes. The whole browser suite runs

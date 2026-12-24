@@ -1,8 +1,8 @@
 // Build the core for plain Node: one ES module bundle at dist/index.js, with type declarations
 // beside it. The sources import each other without file extensions (the bundler convention the web
 // app and the tests rely on), which Node's own loader does not resolve, so the JavaScript is
-// bundled rather than emitted file by file. Dependencies stay external and are resolved from
-// node_modules. Runs offline: esbuild and tsc are both local dev dependencies.
+// bundled rather than emitted file by file. The circuit drawing is TypeScript too, so it is in the
+// bundle. Other dependencies stay external and are resolved from node_modules. Runs offline: esbuild and tsc are both local dev dependencies.
 
 import { rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -23,7 +23,7 @@ await build({
   format: 'esm',
   platform: 'node',
   target: 'node20',
-  packages: 'external',
+  external: ['jsep'],
   sourcemap: true,
   logLevel: 'warning',
 });

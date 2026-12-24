@@ -12,19 +12,20 @@ A further aim is mostly not built. It is to prove from the equations and the dev
 
 The app also contains a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
 
-The repository has two packages:
+The repository has three packages:
 
 - **`@gmid/mostab-core`** (repository root, `src/`) contains the numerics in pure TypeScript. It has no DOM imports.
+- **`@gmid/circuit-drawing`** (`drawing/`) draws the schematic of a circuit from its connections. It is pure too, and it imports nothing from the other two packages, so any program can use it by itself. The core uses it through `file:drawing`.
 - **`gmid-web`** (`web/`) is the Svelte 5 and uPlot user interface. It uses the core through `file:..`.
 
 ## Commands
 
 Core (run from the repository root):
 
-- `npm test` — Vitest, the numeric and golden tests. Run it after each change to `src/`.
-- `npm run typecheck` — `tsc --noEmit`
+- `npm test` — Vitest, the numeric and golden tests. Run it after each change to `src/` or `drawing/`.
+- `npm run typecheck` — `tsc --noEmit` on the core and on `drawing/`
 - `npm run build` — `dist/index.js`, one ES module that plain Node can import, and the type declarations (`scripts/build-core.mjs`). A core test builds it and runs the scripting examples of the README against it.
-- `npm run lint` — ESLint on `src/`, `web/src/` and `web/e2e/`
+- `npm run lint` — ESLint on `src/`, `drawing/src/`, `web/src/` and `web/e2e/`
 - `npm run format:check` — Prettier check. `npm run format` fixes the format.
 
 Web (run from `web/`):
@@ -52,9 +53,10 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
 - `device/` — sizing from any two given quantities, mismatch (Pelgrom), and thermal and integrated noise
 - `netlist/` — reads a SPICE netlist as circuits, opens one circuit as a flat list of parts, nodes and sizes, and compares it with the circuit of a sheet
-- `drawing/` — draws a circuit from its connections: the places of the parts, the lines of each node, and the dots, ports and names, on one grid
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
+
+`drawing/src/` takes a circuit as a plain list of parts and ports. It gives the places of the parts, the lines of each node, and the dots, ports and names, on one grid. `parts.ts` and `matched.ts` hold rules about circuits that the core reads too: which way current passes a transistor, which node is a supply, which resistors carry no direct current, and which transistors are drawn to match. A change to one of these rules can alter a result of the core.
 
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
 

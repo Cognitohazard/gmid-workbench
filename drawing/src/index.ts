@@ -1,14 +1,17 @@
 // A circuit drawn from its connections: the place of each part, the lines of each node, and the dots,
 // ports, rails and names, on one grid. The same circuit always gives the same drawing. Pure; zero DOM.
 
-import type { FlatCircuit } from '../sheet/flat';
 import { circuitToDraw } from './circuit';
 import { keepPlaces, type Kept, type Placed } from './keep';
+import type { Circuit } from './parts';
 import { layoutsOf, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
 export type { Kept, KeptPlace, KeptPort } from './keep';
+export { grouped, isMirror, matchesOf, type Match, type PlacedTransistor } from './matched';
+export { GROUND, currentInto, idleResistors, isSupply } from './parts';
+export type { Circuit, Component, Part, Transistor } from './parts';
 
 export interface Drawing extends Routed {
   readonly parts: readonly PlacedPart[];
@@ -17,8 +20,6 @@ export interface Drawing extends Routed {
   readonly top: number;
   readonly width: number;
   readonly height: number;
-  /** The parts that name too few nodes to be drawn. */
-  readonly undrawn: readonly string[];
 }
 
 /** How many orders of the columns get their lines found: at first those with the lowest estimates, and then
@@ -36,15 +37,15 @@ const CROSSING = { places: 12, lines: 6 } as const;
  * Draw a circuit. `kept` gives the places that the designer has set. Every other part stands where it
  * would stand without them, or at the nearest free place to it, and every other port finds its place.
  */
-export function drawCircuit(flat: FlatCircuit, kept: Kept = {}): Drawing {
-  const circuit = circuitToDraw(flat);
-  const { supplies, grounds, ports, undrawn } = circuit;
+export function drawCircuit(circuit: Circuit, kept: Kept = {}): Drawing {
+  const toDraw = circuitToDraw(circuit);
+  const { supplies, grounds, ports } = toDraw;
   const byName = new Set(
-    circuit.columns.flatMap((c) => (c.bias ? c.parts.flatMap((p) => [p.upper, p.lower]) : [])),
+    toDraw.columns.flatMap((c) => (c.bias ? c.parts.flatMap((p) => [p.upper, p.lower]) : [])),
   );
   const nodes = { supplies, grounds, ports, byName };
 
-  const layouts = layoutsOf(circuit);
+  const layouts = layoutsOf(toDraw);
   const [first, ...others] = layouts.best(TRIES.first);
   let best = first;
   let least = Infinity;
@@ -74,5 +75,5 @@ export function drawCircuit(flat: FlatCircuit, kept: Kept = {}): Drawing {
   }
   const placed = keepPlaces(best, kept);
   if (kept.parts || kept.ports) lines = finish(placed, kept.ports);
-  return { ...placed, ...lines, undrawn };
+  return { ...placed, ...lines };
 }

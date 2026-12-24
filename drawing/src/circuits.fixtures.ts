@@ -1,10 +1,28 @@
-// Circuits for the tests of the drawing that the sheet library does not have. Each is written as a SPICE
-// netlist is (flatOf). Outside the vitest glob, and not exported from the package.
+// Circuits for the tests of the drawing, each written as a SPICE netlist is. Outside the vitest glob, and
+// not exported from the package.
+
+import type { Circuit, Part } from './parts';
 
 export interface TestCircuit {
   readonly parts: Record<string, string>;
   readonly ports: readonly string[];
 }
+
+/** A circuit from one entry for each part. A transistor is its channel type and its drain, gate, source
+ *  and body nodes, such as `n out in gnd gnd`. A component is its kind and its two nodes, such as
+ *  `R vdd out`. */
+export const circuitOf = (
+  parts: Record<string, string>,
+  ports: readonly string[] = [],
+): Circuit => ({
+  parts: Object.entries(parts).map(([name, entry]): Part => {
+    const [kind, a, z, s, b] = entry.split(' ');
+    return kind === 'n' || kind === 'p'
+      ? { name, kind, d: a, g: z, s, b }
+      : { name, kind: kind as 'R' | 'C' | 'I' | 'V', between: [a, z] };
+  }),
+  ports,
+});
 
 export const CIRCUITS: Record<string, TestCircuit> = {
   'an LDO with its bias': {
