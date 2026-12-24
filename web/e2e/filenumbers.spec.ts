@@ -87,8 +87,8 @@ test('a complete sheet has its verdict and each number in the row of its part', 
 }) => {
   const { line, row, design, type } = await open(page, whole());
   await expect(line).toContainText('Feasible at tt');
-  await expect(row('transistors.0').locator('.value.W')).toHaveText('762.8 nm');
-  await expect(row('transistors.0').locator('.value.id')).toHaveText('9.466 µA');
+  await expect(row('transistors.0').locator('.value.W .number')).toHaveText('762.8 nm');
+  await expect(row('transistors.0').locator('.value.id .number')).toHaveText('9.466 µA');
   await expect(row('node.tail')).toContainText('444.1 mV');
   await expect(row('checks.1')).toContainText('25.61 dB');
   await expect(row('checks.1')).toContainText('+91 %');
@@ -98,7 +98,7 @@ test('a complete sheet has its verdict and each number in the row of its part', 
   );
 
   // A requirement that fails stands in the line with its limit and its margin.
-  await type('Lowest Av', '36');
+  await type('Av', '36');
   await expect(line).toContainText('Non-compliant at tt');
   await expect(line).toContainText('Av 25.61 dB / 36 dB −70 %');
 });
@@ -109,11 +109,11 @@ test('without a table, the line names it and each cell says what it waits for', 
   const { line, row } = await open(page, whole(), [table(N)]);
   await expect(line).toContainText('Undetermined at tt · no p-channel table');
   await expect(line.locator('[data-load-missing]')).toHaveAttribute('title', /M3 and M4/);
-  // The voltages below M1 follow without the p-channel transistors, and those of M3 do not.
-  await expect(row('transistors.4').locator('.value.W')).toHaveText('515.7 nm');
+  // The current mirror of the tail needs no p-channel transistor.
+  await expect(row('transistors.4').locator('.value.W .number')).toHaveText('515.7 nm');
   await expect(row('transistors.2').locator('.value.W').getByRole('img')).toHaveAttribute(
     'title',
-    /^waits for /,
+    'not calculated, because transistor M3 has no table',
   );
 });
 
@@ -147,6 +147,19 @@ test('an equation that adds volts and amperes keeps its number and the verdict',
   await expect(panel.locator('[data-units]')).toHaveCount(0);
 });
 
+test('a line that is refused keeps its message when the numbers come', async ({ page }) => {
+  const { line, design, row } = await open(page, whole());
+  await expect(line).toContainText('Feasible at tt');
+  const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
+  await empty.fill('R2 = 2*Rout');
+  await empty.press('Enter');
+  await empty.fill('Rout = M2.ro');
+  await empty.press('Enter');
+  await expect(row('equations.3')).toContainText('335.7 kΩ');
+  await expect(design.getByRole('alert')).toHaveText('Rout is defined already.');
+  await expect(empty).toHaveValue('Rout = M2.ro');
+});
+
 test('an equation reads a column that only the table of its transistor has', async ({ page }) => {
   const sheet = whole({
     equations: [...whole().equations, { name: 'x', expr: 'M1.rg*2', unit: 'ohm' }],
@@ -164,6 +177,13 @@ test('an equation reads a column that only the table of its transistor has', asy
   await empty.fill('');
   await empty.pressSequentially('y = M1.r');
   await expect(panel.getByRole('option', { name: /M1\.rg/ })).toBeVisible();
+
+  // With its table, a name that M1 does not have is a mistake.
+  await empty.fill('y = 2*M1.gmm');
+  await empty.press('Enter');
+  await expect(design.getByRole('alert')).toContainText('M1 has no gmm.');
+  await design.getByRole('button', { name: 'use M1.gm', exact: true }).click();
+  await expect(row('equations.4')).toContainText('227.2 µS');
 });
 
 test('a value that the tool finds shows its number in its field', async ({ page }) => {
@@ -190,5 +210,5 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sheetTab(panel, 'sweep');
   const sweep = panel.locator('[data-pane="sweep"]');
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
-  await expect(sweep).toContainText('No value of gm/ID of M1');
+  await expect(sweep).toContainText('for gm/ID of M1 from');
 });

@@ -1198,7 +1198,13 @@
     return {
       columnsOf: (transistor) => {
         const binding = bindings.get(transistor);
-        const table = binding === undefined ? undefined : resolveDevice?.(binding);
+        const table =
+          binding !== undefined
+            ? resolveDevice?.(binding)
+            : // A transistor that names no device reads the active one, if that has its type.
+              primary && refKey && !openAt(transistor)
+              ? tableAt(primary, refKey)
+              : undefined;
         return table && namesOnTable(table);
       },
       outside: file ? toCorrect : [],

@@ -146,9 +146,8 @@ describe('the numbers of a calculated sheet file', () => {
   });
 
   it('give a requirement its value and its margin, and the point where it is worst', () => {
-    expect(
-      ['gain', 'V(vdd) - V(x)', 'headroom'].map((of) => requirement(complete, of)),
-    ).toMatchInlineSnapshot(`
+    expect(['gain', 'V(vdd) - V(x)', 'headroom'].map((of) => requirement(complete, of)))
+      .toMatchInlineSnapshot(`
       [
         "pass 30.54 +53 %",
         "pass 621.1 mV +11 %",
@@ -200,9 +199,8 @@ describe('a sheet file with something missing', () => {
 
   it('says in each place what the number waits for, and has the numbers that wait for nothing', () => {
     const now = shown(ota({ transistors: without(0, 'gm_id') }));
-    expect(
-      cells(now, 'gain', 'Rout', 'M1.W', 'M1.id', 'M2.vgs', 'M3.W', 'V(x)', 'V(vdd)'),
-    ).toMatchInlineSnapshot(`
+    expect(cells(now, 'gain', 'Rout', 'M1.W', 'M1.id', 'M2.vgs', 'M3.W', 'V(x)', 'V(vdd)'))
+      .toMatchInlineSnapshot(`
       [
         "gain: waits for gm/ID of M1",
         "Rout: waits for gm/ID of M1",
@@ -246,10 +244,8 @@ describe('a sheet file with something missing', () => {
     });
     const [item] = now.rows.toCorrect;
     const message = now.rows.messages.get(item.to)!;
-    expect([
-      htmlPlain(message.html),
-      ...message.fixes.map((f) => htmlPlain(f.html)),
-    ]).toMatchInlineSnapshot(`
+    expect([htmlPlain(message.html), ...message.fixes.map((f) => htmlPlain(f.html))])
+      .toMatchInlineSnapshot(`
       [
         "L is 0.5 m. The table has 180 nm to 2 µm.",
         "use 0.5 µm",

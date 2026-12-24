@@ -643,7 +643,7 @@ hold:
 - A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
   it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
   and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
-  `waits for V(tail)`.
+  `waits for V(tail)`. Without a table it says `not calculated, because transistor M3 has no table`.
 - A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
   Sensitivity tab and the Sweep tab say `gm/ID of M1`.
 
