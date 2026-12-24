@@ -17,7 +17,7 @@ import { isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { CONSTANTS } from '../constants';
 import { fingerText, fingerWidthOf, isSameFinger } from '../finger';
 import { scalarScope, namesOf } from '../expr';
-import { andList } from '../units';
+import { fewNames } from '../units';
 import {
   MAX_BLOCK_DEPTH,
   outsideIn,
@@ -309,10 +309,13 @@ function unequalFingerWarnings(
   return [...new Map(said).values()];
 }
 
-/** One warning for each table that some transistors are narrower than one finger of, which names them. */
-function partFingerWarnings(res: TreeSizings): QAWarning[] {
+/** One warning for each table that some transistors are narrower than one finger of, which names a few of
+ *  them. A sheet of a format without a key for a finger width is only asked for a table. */
+function partFingerWarnings(doc: LinedSheet, res: TreeSizings): QAWarning[] {
   const found = new Map<string, { table: string; finger: number; on: string[] }>();
-  const parts = devicesIn(res, ({ partFinger }, on) => (partFinger ? [{ ...partFinger, on }] : []));
+  const parts = devicesIn(res, ({ partFinger: table, Wf: finger }, on) =>
+    table !== undefined && finger !== undefined ? [{ table, finger, on }] : [],
+  );
   for (const { table, finger, on } of parts) {
     const id = `${table} ${finger}`;
     const known = found.get(id) ?? { table, finger, on: [] };
@@ -320,15 +323,19 @@ function partFingerWarnings(res: TreeSizings): QAWarning[] {
     known.on.push(on);
   }
   return [...found.values()].map(({ table, finger, on }) => {
-    const [is, a] = on.length > 1 ? ['are', 'wider transistors'] : ['is', 'a wider transistor'];
+    const [is, a, it] =
+      on.length > 1 ? ['are', 'wider transistors', 'them'] : ['is', 'a wider transistor', 'it'];
+    const fix = doc.fromFile
+      ? `Give ${it} a narrower finger, or load a table for one.`
+      : 'Load a table with a narrower finger.';
     // What the sheet itself sizes comes first, before its blocks.
     const names = on.map((name) => (name === OWN_DEVICE ? 'The transistor of the sheet' : name));
     return {
       rule: 'sheet-finger-width',
       severity: 'warning',
       message:
-        `${andList(names)} ${is} narrower than one finger of the table ${table}, ` +
-        `${fingerText(finger)}. So the table describes ${a}. Load a table with a narrower finger.`,
+        `${fewNames(names)} ${is} narrower than one finger of the table ${table}, ` +
+        `${fingerText(finger)}. The table describes ${a}. ${fix}`,
       location: on[0],
     };
   });
@@ -609,7 +616,7 @@ export function evaluateLines(
     : evaluateNode(doc, table, resolveDevice, asked);
   notes.push(...readerWarnings(doc, res));
   // A sized design keeps its widths at each condition it is checked at.
-  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(res));
+  if (asked.cornerCheck !== true) notes.push(...partFingerWarnings(doc, res));
   return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
 }
 

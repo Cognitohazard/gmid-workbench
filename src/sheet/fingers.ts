@@ -13,6 +13,7 @@ import {
 } from './lines';
 import { treeOf, type Level, type SheetTree } from './structure';
 import { IDENTIFIER, PATH_SEP, PROVIDE_SEP, sameStructure } from './types';
+import { duplicateNames } from './validate';
 
 /** The finger width [m] of a transistor, or the one that a sheet gives to those without one, in a sheet
  *  with its finger widths as numbers (withFingers). NaN where it has no value yet, and undefined where
@@ -25,8 +26,8 @@ const FIND: LinedVar['open'] = 'find';
 
 /** Why a finger width has no number. It reads a `result`, such as an equation, or a `spec`. The tool can't
  *  `find` one yet. In a `loop`, each finger width is that of another transistor. A choice can be `open`,
- *  and a name `unknown`. */
-export type NoFinger = 'result' | 'spec' | 'find' | 'loop' | 'open' | 'unknown';
+ *  and a name `unknown` or declared `twice`. */
+export type NoFinger = 'result' | 'spec' | 'find' | 'loop' | 'open' | 'unknown' | 'twice';
 
 /** A finger width without a number. */
 export interface FingerFault {
@@ -144,6 +145,10 @@ function follow(
   }
   const p = lv.params.find((q) => q.name === text);
   if (!p) return no(tree.meaning(text, path, false).kind === 'nothing' ? 'unknown' : 'result');
+  const own: LineEntry = { sheet: path, list: 'params', name: text, key: 'value' };
+  // Neither declaration is preferred over the other, so the order in the file selects no table.
+  if (duplicateNames(lv.at as LinedSheet).some(({ names: [name] }) => name === text))
+    return no('twice', own);
   if (p.role === 'spec') return no('spec');
   const { member, parent } = lv;
   const given = member?.params?.[text];
@@ -154,7 +159,6 @@ function follow(
   const { from } = lv.at as LinedSheet;
   // A second copy of a block has the values of the first one.
   if (p.expr === text && from !== undefined) return follow(tree, from, text, at, passed);
-  const own: LineEntry = { sheet: path, list: 'params', name: text, key: 'value' };
   if (p.open === 'find') return no('find', own);
   if (p.expr !== undefined) return no('result', own);
   return Number.isFinite(p.value) ? { value: p.value, at: own } : no('open', own);

@@ -12,14 +12,21 @@
 //  3. Find the resistors, capacitors and sources of the sheet at the nodes where the transistors put
 //     them.
 //  4. Compare the ratios of mirrors and matched pairs. A width of the sheet is a result and the
-//     schematic can hold an older one, so a different width is no difference by itself.
+//     schematic can hold an older one, so a different width is no difference by itself. Another finger
+//     width is one, because the tables of the sheet describe a transistor with their own.
 //  5. Pair the ports. A port that only the circuit pairs is not checked, because the sheet and the
 //     netlist never said that they mean the same node.
 //
 // Where the transistors fit in more than one way, only what holds in each of them is reported.
 
 import { grouped, isMirror, isSupply } from '@gmid/circuit-drawing';
-import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice';
+import {
+  copiesOf,
+  type NetlistDevice,
+  type NetlistElement,
+  type SizedNetlist,
+} from '../sheet/spice';
+import { FINGER_TOL } from '../finger';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { unwiredDevices } from '../sheet/nodes';
 import type { LinedSheet } from '../sheet/lines';
@@ -54,7 +61,8 @@ export interface ComparedTransistor {
   readonly L?: Size;
   /** Its device: the model that the netlist names, or the table that the sheet sizes it on. */
   readonly model?: string;
-  /** How the netlist draws it: the number of fingers in all, and the width of one. */
+  /** How it is drawn: the number of fingers in all, and the width of one. On the sheet side, as the
+   *  export of the sheet draws it. */
   readonly fingers?: readonly { readonly count: Size; readonly width: Size }[];
   /** The lines of the netlist that state it. */
   readonly lines: readonly Statement[];
@@ -113,6 +121,16 @@ export interface SizeDifference {
   readonly reference: string;
   /** The size of `part` over that of `reference`. */
   readonly ratio: { readonly sheet: number; readonly netlist: number };
+}
+
+/** Transistors whose fingers in the netlist are much wider or narrower than those of the tables that the
+ *  sheet sizes them on. The tables then describe other transistors. */
+export interface FingerDifference {
+  /** The finger width of the tables, and the widths in the netlist from the narrowest [m]. */
+  readonly sheet: number;
+  readonly netlist: readonly number[];
+  /** The transistors, by id. */
+  readonly parts: { readonly sheet: readonly string[]; readonly netlist: readonly string[] };
 }
 
 /** Two transistors that the sheet relates by size, where a size is missing. */
@@ -206,6 +224,8 @@ export interface Comparison {
   readonly extra: readonly ExtraComponent[];
   readonly nodeDifferences: readonly NodeDifference[];
   readonly sizeDifferences: readonly SizeDifference[];
+  /** One entry for each device and finger width of the sheet. */
+  readonly fingerDifferences: readonly FingerDifference[];
   /** The devices of the transistors that were found, one entry for each pair of names. */
   readonly deviceTypes: readonly DeviceTypePair[];
   /** Relations of the sheet that are not compared, because a size of one of the two is not known. */
@@ -255,6 +275,8 @@ interface Device {
   L?: Amount;
   model?: string;
   fingers: { count?: Amount; width?: Amount }[];
+  /** The finger width [m] of the table that the sheet sizes it on. */
+  Wf?: number;
   lines: Statement[];
 }
 interface Component {
@@ -318,6 +340,11 @@ export const blocksOfComponent = (name: string): { blocks: string[]; name: strin
 
 /** The circuit of the sheet, without the parts that do nothing, and with parallel parts joined. */
 function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']>): Side {
+  const copies = copiesOf(net, (d) => table(d) ?? d.device ?? '');
+  const drawn = (d: NetlistDevice): Device['fingers'] => {
+    const m = copies.get(d);
+    return m === undefined ? [] : [{ count: known(m), width: known(d.W! / m) }];
+  };
   const placed = net.devices.flatMap((d): Device[] =>
     d.placements.map((p, i) => ({
       names: [d.placements.length > 1 ? `${d.path} (${i + 1})` : d.path],
@@ -326,7 +353,8 @@ function sheetSide(net: SizedNetlist, table: NonNullable<CompareOptions['table']
       model: table(d),
       W: known(d.W),
       L: known(d.L),
-      fingers: [],
+      fingers: drawn(d),
+      ...(d.Wf === undefined ? {} : { Wf: d.Wf }),
       lines: [],
     })),
   );
@@ -468,6 +496,8 @@ interface Reading {
   extra: ExtraComponent[];
   nodeDifferences: NodeDifference[];
   sizeDifferences: SizeDifference[];
+  /** The transistors with fingers of another width, by the index of each side. */
+  otherFingers: { sheet: number; netlist: number }[];
   notCompared: NotCompared[];
 }
 
@@ -744,7 +774,7 @@ function relationsOf(devices: readonly Device[]): Relation[] {
 function sizesOf(
   setup: Setup,
   match: Assignment,
-): Pick<Reading, 'sizeDifferences' | 'notCompared'> {
+): Pick<Reading, 'sizeDifferences' | 'otherFingers' | 'notCompared'> {
   const { sheet, netlist, relations } = setup;
   const partner = (i: number): Device | undefined => {
     const p = match[i];
@@ -826,6 +856,20 @@ function sizesOf(
       }
     }
 
+  const inAll = (d: Device): Amount | undefined => sum(d.fingers.map((f) => f.count));
+  const otherFingers = sheet.devices.flatMap((d, i): Reading['otherFingers'] => {
+    const [p, own] = [match[i], [...d.fingers.map((f) => f.width), known(d.Wf)]];
+    const isTold = sizeDifferences.some((x) => x.of === 'fingers' && x.part === d.names[0]);
+    if (!p || d.Wf === undefined || isTold) return [];
+    const drawn = netlist.devices[p.to];
+    // With as many fingers as the sheet, only W differs.
+    if (same(inAll(drawn), inAll(d))) return [];
+    const isOther = drawn.fingers.some(
+      ({ width: w }) => w && !w.unit && !own.some((x) => same(w, x, FINGER_TOL)),
+    );
+    return isOther ? [{ sheet: i, netlist: p.to }] : [];
+  });
+
   const notCompared = live.flatMap((r): NotCompared[] => {
     const missing = new Map<string, NotCompared['missing'][number]>();
     const miss = (side: 'sheet' | 'netlist', d: Device): void =>
@@ -844,7 +888,7 @@ function sizesOf(
       ? [{ relation: r.kind, part, reference, missing: [...missing.values()] }]
       : [];
   });
-  return { sizeDifferences, notCompared };
+  return { sizeDifferences, otherFingers, notCompared };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -960,6 +1004,31 @@ function deviceTypesIn(
     ),
   };
 }
+
+/** The transistors with fingers of another width, together where one device and one finger width of the
+ *  sheet has them. */
+const fingerDifferencesIn = (
+  others: Reading['otherFingers'],
+  sheet: Side,
+  netlist: Side,
+): FingerDifference[] => {
+  const onTable = ({ sheet: i }: Reading['otherFingers'][number]): string =>
+    JSON.stringify([sheet.devices[i].model?.toLowerCase(), sheet.devices[i].Wf]);
+  return [...grouped(others, onTable).values()].map((all) => {
+    const drawn = [...new Set(all.map((x) => x.netlist))].map((j) => netlist.devices[j]);
+    const widths = drawn.flatMap((d) =>
+      d.fingers.flatMap(({ width: w }) => (w?.unit ? [] : (w?.n ?? []))),
+    );
+    return {
+      sheet: sheet.devices[all[0].sheet].Wf!,
+      netlist: [...new Set(widths)].sort((a, b) => a - b),
+      parts: {
+        sheet: all.map((x) => sheet.devices[x.sheet].names[0]),
+        netlist: drawn.map((d) => d.names[0]),
+      },
+    };
+  });
+};
 
 /** What is in every one of several lists, by content, and whether any list has more. */
 function common<T>(lists: readonly (readonly T[])[]): { in: T[]; more: boolean } {
@@ -1113,6 +1182,7 @@ export function compareNetlist(
       extra: [],
       nodeDifferences: [],
       sizeDifferences: [],
+      fingerDifferences: [],
       deviceTypes: [],
       notCompared: [],
       ports: ports.map(({ wire, signal }) => {
@@ -1135,6 +1205,7 @@ export function compareNetlist(
   const decided = sheet.devices.map((_, i) => matches.every((m) => m[i]?.to === first[i]?.to));
   const nodeDifferences = all((r) => r.nodeDifferences);
   const sizeDifferences = all((r) => r.sizeDifferences);
+  const otherFingers = all((r) => r.otherFingers);
   const extra = all((r) => r.extra);
   const onlyNetlist = all((r) => r.onlyNetlist);
   const deviceTypes = deviceTypesIn(matches, sheet, netlist, options.devices ?? []);
@@ -1164,6 +1235,7 @@ export function compareNetlist(
     undecidedDifference:
       nodeDifferences.more ||
       sizeDifferences.more ||
+      otherFingers.more ||
       extra.more ||
       onlyNetlist.more ||
       deviceTypes.more,
@@ -1172,6 +1244,7 @@ export function compareNetlist(
     extra: extra.in,
     nodeDifferences: nodeDifferences.in,
     sizeDifferences: sizeDifferences.in,
+    fingerDifferences: fingerDifferencesIn(otherFingers.in, sheet, netlist),
     deviceTypes: deviceTypes.in,
     notCompared: all((r) => r.notCompared).in,
     ports: exchanged(paired, misnamed),
@@ -1197,6 +1270,7 @@ export const differencesIn = (c: Comparison): number =>
   c.extra.filter((x) => x.difference).length +
   c.nodeDifferences.length +
   c.sizeDifferences.length +
+  c.fingerDifferences.length +
   c.deviceTypes.filter((d) => d.same === false).length +
   c.misnamed.length;
 

@@ -16,6 +16,26 @@ const SAME = 1e-3;
 export const isSameFinger = (a: number, b: number): boolean =>
   Math.abs(a - b) <= SAME * Math.max(a, b);
 
+/** From how far apart two finger widths make another transistor, as a fraction. A width of three fingers or
+ *  more can be drawn within this limit, as a whole number of them. On sky130 from L = 0.5 µm, at gm/ID 8 to
+ *  16, a finger that is 20 % wider or narrower changes the current for each micrometre by up to 6 %, and one
+ *  that is 40 % off by up to 24 %. */
+export const FINGER_TOL = 0.2;
+
+/** The width among `loaded` whose tables describe a transistor of width `W` with `nf` fingers: its fingers are
+ *  about as wide, or no other number of fingers brings them nearer. The netlist that the tool writes draws
+ *  such transistors, because each one has a whole number of fingers. */
+export function fingerOfTables(
+  W: number,
+  nf: number,
+  loaded: readonly number[],
+): number | undefined {
+  const off = (Wf: number): number => Math.abs(W / nf / Wf - 1);
+  return loaded
+    .filter((Wf) => off(Wf) <= FINGER_TOL || nf === Math.round(W / Wf))
+    .sort((a, b) => off(a) - off(b))[0];
+}
+
 /** A finger width as a reader sees it. */
 export const fingerText = (width: number): string => formatQuantity(width, 'm');
 

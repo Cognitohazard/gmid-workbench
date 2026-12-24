@@ -742,8 +742,8 @@ function linesOfFile(
   for (const fault of fingerFaults(whole)) {
     const path = pathOf(written as unknown as FileSheet, fault.at);
     const id = fault.loop ? [...fault.loop].sort().join() : String(path);
-    // The count names a choice without a value.
-    if (fault.why === 'open' || !path || told.has(id)) continue;
+    // The count names a choice without a value, and the structure a name that is declared twice.
+    if (fault.why === 'open' || fault.why === 'twice' || !path || told.has(id)) continue;
     told.add(id);
     const entry = [...entries.values()].find((e) => String(e.path) === String(path.slice(0, -1)));
     const place = keyOf(entry ?? at(file), String(path.at(-1)));

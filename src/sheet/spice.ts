@@ -20,6 +20,7 @@ import { grouped } from '@gmid/circuit-drawing';
 import { widthCopies } from '../device';
 import type { TableLines } from '../netlist/tablelines';
 import { scalarScope } from '../expr';
+import { fingerText, isSameFinger } from '../finger';
 import { andList, formatEng, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, whyUnknown, type FlatCircuit, type FlatSheet } from './flat';
 import { devicesOf } from './devices';
@@ -64,8 +65,8 @@ export interface NetlistDevice {
   /** Width and length [m]: one placement's, so a list of placements is that many copies. */
   W?: number;
   L?: number;
-  /** The characterization width [m] of the table it was sized on, which W scales. */
-  W0?: number;
+  /** The finger width [m] of the table it was sized on. */
+  Wf?: number;
   /** The smallest width [m] that its table lets it be drawn at, where the table gives one. */
   minWidth?: number;
   /** Its four wires per placement, in the top sheet's namespace. */
@@ -251,7 +252,7 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
         ...(device !== undefined ? { device } : {}),
         sized: ok,
         ...(ok ? { W: sizing.W, L: sizing.L } : {}),
-        ...(ok && sizing.W0 !== undefined ? { W0: sizing.W0 } : {}),
+        ...(ok && sizing.Wf !== undefined ? { Wf: sizing.Wf } : {}),
         ...(ok && sizing.minWidth?.smallest !== undefined
           ? { minWidth: sizing.minWidth.smallest }
           : {}),
@@ -537,12 +538,25 @@ function currentDirections(net: SizedNetlist): Map<string, Set<number>> {
 }
 
 /** The header's line naming every table the netlist's devices are sized on, each with the blocks
- *  it sizes, in the sheet's block order; a device whose table is not named is listed as such. */
+ *  it sizes, in the sheet's block order; a device whose table is not named is listed as such. The
+ *  finger width stands with a name that the tables of several finger widths have. */
 function tablesRead(net: SizedNetlist, opts: SpiceTextOptions): string {
-  const tableOf = opts.table ?? ((d: NetlistDevice) => d.device);
+  const tableOf = (d: NetlistDevice): string =>
+    (opts.table ? opts.table(d) : d.device)?.trim() || 'a table not named';
+  const fingersOn = (d: NetlistDevice): string =>
+    d.Wf === undefined ? '' : ` with ${fingerText(d.Wf)} fingers`;
+  const all = grouped(net.devices, tableOf);
   const by = new Map<string, string[]>();
   for (const d of net.devices) {
-    const t = tableOf(d)?.trim() || 'a table not named';
+    const own = tableOf(d);
+    const isOne =
+      new Set(
+        all
+          .get(own)!
+          .filter((x) => x.Wf !== undefined)
+          .map(fingersOn),
+      ).size < 2;
+    const t = isOne ? own : `${own}${fingersOn(d)}`;
     by.set(t, [...(by.get(t) ?? []), d.path || 'the sheet']);
   }
   if (!by.size) return 'tables: none, as no device is sized';
@@ -562,7 +576,7 @@ const sameSize = (x: number, y: number): boolean => Math.abs(x / y - 1) <= SAME_
 
 /**
  * The sized transistors in groups that match, each with its copies (widthCopies). Two transistors of
- * one model, one table width and one L match when they share a gate node or have the same W, and
+ * one model, one finger width and one L match when they share a gate node or have the same W, and
  * groups that overlap are one group. A transistor that matches no other one is a group of its own.
  *
  * This is wider than the ties that a sheet gets from a netlist (tiesOf in file/fromnetlist.ts).
@@ -572,39 +586,51 @@ const sameSize = (x: number, y: number): boolean => Math.abs(x / y - 1) <= SAME_
  */
 function matchedDevices(net: SizedNetlist, model: (d: NetlistDevice) => string): MatchedDevices[] {
   const drawn = net.devices.flatMap((d) =>
-    d.sized && d.W !== undefined && d.L !== undefined && d.W0 !== undefined
-      ? [{ d, W: d.W, L: d.L, W0: d.W0, model: `${d.polarity} ${model(d)}` }]
+    d.sized && d.W !== undefined && d.L !== undefined && d.Wf !== undefined
+      ? [{ d, W: d.W, L: d.L, Wf: d.Wf, model: `${d.polarity} ${model(d)}` }]
       : [],
   );
   const { find, union } = unionFind();
   drawn.forEach((a, i) => {
     for (const [j, b] of drawn.slice(0, i).entries()) {
-      if (a.model !== b.model || a.W0 !== b.W0 || !sameSize(a.L, b.L)) continue;
+      if (a.model !== b.model || !isSameFinger(a.Wf, b.Wf) || !sameSize(a.L, b.L)) continue;
       const gates = new Set(a.d.placements.map((p) => p.g));
       if (sameSize(a.W, b.W) || b.d.placements.some((p) => gates.has(p.g)))
         union(String(j), String(i));
     }
   });
   return [...grouped(drawn.keys(), (i) => find(String(i))).values()].map((group) => {
-    const { W0, d } = drawn[group[0]];
+    const { Wf, d } = drawn[group[0]];
     return {
       devices: group.map((i) => drawn[i].d),
       copies: widthCopies(
         group.map((i) => drawn[i].W),
-        W0,
+        Wf,
         d.minWidth,
       ),
     };
   });
 }
 
+/** The number of copies that the netlist draws of each sized transistor whose finger width is known.
+ *  `model` names what a transistor is. */
+export const copiesOf = (
+  net: SizedNetlist,
+  model: (d: NetlistDevice) => string,
+): ReadonlyMap<NetlistDevice, number> =>
+  new Map(
+    matchedDevices(net, model).flatMap(({ devices, copies }) =>
+      devices.map((d, i) => [d, copies[i]] as const),
+    ),
+  );
+
 /** How far the copies of matched transistors may differ in width before the header names them. On
  *  sky130 at L = 0.5 µm, copies that differ by 1 % put a ratio of two currents about 0.5 % off. */
 const UNEQUAL_COPIES = 0.01;
 
-/** The header's lines saying how each transistor's width is written: as copies in parallel near the
- *  width its table was characterized at, and which transistors share one width of copy. Matched
- *  transistors whose copies still differ are named, and so is a device whose table width is not
+/** The header's lines saying how each transistor's width is written: as copies in parallel, each one
+ *  finger near the finger width of its table, and which transistors share one width of copy. Matched
+ *  transistors whose copies still differ are named, and so is a device whose finger width is not
  *  known, which is one device of its width. */
 function widthNote(
   net: SizedNetlist,
@@ -615,7 +641,7 @@ function widthNote(
   if (!sized.length) return [];
   const count = [...new Set(sized.map((d) => `${cardOf(d)?.names.copies ?? 'm'}=`))].join(', ');
   const nameOf = (d: NetlistDevice): string => d.path || 'the sheet';
-  const unknown = sized.filter((d) => d.W0 === undefined).map(nameOf);
+  const unknown = sized.filter((d) => d.Wf === undefined).map(nameOf);
   const unequal = matched.flatMap(({ devices, copies }) => {
     const each = devices.map((d, i) => d.W! / copies[i]);
     const [lo, hi] = [Math.min(...each), Math.max(...each)];
@@ -623,8 +649,9 @@ function widthNote(
   });
   return [
     ...comment(
-      `widths: each transistor is m copies in parallel (${count}). The table (# W:) scales by width ` +
-        'as such copies do, so each copy is near the table width. It is the sized width over m.' +
+      `widths: each transistor is m copies in parallel (${count}), and each copy is one finger. ` +
+        'A table scales by width as such copies do, so each copy is near the finger width of its ' +
+        'table (# finger_width:, or # W: without it). It is the sized width over m.' +
         (sized.some((d) => d.minWidth !== undefined)
           ? ' m is never so large that a copy is below the smallest width of its table (# min_width:).'
           : ''),
@@ -639,13 +666,13 @@ function widthNote(
     ...unequal.flatMap(({ names, lo, hi }) =>
       comment(
         `the copies of ${names.join(', ')} are ${spiceMicrons(lo)} to ${spiceMicrons(hi)} wide, ` +
-          'because no m near the table width makes them equal, so their currents can differ from ' +
+          'because no m near the finger width makes them equal, so their currents can differ from ' +
           'the ratio of their widths',
       ),
     ),
     ...(unknown.length
       ? comment(
-          `the table width of ${unknown.join(', ')} is not known, so each is one device of its ` +
+          `the finger width of ${unknown.join(', ')} is not known, so each is one device of its ` +
             'full width, which can carry more current than its table predicts',
         )
       : []),
