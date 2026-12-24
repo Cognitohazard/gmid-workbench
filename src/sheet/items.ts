@@ -291,7 +291,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     })),
   ];
   // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
-  const isBelow = place.path !== '' && !sheetWritten && !twice.length;
+  const isBelow = place.tree.isFromFile && place.path !== '' && !sheetWritten && !twice.length;
   const withheldOn = (name: string): WithheldOn[] | undefined => {
     const c = res.withheld?.[name];
     if (c === undefined) return undefined;
@@ -965,8 +965,8 @@ function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 
     return resolveOn(items, isNamed ? on : (next as WithheldOn), path, depth + 1);
   }
   // A block whose own sheet item is not failed: the first failed item inside it, other than a
-  // requirement that fails, which withholds nothing.
-  if (hit.kind === 'sheet' && o.frame !== 'parent') {
+  // requirement that fails, which withholds nothing. What waits on the sheet above waits on none of them.
+  if (hit.kind === 'sheet' && !(ownSheet(o) && o.frame === 'parent')) {
     const inside = items.find(
       (i) =>
         i.status === 'failed' &&

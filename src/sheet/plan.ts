@@ -377,6 +377,11 @@ export function chooseGivers(
     };
   };
 
+  /** Whether the nodes of a transistor and the width on its line give its current. */
+  const isByNodes = ({ id, W, placed, isAsked }: SizedLine): boolean => {
+    const vgs = `${id.slice(0, -'id'.length)}vgs`;
+    return placed === 'open' && !!isAsked && [W, vgs].every((x) => known.by(x)?.startsWith('g:'));
+  };
   /** The transistors that wait for their current density. */
   const waiting = (): SizedLine[] =>
     lines.filter((l) => l.placed !== 'point' && !known.has(l.density));
@@ -402,7 +407,7 @@ export function chooseGivers(
   /** Gives each transistor whose current and width are known its current density: from the current
    *  densities of others where it can be, and else as the ratio of the two, which its sizing reads. */
   const placeSized = (): void => {
-    const now = waiting().filter(({ id, W }) => known.has(id) && known.has(W));
+    const now = waiting().filter((l) => known.has(l.id) && known.has(l.W) && !isByNodes(l));
     if (!now.length) return;
     const { densities } = flows.given(known, amounts, said);
     for (const { density } of now) {
@@ -586,6 +591,13 @@ export function chooseGivers(
     }
   }
   if (left) {
+    // The table then gives such a current, and a search has to meet what Kirchhoff's current law says
+    // about it.
+    for (const { id, density } of lines.filter(isByNodes)) {
+      const own = said.get(id);
+      if (!own || flows.sums.termsOf(flows.valueOf(own)).has(density)) continue;
+      for (const of of [amounts, said, branches]) of.delete(id);
+    }
     // The nodes give the V_GS of such a transistor, so its statement gives nothing more.
     const isMet = ({ gate }: VoltageStatement): boolean =>
       gate !== undefined && known.by(`d:${gate.path}vgs`) === `g:${gate.path}vgs`;

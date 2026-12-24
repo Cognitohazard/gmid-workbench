@@ -112,7 +112,7 @@ export function wiringOf(
   const plan = tree.nodes;
   if (!plan) return undefined;
   const flat = flatCircuit(tree.levels.values());
-  const isOpen = (tree.top.at as LinedSheet).fromFile === true;
+  const isOpen = tree.isFromFile;
   const { forms, at } = formsIn(plan);
   const channels = flat.devices.flatMap(({ name: device, at, line, wires }) =>
     wires.flatMap(({ d, s }) => {

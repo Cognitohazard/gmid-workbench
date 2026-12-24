@@ -480,7 +480,8 @@ export class Report {
       const at = cell.get(id);
       if (at === undefined || this.pass.values[at] !== undefined) return;
       // No step of the calculation gives a value that the sheet leaves open.
-      if (!givenBy.has(at)) return put(name, this.on.gates.withheld.get(id));
+      if (this.pass.of.circuit.tree.isFromFile && !givenBy.has(at))
+        return put(name, this.on.gates.withheld.get(id));
       const from = this.originOf(at);
       // What reads a solved param that its relation gives no number follows from that param. The
       // item of the param itself says what its relation reads.
