@@ -15,6 +15,7 @@
 
 import { LOGIC_WORDS } from '../../expr';
 import { namespaceUnit } from '../../namespace';
+import { formatDisplay } from '../../units';
 import { GROUND, IDENTIFIER, PROVIDE_SEP, idSepProblem, isObject, splitProvide } from '../types';
 import {
   QUANTITIES,
@@ -26,8 +27,10 @@ import {
   type FileElement,
   type FileEquation,
   type FileParam,
+  type FilePlaced,
   type FileSpec,
   type FileSheet,
+  type FileSized,
   type FileTransistor,
   type FileUnsupported,
 } from './form';
@@ -46,14 +49,19 @@ import {
   readRequirement,
   readTyped,
   type Field,
+  type RequirementLine,
   type Typed,
   type TypedNumber,
   type UnitOf,
 } from './typed';
 
+/** Why a change is not made. */
+interface Refused {
+  readonly refused: string;
+}
+
 /** The file after a change, with the path of the entry that it is about, or why it is not made. */
-export type Change =
-  { readonly file: FileSheet; readonly path: EntryPath } | { readonly refused: string };
+export type Change = { readonly file: FileSheet; readonly path: EntryPath } | Refused;
 
 /** The lists of a sheet, with what each one holds. */
 interface Lists {
@@ -175,6 +183,18 @@ function entryOf(file: FileSheet, kind: Entries, name: unknown): [keyof Lists, n
 
 const count = (names: readonly unknown[], name: string): number =>
   names.filter((x) => x === name).length;
+
+/** The new name for each old one. */
+type NewNames = Partial<Readonly<Record<NameKind, ReadonlyMap<string, string>>>>;
+
+const inNewNames = (expression: string, names: NewNames): string =>
+  withReads(expression, (name, kind) => names[kind]?.get(name) ?? name);
+
+/** The sheet with new names, everywhere that it has the old ones. */
+const withRenamed = <S extends Partial<FileSheet>>(file: S, names: NewNames): S =>
+  withTexts(file, (text, of) =>
+    of === 'expression' ? inNewNames(text, names) : (names[of]?.get(text) ?? text),
+  );
 
 /** How many places of a sheet read a value, without the entry that defines it. */
 function readsOf(file: FileSheet, value: string): number {
@@ -473,7 +493,7 @@ function onScale(param: FileParam, from: string, to: string): FileParam | undefi
  * limit is 45 dB each time. A limit that the designer named stays, and so do an expression and a limit
  * that something else reads, because its number would change there too.
  */
-function withLimits(before: FileSheet, after: FileSheet): FileSheet | { refused: string } {
+function withLimits(before: FileSheet, after: FileSheet): FileSheet | Refused {
   const was = resultsOf(before);
   const is = resultsOf(after);
   let next = after;
@@ -501,8 +521,8 @@ function withLimits(before: FileSheet, after: FileSheet): FileSheet | { refused:
 }
 
 /** The change from `before` to `after`, with the limits that follow it, or why it is not made. */
-function changed(before: FileSheet, after: FileSheet, path: EntryPath): Change {
-  const next = withLimits(before, after);
+function changed(before: FileSheet, after: FileSheet | Refused, path: EntryPath): Change {
+  const next = 'refused' in after ? after : withLimits(before, after);
   return 'refused' in next ? next : accepted(before, next, path);
 }
 
@@ -541,10 +561,13 @@ export const setKey = (file: FileSheet, path: EntryPath, value: unknown): Change
  * equation, where something else reads it, such as a transistor that is tied to this one. It also stays
  * for a component, because an equation can read `R1`, and for a number with a label or a note.
  */
-export function typeValue(file: FileSheet, path: EntryPath, text: string): Change {
-  if (isGone(file, path)) return GONE;
+export const typeValue = (file: FileSheet, path: EntryPath, text: string): Change =>
+  isGone(file, path) ? GONE : changed(file, withTyped(file, path, text), path);
+
+/** The sheet with a typed text in the field at `path`, or why it can't be there. */
+function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
   const field = fieldAt(file, path);
-  if (!field) return typeWithoutName(file, path, text);
+  if (!field) return withoutName(file, path, text);
 
   const definition = entryOf(file, 'value', at(file, path));
   const param = definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
@@ -562,45 +585,43 @@ export function typeValue(file: FileSheet, path: EntryPath, text: string): Chang
 
   if (!('expression' in typed)) {
     const isCleared = !('value' in typed) && !isKept && !isComponent && path[0] !== 'checks';
-    const next = isCleared
-      ? withoutUnread(withEntry(file, path, undefined), own)
-      : param
-        ? withEntry(file, definition!, withNumber(param, typed))
-        : withNamed(file, path, field, typed);
-    return changed(file, next, path);
+    if (isCleared) return withoutUnread(withEntry(file, path, undefined), own);
+    return param
+      ? withEntry(file, definition!, withNumber(param, typed))
+      : withNamed(file, path, field, typed);
   }
 
   const { expression } = typed;
   const isOther = own !== undefined && !reads(expression, own);
   if (isOther && param && ('range' in param || 'operatingRange' in param))
     return { refused: `${own} has a range, so it takes a number. Remove the range first.` };
-  if (isOther && isKept) return changed(file, withEquation(file, own, expression), path);
+  if (isOther && isKept) return withEquation(file, own, expression);
   if (isComponent && own === undefined) {
     const named = withNamed(file, path, field);
-    return changed(file, withEquation(named, String(at(named, path)), expression), path);
+    return withEquation(named, String(at(named, path)), expression);
   }
-  return changed(file, withoutUnread(withEntry(file, path, expression), own), path);
+  return withoutUnread(withEntry(file, path, expression), own);
 }
 
-/** Puts what a designer typed into a key whose number has no name: a number of a value or of its range,
+/** The sheet with a typed text in a key whose number has no name: a number of a value or of its range,
  *  or an expression, such as that of an equation. */
-function typeWithoutName(file: FileSheet, path: EntryPath, text: string): Change {
-  if (text.trim() === '') return setKey(file, path, undefined);
+function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
+  if (text.trim() === '') return withEntry(file, path, undefined);
   const units = unitsOfNumber(file, path);
   const typed = units ? readTyped(text, units) : { expression: text.trim() };
   if ('refused' in typed) return typed;
   if ('expression' in typed) {
     const { expression } = typed;
     return path[0] === 'equations' && path[2] === 'expr'
-      ? changed(file, withExpression(file, path.slice(0, 2), expression), path)
-      : setKey(file, path, expression);
+      ? withExpression(file, path.slice(0, 2), expression)
+      : withEntry(file, path, expression);
   }
   const next = withEntry(file, path, typed.value);
-  if (path[0] !== 'params') return changed(file, next, path);
+  if (path[0] !== 'params') return next;
   const param = path.slice(0, 2);
   const { value } = at(next, param) as { value?: number };
   const number = withNumber(at(next, param) as FileParam, { value, units: typed.units });
-  return changed(file, withEntry(next, param, number), path);
+  return withEntry(next, param, number);
 }
 
 /** Adds an entry to a list, at its end or before the entry `index`. A number in a field of it gets a
@@ -626,30 +647,131 @@ export function add<K extends keyof Lists>(
   return changed(file, next, path);
 }
 
+/** What a transistor states about its place in the circuit and not about its size. */
+const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
+
 /**
- * Removes an entry. What reads it stays, and waits for the designer. A number that was typed in one of
- * its fields goes with it, unless something else reads that number, such as a transistor with the same
- * length. The value of a component always goes. The copy of a sheet goes with its last block.
+ * The sheet without a transistor. The first one that has its size takes over what sizes it: the length,
+ * the gm/ID and any other quantity that the removed one states. The other transistors that take a width
+ * or a length from the removed one then take it from that one.
+ *
+ * With no such partner, a quantity that is the same as one of the removed transistor keeps what that one
+ * states for it, such as the length. Any other statement that reads the removed one goes, so it is open.
+ * A width of 4 times that of M0 is open without M0.
  */
-export function remove(file: FileSheet, path: EntryPath): Change {
-  if (at(file, path) === undefined) return GONE;
-  let next = withEntry(file, path, undefined);
-  for (const { path: way, field } of fieldsOf(file)) {
-    if (!isWithin(way, path)) continue;
-    const own = ownName(file, way, field);
+function withoutTransistor(file: FileSheet, index: number): FileSheet {
+  const gone = at(file, ['transistors', index]) as Partial<FileSized>;
+  const { name, type, device, region, headroom, simplifications } = gone;
+  let next = withEntry(file, ['transistors', index], undefined);
+  if (typeof name !== 'string' || namesIn(next, 'part').includes(name)) return next;
+
+  const sizes = Object.fromEntries(
+    Object.entries(gone).filter(([key]) => QUANTITIES.includes(key) && !OF_ITS_PLACE.has(key)),
+  );
+  const isSame = (said: unknown, quantity: string): boolean =>
+    typeof said === 'string' && said.trim() === `${name}.${quantity}`;
+  /** The quantities of the removed transistor that a text reads. */
+  const readOf = (text: string): string[] => {
+    const found: string[] = [];
+    withReads(text, (part, of, quantity) => {
+      if (of === 'part' && part === name) found.push(quantity.slice(1));
+      return part;
+    });
+    return found;
+  };
+
+  const all = listOf(next, 'transistors') as Partial<FileSized & FilePlaced>[];
+  const partner = all.findIndex(
+    (t) =>
+      t.placed === name ||
+      (isSame(t.W, 'W') &&
+        (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
+        t.type === type &&
+        t.device === device),
+  );
+  const heir = String(all[partner]?.name);
+  const names: NewNames = { part: new Map([[name, heir]]) };
+  if (partner >= 0) {
+    const { placed, ...own } = all[partner];
+    // A second placement can't state a table, a region or a headroom, so it has those of the first one.
+    const rest = placed === undefined ? {} : { device, region, headroom, simplifications };
+    const taken = withRenamed({ transistors: [{ ...rest, ...sizes } as FileTransistor] }, names)
+      .transistors[0];
+    const kept = Object.entries(own).filter(([key, said]) => !isSame(said, key));
+    const states = stated(Object.entries({ ...taken, ...Object.fromEntries(kept) }));
+    next = withEntry(next, ['transistors', partner], states);
+    for (const [i, t] of all.entries())
+      if (i !== partner && t.placed === name)
+        next = withEntry(next, ['transistors', i, 'placed'], heir);
+  }
+
+  const shared = ['W', 'L', ...Object.keys(sizes)];
+  for (const { path } of fieldsOf(next)) {
+    const [list, i, key] = path;
+    const text = at(next, path);
+    if (!['transistors', 'blocks'].includes(String(list)) || typeof text !== 'string') continue;
+    const read = readOf(text);
+    if (!read.length) continue;
+    const follows = partner >= 0 && !(list === 'transistors' && i === partner);
+    const same = isSame(text, read[0]) ? sizes[read[0]] : undefined;
+    if (follows && read.every((quantity) => shared.includes(quantity)))
+      next = withEntry(next, path, inNewNames(text, names));
+    else if (same !== undefined && !readOf(String(same)).length) next = withEntry(next, path, same);
+    else if (list === 'transistors') next = withEntry(next, ['transistors', i, key], undefined);
+  }
+  return next;
+}
+
+/** The sheet without an entry, and without what only that entry needs (`remove`). */
+function without(file: FileSheet, path: EntryPath): FileSheet {
+  const isTransistor = path[0] === 'transistors' && path.length === 2;
+  let next = isTransistor
+    ? withoutTransistor(file, path[1] as number)
+    : withEntry(file, path, undefined);
+  const owned = fieldsOf(file)
+    .filter((f) => isWithin(f.path, path))
+    .map(({ path: way, field }) => ownName(file, way, field));
+  for (const own of owned) {
     const value = path[0] === 'elements' ? entryOf(next, 'value', own) : undefined;
     next = value ? withEntry(next, value, undefined) : withoutUnread(next, own);
   }
-  if (path[0] === 'blocks') {
-    const uses = (sheet: FileSheet, name: unknown): boolean =>
-      listOf(sheet, 'blocks').some((block) => block.ref === name);
-    const copies = listOf(next, 'sheets');
-    const kept = copies.filter(({ name }) => !uses(file, name) || uses(next, name));
-    if (kept.length < copies.length)
-      next = withEntry(next, ['sheets'], kept.length ? kept : undefined);
-  }
-  return changed(file, next, path.slice(0, -1));
+  next = withFieldNames(next, owned);
+  if (path[0] !== 'blocks') return next;
+  const uses = (sheet: FileSheet, name: unknown): boolean =>
+    listOf(sheet, 'blocks').some((block) => block.ref === name);
+  const copies = listOf(next, 'sheets');
+  const kept = copies.filter(({ name }) => !uses(file, name) || uses(next, name));
+  return kept.length < copies.length
+    ? withEntry(next, ['sheets'], kept.length ? kept : undefined)
+    : next;
 }
+
+/** The sheet with each typed number in `names` under the name of the first field that still reads it, so
+ *  `L_M1` is `L_M2` once M1 is gone. */
+function withFieldNames(file: FileSheet, names: readonly (string | undefined)[]): FileSheet {
+  const taken = new Set(namesIn(file, 'value').map(String));
+  const to = new Map<string, string>();
+  const fields = fieldsOf(file);
+  for (const name of names) {
+    const reader = fields.find(({ path }) => name !== undefined && at(file, path) === name);
+    if (!reader || reader.field.name === name || !entryOf(file, 'value', name)) continue;
+    to.set(name!, freeName(reader.field.name, taken));
+    taken.add(to.get(name!)!);
+  }
+  return withRenamed(file, { value: to });
+}
+
+/**
+ * Removes an entry. An equation or a requirement that reads it stays, and waits for the designer. A
+ * number that was typed in one of its fields goes with it, unless something else reads that number, such
+ * as a transistor with the same length. The value of a component always goes. The copy of a sheet goes
+ * with its last block.
+ *
+ * A transistor with the size of a removed one takes over what the designer typed for it
+ * (`withoutTransistor`).
+ */
+export const remove = (file: FileSheet, path: EntryPath): Change =>
+  at(file, path) === undefined ? GONE : changed(file, without(file, path), path.slice(0, -1));
 
 /**
  * Renames a value or an equation, a part or a node everywhere in the sheet, also in the expressions and
@@ -669,26 +791,19 @@ export function rename(file: FileSheet, kind: NameKind, from: string, to: string
     kind !== 'node' &&
     listOf(file, 'elements').some((e) => e.name === from && 'value' in e && e.value === from);
   const kinds: readonly NameKind[] = isComponent ? ['part', 'value'] : [kind];
-  const names: Readonly<Record<NameKind, Map<string, string>>> = {
-    value: new Map(),
-    part: new Map(),
-    node: new Map(),
+  const names = {
+    value: new Map<string, string>(),
+    part: new Map<string, string>(),
+    node: new Map<string, string>(),
   };
   for (const k of kinds) {
     if (k === 'node' ? nodesOf(file).has(to) : namesIn(file, k).includes(to))
       return { refused: TAKEN[k](to) };
     names[k].set(from, to);
   }
-  const renamed = (): FileSheet =>
-    withTexts(file, (text, of) =>
-      of === 'expression'
-        ? withReads(text, (name, k) => names[k].get(name) ?? name)
-        : (names[of].get(text) ?? text),
-    );
-
   // A typed number has the name of its field, and the field can have another name now.
   const taken = new Set([...namesIn(file, 'value').map(String), to]);
-  const fields = fieldsOf(renamed());
+  const fields = fieldsOf(withRenamed(file, names));
   for (const [i, { path: way, field }] of fieldsOf(file).entries()) {
     const own = ownName(file, way, field);
     const wanted = fields[i].field.name;
@@ -699,27 +814,55 @@ export function rename(file: FileSheet, kind: NameKind, from: string, to: string
   }
   // A requirement that was typed on a line has the name of its limit.
   const ids = namesIn(file, 'requirement');
-  const next = ids.reduce<FileSheet>((sheet, id, i) => {
-    const name = names.value.get(String(id));
-    return name === undefined || ids.includes(name)
-      ? sheet
-      : withEntry(sheet, ['checks', i, 'id'], name);
-  }, renamed());
+  const next = ids.reduce<FileSheet>(
+    (sheet, id, i) => {
+      const name = names.value.get(String(id));
+      return name === undefined || ids.includes(name)
+        ? sheet
+        : withEntry(sheet, ['checks', i, 'id'], name);
+    },
+    withRenamed(file, names),
+  );
   return accepted(file, next, path);
+}
+
+/** Where the sheet keeps the headroom that a line limits: of every transistor in saturation (`headroom`)
+ *  or of one of them (`M9.headroom`). Undefined where the line is about another result, such as an
+ *  equation of the designer with that name. */
+function headroomPlace(file: FileSheet, lhs: string): EntryPath | Refused | undefined {
+  if (lhs === 'headroom') return entryOf(file, 'value', lhs) ? undefined : [lhs];
+  const [, name] = /^(\w+)\.headroom$/.exec(lhs) ?? [];
+  if (name === undefined) return undefined;
+  const part = entryOf(file, 'part', name);
+  if (!part) return { refused: `This sheet has no ${name}.` };
+  if (part[0] !== 'transistors') return undefined;
+  const placed = at(file, [...part, 'placed']);
+  return typeof placed === 'string'
+    ? { refused: `${name} has the headroom of ${placed}. Write ${placed}.headroom.` }
+    : [...part, 'headroom'];
 }
 
 /**
  * Adds the requirement that a line states, such as `T0 >= 45 dB` (typed.ts), or puts it in place of the
- * requirement `index`. A new one is critical. One that is replaced keeps its label, its kind and its
+ * requirement at `row`. A new one is critical. One that is replaced keeps its label, its kind and its
  * note, and its limit where only that is typed again.
+ *
+ * `headroom >= 50 mV` is the headroom of every transistor in saturation, and `M9.headroom` that of M9.
+ * The sheet has a key for each of them, and `row` can be the path of such a key.
  */
-export function typeRequirement(file: FileSheet, line: string, index?: number): Change {
+export function typeRequirement(file: FileSheet, line: string, row?: EntryPath): Change {
   const read = readRequirement(line);
   if ('refused' in read) return read;
+  if (row && at(file, row) === undefined) return GONE;
   const { lhs, op, limit = '' } = read;
-  const path = ['checks', index ?? listOf(file, 'checks').length];
-  if (index !== undefined && isGone(file, path)) return GONE;
-  const present = (at(file, path) ?? { kind: 'critical' }) as Partial<FileCheck>;
+  const place = headroomPlace(file, lhs);
+  if (place && 'refused' in place) return place;
+  if (place) return changed(file, withHeadroom(file, place, { op, limit }, row), place);
+
+  const isCheck = row?.[0] === 'checks';
+  const base = row && !isCheck ? without(file, row) : file;
+  const path = isCheck ? row : ['checks', listOf(file, 'checks').length];
+  const present = (isCheck ? at(file, row) : { kind: kindAt(file, row) }) as Partial<FileCheck>;
   const rhs = [...path, 'rhs'];
   if (present.lhs === lhs && present.op === op) return typeValue(file, rhs, limit);
 
@@ -747,27 +890,91 @@ export function typeRequirement(file: FileSheet, line: string, index?: number): 
       tolPct: op === '==' ? tolPct : undefined,
     }),
   );
-  const next = withoutUnread(withEntry(file, path, check), old);
+  const next = withoutUnread(withEntry(base, path, check), old);
   return changed(file, 'expression' in typed ? next : withNamed(next, rhs, field, typed), path);
 }
 
-/** Adds the equation that a line states, such as `T0 = beta*A_ea`, or puts it in place of the equation
- *  `index`. What reads the old name of that equation stays as it is. A value that is still open, such
- *  as that of R1, gets the equation in place of a number. */
-export function typeEquation(file: FileSheet, line: string, index?: number): Change {
+/** Whether the requirement at `row` is critical or advisory. A new one is critical. */
+const kindAt = (file: FileSheet, row: EntryPath = []): unknown =>
+  at(file, [...row, 'kind']) ?? 'critical';
+
+/** The sheet with the headroom that a line states at `place`, and without the requirement that the line
+ *  replaces. A headroom that is there already stays critical or advisory. */
+function withHeadroom(
+  file: FileSheet,
+  place: EntryPath,
+  { op, limit }: Omit<Required<RequirementLine>, 'lhs'>,
+  row?: EntryPath,
+): FileSheet | Refused {
+  if (op !== '>=') return { refused: 'Headroom needs a lower limit.' };
+  if (limit === '') return { refused: 'Write a limit, such as headroom >= 50 mV.' };
+  const typed = readTyped(limit, { unit: 'V' });
+  if ('refused' in typed) return typed;
+  const isOther = row !== undefined && !(isWithin(row, place) && row.length === place.length);
+  const kind = kindAt(file, at(file, place) === undefined ? row : place);
+  const min = 'expression' in typed ? typed.expression : typed.value;
+  return withEntry(isOther ? without(file, row) : file, place, { min, kind });
+}
+
+/**
+ * Adds the equation that a line states, such as `T0 = beta*A_ea`, or puts it in place of the equation at
+ * `row`. What reads the old name of that equation stays as it is. A value that is still open, such as
+ * that of R1, gets the equation in place of a number.
+ *
+ * A line with one number, such as `CL = 10 pF`, states a value and no equation.
+ */
+export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Change {
   const read = readEquation(line);
   if ('refused' in read) return read;
+  if (row && at(file, row) === undefined) return GONE;
   const { name, expr } = read;
-  if (index !== undefined) {
-    const path = ['equations', index];
-    if (isGone(file, path)) return GONE;
-    const next = withExpression(file, path, expr);
-    return changed(file, withEntry(next, [...path, 'name'], name), path);
+  const replaced = row && withExpression(file, row, expr);
+  if ('value' in readTyped(expr)) {
+    const old = replaced && (at(replaced, row) as FileEquation);
+    const rest = row ? withEntry(file, row, undefined) : file;
+    return typeNumber(file, rest, name, expr, old);
   }
+  if (replaced) return changed(file, withEntry(replaced, [...row, 'name'], name), row);
   const definition = entryOf(file, 'value', name);
   const isOpen = definition?.[0] === 'params' && at(file, [...definition, 'value']) === undefined;
   const next = isOpen
     ? withEquation(file, name, expr)
     : appended(file, 'equations', { name, expr });
   return changed(file, next, ['equations', listOf(file, 'equations').length]);
+}
+
+/**
+ * The change from `file` to `rest` with a number as the value `name`. `rest` is the sheet without the
+ * equation `old`, which the number replaces. A component of that name gets the number. A value that has
+ * a number already keeps it, because a line adds a value and its field changes it.
+ */
+function typeNumber(
+  file: FileSheet,
+  rest: FileSheet,
+  name: string,
+  text: string,
+  { name: was, label, unit, note }: Partial<FileEquation> = {},
+): Change {
+  const i = listOf(rest, 'elements').findIndex((e) => e.name === name && 'value' in e);
+  const component = rest.elements?.[i] as FileElement | undefined;
+  const field = component && componentField(component);
+  const isOwn = component?.value === name;
+  let next = rest;
+  if (!entryOf(rest, 'value', name) && (isOwn || !component)) {
+    const units = { unit: (was === name ? unit : undefined) ?? field?.unit };
+    const value = { name, label, owner: field?.owner ?? 'choice', ...units, note };
+    next = appended(rest, 'params', stated(Object.entries(value)) as unknown as FileParam);
+  }
+  const definition = entryOf(next, 'value', name);
+  if (definition?.[0] === 'equations') return { refused: TAKEN.value(name) };
+
+  const path = isOwn || !definition ? ['elements', i, 'value'] : [...definition, 'value'];
+  const by = definition ?? entryOf(next, 'value', at(next, path));
+  const entry = by && at(next, by);
+  const present = by ? (at(entry, ['value']) ?? at(entry, ['expr'])) : at(next, path);
+  if (present === undefined) return changed(file, withTyped(next, path, text), path);
+  const { unit: of, displayUnit } = by ? unitsIn(entry) : field!;
+  const shown =
+    typeof present === 'number' ? formatDisplay(present, of, displayUnit, false, true) : present;
+  return { refused: `${name} is ${String(shown)} already.` };
 }
