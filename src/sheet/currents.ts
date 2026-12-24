@@ -126,10 +126,10 @@ export class FlowSystem {
     return this.last.sums;
   }
 
-  /** What the whole system gives from the `known` values. `amounts` and `ratios` have each current that
-   *  something gives already, as that says it. */
-  given(known: Known, amounts: ReadonlyMap<string, Poly>, ratios: Flows['currents']): Flows {
-    const rows = [...this.laws, ...this.rows(known, amounts, ratios)];
+  /** What the whole system gives from the `known` values. `amounts` and `said` have each current that
+   *  something gives already: as a form, and as a sum of other currents where it is one. */
+  given(known: Known, amounts: ReadonlyMap<string, Poly>, said: Flows['currents']): Flows {
+    const rows = [...this.laws, ...this.rows(known, amounts, said)];
     const isOpen = (row: Row): boolean => [...row.keys()].some((x) => x !== '' && !known.has(x));
     const rank = (x: string): string => this.rank(x, known);
     const found = this.solve(rows.filter(isOpen), rank);
@@ -167,10 +167,10 @@ export class FlowSystem {
   }
 
   /** Whether each balance holds at any value of what its currents depend on, by what gives them
-   *  (`amounts` and `ratios`). One that holds only at the solution of a search does not. */
-  isBalanced(amounts: ReadonlyMap<string, Poly>, ratios: Flows['currents']): boolean {
+   *  (`amounts` and `said`). One that holds only at the solution of a search does not. */
+  isBalanced(amounts: ReadonlyMap<string, Poly>, said: Flows['currents']): boolean {
     const all: Known = { has: () => true };
-    const found = this.solve(this.rows(all, amounts, ratios), (x) => this.rank(x, all));
+    const found = this.solve(this.rows(all, amounts, said), (x) => this.rank(x, all));
     return this.laws.every((row) => this.valueOf(this.put(row, found)).k === 0);
   }
 
@@ -181,7 +181,7 @@ export class FlowSystem {
   }
 
   /** The rows of the transistors, and those of the currents that something gives already. */
-  private rows(known: Known, amounts: ReadonlyMap<string, Poly>, ratios: Flows['currents']): Row[] {
+  private rows(known: Known, amounts: ReadonlyMap<string, Poly>, said: Flows['currents']): Row[] {
     /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
      *  number is a known value like any other. */
     const equal = (x: string, form: Poly | undefined): Row[] => {
@@ -201,8 +201,8 @@ export class FlowSystem {
             ]
           : [],
       ),
-      ...[...amounts].flatMap(([id, amount]) => (ratios.has(id) ? [] : equal(id, amount))),
-      ...[...ratios].map(([id, row]) => new Map([...row, [id, productOf([], -1)]])),
+      ...[...amounts].flatMap(([id, amount]) => (said.has(id) ? [] : equal(id, amount))),
+      ...[...said].map(([id, row]) => new Map([...row, [id, productOf([], -1)]])),
     ];
   }
 

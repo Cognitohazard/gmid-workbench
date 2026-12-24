@@ -15,7 +15,7 @@ import { FlowSystem, type CurrentStatement, type Row, type SizedLine } from './c
 import { REF } from './flat';
 import type { Forms } from './forms';
 import { add, atomPoly, factorsOf, mul, scale, type Poly } from './linear';
-import type { Product } from './products';
+import { productOf, type Product } from './products';
 import type { Level } from './structure';
 import {
   STATEMENT_KINDS,
@@ -165,9 +165,8 @@ export function chooseGivers(
   const resistors = all.filter((s) => s.through !== undefined);
   const asked = new Set([...typed.map(({ s }) => s.id), ...resistors.map((s) => s.through!)]);
   const flows = new FlowSystem(laws, lines, ids);
-  /** The currents that ratios of current densities give, and those that Kirchhoff's current law puts at
-   *  zero. */
-  const ratios = new Map<string, Row>();
+  /** What Kirchhoff's current law and ratios of current densities say about each current that they give. */
+  const said = new Map<string, Row>();
   const product = (p: Product): Written => {
     const { binds, nameOf } = namer();
     return { expr: flows.sums.write(p, nameOf), at: '', binds };
@@ -204,7 +203,7 @@ export function chooseGivers(
       const isLoop = !!full && Object.values(full.binds).includes(id);
       const how = full && !isLoop ? full : (plainVoltage(plain, ids) as Written);
       const use = (): void => {
-        if (!sum.size) ratios.set(id, new Map());
+        said.set(id, new Map([...sum].map(([by, c]) => [by, productOf([], c)])));
         carry(id, how, isLoop ? plain : form);
       };
       return [{ how, order: [RANK.law, sum.size], use }];
@@ -243,13 +242,13 @@ export function chooseGivers(
    *  for, and each current density that a current and a width place. */
   const shareChoices = (): Choice[] => {
     if (!waiting().length && ![...asked].some((id) => !branches.has(id))) return [];
-    const { currents: found, densities } = flows.given(known, amounts, ratios);
+    const { currents: found, densities } = flows.given(known, amounts, said);
     return [...found, ...densities].flatMap(([id, row]): Choice[] => {
       if (branches.has(id) || !(asked.has(id) || densities.has(id))) return [];
       const how = product(flows.valueOf(row));
       const use = (): void => {
         if (densities.has(id)) return give(id, how);
-        ratios.set(id, row);
+        said.set(id, row);
         carry(id, how, atomPoly(terms.get(id)!));
       };
       return [{ how, order: [RANK.share, reads(how)], use }];
@@ -260,7 +259,7 @@ export function chooseGivers(
   const placeSized = (): void => {
     const now = waiting().filter(({ id, W }) => known.has(id) && known.has(W));
     if (!now.length) return;
-    const { densities } = flows.given(known, amounts, ratios);
+    const { densities } = flows.given(known, amounts, said);
     for (const { density } of now) {
       const row = densities.get(density);
       if (row) give(density, product(flows.valueOf(row)));
@@ -400,8 +399,8 @@ export function chooseGivers(
   }
   const over = typed.flatMap(({ s }) => (used.has(s) ? [] : [s]));
   const left = [...all.filter((s) => !used.has(s) && !assumed(s)), ...over];
-  const said = new Map<string, Written>();
-  if (shares.length && !flows.isBalanced(amounts, ratios)) return undefined;
+  const sharesBy = new Map<string, Written>();
+  if (shares.length && !flows.isBalanced(amounts, said)) return undefined;
   for (const { id, term } of shares) {
     for (const { id: of, expr } of over) {
       const form = add(
@@ -410,13 +409,13 @@ export function chooseGivers(
         -1,
       );
       const how = zeroOf(form, term, ids);
-      if (!how || !has(how) || said.has(id)) continue;
-      said.set(id, how);
+      if (!how || !has(how) || sharesBy.has(id)) continue;
+      sharesBy.set(id, how);
       known.add(id);
     }
   }
-  if (said.size < shares.length) return undefined;
-  return { givers, currents: branches, shares: said, left, ids };
+  if (sharesBy.size < shares.length) return undefined;
+  return { givers, currents: branches, shares: sharesBy, left, ids };
 }
 
 /** How many quantities an expression reads. */

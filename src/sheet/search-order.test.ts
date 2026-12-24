@@ -10,6 +10,7 @@ import { asRead, heldDocument, heldShape } from './lines.fixtures';
 import { signedMirrorDemo } from '../demo';
 import { ldo } from './ldo.fixtures';
 import { loadedAt, loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { withOverrides } from './overrides';
 import { resolvedSheet } from './resolve';
 import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
@@ -96,6 +97,14 @@ describe('the full circuit searches in the structural analysis order', () => {
     const [plain, biased] = [ota, doc].map((d) => runSheet(d, table, undefined, REFS));
     expect(biased.values.V_tail).toBe(plain.values.V_tail);
     expect(biased.values.mir_err).toBe(plain.values.mir_err);
+  });
+
+  it('calculates the error of a mirror, also where the current of its reference is a typed number', () => {
+    const bias = sheet('mirrors-bias/beta-multiplier-bias.json');
+    expect(calculated(evaluated(bias))).toEqual(['mir_err']);
+    const typed = evaluated(withOverrides(bias, { 'mpd.I_d': 1e-5 }, REFS));
+    expect(calculated(typed)).toContain('mir_err');
+    expect(ownSets(typed)).toEqual([]);
   });
 
   it('searches the fewest of the node voltages that depend on one another', () => {
