@@ -235,12 +235,22 @@ export function runSheet(
     ...inheritedPolarityWarnings(sheet, table, resolveDevice),
     ...mixedProcessWarnings(sheet, table, resolveDevice),
   ];
+  return { ...withCheck(sheet, res, pre, bound), assumptions };
+}
+
+/** An evaluation of a sheet with what the check of the sheet found, `pre`, on its items, and with the verdict
+ *  that this leaves. `bound` has the findings about the devices of the run. */
+export function withCheck(
+  sheet: LinedSheet,
+  res: SheetResult,
+  pre: readonly QAWarning[],
+  bound: readonly QAWarning[],
+): SheetResult {
   const { items, ...verdicts } = judged(sheet, res, pre);
   // Each block's own list is the run's list, validation's findings included, under its path.
   const blocks = blockLists(sheet, items, res.blocks, false);
   return {
     ...withValidation([...pre, ...bound], res, sheet, items),
-    assumptions,
     ...verdicts,
     ...(blocks ? { blocks } : {}),
     items,

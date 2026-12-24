@@ -123,6 +123,7 @@ import {
   withParams,
   withoutRange,
   validateSheet,
+  withCheck,
 } from '../sheet';
 import { pointedAt } from '../sheet/describe';
 import { asksEveryPoint, withValidation } from '../sheet/items';
@@ -963,7 +964,7 @@ function prepareRun(doc: SheetDoc | LinedSheet, refs?: SheetRefIndex): PreparedR
       : {}),
     assumptions: typedVoltages(sheet).assumed,
     // The tree is already resolved, so this walk adds no warnings of its own.
-    bindings: blockers.length ? [] : namedBindings(sheet).bindings,
+    bindings: blockers.length && !sheet.fromFile ? [] : namedBindings(sheet).bindings,
   };
 }
 
@@ -971,7 +972,8 @@ function prepareRun(doc: SheetDoc | LinedSheet, refs?: SheetRefIndex): PreparedR
  * Evaluate one sheet at exactly ONE condition — the single transition, never assembled ad hoc
  * by a caller, because every honest state depends on doing these steps in this order:
  *
- * 1. resolve references and validate; a sheet that is structurally broken is not evaluated,
+ * 1. resolve references and validate; a sheet that is structurally broken is not evaluated, unless it is
+ *    from a file, where the rest of an unfinished design is calculated,
  * 2. preflight the primary device and every explicitly bound child AT `key`; a missing or
  *    ambiguous table refuses BEFORE the engine sees it, since an unresolved device inside the
  *    engine is an ordinary infeasibility and would read as "infeasible",
@@ -1395,7 +1397,10 @@ function runPrepared(
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';
   const prepared = given;
-  if (prepared.blockers.length) return refused(prepared, key, design, prepared.blockers);
+  // A sheet from a file is calculated with an error of the check too, as runSheet does, so that a design that
+  // is not finished has every number that the error does not touch. It gives no sizes to check elsewhere.
+  if (prepared.blockers.length && (held || !prepared.doc.fromFile))
+    return refused(prepared, key, design, prepared.blockers);
   // The devices preflighted are the ones the engine will size on: with the blocks it binds by
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? prepared.doc;
@@ -1418,8 +1423,8 @@ function runPrepared(
     ]);
 
   // `runSheet`'s two halves, with its validation pass already in hand: the doc is resolved and
-  // validated above, so this is exactly what it would return — an error-free validation neither
-  // blocks the verdict nor changes a warning.
+  // validated above, so this is exactly what it would return. Only a validation with an error changes a
+  // verdict, and withCheck then gives it, as in runSheet.
   const primary = valuesOf(preflight.primary);
   // Where the sheet's own device gives no table, the engine is told why (DeviceResolver.ownDevice).
   const own =
@@ -1458,7 +1463,9 @@ function runPrepared(
     ...mixedProcessWarnings(toRun, primary, resolve),
   ];
   const result: SheetResult = {
-    ...withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? []),
+    ...(prepared.blockers.length
+      ? withCheck(toRun, evaluated, prepared.warnings, bound)
+      : withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? [])),
     assumptions: [...prepared.assumptions],
   };
   // Whether every number of the run is there (isComplete): what a condition that was not evaluated
