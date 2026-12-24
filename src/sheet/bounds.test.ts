@@ -3,10 +3,15 @@
 import { describe, expect, it } from 'vitest';
 import { boundsOf } from './bounds';
 import { readSheet, type FileSheet } from './file';
-import { ota, wired } from './file/circuits.fixtures';
+import { evaluateLines } from './eval';
+import { converted, ota, settings, sizesOf, wired } from './file/circuits.fixtures';
+import { libraryEntries, table } from './library.fixtures';
 
 const bounds = (file: FileSheet) => boundsOf(readSheet(file).lines!);
 const find = (name: string) => ({ name, owner: 'choice', value: 'find', unit: 'A' });
+
+/** Numbers between 0 and 1 that are the same in each run. */
+const draws = (seed: number) => () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
 
 describe('the bounds that Kirchhoff’s current law gives', () => {
   it('leave out the voltages of a transistor, because the table gives their sign', () => {
@@ -67,4 +72,55 @@ describe('the bounds that Kirchhoff’s current law gives', () => {
     const [least, most] = bounds(file({ 'V(out)': 0.6 }))('p:I_b');
     expect([least / 1e-5, most / 1e-5]).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
   });
+});
+
+describe('an empty value', () => {
+  const spec = (name: string, value?: number) => ({ name, owner: 'spec', value });
+
+  it('says nothing about what reads it', () => {
+    const slew = (value?: number) =>
+      bounds(
+        ota({
+          params: [spec('SR', value), spec('C_L', 1e-12), find('I_tail')],
+          required: { I_tail: 'SR*C_L' },
+        }),
+      )('p:I_tail');
+    expect(slew()).toEqual([0, Infinity]);
+    for (const end of slew(2e7)) expect(end / 2e-5).toBeCloseTo(1, 9);
+  });
+
+  // Filling in what is missing can give the finished design back, so no bound can rule it out.
+  it.each(libraryEntries().filter(({ path }) => /five-tr|miller|folded/.test(path)))(
+    'never rules out the design that it was taken from: $path',
+    ({ path, doc }) => {
+      const file = converted(path, doc);
+      const res = evaluateLines(readSheet(file).lines!, table, undefined, {
+        settings,
+        rangePoint: 'none',
+      });
+      const design = [
+        ...[...sizesOf(res)].map(([name, { id }]) => [`d:${name}.id`, Math.abs(id)] as const),
+        ...(file.params ?? []).map(({ name }) => [`p:${name}`, res.values[name]] as const),
+      ];
+      const next = draws(7);
+      for (let i = 0; i < 40; i++) {
+        const share = [0.1, 0.3, 0.6][i % 3];
+        const cut = structuredClone(file) as { params?: object[]; transistors?: object[] };
+        for (const [entry, key] of [
+          ...(cut.params ?? []).map((p) => [p, 'value'] as const),
+          ...(cut.transistors ?? []).flatMap((t) =>
+            ['gm_id', 'id', 'W'].map((q) => [t, q] as const),
+          ),
+        ])
+          if ((entry as Record<string, unknown>)[key] !== 'find' && next() < share)
+            Reflect.deleteProperty(entry, key);
+        const of = bounds(cut as FileSheet);
+        const out = design.filter(([id, x]) => {
+          const slack = 1e-4 * Math.abs(x);
+          return x < of(id)[0] - slack || x > of(id)[1] + slack;
+        });
+        expect(out).toEqual([]);
+      }
+    },
+  );
 });

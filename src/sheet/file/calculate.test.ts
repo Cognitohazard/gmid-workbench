@@ -928,6 +928,16 @@ describe('a value that is found outside the range of its choice', () => {
     expect(tail({ min: 1e-6, max: 1e-5 }, { ...inM1, transistors }).says[0]).toBe('infeasible');
   });
 
+  it('is not proved from a requirement that has no value yet', () => {
+    const [verdict, reason] = tail(
+      { min: 1e-6, max: 1e-5 },
+      { required: { I_tail: 'SR*1e-12' }, params: [{ name: 'SR', owner: 'spec', unit: 'V/s' }] },
+    ).says;
+    expect(verdict).toBe('undetermined');
+    expect(reason).toMatch(/SR/);
+    expect(reason).not.toMatch(/its range/);
+  });
+
   it('decides nothing where one statement is too many', () => {
     const both = { required: { 'M1.id': 2e-5, 'M2.id': 2e-5 } };
     const [verdict, reason] = tail({ min: 1e-6, max: 1e-5 }, both).says;

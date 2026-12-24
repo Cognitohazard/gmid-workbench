@@ -79,7 +79,11 @@ export function boundsOf(sheet: LinedSheet): (id: string) => Range {
     return a && gives ? add(atomPoly(gives[0]), said(a), -1) : (form ?? new Map());
   };
 
-  const relations = [...all.laws, ...all.algebra, ...all.statements, ...efficiencies(all)];
+  // The relation of an empty value has no number, so it says nothing yet.
+  const relations = [
+    ...[...all.laws, ...all.algebra, ...all.statements].filter(({ id }) => !all.absent.has(id)),
+    ...efficiencies(all),
+  ];
   for (let pass = 0, moved = true; moved && pass < MAX_PASSES; pass++) {
     moved = false;
     for (const relation of relations) {
