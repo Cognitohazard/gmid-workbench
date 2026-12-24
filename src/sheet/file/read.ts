@@ -56,6 +56,7 @@ import {
   type Named,
   type Shape,
 } from './form';
+import { listOf, type Lists } from './entries';
 import { readsNodeVoltage, withJoinedNames, withReads } from './names';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
@@ -629,10 +630,12 @@ export function readText(source: string): FileRead {
   return { ...sheet, findings: [...findings, ...twice] };
 }
 
-/** The entries of a list in a file, which can hold anything until the check has read it. */
-const entriesIn = (list: unknown): unknown[] => (Array.isArray(list) ? list : []);
-const indexOf = (list: unknown, key: string, name: string | undefined): number =>
-  entriesIn(list).findIndex((x) => isObject(x) && x[key] === name);
+/** The index of the entry with a name in a list of a file, or -1. */
+const indexIn = (file: FileSheet, list: keyof Lists, name: string | undefined): number =>
+  listOf(file, list).findIndex((entry: { name?: unknown; id?: unknown }) => {
+    const has = list === 'checks' ? entry.id : entry.name;
+    return has !== undefined && has === name;
+  });
 
 /** The way to an entry of the lines in the file that they come from, also to a key that is not there
  *  yet. Undefined for an entry that the file doesn't have. */
@@ -641,17 +644,17 @@ export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined
   const path: (string | number)[] = [];
   let within = file;
   for (const block of sheet.split(PATH_SEP).slice(0, -1)) {
-    const { blocks, sheets } = within;
-    const copy = indexOf(sheets, 'name', blocks?.[indexOf(blocks, 'name', block)]?.ref);
+    const ref = listOf(within, 'blocks')[indexIn(within, 'blocks', block)]?.ref;
+    const copy = indexIn(within, 'sheets', ref);
     if (copy < 0) return undefined;
     path.push('sheets', copy, 'sheet');
-    within = sheets![copy].sheet;
+    within = within.sheets![copy].sheet;
   }
   if (list === 'imposed' || list === 'required') {
     const written = Object.keys(within[list] ?? {}).find((left) => said(left) === name);
     return [...path, list, written ?? name];
   }
-  const index = indexOf(within[list], list === 'checks' ? 'id' : 'name', name);
+  const index = indexIn(within, list, name);
   if (index < 0) return undefined;
   const keys = key === undefined ? [] : list === 'blocks' ? ['params', key] : [key];
   return [...path, list, index, ...keys];
