@@ -4,7 +4,7 @@
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
 import { isSupply } from '@gmid/circuit-drawing';
-import { nodeOfName, nodeVoltageName } from '../expr';
+import { nodeOfName } from '../expr';
 import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
 import {
@@ -163,7 +163,7 @@ export class Relations {
   /** The nodes that a capacitor joins to a signal. A gate there needs no source, and one would hold it
    *  still. An example is the summing node of a switched-capacitor amplifier. */
   private readonly coupled = new Set<string>();
-  /** The left sides of `required` that give the voltage which such a loop holds. */
+  /** The left sides of `required` that such loops hold: each node that one reads has a loop or a source. */
   readonly regulated: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
@@ -176,8 +176,13 @@ export class Relations {
     this.tree = treeOf(sheet);
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
     this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
+    const loops = Object.keys(sheet.feedback ?? {});
+    const held = new Set([...loops, ...Object.keys(sheet.levels ?? {})]);
     this.regulated = new Set(
-      Object.keys(sheet.feedback ?? {}).map((node) => nodeVoltageName(node)),
+      Object.keys(sheet.required ?? {}).filter((left) => {
+        const nodes = this.tree.nodesRead(left);
+        return nodes.some((w) => loops.includes(w)) && nodes.every((w) => held.has(w));
+      }),
     );
     const levels = [...this.tree.levels.values()];
     for (const lv of levels) this.values(lv);

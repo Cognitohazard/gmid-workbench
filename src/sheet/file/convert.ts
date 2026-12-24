@@ -73,8 +73,8 @@ import {
   type FileSized,
   type FileTransistor,
 } from './form';
-import { nodeVoltage, withDots, withJoinedNames, withNames } from './names';
-import { currentCount, heldBySource, loopPorts, nodeValues } from './nodevoltages';
+import { meanVoltage, nodeVoltage, withDots, withJoinedNames, withNames } from './names';
+import { currentCount, equalHalves, heldBySource, loopPorts, nodeValues } from './nodevoltages';
 import { readSheet } from './read';
 
 // ---------------------------------------------------------------------------------------------
@@ -215,6 +215,12 @@ export const OWN_NAMES: Readonly<Record<string, string>> = {
 const OWN_NAME = 'M1';
 const ownName = (path = ''): string => heldIn(OWN_NAMES, path) ?? OWN_NAME;
 
+/** The outputs in the library that the test bench holds, because no gate of the sheet can move them and
+ *  each current source of the sheet is ideal. */
+const HELD_OUTPUTS: Readonly<Record<string, readonly string[]>> = {
+  'applications/gm-c-filter-pole': ['outp', 'outn'],
+};
+
 // ---------------------------------------------------------------------------------------------
 // One sheet
 // ---------------------------------------------------------------------------------------------
@@ -310,6 +316,8 @@ class Conversion {
   private readonly required = new Map<string, Expression>();
   /** The nodes that keep a typed voltage at each condition. */
   private readonly kept = new Set<string>();
+  /** The pairs of outputs that keep their mean. */
+  private readonly means: (readonly string[])[] = [];
   /** The nodes of each typed voltage of a transistor that stays at each condition. */
   private readonly between: (readonly [string, string])[] = [];
   /** The typed gate-source voltages that don't stay, each with the nodes of its source. */
@@ -323,7 +331,7 @@ class Conversion {
     private readonly stored: SheetDoc,
     private readonly run: Run,
     /** The name in the library, or in `sheets`. */
-    path: string | undefined,
+    private readonly path: string | undefined,
     /** The name of the copy in the report. */
     private readonly copy?: string,
   ) {
@@ -475,18 +483,28 @@ class Conversion {
 
   // --- the count -------------------------------------------------------------------------------
 
-  /** The typed voltages of the nodes that a source holds in the new file, and of the others. */
-  private typedNodes(): { imposed: [string, string][]; required: [string, string][] } {
+  /** The typed voltages of the nodes that a source holds in the new file, and of the others. The two
+   *  outputs of equal halves have one statement for their mean, because one voltage gives the other. */
+  private typedNodes(): { imposed: [string, string][]; required: [string[], string][] } {
     const levels = this.wired ? Object.entries(this.lines.levels ?? {}) : [];
     const bySource = heldBySource(
       this.tree,
       levels.map(([node]) => node),
     );
+    const byBench = heldIn(HELD_OUTPUTS, this.path ?? '') ?? [];
     const isImposed = ([node, expr]: [string, string]): boolean =>
-      bySource.has(node) && this.typed(expr);
+      byBench.includes(node) || (bySource.has(node) && this.typed(expr));
+    const others = levels.filter((level) => !isImposed(level));
+    const typed = new Map(others);
+    const pairs = equalHalves(this.tree, [...typed.keys()]).filter(
+      ([a, b]) => typed.get(a) === typed.get(b),
+    );
     return {
       imposed: levels.filter(isImposed),
-      required: levels.filter((level) => !isImposed(level)),
+      required: others.flatMap(([node, expr]): [string[], string][] => {
+        const pair = pairs.find((nodes) => nodes.includes(node)) ?? [node];
+        return pair[0] === node ? [[pair, expr]] : [];
+      }),
     };
   }
 
@@ -517,7 +535,7 @@ class Conversion {
           only({ ...b, doc: this.blocks.get(b.name)?.as.lines }),
         ),
         levels: Object.fromEntries(imposed),
-        required: Object.fromEntries(required.map(([node, expr]) => [nodeVoltage(node), expr])),
+        required: Object.fromEntries(required.map(([nodes, expr]) => [meanVoltage(nodes), expr])),
       },
       { order },
     );
@@ -705,11 +723,13 @@ class Conversion {
     };
     for (const [node, expr] of imposed)
       if (!isByGate(node, expr)) this.imposed.set(node, this.say(expr));
-    for (const [node, expr] of required)
-      if (!isByGate(node, expr)) {
-        this.require(nodeVoltage(node), this.say(expr));
-        this.keep(node);
-      }
+    for (const [nodes, expr] of required) {
+      const others = nodes.filter((node) => !isByGate(node, expr));
+      if (!others.length) continue;
+      this.require(meanVoltage(others), this.say(expr));
+      for (const node of others) this.keep(node);
+      if (others.length > 1) this.means.push(others);
+    }
   }
 
   /** Notes that a node keeps its required voltage at each condition, as in the old sheet, where the
@@ -742,7 +762,9 @@ class Conversion {
       });
     }
     for (const [a, b] of open) this.toSet({ what: nodeVoltage(a, b), why: 'not set' });
-    const ports = loopPorts(this.tree, [...kept], imposed, doc.feedback);
+    const single = [...kept].filter((node) => !this.means.some((nodes) => nodes.includes(node)));
+    const loops = [...this.means, ...single.map((node) => [node])];
+    const ports = loopPorts(this.tree, loops, imposed, doc.feedback);
     for (const node of kept)
       if (heldIn(ports, node) === undefined)
         this.toSet({ what: `feedback.${node}`, why: 'not set' });
