@@ -745,6 +745,49 @@ describe('a gm/ID that the tool finds', () => {
   });
 });
 
+describe('a value that is found outside the range of its choice', () => {
+  /** What the result says about a choice to find, with a required value that gives it. */
+  const said = (choice: object, over: Parameters<typeof ota>[0]) => {
+    const find = { owner: 'choice', value: 'find', ...choice } as FileParam;
+    const params = [...ota().params!.filter((p) => p.name !== find.name), find];
+    const res = calculated(ota({ ...over, params }));
+    expect(Number.isFinite(res.values[find.name])).toBe(true);
+    return res.warnings.filter((w) => w.rule === 'sheet-range' && w.severity === 'warning');
+  };
+  const tail = (range: object) =>
+    said({ name: 'I_tail', unit: 'A', range }, { required: { 'M1.id': 2e-5 } });
+
+  it('is named with its range where a statement gives it', () => {
+    expect(tail({ min: 1e-6, max: 1e-5 })).toEqual([
+      expect.objectContaining({
+        location: 'I_tail',
+        message: 'I_tail is 40\u00a0µA. Its range is from 1\u00a0µA to 10\u00a0µA.',
+      }),
+    ]);
+  });
+
+  it('is named against a range with one end', () => {
+    expect(tail({ min: 5e-5 }).map((w) => w.message)).toEqual([
+      'I_tail is 40\u00a0µA. Its range starts at 50\u00a0µA.',
+    ]);
+    expect(tail({ max: 3e-5 }).map((w) => w.message)).toEqual([
+      'I_tail is 40\u00a0µA. Its range ends at 30\u00a0µA.',
+    ]);
+  });
+
+  it('is inside at an end of the range', () => {
+    expect(tail({ min: 4e-5, max: 1e-4 })).toEqual([]);
+    expect(tail({ min: 1e-6, max: 4e-5 })).toEqual([]);
+  });
+
+  it('is named where it is the voltage of a node', () => {
+    const gate = (range: object) =>
+      said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } });
+    expect(gate({ min: 0.05, max: 0.15 }).map((w) => w.location)).toEqual(['V_b']);
+    expect(gate({ min: 0.05, max: 1.5 })).toEqual([]);
+  });
+});
+
 describe('an operating range that cannot be right', () => {
   const across = (operatingRange: FileSpec['operatingRange'], rest: FileParam[] = []) => {
     const { values, designPoint, verdict, rangeEnds, warnings } = runSheet(

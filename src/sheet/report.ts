@@ -44,7 +44,7 @@ import {
 } from './lines';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
-import { quantityText, rangeText } from './quantity';
+import { apartText, quantityText, rangeText } from './quantity';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
@@ -1146,7 +1146,41 @@ export class Report {
         : []),
     ];
     if (items.length) out = { ...out, items };
-    return solving ? withRanges(out, path === '', solving) : out;
+    if (solving) out = withRanges(out, path === '', solving);
+    const beyond = this.outsideAccepted(level, out);
+    return beyond.length ? { ...out, warnings: [...out.warnings, ...beyond] } : out;
+  }
+
+  /** A warning for each choice of a sheet file that is found outside the values that the designer
+   *  accepts for it (SheetVar.range). Its number stays, because the circuit gives it. */
+  private outsideAccepted({ at, path, place }: CircuitLevel, res: SheetResult): QAWarning[] {
+    if (isLine(at) || !at.fromFile) return [];
+    const { imposed = {} } = this.pass.of.held;
+    return place.params.flatMap((p): QAWarning[] => {
+      const x = own(res.values, p.name);
+      if (x === undefined || !p.range || !p.open || own(imposed, path + p.name) !== undefined)
+        return [];
+      const { min = -Infinity, max = Infinity } = p.range;
+      // A search ends beside its root, and a value at an end of the range is inside.
+      const slack = (end: number, other: number): number =>
+        FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
+      if (x >= min - slack(min, max) && x <= max + slack(max, min)) return [];
+      const [lo, hi] = [min, max].map((end) => quantityText(end, p.unit));
+      const range =
+        max === Infinity
+          ? `starts at ${lo}`
+          : min === -Infinity
+            ? `ends at ${hi}`
+            : `is from ${lo} to ${hi}`;
+      return [
+        {
+          rule: 'sheet-range',
+          severity: 'warning',
+          message: `${p.name} is ${apartText(x, x < min ? min : max, p.unit)}. Its range ${range}.`,
+          location: p.name,
+        },
+      ];
+    });
   }
 
   /** A level's result with its held expressions, its items and its verdict, and each param that the
@@ -1619,6 +1653,9 @@ function withImposedMarks(
  */
 const BALANCE_TOL_REL = 1e-6;
 
+/** How far beyond an end of its range a found value still counts as that end. */
+const FOUND_AT_END = 1e-4;
+
 /** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
  *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and
  *  where it landed if that is outside its author's range. None for one that is refused, whose range
@@ -1634,7 +1671,7 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
     message,
     location: s.p.name,
   });
-  /** What a note says of a value outside the range that the author typed for it. */
+  /** What a note says of a value outside the range that the author typed for its search. */
   const beyond = (s: Solved): string | undefined => {
     const x = own(res.values, s.p.name);
     const author = s.range.author;
@@ -1649,9 +1686,11 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
       : {
           ...u.range,
           outside: res.values[u.p.name],
-          note:
-            `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
-            `are several, and do not bound the answer`,
+          // The choice of a sheet file has a range that it must keep, and a warning says so.
+          note: u.p.range
+            ? u.range.note
+            : `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
+              `are several, and do not bound the answer`,
         };
   });
   const notes = [
@@ -1662,7 +1701,7 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
       return said && !refused.includes(u) ? [note(u, ranges[i].note)] : [];
     }),
     ...calculated.flatMap((c) => {
-      const at = beyond(c);
+      const at = c.p.range ? undefined : beyond(c);
       return at === undefined ? [] : [note(c, `${c.what} is ${at}`)];
     }),
   ];
