@@ -95,6 +95,7 @@ import type {
   CheckResult,
   CheckStatus,
   DeviceHeadroom,
+  HeadroomPoint,
   NamedMargin,
   Region,
   BindingNamer,
@@ -1186,12 +1187,14 @@ function runSet(
   });
 }
 
-/** The design that the run at `at` sized, held for the other conditions; or what stops it being held
- *  anywhere else: it was not sized, or it rests on an assumed level. */
+/** The design that the run at `at` sized, held for the other conditions, and for other numbers of the
+ *  value `moves`; or what stops it being held anywhere else: it was not sized, or it rests on an assumed
+ *  level. */
 function heldFrom(
   prepared: PreparedRun,
   sized: ConditionRun,
   at: ConditionKey,
+  moves?: string,
 ): SizedHardware | { issue: ConditionIssue; items?: readonly Item[] } {
   const items = sized.result?.items;
   if (!sized.result || !items || !hasDesign(items))
@@ -1209,7 +1212,7 @@ function heldFrom(
       issue: { kind: 'assumed-level', names: prepared.assumptions.map(valueRef) },
       items,
     };
-  return withNominalRange(cornerCheckDoc(prepared.doc, sized.result), sized.result);
+  return withNominalRange(cornerCheckDoc(prepared.doc, sized.result, moves), sized.result);
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
@@ -1242,11 +1245,18 @@ export interface PointProbe {
 /** How many sets of values a pointProbe keeps the design of. */
 const DESIGNS_KEPT = 4;
 
+/** Whether two numbers differ only by the rounding of a scale of values. */
+const isSameNumber = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.abs(b);
+
 /**
  * The checked points of runConditions asked one at a time, for a search that rejects most of its
  * trial values at one point and needs the others only where that one passes. Each point gives what
  * runConditions gives there: the design is sized at `base`, and every other point holds it. The
  * points of one set of values share its sized design and each condition's own point.
+ *
+ * `outside` names a value from outside the circuit, such as a supply or a load, for a search that gives it
+ * other numbers. The design then keeps the sizes that it has with the number of the sheet, and each point
+ * holds it. The operating range of that value gives no points, because the search moves the value itself.
  */
 export function pointProbe(
   doc: SheetDoc | LinedSheet,
@@ -1256,8 +1266,11 @@ export function pointProbe(
   refs?: SheetRefIndex,
   base?: ConditionKey,
   opts: Pick<RunOptions, 'settings'> = {},
+  outside?: string,
 ): PointProbe {
-  const prepared = prepareRun(doc, refs);
+  const whole = prepareRun(doc, refs);
+  const prepared =
+    outside === undefined ? whole : { ...whole, doc: withoutRange(whole.doc, outside) };
   const sizedAt = base ?? keys[0];
   const asked = [sizedAt, ...keys.filter((k) => !sameCondition(k, sizedAt))];
   const ends = rangePoints(prepared.doc).map((e) => e.name);
@@ -1266,32 +1279,51 @@ export function pointProbe(
     runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, false, end);
 
   /** The design at one set of values: its run where it is sized, the design held from it, and each
-   *  condition's own point, each made once and only where it is asked for. */
-  const designAt = (set: Readonly<Record<string, number>>) => {
+   *  condition's own point, each made once and only where it is asked for. With `kept`, the design is
+   *  that one at every condition. */
+  const designAt = (
+    set: Readonly<Record<string, number>>,
+    kept?: () => ReturnType<typeof heldFrom>,
+  ) => {
     const here: PreparedRun = { ...prepared, doc: withParams(prepared.doc, set) };
-    const sized = run({ ...here, doc: withoutRange(here.doc) }, sizedAt);
-    let held: ReturnType<typeof heldFrom> | undefined;
-    const centres = new Map([[conditionKeyId(sizedAt), sized]]);
+    const centres = new Map<string, ConditionRun>();
+    let from: ReturnType<typeof heldFrom> | undefined;
+    const held = () => (from ??= kept ? kept() : heldFrom(here, centre(sizedAt), sizedAt, outside));
+    const isSizedAt = (key: ConditionKey): boolean => !kept && sameCondition(key, sizedAt);
     const centre = (key: ConditionKey): ConditionRun => {
       const id = conditionKeyId(key);
       let out = centres.get(id);
       if (!out) {
-        held ??= heldFrom(here, sized, sizedAt);
-        out =
-          'issue' in held
-            ? refused(here, key, 'checked', [held.issue], held.items)
-            : run(here, key, { ...held, doc: withoutRange(held.doc) });
+        const design = isSizedAt(key) ? undefined : held();
+        out = !design
+          ? run({ ...here, doc: withoutRange(here.doc) }, key)
+          : 'issue' in design
+            ? refused(here, key, 'checked', [design.issue], design.items)
+            : run(here, key, { ...design, doc: withoutRange(design.doc) });
         centres.set(id, out);
       }
       return out;
     };
-    return ({ key, rangeEnd }: PointAt): ConditionRun => {
+    const at = ({ key, rangeEnd }: PointAt): ConditionRun => {
       const own = centre(key);
       if (rangeEnd === undefined || !own.result) return own;
       const end = { rangePoint: rangeEnd, centre: own.result };
-      if (sameCondition(key, sizedAt)) return run(here, key, undefined, end);
-      return held && !('issue' in held) ? run(here, key, held, end) : own;
+      if (isSizedAt(key)) return run(here, key, undefined, end);
+      const design = held();
+      return 'issue' in design ? own : run(here, key, design, end);
     };
+    return { at, held };
+  };
+  // The sizes are those with the number that the sheet has for the value from outside.
+  const sheet = outside === undefined ? undefined : designAt({});
+  const own = prepared.doc.params.find((p) => p.name === outside)?.value ?? NaN;
+  const designOf = (set: Readonly<Record<string, number>>) => {
+    if (!sheet) return designAt(set);
+    if (isSameNumber(set[outside!] ?? own, own)) return sheet;
+    return designAt(set, () => {
+      const design = sheet.held();
+      return 'issue' in design ? design : { ...design, doc: withParams(design.doc, set) };
+    });
   };
   /** The designs at the last sets of values, the oldest first: a search asks one value about one
    *  point, tries others, and comes back to it for the other points. */
@@ -1316,11 +1348,11 @@ export function pointProbe(
     },
     at: (set, point) => {
       const id = JSON.stringify(set);
-      const design = designs.get(id) ?? designAt(set);
+      const design = designs.get(id) ?? designOf(set);
       designs.delete(id);
       designs.set(id, design);
       if (designs.size > DESIGNS_KEPT) designs.delete(designs.keys().next().value as string);
-      const made = design(point);
+      const made = design.at(point);
       const { rangeEnd } = point;
       const end = made.result?.rangeEnds?.find((e) => e.name === rangeEnd);
       const report = rangeEnd === undefined ? made.result : end;
@@ -2076,28 +2108,26 @@ export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, Ch
 }
 
 /**
- * The headroom of each transistor of the sized design (headroomOver), the least first: over every
- * point of `runs` whose checks were measured, which are the points the aggregate's tightest margin
- * is read over. `key` is the condition whose design point is the first point, so `here` is the
- * headroom there. That point counts also where another requirement of it gave no number.
+ * The headroom of each transistor of the sized design (headroomOver), the least first: over the
+ * design point and each range end of every condition in `runs`. `key` is the condition whose design
+ * point is the first point, so `here` is the headroom there.
  */
 export function headroomOfRuns(
   runs: readonly ConditionRun[],
   key: ConditionKey,
 ): DeviceHeadroom<PointAt>[] {
-  const unique = uniqueRuns(runs);
-  const here = unique.find((r) => sameCondition(r.key, key));
-  const first = here?.result && here.points[0];
-  return headroomOver<PointAt>([
-    ...(first ? [{ run: here.result!, at: { key: here.key }, isDesignPoint: true }] : []),
-    ...measuredPoints(unique)
-      .filter((m) => m.point !== first)
-      .map(({ run, point, at }) => ({
-        run: at,
-        at: {
-          key: run.key,
-          ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
-        },
-      })),
+  const points = uniqueRuns(runs).flatMap((run) =>
+    run.points.map(({ rangeEnd, verdict }, i): HeadroomPoint<PointAt> => {
+      const at = i === 0 ? run.result : run.result?.rangeEnds?.[i - 1];
+      return {
+        ...(at && verdict ? { run: at } : {}),
+        at: { key: run.key, ...(rangeEnd === undefined ? {} : { rangeEnd }) },
+        isDesignPoint: i === 0 && sameCondition(run.key, key),
+      };
+    }),
+  );
+  return headroomOver([
+    ...points.filter((p) => p.isDesignPoint),
+    ...points.filter((p) => !p.isDesignPoint),
   ]);
 }

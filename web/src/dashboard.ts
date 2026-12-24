@@ -246,6 +246,14 @@ export function sanitizeConditionKeys(v: unknown): ConditionKey[] {
   return out;
 }
 
+/** A design that the designer kept: the sheet as it was, with the copies of its blocks. It has no
+ *  results, because these come from the tables that are loaded when it is compared. */
+export interface KeptDesign {
+  /** When it was kept, in ms. No two of one sheet have the same time, so it is also its name. */
+  readonly at: number;
+  readonly file: sheetFile.FileSheet;
+}
+
 export interface Panel {
   id: string;
   xExpr: string; // X axis as an expression (the gm/ID view uses 'gm_id'); '' on a sheet panel
@@ -262,6 +270,8 @@ export interface Panel {
   sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
   // render === 'sheet': a sheet file (format version 3) in place of `sheet`. A panel has one of the two.
   file?: sheetFile.FileSheet;
+  // The designs of `file` that the designer kept to compare with, in the order of their times.
+  kept?: KeptDesign[];
   sheetSweep?: string; // render === 'sheet': the param the feasibility view sweeps; '' = card only
   sheetSweep2?: string; // render === 'sheet': the second (×) param; with sheetSweep set ⇒ a 2-D map
   // render === 'sheet', restored from storage with a loss: the document exactly as it was stored,
@@ -615,6 +625,40 @@ export function reseatDashboard(dash: Dashboard, dev: AnyTable): Dashboard {
   return san;
 }
 
+/** The kept designs of a sheet with `file` as one more. Nothing is added where one of them is the same. */
+export function withKept(
+  kept: readonly KeptDesign[],
+  file: sheetFile.FileSheet,
+  now: number,
+): readonly KeptDesign[] {
+  if (keptAs(kept, file)) return kept;
+  return [...kept, { at: Math.max(now, (kept.at(-1)?.at ?? 0) + 1), file }];
+}
+
+/** The kept design that is the same as `file`. */
+export function keptAs(
+  kept: readonly KeptDesign[],
+  file: sheetFile.FileSheet,
+): KeptDesign | undefined {
+  const text = JSON.stringify(file);
+  return kept.find((design) => JSON.stringify(design.file) === text);
+}
+
+/** The kept designs of a stored sheet. One that can't be read is recorded in `lost`. */
+function sanitizeKept(v: unknown, at: string, lost?: string[]): KeptDesign[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) {
+    lost?.push(at);
+    return [];
+  }
+  return v.flatMap((stored: Partial<KeptDesign> | null, i): KeptDesign[] => {
+    if (typeof stored?.at === 'number' && isSheetFile(stored.file))
+      return [{ at: stored.at, file: stored.file }];
+    lost?.push(`${at}[${i}]`);
+    return [];
+  });
+}
+
 /** Whether a stored value is a sheet file. What is wrong inside it is said on the screen of the sheet. */
 const isSheetFile = (stored: unknown): stored is sheetFile.FileSheet =>
   sheetFile.readSheet(stored).file !== undefined;
@@ -764,6 +808,7 @@ export function sanitizeDashboard(
       return undefined;
     }
     const file = render === 'sheet' ? pp.file : undefined;
+    const kept = file ? sanitizeKept(pp.kept, `${at}.kept`, lost) : [];
     const restored: ReturnType<typeof restoredSheet> =
       render === 'sheet' && !file ? restoredSheet(pp) : {};
     const { sheet, sheetStored, sheetLost } = restored;
@@ -794,6 +839,7 @@ export function sanitizeDashboard(
       ...(legend ? { legend } : {}),
       ...(slots ? { slots } : {}),
       ...(file ? { file } : {}),
+      ...(kept.length ? { kept } : {}),
       ...(sheet ? { sheet } : {}),
       ...(sheetLost ? { sheetStored, sheetLost } : {}),
       ...(sheetSweep ? { sheetSweep } : {}),

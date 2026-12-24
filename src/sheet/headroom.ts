@@ -16,7 +16,7 @@ import {
   type RangeEndReport,
 } from './types';
 import type { Item } from './states';
-import { endMeasured, ownChecks, type RunChecks } from './readable';
+import { ownChecks, type RunChecks } from './readable';
 
 /** The headroom of one transistor at one point, with the two voltages it comes from [V]. */
 export interface Headroom {
@@ -36,6 +36,8 @@ export interface DeviceHeadroom<P> {
   /** The least over every point, and where that is. Of two equal points, the first one. Absent where
    *  the check gave no number at any point. */
   readonly worst?: Headroom & { readonly at: P };
+  /** The points where the check gave no number, in the order of the points. */
+  readonly without: readonly P[];
 }
 
 /** Where a point of one result is: a range end, or with no name the design point. */
@@ -43,7 +45,7 @@ export interface ResultPoint {
   readonly rangeEnd?: string;
 }
 
-const read = (c: CheckResult): Headroom | undefined =>
+const headroomIn = (c: CheckResult): Headroom | undefined =>
   Number.isFinite(c.margin)
     ? { vds: c.lhsValue, vdsat: c.rhsValue, headroom: c.margin }
     : undefined;
@@ -51,40 +53,52 @@ const read = (c: CheckResult): Headroom | undefined =>
 /** One point to read. The caller says which one is the design point, because that point can be
  *  missing: a design can be checked at a condition where nothing was run. */
 export interface HeadroomPoint<P> {
-  readonly run: RunChecks;
+  /** Absent where the engine did not calculate this point. */
+  readonly run?: RunChecks;
   readonly at: P;
   readonly isDesignPoint?: boolean;
 }
 
 /**
- * The headroom of each transistor over several points of one sized design, the least first. A transistor whose headroom is not known at any point comes
- * last, so a reader can say that it is not known. A transistor that must be in triode, a
+ * The headroom of each transistor over several points of one sized design, the least first. A point
+ * counts where the saturation check of the transistor can be read (ownChecks), also where another
+ * requirement or an equation has no number. A transistor whose headroom is not known at any point
+ * comes last, so a reader can say that it is not known. A transistor that must be in triode, a
  * diode-connected one and one with no region requirement have no headroom, and are not listed.
  */
 export function headroomOver<P>(points: readonly HeadroomPoint<P>[]): DeviceHeadroom<P>[] {
-  const devices = new Map<string, { here?: Headroom; worst?: Headroom & { at: P } }>();
-  for (const { run, at, isDesignPoint } of points) {
-    const readable = ownChecks(run);
-    for (const [id, c] of treeCheckResults({ checks: run.checks, blocks: run.blocks })) {
-      if (c.region !== 'saturation') continue;
-      const d = devices.get(id) ?? {};
-      devices.set(id, d);
-      const now = readable.has(id) ? read(c) : undefined;
-      if (!now) continue;
+  const ids = new Set(
+    points.flatMap(({ run }) =>
+      run
+        ? [...treeCheckResults({ checks: run.checks, blocks: run.blocks })]
+            .filter(([, c]) => c.region === 'saturation')
+            .map(([id]) => id)
+        : [],
+    ),
+  );
+  const read = points.map((p) => ({ ...p, readable: p.run && ownChecks(p.run) }));
+  const devices = [...ids].map((id) => {
+    const d: { here?: Headroom; worst?: Headroom & { at: P }; without: P[] } = { without: [] };
+    for (const { at, isDesignPoint, readable } of read) {
+      const check = readable?.get(id);
+      const now = check && headroomIn(check);
+      if (!now) {
+        d.without.push(at);
+        continue;
+      }
       if (isDesignPoint) d.here = now;
       if (!d.worst || now.headroom < d.worst.headroom) d.worst = { ...now, at };
     }
-  }
+    return { id, device: id.split(PATH_SEP).slice(0, -1).join(PATH_SEP), ...d };
+  });
   const least = (d: { worst?: Headroom }): number => d.worst?.headroom ?? Infinity;
-  return [...devices]
-    .map(([id, d]) => ({ id, device: id.split(PATH_SEP).slice(0, -1).join(PATH_SEP), ...d }))
-    .sort((a, b) => (least(a) === least(b) ? 0 : least(a) - least(b)));
+  return devices.sort((a, b) => (least(a) === least(b) ? 0 : least(a) - least(b)));
 }
 
 /**
  * The headroom of each transistor of one evaluated sheet, blocks included, the least first: over the
- * design point and each end of the operating range. An end that was not run, or that gave no
- * answer, gives no headroom; its own report says why.
+ * design point and each end of the operating range. An end that the engine did not calculate has no
+ * headroom, and its own report says why.
  */
 export const headroomOf = (res: {
   readonly checks: readonly CheckResult[];
@@ -94,7 +108,10 @@ export const headroomOf = (res: {
 }): DeviceHeadroom<ResultPoint>[] =>
   headroomOver<ResultPoint>([
     { run: res, at: {}, isDesignPoint: true },
-    ...(res.rangeEnds ?? []).filter(endMeasured).map((e) => ({ run: e, at: { rangeEnd: e.name } })),
+    ...(res.rangeEnds ?? []).map((e) => ({
+      ...(e.verdict ? { run: e } : {}),
+      at: { rangeEnd: e.name },
+    })),
   ]);
 
 /** One transistor that must be in saturation, against the headroom that the sheet asks of it. */
@@ -125,7 +142,7 @@ export function askedHeadrooms(sheet: LinedSheet, run: RunChecks): AskedHeadroom
     // The transistors of a block whose sheet is missing are not known.
     if (!line) return [];
     const region = readable.get(levelPrefix(device) + REGION_CHECK_ID);
-    const here = region && read(region);
+    const here = region && headroomIn(region);
     const own = asked.filter(({ least }) => least.devices.includes(device));
     const fails = own.some(({ least, limit }) => {
       const alone = [{ device, headroom: here?.headroom }];

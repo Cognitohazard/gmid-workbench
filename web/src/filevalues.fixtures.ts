@@ -67,10 +67,11 @@ export function opened(file: FileSheet, outside?: readonly TypedOutside[]) {
   const counted: CountedFile = { file, lines: lines!, findings, count };
   return { counted, rows: fileRows(counted, {}, { columnsOf: () => columns, outside }) };
 }
-/** A file after the calculation: its rows, and what stands in them. */
-export function shown(file: FileSheet) {
+/** A file after the calculation on a table: its rows, and what stands in them. */
+export function shown(file: FileSheet, on = device) {
   const { lines } = opened(file).counted;
-  const runs = runConditions(lines, device, [tt], () => device);
+  const options = { operatingPoint: true };
+  const runs = runConditions(lines, on, [tt], () => on, undefined, undefined, options);
   const result = runs[0].result!;
   const { counted, rows } = opened(file, typedOutside(lines, result));
   const values = fileValues({
@@ -78,7 +79,7 @@ export function shown(file: FileSheet) {
     errors: { value: () => undefined, check: () => ({}) },
     pointName: ({ rangeEnd }) => rangeEnd ?? 'design point',
   });
-  return { counted, rows, values };
+  return { counted, rows, values, result };
 }
 /** A text of the screen with plain spaces. */
 export const withSpaces = (text: string): string => text.replaceAll('\u00a0', ' ');

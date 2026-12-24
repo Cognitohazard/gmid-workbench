@@ -174,7 +174,13 @@
   } from './families';
   import type { Imported } from './netlistimport.svelte';
   import Remarks from './Remarks.svelte';
-  import { EMPTY_FILE, verdictLoss, type CornersBefore } from './dashboard';
+  import {
+    EMPTY_FILE,
+    verdictLoss,
+    type CornersBefore,
+    type KeptDesign,
+    type Panel as DashPanel,
+  } from './dashboard';
   import {
     SERIES,
     LINE,
@@ -206,6 +212,8 @@
   import ChoiceMap from './ChoiceMap.svelte';
   import MapControls from './MapControls.svelte';
   import { mapHost } from './mapHost.svelte';
+  import { comparedText } from './mapwords';
+  import type { LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
@@ -225,6 +233,7 @@
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
+  import { rangeQueue } from './rangeQueue.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import {
     errorHost,
@@ -237,7 +246,7 @@
   import Equation from './Equation.svelte';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { inWords, type Known } from './filerows';
+  import { inWords, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -246,6 +255,8 @@
   import { disabledWhy } from './disabled';
   import InputRangeBar from './InputRangeBar.svelte';
   import { inputRangeHost } from './inputRangeHost.svelte';
+  import type { OpenSheet } from './Compare.svelte';
+  import KeepAndCompare from './KeepAndCompare.svelte';
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
@@ -266,6 +277,8 @@
     styleVersion = 0,
     onChange,
     onFile,
+    kept = [],
+    onKept,
     onSweep,
     open,
     onSweep2,
@@ -296,10 +309,21 @@
     styleVersion?: number;
     onChange: (s: SheetDoc) => void;
     onFile: (file: sheetFile.FileSheet) => void;
+    /** The designs of the open sheet file that the designer kept. */
+    kept?: readonly KeptDesign[];
+    onKept?: (kept: readonly KeptDesign[]) => void;
     onSweep: (s: string) => void;
     /** The bench's open sheets, by title, the one this is, and how to show another: the header's
      *  one picker lists them after the library. */
-    open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    open?: {
+      titles: readonly string[];
+      active: number;
+      onOpen: (i: number) => void;
+      /** Opens another sheet beside this one. */
+      onNew: (content: Pick<DashPanel, 'sheet' | 'file'>) => void;
+      /** The other open sheets that are sheet files, which a design can be compared with. */
+      files: readonly OpenSheet[];
+    };
     onSweep2: (s: string) => void;
     onDismissCornersBefore?: () => void;
     /** Close the panel: its button ends the header row. */
@@ -387,6 +411,7 @@
     sens: 'The calculation of the changes for 1\u00a0%',
     searched: 'The preparation of the range of each choice',
     feasible: 'The search for the values that a choice can have',
+    worksover: 'The search for how far a value from outside the circuit can go',
     props: 'The readout of the device properties',
     find: 'The search for a length',
     findwhy: 'The calculation of the reasons for a length',
@@ -1255,15 +1280,7 @@
   // describe); the panel only lays them out.
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
-  const openItems = $derived<Omit<ComponentProps<typeof OpenItems>, 'onGo'> | undefined>(
-    rows?.toCorrect.length
-      ? { items: rows.toCorrect, kind: 'to correct' }
-      : rows?.left.length
-        ? { items: rows.left, kind: 'left to set' }
-        : rows?.choices.count
-          ? { ...rows.choices, kind: 'choice open' }
-          : undefined,
-  );
+  const openItems = $derived(rows && openEntries(rows));
   const sheetVerdict = $derived(
     waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
   );
@@ -1639,7 +1656,11 @@
     const field = inSheet('data-field', id);
     const row = field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id);
     // On the canvas, only the row that was opened last is on the screen.
-    if (row?.closest('[data-parts]')) host.canvas.row = row.dataset.row;
+    if (row?.closest('[data-parts]')) {
+      host.canvas.row = row.dataset.row;
+      // The rows are not on the screen beside the voltages.
+      if (host.canvas.view === 'voltages') host.canvas.view = 'rows';
+    }
     await showRow(row);
     field?.focus({ preventScroll: true });
   }
@@ -2282,13 +2303,28 @@
       return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
     });
   });
+  /** The answered run of a design whose verdict is decided, so that a requirement can end a range. */
+  const decidedRun = () => (result && !waiting && !undecided ? answeredRun : undefined);
+  /** How far each value from outside the circuit can go. */
+  const outsideRanges = rangeQueue({
+    kind: 'worksover',
+    background,
+    question: decidedRun,
+    failed: (kind, e) => failed(kind, e),
+    answered: (kind) => answered(kind),
+  });
   const choices = choiceHost({
     evaluator,
     background,
-    question: () => (result && !waiting && !undecided ? answeredRun : undefined),
+    question: decidedRun,
     check: () => (firstCheck ? changeColumns[0].id : undefined),
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
+    needsRows: () =>
+      file !== undefined &&
+      tab === 'design' &&
+      host.canvas.view === 'voltages' &&
+      host.canvas.transistor !== undefined,
     needsSearched: () => file !== undefined && tab === 'sweep',
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
@@ -2298,24 +2334,33 @@
   const shownChoices = $derived([
     ...new Map(choiceKnobs(cfg).map((p) => [p.name, p] as const)).values(),
   ]);
-  /** Opens the row or the card of a limit in the Design tab, where it has one. */
-  const openLimit = (l: Limit): (() => void) | undefined => {
-    const ref = l.id === undefined ? undefined : checkRef(l.id);
+  /** Opens the row or the card of a check in the Design tab, where it has one. */
+  const openCheck = (id: string): (() => void) | undefined => {
+    if (file) {
+      const row = values.rowOf(id);
+      return row === undefined ? undefined : () => void goToField(row);
+    }
+    const ref = checkRef(id);
     return ref && linkable.has(itemKey(ref)) ? () => goToItem(ref) : undefined;
   };
+  const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
-   *  fails first. */
-  const limitWords = (l: Limit) => {
-    const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
+   *  fails first. A sheet with a circuit shows the number of a target and not its name. */
+  const limitWords = (l: Limit): LimitWords => {
+    const check = l.id === undefined ? undefined : mapWords.checks.get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
       : check?.minWidth
         ? `W ≥ ${SMALLEST_WIDTH_WORDS}`
-        : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
+        : (
+            (file && comparedText(l, mapWords)) ??
+            check?.text.replace(/[<>=]=/, (op) => OP_SYM[op])
+          )?.replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
       open: openLimit(l),
+      reason: l.reason?.map(lineText),
     };
   };
 
@@ -2892,13 +2937,23 @@
       open?.onOpen(Number(value.slice(5)));
       return;
     }
+    // A sheet file stays open with its kept designs, because `Undo` can't bring back a sheet that gave
+    // its place to another one. An empty sheet has nothing to lose.
+    const isWorkedOn =
+      file && (!!kept?.length || JSON.stringify(file) !== JSON.stringify(EMPTY_FILE));
+    const beside = isWorkedOn ? open?.onNew : undefined;
     if (value === 'empty') {
-      onFile(EMPTY_FILE);
+      if (beside) beside({ file: EMPTY_FILE });
+      else onFile(EMPTY_FILE);
       return;
     }
     const [gi, si] = value.split(':').map(Number);
     const src = menu[gi]?.sheets[si];
     if (!src) return;
+    if (beside) {
+      beside({ sheet: cloneDoc(src) });
+      return;
+    }
     sheetSlot += 1;
     opened.clear();
     openedWith = valuesOf(src);
@@ -3137,7 +3192,12 @@
     },
   );
   let netlistOpen = $state(false);
-  let netlistFrom: HTMLElement | undefined = $state();
+  /** The button that opened it, which gets the cursor back. */
+  let netlistFrom: HTMLElement | undefined;
+  function openNetlist(from: HTMLElement | undefined): void {
+    netlistFrom = from;
+    netlistOpen = true;
+  }
   $effect(() => {
     if (netlist.stale) netlist.close();
   });
@@ -4253,12 +4313,9 @@
      what the design misses, or, where it misses nothing, its tightest requirement and its least
      headroom. A value stays on one line with its name. -->
 {#snippet lineName(id: string, text: string)}
-  {@const ref = checkRef(id)}
-  {#if linkable.has(itemKey(ref))}<button
-      type="button"
-      class="iref lab"
-      data-ref={itemKey(ref)}
-      onclick={() => goToItem(ref)}><code>{text}</code></button
+  {@const open = openCheck(id)}
+  {#if open}<button type="button" class="iref lab" data-ref={itemKey(checkRef(id))} onclick={open}
+      ><code>{text}</code></button
     >{:else}{text}{/if}
 {/snippet}
 <!-- A missed check as values: its name, its value and its limit, then its margin. An advisory one
@@ -4321,8 +4378,7 @@
           type="button"
           class="iref lab"
           data-more-missed
-          onclick={() => goToItem(checkRef(keyOf(second.ref)))}
-          ><code>{missed.length - 1} more</code></button
+          onclick={openCheck(keyOf(second.ref))}><code>{missed.length - 1} more</code></button
         ></span
       >{/if}
   {:else}
@@ -4904,6 +4960,24 @@
     />{/if}
 {/snippet}
 
+<!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
+{#snippet keepAndCompare()}
+  <KeepAndCompare
+    counted={host.counted!}
+    rows={rows!}
+    runs={answeredRun?.runs ?? []}
+    isCalculating={!answeredRun && evaluator.busy('run')}
+    before={host.before}
+    {kept}
+    onKept={onKept!}
+    sheets={open?.files ?? []}
+    {bench}
+    {refs}
+    onUse={(design) => host.make({ file: design, path: [] })}
+    onNetlist={wiring ? openNetlist : undefined}
+  />
+{/snippet}
+
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result
      rests on. -->
 {#snippet belowEquations()}
@@ -5013,18 +5087,20 @@
       <span class="wireb {wiring.cls}" title={CONTROL_HELP.wiringState} data-wiring
         >{wiring.text}</span
       >
-      <button
-        class={netlist.outcome
-          ? `wireb nlres ${netlist.outcome.same ? 'ok' : 'skip'}`
-          : 'spickb nlact'}
-        title={CONTROL_HELP.netlistCompare}
-        bind:this={netlistFrom}
-        onclick={() => (netlistOpen = true)}
-        data-netlist-compare={netlist.outcome ? (netlist.outcome.same ? 'same' : 'open') : 'none'}
-        >{netlist.outcome
-          ? `${netlist.outcome.same ? '✓ ' : ''}${netlist.outcome.text}`
-          : 'compare with a netlist'}</button
-      >
+      <!-- A sheet file opens the comparison from the list of `Compare`, and only its result stands here. -->
+      {#if netlist.outcome || !file}
+        <button
+          class={netlist.outcome
+            ? `wireb nlres ${netlist.outcome.same ? 'ok' : 'skip'}`
+            : 'spickb nlact'}
+          title={CONTROL_HELP.netlistCompare}
+          onclick={(e) => openNetlist(e.currentTarget)}
+          data-netlist-compare={netlist.outcome ? (netlist.outcome.same ? 'same' : 'open') : 'none'}
+          >{netlist.outcome
+            ? `${netlist.outcome.same ? '✓ ' : ''}${netlist.outcome.text}`
+            : 'compare with a netlist'}</button
+        >
+      {/if}
     {/if}
     {#if refKey && !multi}
       <span class="scond" data-condition={condLabel(refKey)} title={CONTROL_HELP.cornerSelection}
@@ -5560,9 +5636,25 @@
           deviceOf={bench.deviceOf}
           onGo={goToField}
           {values}
+          effects={{
+            rows: choices.rows,
+            outdated: choices.outdated,
+            notReady:
+              choices.ready || waiting || evaluator.busy('run')
+                ? undefined
+                : undecided
+                  ? CONTROL_HELP.analysisUndetermined
+                  : NOT_YET,
+          }}
           {tableError}
+          reach={{
+            ranges: outsideRanges,
+            limitOf: limitWords,
+            notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
+          }}
           before={cornerControl}
           after={openItems ? undefined : belowEquations}
+          tools={onKept && keepAndCompare}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button

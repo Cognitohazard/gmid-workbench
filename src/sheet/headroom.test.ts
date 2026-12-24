@@ -88,7 +88,21 @@ describe('the headroom of each transistor', () => {
     for (const d of headroomOf({ ...res, rangeEnds } as never)) {
       expect(d.worst!.headroom).toBe(d.here!.headroom);
       expect(d.worst!.at).toEqual({});
+      expect(d.without).toEqual([{ rangeEnd: 'CM_dc=lo' }, { rangeEnd: 'CM_dc=hi' }]);
     }
+  });
+
+  it('counts a range end where another requirement has no number', () => {
+    // The square root of a negative number at the lower end, and only there.
+    const doc: SheetDoc = {
+      ...ota,
+      equations: [...ota.equations, { name: 'root', expr: 'sqrt(CM_dc - CM_lo - 0.01)' }],
+      checks: [...ota.checks, { id: 'root', kind: 'spec', lhs: 'root', op: '>=', rhs: '0' }],
+    };
+    const res = run(doc);
+    const lo = res.rangeEnds!.find((e) => e.name === 'CM_dc=lo')!;
+    expect(lo.error).toContain('root');
+    expect(headroomOf(res)).toEqual(headroomOf(run(ota)));
   });
 
   it('gives none to a switch, which must be in triode', () => {
@@ -153,6 +167,7 @@ describe('the headroom of each transistor', () => {
     ] as unknown as SheetBlockReport[];
     const list = headroomOver([{ run: { checks: [], blocks }, at: 'here' }]);
     expect(list.map((d) => d.device)).toEqual(['b', 'a']);
-    expect(list[1]).toEqual({ id: 'a.region', device: 'a' });
+    expect(list.map((d) => d.without)).toEqual([[], ['here']]);
+    expect(list[1].worst).toBeUndefined();
   });
 });

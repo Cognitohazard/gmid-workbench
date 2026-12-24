@@ -1,0 +1,376 @@
+// The results of two designs beside each other: each requirement at its worst checked point, the supply
+// current, the gate area and the widths. Both designs are calculated with the tables that are loaded now
+// and at the same conditions, so a difference comes from the designs or from their equations.
+//
+// It is data, so a test reads it without a browser.
+
+import {
+  ALL_CORNERS,
+  aggregateConditionRuns,
+  baseOf,
+  conditionTextIn,
+  formatDisplay,
+  gateArea,
+  isPureNumberUnit,
+  rangeEndNames,
+  sameCondition,
+  sizedDevices,
+  supplyCurrent,
+  type CharacterizedDevice,
+  type ConditionKey,
+  type ConditionRun,
+  type CornerSelection,
+  type DeviceLookup,
+  type SelectionRun,
+  type SheetResult,
+  type SizedTransistor,
+  sheetFile,
+} from '@gmid/mostab-core';
+import { limitHtml } from './differences';
+import { differenceText, rangeText } from './eng';
+import { channelOf, devicePdk } from './families';
+import {
+  fileRows,
+  openEntries,
+  type CountedFile,
+  type FileRows,
+  type OutsideRow,
+  type RequirementPoint,
+  type RequirementRow,
+} from './filerows';
+import { checkAt, checkOf, fileValues, numberIn, type FileValues } from './filevalues';
+import { escapeHtml, htmlPlain, qLabel } from './labels';
+import { areaText } from './mapwords';
+import type { AnyVerdict } from './verdict';
+
+type FileSheet = sheetFile.FileSheet;
+
+// ---------------------------------------------------------------------------------------------
+// The conditions of the two designs
+// ---------------------------------------------------------------------------------------------
+
+/** The device whose conditions a sheet is calculated at. It is the active one, unless the transistors of
+ *  the sheet name devices of another process only. */
+export function primaryFor(
+  file: FileSheet,
+  active: CharacterizedDevice,
+  deviceOf: DeviceLookup,
+): CharacterizedDevice {
+  const sheets = [file, ...sheetFile.listOf(file, 'sheets').flatMap(({ sheet }) => sheet ?? [])];
+  const named = sheets
+    .flatMap((sheet) => sheetFile.listOf(sheet, 'transistors'))
+    .flatMap((t) => ('device' in t && t.device ? (deviceOf(t.device) ?? []) : []));
+  if (!named.length || named.some((d) => devicePdk(d) === devicePdk(active))) return active;
+  return named.find((d) => channelOf(d) === channelOf(active)) ?? named[0];
+}
+
+/** The conditions at which two designs on different processes are compared. */
+export interface PairedConditions {
+  /** Those of the other design, with the one that it is sized at. */
+  readonly selection: CornerSelection;
+  /** Whether a condition of the present design has one beside it. */
+  readonly isPaired: (key: ConditionKey) => boolean;
+  /** The conditions that only one of the two has. Both designs leave them out. */
+  readonly leftOut: readonly string[];
+}
+
+/**
+ * Pairs the conditions of the present design with those of another process. Each design is sized at the
+ * nominal condition of its own process, so `tt` stands beside `typical`. Any other two have one name
+ * and one temperature.
+ */
+export function pairedConditions(
+  { keys, base }: Pick<SelectionRun, 'keys' | 'base'>,
+  selection: CornerSelection,
+  present: CharacterizedDevice,
+  other: CharacterizedDevice,
+): PairedConditions {
+  const [nominal, otherNominal] = [present, other].map((device) => baseOf(device, ALL_CORNERS));
+  const pairOf = (key: ConditionKey): ConditionKey | undefined =>
+    nominal && otherNominal && sameCondition(key, nominal)
+      ? otherNominal
+      : other.keys.find(
+          (k) => sameCondition(k, key) && !(otherNominal && sameCondition(k, otherNominal)),
+        );
+  const conditions = keys.map(pairOf).filter((key) => key !== undefined);
+  const sizedAt = (base && pairOf(base)) ?? otherNominal;
+  const alone = [
+    ...keys.filter((key) => !pairOf(key)).map((key) => conditionTextIn(present, key)),
+    ...(selection.conditions === 'all' ? other.keys : [])
+      .filter((key) => !conditions.some((k) => sameCondition(k, key)))
+      .map((key) => conditionTextIn(other, key)),
+  ];
+  return {
+    selection: { ...selection, conditions, ...(sizedAt && { base: sizedAt }) },
+    isPaired: (key) => pairOf(key) !== undefined,
+    leftOut: [...new Set(alone)],
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// One design with its numbers
+// ---------------------------------------------------------------------------------------------
+
+export interface Design {
+  readonly counted: CountedFile;
+  readonly rows: FileRows;
+  /** Absent while the design is not calculated. */
+  readonly result?: SheetResult;
+  readonly runs: readonly ConditionRun[];
+  readonly values?: FileValues;
+  /** Undetermined while something in the sheet is left open. Absent before the calculation. */
+  readonly verdict?: AnyVerdict;
+}
+
+/** A sheet with its lines, its count and its rows, or undefined where the file can't be read. */
+export function countedDesign(
+  file: FileSheet,
+): { readonly counted: CountedFile; readonly rows: FileRows } | undefined {
+  const { lines, findings } = sheetFile.readSheet(file);
+  if (!lines) return undefined;
+  const counted = { file, lines, findings, count: sheetFile.countStatements(lines) };
+  return { counted, rows: fileRows(counted) };
+}
+
+/** A design with what its calculation gives. `primary` is the device that names the conditions. */
+export function calculatedDesign(
+  { counted, rows }: Pick<Design, 'counted' | 'rows'>,
+  runs: readonly ConditionRun[],
+  primary: CharacterizedDevice | undefined,
+): Design {
+  const run = runs.find((r) => r.design === 'sized') ?? runs[0];
+  const result = run?.result;
+  const verdict = openEntries(rows)
+    ? 'undetermined'
+    : runs.length
+      ? aggregateConditionRuns(runs).verdict?.verdict
+      : undefined;
+  if (!result) return { counted, rows, runs, verdict };
+  const ends = rangeEndNames(counted.lines, result.rangeEnds ?? []);
+  return {
+    ...{ counted, rows, runs, result, verdict },
+    values: fileValues({
+      ...{ counted, rows, runs, result, key: run.key },
+      // The table errors are calculated for the design on the screen only, so no number here has one.
+      errors: { value: () => undefined, check: () => ({}) },
+      pointName: ({ key, rangeEnd }) =>
+        [
+          ...(runs.length > 1 ? [conditionTextIn(primary, key)] : []),
+          ...(rangeEnd === undefined
+            ? runs.length > 1
+              ? []
+              : ['the design point']
+            : [ends.get(rangeEnd) ?? rangeEnd]),
+        ].join(', '),
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The table
+// ---------------------------------------------------------------------------------------------
+
+/** What one design has in a row of the table. */
+export type ResultCell =
+  | {
+      readonly html: string;
+      readonly status?: RequirementPoint['status'];
+      /** The limit, where the two designs have another one. */
+      readonly limitHtml?: string;
+      /** The point where the value is the worst, such as "VDD = 1.62 V". */
+      readonly at?: string;
+    }
+  | { readonly missing: 'not asked' | 'not calculated'; readonly limitHtml?: string };
+
+export interface ResultRow {
+  readonly nameHtml: string;
+  /** The limit, where both designs have it. */
+  readonly limitHtml?: string;
+  readonly one: ResultCell;
+  readonly other: ResultCell;
+  readonly difference?: string;
+}
+
+/** A cell with the number in it, from which the difference comes. */
+interface Valued {
+  readonly cell: ResultCell;
+  readonly value?: number;
+}
+const NOT_CALCULATED: Valued = { cell: { missing: 'not calculated' } };
+
+/** Whether a requirement has a number at each checked point. */
+const isEverywhere = (runs: readonly ConditionRun[], id: string): boolean =>
+  runs.every(({ key, result }) =>
+    [undefined, ...(result?.rangeEnds ?? [])].every((end) => {
+      const check = checkAt(runs, { key, rangeEnd: end?.name }, id);
+      return !end?.error && check !== undefined && check.status !== 'na';
+    }),
+  );
+
+/** The value of a requirement at its worst checked point. A critical one without a number at one of the
+ *  points has none, because the design is undetermined for that reason. */
+function worstOf({ values, runs, counted }: Design, row: RequirementRow): Valued {
+  const given = values?.resultFor(row);
+  if (!given || !('atDesign' in given))
+    return given && 'html' in given ? { cell: { html: given.html } } : NOT_CALCULATED;
+  const id = checkOf(counted, row.path, row.of);
+  if (id !== undefined && row.kind?.isCritical && !isEverywhere(runs, id)) return NOT_CALCULATED;
+  const { atDesign, worst } = given;
+  const { value, valueHtml: html, status } = worst ?? atDesign;
+  const at = worst ? htmlPlain(worst.whereHtml) : 'the design point';
+  return { value, cell: { html, status, at } };
+}
+
+const isHeadroom = ({ path }: RequirementRow): boolean => path.includes('headroom');
+const unitOf = ({ field }: RequirementRow): string =>
+  isPureNumberUnit(field.units.unit) ? '' : field.units.unit!;
+
+/** The requirements of two designs in pairs by their names. The two sheets of one design can have a
+ *  requirement in two units, and two different sheets can't. */
+function pairs(
+  one: readonly RequirementRow[],
+  other: readonly RequirementRow[],
+  isOneSheet: boolean,
+): (readonly [RequirementRow | undefined, RequirementRow | undefined])[] {
+  const left = new Set(other);
+  const paired = one.map((row) => {
+    const able = [...left].filter(
+      (r) => r.nameHtml === row.nameHtml && (isOneSheet || unitOf(r) === unitOf(row)),
+    );
+    // Two requirements on one result, such as a lowest and a highest value, have one name.
+    const partner = able.find((r) => r.op === row.op) ?? able[0];
+    left.delete(partner);
+    return [row, partner] as const;
+  });
+  return [...paired, ...[...left].map((row) => [undefined, row] as const)];
+}
+
+function requirementResult(
+  [one, other]: readonly [Design, Design],
+  [row, partner]: readonly [RequirementRow | undefined, RequirementRow | undefined],
+): ResultRow {
+  const [a, b] = (
+    [
+      [one, row],
+      [other, partner],
+    ] as const
+  ).map(([design, asked]) =>
+    asked
+      ? { ...worstOf(design, asked), limit: limitHtml(design.counted.file, asked.path) }
+      : { cell: { missing: 'not asked' } as const, value: undefined, limit: undefined },
+  );
+  const isOneLimit = a.limit === b.limit;
+  const { nameHtml, field } = (row ?? partner)!;
+  const isOneUnit = row && partner && unitOf(row) === unitOf(partner);
+  const difference =
+    isOneUnit && a.value !== undefined && b.value !== undefined
+      ? differenceText(a.value, b.value, field.units, isHeadroom(row))
+      : '';
+  const cell = ({ cell, limit }: typeof a): ResultCell =>
+    isOneLimit || limit === undefined ? cell : { ...cell, limitHtml: limit };
+  return {
+    nameHtml,
+    ...(isOneLimit && { limitHtml: a.limit }),
+    one: cell(a),
+    other: cell(b),
+    ...(difference && { difference }),
+  };
+}
+
+/** A row with one number of each design. */
+function numberRow(
+  nameHtml: string,
+  numbers: readonly (number | undefined)[],
+  html: (value: number) => string,
+): ResultRow {
+  const cell = (value: number | undefined): ResultCell =>
+    value === undefined ? { missing: 'not calculated' } : { html: html(value) };
+  const [a, b] = numbers;
+  const difference = a === undefined || b === undefined ? '' : differenceText(a, b, {});
+  return { nameHtml, one: cell(a), other: cell(b), ...(difference && { difference }) };
+}
+
+/** The range that a value outside the circuit must work over, or undefined where it has none. An end that
+ *  the file leaves out is at the value of the design point. */
+function rangeCell(
+  { counted: { file }, result }: Design,
+  { range, rangePath, field }: OutsideRow,
+): ResultCell | undefined {
+  if (!range || !rangePath) return undefined;
+  const at = (path: OutsideRow['path']): unknown => sheetFile.at(file, path);
+  const [min, max] = ['min', 'max'].map((end) =>
+    numberIn(
+      at([...rangePath, end]) ?? at([...rangePath.slice(0, -1), 'value']),
+      result?.values ?? {},
+    ),
+  );
+  if (min === undefined || max === undefined) return { missing: 'not calculated' };
+  return { html: escapeHtml(rangeText(min, max, field.units)) };
+}
+
+/** The ranges that two different sheets must work over, by what each range is of. */
+function rangeRows(one: Design, other: Design): ResultRow[] {
+  const [a, b] = [one, other].map(
+    (design) =>
+      new Map(
+        design.rows.outside.flatMap((row) => {
+          const cell = rangeCell(design, row);
+          return cell ? [[row.word, cell] as const] : [];
+        }),
+      ),
+  );
+  return [...new Set([...a.keys(), ...b.keys()])].map((word) => ({
+    nameHtml: `${escapeHtml(word)} range, asked`,
+    one: a.get(word) ?? { missing: 'not asked' },
+    other: b.get(word) ?? { missing: 'not asked' },
+  }));
+}
+
+/** The rows of results of two designs: each requirement, then the supply current and the gate area at the
+ *  design point. Two different sheets also have the ranges that each one must work over. */
+export function resultRows(one: Design, other: Design, isOneSheet: boolean): ResultRow[] {
+  const designs = [one, other] as const;
+  const requirements = pairs(one.rows.requirements, other.rows.requirements, isOneSheet);
+  const numbers = (of: (result: SheetResult, design: Design) => number | undefined) =>
+    designs.map((design) => design.result && of(design.result, design));
+  return [
+    ...requirements.map((pair) => requirementResult(designs, pair)),
+    ...(isOneSheet ? [] : rangeRows(one, other)),
+    numberRow(
+      'supply current',
+      numbers((result, { counted: { file, lines } }) => supplyCurrent(file, lines, result)),
+      (v) => escapeHtml(formatDisplay(v, 'A', undefined)),
+    ),
+    numberRow(
+      'gate area',
+      numbers((result, { counted: { lines } }) => gateArea(lines, result)),
+      (v) => escapeHtml(areaText(v)),
+    ),
+  ];
+}
+
+/** The width of each transistor of two designs of one sheet. Transistors with the same widths in both
+ *  have one row. */
+export function widthRows(one: Design, other: Design): ResultRow[] {
+  const [a, b] = [one, other].map(
+    ({ result, counted }) =>
+      new Map(
+        (result ? sizedDevices(counted.lines, result) : []).map((t: SizedTransistor) => [
+          t.device,
+          t.W,
+        ]),
+      ),
+  );
+  const names = new Map<string, string[]>();
+  for (const name of new Set([...a.keys(), ...b.keys()])) {
+    const widths = JSON.stringify([a.get(name), b.get(name)]);
+    names.set(widths, [...(names.get(widths) ?? []), name]);
+  }
+  return [...names.values()].map((alike) =>
+    numberRow(
+      `${qLabel('W')} of ${alike.map(escapeHtml).join(', ')}`,
+      [a.get(alike[0]), b.get(alike[0])],
+      (v) => escapeHtml(formatDisplay(v, 'm', undefined)),
+    ),
+  );
+}

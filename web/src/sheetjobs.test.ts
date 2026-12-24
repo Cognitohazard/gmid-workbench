@@ -87,6 +87,12 @@ const ANSWERS: Record<JobKind, () => void> = {
     expect(range.ends?.[0]).toMatchObject({ by: { id: 'gain' } });
     expect(range.ends?.[1].at).toBe(18);
   },
+  worksover: () => {
+    // The supply of this amplifier can fall until the p-channel transistor has too little voltage.
+    const { ends } = ask<'worksover'>({ kind: 'worksover', ...all, param: 'VDD' });
+    expect(ends?.[0].at).toBeLessThan(1.8);
+    expect(ends?.[0].by).toBeDefined();
+  },
   map: () => {
     const map = ask<'map'>({ kind: 'map', ...all, param: 'gm_id_in', param2: 'L_in' });
     expect(map.rows.length).toBeGreaterThan(5);

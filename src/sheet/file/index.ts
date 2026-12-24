@@ -10,11 +10,13 @@ export {
   replaceMissing,
   setKey,
   takeWidths,
+  tieInputs,
   typeEquation,
   typeRequirement,
   typeFactor,
   typeValue,
   untie,
+  untieInputs,
   type Change,
 } from './change';
 export { circuitOf } from './circuit';
@@ -25,6 +27,7 @@ export {
   type StatementPlace,
   type TooMany,
 } from '../count';
+export { differencesOf, versionOf, type Difference } from './compare';
 export type { LinedSheet } from '../lines';
 export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
 export { fieldAt, fieldsOf, ownName, unitsIn, unitsOfNumber } from './fields';
@@ -52,7 +55,13 @@ export {
 } from './fromnetlist';
 export { nodeOfVoltage, withDots, withJoinedNames } from './names';
 export { rangeFaults, type RangeFault } from './ranges';
-export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
+export {
+  outsideWords,
+  tiedInputs,
+  untiedInputs,
+  type OutsideWord,
+  type OutsideWords,
+} from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
 export type { EntryPath } from './text';
 export {

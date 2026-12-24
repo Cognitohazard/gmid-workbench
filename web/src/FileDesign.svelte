@@ -9,8 +9,11 @@
     quantityLabel,
     sheetFile,
     type DeviceLookup,
+    type Limit,
+    type WorksOver as FoundRange,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -41,8 +44,15 @@
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
+  import { disabledWhy } from './disabled';
+  import { CONTROL_HELP } from './help';
+  import type { LimitWords } from './LimitName.svelte';
+  import type { RangeQueue } from './rangeQueue.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
+  import Voltages, { type Effects } from './Voltages.svelte';
+  import WorksOver from './WorksOver.svelte';
+  import { worksOverRow } from './worksoverrow';
 
   let {
     host,
@@ -53,8 +63,11 @@
     onGo,
     before,
     after,
+    tools,
     tableError,
     values = NO_VALUES,
+    effects,
+    reach,
   }: {
     host: FileHost;
     rows: FileRows;
@@ -69,10 +82,21 @@
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
+    /** What stands after `Undo` in the bar over the rows. */
+    tools?: Snippet;
     /** What the heading of a section says about the table errors of its numbers. */
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
     values?: FileValues;
+    effects: Effects;
+    /** How far each value from outside the circuit can go. */
+    reach?: {
+      readonly ranges: RangeQueue<FoundRange>;
+      /** A requirement that ends a range, in words. */
+      readonly limitOf: (l: Limit) => LimitWords;
+      /** Why no range can be calculated now. */
+      readonly notReady: string;
+    };
   } = $props();
 
   type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';
@@ -123,12 +147,35 @@
     return refused;
   }
 
-  // ── The canvas
+  // ── The canvas and the voltages
   const VIEWS = [
     ['rows', 'Rows'],
     ['canvas', 'Canvas'],
+    ['voltages', 'Voltages'],
   ] as const;
   const isOnCanvas = $derived(host.canvas.view === 'canvas' && !isNarrow.current);
+  const isInVoltages = $derived(host.canvas.view === 'voltages');
+  /** A narrow page has no canvas and shows the rows in its place. */
+  const isShown = (view: (typeof VIEWS)[number][0]): boolean =>
+    view === 'canvas'
+      ? isOnCanvas
+      : view === 'voltages'
+        ? isInVoltages
+        : !isOnCanvas && !isInVoltages;
+  /** Shows a view. The transistor that was clicked on the canvas is the one that Voltages shows. */
+  function showView(view: (typeof VIEWS)[number][0]): void {
+    const { row, transistor } = host.canvas;
+    const partAt = placesOf(rows).partAt;
+    if (view === 'voltages' && row !== undefined && partAt(transistor ?? '')?.row !== row)
+      host.canvas.transistor = rows.groups
+        .flatMap((g) => g.rows)
+        .find(({ path }) => idOf(path) === row)?.name;
+    host.canvas.view = view;
+  }
+  function pickTransistor(name: string): void {
+    host.canvas.transistor = name;
+    host.canvas.row = placesOf(rows).partAt(name)?.row;
+  }
   const isPicked = (id: string): boolean => isOnCanvas && host.canvas.row === id;
   /** Shows a row under the canvas. After a key, the cursor goes to its first field, one that is left to
    *  set before the others. */
@@ -326,6 +373,35 @@
     void focusField(idOf(['transistors', indices[0], 'L']));
   }
 
+  /** The values from outside whose range is not calculated yet, in the order of their rows. */
+  const unreached = $derived(
+    reach
+      ? rows.outside.flatMap(({ param }) => param ?? []).filter((p) => !reach.ranges.range(p))
+      : [],
+  );
+  const reachButton = () => design?.querySelector<HTMLElement>('[data-find-reach]');
+  // The button goes on to the next row while the search runs, and keeps the cursor. The last range takes
+  // the place of the button, and so its row gets the cursor.
+  $effect.pre(() => {
+    void unreached;
+    const button = reachButton();
+    if (!button || document.activeElement !== button) return;
+    const cell = button.closest<HTMLElement>('[data-works-over]');
+    void tick().then(() => (reachButton() ?? cell)?.focus({ preventScroll: true }));
+  });
+
+  /** Gives each input of a pair a value of its own, and goes to the field of the second one. */
+  function untieInputs([first, second]: readonly string[]): void {
+    make(sheetFile.untieInputs(file, first));
+    void focusField(idOf(['imposed', second]));
+  }
+
+  /** Gives an input the value of the other one of its pair, and goes to the field that is left. */
+  function tieInputs(node: string, other: string): void {
+    make(sheetFile.tieInputs(file, node));
+    void focusField(idOf(['imposed', other]));
+  }
+
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
     setByOptions(file, row, quantity).map((o) => ({
       value: o.quantity,
@@ -502,6 +578,35 @@
   {@render reason(values.foundFor(view)?.mark)}
 {/snippet}
 
+<!-- How far the value of a row can go. The button that starts the search stands in the first row that has no
+     answer yet. -->
+{#snippet reached({ param, word }: OutsideRow)}
+  {@const p = host.counted!.lines.params.find(({ name }) => name === param)}
+  {@const range = param === undefined ? undefined : reach?.ranges.range(param)}
+  {#if reach && (range || param === unreached[0])}
+    <span class="reach" data-works-over={param} tabindex="-1">
+      <span class="narrow">works over, with these sizes</span>
+      {#if range && p}<WorksOver
+          label={word}
+          row={worksOverRow(range, p)}
+          limitOf={reach.limitOf}
+        />
+      {:else}
+        {@const { ranges, notReady } = reach}
+        <button
+          type="button"
+          class="btn"
+          title={CONTROL_HELP.findReach}
+          data-find-reach
+          use:disabledWhy={{ reason: ranges.ready ? null : notReady, inline: true }}
+          onclick={() => (ranges.finding ? ranges.stop() : ranges.find(unreached))}
+          >{ranges.finding ? 'Stop' : 'Find how far each can go'}</button
+        >
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
   {@const rowId = idOf(row.path.slice(0, 2))}
@@ -515,6 +620,18 @@
           row.part ?? nodeVoltageName(String(row.path[1])),
         )}
       {:else}<span class="name plain">{row.word}</span>{/if}
+      {#if row.nodes && row.nodes.length > 1}<button
+          type="button"
+          class="link of-pair"
+          title="Give each input a voltage of its own"
+          onclick={() => untieInputs(row.nodes!)}>untie</button
+        >{/if}
+      {#if row.nodes && row.tieTo}<button
+          type="button"
+          class="link of-pair"
+          title="Give both inputs the voltage of {row.tieTo}"
+          onclick={() => tieInputs(row.nodes![0], row.tieTo!)}>tie</button
+        >{/if}
       <span class="ends">{row.between}</span>
     </span>
     {@render field(row.field)}
@@ -532,6 +649,7 @@
           onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
         >{/if}
     </span>
+    {@render reached(row)}
     {@render under(row.field, true)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
@@ -553,7 +671,7 @@
   </div>
 {/snippet}
 
-<div class="design" data-file-design bind:this={design}>
+<div class="design" class:wide={isInVoltages} data-file-design bind:this={design}>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
@@ -586,17 +704,15 @@
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
 
-  <div class="right" class:canvas={isOnCanvas} data-parts>
+  <div class="right" class:canvas={isOnCanvas} class:voltages={isInVoltages} data-parts>
     <div class="tools">
-      {#if !isNarrow.current}
-        <div class="seg" role="group" aria-label="Show">
-          {#each VIEWS as [view, label] (view)}<button
-              type="button"
-              aria-pressed={host.canvas.view === view}
-              onclick={() => (host.canvas.view = view)}>{label}</button
-            >{/each}
-        </div>
-      {/if}
+      <div class="seg" role="group" aria-label="Show">
+        {#each VIEWS.filter(([view]) => view !== 'canvas' || !isNarrow.current) as [view, label] (view)}<button
+            type="button"
+            aria-pressed={isShown(view)}
+            onclick={() => showView(view)}>{label}</button
+          >{/each}
+      </div>
       <button
         type="button"
         class="btn"
@@ -604,6 +720,7 @@
         data-file-undo
         onclick={() => host.undo()}>Undo</button
       >
+      {@render tools?.()}
     </div>
     {#if isOnCanvas}
       <div class="drawing">
@@ -617,6 +734,21 @@
           onOpen={openRow}
         />
       </div>
+    {/if}
+    {#if isInVoltages}
+      <section aria-label="Voltages" data-voltages>
+        <Voltages
+          counted={host.counted!}
+          {rows}
+          {values}
+          drawings={host.canvas.drawings}
+          {effects}
+          picked={host.canvas.transistor}
+          onPick={pickTransistor}
+          {field}
+          {under}
+        />
+      </section>
     {/if}
     <section aria-label="Transistors">
       <h3>
@@ -690,7 +822,9 @@
       <section aria-label="Outside the circuit">
         <h3>Outside the circuit</h3>
         <div class="row orow head" aria-hidden="true">
-          <span></span><span>design point</span><span>must work over</span>
+          <span></span><span>design point</span><span>must work over</span>{#if reach}<span
+              class="reach">works over, with these sizes</span
+            >{/if}
         </div>
         {#each rows.outside as row (idOf(row.path))}{@render outsideRow(row)}{/each}
       </section>
@@ -855,6 +989,10 @@
     .design {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     }
+    /* The picture of the branches needs more room than the rows. */
+    .design.wide {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
+    }
     .left,
     .right {
       display: block;
@@ -880,7 +1018,10 @@
     gap: 0 var(--s-3);
   }
   .tools {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: var(--s-2);
     margin-bottom: var(--s-3);
   }
@@ -897,6 +1038,9 @@
   .canvas section:not(:has([data-is-picked])),
   .canvas .group:not(:has([data-is-picked])),
   .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+    display: none;
+  }
+  .voltages > :is(section:not([data-voltages]), .pair) {
     display: none;
   }
   .canvas [data-is-picked] {
@@ -973,11 +1117,16 @@
   .kind .link {
     font: inherit;
   }
+  .of-pair {
+    margin-left: var(--s-1);
+    font: var(--t-note);
+  }
   .trow {
     grid-template-columns: 2.75rem 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
   }
   .orow {
-    grid-template-columns: minmax(8rem, 1.2fr) 7rem minmax(12rem, 2fr);
+    --field-width: 3.75rem;
+    grid-template-columns: minmax(6.5rem, 1fr) 5.5rem 11.5rem minmax(13rem, 1.75fr);
   }
   .nrow {
     grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
@@ -1001,6 +1150,9 @@
   }
   .orow .underfield {
     grid-column: 2 / -1;
+  }
+  .reach {
+    text-align: center;
   }
   .trow .underfield {
     grid-column: 3 / -1;
@@ -1126,8 +1278,16 @@
       grid-template-columns: minmax(0, 1fr) auto;
     }
     .orow .range,
+    .orow .reach,
     .orow .underfield {
       grid-column: 1 / -1;
+    }
+    .reach {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s-1) var(--s-2);
     }
   }
 </style>

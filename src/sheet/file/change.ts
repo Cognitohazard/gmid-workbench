@@ -67,7 +67,7 @@ import {
   type FileSized,
 } from './form';
 import { nodeRead, reads, type NameKind } from './names';
-import { canBeFound, outsideWords } from './outside';
+import { canBeFound, outsideWords, tiedInputs, untiedInputs } from './outside';
 import { readSheet } from './read';
 import { lineReader } from './reads';
 import { without } from './remove';
@@ -79,6 +79,7 @@ import {
   freeName,
   limitField,
   namedValue,
+  nodeField,
   readEquation,
   readRequirement,
   readTyped,
@@ -282,6 +283,18 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
 
   const isComponent = list === 'elements';
   const own = definition && ownName(file, path, field);
+  if (list === 'imposed' && definition && own === undefined && !('value' in typed)) {
+    // Without a number, the inputs of a pair stay one value. An expression that reads that value stands in
+    // the field alone.
+    const nodes = tiedNodes(file, String(index));
+    const shared = String(at(file, path));
+    const isRead = 'expression' in typed && reads(typed.expression, shared);
+    if (nodes && !isRead) {
+      const isRanged = param && ('range' in param || 'operatingRange' in param);
+      if ('expression' in typed && isRanged) return hasRange(shared);
+      return withTyped(withOwnVoltage(file, nodes), path, text);
+    }
+  }
   const isSpec = (param ?? field).owner === 'spec';
   if (isMark && (isSpec || list === 'imposed')) {
     const why = isComponent || list === 'imposed' ? notToFind(file, path, param) : IS_GIVEN;
@@ -327,6 +340,28 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
     return withEquation(named, String(at(named, path)), expression);
   }
   return withoutUnread(withEntry(file, path, expression), own);
+}
+
+/** The inputs that one value holds with this node, which comes first, or undefined where it is held alone. */
+function tiedNodes(file: FileSheet, node: string): string[] | undefined {
+  const { lines } = readSheet(file);
+  const nodes = lines && tiedInputs(file, lines).find((tied) => tied.includes(node));
+  return nodes && [node, ...nodes.filter((other) => other !== node)];
+}
+
+/** The sheet in which `nodes`, which one value holds, have a value of their own, with the name of the first
+ *  one. It says what the earlier value says, also the range that the design must work over. */
+function withOwnVoltage(file: FileSheet, nodes: readonly string[]): FileSheet {
+  const [first] = nodes;
+  const earlier = String(file.imposed![first]);
+  const [list, i] = entryOf(file, 'value', earlier)!;
+  const taken = new Set(namesIn(file, 'value').map(String));
+  const entry = { ...listOf(file, list)[i], name: freeName(nodeField(first).name, taken) };
+  const next = nodes.reduce(
+    (sheet, node) => withEntry(sheet, ['imposed', node], entry.name),
+    withEntry(file, [list, listOf(file, list).length], entry),
+  );
+  return withoutUnread(next, earlier);
 }
 
 /** The sheet with a typed text in a key whose number has no name: a number of a value or of its range,
@@ -473,6 +508,28 @@ export function untie(file: FileSheet, indices: readonly number[]): Change {
     for (let key = twice(); key; key = twice()) next = without(next, ['transistors', i, key]);
   }
   return changed(file, next, ['transistors']);
+}
+
+/** Gives each input a value of its own where one value holds `node` and the other inputs of its pair. Each
+ *  one starts with the same number and the same range, so the design stays the one before. */
+export function untieInputs(file: FileSheet, node: string): Change {
+  const [, ...others] = tiedNodes(file, node) ?? [];
+  if (!others.length) return GONE;
+  const next = others.reduce((sheet, other) => withOwnVoltage(sheet, [other]), file);
+  return changed(file, next, ['imposed', others[0]]);
+}
+
+/** Gives an input the value of the other one of its pair, so a designer moves both together. An input that
+ *  one value already holds with `node` takes that value too. */
+export function tieInputs(file: FileSheet, node: string): Change {
+  const { lines } = readSheet(file);
+  const untied = lines && untiedInputs(file, lines);
+  const nodes = tiedNodes(file, node) ?? [node];
+  const other = nodes.map((n) => untied?.get(n)).find((n) => n !== undefined);
+  if (other === undefined) return GONE;
+  const { [node]: own, [other]: shared } = file.imposed!;
+  const next = nodes.reduce((sheet, n) => withEntry(sheet, ['imposed', n], shared), file);
+  return changed(file, withoutUnread(next, String(own)), ['imposed', other]);
 }
 
 /** Gives each transistor that nothing sizes yet its width [m] of `widths`, by its name (ties.ts). */

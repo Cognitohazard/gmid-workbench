@@ -54,9 +54,9 @@ import {
 
 /** The order queued jobs run in: the verdict first, because everything on the panel reads it. While a
  *  length is searched, that is the verdict's numbers at the earlier length. The reasons of a found
- *  length wait until everything else on the panel is there. The
- *  device of an error is asked for by a click, so it comes before the errors still to calculate. The
- *  feasible range of a choice and the map are asked for by a click too. The input range is one row and the errors
+ *  length wait until everything else on the panel is there. The device of an error is asked for by a
+ *  click, so it comes before the errors still to calculate. A click also asks for the feasible range of
+ *  a choice, how far a value from outside can go, and the map. The input range is one row and the errors
  *  are many jobs, so the row comes first. */
 const PRIORITY: readonly JobKind[] = [
   'run',
@@ -68,6 +68,7 @@ const PRIORITY: readonly JobKind[] = [
   'findwhy',
   'errordevice',
   'feasible',
+  'worksover',
   'place',
   'map',
   'inputrange',
@@ -273,8 +274,9 @@ export class SheetEvaluator {
       this.#mark();
       return;
     }
-    if (this.#queue.get(job.kind)?.key === key) return;
+    const isQueued = this.#queue.get(job.kind)?.key === key;
     this.#queue.set(job.kind, p);
+    if (isQueued) return;
     if (running?.kind === job.kind) this.#supersede(running);
     this.#settle();
   }
