@@ -325,9 +325,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return v === undefined ? undefined : Math.abs(v);
   }
 
-  function saturationOf(name: string): Saturation | undefined {
-    // The second placement of a transistor has the sizes and the voltages of the first one.
-    const transistor = name.replace(/\[\d+\]$/, '');
+  function saturationOf(transistor: string): Saturation | undefined {
     const check = checks.get(`${transistor}${PATH_SEP}${REGION_CHECK_ID}`);
     const is = check?.region;
     const margin = is === 'saturation' ? headrooms.get(transistor)?.here?.headroom : check?.margin;

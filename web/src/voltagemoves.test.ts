@@ -27,9 +27,4 @@ describe('the choices that move a headroom', () => {
       ...['+9.00 mV', '−2.00 mV', '+0.01 mV'],
     ]);
   });
-
-  it('are those of the first placement for the second one', () => {
-    const rows = [row('V_cm', 1, { 'in.region': 2 })];
-    expect(movesOf(rows, 'in[1]').map((m) => withSpaces(moveText(m.volts)))).toEqual(['+20.0 mV']);
-  });
 });

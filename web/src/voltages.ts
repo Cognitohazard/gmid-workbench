@@ -32,6 +32,8 @@ export interface Branches {
   readonly links: readonly Link[];
   /** The supplies and the grounds. */
   readonly rails: ReadonlySet<string>;
+  /** The parts that stand in no branch, because nothing says which way current passes them. */
+  readonly unplaced: readonly string[];
 }
 
 const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
@@ -58,7 +60,7 @@ export function branchesOf(circuit: Circuit, xOf: (part: string) => number | und
     circuit.parts.some((p) => p.kind === 'I' && 'between' in p && p.between.includes(port)) &&
     circuit.parts.some((p) => 'g' in p && p.g === port && p.d === port);
   const ports = circuit.ports.filter((port) => !isMirrorInput(port));
-  const { columns, bridges, supplies, grounds } = circuitToDraw({ ...circuit, ports });
+  const { columns, bridges, boxes, supplies, grounds } = circuitToDraw({ ...circuit, ports });
   const rails = new Set([...supplies, ...grounds]);
   const placing = placingOf(columns, bridges, xOf);
   /** The branches of their own slots that a branch stands over or under, or itself. */
@@ -109,6 +111,7 @@ export function branchesOf(circuit: Circuit, xOf: (part: string) => number | und
     slots: order.map(({ isBias }) => ({ isBias })),
     links,
     rails,
+    unplaced: boxes.map(({ name }) => name),
   };
 }
 

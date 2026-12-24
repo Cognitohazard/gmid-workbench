@@ -19,7 +19,7 @@ export const moveText = (volts: number): string =>
 
 /** The choices that move it, the largest change first. A change that would read 0 is left out. */
 export function movesOf(rows: readonly SheetSensitivity[], transistor: string): Move[] {
-  const id = `${transistor.replace(/\[\d+\]$/, '')}${PATH_SEP}${REGION_CHECK_ID}`;
+  const id = `${transistor}${PATH_SEP}${REGION_CHECK_ID}`;
   return rows
     .flatMap(({ param, value, checks }): Move[] => {
       const perUnit = checks.find((c) => c.id === id)?.dMarginPerUnit;

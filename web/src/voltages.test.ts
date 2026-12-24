@@ -89,7 +89,7 @@ describe('the branches of each library circuit', () => {
     const headrooms = new Map(headroomOf(result).map((h) => [h.device, h.here?.headroom]));
     for (const b of boxes)
       if (b.kind === 'transistor' && b.saturation?.region?.is === 'saturation')
-        expect(b.saturation.region.margin).toBe(headrooms.get(b.name.replace(/\[\d+\]$/, '')));
+        expect(b.saturation.region.margin).toBe(headrooms.get(b.name));
   });
 });
 
@@ -164,6 +164,13 @@ describe('the places of the branches', () => {
     expect(placesIn(pictureOf(branches, at(VOLTS)).boxes)).toEqual([
       ...['0 M3', '0 M1', '0-1 M5', '1 M4', '1 M2'],
     ]);
+  });
+
+  it('names a part whose currents are not known', () => {
+    const terminals = ['x', 'vb', 'vdd'].map((node, i) => ({ name: `${i + 1}`, node }));
+    const branches = inOrder([...pair, { name: 'XA', kind: 'box', terminals }], ['inp', 'inn']);
+    expect(branches.unplaced).toEqual(['XA']);
+    expect(branches.branches.flatMap((b) => b.parts.map((p) => p.name))).not.toContain('XA');
   });
 
   it('hatches up to the next voltage that is known, also into a shared part', () => {

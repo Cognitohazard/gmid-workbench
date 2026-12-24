@@ -282,6 +282,11 @@
   {/if}
 </div>
 {#each reasons as reason (reason)}<p class="reason" role="status">{reason}</p>{/each}
+{#if branches?.unplaced.length}
+  <p data-unplaced>
+    Not drawn, because the currents inside are not known: {branches.unplaced.join(', ')}
+  </p>
+{/if}
 {#if canvas.undrawn.length}
   <p data-undrawn>
     Not drawn, because a node is missing: {canvas.undrawn

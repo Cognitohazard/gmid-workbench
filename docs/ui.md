@@ -733,6 +733,8 @@ boxes with a headroom stand out:
 - A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
   than the sheet requires, only its number is red.
 - A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
+- A part with unknown currents, such as a part that is not supported and has three terminals, stands in no
+  branch. A line under the picture names it.
 - Parts at a node whose voltage is not known are one hatched box, between the next two voltages that are known. A
   click on it says what the voltage waits for.
 
