@@ -1,0 +1,141 @@
+// What stands outside the circuit of a sheet: the supply, the inputs, the bias currents and the loads.
+// The connections of a voltage, a current or a component tell what it is for, so the screen can call it
+// by its use and not by its name in the netlist. The word changes no number.
+//
+// Pure; zero DOM.
+
+import { isPair, isSupply, type PlacedTransistor } from '@gmid/circuit-drawing';
+import { flatCircuit } from '../flat';
+import type { LinedSheet } from '../lines';
+import { unionFind } from '../nodes';
+import { treeOf } from '../structure';
+import { GROUND, type SheetElement } from '../types';
+import { listOf } from './entries';
+import type { FileElement, FileSheet } from './form';
+
+/** What something outside the circuit is for. The last four claim nothing. */
+export type OutsideWord =
+  | 'supply'
+  | 'reference'
+  | 'input'
+  | 'bias current'
+  | 'tail current'
+  | 'load current'
+  | 'output capacitor'
+  | 'load capacitor'
+  | 'ESR'
+  | 'voltage'
+  | 'current'
+  | 'capacitor'
+  | 'resistor';
+
+/** What the tool can find in place of a number. The application of the circuit sets a supply, a reference
+ *  and a load, so the designer gives these. */
+const FOUND: ReadonlySet<OutsideWord> = new Set<OutsideWord>([
+  'input',
+  'voltage',
+  'bias current',
+  'tail current',
+]);
+export const canBeFound = (word: OutsideWord): boolean => FOUND.has(word);
+
+const PLAIN: Readonly<Record<SheetElement['kind'], OutsideWord>> = {
+  V: 'voltage',
+  I: 'current',
+  C: 'capacitor',
+  R: 'resistor',
+};
+
+export interface OutsideWords {
+  /** The word for a voltage from a node to ground. */
+  readonly ofVoltage: (node: string) => OutsideWord;
+  /** The word for a component of the test bench. */
+  readonly ofElement: (element: Pick<FileElement, 'kind' | 'between'>) => OutsideWord;
+}
+
+/** The words for what stands outside the circuit of a sheet. `lines` are those of `file`, with the
+ *  transistors of its blocks. */
+export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
+  const { devices } = flatCircuit(treeOf(lines).levels.values());
+  const transistors = devices.flatMap(({ line: { polarity }, wires }): PlacedTransistor[] =>
+    polarity ? wires.map((nodes) => ({ polarity, nodes })) : [],
+  );
+  const ports = new Set<unknown>(Array.isArray(file.ports) ? file.ports : []);
+  const elements = (listOf(file, 'elements') as Partial<FileElement>[]).filter(
+    (e): e is FileElement => e.kind !== undefined && Array.isArray(e.between),
+  );
+
+  const isHeld = (node: string): boolean => isSupply(node, transistors);
+  const pairs = transistors.flatMap((a, i) =>
+    transistors.slice(i + 1).flatMap((b) => (isPair(a, b, isHeld) ? [[a.nodes, b.nodes]] : [])),
+  );
+  const isDiode = (node: string): boolean =>
+    transistors.some(({ nodes: { d, g, s } }) => g === node && d === node && s !== node);
+  const isTail = (node: string): boolean => !isHeld(node) && pairs.some(([{ s }]) => s === node);
+  /** Whether what flows out of the circuit can leave it at a node. */
+  const isOutput = (node: string): boolean =>
+    ports.has(node) &&
+    !isHeld(node) &&
+    transistors.some(({ nodes: { d, s } }) => d === node || s === node);
+
+  const isLoadCurrent = ({ kind, between }: Pick<FileElement, 'kind' | 'between'>): boolean =>
+    kind === 'I' &&
+    between.some(isOutput) &&
+    between.some(isHeld) &&
+    !between.some((node) => isDiode(node) || isTail(node));
+  const loaded = new Set(
+    elements
+      .filter((e) => e.testbench && isLoadCurrent(e))
+      .flatMap((e) => e.between.filter(isOutput)),
+  );
+
+  // The nodes that resistors join. A feedback divider takes the output back to a gate this way.
+  const { find, union } = unionFind();
+  for (const { kind, between } of elements)
+    if (kind === 'R' && !between.some(isHeld)) union(...between);
+  const isJoined = (a: string, b: string): boolean => a === b || find(a) === find(b);
+
+  /** The end of a component that is not `node`. */
+  const across = ({ between: [a, b] }: Pick<FileElement, 'between'>, node: string) =>
+    a === node ? b : a;
+  /** The capacitors from an output to a node, directly or through the resistor in series with it. */
+  const loadsAt = (node: string): string[] =>
+    elements
+      .filter((e) => e.testbench && e.kind === 'C' && e.between.includes(node))
+      .map((e) => across(e, node))
+      .filter(isOutput);
+  const toGround = (node: string): boolean =>
+    isHeld(node) ||
+    elements.some(
+      (e) => e.testbench && e.kind === 'R' && e.between.includes(node) && isHeld(across(e, node)),
+    );
+
+  return {
+    ofVoltage: (node) => {
+      if (isHeld(node)) return 'supply';
+      const other = pairs.flatMap(([a, b]) => (a.g === node ? [b.g] : b.g === node ? [a.g] : []));
+      if (!other.length) return 'voltage';
+      const isFedBack = other.some((gate) => [...loaded].some((out) => isJoined(gate, out)));
+      return isFedBack ? 'reference' : 'input';
+    },
+    ofElement: (element) => {
+      const { kind, between } = element;
+      const [a, b] = between;
+      if (kind === 'I') {
+        const inner = between.filter((node) => !isHeld(node));
+        if (inner.some(isDiode)) return 'bias current';
+        if (inner.some(isTail)) return 'tail current';
+        if (isLoadCurrent(element)) return 'load current';
+      }
+      if (kind === 'C') {
+        const out = [a, b].find((node) => isOutput(node) && toGround(across(element, node)));
+        if (out !== undefined) return loaded.has(out) ? 'output capacitor' : 'load capacitor';
+      }
+      if (kind === 'R') {
+        const inner = [a, b].find((node) => !isHeld(node) && isHeld(across(element, node)));
+        if (inner !== undefined && loadsAt(inner).length) return 'ESR';
+      }
+      return kind === 'V' && b === GROUND && isHeld(a) ? 'supply' : PLAIN[kind];
+    },
+  };
+}

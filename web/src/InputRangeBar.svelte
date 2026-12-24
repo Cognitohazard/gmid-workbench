@@ -16,7 +16,7 @@
     outdated: boolean;
     /** Whether the panel has a card for a transistor, which its name then opens. */
     canOpen: (device: string) => boolean;
-    onopen: (e: MouseEvent, device: string) => void;
+    onopen: (device: string) => void;
   } = $props();
 
   let width = $state(0);
@@ -72,7 +72,7 @@
       'data-range-limit': l.text,
     }}
     {#if device && canOpen(device)}
-      <button type="button" {...place} onclick={(e) => onopen(e, device)}>{l.text}</button>
+      <button type="button" {...place} onclick={() => onopen(device)}>{l.text}</button>
     {:else}
       <span {...place}>{l.text}</span>
     {/if}

@@ -4,7 +4,7 @@
 // quantity again. A trial of a search asks for it only where the trial gives no number and the
 // search has to say why. Pure; zero DOM.
 
-import { namesOf } from '../expr';
+import { namesOf, nodeOfName } from '../expr';
 import { partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
@@ -470,6 +470,9 @@ export class Report {
       const { cell, givenBy } = this.pass.of.order;
       const at = cell.get(id);
       if (at === undefined || this.pass.values[at] !== undefined) return;
+      // No step of the calculation gives a value that the sheet leaves open.
+      if (this.pass.of.circuit.tree.isFromFile && !givenBy.has(at))
+        return put(name, this.on.gates.withheld.get(id));
       const from = this.originOf(at);
       // What reads a solved param that its relation gives no number follows from that param. The
       // item of the param itself says what its relation reads.
@@ -765,7 +768,13 @@ export class Report {
    *  them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
-    const settled = this.isSized(level) || !!this.pass.sized.get(path)?.report.outside?.length;
+    // The count of a sheet file already says why a transistor that it withholds has no size.
+    const isCounted =
+      isLine(level.at) &&
+      inNamesOfSheet(level.at) &&
+      this.on.gates.withheld.get(`d:${path}W`)?.name === STRUCTURE;
+    const settled =
+      isCounted || this.isSized(level) || !!this.pass.sized.get(path)?.report.outside?.length;
     const none = parent && member && !settled ? this.noValueIn(parent, member) : [];
     return none.filter(({ reading }) => {
       const from = reading && this.originOfReading(reading);
@@ -1574,7 +1583,9 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
   });
   const notes = [
     ...unknowns.flatMap((u, i) => {
-      const said = top ? ranges[i].wires : !u.range.author;
+      // The sheet doesn't write a value for a node that the circuit leaves open.
+      const isNode = nodeOfName(u.p.name) !== undefined;
+      const said = top ? ranges[i].wires && !isNode : !u.range.author;
       return said && !refused.includes(u) ? [note(u, ranges[i].note)] : [];
     }),
     ...calculated.flatMap((c) => {

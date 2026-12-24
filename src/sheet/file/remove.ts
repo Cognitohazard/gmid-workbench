@@ -13,7 +13,7 @@ import {
   withEntry,
   withRenamed,
 } from './entries';
-import { fieldsOf, ownName, withFieldNames, withoutUnread } from './fields';
+import { fieldAt, fieldsOf, ownName, withFieldNames, withoutUnread } from './fields';
 import {
   QUANTITIES,
   type FilePlaced,
@@ -66,7 +66,7 @@ function withHeir(
 }
 
 /** What a transistor states about its place in the circuit and not about its size. */
-const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
+export const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
 
 /**
  * The sheet without a transistor. Another one that has its size takes over what sizes it: the length, the
@@ -121,7 +121,11 @@ function withoutTransistor(file: FileSheet, index: number): FileSheet {
     const same = isSame(text, read) ? sizes[read] : undefined;
     if (same !== undefined && !quantitiesRead(String(same), name).length)
       next = withEntry(next, path, same);
-    else if (path[0] === 'transistors') next = withEntry(next, path, undefined);
+    else if (path[0] === 'transistors') {
+      const field = fieldAt(next, path);
+      const own = field && ownName(next, path, field);
+      next = withoutUnread(withEntry(next, path, undefined), own);
+    }
   }
   return next;
 }

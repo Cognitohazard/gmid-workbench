@@ -4,7 +4,7 @@
 
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { OP_SELECTORS } from '../device';
-import { nodeVoltageName } from '../expr';
+import { nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
@@ -69,9 +69,11 @@ import type {
 } from './states';
 import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
+import { versionsRead } from './nodes';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
+import type { StatementPlace } from './relations';
 import type { TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
@@ -1265,7 +1267,9 @@ function notReadText(d: NotReadData): Line[] {
     return (d.field && fieldLines(d.entry, where, d.field)) || [entryLine(d.entry, where)];
   const reads =
     d.why === 'format'
-      ? [t`This app reads format version ${String(FORMAT_VERSION)} and sheets with no version.`]
+      ? [
+          t`This app reads format version ${versionsRead(d.declared, !!where)} and sheets with no version.`,
+        ]
       : [];
   return [t`The engine cannot read the sheet.`, reason, ...reads];
 }
@@ -1737,16 +1741,22 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'unresolved':
     case 'wiring':
     case 'duplicate':
+    case 'left':
+    case 'many':
+    case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
+    case 'condition':
+      return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
       // sheet's general sentence; its fix follows separately.
       if (d.netlist?.length === 1 && d.netlist[0].problem === 'selector')
         return selectorLead(d.netlist[0], ref?.path ?? []);
-      // Each finding of the netlist check gives its own lines, in the order raised.
+      // Each finding of the netlist check gives its own lines, in the order raised. The statements of
+      // the sheet are not at fault where currents do not balance at the solution.
       if (d.netlist?.length)
         return [
-          head,
+          ...(d.netlist.every((n) => n.problem === 'unbalanced') ? [] : [head]),
           ...distinctLines(
             d.netlist.flatMap((n) => {
               const lines = netlistLines(n, ref?.path ?? []);
@@ -1821,7 +1831,44 @@ function structureFix(f: StructureFinding): Line {
       return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
+    case 'left':
+      return f.names.length > 1 ? t`Give each of them a value.` : t`Give it a value.`;
+    case 'many': {
+      const [first] = f.statements ?? [];
+      const it = first ? placeLine(first) : names(f.names.slice(0, 1), 'and');
+      return f.names.length > 1 ? t`Remove ${it}, or another one of them.` : t`Remove ${it}.`;
+    }
+    case 'pick':
+      return f.names.length > 1
+        ? t`Give each of them a value, or a statement that sets it.`
+        : t`Give it a value, or a statement that sets it.`;
+    case 'condition':
+      return t`Use the result at the design point.`;
   }
+}
+
+/** Statements in a sentence: all of them, or where there are more than seven, the first five and how
+ *  many more. */
+const someOf = (places: readonly StatementPlace[]): Line =>
+  andLines([
+    ...places.slice(0, places.length > 7 ? 5 : 7).map(placeLine),
+    ...(places.length > 7 ? [t`${String(places.length - 5)} more`] : []),
+  ]);
+
+/** A statement of a sheet file as a sentence names it, such as "gm/ID of M1" or "V(out)". */
+export function placeLine({ sheet, list, name, key }: StatementPlace): Line {
+  const inside = sheet.split(PATH_SEP).filter(Boolean);
+  const of = (what: Line, whose: readonly string[]): Line =>
+    whose.length ? t`${what} of ${nm(whose.join('.'))}` : what;
+  const quantity = (q: string): Line => (q === 'gm_id' ? t`gm/ID` : deviceQuantity(q));
+  if (list === 'params') return of([nm(name)], inside);
+  if (key !== undefined) return of(quantity(key), [...inside, name]);
+  if (list === 'imposed' && nodeOfName(name) === undefined)
+    return of([nm(nodeVoltageName(name))], inside);
+  // A current that the sheet requires is named after its transistor, such as `M1__id`.
+  const parts = name.split('__');
+  const last = parts.pop() as string;
+  return of(parts.length ? quantity(last) : [nm(last)], [...inside, ...parts]);
 }
 
 /** What another name of the slope of gm stands for, where `names` holds one that is read of a
@@ -1835,6 +1882,8 @@ export const meantSlope = (names: readonly string[]): Line[] =>
 function structureLines(p: StructureFinding): Line[] {
   const names = andLines(p.names.map((n) => [nm(n)]));
   const read = andLines(p.relations.map((n) => [nm(n)]));
+  const places = someOf(p.statements ?? []);
+  const several = p.names.length > 1;
   const what = ((): Line => {
     switch (p.why) {
       case 'unresolved':
@@ -1862,6 +1911,16 @@ function structureLines(p: StructureFinding): Line[] {
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
         return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
+      case 'left':
+        return upperFirst(t`${places} ${several ? 'are' : 'is'} left to set.`);
+      case 'many':
+        return several
+          ? t`One of ${places} is one too many, because the others already give it.`
+          : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
+      case 'pick':
+        return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
+      case 'condition':
+        return t`The sheet requires ${places}, and the tool does not calculate yet what keeps ${several ? 'them' : 'it'} there at another condition.`;
     }
   })();
   // A line of its own: what closes a loop and why no search can help, or what a name may stand for.
@@ -1934,6 +1993,10 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
       return [
         t`The current of ${andLines(parts)} ${n.way === 'in' ? 'arrives at' : 'leaves'} node ${wire}, but nothing ${n.way === 'in' ? 'takes it from there' : 'brings it there'}.`,
       ];
+    case 'unbalanced':
+      return [
+        t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
+      ];
     case 'other':
       // Its clauses, each as a sentence.
       if (n.said)
@@ -1973,6 +2036,18 @@ function selectorClause(c: Cause): Line | undefined {
   return n.tables && new Set(n.tables.map((x) => x.sign)).size > 1
     ? t`the devices that read the axis-sign selector ${s} are sized on tables of opposite sign`
     : t`the axis-sign selector ${s} cannot be read from its table`;
+}
+
+/** A verdict's clause for nodes whose currents do not balance at the solution. Undefined for any other
+ *  cause. */
+function balanceClause(c: Cause): Line | undefined {
+  if (c.kind !== 'not-determined' || c.data.why !== 'netlist') return undefined;
+  const off = (c.data.netlist ?? []).flatMap((n) =>
+    n.problem === 'unbalanced' ? (n.wires ?? []).map((w) => [nm(w)]) : [],
+  );
+  return off.length
+    ? t`the currents at ${off.length > 1 ? 'nodes' : 'node'} ${andLines(off)} do not balance`
+    : undefined;
 }
 
 /** A selector its tables contradict, as the one problem of an item: what is wrong, in one line. */
@@ -2952,6 +3027,10 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'unresolved':
     case 'wiring':
     case 'duplicate':
+    case 'left':
+    case 'many':
+    case 'pick':
+    case 'condition':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }
@@ -3424,7 +3503,7 @@ const failedClause = (f: FailedAt): Line => {
 const ownClause = (f: FailedAt): Line =>
   f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
     ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-    : (selectorClause(f.cause) ?? withheldClause(pointerTo(f)));
+    : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
  *  a hold that waits on another of them says nothing of its own. */

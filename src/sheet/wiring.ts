@@ -138,11 +138,6 @@ export function blocksOf(
     .sort((x, y) => byStatement(x.statements[0], y.statements[0]));
 }
 
-/** Whether a statement holds its node whatever the rest of the circuit says: ground, or a voltage that
- *  the sheet imposes. */
-const holds = ({ kind }: VoltageStatement): boolean =>
-  kind === STATEMENT_KINDS.ground || kind === STATEMENT_KINDS.anchor;
-
 /** The voltage of each node with the statements that it follows from, the nodes that have none because
  *  a loop on the way to them does not close, and the groups that nothing ties to a source. */
 export function nodeVoltages(
@@ -158,8 +153,9 @@ export function nodeVoltages(
   for (const wire of [...givers.keys()].sort(cmp)) {
     const via: VoltageStatement[] = [];
     let g = givers.get(wire);
-    for (; g?.by && !holds(g.by); g = givers.get(g.from as string)) via.unshift(g.by);
-    if (!g?.by) {
+    for (; g?.from !== undefined && g.from !== REF; g = givers.get(g.from))
+      if (g.by) via.unshift(g.by);
+    if (g?.root !== REF) {
       const root = g?.root ?? wire;
       groups.set(root, [...(groups.get(root) ?? []), wire]);
       continue;
@@ -389,6 +385,11 @@ interface StatedCurrent {
   readonly current: number;
 }
 
+/** The transistors whose currents reach a node, by name. */
+const devicesOn = (currents: readonly NodeCurrent[]): string[] => [
+  ...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : []))),
+];
+
 /** The error of a node whose currents all flow one way. No statement can balance it. */
 function oneWayError(
   w: string,
@@ -410,22 +411,38 @@ function oneWayError(
       kind: 'netlist',
       problem: 'one-way',
       wires: [w],
-      devices: [...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : [])))],
+      devices: devicesOn(currents),
       way: into ? 'in' : 'out',
     },
   };
 }
 
+/** The error of a node whose currents do not balance at the solution. */
+const unbalancedError = (
+  w: string,
+  message: string,
+  currents: readonly NodeCurrent[],
+): QAWarning => ({
+  rule: 'sheet-nodes',
+  severity: 'error',
+  message,
+  location: 'nodes',
+  about: { kind: 'netlist', problem: 'unbalanced', wires: [w], devices: devicesOn(currents) },
+});
+
 /** The current balance at every node that a drain or a source sits on: the sums, the warnings for
- *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors
- *  for nodes whose current has nowhere to go, and the notes for nodes left unbalanced. */
+ *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors,
+ *  and the notes for nodes left unbalanced. A node whose current has nowhere to go is an error. In a
+ *  sheet from a file, so is each node that no source holds and that does not balance, because the
+ *  calculation of such a sheet follows from the balance of its nodes. */
 function currentBalance(
   { flat, devices, currentOf, flowing, stated }: Checked,
   tolRel: number,
-): { balance: NodesReport['balance']; messages: string[]; stuck: QAWarning[]; notes: string[] } {
+): { balance: NodesReport['balance']; messages: string[]; errors: QAWarning[]; notes: string[] } {
+  const isMet = flat.sheets[0].doc.fromFile === true;
   const balance: NodesReport['balance'] = [];
   const messages: string[] = [];
-  const stuck: QAWarning[] = [];
+  const errors: QAWarning[] = [];
   const notes: string[] = [];
   // A device whose document declares no channel type has its current run the n way; the balance
   // below rests on that, so it says so.
@@ -511,18 +528,20 @@ function currentBalance(
         compare(w, said, currentOf(c.device) as number);
       }
     if (rule === 'stuck') {
-      stuck.push(oneWayError(w, currents, branches));
+      errors.push(oneWayError(w, currents, branches));
       continue;
     }
     if (!isOff) continue;
     const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
     const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
-    if (!isImposed)
-      messages.push(
+    if (!isImposed) {
+      const message =
         `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
-          `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
-          `two devices`,
-      );
+        `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
+        `two devices`;
+      if (isMet) errors.push(unbalancedError(w, message, currents));
+      else messages.push(message);
+    }
     // An imposed wire where currents arrive and leave — an output the application holds — hides an
     // imbalance in the source that imposes it. A rail, where every current flows the same way, is the
     // supply current, and a wire a voltage element sets is that element's current: both are
@@ -534,7 +553,7 @@ function currentBalance(
           `the node makes up a current the devices do not agree on`,
       );
   }
-  return { balance, messages, stuck, notes };
+  return { balance, messages, errors, notes };
 }
 
 /** Placements of one sizing share one operating point only where the node voltages show it, every
@@ -642,13 +661,17 @@ const childFindingsOf = (res: { blocks?: readonly SheetBlockReport[] }): number 
  *  tolerances are `settings.closureTol` and `settings.kclTolRel`. */
 function nodesCheck(
   pass: Pass,
-  plan: NodePlan,
+  chosen: NodePlan,
   res: SheetResult,
   { closureTol, kclTolRel }: Settings,
 ): { report: NodesReport; warnings: QAWarning[] } {
   const { order, circuit } = pass.of;
   const { tree } = circuit;
   const flat = flatCircuit(tree.levels.values());
+  // The searches of a sheet from a file meet what its wiring says, so nothing is left to compare. The
+  // count of its statements names each one that says too much.
+  const isMet = flat.sheets[0].doc.fromFile === true;
+  const plan = isMet ? { ...chosen, left: [] } : chosen;
   const devices = [...flat.devices].sort((x, y) => cmp(x.name, y.name));
   const statements = [...plan.givers.values()]
     .flatMap((g) => g.by ?? [])
@@ -696,7 +719,7 @@ function nodesCheck(
   };
 
   // The statements that could not be read.
-  const unread = statements.filter((s) => valueOf(s) === undefined);
+  const unread = statements.filter((s) => !isMet && valueOf(s) === undefined);
   /** A name that the sheet does not define, where that is why a statement gives no number. */
   const undefinedIn = ({ expr }: { expr?: CurrentStatement['expr'] }): string | undefined => {
     if (!expr) return undefined;
@@ -715,7 +738,7 @@ function nodesCheck(
         .filter((s) => s.terminal?.path === dev.at.path)
         .flatMap((s) => undefinedIn(s) ?? []);
       const why =
-        states.vds === undefined && diode !== true
+        !isMet && states.vds === undefined && diode !== true
           ? 'the sheet gives it no vds'
           : keys.length
             ? `its ${[...new Set(keys)].join(' or its ')} gives no number` +
@@ -767,7 +790,7 @@ function nodesCheck(
       pass,
       devices.map(({ name, at }) => ({ name, path: at.path })),
     ),
-    ...currents.stuck,
+    ...currents.errors,
     ...[
       ...open.map((b) => misfitText(b, closureTol, shareOf)),
       ...floating,

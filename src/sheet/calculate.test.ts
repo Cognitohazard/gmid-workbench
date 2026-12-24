@@ -258,20 +258,18 @@ describe('the operating point of a transistor', () => {
     }).top;
     return place.line!;
   };
-  const stated = (line_: ReturnType<typeof line>) => (k: string) => {
-    const s = line_.states[k];
-    return s && Number(s.written);
-  };
+  const inputOf = ({ states }: ReturnType<typeof line>) => ({
+    table,
+    states: new Set(Object.keys(states)),
+    stated: (k: string) => states[k] && Number(states[k].written),
+    bySimplification: false,
+  });
 
   it('follows from the current density alone, with no width and no current', () => {
     const by = line({ id: '20e-6', gm_id: '12' });
-    const sized = sizeTransistor(by, { table, stated: stated(by), bySimplification: false });
+    const sized = sizeTransistor(by, inputOf(by));
     const { id_w, vgs, gm_id } = sized.quantities as Record<string, number>;
-    const point = operatingPoint(
-      by,
-      { id_w },
-      { table, stated: stated(by), bySimplification: false },
-    );
+    const point = operatingPoint(by, { id_w }, inputOf(by));
     expect(point.report.ok).toBe(true);
     expect(shift(point.quantities!.vgs, vgs)).toBeLessThan(1e-3);
     // The density is inverted on its own curve, so the point agrees as closely as the table resolves.
@@ -289,7 +287,7 @@ describe('the operating point of a transistor', () => {
     ];
     for (const states of lines) {
       const by = line(states);
-      const sized = sizeTransistor(by, { table, stated: stated(by), bySimplification: false });
+      const sized = sizeTransistor(by, inputOf(by));
       expect(sized.report.error).toBeUndefined();
       expect(Object.keys(sized.quantities ?? {}).sort()).toEqual(
         [...tableNames(by, table, new Set()).gives].sort(),

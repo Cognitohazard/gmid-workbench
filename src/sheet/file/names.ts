@@ -11,7 +11,6 @@ import { PROVIDE_SEP, splitProvide } from '../types';
 /** A name in an expression, and not the exponent of a number. */
 const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
 const DOTTED = /(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/g;
-const NODE_VOLTAGE = /(?<![\w.])V\s*\(/;
 const ONE_NODE_VOLTAGE = /^\s*V\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$/;
 
 /** The voltage of a node, or a name with the quantity that is read of it. No function, and no letters
@@ -76,9 +75,6 @@ export function reads(expr: string, name: string): boolean {
 /** The voltage of a node, or of `node` above the node `below`. */
 export const nodeVoltage = (node: string, below?: string): string =>
   nodeVoltageName(node) + (below === undefined ? '' : ` - ${nodeVoltageName(below)}`);
-
-/** Whether an expression reads the voltage of a node. */
-export const readsNodeVoltage = (expr: string): boolean => NODE_VOLTAGE.test(expr);
 
 /** The node of an expression that is the voltage of one node and nothing else. */
 export const nodeOfVoltage = (expr: string): string | undefined => ONE_NODE_VOLTAGE.exec(expr)?.[1];

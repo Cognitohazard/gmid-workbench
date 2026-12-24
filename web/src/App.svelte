@@ -33,6 +33,7 @@
     cloneDoc,
     withParams,
     resolveSheetRefs,
+    sheetFile,
     tableAt,
     type ConditionKey,
     type CharacterizedDevice,
@@ -46,7 +47,7 @@
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
-  import { axisUnit, baseUnit, qLabel } from './labels';
+  import { axisUnit, baseUnit, escapeHtml, qLabel } from './labels';
   import { copyAsTyped } from './mathml';
   import { commitEng, fieldText } from './eng';
   import Panel from './Panel.svelte';
@@ -86,6 +87,7 @@
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
   import {
     importSheetJSON,
+    readSheetFile,
     clearUserSheets,
     droppedUserSheets,
     userSheets,
@@ -94,6 +96,9 @@
     DEFAULT_CORNERS,
     presetDashboard,
     persistedDashboard,
+    persistedFiles,
+    withStoredFiles,
+    sheetTitle,
     sanitizeDashboard,
     type RestoreContext,
     reseatDashboard,
@@ -469,6 +474,9 @@
   // Bumped to .v4 when the sheets left the tabs for a list of their own: a build from before reads
   // a layout in the new shape as one with no sheets and saves it back that way.
   const DASH_KEY = storedKey('gmid.dash.v4', 'the dashboard layout with its sheets');
+  // The sheet files (format version 3) have a slot of their own, for the same reason: an earlier build
+  // reads a panel that holds one as a sheet that can't be restored.
+  const FILES_KEY = storedKey('gmid.sheetfiles', 'the open sheets with a circuit');
   /** The earlier slots, newest first, each read only while every later one is empty. */
   const DASH_KEYS_BEFORE = [
     storedKey(
@@ -504,7 +512,11 @@
       if ('corrupt' in stored)
         return { dash: null, lost: ['the stored layout is not text this build can read'] };
       const lost: string[] = [];
-      const dash = sanitizeDashboard(stored.value, lost, restoreContext(dev));
+      const files = key === DASH_KEY ? readJSON(FILES_KEY) : undefined;
+      if (files && 'corrupt' in files) lost.push('the open sheets with a circuit');
+      const layout =
+        files && 'value' in files ? withStoredFiles(stored.value, files.value) : stored.value;
+      const dash = sanitizeDashboard(layout, lost, restoreContext(dev));
       if (!dash && !lost.length) lost.push('the stored layout is not a layout this build reads');
       return { dash, lost };
     };
@@ -537,7 +549,11 @@
   // A sheet restored with a loss writes back the document as it was stored until it is edited.
   // A layout restored with a loss of its own is not saved at all until the user keeps it.
   $effect(() => {
-    if (dashboard && !layoutLost?.held) saveJSON(DASH_KEY, persistedDashboard(dashboard));
+    if (!dashboard || layoutLost?.held) return;
+    saveJSON(DASH_KEY, persistedDashboard(dashboard));
+    const files = persistedFiles(dashboard);
+    if (files.length) saveJSON(FILES_KEY, files);
+    else removeJSON(FILES_KEY);
   });
 
   // Settings (theme + font sizes, and the default retention of new imports). Applied to the
@@ -720,7 +736,11 @@
       // column or header it lacks, so a missing quantity is never simply absent.
       ...quantityAvailability(device)
         .filter((a) => !a.available && DERIVED_FORMS.has(a.key))
-        .map((a) => ({ value: a.key, label: a.key, unavailable: unavailableText(a) })),
+        .map((a) => ({
+          value: a.key,
+          label: a.key,
+          unavailableHtml: escapeHtml(unavailableText(a) ?? ''),
+        })),
     ];
   });
   const defaultFamily = $derived(multiAxes.includes(LENGTH_AXIS) ? LENGTH_AXIS : '');
@@ -731,9 +751,7 @@
   // (e.g. fT / gm·gds on an import with no CGG / GDS column). Keeps each template's original
   // index so `addFromTemplate` still resolves it in TEMPLATES.
   const templateOptions = $derived.by(() => {
-    const ok = new Set(
-      exprOptions.filter((o) => !('unavailable' in o && o.unavailable)).map((o) => o.value),
-    );
+    const ok = new Set(exprOptions.filter((o) => !('unavailableHtml' in o)).map((o) => o.value));
     return TEMPLATES.map((t, i) => ({ t, i })).filter(({ t }) => canPlot(t, ok));
   });
 
@@ -770,6 +788,9 @@
   // The clone comes FIRST because withParams copies only the params array — the checks, equations
   // and blocks would stay aliased to the library literal that every other panel reads.
   function addSheetPanel(doc: SheetDoc = EXAMPLES[0], params: Record<string, number> = {}): void {
+    openSheet({ sheet: withParams(cloneDoc(doc), params) });
+  }
+  function openSheet(content: Pick<DashPanel, 'sheet' | 'file'>): void {
     if (!dashboard) return;
     dashboard.sheets.push({
       id: crypto.randomUUID(),
@@ -777,11 +798,17 @@
       yExpr: '',
       family: '',
       render: 'sheet',
-      sheet: withParams(cloneDoc(doc), params),
+      ...content,
     });
     // A new sheet is shown at once, in its own view.
     dashboard.activeSheet = dashboard.sheets.length - 1;
     setView('sheets');
+  }
+  /** Sheet files that were loaded before the first table. They open with the bench. */
+  let waitingFiles: sheetFile.FileSheet[] = [];
+  function openSheetFiles(files: readonly sheetFile.FileSheet[]): void {
+    if (dashboard) for (const file of files) openSheet({ file });
+    else waitingFiles.push(...files);
   }
   function removeSheet(id: string): void {
     if (!dashboard) return;
@@ -803,9 +830,12 @@
     if (cfg.auto) cfg.auto = false;
     // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
+    // A sheet panel has a document or a file.
+    if (patch.file) delete cfg.sheet;
+    else if (patch.sheet) delete cfg.file;
     // An edited sheet is the user's document from now on: the stored copy a lossy restore
     // kept in its place (and the record of the loss) give way to it.
-    if (patch.sheet !== undefined && cfg.sheetLost) {
+    if ((patch.sheet !== undefined || patch.file) && cfg.sheetLost) {
       delete cfg.sheetStored;
       delete cfg.sheetLost;
     }
@@ -947,15 +977,19 @@
     const errors: ImportNote[] = [];
     const failed: { name: string; error: string }[] = [];
     const rows: ImportRow[] = [];
+    const sheets: sheetFile.FileSheet[] = [];
     for (const s of staged) {
       if (s.kind === 'failed') {
         failed.push({ name: s.name, error: s.error });
         errors.push(notImported(s.name, s.error));
       } else if (s.kind === 'sheet') {
-        const err = importSheetJSON(s.name, s.text);
+        const read = readSheetFile(s.text);
+        if (read && 'file' in read) sheets.push(read.file);
+        const err = read ? 'refused' in read && read.refused : importSheetJSON(s.name, s.text);
         if (err) errors.push(notImported(s.name, err));
       } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions, s.warnings));
     }
+    openSheetFiles(sheets);
     if (!rows.length) {
       importErrors = errors;
       return;
@@ -1254,6 +1288,7 @@
     dashboard = dashboard
       ? reseatDashboard(dashboard, tables[i].table)
       : loadDashboard(tables[i].table);
+    openSheetFiles(waitingFiles.splice(0));
   }
 
   // Drop a loaded device from the registry; never remove the last or the active one.
@@ -1330,6 +1365,7 @@
     conditionNotes = [];
     screen = null;
     dashboard = null;
+    waitingFiles = [];
     layoutLost = null;
     view = 'viewer';
     importErrors = [];
@@ -1351,8 +1387,8 @@
     (dashboard?.sheets ?? []).map((p) => ({
       id: p.id,
       tab: 'Sheets',
-      title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
-      bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
+      title: sheetTitle(p),
+      bytes: 2 * JSON.stringify(p.file ?? p.sheetStored ?? p.sheet ?? null).length,
     })),
   );
   function setStoredByKey(key: string, stored: boolean): void {
@@ -2933,7 +2969,7 @@
                 onChange={(patch) => changePanel(cfg, patch)}
                 onRemove={() => removeSheet(cfg.id)}
                 open={{
-                  titles: dd.sheets.map((p) => p.sheet?.title || 'untitled sheet'),
+                  titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
                   onOpen: (k) => (dd.activeSheet = k),
                 }}

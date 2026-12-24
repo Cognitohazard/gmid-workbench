@@ -2,6 +2,8 @@
 // widths of transistors. A sum in a product stays one factor of it, so what two values share cancels in
 // their quotient. The quotient then reads only what it depends on. Pure; zero DOM.
 
+import { add, scale, type Poly } from './linear';
+
 /** A number times powers of factors. A factor is a term, or a sum by its spelling. A zero has the number
  *  0 and no factors. */
 export interface Product {
@@ -11,6 +13,8 @@ export interface Product {
 
 const NOTHING: Product = { k: 0, of: new Map() };
 export const ONE: Product = { k: 1, of: new Map() };
+
+export const negative = (a: Product): Product => ({ ...a, k: -a.k });
 
 /** The product of terms. */
 export const productOf = (terms: readonly string[], k = 1): Product => {
@@ -52,6 +56,12 @@ function shared(terms: readonly Product[]): Product {
   return { k: 1, of };
 }
 
+/** A value and its slope along each term that it reads. */
+export interface Sloped {
+  readonly value: number;
+  readonly slopes: Poly;
+}
+
 /** The sums that stand in the products of one circuit. */
 export class Sums {
   /** The products that a sum adds up, by its spelling. Each has plain terms alone. */
@@ -90,6 +100,34 @@ export class Sums {
     return new Set(
       [...of.keys()].flatMap((f) => this.parts.get(f)?.flatMap((t) => [...t.of.keys()]) ?? [f]),
     );
+  }
+
+  /** The differences that all of some products are multiplied by, which can each be zero. A difference is
+   *  a sum with parts of both signs: what it adds up, and what it takes away. */
+  differences(terms: readonly Product[]): (readonly [readonly Product[], readonly Product[]])[] {
+    return [...shared(terms).of].flatMap(([f, n]) => {
+      const parts = n > 0 ? (this.parts.get(f) ?? []) : [];
+      const [plus, minus] = [parts.filter((t) => t.k > 0), parts.filter((t) => t.k < 0)];
+      return plus.length && minus.length ? [[plus, minus] as const] : [];
+    });
+  }
+
+  /** The value of a product where each term has a number, and its slope along each term. */
+  slopesOf({ k, of }: Product, valueOf: (term: string) => number): Sloped {
+    let value = k;
+    let slopes = new Map<string, number>();
+    for (const [f, n] of of) {
+      const parts = this.parts.get(f)?.map((t) => this.slopesOf(t, valueOf));
+      const own = parts
+        ? {
+            value: parts.reduce((v, t) => v + t.value, 0),
+            slopes: parts.reduce<Poly>((all, t) => add(all, t.slopes), new Map()),
+          }
+        : { value: valueOf(f), slopes: new Map([[f, 1]]) };
+      slopes = add(scale(slopes, own.value ** n), own.slopes, value * n * own.value ** (n - 1));
+      value *= own.value ** n;
+    }
+    return { value, slopes };
   }
 
   /** A product as an expression, with each term by its name. */

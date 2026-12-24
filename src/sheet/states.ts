@@ -1010,9 +1010,10 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
   [0, 1, 2, 3].flatMap((r) => fs.filter((f) => rootRank(f, fs) === r));
 
 /**
- * The verdict of one result, by four rules, the first that applies, after one rule ahead of them:
- * an item the run imposed at a given value instead of solving gives undetermined, and the verdict
- * names it in `held`, since the point evaluated is not a solution of the sheet:
+ * The verdict of one result, by four rules, the first that applies, after two rules ahead of them. Both
+ * give undetermined, because the point evaluated is not a solution of the sheet. One is for an item that
+ * the run imposed at a given value instead of solving, which the verdict names in `imposed`. The other is
+ * for a node whose currents do not balance. The four rules are:
  *  1. a search failed with "no solution (proved)": infeasible (at a checked point, no operating point);
  *  2. a critical requirement or a physical limit failed with "fails": non-compliant;
  *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
@@ -1075,6 +1076,18 @@ const imposedRule: VerdictRule = (items, failed) => {
   return held.length ? { verdict: 'undetermined', failed, imposed: held } : undefined;
 };
 
+/** A node whose currents do not balance: the values are not a solution of the circuit, so a requirement
+ *  that fails on them says nothing about the design. */
+const unbalancedRule: VerdictRule = (_items, failed) => {
+  const off = failed.filter(
+    ({ cause: c }) =>
+      c.kind === 'not-determined' &&
+      c.data.why === 'netlist' &&
+      (c.data.netlist ?? []).some((n) => n.problem === 'unbalanced'),
+  );
+  return off.length ? { verdict: 'undetermined', failed: off } : undefined;
+};
+
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
  *  even proved. */
 const provedRule: VerdictRule = (_items, failed) => {
@@ -1104,9 +1117,15 @@ const okRule: VerdictRule = (items, failed) =>
     : undefined;
 
 /** The rules in the order they apply; rule 4, undetermined, is what none of them decides. The
- *  held rule comes first: whether an imposed value or a failing hard requirement decides first is an
+ *  imposed rule comes first: whether an imposed value or a failing hard requirement decides first is an
  *  open ruling, and this order is the one line that holds it. */
-const VERDICT_RULES: readonly VerdictRule[] = [imposedRule, provedRule, failsRule, okRule];
+const VERDICT_RULES: readonly VerdictRule[] = [
+  imposedRule,
+  unbalancedRule,
+  provedRule,
+  failsRule,
+  okRule,
+];
 
 /**
  * The sheet item of a range end's own list where the end's own entry is not well formed: the item

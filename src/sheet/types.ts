@@ -793,6 +793,9 @@ export { GROUND } from '@gmid/circuit-drawing';
  *  earlier format; one that states another number is not read (see SheetDoc.formatVersion). */
 export const FORMAT_VERSION = 2;
 
+/** The format version of the sheet file, which `src/sheet/file` reads and writes. */
+export const FILE_VERSION = 3;
+
 /**
  * A passive or ideal source between two wires. `I` drives `value` amperes from `between[0]` to
  * `between[1]`; `V` holds V(between[0]) - V(between[1]) = value; `R` and `C` are symmetric. The
@@ -2223,6 +2226,9 @@ export interface SolveRange {
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];
+  /** The part of the wiring's range that is searched first on a sheet from a file, where the author
+   *  states no range for a node: the transistors around the node are in saturation there. */
+  first?: [number, number];
   /** The wires whose level the param is, where it is one (see wiringOf); absent for a param
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
