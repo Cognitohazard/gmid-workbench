@@ -4,13 +4,11 @@
 //
 // Pure; zero DOM.
 
-import { grouped, isPair, isSupply } from '@gmid/circuit-drawing';
-import { flatCircuit, transistorsOf } from '../flat';
+import { grouped } from '@gmid/circuit-drawing';
+import { isMirrorInput, pairsIn } from '../bias';
 import type { LinedSheet } from '../lines';
 import { unionFind } from '../nodes';
-import { treeOf } from '../structure';
 import { GROUND, type SheetElement } from '../types';
-import { isMirrorInput } from './bias';
 import { entryOf, listOf, nodesOf } from './entries';
 import { FIND, type FileElement, type FileSheet } from './form';
 
@@ -54,16 +52,6 @@ export interface OutsideWords {
   readonly ofElement: (element: Pick<FileElement, 'kind' | 'between'>) => OutsideWord;
 }
 
-/** The transistors of a sheet with those of its blocks, and the nodes of the two sides of each pair. */
-function pairsIn(lines: LinedSheet) {
-  const transistors = transistorsOf(flatCircuit(treeOf(lines).levels.values()));
-  const isHeld = (node: string): boolean => isSupply(node, transistors);
-  const pairs = transistors.flatMap((a, i) =>
-    transistors.slice(i + 1).flatMap((b) => (isPair(a, b, isHeld) ? [[a.nodes, b.nodes]] : [])),
-  );
-  return { transistors, isHeld, pairs };
-}
-
 /** The two gate nodes of each differential pair. */
 export const inputPairs = (lines: LinedSheet): [string, string][] =>
   pairsIn(lines).pairs.map(([a, b]) => [a.g, b.g]);
@@ -90,13 +78,12 @@ export function tiedInputs(file: FileSheet, lines: LinedSheet): string[][] {
 /** The words for what stands outside the circuit of a sheet. `lines` are those of `file`, with the
  *  transistors of its blocks. */
 export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
-  const { transistors, isHeld, pairs } = pairsIn(lines);
+  const { transistors, isHeld, isTail, pairs } = pairsIn(lines);
   const ports = new Set<unknown>(Array.isArray(file.ports) ? file.ports : []);
   const elements = (listOf(file, 'elements') as Partial<FileElement>[]).filter(
     (e): e is FileElement => e.kind !== undefined && Array.isArray(e.between),
   );
 
-  const isTail = (node: string): boolean => !isHeld(node) && pairs.some(([{ s }]) => s === node);
   /** Whether what flows out of the circuit can leave it at a node. */
   const isOutput = (node: string): boolean =>
     ports.has(node) &&

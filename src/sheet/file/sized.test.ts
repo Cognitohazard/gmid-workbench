@@ -266,6 +266,30 @@ describe('a load that moves over its range', () => {
     });
     expectNear(atEnds(file(f)[0], 'tail'), [1.6e-5, 2.4e-5]);
   });
+
+  it('moves the current of a load, and not the bias current, with the voltage that both are written with', () => {
+    const current = (name: string, between: string[]) => ({
+      ...{ name, kind: 'I', between, value: 'V_in/100k', testbench: true },
+    });
+    const V_in = { name: 'V_in', owner: 'spec', value: 1.2, unit: 'V' };
+    const f = {
+      ...{ formatVersion: 3, title: 'follower', ports: ['vdd', 'in', 'out', 'nb'] },
+      params: [{ ...V_in, operatingRange: { min: 1.1, max: 1.3 } }],
+      imposed: { vdd: 1.8, in: 'V_in' },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, gm_id: 12 },
+        { ...wired('M2', 'n', 'nb nb gnd gnd'), L: 5e-7, gm_id: 12 },
+      ],
+      elements: [current('IL', ['out', 'gnd']), current('IB', ['vdd', 'nb'])],
+      equations: [],
+      checks: ['M1', 'M2'].map((m) => ({
+        ...{ id: m, kind: 'critical', lhs: `${m}.id`, op: '>=', rhs: '0' },
+      })),
+    } as unknown as FileSheet;
+    const [tt] = file(f);
+    expectNear(atEnds(tt, 'M1'), [1.1e-5, 1.3e-5]);
+    expectNear(atEnds(tt, 'M2'), [1.2e-5, 1.2e-5]);
+  });
 });
 
 describe('an equation that reads a typed value of a sized design', () => {

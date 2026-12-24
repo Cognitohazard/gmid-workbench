@@ -115,6 +115,22 @@ describe('the value of both inputs', () => {
     expect(apart.equations!.map(({ expr }) => expr)).toEqual(['V1/2', 'V1/2']);
   });
 
+  it('stays where the name of the value is typed again, and an expression with it stands in one field', () => {
+    for (const file of [imported(), ranged(imported())])
+      for (const node of ['vinp', 'vinn']) {
+        expect(type(file, 'V2', node)).toEqual(file);
+        const off = type(file, 'V2 + 1m', node);
+        expect(inputs(off)).toEqual({ vinp: 'V2', vinn: 'V2', [node]: 'V2 + 1m' });
+        expect(off.params).toEqual(file.params);
+      }
+  });
+
+  it('names the value of the sheet where its range allows only a number', () => {
+    expect(typeValue(ranged(imported()), ['imposed', 'vinn'], 'V1/2')).toEqual({
+      refused: 'V2 has a range, so it takes a number. Remove the range first.',
+    });
+  });
+
   it('is left to one input where the tool finds the other one', () => {
     expect(inputs(type(imported(), 'find'))).toEqual({ vinp: 'find', vinn: 'V2' });
   });

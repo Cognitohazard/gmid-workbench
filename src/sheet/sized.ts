@@ -16,12 +16,14 @@
 //    value again. A value that sets a component is part of the hardware, so it stays as it is.
 //  - A supply, an input or a load moves over the range that the design must work over. A component inside
 //    the circuit and a current that are calculated from it keep the number of the design point. A tail
-//    current of SR*CL is one of these: a larger load doesn't give the circuit another one.
+//    current of SR*CL is one of these: a larger load doesn't give the circuit another one. The current of
+//    a load outside the circuit follows, such as V_out/200k.
 //
 // Pure; zero DOM.
 
 import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
+import { takesBias } from './bias';
 import { countStatements } from './count';
 import type { SizedHardware } from './coverage';
 import { flatCircuit, statedAt } from './flat';
@@ -168,17 +170,21 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
       if (isCurrent(id) && [...all.behind([id])].some((x) => targets.has(x))) plan.fixed.add(id);
     return true;
   };
+  const isBias = takesBias(sheet);
   for (const lv of levels) {
     const { at, path } = lv;
     if (isLine(at)) continue;
-    for (const { name, kind, value } of at.elements ?? []) {
+    for (const { name, kind, between, value } of at.elements ?? []) {
       const expr = String(value);
       const { ids, binds } = tree.reads(expr, statedAt(lv).path);
       const said = { expr, binds };
       for (const id of all.behind(ids)) hardware.add(id);
       let isKept = readsResult(ids);
-      if (kind === 'I') isKept = keepsCurrent(said) || isKept;
-      else if (follows(said)) isKept = kind !== 'V' && !at.testbench?.includes(name);
+      // A load outside the circuit follows a voltage that moves. A bias current from outside does not.
+      const isOutside = at.testbench?.includes(name) ?? false;
+      const isLoad = path === '' && isOutside && !isBias(between);
+      if (kind === 'I') isKept = (!isLoad && keepsCurrent(said)) || isKept;
+      else if (follows(said)) isKept = kind !== 'V' && !isOutside;
       if (!isKept) continue;
       plan.components.add(`${path}${name}`);
       fixName(said);

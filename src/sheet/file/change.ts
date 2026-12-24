@@ -284,9 +284,16 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
   const isComponent = list === 'elements';
   const own = definition && ownName(file, path, field);
   if (list === 'imposed' && definition && own === undefined && !('value' in typed)) {
-    // Without a number, the inputs of a pair stay one value.
+    // Without a number, the inputs of a pair stay one value. An expression that reads that value stands in
+    // the field alone.
     const nodes = tiedNodes(file, String(index));
-    if (nodes) return withTyped(withOwnVoltage(file, nodes), path, text);
+    const shared = String(at(file, path));
+    const isRead = 'expression' in typed && reads(typed.expression, shared);
+    if (nodes && !isRead) {
+      const isRanged = param && ('range' in param || 'operatingRange' in param);
+      if ('expression' in typed && isRanged) return hasRange(shared);
+      return withTyped(withOwnVoltage(file, nodes), path, text);
+    }
   }
   const isSpec = (param ?? field).owner === 'spec';
   if (isMark && (isSpec || list === 'imposed')) {

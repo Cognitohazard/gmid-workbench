@@ -3,8 +3,9 @@
 //
 // Pure; zero DOM.
 
-import { isSupply, type PlacedTransistor } from '@gmid/circuit-drawing';
+import { isSupply } from '@gmid/circuit-drawing';
 import { nodeRules } from '../balances';
+import { isMirrorInput } from '../bias';
 import { flatCircuit, transistorsOf } from '../flat';
 import type { LinedSheet } from '../lines';
 import { treeOf } from '../structure';
@@ -12,29 +13,6 @@ import { GROUND } from '../types';
 import { namesIn } from './entries';
 import type { FileElement, FileSheet } from './form';
 import { freeName } from './typed';
-
-/**
- * Whether a current into a node sets the gate voltage of the transistor that carries it, as at the input of
- * a mirror. The gate and the drain of one transistor are on the node, or the gate is that of a transistor
- * in series below, as in a wide-swing mirror with cascodes. The output of a cascode stage can be fed back
- * to its input, so a node with the drains of both types on it takes only the first form.
- */
-export function isMirrorInput(node: string, transistors: readonly PlacedTransistor[]): boolean {
-  const on = transistors.filter(({ nodes: { d, s } }) => d === node && s !== node);
-  if (on.some(({ nodes: { g } }) => g === node)) return true;
-  const [type, ...others] = new Set(on.map((t) => t.polarity));
-  if (others.length) return false;
-  // The set grows while the loop runs, so the stack is followed to its end.
-  const reached = new Set([node]);
-  for (const drain of reached)
-    for (const { polarity, nodes } of transistors) {
-      const { d, g, s } = nodes;
-      if (polarity !== type || d !== drain || s === d || s === node) continue;
-      if (g === node) return true;
-      if (!isSupply(s, transistors)) reached.add(s);
-    }
-  return false;
-}
 
 /**
  * The current source for each port that waits for a bias current, ready for `add`, without a value. Such a
