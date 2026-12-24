@@ -1,0 +1,296 @@
+<script lang="ts">
+  // The requirements of a sheet file. Each one has a row with its limit, its result and its margin, and
+  // the empty line at the end takes a new one. The sign of a requirement opens its text.
+  import { sheetFile } from '@gmid/mostab-core';
+  import { tick, type Snippet } from 'svelte';
+  import FileValue from './FileValue.svelte';
+  import {
+    idOf,
+    type FieldView,
+    type FileRows,
+    type RequirementResult,
+    type RequirementRow,
+  } from './filerows';
+  import { qLabel } from './labels';
+  import SheetLine from './SheetLine.svelte';
+  import { sheetNames, type ValueFor } from './sheetnames';
+
+  let {
+    file,
+    rows,
+    field,
+    below,
+    valueFor,
+    resultFor,
+    onChange,
+    onGo,
+  }: {
+    file: sheetFile.FileSheet;
+    rows: FileRows;
+    /** Shows a field of the file, and the message that stands at a field or a row. */
+    field: Snippet<[FieldView]>;
+    below: Snippet<[string]>;
+    valueFor: ValueFor;
+    /** What the calculation gives for a requirement, or undefined while there is none. */
+    resultFor: (row: RequirementRow) => RequirementResult | undefined;
+    /** Makes a change, or gives the reason why it is refused. */
+    onChange: (change: sheetFile.Change) => string | undefined;
+    /** Brings a field or a row into view, by its id. */
+    onGo: (id: string) => void;
+  } = $props();
+
+  const NEW = 'new.requirement';
+  const names = $derived(sheetNames(file, rows.reader, 'requirement', valueFor));
+  let root = $state<HTMLElement>();
+  /** The id of the row whose text is open. */
+  let open = $state<string>();
+
+  async function focus(id: string): Promise<void> {
+    await tick();
+    root?.querySelector<HTMLElement>(`[data-field="${CSS.escape(id)}"]`)?.focus();
+  }
+
+  /** The cursor stays at a line with a mistake. After a new line it goes to the next new one, and after
+   *  a changed one to the sign that opened it. */
+  function goOn(id: string, line: string | undefined): void {
+    const wrong = rows.requirements.find((row) => row.isWrong && row.line === line);
+    if (wrong) void focus(lineId(wrong));
+    else void focus(id === NEW || line === undefined ? NEW : id);
+  }
+
+  const lineId = (row: RequirementRow): string => `${idOf(row.path)}.line`;
+
+  /** The point that decides about a requirement. A requirement that fails only away from the design point
+   *  shows the point where it is worst, so no cross stands beside a value that is good. */
+  function shownPoint({ atDesign, worst }: RequirementResult) {
+    const isElsewhere = worst !== undefined && atDesign.isMet && !worst.isMet;
+    return { point: isElsewhere ? worst : atDesign, isElsewhere };
+  }
+</script>
+
+<div bind:this={root}>
+  {#if rows.requirements.some((row) => row.kind)}<p class="heads" aria-hidden="true">
+      critical
+    </p>{/if}
+  {#each rows.requirements as row (idOf(row.path))}
+    {@const id = idOf(row.path)}
+    {#if row.line !== undefined && (row.isWrong || open === lineId(row))}
+      <div class="row" data-row={id}>
+        <SheetLine
+          {file}
+          reader={rows.reader}
+          kind="requirement"
+          text={row.line}
+          row={row.path}
+          id={lineId(row)}
+          {names}
+          label="requirement on {row.of}"
+          grabFocus={open === lineId(row)}
+          {onChange}
+          onLeave={() => (open = undefined)}
+          onAccepted={(line) => goOn(lineId(row), line)}
+        />
+        {@render below(id)}
+      </div>
+    {:else}
+      {@const result = resultFor(row)}
+      {@const shown = result && shownPoint(result)}
+      <div class="row requirement" data-row={id}>
+        {#if shown}
+          <span
+            class="g {shown.point.isMet ? 'ok' : 'fail'}"
+            role="img"
+            aria-label={shown.point.isMet ? 'met' : 'not met'}>{shown.point.isMet ? '✓' : '✗'}</span
+          >
+        {:else}<span class="g und" role="img" aria-label="not calculated">?</span>{/if}
+        <span class="name"
+          >{#if row.givenBy}<button
+              type="button"
+              class="link"
+              title="Go to what gives {row.of}"
+              onclick={() => onGo(row.givenBy!)}>{@html row.nameHtml}</button
+            >{:else}{@html row.nameHtml}{/if}</span
+        >
+        <span class="limit">
+          {#if row.line !== undefined}<button
+              type="button"
+              class="link sign"
+              data-field={lineId(row)}
+              title="change {row.of}"
+              aria-label="change {row.of}"
+              onclick={() => (open = lineId(row))}>{row.op}</button
+            >{:else}<span class="sign">{row.op}</span>{/if}
+          {@render field(row.field)}
+        </span>
+        <span class="value"
+          ><FileValue
+            what={row.of}
+            value={shown
+              ? { html: shown.point.valueHtml }
+              : { waitsFor: row.waitsFor.map((name) => qLabel(name)) }}
+          /></span
+        >
+        <span class="margin" class:neg={shown && !shown.point.isMet}
+          >{@html shown?.point.marginHtml ?? ''}</span
+        >
+        {#if row.kind}
+          {@const { path, isCritical } = row.kind}
+          <label class="critical" title="critical"
+            ><input
+              type="checkbox"
+              checked={isCritical}
+              aria-label="{row.of} is critical"
+              onchange={(e) =>
+                onChange(
+                  sheetFile.setKey(file, path, e.currentTarget.checked ? 'critical' : 'advisory'),
+                )}
+            /></label
+          >
+        {/if}
+        {#if shown?.isElsewhere}
+          <span class="note" data-worst
+            >at {@html result!.worst!.whereHtml}<span class="own"
+              >{@html result!.atDesign.valueHtml} at the design point</span
+            ></span
+          >
+        {:else if result?.worst}
+          <span class="note" class:neg={!result.worst.isMet} data-worst
+            >worst {@html result.worst.marginHtml} at {@html result.worst.whereHtml}</span
+          >
+        {/if}
+        {@render below(row.field.id)}
+        {#if row.field.id !== id}{@render below(id)}{/if}
+      </div>
+    {/if}
+  {/each}
+  <div class="new">
+    <SheetLine
+      {file}
+      reader={rows.reader}
+      kind="requirement"
+      id={NEW}
+      {names}
+      label="new requirement"
+      example="gain >= 40 dB"
+      {onChange}
+      onAccepted={(line) => goOn(NEW, line)}
+    />
+  </div>
+</div>
+
+<style>
+  .heads {
+    margin: 0;
+    font: var(--t-note);
+    text-align: right;
+    color: var(--muted);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-height: 1.75rem;
+    padding: var(--s-0) 0;
+    border-top: 1px solid var(--rule);
+  }
+  .requirement {
+    display: grid;
+    grid-template-columns:
+      1rem minmax(3rem, 1fr) auto minmax(4.5rem, 1fr) minmax(3.75rem, auto)
+      1.5rem;
+    column-gap: var(--s-2);
+  }
+  .row:first-child {
+    border-top: 0;
+  }
+  .link {
+    padding: 0;
+    font: inherit;
+    text-align: left;
+    color: var(--accent);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+    /* Below the descenders, so an underscore in a name stays visible. */
+    text-underline-offset: 0.3em;
+  }
+  .name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .limit {
+    display: grid;
+    /* The fields stand under each other, also beside a long unit. */
+    grid-template-columns: auto 8.25rem;
+    align-items: center;
+  }
+  /* The sign is the only way to the text of a requirement, so it is as large as a field. */
+  .sign {
+    min-width: 1.5rem;
+    height: var(--h-field);
+    line-height: var(--h-field);
+    text-align: center;
+  }
+  .value,
+  .margin {
+    text-align: right;
+  }
+  .margin {
+    font: var(--t-value);
+    font-size: calc(0.8125rem * var(--text-scale));
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .margin.neg,
+  .note.neg {
+    color: var(--fail);
+  }
+  .critical {
+    justify-self: end;
+    line-height: 1;
+  }
+  .critical input {
+    margin: 0;
+  }
+  .note {
+    grid-column: 2 / 6;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    column-gap: var(--s-3);
+    font-size: calc(0.75rem * var(--text-scale));
+    text-align: right;
+    color: var(--muted);
+  }
+  .new {
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: var(--s-2);
+  }
+
+  /* On a phone the result and its margin stand under the name and the limit. */
+  @container (width < 30rem) {
+    .requirement {
+      grid-template-columns: 1rem minmax(0, 1fr) auto 1.5rem;
+    }
+    .limit {
+      grid-template-columns: auto auto;
+    }
+    .requirement .value {
+      grid-area: 2 / 2;
+      text-align: left;
+    }
+    .requirement .margin {
+      grid-area: 2 / 3;
+    }
+    .requirement .critical {
+      grid-area: 1 / 4;
+    }
+    .requirement .note {
+      grid-column: 2 / 4;
+    }
+  }
+</style>

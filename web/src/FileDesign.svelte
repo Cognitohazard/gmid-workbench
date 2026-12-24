@@ -3,12 +3,13 @@
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
   import { GROUND, nodeVoltageName, quantityLabel, sheetFile } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
-  import Equation from './Equation.svelte';
+  import Equations from './Equations.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
   import type { FileHost } from './fileHost.svelte';
   import {
+    ELEMENT_WORDS,
     idOf,
     nodeName,
     setByOptions,
@@ -16,11 +17,16 @@
     type FieldView,
     type FileRows,
     type OutsideRow,
+    type RequirementResult,
+    type RequirementRow,
     type TransistorRow,
   } from './filerows';
   import { escapeHtml, qLabel } from './labels';
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
+  import Requirements from './Requirements.svelte';
+  import type { ValueFor } from './sheetnames';
+  import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
 
   let {
@@ -28,12 +34,20 @@
     rows,
     before,
     after,
+    valueFor = () => undefined,
+    resultFor = () => undefined,
+    onGo,
   }: {
     host: FileHost;
     rows: FileRows;
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
+    /** The numbers of the design. Without them the places of the numbers are hatched. */
+    valueFor?: ValueFor;
+    resultFor?: (row: RequirementRow) => RequirementResult | undefined;
+    /** Brings a field or a row into view, by its id. */
+    onGo: (id: string) => void;
   } = $props();
 
   type Path = sheetFile.EntryPath;
@@ -45,6 +59,16 @@
       .concat(nodeName(GROUND))
       .filter((n, i, all) => all.indexOf(n) === i),
   );
+
+  /** Puts a name into the line that has the cursor, or opens the form of what has this name. */
+  function takeName(inLine: string, id: string): void {
+    if (insertName(inLine)) return;
+    editing = editing === id ? undefined : id;
+  }
+  /** Leaves the cursor in the line that takes the name. */
+  function keepCursor(e: PointerEvent): void {
+    if (isLineOpen()) e.preventDefault();
+  }
 
   /** The row whose form is open, by its id, or the list that gets a new part. */
   let editing = $state<string>();
@@ -63,12 +87,6 @@
   const TYPES = [
     ['n', 'n-channel'],
     ['p', 'p-channel'],
-  ] as const;
-  const KINDS = [
-    ['R', 'resistor'],
-    ['C', 'capacitor'],
-    ['I', 'current source'],
-    ['V', 'voltage source'],
   ] as const;
 
   const transistorFields = (t: Partial<Record<string, unknown>>): PartField[] => [
@@ -175,18 +193,20 @@
     />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
   >{/snippet}
 
-{#snippet nameButton(id: string, nameHtml: string, title: string)}<button
+<!-- `inLine` is the name as an expression writes it. -->
+{#snippet nameButton(id: string, nameHtml: string, title: string, inLine: string)}<button
     type="button"
     class="name"
     {title}
     aria-expanded={editing === id}
-    onclick={() => (editing = editing === id ? undefined : id)}>{@html nameHtml}</button
+    onpointerdown={keepCursor}
+    onclick={() => takeName(inLine, id)}>{@html nameHtml}</button
   >{/snippet}
 
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
   <div class="row trow" data-row={id}>
-    {@render nameButton(id, escapeHtml(row.name), row.circuit)}
+    {@render nameButton(id, escapeHtml(row.name), row.circuit, `${row.name}.`)}
     <span class="length"
       ><span class="narrow">L</span>
       {#if typeof row.length === 'string'}<span class="tie">as {row.length}</span
@@ -266,6 +286,7 @@
           id,
           `${escapeHtml(row.word)}${row.nameHtml ? ` ${row.nameHtml}` : ''}`,
           row.part ? `${row.part} in the netlist` : 'Type another word',
+          row.part ?? nodeVoltageName(String(row.path[1])),
         )}
       {:else}<span class="name plain">{row.word}</span>{/if}
       <span class="ends">{row.between}</span>
@@ -308,54 +329,11 @@
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
       <h3>Requirements</h3>
-      {#each rows.requirements as row (idOf(row.path))}
-        <div class="row rrow" data-row={idOf(row.path)}>
-          <span class="g und" aria-hidden="true">?</span>
-          <span class="rname">{@html row.nameHtml}</span>
-          <span class="op">{row.op}</span>
-          {@render field(row.field)}
-          <span class="value"><FileValue what="The result" value={undefined} /></span>
-          {#if row.kind}
-            {@const { path, isCritical } = row.kind}
-            <label class="critical" title="critical"
-              ><input
-                type="checkbox"
-                checked={isCritical}
-                aria-label="critical"
-                onchange={(e) =>
-                  make(
-                    sheetFile.setKey(file, path, e.currentTarget.checked ? 'critical' : 'advisory'),
-                  )}
-              /></label
-            >
-          {/if}
-          {@render below(row.field.id)}
-          {@render below(idOf(row.path), row.field.id === idOf(row.path))}
-        </div>
-      {/each}
+      <Requirements {file} {rows} {field} {below} {valueFor} {resultFor} onChange={make} {onGo} />
     </section>
     <section class="equations" aria-label="Equations">
       <h3>Equations</h3>
-      {#each rows.equations as row (idOf(row.path))}
-        <div class="row erow" data-row={idOf(row.path)}>
-          <span class="equation"
-            ><span class="ename">{@html qLabel(row.name)}</span> =
-            <Equation expr={sheetFile.withJoinedNames(row.expr)} /></span
-          >
-          <span class="value"><FileValue what={row.name} value={undefined} /></span>
-          {@render below(idOf(row.path))}
-        </div>
-      {/each}
-      {#if rows.values.length}
-        <h4>Other values</h4>
-        {#each rows.values as view (view.id)}
-          <div class="row vrow" data-row={idOf(view.path.slice(0, 2))}>
-            <span class="ename">{@html view.labelHtml}</span>
-            {@render field(view)}
-            {@render below(view.id)}
-          </div>
-        {/each}
-      {/if}
+      <Equations {file} {rows} {field} {below} {valueFor} onChange={make} />
     </section>
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
@@ -428,7 +406,7 @@
           {@const id = `node.${row.name}`}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
           <div class="row nrow" data-row={id}>
-            {@render nameButton(id, escapeHtml(row.name), 'Rename')}
+            {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
               <span class="value"
@@ -473,7 +451,7 @@
         {#each rows.components as row (idOf(row.path))}
           {@const id = idOf(row.path)}
           <div class="row crow" data-row={id}>
-            {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove')}
+            {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove', row.name)}
             {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
               >{/if}
             <span class="gives">{row.between}</span>
@@ -501,7 +479,7 @@
             label="New component"
             fields={[
               { key: 'name', label: 'name', value: freeName('R') },
-              { key: 'kind', label: 'kind', value: 'R', options: KINDS },
+              { key: 'kind', label: 'kind', value: 'R', options: ELEMENT_WORDS },
               ...endFields(['', GROUND]),
               {
                 key: 'place',
@@ -589,11 +567,6 @@
     font-size: calc(0.8125rem * var(--text-scale));
     border-bottom: 1px solid var(--muted);
   }
-  h4 {
-    margin: var(--s-3) 0 0;
-    font: var(--t-head);
-    color: var(--muted);
-  }
   .tools {
     display: flex;
     justify-content: flex-end;
@@ -673,13 +646,6 @@
   .orow {
     grid-template-columns: minmax(8rem, 1.2fr) 7rem minmax(12rem, 2fr);
   }
-  .rrow {
-    grid-template-columns: 1rem minmax(4rem, 1fr) 1rem minmax(8rem, auto) minmax(4rem, 1fr) 1rem;
-  }
-  .erow,
-  .vrow {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
   .nrow {
     grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
   }
@@ -716,7 +682,6 @@
   .tie,
   .ends,
   .unit,
-  .op,
   .gives {
     color: var(--muted);
   }
@@ -734,9 +699,6 @@
   .ends {
     display: block;
     font: var(--t-note);
-  }
-  .critical input {
-    margin: 0;
   }
   .narrow {
     display: none;

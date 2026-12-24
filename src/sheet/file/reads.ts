@@ -1,0 +1,297 @@
+// What the lines of a sheet read. The designer types a requirement and an equation as a line, and this
+// gives the names that such a line can read, the first mistake in it, and the names that no line defines
+// yet.
+//
+// A designer writes a design from the top down: first `T0 = beta*A_ea`, and then `beta` and `A_ea`. So a
+// new name is no mistake. It is left to set, and it has a place among the equations at once.
+//
+// Pure; zero DOM.
+
+import { isAlike, mistakeIn, namesOn, nearName, type Mistake } from '../../expr/typing';
+import { unitSpelling, type UnitClash, type UnitRead } from '../../expr/units';
+import { nodeOfName, nodeVoltageName } from '../../expr';
+import { CONSTANTS } from '../../constants';
+import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
+import { spellUnit } from '../../units';
+import { nodesIn } from '../flat';
+import { membersOf, namesProvided, type LinedSheet } from '../lines';
+import { DEVICE_NAMES, IDENTIFIER, PROVIDE_SEP } from '../types';
+import { unitsOfExpression } from '../units';
+import { at, entryOf, listOf, namesIn } from './entries';
+import { fieldsOf, ownName } from './fields';
+import { expressionsOf, type FileEquation, type FileParam, type FileSheet } from './form';
+import { withDots, withJoinedNames } from './names';
+import { readSheet } from './read';
+import { readEquation, readRequirement, readTyped } from './typed';
+
+/** A name that a line can read. */
+export interface ReadableName {
+  /** As the line writes it: `Rout`, `M1.gm`, `V(out)`. */
+  readonly name: string;
+  readonly of: 'value' | 'quantity' | 'node' | 'constant';
+}
+
+/** A name that a line reads and nothing defines. */
+export interface MissingName {
+  readonly name: string;
+  /** Its place in the list of equations: the index that an equation of this name gets there. */
+  readonly index: number;
+  /** The name that was probably meant, if there is one. */
+  readonly near?: string;
+}
+
+export type LineKind = 'requirement' | 'equation';
+
+/** What reads the typed lines of one sheet. */
+export interface LineReader {
+  /** Every name that a line of this kind can read, without the names that a typed number gets from its
+   *  field, because the screen never shows those. */
+  names(of: LineKind): readonly ReadableName[];
+  /** The unit of a name, or undefined where it is not known. */
+  unitOf(name: string): string | undefined;
+  /** The first mistake of a line. Undefined for a line that can be read, and for a text that is no line
+   *  of this kind, because `typeEquation` and `typeRequirement` say what is wrong with that one. */
+  mistakeIn(line: string, of: LineKind): Mistake | undefined;
+  /** The names that nothing defines, in the order in which their lines stand. */
+  readonly missing: readonly MissingName[];
+  /** What an expression waits for, directly or through equations: the names that nothing defines, the
+   *  values that are left to set, and the equations with a mistake. */
+  waitsFor(expr: string): readonly string[];
+}
+
+/** The quantities that equations read most, which a list shows first. */
+const FIRST_QUANTITIES = ['ro', 'gds', 'gm', 'gm_id', 'id', 'cgg', 'W'];
+/** The quantities of a transistor. The width of its table is no quantity of the transistor. */
+const OFFERED: readonly string[] = [
+  ...new Set([
+    ...FIRST_QUANTITIES,
+    ...[...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => q.key).filter((k) => k !== 'w'),
+  ]),
+];
+const HEADROOM = 'headroom';
+
+/** The parts of a line that are expressions, with the place of each one in the line. */
+function expressionsIn(line: string, of: LineKind): { text: string; from: number }[] {
+  const read = of === 'equation' ? readEquation(line) : readRequirement(line);
+  if ('refused' in read) return [];
+  const start = line.length - line.trimStart().length;
+  const sides = 'expr' in read ? [read.expr] : [read.lhs, read.limit];
+  return sides.flatMap((text) => {
+    if (!text || isNumber(text)) return [];
+    const isFirst = !('expr' in read) && line.startsWith(text, start);
+    return [{ text, from: isFirst ? start : line.trimEnd().length - text.length }];
+  });
+}
+
+/** Whether a side of a line is a number, or a number in a unit that nobody knows. */
+const isNumber = (text: string): boolean => !('expression' in readTyped(text));
+
+const spelled = (u: UnitRead): string => spellUnit(unitSpelling(u)) || 'a pure number';
+
+/** Two units that don't fit, in a few words: `V plus A`. */
+function clashWords({ how, left, right, fn }: UnitClash): string {
+  const [a, b] = [spelled(left), spelled(right)];
+  switch (how) {
+    case 'add':
+      return `${a} plus ${b}`;
+    case 'subtract':
+      return `${a} minus ${b}`;
+    case 'compare':
+      return `${a} compared with ${b}`;
+    case 'parallel':
+      return `${a} in parallel with ${b}`;
+    case 'choose':
+      return `${a} or ${b}`;
+    case 'pass':
+      return `${fn} takes ${b}, not ${a}`;
+  }
+}
+
+/** Reads the lines of a sheet. `lines` are those of the reader (`readSheet`), if they are there already. */
+export function lineReader(
+  file: FileSheet,
+  lines: LinedSheet | undefined = readSheet(file).lines,
+): LineReader {
+  const own = new Set(
+    fieldsOf(file).flatMap(({ path, field }) =>
+      path[0] === 'elements' ? [] : (ownName(file, path, field) ?? []),
+    ),
+  );
+  const values = namesIn(file, 'value').filter((n) => typeof n === 'string');
+  const parts = new Set(namesIn(file, 'part'));
+  const nodes = lines ? nodesIn(lines) : new Set<string>();
+  const transistors = listOf(file, 'transistors').map((t) => String(t.name));
+  const blocks = (lines ? membersOf(lines) : []).filter((m) => !transistors.includes(m.name));
+
+  const readable: readonly ReadableName[] = [
+    ...values.map((name) => ({ name, of: 'value' }) as const),
+    ...[
+      ...transistors.flatMap((t) => OFFERED.map((q) => `${t}.${q}`)),
+      ...blocks.flatMap(namesProvided).map(withDots),
+    ].map((name) => ({ name, of: 'quantity' }) as const),
+    ...[...nodes].map((n) => ({ name: nodeVoltageName(n), of: 'node' }) as const),
+    ...Object.keys(CONSTANTS).map((name) => ({ name, of: 'constant' }) as const),
+  ];
+  const offered = readable.filter(({ name }) => !own.has(name));
+  const known = new Set([
+    ...readable.map((n) => n.name),
+    ...transistors.flatMap((t) => [...DEVICE_NAMES].map((q) => `${t}.${q}`)),
+  ]);
+  /** The requirement of the headroom is a line, and no value of the sheet. */
+  const headroom = [
+    ...(values.includes(HEADROOM) ? [] : [HEADROOM]),
+    ...transistors.map((t) => `${t}.${HEADROOM}`),
+  ];
+
+  /** The names that a word can be another spelling of. A value `Q` can stand beside the constant `q`, and
+   *  a value `vout` beside the node `VOUT`. */
+  const likely = [...known].filter(
+    (n) => nodeOfName(n) === undefined && (n.length > 1 || values.includes(n)),
+  );
+  /** Whether a line can read `name` before a line defines it. */
+  function isNew(name: string): boolean {
+    const [part, ...quantity] = name.split('.');
+    // A block whose sheet is not there can have every name.
+    if (quantity.length) return blocks.some((b) => b.name === part && !namesProvided(b).length);
+    return (
+      IDENTIFIER.test(name) &&
+      !name.includes(PROVIDE_SEP) &&
+      !parts.has(name) &&
+      !nodes.has(name) &&
+      !likely.some((n) => isAlike(n, name))
+    );
+  }
+
+  function unitOf(name: string): string | undefined {
+    const { unit } = lines ? unitsOfExpression(lines, withJoinedNames(name)) : {};
+    return unit && !unit.unstated.length ? unitSpelling(unit) : undefined;
+  }
+
+  /** The mistake of an expression, with a name of a part that has no such quantity told apart. */
+  function mistakeOf(expr: string, names: readonly string[]): Mistake | undefined {
+    const found = mistakeIn(expr, names, unitOf, isNew);
+    if (!found) {
+      const clash = lines && unitsOfExpression(lines, withJoinedNames(expr)).clash;
+      return clash && { kind: 'units', at: [], word: clashWords(clash), fixes: [] };
+    }
+    if (found.kind !== 'unknown-name') return found;
+    const [part, ...quantity] = found.word.split('.');
+    if (!parts.has(part)) return found;
+    if (quantity.length) return { ...found, kind: 'unknown-quantity' };
+    const example = offered.find((n) => n.name.startsWith(`${part}.`))?.name;
+    return example === undefined ? found : { ...found, kind: 'part', word: example, fixes: [] };
+  }
+
+  const places = placesOf(file, known, isNew);
+  const missing = places.map((m) => ({
+    ...m,
+    near: nearName(
+      m.name,
+      offered.flatMap(({ name, of }) => (of === 'constant' ? [] : [name])),
+    ),
+  }));
+
+  function firstMistake(line: string, of: LineKind): Mistake | undefined {
+    const names = [...known, ...(of === 'requirement' ? headroom : [])];
+    for (const { text, from } of expressionsIn(line, of)) {
+      const found = mistakeOf(text, names);
+      if (!found) continue;
+      const [before, after] = [line.slice(0, from), line.slice(from + text.length)];
+      return {
+        ...found,
+        at: found.at.map((s) => ({ from: s.from + from, to: s.to + from })),
+        fixes: found.fixes.map((f) => ({
+          line: before + f.line + after,
+          // A number without its unit says little beside the line, so this gives the expression.
+          use: found.kind === 'unit' ? f.line : f.use,
+        })),
+      };
+    }
+    return undefined;
+  }
+
+  const waits = new Map<string, readonly string[]>();
+  function waitsFor(expr: string): readonly string[] {
+    return [...new Set(namesOn(expr, known).flatMap(waitsOf))];
+  }
+  /** What the value of one name waits for. */
+  function waitsOf(name: string): readonly string[] {
+    const found = waits.get(name);
+    if (found) return found;
+    waits.set(name, []); // what an equation that reads itself finds
+    const definition = entryOf(file, 'value', name);
+    const entry = (definition ? at(file, definition) : {}) as Partial<FileParam & FileEquation>;
+    const { value, expr } = entry;
+    const isWrong = expr !== undefined && firstMistake(`${name} = ${expr}`, 'equation');
+    const isOpen = definition?.[0] === 'params' && value === undefined;
+    const own = isWrong || isOpen || places.some((m) => m.name === name);
+    waits.set(name, own ? [name] : waitsFor(String(expr ?? value ?? '')));
+    return waits.get(name)!;
+  }
+
+  return {
+    names: (of) =>
+      of === 'equation'
+        ? offered
+        : [...headroom.map((name) => ({ name, of: 'quantity' }) as const), ...offered],
+    unitOf,
+    mistakeIn: firstMistake,
+    missing,
+    waitsFor,
+  };
+}
+
+/**
+ * The names that nothing defines, each with its place among the equations: under the equation that reads
+ * it first, after what that equation reads before it. So `T0 = beta*A_ea` has `beta` and `A_ea` under
+ * it, in this order, and a line stays where it is when another one is filled in. What a requirement reads
+ * comes before what an equation reads.
+ */
+function placesOf(
+  file: FileSheet,
+  known: ReadonlySet<string>,
+  isNew: (name: string) => boolean,
+): MissingName[] {
+  const equations = listOf(file, 'equations');
+  const indexOf = new Map(equations.map(({ name }, i) => [name, i]));
+  const readsIn = (expressions: readonly unknown[]): string[] => [
+    ...new Set(expressions.flatMap((e) => (typeof e === 'string' ? namesOn(e, known) : []))),
+  ];
+  const reads = equations.map(({ expr }) => readsIn([expr]));
+
+  const ends: number[] = [];
+  /** The last equation of what the equation `i` reads, directly or through others. */
+  function endOf(i: number): number {
+    if (ends[i] === undefined) {
+      ends[i] = i;
+      for (const name of reads[i]) {
+        const at = indexOf.get(name);
+        if (at !== undefined && at > i) ends[i] = Math.max(ends[i], endOf(at));
+      }
+    }
+    return ends[i];
+  }
+
+  const found = new Map<string, { name: string; after: number; by: number }>();
+  const place = (names: readonly string[], by: number): void => {
+    let after = by;
+    for (const name of names) {
+      const at = indexOf.get(name);
+      if (at !== undefined && at > by) after = Math.max(after, endOf(at));
+      else if (!known.has(name) && !found.has(name) && isNew(name) && !name.includes('.'))
+        found.set(name, { name, after, by });
+    }
+  };
+  const { equations: _, ...rest } = file;
+  place(
+    readsIn([
+      ...listOf(file, 'checks').flatMap(({ lhs, rhs }) => [lhs, rhs]),
+      ...expressionsOf(rest),
+    ]),
+    -1,
+  );
+  reads.forEach(place);
+  return [...found.values()]
+    .sort((a, b) => a.after - b.after || b.by - a.by)
+    .map(({ name, after }) => ({ name, index: after + 1 }));
+}

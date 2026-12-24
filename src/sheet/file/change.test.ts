@@ -7,6 +7,7 @@ import {
   add,
   remove,
   rename,
+  replaceMissing,
   setKey,
   typeEquation,
   typeRequirement,
@@ -268,7 +269,27 @@ describe('typing a value', () => {
     expect(refused(typeValue(file, ['params', 0, 'range', 'min'], '1 V'))).toBe(
       '1 V is not a number in m.',
     );
-    expect(refused(typeValue(file, ['params', 0, 'value'], '2*Lmin'))).toMatch(/takes a number/);
+    expect(refused(typeValue(low, ['params', 0, 'value'], '2*Lmin'))).toMatch(/takes a number/);
+  });
+
+  it('makes a choice an equation when an expression is typed, and removes one that nothing reads', () => {
+    const file = sheet({
+      params: [
+        { name: 'CL', owner: 'choice', value: 1e-11, unit: 'F' },
+        { name: 'SR', owner: 'choice', value: 1e7, unit: 'V/s' },
+      ],
+      equations: [{ name: 'I_tail', expr: 'SR*CL' }],
+    });
+    const change = typeValue(file, ['params', 0, 'value'], '2*Cpar');
+    expect(change).toMatchObject({ path: ['equations', 1] });
+    expect(made(change)).toMatchObject({
+      params: [{ name: 'SR' }],
+      equations: [{ name: 'I_tail' }, { name: 'CL', expr: '2*Cpar' }],
+    });
+    const cleared = made(typeValue(file, ['params', 1, 'value'], ''));
+    expect(cleared.params).toEqual([file.params![0], { name: 'SR', owner: 'choice', unit: 'V/s' }]);
+    const alone = made(remove(file, ['equations', 0]));
+    expect(made(typeValue(alone, ['params', 1, 'value'], '')).params).toEqual([file.params![0]]);
   });
 
   it('drops the value that was found when another one is typed', () => {
@@ -478,6 +499,32 @@ describe('a line', () => {
     expect(next.equations![1]).toEqual({ name: 'R1', expr: 'V_ref/I_div', unit: 'ohm' });
     const set = made(typeValue(open, ['elements', 0, 'value'], '1k'));
     expect(refused(typeEquation(set, 'R1 = V_ref/I_div'))).toBe('R1 is defined already.');
+  });
+
+  it('puts a new equation under the one that reads it', () => {
+    const lines = ['T0 = beta*A_ea', 'PM = 180 - x', 'A_ea = 2*G', 'gain = 3*x', 'beta = R2/R1'];
+    const next = lines.reduce((f, line) => made(typeEquation(f, line)), sheet({}));
+    expect(next.equations!.map((e) => e.name)).toEqual(['T0', 'beta', 'A_ea', 'PM', 'gain']);
+  });
+
+  it('renames an equation everywhere when only its name changes', () => {
+    const next = made(typeRequirement(made(typeEquation(file, 'A_ea = 2*x')), 'A_ea >= 40'));
+    const renamed = made(typeEquation(next, 'A1 = 2*x', ['equations', 1]));
+    expect(renamed.equations).toMatchObject([{ expr: 'beta*A1' }, { name: 'A1', expr: '2*x' }]);
+    expect(renamed.checks).toMatchObject([{ lhs: 'A1' }]);
+    // With another expression it is another equation, so T0 still reads A_ea.
+    const other = made(typeEquation(next, 'A1 = 3*x', ['equations', 1]));
+    expect(other.equations).toMatchObject([{ expr: 'beta*A_ea' }, { name: 'A1', expr: '3*x' }]);
+    for (const line of ['T0 = 2*x', 'T0 = 3*x'])
+      expect(refused(typeEquation(next, line, ['equations', 1]))).toBe('T0 is defined already.');
+  });
+
+  it('puts another name in place of one that nothing defines', () => {
+    const next = made(typeRequirement(made(typeEquation(file, 'a = Aea + 1')), 'Aea >= 40'));
+    const meant = made(replaceMissing(next, 'Aea', 'A_ea'));
+    expect(meant.equations).toMatchObject([{ expr: 'beta*A_ea' }, { expr: 'A_ea + 1' }]);
+    expect(meant.checks).toMatchObject([{ lhs: 'A_ea' }]);
+    expect(refused(replaceMissing(next, 'T0', 'A_ea'))).toBe('T0 is defined already.');
   });
 });
 

@@ -1,13 +1,16 @@
 // A line that a designer types, read while it is still a text: the names that complete the word at
 // the cursor, and the first mistake with its place and its corrections. Pure, deterministic, zero
 // DOM. The names that the line can read come in as a list, so nothing here knows a table or a
-// sheet. A name with a dot (`M1.gm`) is one word.
+// sheet. A name with a dot (`M1.gm`) is one word, and so is the voltage of a node, `V(out)`.
 
 import {
   functionNames,
   nameRefusal,
+  nodeOfName,
+  nodeVoltageName,
   parse,
   syntaxAt,
+  type ExprNode,
   type Refusal,
   type RefusedForm,
   type SyntaxProblem,
@@ -23,14 +26,16 @@ export interface TextSpan {
 
 interface Token extends TextSpan {
   readonly kind: 'number' | 'name' | 'sign';
+  /** Its characters. The voltage of a node has no spaces here, also where the line has some. */
   readonly text: string;
 }
 
 const NUMBER = String.raw`(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`;
 // The letters of a name above U+0080 are letters of an alphabet, so the minus sign U+2212 is a sign.
 const NAME = String.raw`[\p{L}_$][\p{L}\d_$]*(?:\.[\p{L}\d_$]*)*`;
+const VOLTAGE = String.raw`V\s*\(\s*([A-Za-z_]\w*)\s*\)`;
 const TOKEN = new RegExp(
-  `(${NUMBER})|(?!(?:and|or|not)\\b)(${NAME})|\\w+|\\|\\||&&|[<>=!]=|\\S`,
+  `(${NUMBER})|(?!(?:and|or|not)\\b)(${VOLTAGE}|${NAME})|\\w+|\\|\\||&&|[<>=!]=|\\S`,
   'gu',
 );
 
@@ -40,24 +45,42 @@ function tokensOf(line: string, known?: ReadonlySet<string>): Token[] {
   const out: Token[] = [];
   for (const m of line.matchAll(TOKEN)) {
     const kind = m[1] !== undefined ? 'number' : m[2] !== undefined ? 'name' : 'sign';
+    const word = m[3] === undefined ? m[0] : nodeVoltageName(m[3]);
     const to = m.index + m[0].length;
     const last = out.at(-1);
     if (kind === 'name' && last?.kind === 'number') {
       const text = line.slice(last.from, to);
       const problem = syntaxAt(text);
-      if (problem ? problem.refused && !known?.has(m[0]) : last.to === m.index) {
+      if (problem ? problem.refused && !known?.has(word) : last.to === m.index) {
         out[out.length - 1] = { kind: 'number', text, from: last.from, to };
         continue;
       }
     }
-    out.push({ kind, text: m[0], from: m.index, to });
+    out.push({ kind, text: word, from: m.index, to });
   }
   return out;
 }
 
+/** The names of quantities on a line, each one time in the order of the line. A name before a bracket
+ *  is one only where `known` has it, because any other is a call. */
+export function namesOn(line: string, known: ReadonlySet<string>): string[] {
+  const tokens = tokensOf(line, known);
+  const functions = functionNames();
+  const isName = ({ kind, text }: Token, i: number): boolean =>
+    kind === 'name' &&
+    (known.has(text) || (tokens[i + 1]?.text !== '(' && !functions.includes(text)));
+  return [...new Set(tokens.filter(isName).map((t) => t.text))];
+}
+
+/** A name as a designer types it: the voltage of a node also by the node alone. */
+const spoken = (name: string): string => nodeOfName(name) ?? name;
+
 /** A name without what a designer leaves out or writes in another way: `gmId`, `gm_id` and `gm.id`
  *  are alike. */
-const bare = (name: string): string => name.toLowerCase().replace(/[_.]/g, '');
+const bare = (name: string): string => spoken(name).toLowerCase().replace(/[_.]/g, '');
+
+/** Whether two names differ only in case, `_` or `.`, as `M1_gm` and `M1.gm` do. */
+export const isAlike = (a: string, b: string): boolean => bare(a) === bare(b);
 
 // --- the list at the cursor --------------------------------------------------
 
@@ -67,17 +90,30 @@ export interface Completions {
   readonly names: readonly string[];
 }
 
+/** The voltage of a node with its bracket still open, or closed. */
+const OPEN_VOLTAGE = /(?<![\p{L}\d_$.])(V\s*\(\s*)[A-Za-z_]?\w*\s*\)?/gu;
+
 /**
  * The names that start as the word before the cursor does. None before the second letter of a word,
- * unless the word has a dot: after `M8.` every name of M8 fits. A name that is typed in full comes
- * first, then the others in the order of `names`, and a name that only fits without its `_` or its
- * dot (`gmid` for `gm_id`) comes after them.
+ * unless the word has a dot: after `M8.` every name of M8 fits. After `V(` every node fits, and a node
+ * is found by its own name too. A name that is typed in full comes first, then the others in the order
+ * of `names`, and a name that only fits without its `_` or its dot (`gmid` for `gm_id`) comes after
+ * them.
  */
 export function completionsAt(
   line: string,
   cursor: number,
   names: readonly string[],
 ): Completions | undefined {
+  const voltage = [...line.matchAll(OPEN_VOLTAGE)]
+    .map(({ index, 0: text, 1: start }) => ({ from: index, at: index + start.length, text }))
+    .find(({ from, at, text }) => at <= cursor && cursor <= from + text.replace(/\)$/, '').length);
+  if (voltage) {
+    const { from, at, text } = voltage;
+    const node = line.slice(at, cursor).trim().toLowerCase();
+    const found = names.filter((n) => nodeOfName(n)?.toLowerCase().startsWith(node));
+    return found.length ? { span: { from, to: from + text.length }, names: found } : undefined;
+  }
   const word = tokensOf(line).find((t) => t.kind === 'name' && t.from < cursor && cursor <= t.to);
   if (!word) return undefined;
   const typed = line.slice(word.from, cursor);
@@ -86,7 +122,7 @@ export function completionsAt(
   const rank = (name: string): number =>
     name === typed
       ? 0
-      : name.toLowerCase().startsWith(start)
+      : spoken(name).toLowerCase().startsWith(start)
         ? 1
         : !/[_.]/.test(typed) && bare(name).startsWith(start)
           ? 2
@@ -118,9 +154,17 @@ function lettersApart(a: string, b: string): number {
  * The one name of `names` that a wrong name can mean, or undefined where none or several can. A
  * name that differs only in case, `_` or `.` goes before one with a doubled letter, and that one
  * before a name that is one letter away, then two. A word of four letters or fewer allows one
- * letter, and one of two letters none, because most short names are that close to each other.
+ * letter, and one of two letters none, because most short names are that close to each other. After
+ * the dot of a part, such as `M1.gmm`, only the quantities of that part count.
  */
 export function meantName(wrong: string, names: readonly string[]): string | undefined {
+  const start = wrong.slice(0, wrong.lastIndexOf('.') + 1);
+  const quantities = start ? names.filter((n) => n.startsWith(start)) : [];
+  if (quantities.length) {
+    const [quantity, ...others] = [wrong, ...quantities].map((n) => n.slice(start.length));
+    const meant = meantName(quantity, others);
+    return meant === undefined ? undefined : start + meant;
+  }
   const w = bare(wrong);
   const single = (s: string): string => s.replace(/(.)\1+/g, '$1');
   const steps: ((name: string) => boolean)[] = [
@@ -136,6 +180,17 @@ export function meantName(wrong: string, names: readonly string[]): string | und
   return undefined;
 }
 
+/** The name of `names` that a new name was probably meant to be (meantName). None where the two start
+ *  with another letter or have other digits, because `p_out` and `R_out`, or `ro5` and `ro8`, are two
+ *  quantities. */
+export function nearName(name: string, names: readonly string[]): string | undefined {
+  const digits = (s: string): string => s.replace(/\D/g, '');
+  const isNear = (n: string): boolean =>
+    bare(n)[0] === bare(name)[0] && digits(spoken(n)) === digits(name);
+  const meant = meantName(name, names);
+  return meant !== undefined && isNear(meant) ? meant : undefined;
+}
+
 // --- the first mistake -------------------------------------------------------
 
 /** A corrected line, for a button. */
@@ -146,9 +201,17 @@ export interface Fix {
   readonly use: string;
 }
 
+/** The mistakes that only a line of a sheet can have (sheet/file/reads.ts):
+ *
+ *  - `unknown-quantity`: a transistor or a block without the quantity, such as `M1.gmm`;
+ *  - `part`: a transistor or a block without a quantity, where `word` is one that it has;
+ *  - `units`: units that don't fit, where `word` says which, such as `V plus A`. */
+export type MistakeOfLine = 'unknown-quantity' | 'part' | 'units';
+
 /** What keeps a line from being read: where, and each correction that is clear enough to offer. */
 export interface Mistake {
-  readonly kind: 'missing-times' | 'function-input' | 'unknown-name' | 'syntax' | RefusedForm;
+  readonly kind:
+    'missing-times' | 'function-input' | 'unknown-name' | 'syntax' | RefusedForm | MistakeOfLine;
   /** The parts of the line that the mistake is about. */
   readonly at: readonly TextSpan[];
   /** The text of the first part, or the parser's description of a fault of syntax. */
@@ -190,9 +253,30 @@ function rewritten(line: string, { at, to, refused, use }: Refusal, i: number): 
 /** The unit of a name as text, or undefined where it is not known. */
 type UnitOf = (name: string) => string | undefined;
 
+/** What the parser gives for a name with a dot. */
+interface Dotted {
+  readonly type: 'MemberExpression';
+  readonly object: Dotted | Extract<ExprNode, { type: 'Identifier' }>;
+  readonly property: { readonly name: string };
+}
+const dotted = (n: Dotted['object']): string =>
+  n.type === 'Identifier' ? n.name : `${dotted(n.object)}.${n.property.name}`;
+
+/** The tree of an expression in which `M1.gm` is one name. */
+function treeOf(expr: string): ExprNode {
+  const read = (part: unknown): unknown => {
+    if (Array.isArray(part)) return part.map(read);
+    if (typeof part !== 'object' || part === null) return part;
+    return (part as Partial<Dotted>).type === 'MemberExpression'
+      ? { type: 'Identifier', name: dotted(part as Dotted) }
+      : Object.fromEntries(Object.entries(part).map(([key, held]) => [key, read(held)]));
+  };
+  return read(parse(expr)) as ExprNode;
+}
+
 /** Why the units of an expression that parses refuse it. */
 const unitRefusal = (expr: string, unitOf: UnitOf): Refusal | undefined =>
-  readUnit(parse(expr), (name) => {
+  readUnit(treeOf(expr), (name) => {
     const unit = unitOf(name);
     return unit === undefined ? undefined : statedUnit(name, unit);
   }).refused;
@@ -296,7 +380,8 @@ function bracketed(line: string, tokens: readonly Token[], sign: number, unitOf:
 /**
  * The first mistake of a typed line that reads the quantities `names`, or undefined for a line whose
  * form and names the engine reads. `unitOf` gives the unit of a name, because `||` joins
- * resistances only.
+ * resistances only. `isNew` tells whether a name that is not in `names` can be one that the designer
+ * defines later, and is then no mistake.
  *
  * A place where a `*` is missing comes first, because the parser takes the two values there for two
  * expressions. Then come what the parser refuses, the names that nothing defines, and the units.
@@ -305,6 +390,7 @@ export function mistakeIn(
   line: string,
   names: readonly string[],
   unitOf: UnitOf = () => undefined,
+  isNew: (name: string) => boolean = () => false,
 ): Mistake | undefined {
   const known = new Set(names);
   const tokens = tokensOf(line, known);
@@ -361,7 +447,13 @@ export function mistakeIn(
   const twice = nameRefusal(line, (n) => known.has(n) && !Object.hasOwn(CONSTANTS, n));
   if (twice) return refusal(twice);
 
-  const first = tokens.findIndex((t) => t.kind === 'name' && !known.has(t.text) && !isFunction(t));
+  const first = tokens.findIndex(
+    (t, i) =>
+      t.kind === 'name' &&
+      !known.has(t.text) &&
+      !isFunction(t) &&
+      (tokens[i + 1]?.text === '(' || !isNew(t.text)),
+  );
   if (first >= 0) {
     const word = tokens[first].text;
     const at = tokens.filter((t) => t.text === word);

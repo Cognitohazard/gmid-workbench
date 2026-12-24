@@ -55,11 +55,4 @@
     font-size: calc(0.8125rem * var(--text-scale));
     white-space: nowrap;
   }
-  .hatch {
-    display: inline-block;
-    width: 3.625rem;
-    height: 0.6875rem;
-    vertical-align: middle;
-    background: repeating-linear-gradient(-45deg, var(--faint) 0 1px, transparent 1px 4px);
-  }
 </style>

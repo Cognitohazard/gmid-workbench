@@ -5035,7 +5035,7 @@
       hidden={tab !== 'design'}
       data-pane="design"
     >
-      {#if rows}<FileDesign {host} {rows} before={cornerControl} />{:else}
+      {#if rows}<FileDesign {host} {rows} before={cornerControl} onGo={goToField} />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button
             type="button"

@@ -1,6 +1,6 @@
 // The words for a mistake in a typed line, and the words on the buttons that correct it. A message
 // is one short sentence, because it stands under the field while the designer types.
-import { functionNames, type Fix, type Mistake, type TextSpan } from '@gmid/mostab-core';
+import { functionNames, mistakeIn, type Fix, type Mistake, type TextSpan } from '@gmid/mostab-core';
 import type { TypedName } from './ExpressionField.svelte';
 
 /** A message at a field: what is wrong, where, and the lines that a button puts in. */
@@ -9,7 +9,16 @@ export interface MistakeWords {
   readonly kind: string;
   readonly at: readonly TextSpan[];
   readonly text: string;
-  readonly fixes: readonly { readonly say: string; readonly line: string }[];
+  readonly fixes: readonly LineFix[];
+}
+
+/** A button of a message. */
+export interface LineFix {
+  readonly say: string;
+  /** The whole line that it puts in. */
+  readonly line: string;
+  /** Makes the correction at once, for one that is more than another line. */
+  readonly take?: () => void;
 }
 
 const TEXT: Readonly<Record<Mistake['kind'], (word: string) => string>> = {
@@ -29,6 +38,12 @@ const TEXT: Readonly<Record<Mistake['kind'], (word: string) => string>> = {
   capacitances: () => 'Capacitors in parallel add.',
   conductances: () => 'Conductances in parallel add.',
   'not-resistance': () => '|| is for resistances only.',
+  'unknown-quantity': (name) => {
+    const dot = name.lastIndexOf('.');
+    return `${name.slice(0, dot)} has no ${name.slice(dot + 1)}.`;
+  },
+  part: (name) => `${name.split('.')[0]} needs a quantity, such as ${name}.`,
+  units: (clash) => `${clash}.`,
 };
 
 /** A reason as a sentence. A name at its start keeps its letters. */
@@ -37,12 +52,42 @@ export const sentence = (why: string): string => `${why.replace(/^the /, 'The ')
 const buttonText = (kind: Mistake['kind'], fix: Fix): string =>
   kind === 'missing-times' ? 'add it' : `use ${fix.use}`;
 
-export const mistakeWords = (m: Mistake): MistakeWords => ({
+/** The words for a mistake. A line of a sheet can be a single number with its unit, so its message says
+ *  more of a unit elsewhere (`isLine`). */
+export const mistakeWords = (m: Mistake, isLine = false): MistakeWords => ({
   kind: m.kind,
   at: m.at,
-  text: TEXT[m.kind](m.word),
+  text:
+    isLine && m.kind === 'unit'
+      ? 'A unit stands only beside a single number.'
+      : TEXT[m.kind](m.word),
   fixes: m.fixes.map((f) => ({ say: buttonText(m.kind, f), line: f.line })),
 });
+
+/** The words for a text that is refused as a whole. */
+export const refusedWords = (text: string, fixes: readonly LineFix[] = []): MistakeWords => ({
+  kind: 'refused',
+  at: [],
+  text,
+  fixes,
+});
+
+/** What is wrong with an expression that is typed for a chart. `unitOf` gives the unit of a name, and
+ *  `refuse` the reason why an expression without a mistake can't be drawn. */
+export function expressionCheck(
+  names: readonly TypedName[],
+  unitOf: (name: string) => string | undefined,
+  refuse: (text: string) => string | undefined,
+): (text: string) => MistakeWords | undefined {
+  const quantities = names.flatMap((n) => (n.unavailable === undefined && !n.call ? n.name : []));
+  const reasons = new Map(names.map((n) => [n.name, n.unavailable]));
+  return (text) => {
+    const m = mistakeIn(text, quantities, unitOf);
+    const why = m ? m.kind === 'unknown-name' && reasons.get(m.word) : refuse(text);
+    if (why) return { ...refusedWords(sentence(why)), kind: m?.kind ?? 'refused', at: m?.at ?? [] };
+    return m && mistakeWords(m);
+  };
+}
 
 const FUNCTION_MEANINGS: Readonly<Record<string, string>> = {
   sqrt: 'square root',

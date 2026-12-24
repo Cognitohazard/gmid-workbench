@@ -53,6 +53,15 @@ describe('the names that complete the word at the cursor', () => {
     });
   });
 
+  it('are nodes after V(, and a node is found by its own name', () => {
+    const nodes = ['V(VOUT)', 'V(VFB)', 'V(net1)', 'VOS'];
+    const line = '2*V(VO)-1';
+    expect(completionsAt(line, 6, nodes)).toEqual({ span: { from: 2, to: 7 }, names: ['V(VOUT)'] });
+    expect(completionsAt('V(', 2, nodes)?.names).toEqual(['V(VOUT)', 'V(VFB)', 'V(net1)']);
+    expect(completionsAt('V(VFB)', 6, nodes)?.names).toEqual(['V(VFB)']);
+    expect(completionsAt('vo', 2, nodes)?.names).toEqual(['V(VOUT)', 'VOS']);
+  });
+
   it('are not offered in a number or after a sign', () => {
     expect(at('10k')).toBeUndefined();
     expect(at('gm/')).toBeUndefined();
@@ -69,6 +78,13 @@ describe('the name that a wrong one means', () => {
     ['gsd', 'gds'],
   ])('is, for %s, %s', (wrong, meant) => {
     expect(meantName(wrong, NAMES)).toBe(meant);
+  });
+
+  it('is one of the same part after its dot', () => {
+    const names = ['M1.gm', 'M1.gmb', 'M1.ro', 'M2.gm'];
+    expect(meantName('M1.gmm', names)).toBe('M1.gm');
+    expect(meantName('M1.gx', names)).toBeUndefined();
+    expect(meantName('MM1.gm', names)).toBe('M1.gm');
   });
 
   it('is not guessed where several names are as near, or none is', () => {

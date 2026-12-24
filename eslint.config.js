@@ -65,7 +65,12 @@ export default tseslint.config(
   {
     // .svelte components AND .svelte.ts rune modules are parsed by svelte-eslint-parser;
     // give it the TS parser for <script lang="ts"> blocks and TS module syntax.
-    files: ['web/src/**/*.svelte', 'web/src/**/*.svelte.ts', 'web/src/**/*.svelte.js'],
+    files: [
+      'web/src/**/*.svelte',
+      'web/src/**/*.svelte.ts',
+      'web/src/**/*.svelte.js',
+      'web/e2e/**/*.svelte',
+    ],
     languageOptions: {
       parserOptions: { parser: tseslint.parser },
     },
