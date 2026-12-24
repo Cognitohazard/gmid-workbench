@@ -18,6 +18,7 @@ import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from '.
 import { structureMessage } from './describe';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
+import { isOfPoint } from './relations';
 import {
   STRUCTURE,
   type Blocker,
@@ -541,17 +542,19 @@ export class Report {
     const out: Record<string, readonly Blocker[]> = {};
     for (const [name, from] of withheld) {
       if (from.isPart || seenFrom(from, path) !== STRUCTURE) continue;
-      // The table gives a transistor its gate voltage, and then every other quantity with its size. Where
-      // the sheet states the width, the size still waits for what the table is read at.
+      // A transistor is not calculated before its size is. What it has for each width needs only its
+      // operating point, and one with a stated width can wait for a voltage or its current alone.
       const { at, name: own } = tree.meaning(name, path);
-      const on = (ids: readonly string[]): Blocker[] => [
-        ...new Set(ids.flatMap((id) => blockers.get(id) ?? [])),
-      ];
-      const ofLine = (...quantities: string[]): Blocker[] =>
-        on(quantities.map((q) => `d:${at.path}${q}`));
-      const size = at.line && own !== 'vgs' ? ofLine('W') : on(tree.reads(name, path).ids);
-      const all = size.length || !at.line ? size : ofLine('L', 'vgs', 'vds', 'vsb');
-      if (all.length) out[name] = all;
+      const point = ['L', 'vgs', 'vds', 'vsb'];
+      const ids: readonly string[][] = at.line
+        ? [[own], isOfPoint(own) ? point : ['W'], [...point, 'id']].map((names) =>
+            names.map((q) => `d:${at.path}${q}`),
+          )
+        : [[...tree.reads(name, path).ids]];
+      const on = new Set(
+        ids.map((all) => all.flatMap((id) => blockers.get(id) ?? [])).find((b) => b.length),
+      );
+      if (on.size) out[name] = [...on];
     }
     return Object.keys(out).length ? { waitsFor: out } : {};
   }

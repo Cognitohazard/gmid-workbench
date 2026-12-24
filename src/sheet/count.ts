@@ -178,8 +178,26 @@ function countOf(
       open: new Set(openWith(certain)),
     },
     blockers: () => {
-      // The sheet with every statement that is missing, and without each one that is too many.
-      const complete = relations.filter((r) => !settled.isOver(r));
+      // The sheet with every statement that is missing, and without each one that is too many. A missing
+      // statement can be what gives a value to find, so it goes before the values that the tool finds.
+      const filled = left.map(({ at }): Relation => {
+        const place = places.find((r) => isSame(r.at!, at));
+        const absent = [...all.absent].find(([, other]) => other === at)?.[0];
+        const open = all.open.find(({ p, lv }) => isSame(placeOfValue(lv, p), at));
+        const node = [...all.empty].find(([, other]) => isSame(other, at))?.[0];
+        return (
+          place ??
+          relations.find((r) => r.id === absent) ?? {
+            id: `+:${at.sheet}${at.list}/${at.name}`,
+            reads: [open ? open.id : nodeId(node!)],
+            at,
+          }
+        );
+      });
+      const others = given.filter((r) => !finds.includes(r) && !filled.includes(r));
+      const inOrder = [...others, ...filled, ...finds];
+      const { isOver } = settledIn(inOrder);
+      const complete = inOrder.filter((r) => !isOver(r));
       const lacking = (isGone: (r: Relation) => boolean): Pick<OpenBlocker, 'open' | 'settled'> => {
         const open = new Set(openWith(complete.filter((r) => !isGone(r))));
         return { open, settled: new Set(unknowns.filter((u) => !open.has(u))) };
@@ -196,21 +214,23 @@ function countOf(
           netlist,
           ...lacking((r) => r.id === id),
         })),
-        ...left.map(({ at }) => ({
+        ...left.map(({ at }, i) => ({
           why: 'left' as const,
           at,
-          ...lacking((r) => (places.includes(r) ? isSame(r.at!, at) : all.absent.get(r.id) === at)),
+          ...lacking((r) => r === filled[i]),
         })),
         ...tooMany.map(({ one, conflict }) => ({
           why: 'many' as const,
           at: one.statements[0],
           ...lacking((r) => unsure.has(r) && conflict.includes(r)),
         })),
-        ...unpicked.map(({ id, at }) => ({
-          why: 'pick' as const,
-          at,
-          ...lacking((r) => r.id === `f:${id}`),
-        })),
+        ...unpicked
+          .filter(({ id }) => complete.some((r) => r.id === `f:${id}`))
+          .map(({ id, at }) => ({
+            why: 'pick' as const,
+            at,
+            ...lacking((r) => r.id === `f:${id}`),
+          })),
       ];
     },
   };

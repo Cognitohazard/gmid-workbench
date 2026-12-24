@@ -1276,18 +1276,21 @@ describe('a sheet with a statement too few or too many', () => {
     });
     const both = waiting({ params, transistors: changed('M5', 'gm_id').transistors });
     expect(rowsOf(both)).toEqual({
-      y: 'Not calculated, because W of M5 is left to set and no statement gives V(vb) a value.',
-      gate: 'Not calculated, because no statement gives V(vb) a value.',
+      y: 'Not calculated, because W of M5 and I_tail are left to set.',
+      gate: 'Not calculated, because W of M5 and I_tail are left to set.',
     });
     // The result has it for each name, those of a transistor included.
     const { waitsFor = {} } = calculated(both);
     const names = (of: string) =>
       waitsFor[of]?.map(({ why, at }) => [why, lineText(placeLine(at))]);
-    expect(names('M5__vgs')).toEqual([['pick', 'V(vb)']]);
-    expect(names('M1__gm')).toEqual([
+    expect(names('M5__vgs')).toEqual([
       ['left', 'W of M5'],
-      ['pick', 'V(vb)'],
+      ['left', 'I_tail'],
     ]);
+    // The current and gm/ID of M1 give its gm, whatever the size of M5 is.
+    expect(names('M1__gm')).toEqual([['left', 'I_tail']]);
+    const typed = waiting({ transistors: changed('M5', 'gm_id').transistors });
+    expect(calculated(typed).values['M1__gm']).toBeGreaterThan(0);
     expect(waitsFor['V(x)']).toBeUndefined();
   });
 
