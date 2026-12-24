@@ -283,6 +283,9 @@ export interface Rank {
   readonly rank: number;
   /** The rows that raised it, by index: the first maximal independent set in the order of the list. */
   readonly independent: number[];
+  /** What is left of each independent row without the pivots of the rows before it, with a pivot of its
+   *  own. The pivot is the constant only where no atom is left. */
+  readonly basis: readonly { readonly pivot: string; readonly row: Poly }[];
   /** Each other row, with the independent rows that it is a sum of, all by index. */
   readonly sums: { readonly row: number; readonly of: readonly number[] }[];
 }
@@ -315,14 +318,14 @@ export function rankOf(rows: readonly Poly[]): Rank {
       return;
     }
     let pivot = '';
-    let best = -1;
+    let best = 0;
     for (const [m, c] of row)
-      if (Math.abs(c) > best || (Math.abs(c) === best && m < pivot)) {
+      if (m !== '' && (Math.abs(c) > best || (Math.abs(c) === best && m < pivot))) {
         best = Math.abs(c);
         pivot = m;
       }
     basis.push({ pivot, row, from: from.set(i, 1) });
     independent.push(i);
   });
-  return { rank: basis.length, independent, sums };
+  return { rank: basis.length, independent, basis, sums };
 }

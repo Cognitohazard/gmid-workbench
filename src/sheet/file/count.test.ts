@@ -306,30 +306,30 @@ describe('the parts of a circuit', () => {
   });
 });
 
-describe('a small circuit with a typed current', () => {
-  type Drawn = [name: string, d: string, g: string, s: string, keys: object];
-  /** N-channel transistors between nodes, and resistors as `[from, to, value]`. */
-  const circuit = (
-    imposed: object,
-    drawn: Drawn[],
-    resistors: [string, string, number][] = [],
-  ) => ({
-    formatVersion: 3,
-    title: 'small circuit',
-    ports: ['vdd', 'g1', 'g2', 'g3', 's'],
-    imposed: { vdd: 1.8, ...imposed },
-    transistors: drawn.map(([name, d, g, s, keys]) => ({
-      ...{ name, type: 'n', d, g, s, b: 'gnd', L: 5e-7 },
-      ...keys,
-    })),
-    elements: resistors.map(([from, to, value], i) => ({
-      ...{ name: `R${i + 1}`, kind: 'R', between: [from, to], value },
-    })),
-    equations: [],
-    checks: [],
-  });
-  const POINT = { gm_id: 12, id: 2e-5 };
+type Drawn = [name: string, d: string, g: string, s: string, keys: object];
+/** N-channel transistors between nodes, and resistors as `[from, to, value]`. */
+const circuit = (
+  imposed: object,
+  drawn: Drawn[],
+  resistors: [string, string, string | number][] = [],
+) => ({
+  formatVersion: 3,
+  title: 'small circuit',
+  ports: ['vdd', 'g1', 'g2', 'g3', 's'],
+  imposed: { vdd: 1.8, ...imposed },
+  transistors: drawn.map(([name, d, g, s, keys]) => ({
+    ...{ name, type: 'n', d, g, s, b: 'gnd', L: 5e-7 },
+    ...keys,
+  })),
+  elements: resistors.map(([from, to, value], i) => ({
+    ...{ name: `R${i + 1}`, kind: 'R', between: [from, to], value },
+  })),
+  equations: [],
+  checks: [],
+});
+const POINT = { gm_id: 12, id: 2e-5 };
 
+describe('a small circuit with a typed current', () => {
   it('counts right in series with another transistor, a resistor or a tail', () => {
     const m1: Drawn = ['m1', 'x', 'g1', 'gnd', { W: 1e-6 }];
     const follower: Drawn = ['m1', 'vdd', 'g1', 'x', POINT];
@@ -375,5 +375,132 @@ describe('a small circuit with a typed current', () => {
     expect(countOf(file).left).toEqual(['imposed/s']);
     for (const left of ['V(s)', 'V(g1) - V(s)', 'm1.vgs', 'm1.vds', 'm1.vsb'])
       expect(countOf({ ...file, required: { [left]: 0.6 } }), left).toEqual(RIGHT);
+  });
+});
+
+describe('an equation that sets nothing', () => {
+  const below: Drawn = ['m1', 'x', 'g1', 'gnd', { W: 1e-6 }];
+  const series = (m2: object) => circuit({ g1: 0.6 }, [below, ['m2', 'vdd', 'g2', 'x', m2]]);
+  /** A follower on a resistor, whose value is a number or the param `RS`. */
+  const follower = (value: string | number, m1: object) => ({
+    ...circuit({}, [['m1', 'vdd', 'g1', 'x', m1]], [['x', 'gnd', value]]),
+    params: [{ name: 'RS', owner: 'choice', value: 1e4 }],
+  });
+  const withEquation = (file: object, [left, right]: [string, string]) =>
+    countOf({ ...file, required: { [left]: right } });
+
+  const ON_CURRENTS: [string, string][] = [
+    ['m1.id', 'm2.id'],
+    ['m1.id/m2.id', '1'],
+    ['ln(m1.id/m2.id)', '0'],
+    ['(m1.id - m2.id)*V(x)', '0'],
+    ['m1.id/both', '0.5'],
+    ['m1.id', '1.02*m2.id'],
+  ];
+  const ON_VOLTAGES: [string, string][] = [
+    ['V(x)', 'm1.id*RS'],
+    ['V(x)/RS', 'm1.id'],
+    ['V(x) - m1.id*RS', '0'],
+    ['V(vdd) - m1.vds', 'm1.id*RS'],
+    ['V(x)', '1.1*m1.id*RS'],
+  ];
+
+  it('is one too many by itself, whether it repeats a law of the circuit or contradicts it', () => {
+    const equations = [{ name: 'both', expr: 'm1.id + m2.id' }];
+    const right = { ...series(POINT), equations };
+    for (const [file, all] of [
+      [right, ON_CURRENTS],
+      [follower('RS', POINT), ON_VOLTAGES],
+    ] as const)
+      for (const equation of all)
+        expect(withEquation(file, equation), equation.join(' = ')).toEqual({
+          ...RIGHT,
+          tooMany: [[`required/${equation[0]}`]],
+        });
+  });
+
+  it('does not hide that a current is missing', () => {
+    const open = withEquation(series({ gm_id: 12 }), ['m1.id/m2.id', '1']);
+    expect(open.tooMany).toEqual([['required/m1.id/m2.id']]);
+    expect(open.left).toHaveLength(1);
+  });
+
+  it('names each number that can go instead, such as the value of a resistor', () => {
+    const equation: [string, string] = ['V(x)', 'm1.id*10k'];
+    const { tooMany } = withEquation(follower(1e4, POINT), equation);
+    expect(tooMany).toEqual([['required/V(x)', 'elements/R1/value']]);
+    expect(withEquation(follower('RS', POINT), equation).tooMany).toEqual([
+      ['required/V(x)', 'params/RS/value'],
+    ]);
+    const load = circuit({}, [['m1', 'x', 'g1', 'gnd', POINT]], [['vdd', 'x', 3e4]]);
+    expect(withEquation(load, ['V(vdd) - V(x)', 'm1.id*30k']).tooMany).toEqual([
+      ['required/V(vdd) - V(x)', 'elements/R1/value'],
+    ]);
+    expect(withEquation(load, ['(1.8 - V(x))/m1.id', '30k']).tooMany).toEqual([
+      ['required/(1.8 - V(x))/m1.id', 'elements/R1/value', 'imposed/vdd'],
+    ]);
+  });
+
+  it('is found in the sheet of a block and in the sheet around it', () => {
+    const { imposed: _, ...inner } = series(POINT);
+    const nodes = Object.fromEntries(inner.ports.map((port) => [port, port]));
+    const outer = (required: object, within: object) => ({
+      ...circuit({ g1: 0.6 }, []),
+      required,
+      blocks: [{ name: 'a', ref: 'inner', ports: nodes }],
+      sheets: [{ name: 'inner', sheet: { ...inner, required: within } }],
+    });
+    expect(countOf(outer({}, {}))).toEqual(RIGHT);
+    expect(countOf(outer({ 'a.m1.id/a.m2.id': 1 }, { 'm1.id/m2.id': 1 })).tooMany).toEqual([
+      ['sheets/inner/sheet/required/m1.id/m2.id'],
+      ['required/a.m1.id/a.m2.id'],
+    ]);
+  });
+
+  it('is not one that shares a current between two branches', () => {
+    const pair = (b: object) =>
+      circuit({ g1: 0.6 }, [
+        below,
+        ['a', 'vdd', 'g2', 'x', POINT],
+        ['b', 'vdd', 'g3', 'x', { gm_id: 12, ...b }],
+      ]);
+    expect(withEquation(pair({}), ['a.id/b.id', '1.02'])).toEqual(RIGHT);
+  });
+});
+
+describe('two transistors on one gate and one source', () => {
+  const pair = (a: object, b: object) =>
+    countOf({
+      ...circuit({ g1: 0.6 }, [
+        ['tail', 'x', 'g1', 'gnd', { W: 2e-6 }],
+        ['a', 'vdd', 'g2', 'x', a],
+        ['b', 'vdd', 'g2', 'x', b],
+      ]),
+      params: [{ name: 'L_b', owner: 'choice', range: { min: 2e-7, max: 2e-6 } }],
+    });
+  const { gm_id, id } = POINT;
+
+  it('have one V_GS, so a second gm/ID is one too many', () => {
+    expect(pair(POINT, { id })).toEqual(RIGHT);
+    const names = (b: object) => pair(POINT, b).tooMany.map((all) => all.sort());
+    const points = ['a/L', 'a/gm_id', 'b/L', 'b/gm_id'].map((at) => `transistors/${at}`);
+    expect(names(POINT)).toEqual([points]);
+    expect(names({ vgs: 0.6, id })).toEqual([[...points.slice(0, 2), 'transistors/b/vgs']]);
+  });
+
+  it('can have a second gm/ID that finds a length', () => {
+    expect(pair(POINT, { gm_id, id, L: 'L_b' })).toEqual(RIGHT);
+  });
+
+  it('get no drain voltage from a gm/ID', () => {
+    const file = circuit({ g1: 0.6, g2: 1.2 }, [
+      ['m1', 'x', 'g1', 'gnd', { gm_id, W: 1e-6 }],
+      ['m2', 'vdd', 'g2', 'x', { gm_id }],
+    ]);
+    const { tooMany, left } = countOf(file);
+    expect(tooMany.map((all) => all.sort())).toEqual([
+      ['imposed/g1', 'transistors/m1/L', 'transistors/m1/gm_id'],
+    ]);
+    expect(left).toEqual([]);
   });
 });

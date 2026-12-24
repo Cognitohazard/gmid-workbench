@@ -34,8 +34,8 @@ const LIBRARY: Readonly<Record<string, InLibrary>> = {
   'mirrors-bias/pmos-bias-reference': { notSet: ['V(vdd)'] },
   'mirrors-bias/pmos-cascode-bias': { notSet: ['V(vdd)'] },
   'multistage/class-ab-output-monticelli': { loops: { out: 'gn' } },
-  'multistage/fd-telescopic-ota': { tooMany: ['V(outn)'], noLoops: ['outn', 'outp'] },
-  'multistage/fd-two-stage-ota': { tooMany: ['V(outp)'], noLoops: ['outp', 'outn'] },
+  'multistage/fd-telescopic-ota': { tooMany: ['V(outp)'], noLoops: ['outn', 'outp'] },
+  'multistage/fd-two-stage-ota': { tooMany: ['V(outn)'], noLoops: ['outp', 'outn'] },
   'multistage/two-stage-cascode-comp-ota': { loops: { out: 'vinn' } },
   'multistage/two-stage-miller-ota': { loops: { out: 'vinn' } },
   'otas/current-mirror-ota': { loops: { out: 'vinn' } },
@@ -376,6 +376,37 @@ describe('the node voltages that a sheet types', () => {
 });
 
 describe('the values of a sheet', () => {
+  it('keeps a typed current where the condition of a searched voltage repeats a law', () => {
+    const convertedWith = (lhs: string, rhs: string) => {
+      const node = { name: 'V_s', value: 0.2, unit: 'V', min: 0.05, max: 1.7 };
+      const block = { ...part(), nodes: { d: 'vdd', g: 'in', s: 's', b: 'gnd' } };
+      const given = { ...block.params, V_ds: '1.8 - V_s' };
+      const { file, report } = convert(
+        old({
+          params: [
+            { name: 'I1', value: 2e-5, unit: 'A', role: 'choice' },
+            { name: 'RS', value: 1e4, unit: 'Ω', role: 'choice' },
+            { ...node, designConstraint: { lhs, rhs } },
+          ],
+          blocks: [{ ...block, params: given }],
+          elements: [{ name: 'R1', kind: 'R', between: ['s', 'gnd'], value: 'RS' }],
+          ports: ['in'],
+          levels: { vdd: '1.8' },
+        }),
+      );
+      expect(report.toSet).toEqual([]);
+      return [file!.transistors![0].id, file!.required];
+    };
+    for (const [lhs, rhs] of [
+      ['V_s', 'm__id*RS'],
+      ['V_s/RS', 'm__id'],
+      ['1.8 - V_s', '1.8 - m__id*RS'],
+    ])
+      expect(convertedWith(lhs, rhs), lhs).toEqual(['I1', undefined]);
+    // This one sets the current instead.
+    expect(convertedWith('V_s', '0.3')).toEqual([undefined, { 'V(s)': 0.3 }]);
+  });
+
   it('writes logic and the natural logarithm in words, and keeps resistances in parallel', () => {
     const said = (expr: string) =>
       convert(old({ equations: [{ name: 'x', expr }] })).file!.equations![0].expr;

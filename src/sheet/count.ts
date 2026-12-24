@@ -8,6 +8,7 @@
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
+import { repeatsOf } from './repeats';
 import {
   Relations,
   isOfPoint,
@@ -62,8 +63,10 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   const { order = keepFirst, last } = options;
   const all = new Relations(sheet);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
-  const said = distinct([...all.laws, ...all.algebra, ...statements]);
-  const conflicts: Relation[][] = [];
+  // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
+  const conflicts = repeatsOf(all);
+  const again = new Set(conflicts.map(([r]) => r));
+  const said = distinct([...all.laws, ...all.algebra, ...statements]).filter((r) => !again.has(r));
 
   // A statement can be a sum of others, such as the current of a tail and those of its two halves. The
   // matching can still find an unknown for it, so these go first.
@@ -126,7 +129,7 @@ const distinct = (relations: readonly Relation[]): Relation[] => {
 
 /** A form without the terms that only values with a number are in. A value alone stays, because it can
  *  be opened. */
-const unsettled = (form: Poly, fixed: ReadonlySet<string>): Poly =>
+const unsettled = (form: Poly, fixed: ReadonlyMap<string, number>): Poly =>
   new Map(
     [...form].filter(([key]) => {
       const factors = factorsOf(key);

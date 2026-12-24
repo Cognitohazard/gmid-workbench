@@ -55,6 +55,8 @@ export interface Relation {
   readonly form?: Poly;
   /** The expressions in it. */
   readonly said?: readonly Said[];
+  /** The voltage over a resistor, which is its current times the value that `said` gives. */
+  readonly across?: Poly;
   /** The unknowns outside its expressions that follow from it when all the others are known. */
   readonly gives?: readonly string[];
   /** Where the designer can clear the statement, or fill it in. */
@@ -133,7 +135,7 @@ export class Relations {
    *  and that no statement names. */
   readonly missing: StatementPlace[] = [];
   /** The values with a number. */
-  readonly fixed = new Set<string>();
+  readonly fixed = new Map<string, number>();
   /** The values that are an operating point: a length, a gm/ID or a voltage. */
   readonly points = new Set<string>();
   /** The nodes of the circuit by their names there. Empty for a sheet that is no circuit. */
@@ -240,9 +242,10 @@ export class Relations {
       const over = member && passedTo(member, p.name);
       const solved = solvedRelation(p);
       if (solved) {
-        this.open.push({ id, p, lv });
         const equal = this.equal(solved.lhs, solved.rhs, path);
         this.statements.push({ id: `c:${path}${p.name}`, ...equal, at: own });
+        if (p.expr === undefined) this.open.push({ id, p, lv });
+        else this.algebra.push({ id, ...this.is(id, p.expr, path) });
       } else if (over !== undefined && parent)
         this.algebra.push({ id, ...this.is(id, over, parent.path, false) });
       else if (p.expr !== undefined) this.algebra.push({ id, ...this.is(id, p.expr, path) });
@@ -250,7 +253,7 @@ export class Relations {
       else {
         // The tool looks for no spec, so one without a value is still to set in any case.
         if (p.open) this.missing.push(placeOfValue(lv, p));
-        else this.fixed.add(id);
+        else this.fixed.set(id, p.value);
         // A choice can stay open in place of its number, and a spec can't.
         const at = p.role === 'spec' ? undefined : own;
         this.algebra.push({ id, reads: [id], form: atomPoly(id), gives: [id], at });
@@ -308,6 +311,8 @@ export class Relations {
     }
     for (const w of loose) this.known.push({ id: `s:${w}`, reads: [nodeId(w)] });
 
+    /** The V_GS of the first transistor of each type on a gate node and a source node. */
+    const firsts = new Map<string, string>();
     for (const device of flat.devices) {
       this.placed.set(device.at, device.wires[0]);
       device.wires.forEach((on, i) => {
@@ -318,6 +323,14 @@ export class Relations {
         for (const q of VOLTAGES) {
           const [a, b] = ENDS[q].map((end) => on[end]);
           const id = `${of}${q}`;
+          const pair = JSON.stringify([m, a, b]);
+          const first = q === 'vgs' ? firsts.get(pair) : undefined;
+          if (first) {
+            const form = add(atomPoly(id), atomPoly(first), -1);
+            this.laws.push({ id: `w:${id}`, reads: [id, first], form });
+            continue;
+          }
+          if (q === 'vgs') firsts.set(pair, id);
           const across = add(voltage(a), voltage(b), -1);
           const form = add(atomPoly(id), across, q === 'vsb' ? -k : -m);
           this.laws.push({ id: `w:${id}`, reads: [id, ...ends(a, b)], form });
@@ -333,7 +346,8 @@ export class Relations {
   private sources(): void {
     const read = new Set(this.laws.flatMap((law) => law.reads));
     const named = new Set([...this.statements, ...this.known].flatMap((r) => r.reads));
-    for (const { id, reads } of this.laws)
+    // The law of a V_GS that equals an earlier one names that one, so the last law goes first.
+    for (const { id, reads } of [...this.laws].reverse())
       if (id.startsWith('w:') && named.has(reads[0])) for (const end of reads) named.add(end);
     for (const [w, { kind, sheet, name }] of this.nodes) {
       const id = nodeId(w);
@@ -361,6 +375,7 @@ export class Relations {
         id,
         reads: [id, ...ends(from, to), ...reads],
         said: [said],
+        across,
         gives: [id],
         at,
       });
@@ -406,13 +421,15 @@ export class Relations {
       this.known.push({ id: `s:${id(q)}`, reads: [id(q)] });
   }
 
-  /** The table gives each other quantity at the size and the voltages. */
+  /** The table gives each other quantity at the size and the voltages. A gm/ID gives a V_GS or a length,
+   *  and no voltage of the drain or the body, because it hardly changes with these. */
   private table({ path }: Level, all: ReadonlySet<string>): void {
-    const point = ['L', ...VOLTAGES].map((q) => `d:${path}${q}`);
+    const [L, vgs, ...others] = ['L', ...VOLTAGES].map((q) => `d:${path}${q}`);
     for (const q of all) {
       if (COORDINATES.includes(q)) continue;
       const id = `d:${path}${q}`;
       const gives = [id, ...(widthInvariant(q) ? [] : [`d:${path}W`])];
+      const point = q === 'gm_id' ? [L, vgs] : [L, vgs, ...others];
       this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });
     }
   }

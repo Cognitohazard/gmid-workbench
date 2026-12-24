@@ -494,29 +494,24 @@ class Conversion {
    *  transistors come last, because the nodes give them. */
   private findRepeated(): Set<string> {
     const { imposed, required } = this.typedNodes();
-    // A searched value that is the voltage of a node is no statement. The new file reads the node.
-    const nodes = new Map<string, string>(
-      [...this.values].flatMap(([name, node]) =>
-        this.gone.get(name) === 'circuit' ? [[`(${node})`, name] as const] : [],
-      ),
-    );
-    const order = ({ sheet, list, name, key = '' }: StatementPlace): number => {
-      if (sheet !== '' || nodes.has(name)) return 0;
+    const order = ({ sheet, list, key = '' }: StatementPlace): number => {
+      if (sheet !== '') return 0;
       if (list === 'transistors') return key === 'id' ? 4 : key in TERMINAL_VOLTAGES ? 5 : 1;
       return list === 'params' ? 3 : 2;
     };
     const { tooMany } = countStatements(
       {
         ...this.lines,
+        // A searched value that is the voltage of a node is no statement. The new file reads the node.
+        params: this.lines.params.map((p) =>
+          this.gone.get(p.name) === 'circuit' ? { ...p, expr: this.values.get(p.name) } : p,
+        ),
         // The voltages that this sheet sets at the ports of a block go in any case (linesInside).
         blocks: this.lines.blocks.map((b) =>
           only({ ...b, doc: this.blocks.get(b.name)?.as.lines }),
         ),
         levels: Object.fromEntries(imposed),
-        required: Object.fromEntries([
-          ...nodes,
-          ...required.map(([node, expr]) => [nodeVoltage(node), expr]),
-        ]),
+        required: Object.fromEntries(required.map(([node, expr]) => [nodeVoltage(node), expr])),
       },
       { order },
     );
