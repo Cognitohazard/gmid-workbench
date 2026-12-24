@@ -107,6 +107,17 @@ export interface TypedVoltages {
  */
 export function typedVoltages(doc: SheetDoc | LinedSheet): TypedVoltages {
   const tree = treeOf(asLines(doc));
+  const isAssumed = (p: SheetVar): boolean => classOf(p) === 'assumed';
+  // An invalid class is reported on the param itself.
+  const lacksClass = (p: SheetVar): boolean =>
+    classOf(p) === 'unclassified' && p.class === undefined && p.unit?.trim() === 'V';
+  // Most sheets have none, and what each transistor follows from takes a while to read.
+  if (
+    ![...tree.levels.values()].some(({ params }) =>
+      params.some((p) => isAssumed(p) || lacksClass(p)),
+    )
+  )
+    return { assumed: [], unclassified: [] };
   const from = followsFrom(tree, doc);
   const devices = new Map<string, string[]>();
   for (const lv of tree.levels.values()) {
@@ -118,12 +129,9 @@ export function typedVoltages(doc: SheetDoc | LinedSheet): TypedVoltages {
   }
   const typed = ownParams(tree).filter(({ id }) => devices.has(id));
   return {
-    assumed: typed.flatMap(({ id, p }) => (classOf(p) === 'assumed' ? [id.slice(2)] : [])),
-    // An invalid class is reported on the param itself.
+    assumed: typed.flatMap(({ id, p }) => (isAssumed(p) ? [id.slice(2)] : [])),
     unclassified: typed.flatMap(({ id, p }) =>
-      classOf(p) === 'unclassified' && p.class === undefined && p.unit?.trim() === 'V'
-        ? [{ param: id.slice(2), devices: devices.get(id) as string[] }]
-        : [],
+      lacksClass(p) ? [{ param: id.slice(2), devices: devices.get(id) as string[] }] : [],
     ),
   };
 }

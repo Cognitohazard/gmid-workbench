@@ -756,13 +756,15 @@ function treeNodesProblems(doc: LinedSheet): QAWarning[] {
           location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
-    const idle = resistorsWithoutDcCurrent(sheet);
-    for (const e of Array.isArray(sheet.elements) ? sheet.elements : [])
+    // The value of a component in a sheet file can read anything, because a search finds it beside the
+    // transistors. The count of the statements names what nothing defines.
+    const elements = !sheet.fromFile && Array.isArray(sheet.elements) ? sheet.elements : [];
+    const idle = elements.length ? resistorsWithoutDcCurrent(sheet) : new Set();
+    for (const e of elements)
       config(
         e?.value,
         `component "${String(e?.name)}" value`,
-        // The search for a value of a sheet file finds each component beside the transistors.
-        sheet.fromFile || e?.kind === 'C' || idle.has(e?.name),
+        e?.kind === 'C' || idle.has(e?.name),
       );
     for (const a of Array.isArray(sheet.analyses) ? sheet.analyses : [])
       config(a?.at, `analysis "${String(a?.name)}" at`);
