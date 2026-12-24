@@ -1296,7 +1296,7 @@ function nodes(
       ]);
     else if (rule) b.relations.push(rule);
   });
-  if (netlist.open) searches(b, netlist.open, plan);
+  if (netlist.open) searches(b, netlist.open, chosen);
   // The current of a component whose value can't be read has no number.
   for (const { reads } of b.relations)
     for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
@@ -1307,7 +1307,7 @@ function nodes(
  * meet one of the statements that give nothing. A node or a value that no statement is left for has no
  * number, and the count of the statements names it.
  */
-function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
+function searches(b: Builder, { searchOf, empty }: Open, { plan, known }: Chosen): void {
   const { searched } = plan;
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
@@ -1322,7 +1322,11 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
     const reached = readsOf(ids);
     return new Set(open.filter((id) => reached.has(id)));
   };
-  const all = [...plan.unmet, ...b.unmet];
+  // A statement can read a value that nothing gives, such as a current that only an unsupported part would
+  // give. No search can meet it, and the count of the statements names what is missing.
+  const all = [...plan.unmet, ...b.unmet].filter(({ binds }) =>
+    [...readsOf(Object.values(binds))].every((id) => known.has(id)),
+  );
   const others = all.filter((x) => !x.ratio);
   const ratios = finest(
     all.flatMap((x) => x.ratio ?? []),

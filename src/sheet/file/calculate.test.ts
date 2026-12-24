@@ -512,6 +512,31 @@ describe('a sheet with a statement too few or too many', () => {
     expect(sizesOf(res).get('M1')?.ok).not.toBe(true);
   });
 
+  it('names the current that is left to set, and no node voltage beside it', () => {
+    const file = changed('M5', 'id');
+    expect(said(file)).toEqual([
+      'undetermined',
+      'The drain current of M1 is left to set. Give it a value.',
+    ]);
+    const [whole, res] = [calculated(ota()), calculated(file)];
+    expect(res.values['V(tail)']).toBeCloseTo(whole.values['V(tail)'], 9);
+  });
+
+  it('has the voltages that follow without the current of a part that is not supported', () => {
+    const D1 = { name: 'D1', kind: 'unsupported', nodes: { a: 'tail', k: 'gnd' } };
+    const file = ota({ elements: [D1] });
+    const [whole, res] = [calculated(ota()), calculated(file)];
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because D1 is not supported.',
+    ]);
+    // The gm/ID of the pair sets V(tail) below its input voltage, whatever current it carries.
+    expect(res.values['V(tail)']).toBeCloseTo(whole.values['V(tail)'], 9);
+    const [sizes, all] = [res, whole].map(sizesOf);
+    expect(sizes.get('M5')!.W / all.get('M5')!.W).toBeCloseTo(1, 9);
+    for (const name of ['M1', 'M2', 'M3', 'M4']) expect(sizes.get(name)?.ok).not.toBe(true);
+    expect([...new Set(Object.values(res.withheld!))]).toEqual(['D1']);
+  });
+
   it('keeps the stated current of a transistor whose bias is left to set', () => {
     const file = changed('M5', 'gm_id');
     expect(said(file)).toEqual([
