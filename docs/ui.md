@@ -919,6 +919,13 @@ the Sizer, then show `≈ flicker slope 1 assumed · none in the table`. The mar
 ≈, because the slope is a stand-in and the data is not wrong. A sheet gives one warning, as it does for
 the overlap. The data-quality line stays silent, because the table is complete for every other figure.
 
+A table can have a V_GS step above 50 mV, which is too wide for the slopes of gm. Each chart that reads
+`dgm` or `d2gm` then shows `≈ g_m′ and g_m″ from a V_GS step of 100 mV`, in the same muted form. A sheet
+gives one warning. The screen writes `dgm` as g_m′ and `d2gm` as g_m″. In a field, the designer types
+the plain names. If the designer types `gm2` in a chart, the message is `gm2 is not defined. The slope
+of gm along V_GS is dgm.` A curve of a slope ends before the two ends of the V_GS sweep on every table,
+so the line that counts the points not drawn leaves those points out.
+
 ### Header chips
 
 A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does

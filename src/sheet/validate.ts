@@ -20,7 +20,7 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { LOGIC_WORDS, createEngine, namesOf, nodeVoltageName, refusal, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
-import { gapsMessage, structureMessage } from './describe';
+import { gapsMessage, lineText, meantSlope, structureMessage } from './describe';
 import { structureGates, undeterminedBy, type StructureFinding } from './gate';
 import { oldFormProblems } from './oldform';
 import { docExpressions } from './sites';
@@ -400,8 +400,11 @@ function provideCoverage(doc: LinedSheet): QAWarning[] {
         rule: 'sheet-provide-coverage',
         severity: 'warning',
         message: block
-          ? `${read}, and block ${blockName} does not provide ${split[1]}. ` +
-            `Add ${split[1]} to the values that ${blockName} provides, or ${change}.`
+          ? [
+              `${read}, and block ${blockName} does not provide ${split[1]}.`,
+              ...(isLine(block) ? meantSlope([name]) : []).map(lineText),
+              `Add ${split[1]} to the values that ${blockName} provides, or ${change}.`,
+            ].join(' ')
           : `${read}, and the sheet has no block named ${blockName}. ` +
             `Correct the name of the block, or ${change}.`,
         location: blockName,

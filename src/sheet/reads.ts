@@ -41,6 +41,7 @@ export function readersOf(
 const RULE: Readonly<Record<NotedFigures, string>> = {
   'gate-capacitance': 'sheet-channel-capacitance',
   'flicker-slope': 'sheet-flicker-slope',
+  'gm-slope': 'sheet-gm-slope',
 };
 
 /**
