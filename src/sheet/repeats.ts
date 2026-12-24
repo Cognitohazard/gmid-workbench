@@ -24,8 +24,8 @@ const STATES = 3;
 /** The relative difference between two multiples that is rounding. */
 const TOLERANCE = 1e-9;
 
-/** Each statement that sets nothing. After it come the numbers of the sheet without which it would set
- *  something, such as the value of a resistor or an imposed voltage. */
+/** Each statement that sets nothing. After it come the numbers of the sheet and the current balances
+ *  without which it would set something, such as the value of a resistor or an imposed voltage. */
 export function repeatsOf({ algebra, open, fixed, ...all }: Relations): Relation[][] {
   const [imposed, others] = [true, false].map((isImposed) =>
     all.statements.filter((r) => (r.at?.list === 'imposed') === isImposed),
@@ -33,15 +33,20 @@ export function repeatsOf({ algebra, open, fixed, ...all }: Relations): Relation
   const facts: Facts = { algebra, open, fixed, laws: [...all.laws, ...imposed] };
   const repeats = settingNothing(facts, others);
   if (!repeats.length) return [];
-  const numbers = [...facts.laws, ...algebra].filter((r) => r.at);
-  // Most of them need no number at all.
-  const always = settingNothing(facts, repeats, numbers);
-  const needing = repeats.filter((r) => !always.includes(r));
-  const needed = numbers.map((n) => {
-    const still = needing.length ? settingNothing(facts, needing, [n]) : [];
-    return needing.filter((r) => !still.includes(r));
-  });
-  return repeats.map((r) => [r, ...numbers.filter((_, i) => needed[i].includes(r))]);
+  /** Those of `parts` without which each statement would set something. */
+  const neededOf = (parts: readonly Relation[]): ((r: Relation) => Relation[]) => {
+    // A statement that needs none of them is found in one step.
+    const always = settingNothing(facts, repeats, parts);
+    const needing = repeats.filter((r) => !always.includes(r));
+    const needed = parts.map((part) => {
+      const still = needing.length ? settingNothing(facts, needing, [part]) : [];
+      return needing.filter((r) => !still.includes(r));
+    });
+    return (r) => parts.filter((_, i) => needed[i].includes(r));
+  };
+  const numbers = neededOf([...facts.laws, ...algebra].filter((r) => r.at));
+  const balances = neededOf(all.laws.filter((law) => law.node !== undefined));
+  return repeats.map((r) => [r, ...numbers(r), ...balances(r)]);
 }
 
 /** Those of `statements` that set nothing in a circuit without the relations in `without`. */

@@ -104,68 +104,13 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
   ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
   const given = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
-  const before = decomposeGraph(graphOf(given));
-  const places = before.under.length ? placesToSet(all, new Set(before.under)) : [];
+  const { under } = decomposeGraph(graphOf(given));
+  const places = under.length ? placesToSet(all, new Set(under)) : [];
   const relations = [...given, ...places];
-  const { matching, left: leftOver } = places.length ? decomposeGraph(graphOf(relations)) : before;
+  const settled = settledIn(relations);
+  for (const r of said) if (settled.isOver(r)) conflicts.push(settled.wayFrom(r));
 
-  const byId = new Map(relations.map((r) => [r.id, r]));
-  const settledBy = (u: string): Relation | undefined => byId.get(matching.get(u) ?? '');
-  const over = new Set(leftOver);
-  /** A relation, and then each one that what it reads follows from, the nearest first. Each of these can
-   *  be left over in the place of one that is. */
-  const wayFrom = (r: Relation): Relation[] => {
-    const next = (id: string) => byId.get(id)!.reads.flatMap((u) => matching.get(u) ?? []);
-    return [...reach([r.id], next)].map((id) => byId.get(id)!);
-  };
-  for (const r of said) if (over.has(r.id)) conflicts.push(wayFrom(r));
-
-  const [missing, spare] = [false, true].map((isSpare) =>
-    places.filter((r) => over.has(r.id) === isSpare),
-  );
-  const swaps = spare.map(wayFrom);
-  /** The statement that gives a value which no field states. */
-  const giverOf = (u: string): Relation | undefined => {
-    const by = settledBy(u);
-    const way = by ? wayFrom(by).filter((r) => statements.includes(r)) : [];
-    return (
-      way.find((r) => r.at!.list === 'required' && !isHeld(r.at!, all)) ??
-      way.find((r) => r.at!.list === 'transistors' && r.at!.key !== 'L' && !isTie(r)) ??
-      way[0]
-    );
-  };
-  const empty = [
-    ...all.open.flatMap(({ id, p, lv }) =>
-      p.open === 'empty' ? [{ id, at: placeOfValue(lv, p) }] : [],
-    ),
-    ...[...all.empty].map(([w, at]) => ({ id: nodeId(w), at })),
-  ].filter(({ at }) => !missing.some((r) => isSame(r.at!, at)));
-  const left: LeftToSet[] = [
-    ...all.missing.map((at) => ({ at, instead: [] })),
-    ...missing.map((r) => {
-      const others = spare.filter((_, i) => swaps[i].includes(r));
-      return { at: r.at!, instead: others.map((other) => other.at!) };
-    }),
-    ...empty.map(({ id, at }) => {
-      const i = spare.findIndex((r) => isSame(r.at!, at));
-      return i < 0
-        ? { at, instead: [], givenBy: [giverOf(id)?.at ?? []].flat() }
-        : { at, instead: missing.filter((r) => swaps[i].includes(r)).map((r) => r.at!) };
-    }),
-  ];
-
-  const picked = finds.filter((r) => !over.has(r.id));
-  const setBy = (u: string): StatementPlace | undefined => {
-    const giver = giverOf(u);
-    const isPicked =
-      giver && giver.at!.list !== 'required' && wayFrom(giver).some((r) => picked.includes(r));
-    return isPicked ? undefined : giver?.at;
-  };
-  const found = [
-    ...marked.map(({ id, p, lv }) => ({ at: placeOfValue(lv, p), setBy: setBy(id) })),
-    ...[...all.toFind].map(([w, at]) => ({ at, setBy: setBy(nodeId(w)) })),
-  ];
-
+  const { settledBy } = settled;
   const without = new Set<Relation | undefined>([undefined, ...finds, ...places]);
   const noRange = marked.filter(({ id }) => {
     if (without.has(settledBy(id)) || all.points.has(id)) return false;
@@ -174,9 +119,8 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   });
   return {
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left,
-    found,
-    choices: picked.length,
+    left: leftToSet(all, places, settled),
+    ...foundIn(all, finds, settled),
     noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
   };
 }
@@ -185,6 +129,29 @@ const graphOf = (relations: readonly Relation[]): StructureGraph => ({
   unknowns: [...new Set(relations.flatMap((r) => r.reads))],
   relations,
 });
+
+/** Which relation sets each unknown, and which ones are left over. */
+interface Settled {
+  readonly settledBy: (unknown: string) => Relation | undefined;
+  readonly isOver: (r: Relation) => boolean;
+  /** A relation, and then each one that what it reads follows from, the nearest first. Each of these can
+   *  be left over in the place of one that is. */
+  readonly wayFrom: (r: Relation) => Relation[];
+}
+
+function settledIn(relations: readonly Relation[]): Settled {
+  const { matching, left } = decomposeGraph(graphOf(relations));
+  const byId = new Map(relations.map((r) => [r.id, r]));
+  const over = new Set(left);
+  return {
+    settledBy: (u) => byId.get(matching.get(u) ?? ''),
+    isOver: ({ id }) => over.has(id),
+    wayFrom: (r) => {
+      const next = (id: string) => byId.get(id)!.reads.flatMap((u) => matching.get(u) ?? []);
+      return [...reach([r.id], next)].map((id) => byId.get(id)!);
+    },
+  };
+}
 
 /** The relations without a second one of the same name, for which the sheet is refused. */
 const distinct = (relations: readonly Relation[]): Relation[] => {
@@ -282,6 +249,37 @@ const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: bool
 // Still to set
 // ---------------------------------------------------------------------------------------------
 
+/** Each statement that is missing at one of `places`, and each field that is empty. */
+function leftToSet(all: Relations, places: readonly Relation[], settled: Settled): LeftToSet[] {
+  const [missing, spare] = [false, true].map((isSpare) =>
+    places.filter((r) => settled.isOver(r) === isSpare),
+  );
+  const swaps = spare.map(settled.wayFrom);
+  const empty = [
+    ...all.open.flatMap(({ id, p, lv }) =>
+      p.open === 'empty' ? [{ id, at: placeOfValue(lv, p) }] : [],
+    ),
+    ...[...all.empty].map(([w, at]) => ({ id: nodeId(w), at })),
+  ].filter(({ at }) => !missing.some((r) => isSame(r.at!, at)));
+  return [
+    ...all.missing.map((at) => ({ at, instead: [] })),
+    ...missing.map((r) => {
+      const others = spare.filter((_, i) => swaps[i].includes(r));
+      return { at: r.at!, instead: others.map((other) => other.at!) };
+    }),
+    ...empty.map(({ id, at }): LeftToSet => {
+      const i = spare.findIndex((r) => isSame(r.at!, at));
+      if (i >= 0)
+        return {
+          at,
+          instead: missing.filter((r) => swaps[i].includes(r)).map((r) => r.at!),
+        };
+      const giver = giverOf(id, all, settled);
+      return { at, instead: [], givenBy: giver ? [giver.at!] : [] };
+    }),
+  ];
+}
+
 /** What a transistor states about its branch and its nodes, and not about itself. */
 const BRANCH: ReadonlySet<string> = new Set(['id', 'vds', 'vsb']);
 
@@ -354,6 +352,49 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The values that the tool finds
+// ---------------------------------------------------------------------------------------------
+
+/** What sets each value that the tool finds. `finds` are the relations that count such a value as set. */
+function foundIn(
+  all: Relations,
+  finds: readonly Relation[],
+  settled: Settled,
+): Pick<StatementCount, 'found' | 'choices'> {
+  const picked = finds.filter((r) => !settled.isOver(r));
+  const setBy = (id: string): StatementPlace | undefined => {
+    const giver = giverOf(id, all, settled);
+    if (!giver || giver.at!.list === 'required') return giver?.at;
+    const isPicked = settled.wayFrom(giver).some((r) => picked.includes(r));
+    return isPicked ? undefined : giver.at;
+  };
+  const found = [
+    ...all.open.flatMap(({ id, p, lv }) =>
+      p.open === 'empty' ? [] : [{ at: placeOfValue(lv, p), setBy: setBy(id) }],
+    ),
+    ...[...all.toFind].map(([w, at]) => ({ at, setBy: setBy(nodeId(w)) })),
+  ];
+  return { found, choices: picked.length };
+}
+
+/** The statement that gives a value which no field states: what the design must reach, or else what a
+ *  transistor states about itself. A length and a tie to another transistor come last, and so does a
+ *  voltage that a feedback loop holds. */
+function giverOf(
+  id: string,
+  all: Relations,
+  { settledBy, wayFrom }: Settled,
+): Relation | undefined {
+  const by = settledBy(id);
+  const way = by ? wayFrom(by).filter((r) => all.statements.includes(r)) : [];
+  return (
+    way.find((r) => r.at!.list === 'required' && !isHeld(r.at!, all)) ??
+    way.find((r) => r.at!.list === 'transistors' && r.at!.key !== 'L' && !isTie(r)) ??
+    way[0]
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
 // The range of a search
 // ---------------------------------------------------------------------------------------------
 
@@ -417,6 +458,9 @@ function isIsolated(id: string, said: readonly Said[]): boolean {
         return all([n.test, n.consequent, n.alternate]) && times === before;
     }
   };
-  const nodes = said.map(({ expr, binds }) => ({ node: parseExpr(expr), binds }));
+  const nodes = said.map(({ expr, binds }) => ({
+    node: parseExpr(expr),
+    binds,
+  }));
   return nodes.every(({ node, binds }) => node && isUndone(node, binds)) && times === 1;
 }
