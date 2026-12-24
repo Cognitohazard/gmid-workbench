@@ -17,7 +17,7 @@ import {
   readable,
   shownAt,
 } from './families';
-import { tableNames, tableUid } from './dashboard';
+import { joinTableName, tableNames, tableUid } from './dashboard';
 
 function table(device: string, pdk?: string, type?: 'n' | 'p'): DeviceTable {
   return {
@@ -123,13 +123,13 @@ describe('the finger widths of a device in the header', () => {
   });
 
   it('is in the name of a table only where the tables around it have several', () => {
-    const names = (ts: readonly AnyTable[]) => tableNames(ts).map((n) => plain(n.rest));
+    const names = (ts: readonly AnyTable[]) => tableNames(ts).map((n) => plain(joinTableName(n)));
     expect(names(two)).toEqual([
-      '4 µm finger · fab · tt',
-      '4 µm finger · fab · ss',
-      '1 µm finger · fab · tt',
+      'nfet · 4 µm finger · fab · tt',
+      'nfet · 4 µm finger · fab · ss',
+      'nfet · 1 µm finger · fab · tt',
     ]);
-    expect(names(two.slice(0, 2))).toEqual(['fab · tt', 'fab · ss']);
+    expect(names(two.slice(0, 2))).toEqual(['nfet · fab · tt', 'nfet · fab · ss']);
   });
 
   it('is still there where the values of its tables cannot be read', () => {

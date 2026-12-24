@@ -148,35 +148,40 @@ function fingerOf(t: AnyTable, among: readonly AnyTable[]): string {
 /** A table as the QA strip names it: its device, the process it declares (`# pdk:`) and its
  *  condition as a reader reads it — `nmos_demo · demo_a · ss · −40 °C`. A field the file did not
  *  declare is marked as assumed; a process the file does not declare is left out. */
-export function tableName(t: AnyTable): string {
-  const { device, rest } = tableNameParts(t);
-  return [device, rest].filter(Boolean).join(' · ');
+export const tableName = (t: AnyTable): string => joinTableName(tableNameParts(t));
+
+/** tableName in its parts, so a line too narrow for all of them can shorten the device, leave out
+ *  the process that the header shows, and keep what tells the tables apart. A part that the table
+ *  does not have is empty. */
+export interface TableName {
+  device: string;
+  finger: string;
+  process: string;
+  /** The condition, and the place on the bench where two tables claim the same one. */
+  condition: string;
 }
 
-/** tableName in two parts: the device, and what follows it (the finger width, the process and the
- *  condition), so a line too narrow for both can let the device give way and keep what tells the tables
- *  apart. */
-export function tableNameParts(
-  t: AnyTable,
-  among: readonly AnyTable[] = [],
-): { device: string; rest: string } {
-  return {
-    device: assumed(t, 'device', t.id.device),
-    rest: [fingerOf(t, among), pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
-  };
-}
+export const tableNameParts = (t: AnyTable, among: readonly AnyTable[] = []): TableName => ({
+  device: assumed(t, 'device', t.id.device),
+  finger: fingerOf(t, among),
+  process: pdkOf(t),
+  condition: conditionText(t),
+});
+
+export const joinTableName = ({ device, finger, process, condition }: TableName): string =>
+  [device, finger, process, condition].filter(Boolean).join(' · ');
 
 /** Each table's name (tableName), told apart where two read the same: two tables that claim the
  *  same device, finger width, process and condition (a duplicate QA reports) each add their place on
  *  the bench, so no two names on screen read the same. */
-export function tableNames(ts: readonly AnyTable[]): { device: string; rest: string }[] {
+export function tableNames(ts: readonly AnyTable[]): TableName[] {
   const parts = ts.map((t) => tableNameParts(t, ts));
-  const names = parts.map(({ device, rest }) => [device, rest].join(' · '));
+  const names = parts.map(joinTableName);
   const seen = new Map<string, number>();
   for (const n of names) seen.set(n, (seen.get(n) ?? 0) + 1);
   return parts.map((p, i) =>
     (seen.get(names[i]) ?? 0) > 1
-      ? { device: p.device, rest: [p.rest, `table ${i + 1}`].filter(Boolean).join(' · ') }
+      ? { ...p, condition: [p.condition, `table ${i + 1}`].filter(Boolean).join(' · ') }
       : p,
   );
 }

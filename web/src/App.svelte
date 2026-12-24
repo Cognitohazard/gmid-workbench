@@ -116,7 +116,9 @@
     reseatDashboard,
     canPlot,
     deviceKey,
+    joinTableName,
     tableNames,
+    type TableName,
     tableConditionText,
     tableUid,
     defaultBias,
@@ -1790,8 +1792,7 @@
   /** Every table on the bench by the name the QA strip gives it: device, process and condition,
    *  no two alike (tableNames). */
   const qaNames = $derived(tableNames(tables.map((d) => d.table)));
-  const fullName = (p: { device: string; rest: string } | undefined): string =>
-    p ? [p.device, p.rest].filter(Boolean).join(' · ') : '';
+  const fullName = (p: TableName | undefined): string => (p ? joinTableName(p) : '');
   /** The other loaded tables that carry findings of their own, each by its name, linked from the
    *  open list. */
   const qaOthers = $derived(
@@ -1817,9 +1818,7 @@
     ) {
       // What tells it from the table read now: its finger width, its condition, and its place on the
       // bench where the two claim the same one.
-      const pdk = pdkOf(here);
-      const rest = qaNames[o.i]?.rest ?? '';
-      const own = pdk ? rest.replace(`${pdk} · `, '') : rest;
+      const own = [qaNames[o.i]?.finger, qaNames[o.i]?.condition].filter(Boolean).join(' · ');
       return `${own}: ${qaCountText(o.t.warnings)}`;
     }
     return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;
@@ -2752,10 +2751,11 @@
         >
         <span class="qasum"
           ><span class="device" title={fullName(qaNames[activeIdx])} data-device
-            ><span class="dname">{qaNames[activeIdx]?.device}</span
-            >{#if qaNames[activeIdx]?.rest}<span class="drest"
-                >&nbsp;· {qaNames[activeIdx]?.rest}</span
-              >{/if}</span
+            ><span class="dname"><bdi>{qaNames[activeIdx]?.device}</bdi></span><span class="drest"
+              >{#each ['finger', 'process', 'condition'] as const as part (part)}{#if qaNames[activeIdx]?.[part]}<span
+                    class={part}>&nbsp;· {qaNames[activeIdx]?.[part]}</span
+                  >{/if}{/each}</span
+            ></span
           ><span class="qac" data-qa-count>&nbsp;— {qaCount}</span></span
         >
       </button>
@@ -3525,8 +3525,9 @@
     min-width: 0;
     white-space: nowrap;
   }
-  /* The count stays whole, and so do the process and the condition that tell the tables apart;
-     only a device name too long for the line gives way, at its end. */
+  /* The count stays whole, and so do the finger width and the condition that tell the tables
+     apart. Only a device name too long for the line gives way, at its start, because the names of
+     one process differ at their end. */
   /* The table's name in monospace, as the mock and the condition chips set it. */
   .qasum .device {
     display: flex;
@@ -3538,6 +3539,7 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    direction: rtl;
   }
   .qasum .drest {
     flex: none;
@@ -3558,6 +3560,10 @@
     }
     .qasum .device {
       font-size: 0.6875rem;
+    }
+    /* The header shows the process right above. */
+    .qasum .process {
+      display: none;
     }
     .qarow {
       column-gap: var(--s-2);
