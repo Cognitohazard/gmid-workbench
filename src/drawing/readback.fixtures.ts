@@ -1,8 +1,7 @@
-// Read a drawing back into nodes, as a person or a schematic tool reads it: from the points where lines,
-// dots, terminals and names meet, and not from the node that the drawing states for each line. The end of
-// a line, a terminal and a name each join every line at their point, also where two lines cross there. A
-// bare crossing joins nothing. LTspice reads its schematics by the same rules. Outside the vitest glob,
-// and not exported from the package.
+// Read a drawing back into nodes, as a person reads it: from the points where lines, dots, terminals and
+// names meet, and not from the node that the drawing states for each line. The end of a line, a dot, a
+// terminal and a name each join every line at their point, also where two lines cross there. A bare
+// crossing joins nothing. Outside the vitest glob, and not exported from the package.
 
 import type { FlatCircuit } from '../sheet/flat';
 import { GROUND, childPath } from '../sheet/types';
