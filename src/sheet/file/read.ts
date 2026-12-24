@@ -39,6 +39,7 @@ import {
 import {
   BOTH_WAYS,
   FILE_VERSION,
+  FIND,
   QUANTITIES,
   SHEET,
   type EntryKind,
@@ -285,7 +286,10 @@ const IN_LINES: {
   param: {
     // The designer states every value of the file, so none of them is assumed.
     owner: (role) => ({ role, class: 'independent' }),
-    value: (value) => (typeof value === 'string' ? new Counted({ expr: said(value) }) : { value }),
+    value: (value) => {
+      if (value === FIND) return {};
+      return typeof value === 'string' ? new Counted({ expr: said(value) }) : { value };
+    },
     // A sweep runs between `min` and `max`. The search and the feasible range read `range`.
     range: (range) => ({ range, ...range }),
     operatingRange: APART,
@@ -335,6 +339,7 @@ const IN_LINES: {
     headroom,
     sigmas: LATER,
     goal: LATER,
+    found: APART,
     provides: (names) => ({ provides: names.map(withJoinedNames) }),
     simplifications,
   },
@@ -362,10 +367,10 @@ function isAtPorts(expr: string, ports: readonly string[]): boolean {
  * A sheet as a part of the sheet that uses it as a block. The marked parts of its test bench are not
  * there, and neither is an equation or a requirement that reads them. A value that reads them is open,
  * so that the sheet around it can set it. That sheet also states the voltages of the ports, and what
- * holds for the design as a whole.
+ * holds for the design as a whole. A port keeps the mark `find`, for where that sheet leaves it open.
  */
 export function inParent(file: FileSheet): FileSheet {
-  const { feedback: _, goal: __, sigmas: ___, ...rest } = file;
+  const { feedback: _, goal: __, sigmas: ___, found: ____, ...rest } = file;
   const { ports = [], imposed = {}, required = {}, elements, transistors, blocks } = rest;
   const parts = [...(elements ?? []), ...(transistors ?? []), ...(blocks ?? [])];
   const bench = new Set(parts.filter((part) => part.testbench).map((part) => part.name));
@@ -399,7 +404,7 @@ export function inParent(file: FileSheet): FileSheet {
       const { value: _value, ...open } = p;
       return open;
     }),
-    imposed: only(imposed, (node) => !ports.includes(node)),
+    imposed: only(imposed, (node) => !ports.includes(node) || imposed[node] === FIND),
     required: only(required, (left) => !isAtPorts(left, ports)),
     equations,
     checks: rest.checks?.filter((c) => isInside(c.lhs, c.rhs)),
@@ -449,17 +454,21 @@ function linesOfFile(
       return [name, said(value)];
     });
 
-  const noValue = (says: string, place: Place): void =>
-    void notYet.push({
-      ...place,
-      message: `${says} has no value, and the tool does not find it yet.`,
-    });
+  const noValue = (open: LinedVar['open'], says: string, place: Place): void => {
+    const message =
+      open === 'find' ? `The tool does not find ${says} yet.` : `${says} has no value.`;
+    if (open) notYet.push({ ...place, message });
+  };
 
-  /** Whether a value is open. One that is there and wrong is a finding, and not open. */
-  const isOpen = (p: FileParam): boolean => !Object.hasOwn(at(p).written, 'value');
+  /** What stands in place of a value. One that is there and wrong is a finding, and not open. */
+  const openAs = (p: FileParam): LinedVar['open'] => {
+    if (p.value === FIND) return 'find';
+    return Object.hasOwn(at(p).written, 'value') ? undefined : 'empty';
+  };
   const valueLine = (p: FileParam): LinedVar => {
     const [stated] = line<Partial<LinedVar>, FileParam>(p, IN_LINES.param);
-    return { value: NaN, ...stated, ...(isOpen(p) ? { open: true } : {}) } as LinedVar;
+    const open = openAs(p);
+    return { value: NaN, ...stated, ...(open ? { open } : {}) } as LinedVar;
   };
 
   const axisOf = (p: FileParam): SheetAxis[] => {
@@ -566,7 +575,12 @@ function linesOfFile(
     const { params = [], equations = [], checks = [], elements = [] } = sheet;
     const blocks = blocksOf(sheet.blocks ?? []);
     const [rest] = line<LinedSheet, FileSheet>(sheet, IN_LINES.sheet);
-    const levels = expressions(sheet, 'imposed', sheet.imposed);
+    const [toFind, held] = [true, false].map((isMarked) =>
+      Object.entries(sheet.imposed ?? {}).filter(([, value]) => (value === FIND) === isMarked),
+    );
+    for (const [node] of toFind)
+      noValue('find', `the voltage of ${node}`, keyOf(at(sheet), 'imposed', node));
+    const levels = expressions(sheet, 'imposed', Object.fromEntries(held));
     const required = requiredOf(sheet);
     const axes = params.flatMap(axisOf);
     const parts = elements.flatMap((e): SheetElement[] => {
@@ -585,16 +599,21 @@ function linesOfFile(
       const passed = b.params && Object.fromEntries(expressions(b, 'params', b.params));
       const doc = b.ref === undefined ? undefined : copies.get(b.ref);
       for (const { name, open } of doc?.params ?? [])
-        if (open && !Object.hasOwn(b.params ?? {}, name))
-          noValue(`${name} of ${at(b).says}`, keyOf(at(b), 'params', name));
+        if (!Object.hasOwn(b.params ?? {}, name))
+          noValue(open, `${name} of ${at(b).says}`, keyOf(at(b), 'params', name));
       return { ...rest, at: i, ...(passed ? { params: passed } : {}), ...(doc ? { doc } : {}) };
     });
-    if (!isBlock) for (const p of params.filter(isOpen)) noValue(at(p).says, keyOf(at(p), 'value'));
+    if (!isBlock) for (const p of params) noValue(openAs(p), at(p).says, keyOf(at(p), 'value'));
     const transistors = sizedOf(sheet.transistors ?? []).map(([t, seconds], i) =>
       transistorLine(t, seconds, blocks.length + i),
     );
     const circuit =
-      levels.length + required.length + elements.length + (sheet.ports ?? []).length > 0 ||
+      toFind.length +
+        levels.length +
+        required.length +
+        elements.length +
+        (sheet.ports ?? []).length >
+        0 ||
       transistors.some((t) => t.nodes) ||
       blocks.some((b) => b.ports);
     return {
@@ -605,6 +624,7 @@ function linesOfFile(
       equations: equations.flatMap((e) => line<SheetEquation, FileEquation>(e, IN_LINES.equation)),
       checks: checks.flatMap((c) => line<SheetCheck, FileCheck>(c, IN_LINES.check)),
       ...(levels.length ? { levels: Object.fromEntries(levels) } : {}),
+      ...(toFind.length ? { toFind: toFind.map(([node]) => node) } : {}),
       ...(required.length ? { required: Object.fromEntries(required) } : {}),
       ...(parts.length ? { elements: parts } : {}),
       ...(unsupported.length ? { unsupported } : {}),

@@ -2,10 +2,18 @@
 // parts and nodes that it was made from.
 
 import { describe, expect, it } from 'vitest';
-import { drawCircuit, type Circuit, type Drawing, type KeptPlace, type KeptPort } from '.';
+import {
+  drawCircuit,
+  type Circuit,
+  type Drawing,
+  type KeptPlace,
+  type KeptPort,
+  type Part,
+} from '.';
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
-import type { PlacedPart } from './symbols';
+import { terminalsIn } from './parts';
 import { faultsOf, readBack, touching } from './readback';
+import type { PlacedPart } from './symbols';
 
 const circuits = Object.entries(CIRCUITS).map(([name, { parts, ports }]) => ({
   name,
@@ -39,12 +47,17 @@ describe.each(circuits)('$name', ({ circuit }) => {
 const { 'more parts between two nodes than there are rows': _full, ...roomy } = CIRCUITS;
 it.each(Object.entries(roomy))('%s has room for long names', (_, { parts, ports }) => {
   const long = (w: string): string => (w === 'gnd' ? w : `${w}_node`);
-  const longer = (entry: string): string => {
-    const [kind, ...nodes] = entry.split(' ');
-    return [kind, ...nodes.map(long)].join(' ');
+  const circuit: Circuit = {
+    parts: circuitOf(parts).parts.map((p): Part => {
+      const name = `${p.name}_long`;
+      if (p.kind === 'box')
+        return { ...p, name, terminals: p.terminals.map((t) => ({ ...t, node: long(t.node) })) };
+      if ('between' in p) return { ...p, name, between: [long(p.between[0]), long(p.between[1])] };
+      const nodes = terminalsIn(p).map(([t, w]) => [t, long(w)]);
+      return { ...p, name, ...Object.fromEntries(nodes) };
+    }),
+    ports: ports.map(long),
   };
-  const all = Object.entries(parts).map(([name, part]) => [`${name}_long`, longer(part)]);
-  const circuit = circuitOf(Object.fromEntries(all), ports.map(long));
   const d = drawCircuit(circuit);
   expect(touching(d)).toEqual([]);
   expectShows(d, circuit);
@@ -194,6 +207,23 @@ describe('the check that reads a drawing', () => {
     const right = readBack(d);
     for (const line of d.lines)
       expect(readBack({ ...d, lines: d.lines.filter((l) => l !== line) })).not.toEqual(right);
+  });
+
+  const base = { Q1: 'npn vcc in e sub', RE: 'R e gnd', RC: 'R vcc in' };
+  it.each([
+    ['a diode the other way round', { D1: 'D e gnd' }, { D1: 'D gnd e' }],
+    ['a voltage source the other way round', { V1: 'V e gnd' }, { V1: 'V gnd e' }],
+    ['another substrate', {}, { Q1: 'npn vcc in e gnd' }],
+    ['the emitter and the collector exchanged', {}, { Q1: 'npn e in vcc sub' }],
+    ['the terminals of a box exchanged', { X1: 'box x e in' }, { X1: 'box x in e' }],
+  ])('finds %s', (_, more, other) => {
+    const ports = ['vcc', 'in', 'sub'];
+    const [right, wrong] = [
+      { ...base, ...more },
+      { ...base, ...more, ...other },
+    ].map((parts) => circuitOf(parts, ports));
+    expect(faultsOf(drawCircuit(right), right)).toEqual([]);
+    expect(faultsOf(drawCircuit(right), wrong)).not.toEqual([]);
   });
 
   it('takes a line over the terminal of another node as a connection', () => {

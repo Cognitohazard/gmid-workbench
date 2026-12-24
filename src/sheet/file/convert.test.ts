@@ -2,13 +2,14 @@
 // each sheet of the library and each damaged sheet comes through.
 
 import { describe, expect, it } from 'vitest';
+import { countStatements, type StatementCount } from '../count';
 import { REFS, libraryEntries } from '../library.fixtures';
 import { linesOf, ownLine } from '../lines';
 import { buildSheetRefIndex } from '../resolve';
 import type { SheetDoc } from '../types';
 import { convertSheet, OWN_NAMES, type ConvertOptions } from './convert';
 import { example, numbersFrom } from './file.fixtures';
-import type { FileSheet } from './form';
+import { FIND, type FileSheet, type FileSized } from './form';
 import { readSheet } from './read';
 import { writeSheet } from './write';
 
@@ -87,6 +88,82 @@ describe('the sheets of the library', () => {
     expect(said).not.toMatch(/__/);
   });
 
+  it('marks what the tool finds, and names each of these as empty without its mark', () => {
+    const places: Record<string, string[]> = {};
+    for (const { path } of entries) {
+      const file = converted(path).file!;
+      const { params = [], imposed = {} } = file;
+      const { left } = countStatements(readSheet(file).lines!);
+      const without = [
+        ...params.flatMap((p) => {
+          const { value, ...empty } = p;
+          const list = params.map((x) => (x === p ? empty : x));
+          return value === FIND ? [[p.name, { ...file, params: list }] as const] : [];
+        }),
+        ...Object.keys(imposed).flatMap((node) => {
+          const { [node]: value, ...rest } = imposed;
+          return value === FIND ? [[`V(${node})`, { ...file, imposed: rest }] as const] : [];
+        }),
+      ];
+      for (const [name, sheet] of without) {
+        (places[path] ??= []).push(name);
+        const now = countStatements(readSheet(sheet).lines!).left;
+        expect(now, `${path} ${name}`).toHaveLength(left.length + 1);
+        const place = name.replace(/^V\((\w+)\)$/, '$1');
+        expect(now.map(({ at }) => at.name)).toContain(place);
+      }
+    }
+    expect(places).toEqual({
+      'applications/sc-settling-to-ota-spec': ['beta', 'V(x)'],
+      'mirrors-bias/beta-multiplier-bias': ['mir_err'],
+      'multistage/class-ab-output-monticelli': ['V(gp)'],
+      'multistage/fd-telescopic-ota': ['V(vbp)'],
+      'multistage/fd-two-stage-ota': ['V(vbp)'],
+      'multistage/flipped-voltage-follower': ['V(vin)'],
+      'multistage/super-source-follower': ['V(vin)'],
+      'multistage/two-stage-cascode-comp-ota': ['out_share', 'V(vcas)'],
+      'multistage/two-stage-miller-ota': ['out_share'],
+      'otas/current-mirror-ota': ['out_share'],
+      'otas/five-transistor-ota': ['mir_err'],
+      'otas/folded-cascode-ota': ['out_share'],
+      'otas/gain-boosted-cascode-ota': ['out_share', 'V(bi)', 'V(vgn)', 'V(vgp)', 'V(vinn)'],
+      'otas/telescopic-cascode-ota': ['out_share'],
+      'stages/cascode-cs-amp': ['V(in)'],
+      'stages/common-gate': ['V(vg)'],
+      'stages/cs-amp-current-source-load': ['V(vbp)'],
+      'stages/cs-amp-diode-load': ['V(in)'],
+      'stages/cs-amp-resistive-load': ['V(in)'],
+      'stages/source-degenerated-cs-amp': ['V(in)'],
+    });
+  });
+
+  it('has the same count for every order of the entries in the file', () => {
+    const random = numbersFrom(11);
+    const shuffled = <T>(list: readonly T[]): T[] =>
+      list
+        .map((x) => [random(), x] as const)
+        .sort(([a], [b]) => a - b)
+        .map(([, x]) => x);
+    /** The value with each list and each object in another order. The two ends of a component stay. */
+    const mixed = (value: unknown, key = ''): unknown => {
+      if (key === 'between' || typeof value !== 'object' || value === null) return value;
+      return Array.isArray(value)
+        ? shuffled(value.map((x: unknown) => mixed(x)))
+        : Object.fromEntries(shuffled(Object.entries(value)).map(([k, v]) => [k, mixed(v, k)]));
+    };
+    const counted = (file: unknown): StatementCount => countStatements(readSheet(file).lines!);
+    for (const { path } of entries) {
+      const file = converted(path).file!;
+      // Without one of its values, a sheet has an empty field and more than one place to set it.
+      const { params = [] } = file;
+      const i = Math.floor(random() * params.length);
+      const { value: _, ...empty } = params[i] ?? {};
+      const less = { ...file, params: params.map((p, k) => (k === i ? empty : p)) };
+      for (const sheet of [file, less])
+        for (let k = 0; k < 3; k++) expect(counted(mixed(sheet)), path).toEqual(counted(sheet));
+    }
+  });
+
   it('has a name for the own transistor of each sheet that has one', () => {
     const having = entries.filter(({ doc }) => ownLine(linesOf(doc))).map((e) => e.path);
     expect(Object.keys(OWN_NAMES).sort()).toEqual(having.sort());
@@ -107,7 +184,7 @@ describe('the sheets of the library', () => {
         ld: 'type p, d out, g mir, s vdd, b vdd, L L_ld, W ldr.W',
       },
     });
-    const open = file!.params!.filter((p) => p.value === undefined);
+    const open = file!.params!.filter((p) => p.value === FIND);
     expect(open.map(({ name, owner, ...p }) => [name, owner, 'range' in p && p.range])).toEqual([
       ['mir_err', 'choice', { min: -0.98, max: 0.98 }],
     ]);
@@ -376,6 +453,37 @@ describe('the node voltages that a sheet types', () => {
 });
 
 describe('the values of a sheet', () => {
+  it('keeps a typed current where the condition of a searched voltage repeats a law', () => {
+    const convertedWith = (lhs: string, rhs: string) => {
+      const node = { name: 'V_s', value: 0.2, unit: 'V', min: 0.05, max: 1.7 };
+      const block = { ...part(), nodes: { d: 'vdd', g: 'in', s: 's', b: 'gnd' } };
+      const given = { ...block.params, V_ds: '1.8 - V_s' };
+      const { file, report } = convert(
+        old({
+          params: [
+            { name: 'I1', value: 2e-5, unit: 'A', role: 'choice' },
+            { name: 'RS', value: 1e4, unit: 'Ω', role: 'choice' },
+            { ...node, designConstraint: { lhs, rhs } },
+          ],
+          blocks: [{ ...block, params: given }],
+          elements: [{ name: 'R1', kind: 'R', between: ['s', 'gnd'], value: 'RS' }],
+          ports: ['in'],
+          levels: { vdd: '1.8' },
+        }),
+      );
+      expect(report.toSet).toEqual([]);
+      return [(file!.transistors![0] as FileSized).id, file!.required];
+    };
+    for (const [lhs, rhs] of [
+      ['V_s', 'm__id*RS'],
+      ['V_s/RS', 'm__id'],
+      ['1.8 - V_s', '1.8 - m__id*RS'],
+    ])
+      expect(convertedWith(lhs, rhs), lhs).toEqual(['I1', undefined]);
+    // This one sets the current instead.
+    expect(convertedWith('V_s', '0.3')).toEqual([undefined, { 'V(s)': 0.3 }]);
+  });
+
   it('writes logic and the natural logarithm in words, and keeps resistances in parallel', () => {
     const said = (expr: string) =>
       convert(old({ equations: [{ name: 'x', expr }] })).file!.equations![0].expr;
@@ -404,11 +512,18 @@ describe('the values of a sheet', () => {
           role: 'choice',
           range: { min: 1e-7, max: 1e-6 },
           prefer: 'max',
+          found: { value: 4e-7, for: '1-abc' },
         })),
         levels: undefined,
         blocks: [],
       });
-    expect(convert(open('L1')).file!.goal).toEqual({ max: 'L1' });
+    const one = convert(open('L1'));
+    expect(one.file!.goal).toEqual({ max: 'L1' });
+    expect(one.file!.params).toEqual([
+      { name: 'L1', owner: 'choice', value: FIND, unit: 'm', range: { min: 1e-7, max: 1e-6 } },
+    ]);
+    // What was found was found for the old sheet, so the tool looks for it again.
+    expect(one.report.removed).toEqual([{ what: 'L1', is: 4e-7, why: 'unread' }]);
     const { file, report } = convert(open('L1', 'L2'));
     expect(file!.goal).toBeUndefined();
     expect(report.toSet.map((t) => t.what)).toEqual(['L1', 'L2']);

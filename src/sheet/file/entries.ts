@@ -99,9 +99,10 @@ export const appended = <K extends keyof Lists>(
 // The names
 // ---------------------------------------------------------------------------------------------
 
-/** Shows each name in a sheet to `see`. The metadata can name what the sheet no longer has. */
+/** Shows each name in a sheet to `see`. The metadata can name what the sheet no longer has, and so can the
+ *  values that the tool found. */
 export function eachName(
-  { metadata: _, ...file }: FileSheet,
+  { metadata: _, found: __, ...file }: FileSheet,
   see: (name: string, of: NameKind, quantity: string) => void,
 ): void {
   const seen = (name: string, of: NameKind, quantity = ''): string => {
