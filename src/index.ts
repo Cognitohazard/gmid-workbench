@@ -20,7 +20,7 @@ export * from './series';
 export * from './device';
 export * from './sheet';
 export * from './netlist';
-export { SHAPES, drawCircuit, svgOf, transformOf } from '@gmid/circuit-drawing';
+export { SHAPES, drawAgain, drawCircuit, svgOf, transformOf } from '@gmid/circuit-drawing';
 export type { Circuit, Drawing, Part, PlacedPart, Shape } from '@gmid/circuit-drawing';
 export * from './picker';
 export * from './corners';

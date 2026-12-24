@@ -293,7 +293,7 @@ export function selectorRoot(
   return undefined;
 }
 
-/** The relative size below which a coefficient left over by elimination is rounding, not a term. */
+/** The size below which what is left of a sum is rounding and no term, relative to its largest summand. */
 const RANK_TOL = 1e-9;
 
 /** The rank of a list of linear forms (rankOf). */
@@ -310,40 +310,71 @@ export interface Rank {
 
 /**
  * The rank of a list of linear forms, by elimination in the order given. The constant term is a column
- * like any atom, so a row that reduces to a nonzero constant (two levels that contradict) counts. A row
- * is treated as zero when every coefficient left is below RANK_TOL of its largest original one.
+ * like any atom, so a row that reduces to a nonzero constant (two levels that contradict) counts. A
+ * coefficient is zero where rounding alone is left of what was added up for it. It is not compared with
+ * the others of its row, because their units can differ: an equation that divides a current by a
+ * capacitance of 1 pF has 1 beside 1e12.
  */
 export function rankOf(rows: readonly Poly[]): Rank {
-  const basis: { pivot: string; row: Poly; from: ReadonlyMap<number, number> }[] = [];
+  const basis: {
+    readonly pivot: string;
+    readonly row: Tally<string>;
+    readonly from: Tally<number>;
+  }[] = [];
   const independent: number[] = [];
   const sums: { row: number; of: number[] }[] = [];
   rows.forEach((original, i) => {
-    let row = new Map(original);
-    const from = new Map<number, number>();
-    const size = Math.max(0, ...[...original.values()].map(Math.abs));
-    for (const { pivot, row: b, from: by } of basis) {
-      const c = row.get(pivot);
-      if (c === undefined || c === 0) continue;
-      const k = -c / (b.get(pivot) as number);
-      row = add(row, b, k);
-      for (const [j, x] of by) from.set(j, (from.get(j) ?? 0) + k * x);
+    const row: Tally<string> = new Map();
+    addTo(row, tallyOf(original));
+    // The rows of the list that it is a sum of, with their factors.
+    const from: Tally<number> = new Map();
+    for (const b of basis) {
+      const c = row.get(b.pivot)?.c;
+      if (c === undefined) continue;
+      const k = -c / b.row.get(b.pivot)!.c;
+      addTo(row, b.row, k);
+      row.delete(b.pivot);
+      addTo(from, b.from, k);
     }
-    for (const [m, c] of row) if (Math.abs(c) <= RANK_TOL * size) row.delete(m);
     if (row.size === 0) {
-      const most = Math.max(0, ...[...from.values()].map(Math.abs));
-      const of = [...from].filter(([, x]) => Math.abs(x) > RANK_TOL * most).map(([j]) => j);
-      sums.push({ row: i, of: of.sort((a, b) => a - b) });
+      sums.push({ row: i, of: [...from.keys()].sort((a, b) => a - b) });
       return;
     }
     let pivot = '';
     let best = 0;
-    for (const [m, c] of row)
+    for (const [m, { c }] of row)
       if (m !== '' && (Math.abs(c) > best || (Math.abs(c) === best && m < pivot))) {
         best = Math.abs(c);
         pivot = m;
       }
-    basis.push({ pivot, row, from: from.set(i, 1) });
+    addTo(from, tallyOf([[i, 1]]));
+    basis.push({ pivot, row, from });
     independent.push(i);
   });
-  return { rank: basis.length, independent, basis, sums };
+  return {
+    rank: basis.length,
+    independent,
+    basis: basis.map(({ pivot, row }) => ({
+      pivot,
+      row: new Map([...row].map(([m, { c }]) => [m, c])),
+    })),
+    sums,
+  };
+}
+
+/** Sums by key, each with the size of its largest summand. */
+type Tally<K> = Map<K, { readonly c: number; readonly size: number }>;
+
+const tallyOf = <K>(of: Iterable<readonly [K, number]>): Tally<K> =>
+  new Map([...of].map(([m, c]) => [m, { c, size: Math.abs(c) }]));
+
+/** Adds `k` times `b` to `a`, and leaves out each sum of which only rounding is left. */
+function addTo<K>(a: Tally<K>, b: Tally<K>, k = 1): void {
+  for (const [m, by] of b) {
+    const was = a.get(m);
+    const c = (was?.c ?? 0) + k * by.c;
+    const size = Math.max(was?.size ?? 0, Math.abs(k) * by.size);
+    if (Math.abs(c) > RANK_TOL * size) a.set(m, { c, size });
+    else a.delete(m);
+  }
 }

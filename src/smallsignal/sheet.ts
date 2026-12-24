@@ -10,7 +10,7 @@ import { flatCircuit, placedDevices, placedName, type FlatCircuit } from '../she
 import { valueIn } from '../sheet/forms';
 import { inNamesOfSheet, type LinedSheet } from '../sheet/lines';
 import { GROUND, childPath } from '../sheet/types';
-import type { SmallSignalCircuit } from './solve';
+import { withTies, type SmallSignalCircuit } from './solve';
 import { capacitancesOf, componentTerms, transistorTerms, type Optional, type Term } from './terms';
 
 /** The small-signal circuit of a sheet. */
@@ -72,7 +72,9 @@ export function circuitOfSheet(pass: Pass): SheetCircuit | NoCircuit {
   }
   const open = terms.find(({ g, c }) => !Number.isFinite(g) || !Number.isFinite(c));
   if (open) return { kind: 'no-value', part: open.part, quantity: open.quantity };
-  return { terms, uncharged, assumed, ...withTies(flat, heldIn(pass, flat)) };
+  const ties = flat.elements.filter(({ element }) => element.kind === 'V');
+  const between = ties.map(({ from, to }) => [from, to] as const);
+  return { terms, uncharged, assumed, ...withTies(between, heldIn(pass, flat)) };
 }
 
 /**
@@ -109,33 +111,4 @@ function heldIn(pass: Pass, flat: FlatCircuit): Set<string> {
     ...flat.sheets.flatMap(({ doc, rename }) => (doc.toFind ?? []).map(rename)),
     ...wires.flatMap(({ g, b }) => [g, b]).filter((node) => !joined.has(node)),
   ]);
-}
-
-/** The held nodes with those that a voltage source ties to one of them, and the node that each tied node
- *  follows. Two free nodes with a source between them move together. */
-function withTies(
-  flat: FlatCircuit,
-  still: ReadonlySet<string>,
-): Pick<SmallSignalCircuit, 'held' | 'follows'> {
-  const held = new Set(still);
-  const follows = new Map<string, string>();
-  const ties = flat.elements.filter(({ element }) => element.kind === 'V');
-  for (let before = 0; before !== held.size;) {
-    before = held.size;
-    for (const { from, to } of ties) {
-      if (held.has(from) === held.has(to)) continue;
-      const [other, node] = held.has(from) ? [from, to] : [to, from];
-      follows.set(node, other);
-      held.add(node);
-    }
-  }
-  const rootOf = (node: string): string => {
-    const other = follows.get(node);
-    return other === undefined ? node : rootOf(other);
-  };
-  for (const { from, to } of ties) {
-    const [a, b] = [rootOf(from), rootOf(to)];
-    if (!held.has(from) && a !== b) follows.set(b, a);
-  }
-  return { held, follows };
 }

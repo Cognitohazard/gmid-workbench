@@ -4,6 +4,7 @@
 
 import {
   channelInName,
+  circuitFromNetlist,
   deviceUidFrom,
   processOfModel,
   readSpice,
@@ -12,6 +13,8 @@ import {
   spiceModelFacts,
   type CharacterizedDevice,
   type CircuitTransistor,
+  type Drawing,
+  type PlainNetlist,
   type SpiceCircuitSummary,
   type SpiceFile,
   type SpiceModelFacts,
@@ -81,7 +84,15 @@ export interface ModelRow {
   readonly type?: Channel;
   /** Present where only the name of the model gives the type. */
   readonly isGuess: boolean;
+  /** Whether only the designer can tell its type. It stays so after the answer. */
+  readonly isAsked: boolean;
   readonly device?: CharacterizedDevice;
+}
+
+/** A call of a circuit that the file defines, opened in the drawing: its name, and its circuit. */
+export interface OpenedCall {
+  readonly part: string;
+  readonly circuit: string;
 }
 
 /** A new sheet, and what goes with it as long as it is open. */
@@ -111,6 +122,10 @@ export class NetlistImport {
   circuit = $state('');
   #picks = $state.raw<Readonly<Record<string, ModelPick>>>({});
   #sizes = $state.raw<Readonly<Partial<Record<SizeQuestion['key'], string>>>>({});
+  #opened = $state.raw<{ readonly in: string; readonly calls: readonly OpenedCall[] }>();
+  /** The last drawing of each circuit, by the name of the circuit, and what it was made from. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
+  readonly drawings = new Map<string, { readonly from: string; readonly drawing: Drawing }>();
   readonly #bench: () => Bench;
 
   constructor(bench: () => Bench) {
@@ -122,6 +137,8 @@ export class NetlistImport {
     this.source = { name, text, spice };
     this.#picks = {};
     this.#sizes = {};
+    this.#opened = undefined;
+    this.drawings.clear();
     this.circuit = spice.proposed ?? spice.circuits[0]?.name ?? '';
   }
   close(): void {
@@ -155,6 +172,8 @@ export class NetlistImport {
     return stated && type && type !== stated ? undefined : device;
   }
 
+  /** The models of the circuit. Those whose type only the designer can tell come first, and they keep
+   *  their place after the answer. */
   readonly models: readonly ModelRow[] = $derived.by(() => {
     if (!this.source) return [];
     const { deviceOf } = this.#bench();
@@ -165,9 +184,12 @@ export class NetlistImport {
     );
     const byModel: Record<string, CircuitTransistor[]> = {};
     for (const t of read?.transistors ?? []) (byModel[t.model.toLowerCase()] ??= []).push(t);
-    return Object.entries(byModel).map(([key, all]): ModelRow => {
+    const rows = Object.entries(byModel).map(([key, all]): ModelRow => {
       const [{ model, polarity: stated }] = all;
       const pick = this.#picks[key];
+      const own = this.#deviceOf(model, stated);
+      const told = stated ?? (own && channelOf(own));
+      const guess = told ? undefined : channelInName(model);
       const row = {
         key,
         model,
@@ -176,18 +198,16 @@ export class NetlistImport {
         canBeOther: !stated && all.every((t) => /^x/i.test(t.text)),
         isOther: pick === 'other',
         isGuess: false,
+        isAsked: !told && !guess,
       };
       if (pick === 'other') return row;
       if (pick) {
         const device = pick.binding === undefined ? undefined : deviceOf(pick.binding);
         return { ...row, type: pick.type, device };
       }
-      const device = this.#deviceOf(model, stated);
-      const type = stated ?? (device && channelOf(device));
-      if (type) return { ...row, type, device };
-      const guess = channelInName(model);
-      return { ...row, ...(guess ? { type: guess, isGuess: !device } : {}), device };
+      return { ...row, type: told ?? guess, isGuess: guess !== undefined && !own, device: own };
     });
+    return rows.sort((a, b) => Number(b.isAsked) - Number(a.isAsked));
   });
 
   /** What is known of a model, without the answers about its sizes. */
@@ -238,6 +258,25 @@ export class NetlistImport {
         facts: (m) => this.#facts(m),
         device: (m, type) => this.#binding(m, type),
       }),
+  );
+
+  /** The calls that are opened in the drawing, each inside the one before it. */
+  readonly opened: readonly OpenedCall[] = $derived.by(() =>
+    this.#opened?.in === this.circuit ? this.#opened.calls : [],
+  );
+  enter(part: string, circuit: string): void {
+    this.#opened = { in: this.circuit, calls: [...this.opened, { part, circuit }] };
+  }
+  /** Goes back to the drawing that `depth` opened calls lead to. */
+  leave(depth: number): void {
+    this.#opened = { in: this.circuit, calls: this.opened.slice(0, depth) };
+  }
+  /** The circuit in the drawing, as its parts and ports, with each channel type that is known so far. */
+  readonly drawn: PlainNetlist = $derived.by(() =>
+    circuitFromNetlist(this.source?.text ?? '', {
+      circuit: this.opened.at(-1)?.circuit ?? this.circuit,
+      facts: (m) => this.#facts(m),
+    }),
   );
 
   /** Whether the netlist leaves something to the designer: which circuit, a table, a channel type, the

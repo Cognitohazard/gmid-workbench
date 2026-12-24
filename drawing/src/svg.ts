@@ -8,7 +8,7 @@ import { bodyText, isTied, type PlacedPart } from './symbols';
 /** The height of the letters, and of the smaller ones for the model and the nodes of a box and for the body
  *  of a transistor, in steps of the grid. */
 const TEXT = 1.35;
-const SMALL = 1.1;
+const SMALL = 1.2;
 /** How wide the jump of one line over another is, to each side. */
 const JUMP = 0.5;
 

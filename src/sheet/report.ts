@@ -934,6 +934,7 @@ export class Report {
       title,
       ...(res.sizing ? { sizing: res.sizing } : {}),
       provides,
+      ...(!isLine(level.at) && level.at.fromFile ? { values: res.values } : {}),
       checks: res.checks,
       ...(res.blocks ? { blocks: res.blocks } : {}),
       ...(res.holdValues ? { holdValues: res.holdValues } : {}),

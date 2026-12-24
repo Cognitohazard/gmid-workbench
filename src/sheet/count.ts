@@ -198,17 +198,6 @@ export function countedIn(sheet: LinedSheet): Counted {
   };
 }
 
-/** What stops the calculation of a sized design at another condition. A required voltage stays there where
- *  a loop keeps it, and moves where none does. Neither is calculated. */
-export function countedAtCondition(sheet: LinedSheet): Counted {
-  const all = new Relations(sheet);
-  const required = all.statements.flatMap(({ at }) => (at?.list === 'required' ? [at] : []));
-  return {
-    findings: required.length ? [{ why: 'condition', ...saidIn(required) }] : [],
-    open: required.length ? graphOf([...all.laws, ...all.algebra, ...all.statements]).unknowns : [],
-  };
-}
-
 const saidIn = (
   statements: readonly StatementPlace[],
 ): Pick<StructureFinding, 'names' | 'relations' | 'statements'> => ({
