@@ -82,6 +82,7 @@ import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
   chooseWithSearches,
+  isOne,
   isVoltage,
   type EqualStatement,
   type Equality,
@@ -91,6 +92,8 @@ import {
   type Share,
   type Stated,
 } from './plan';
+import { productOf } from './products';
+import { finest } from './ratios';
 import { Relations } from './relations';
 import {
   STATEMENT_KINDS,
@@ -1225,20 +1228,36 @@ function nodes(
  */
 function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
   const { searched } = plan;
-  const unmet = [...plan.unmet, ...b.unmet];
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
+  const readsOf = (ids: Iterable<string>): Set<string> =>
+    reach(ids, (v) => reads.get(v)?.filter((u) => u !== v));
   const values = searched.map((id) =>
     id.startsWith('n:') ? searchOf(id.slice('n:'.length)).id : id,
   );
   const open = values.filter((_, i) => !empty.includes(searched[i]));
+  const openIn = (ids: Iterable<string>): Set<string> => {
+    const reached = readsOf(ids);
+    return new Set(open.filter((id) => reached.has(id)));
+  };
+  const all = [...plan.unmet, ...b.unmet];
+  const others = all.filter((x) => !x.ratio);
+  const ratios = finest(
+    all.flatMap((x) => x.ratio ?? []),
+    (f) => openIn(plan.sums.termsOf(productOf([f]))),
+    others.map(({ binds }) => openIn(Object.values(binds))),
+  );
+  const unmet = [
+    ...all.filter((x) => !x.ratio || ratios.includes(x.ratio)),
+    ...ratios.flatMap((r) => (all.some((x) => x.ratio === r) ? [] : [isOne(r, plan.sums)])),
+  ];
   const said = new Map(unmet.map((x, i) => [`${i}`, x]));
   const { matching, over } = decomposeGraph({
     unknowns: open,
     relations: [...said].map(([id, { binds }]) => ({
       id,
-      reads: [...reach(Object.values(binds), (v) => reads.get(v)?.filter((u) => u !== v))],
+      reads: [...readsOf(Object.values(binds))],
     })),
   });
   // Where there are more statements than values to find, no search would meet one of them. None of these

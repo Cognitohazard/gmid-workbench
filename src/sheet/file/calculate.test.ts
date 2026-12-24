@@ -14,7 +14,7 @@ import { libraryEntries, REFS, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { DEFAULT_SETTINGS } from '../settings';
 import { isImposed, verdictOf } from '../states';
-import { treeOf } from '../structure';
+import { searchSets, treeOf } from '../structure';
 import type { SheetBlockReport, SheetDoc, SheetResult, SizingReport } from '../types';
 import { convertSheet } from './convert';
 import type { FileSheet, FileSized, FileTransistor } from './form';
@@ -136,6 +136,16 @@ const withoutMirrorBias = (file: FileSheet): FileTransistor[] =>
     const { gm_id: _, ...rest } = t as FileSized;
     return t.name === 'M3' ? rest : t;
   }) as FileTransistor[];
+
+describe('the searches of a circuit', () => {
+  it.each(libraryEntries().map(({ path, doc }) => [path, doc] as const))(
+    'find each voltage by itself in %s',
+    (path, doc) => {
+      const { graph } = treeOf(readSheet(converted(path, doc)).lines!);
+      expect(searchSets(graph).filter((set) => set.length > 1)).toEqual([]);
+    },
+  );
+});
 
 describe('a circuit with the choices of its designer and nothing more', () => {
   const res = calculated(ota());
