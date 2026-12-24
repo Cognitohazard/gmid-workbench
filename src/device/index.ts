@@ -308,10 +308,10 @@ const OFF_TABLE = 0.05;
  * transistors carry currents in the ratio of their widths only where their copies are equally wide.
  * So the group shares one width of copy as nearly as its widths allow.
  *
- * The narrowest transistor tries each number of copies, and each other one takes the number that
- * brings its copies nearest. The least sum of two parts decides: how far the copies differ in width,
- * and how far the number is from W/W0 (OFF_TABLE). For one transistor, this is W/W0 rounded to the
- * nearest whole number, and at least 1.
+ * The narrowest transistor tries the numbers of copies near W/W0, and each other one takes the
+ * number that brings its copies nearest. The least sum of two parts decides: how far the copies
+ * differ in width, and how far the number is from W/W0 (OFF_TABLE). For one transistor, this is W/W0
+ * rounded to the nearest whole number, and at least 1.
  *
  * `smallest` is the smallest width that the process draws (TableMeta.minWidth), where it is known.
  * There are then never so many copies that each one is narrower than it, so a width at or above it
@@ -325,14 +325,22 @@ export function widthCopies(widths: readonly number[], W0: number, smallest?: nu
   const narrowest = Math.min(...widths);
   const ideal = narrowest / W0;
   const offTable = (m: number): number => (OFF_TABLE * Math.abs(m - ideal)) / Math.max(1, ideal);
-  let best = { copies: widths.map(() => 1), cost: Infinity };
-  for (let m = 1; m <= most(narrowest) && offTable(m) <= best.cost; m++) {
+  const share = (m: number): { copies: number[]; cost: number } => {
     const copies = widths.map((W) =>
       Math.min(most(W), Math.max(1, Math.round(W / (narrowest / m)))),
     );
     const each = widths.map((W, i) => W / copies[i]);
-    const cost = Math.max(...each) / Math.min(...each) - 1 + offTable(m);
-    if (cost <= best.cost) best = { copies, cost };
+    return { copies, cost: Math.max(...each) / Math.min(...each) - 1 + offTable(m) };
+  };
+  // A number further from W/W0 than `reach` costs more than the nearest one does, so it cannot win.
+  const nearest = Math.min(most(narrowest), Math.max(1, Math.round(ideal)));
+  const reach = (share(nearest).cost * Math.max(1, ideal)) / OFF_TABLE;
+  const first = Math.max(1, Math.floor(ideal - reach));
+  const last = Math.min(most(narrowest), Math.ceil(ideal + reach));
+  let best = { copies: widths.map(() => 1), cost: Infinity };
+  for (let i = 0; i <= last - first; i++) {
+    const next = share(first + i);
+    if (next.cost <= best.cost) best = next;
   }
   return best.copies;
 }

@@ -246,6 +246,16 @@ describe('sizeDevice (bind-any-2)', () => {
     expect(x).toBe(y);
   });
 
+  // A person who types 100u passes 100, which is a width of 100 m. The Sizer counts its copies too.
+  it.each([
+    ['one transistor', [100], [1e8]],
+    ['a mirror', [100, 300], [1e8, 3e8]],
+  ])('counts the copies of a width of 100 m without a delay: %s', (_, widths, copies) => {
+    const start = performance.now();
+    expect(widthCopies(widths, 1e-6, 0.42e-6)).toEqual(copies);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it('reports operating-point quantities at the point', () => {
     const table = generateDemoDevice();
     const L = table.grid.axes[0].values[1];
