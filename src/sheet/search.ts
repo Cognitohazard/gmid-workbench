@@ -518,7 +518,8 @@ function knownBefore(
 /** The range that holds the only root of the search of `name` at the design point (knownBefore). */
 function rootOf(ctx: SolveContext, name: string): Range | undefined {
   const rec = ctx.searchedEnds.get(name);
-  if (!rec?.alone) return undefined;
+  // One root in a range that the sheet states says nothing about a root outside it.
+  if (!rec?.alone || rec.u.range.from !== 'wiring') return undefined;
   const { why, parts, known } = partsIn(ctx, rec.u);
   if (why || parts.some((p) => p.roots === undefined)) return undefined;
   const [one, more] = parts.filter((p) => p.roots === 1);

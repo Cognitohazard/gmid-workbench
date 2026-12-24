@@ -572,8 +572,11 @@ function innerSpan({ pass, of, known }: PartsAsked, inner: string, at: Range, va
 }
 
 /** The smallest range about `around` that holds the root of the relation for every value that the others
- *  can have, where the relation has one root in `within`. Undefined where none is shown to. */
+ *  can have, where the relation has one root in `within`. Undefined where none is shown to, and where
+ *  `around` lies outside `within`. */
 export function rangeOfRoot(asked: PartsAsked, around: Range, within: Range): Range | undefined {
+  // A search can land outside the part that holds the one root.
+  if (around[0] > within[1] || around[1] < within[0]) return undefined;
   const whole = within[1] - within[0];
   for (let more = Math.max(around[1] - around[0], whole * 1e-12); more < whole; more *= 4) {
     const at: Range = [

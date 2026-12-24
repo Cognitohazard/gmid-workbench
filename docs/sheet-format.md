@@ -2484,7 +2484,8 @@ The proof has these conditions. Where one fails, the result names the first reas
   so it stops the proof.
 - Each transistor stays in its table over the stretch, and its gate voltage moves one way with the quantity that
   sizes it.
-- Every unknown that the relation reads from an earlier search is itself shown to have one root.
+- Every unknown that the relation reads from an earlier search is a node voltage that is itself shown to have one
+  root in the range that the wiring gives.
 - The search is of one unknown or of a pair, in the top sheet. A set of three or more proves nothing.
 
 In a corner check every width is fixed, so the engine shows this from the whole circuit instead.

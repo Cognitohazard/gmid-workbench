@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { createEngine, scalarScope } from '../expr';
-import { NoSpan, spanOfText, type Range, type Span, type SpanReason } from './span';
+import { NoSpan, reciprocal, spanOfText, type Range, type Span, type SpanReason } from './span';
 
 /** A sequence of numbers from 0 to 1 that is the same in every run. */
 function sequence(seed: number): () => number {
@@ -87,6 +87,13 @@ describe('the span of an expression', () => {
     const { value, slope } = over('x^2*exp(x)', [0.4, 0.4]);
     for (const v of value) expect(v).toBeCloseTo(0.16 * Math.exp(0.4), 12);
     for (const v of slope) expect(v).toBeCloseTo((0.8 + 0.16) * Math.exp(0.4), 12);
+  });
+
+  it('leaves room for the rounding of the largest value of a reciprocal', () => {
+    const [lo, hi] = reciprocal([1e-9, 4]);
+    expect(lo).toBeLessThan(0.25);
+    expect(hi - 1e9).toBeGreaterThanOrEqual(1e9 * Number.EPSILON);
+    expect(reciprocal([-4, -1e-9])).toEqual([-hi, -lo]);
   });
 
   it('has both slopes at a bend', () => {

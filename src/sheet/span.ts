@@ -86,7 +86,7 @@ const opposite = ([lo, hi]: Range): Range => [-hi, -lo];
 
 /** The reciprocal of a range with one sign. */
 export const reciprocal = ([lo, hi]: Range): Range =>
-  widened(1 / hi, 1 / lo, sizeOf([lo, hi]) ** -1);
+  widened(1 / hi, 1 / lo, sizeOf([1 / hi, 1 / lo]));
 
 /** Whether a range has one sign, and is not zero anywhere. */
 export const hasOneSign = ([lo, hi]: Range): boolean => lo > 0 || hi < 0;

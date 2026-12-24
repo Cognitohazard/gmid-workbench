@@ -444,6 +444,34 @@ describe('a proof that rests on another node found first', () => {
     expect(r.verdict?.verdict).toBe('infeasible');
     expectStandard(c);
   });
+
+  it('is not a proof where the other value has a range that the sheet states', () => {
+    // The other value k has two solutions, 1 and 3, and each range below holds one of them.
+    const doc = (min: number, max: number): SheetDoc => {
+      const base = constrained('V_s + vgs', 'V_g - 0.2*(3 - k)');
+      const k: SheetVar = {
+        name: 'k',
+        value: min,
+        min,
+        max,
+        designConstraint: { lhs: '(k - 1)*(k - 3)', rhs: '0' },
+      };
+      const params = base.params.map((p) => (p.name === 'V_g' ? { ...p, value: 0.6 } : p));
+      return { ...base, params: [...params, k] };
+    };
+    const r = runSheet(doc(0.5, 1.5), table);
+    expect(r.values.k).toBeCloseTo(1, 5);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const c = searchCause(r.items, 'V_s');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'earlier', name: 'k' } } },
+    });
+    expectStandard(c);
+    const other = runSheet(doc(2.5, 3.5), table);
+    expect(other.solve).toEqual({ kind: 'settled' });
+    expect(other.values.V_s).toBeGreaterThan(0.1);
+  });
 });
 
 describe('a pair of node voltages found by a search inside a search', () => {

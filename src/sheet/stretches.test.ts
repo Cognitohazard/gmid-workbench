@@ -15,7 +15,7 @@ import { linesOf } from './lines';
 import { bindDeclaredPolarity } from './polarity';
 import { resolveSheetRefs } from './resolve';
 import { NoSpan, type Range, type Span } from './span';
-import { outsideAt, rootParts, SpanPass, type StretchReason } from './stretches';
+import { outsideAt, rangeOfRoot, rootParts, SpanPass, type StretchReason } from './stretches';
 import { searchSets } from './structure';
 import { solvedValuesIn, type SheetDoc, type SheetResult } from './types';
 
@@ -71,6 +71,17 @@ describe('the parts of a range', () => {
     expect(parts.map((p) => p.at[0])).toEqual([0, ...parts.slice(0, -1).map((p) => p.at[1])]);
     // At 0.9 V, the follower has no voltage from its drain to its source.
     expect(parts.at(-1)).toMatchObject({ roots: 0, outside: '', at: [expect.any(Number), 0.9] });
+  });
+
+  it('give the range that holds the one root, from where a search landed in its part', () => {
+    const { pass, r } = landed(follower(0.6), table);
+    const x = r.values.V_s;
+    const [lo, hi] = rangeOfRoot({ pass, of: 'V_s' }, [x, x], [0, 0.5])!;
+    expect(lo).toBeLessThan(x);
+    expect(hi).toBeGreaterThan(x);
+    expect(hi - lo).toBeLessThan(1e-4);
+    expect(rangeOfRoot({ pass, of: 'V_s' }, [x, x], [0.3, 0.5])).toBeUndefined();
+    expect(rangeOfRoot({ pass, of: 'V_s' }, [0.6, 0.6], [0, 0.5])).toBeUndefined();
   });
 
   it.each(DEVICES)('leave a transistor out where its region check fails, on %s', (_, make) => {

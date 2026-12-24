@@ -156,6 +156,10 @@ describe.each(DEVICES)('a transistor over a stretch, on %s', (_, make) => {
       asked: [0, top + 0.3],
       held: [0, top],
     });
+    // A voltage that does not move is not read at the end of the table either.
+    expect(
+      reasonOf(() => spans(t, { bias: { vds: moving(0.5, 0.6), vsb: still(top + 0.3) } })),
+    ).toMatchObject({ kind: 'table-reach', axis: 'vsb', asked: [top + 0.3, top + 0.3] });
     expect(reasonOf(() => spans(t, { by: { quantity: 'gm_id', at: still(80) } }))).toMatchObject({
       kind: 'table-reach',
       axis: 'gm_id',

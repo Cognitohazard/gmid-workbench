@@ -209,7 +209,7 @@ function productsOver(corners: readonly number[], f: (x: number, y: number) => n
 interface Curve {
   readonly over: Float64Array;
   readonly under?: Float64Array;
-  /** 1 where the curve rises from the currents inversion to the weakest, and -1 where it falls. */
+  /** 1 where the curve rises from the strongest inversion to the weakest, and -1 where it falls. */
   readonly way: 1 | -1;
   readonly scale: number;
 }
@@ -421,9 +421,9 @@ export function tableSpans(t: Transistor): TableSpans {
   const isSwept = (name: string): boolean =>
     whole.axes.some((a) => a.name === name && a.values.length > 1);
   const moving = swept.filter(([name, s]) => {
-    if (isPoint(s)) return false;
+    if (isPoint(s) && !isSwept(name)) return false;
     checkReach(device, whole, name, s.value);
-    return isSwept(name);
+    return isSwept(name) && !isPoint(s);
   });
   const still = swept.filter(([name, s]) => isPoint(s) && isSwept(name));
   const byGate = by.quantity === 'vgs';
