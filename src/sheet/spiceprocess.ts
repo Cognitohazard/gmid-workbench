@@ -70,6 +70,10 @@ export interface SpiceModelFacts {
   /** The shortest and the longest length of its table [m]. Where `unit` is absent, they tell a length in
    *  metres from one in microns. */
   readonly lengths?: readonly [number, number];
+  /** The finger widths of its tables [m], none where it has no table. A new sheet takes only these from
+   *  a netlist. Absent where nothing is known of its tables, and the sheet then takes each finger width
+   *  that the netlist states. */
+  readonly fingers?: readonly number[];
 }
 
 const ignoringCase = (pattern: string): RegExp => new RegExp(pattern, 'i');

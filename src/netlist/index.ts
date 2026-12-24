@@ -46,6 +46,7 @@ export type {
   NotCompared,
   PortPair,
   Size,
+  FingerDifference,
   SizeDifference,
 } from './compare';
 export {

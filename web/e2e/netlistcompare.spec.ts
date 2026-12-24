@@ -14,7 +14,8 @@ function watchErrors(page: Page): string[] {
 }
 
 /** The parts of a five-transistor OTA as a schematic editor writes them, with the ports in the order
- *  and with the names that `ports` gives: input, inverting input, output, bias, supply and ground. */
+ *  and with the names that `ports` gives: input, inverting input, output, bias, supply and ground. The
+ *  fingers are as wide as those of the demo tables. */
 const ota = (
   ports: string,
   { change = (l: string) => l, model = (type: 'n' | 'p') => `sky130_fd_pr__${type}fet_01v8` } = {},
@@ -24,12 +25,12 @@ const ota = (
   return [
     '* a schematic of the test',
     `.subckt ota_5t ${ports}`,
-    `XM1 net1 ${bias} ${vss} ${vss} ${n} L=0.5 W=8 nf=2 mult=1 m=1`,
-    `XM2 ${bias} ${bias} ${vss} ${vss} ${n} L=0.5 W=8 nf=2 mult=1 m=1`,
-    `XM3 net2 ${inp} net1 ${vss} ${n} L=1 W=12 nf=4 mult=1 m=1`,
-    `XM4 ${out} ${inn} net1 ${vss} ${n} L=1 W=12 nf=4 mult=1 m=1`,
-    `XM5 net2 net2 ${vdd} ${vdd} ${p} L=0.6 W=6 nf=2 mult=1 m=1`,
-    `XM6 ${out} net2 ${vdd} ${vdd} ${p} L=0.6 W=6 nf=2 mult=1 m=1`,
+    `XM1 net1 ${bias} ${vss} ${vss} ${n} L=0.5 W=8 nf=16 mult=1 m=1`,
+    `XM2 ${bias} ${bias} ${vss} ${vss} ${n} L=0.5 W=8 nf=16 mult=1 m=1`,
+    `XM3 net2 ${inp} net1 ${vss} ${n} L=1 W=12 nf=24 mult=1 m=1`,
+    `XM4 ${out} ${inn} net1 ${vss} ${n} L=1 W=12 nf=24 mult=1 m=1`,
+    `XM5 net2 net2 ${vdd} ${vdd} ${p} L=0.6 W=6 nf=12 mult=1 m=1`,
+    `XM6 ${out} net2 ${vdd} ${vdd} ${p} L=0.6 W=6 nf=12 mult=1 m=1`,
     '.ends',
     '.end',
   ]
@@ -154,7 +155,7 @@ test('each difference is a row that opens, and names what to look at again', asy
     ota(NAMED, {
       change: (l) =>
         l.startsWith('XM1 ')
-          ? l.replace('W=8 nf=2', 'W=16 nf=4')
+          ? l.replace('W=8 nf=16', 'W=16 nf=32')
           : l === '.ends'
             ? 'XM9 out en vss vss sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1 mult=1 m=1\nM8 out en\n.ends'
             : l,
@@ -219,6 +220,18 @@ test('each difference is a row that opens, and names what to look at again', asy
     /^(feasible|non-compliant)$/,
   );
   expect(errors).toEqual([]);
+});
+
+test('fingers of another width than those of the tables are a row', async ({ page }) => {
+  const sp = await sheetPanel(page);
+  const wide = (l: string): string => l.replace('W=12 nf=24', 'W=12 nf=4');
+  await openFile(page, sp, ota(NAMED, { change: wide }));
+  const row = dialog(page).locator('[data-difference]');
+  await expect(cells(row)).toHaveText([/finger width of in and inr$/, /^500\snm$/, /^3\sµm$/]);
+  await row.locator('button').click();
+  await expect(row).toContainText(/XM4 is 4\s×\s3\sµm/);
+  await expect(row).toContainText(/Draw fingers of about 500\snm in the schematic, or load tables/);
+  await dialog(page).screenshot({ path: `${SCREENS}/netlist-compare-fingers.png` });
 });
 
 test('the ports that only the circuit pairs are asked about once', async ({ page }) => {
@@ -342,8 +355,8 @@ test('parts that fit in two ways are asked about, and many ports are asked about
 .subckt pair a b c d supply ground
 XA c a t ground sky130_fd_pr__nfet_01v8 L=0.5 W=12 nf=4 mult=1 m=1
 XB d b t ground sky130_fd_pr__nfet_01v8 L=0.5 W=12 nf=4 mult=1 m=1
-XT t r ground ground sky130_fd_pr__nfet_01v8 L=0.5 W=8 nf=2 mult=1 m=1
-XR r r ground ground sky130_fd_pr__nfet_01v8 L=0.5 W=8 nf=2 mult=1 m=1
+XT t r ground ground sky130_fd_pr__nfet_01v8 L=0.5 W=8 nf=16 mult=1 m=1
+XR r r ground ground sky130_fd_pr__nfet_01v8 L=0.5 W=8 nf=16 mult=1 m=1
 M1 c
 M2 c
 M3 c
@@ -404,29 +417,29 @@ test('a model that nothing tells about is asked about, and pasted text is read',
   await expect(dlg.locator('[data-netlist-answer]')).toHaveAttribute('aria-disabled', 'true');
   await x33.locator('[data-answer="p"]').click();
   await dlg.locator('[data-netlist-question="unit"] [data-answer="um"]').click();
-  await dlg.locator('[data-netlist-question="width"] [data-answer="all"]').click();
+  await dlg.locator('[data-netlist-question="width"] [data-answer="one"]').click();
   await dlg.locator('[data-netlist-answer]').click();
 
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'compared');
-  await expect(dlg.locator('[data-difference]')).toHaveCount(0);
   await opened(page, 'transistors');
-  await expect(dlg.locator('[data-pairs]')).toContainText(/12\sµm/);
+  await expect(dlg.locator('[data-pairs]')).toContainText(/288\sµm/);
 
   // The answers are a closed line of the result, and one of them is changed.
   const answers = closed(page, 'answers');
   await expect(answers).toContainText('nch_lvt is n-channel, x33 is p-channel and 2 more');
   await opened(page, 'answers');
   await expect(answers).toContainText(
-    'nch_lvt is n-channel, x33 is p-channel, L and W are in µm, W is the width of all fingers',
+    'nch_lvt is n-channel, x33 is p-channel, L and W are in µm, W is the width of one finger',
   );
   await dlg.locator('[data-change-answers]').click();
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'questions');
   await expect(dlg.locator('[aria-pressed="true"]')).toHaveCount(4);
   await expect(x33.locator('[data-answer="p"]')).toHaveAttribute('aria-pressed', 'true');
-  await dlg.locator('[data-netlist-question="width"] [data-answer="one"]').click();
+  await dlg.locator('[data-netlist-question="width"] [data-answer="all"]').click();
   await dlg.locator('[data-netlist-answer]').click();
-  await expect(answers).toContainText('W is the width of one finger');
-  await expect(dlg.locator('[data-pairs]')).toContainText(/48\sµm/);
+  await expect(answers).toContainText('W is the width of all fingers');
+  await expect(dlg.locator('[data-pairs]')).toContainText(/12\sµm/);
+  await expect(dlg.locator('[data-difference]')).toHaveCount(0);
   await sameDevices(page);
   await page.keyboard.press('Escape');
   await expect(line(sp)).toHaveText('✓ same circuit as the pasted netlist');
@@ -539,7 +552,7 @@ for (const scheme of ['light', 'dark'] as const)
       page,
       sp,
       ota(OTHER, {
-        change: (l) => (l.startsWith('XM1 ') ? l.replace('W=8 nf=2', 'W=16 nf=4') : l),
+        change: (l) => (l.startsWith('XM1 ') ? l.replace('W=8 nf=16', 'W=16 nf=32') : l),
       }),
       'a_long_name_of_a_netlist_that_wraps_on_a_phone.spice',
     );

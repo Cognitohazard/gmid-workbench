@@ -41,7 +41,7 @@ describe('the core runs under plain Node, as the README says', () => {
     // The netlist that the reader example opens, and that the comparison example compares.
     writeFileSync(
       join(dir, 'amp.spice'),
-      'amplifier\n.subckt amp in out vss\nXM1 out in vss vss sky130_fd_pr__nfet_01v8 L=0.5 W=2\n.ends\n',
+      'amplifier\n.subckt amp in out vss\nXM1 out in vss vss sky130_fd_pr__nfet_01v8 L=0.5 W=2 nf=4\n.ends\n',
     );
     return () => rmSync(dir, { recursive: true, force: true });
   }, 120_000);

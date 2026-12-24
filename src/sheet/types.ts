@@ -1863,9 +1863,9 @@ export interface SizingReport {
    *  bias moves needs the geometry, and re-evaluating the authored L expression at the new
    *  bias is exactly what "fixed" forbids. */
   L: number;
-  /** The characterization width [m] of the table it was sized on (`# W:`), which W scales. Present
-   *  on a sizing that succeeded. */
-  W0?: number;
+  /** The finger width [m] of the table it was sized on (fingerWidthOf). Present on a sizing that
+   *  succeeded. */
+  Wf?: number;
   vgs: number;
   id: number;
   /** The lowest and the highest gm/ID that the table gives at this length and at the voltages the
@@ -1945,9 +1945,9 @@ export interface SizingReport {
    *  table. `smallest` is absent where the table gives none: the width of the device is then not
    *  checked, and a run says so (SheetResult.widthsNotChecked). Present on a sizing that succeeded. */
   minWidth?: { table: string; smallest?: number };
-  /** The finger width [m] of the table this device was sized on, with the table, where the device is
-   *  narrower than one finger (SizeResult.partFinger). */
-  partFinger?: { table: string; finger: number };
+  /** The table this device was sized on, where the device is narrower than one finger of it
+   *  (SizeResult.partFinger). */
+  partFinger?: string;
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };

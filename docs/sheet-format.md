@@ -1296,10 +1296,14 @@ transistor:
 The tool never reads the table of a near finger width, and it calculates nothing between two of them.
 So a sweep of a finger width takes the loaded ones only, and a finger width has no sensitivity.
 
-Two warnings are about the fingers. The first one names the transistors that are narrower than one
-finger of their table, because the table then describes wider transistors. The second one names two
-transistors that are drawn to match and have different finger widths. The ratio of their currents is
-then not the ratio of their widths.
+Two warnings are about the fingers. The first one is about transistors that are narrower than one
+finger of their table, because the table then describes wider transistors. For each table it names
+three of them at most and counts the rest. The second one names two transistors that are drawn to match
+and have different finger widths. The ratio of their currents is then not the ratio of their widths.
+
+A sheet that you make from a SPICE netlist takes the finger width from it, where a loaded table has
+that width. For example, `W=8u nf=2` gives a finger width of 4 µm. Where no table has it, the sheet
+states no finger width, and a warning names the model with both widths.
 
 ### Naming a block's device
 
@@ -1965,19 +1969,21 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
   declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
   micrometres and `m`, and the header says why;
-- each transistor as `m` copies in parallel, each near the width its table was characterized at
-  (`# W:`). The table scales its values by width as such copies do, and a single wide device does
-  not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
-  `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
+- each transistor as `m` copies in parallel, and each copy is one finger. Its width is near the
+  finger width of the table ([The finger width](#the-finger-width)). The table scales its values by
+  width as such copies do, and a single wide device does not: on sky130 one 10 µm finger carries up
+  to 1.8 times the current that the 1 µm table predicts.
+  `m` is the sized width over the finger width, rounded to the nearest whole number and at least 1,
   and each copy is the sized width over `m`, so the total is the sized width. Where the table gives
   a smallest width (`min_width`), `m` is never so large that a copy is below it. A header line
   states this rule;
 - matched transistors with copies of one width, because two transistors carry currents in the ratio
-  of their widths only where their copies are equally wide. Transistors of one model and one length
-  match when they share a gate node or have the same width. Their `m` are chosen together: the
-  copies are as equal as the sized widths allow, and still near the table width. In a mirror with a
-  whole ratio, such as 1 to 4, the copies are exactly equal. Where the copies of matched transistors
-  still differ by more than 1 %, a header line names the transistors and the widths of their copies;
+  of their widths only where their copies are equally wide. Transistors of one model, one length and
+  one finger width match when they share a gate node or have the same width. Their `m` are chosen
+  together, so the copies are as equal as the sized widths allow, and still near the finger width.
+  In a mirror with a whole ratio, such as 1 to 4, the copies are exactly equal. Where the copies of
+  matched transistors still differ by more than 1 %, a header line names the transistors and the
+  widths of their copies;
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);

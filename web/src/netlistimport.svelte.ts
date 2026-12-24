@@ -102,8 +102,8 @@ export interface NewSheet {
   readonly netlist: string;
   readonly unread: sheetFile.FromNetlist['unread'];
   readonly notes: sheetFile.FromNetlist['notes'];
-  /** The width of each transistor in the netlist [m], by its name in the sheet. */
-  readonly widths: Readonly<Record<string, number>>;
+  /** The size of each transistor in the netlist, by its name in the sheet. */
+  readonly stated: sheetFile.FromNetlist['stated'];
 }
 
 /** What the app keeps of a netlist while the sheet from it is open, in memory only. */
@@ -217,7 +217,7 @@ export class NetlistImport {
     if (row.isOther) return { kind: 'other' };
     return {
       ...spiceModelFacts(model),
-      ...(row.device ? modelFactsOf(row.device, model) : { kind: 'mos' }),
+      ...(row.device ? modelFactsOf(row.device, model) : { kind: 'mos', fingers: [] }),
       polarity: row.type,
     };
   }
@@ -321,15 +321,12 @@ export class NetlistImport {
       else tables[key] = pick.binding;
     }
     keepTables(tables);
-    const widths = Object.entries(read.stated).flatMap(([name, { W }]) =>
-      W === undefined ? [] : [[name, W] as const],
-    );
     return {
       file: read.file,
       netlist: source.name,
       unread: read.unread,
       notes: read.notes,
-      widths: Object.fromEntries(widths),
+      stated: read.stated,
     };
   }
 }

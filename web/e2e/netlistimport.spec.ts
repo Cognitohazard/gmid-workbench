@@ -417,6 +417,36 @@ test('the notes on a netlist are in Details, and a new sheet in the panel drops 
   await expect(notes).toContainText('No node is at ground, so the sheet takes vss as 0 V.');
 });
 
+test('a netlist with other fingers than the tables says so over the transistors', async ({
+  page,
+}) => {
+  await loadProcess(page);
+  const line = sheet(page).locator('[data-other-fingers]');
+  const amplifier = (nf: number): string[] => [
+    '.subckt amp in out vdd',
+    `XM1 out in 0 0 ${N} L=0.5 W=20 nf=${nf}`,
+    'R1 vdd out 10k',
+    '.ends',
+  ];
+  await openNetlist(page, 'wide.sp', amplifier(1));
+  await line.locator('summary').click();
+  await expect(line).toHaveText(
+    new RegExp(
+      `^\\s*! Fingers differ from the netlist: ${N}\\s+20\\sµm in the netlist, 500\\snm in its tables\\. ` +
+        'Load tables for fingers of 20\\sµm, or draw fingers of about 500\\snm\\.\\s*$',
+    ),
+  );
+  await page.screenshot({ path: `${SCREENS}/netlist-import-fingers.png` });
+  await page.setViewportSize({ width: 400, height: 800 });
+  await line.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SCREENS}/netlist-import-fingers-400.png` });
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await openNetlist(page, 'same.sp', amplifier(40));
+  await expect(sheet(page).locator('.shead')).toContainText('amp');
+  await expect(line).toHaveCount(0);
+});
+
 test('text can be pasted, and a file without a circuit says why', async ({ page }) => {
   await loadProcess(page);
   await openNetlist(page, 'notes.txt', ['simulator lang=spectre', 'M0 (a b c d) nch w=1u']);

@@ -1527,6 +1527,11 @@ A device type that differs is a row too, with one row for each pair of types. Th
 the tables of its own device, so its gm/ID, voltages and widths do not hold for another one. The name
 of a table is compared with the name of the model in the netlist.
 
+A finger width that differs is a row for the same reason, with one row for each finger width of a
+device. It counts from 20 %, because older sizes and a whole number of fingers move the width of a
+finger too. A transistor with as many fingers as the sheet draws has only another W, so it gives no
+row.
+
 **Questions** are one sentence each, with `yes` and `no`, and no answer is selected in advance. Parts
 that fit in more than one way come first, with a list for each part.
 
@@ -1643,6 +1648,11 @@ These things go with the new sheet until the page loads again:
 - Undo takes the sheet back after the last change is taken back, and it shows the sheet from before.
 - `take W from the netlist` stands beside `+ transistor` while no transistor has a size. It fills in
   the widths, so the sheet calculates the circuit as the netlist has it.
+- A line under the heading `Transistors` names each model whose fingers in the netlist have a width
+  that none of its tables has, such as `! Fingers differ from the netlist: nch`. The loaded tables then
+  describe another transistor, so the numbers of the sheet are not those of the netlist. A click opens
+  both widths and what to do. The line goes when a table with that width is loaded. A finger width that
+  a table has is taken into the sheet without a word.
 - Details lists the lines that were not read under `Not read`. What the reader says about the other lines
   follows under the name of the file, and the label of the tab counts both. These notes never open the
   screen of the import, because no answer to them is needed.
