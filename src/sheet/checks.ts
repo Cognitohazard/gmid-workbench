@@ -245,7 +245,7 @@ function widthCheck(
   nearMiss: number,
 ): CheckResult | undefined {
   if (smallest === undefined) return undefined;
-  const width = sizing?.ok ? sizing.W : undefined;
+  const width = sizing?.ok && !Number.isNaN(sizing.W) ? sizing.W : undefined;
   const check = {
     id: MIN_WIDTH_CHECK_ID,
     kind: 'physical' as const,

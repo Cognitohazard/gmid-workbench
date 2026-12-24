@@ -496,7 +496,7 @@ function currentBalance(
   const compared = new Set<StatedCurrent>();
   const rules = nodeRules(flat, flowing);
   for (const [w, { currents, rule }] of [...rules].sort(([x], [y]) => cmp(x, y))) {
-    if (rule === 'fed') continue;
+    if (rule === 'fed' || rule === 'part') continue;
     const branches = into(currents);
     if (!branches) {
       const open = currents.flatMap((c) =>
@@ -992,7 +992,10 @@ export function withWiring(
 ): SheetResult {
   const { at, parent, path } = level;
   if (isLine(at) || formatOf(at) === 'unknown') return res;
-  if (parent && flattened(at)) return { ...res, wiringValues: wiringValuesOf(at, res) };
+  if (parent && flattened(at)) {
+    const values = at.from === undefined ? res.values : valuesAt(pass, at.from);
+    return { ...res, wiringValues: wiringValuesOf(at, values) };
+  }
   if (formatOf(at) === 'earlier') return withoutWiring(pass.of, level, res);
   const plan = parent ? undefined : pass.of.circuit.tree.nodes;
   const checked = plan && nodesCheck(pass, plan, res, settings);
@@ -1015,10 +1018,10 @@ export function withWiring(
   };
 }
 
-/** A sheet's imposed levels and element values, evaluated in its own finished scope (see
- *  WiringValues). */
-function wiringValuesOf(doc: LinedSheet, res: SheetResult): WiringValues {
-  const scope = scalarScope(res.values);
+/** A sheet's imposed levels and element values, evaluated in the finished scope that it states them in
+ *  (see WiringValues). */
+function wiringValuesOf(doc: LinedSheet, values: SheetResult['values']): WiringValues {
+  const scope = scalarScope(values);
   const levels: Record<string, number> = {};
   const raw: unknown = doc.levels;
   for (const [w, e] of Object.entries(isObject(raw) ? raw : {})) {

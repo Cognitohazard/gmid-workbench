@@ -21,7 +21,7 @@
 //
 // An extra point is computed when a read first needs it, and kept while its table is in use.
 
-import type { Axis, Grid } from '../types';
+import type { Axis, Grid, GridHeader, StoredRead } from '../types';
 import { makeGrid, strides } from '../grid';
 import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
@@ -68,7 +68,7 @@ export const READ_PER: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** The quantities that a read of `grid` gives: its columns, and the slopes of gm that it calculates. */
-export const quantitiesOf = (grid: Grid): string[] => [
+export const quantitiesOf = (grid: GridHeader): string[] => [
   ...grid.quantities.keys(),
   ...(ORIGINS.has(grid) ? [] : slopesGiven(grid)),
 ];
@@ -81,12 +81,13 @@ export const columnOf = (grid: Grid, key: string): Float64Array | undefined =>
     : storedSlice(originOf(grid)).quantities.get(key));
 
 /** Whether a read of `grid` gives `key` (quantitiesOf). */
-export const givesQuantity = (grid: Grid, key: string): boolean =>
+export const givesQuantity = (grid: GridHeader, key: string): boolean =>
   grid.quantities.has(key) || (!ORIGINS.has(grid) && isSlopeOf(grid, key));
 
 /** The widest step of vgs [V] of the table behind `grid`, where the slopes of gm are calculated and it
  *  is too wide for them. */
-export const wideSlopeStep = (grid: Grid): number | undefined => wideStep(originOf(grid).stored);
+export const wideSlopeStep = (grid: GridHeader): number | undefined =>
+  wideStep(ORIGINS.get(grid)?.stored ?? grid);
 
 /** The end of the vgs sweep of the table behind `grid` to which `vgs` is too close for a slope of gm. */
 export const slopeEndAt = (grid: Grid, vgs: number): SlopeEnd | undefined =>
@@ -572,14 +573,6 @@ function fineOf(stored: Grid): FineTable {
   return fine;
 }
 
-/** A quantity whose curve is drawn through its own column, because the table holds points above
- *  vds = 0 where its value per `per` is not a positive number, and how many. */
-export interface StoredRead {
-  readonly quantity: string;
-  readonly per: string;
-  readonly points: number;
-}
-
 const STORED_READS = new WeakMap<Grid, readonly StoredRead[]>();
 
 /** The quantities of `grid` drawn through their own columns in place of the ratio in READ_PER. */
@@ -622,7 +615,7 @@ interface Origin {
   readonly diode: boolean;
 }
 
-const ORIGINS = new WeakMap<Grid, Origin>();
+const ORIGINS = new WeakMap<GridHeader, Origin>();
 const originOf = (grid: Grid): Origin =>
   ORIGINS.get(grid) ?? { stored: grid, at: {}, diode: false };
 

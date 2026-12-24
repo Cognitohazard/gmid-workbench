@@ -12,6 +12,9 @@ import {
   OPEN_RULINGS,
   causeFits,
   failsCause,
+  hasDesign,
+  isComplete,
+  pointerTo,
   sheetVerdictOf,
   sizedVerdictOf,
   noSolutionCause,
@@ -38,6 +41,7 @@ import {
   incompleteMessage,
   incompleteText,
   notAskedText,
+  notSupportedLine,
   rowReason,
   withheldClause,
   lineText,
@@ -126,7 +130,7 @@ const notEvaluated: Cause = {
 group('the closed list of causes', () => {
   it('names the kinds of item every cause may occur on, and nothing else', () => {
     expect(Object.keys(OCCURS_ON).sort()).toEqual([...CAUSES].sort());
-    expect(CAUSES).toHaveLength(11);
+    expect(CAUSES).toHaveLength(12);
     for (const c of CAUSES) expect(OCCURS_ON[c].length).toBeGreaterThan(0);
     expect(causeFits('search', proved)).toBe(true);
     expect(causeFits('value', proved)).toBe(false);
@@ -136,6 +140,75 @@ group('the closed list of causes', () => {
 
   it('has a short name for every cause', () => {
     for (const c of CAUSES) expect(CAUSE_NAMES[c]).toMatch(/\S/);
+  });
+});
+
+group('a part that is not supported', () => {
+  const part = (name: string, path: string[] = []): Item & { status: 'failed' } => ({
+    kind: 'part',
+    path,
+    name,
+    status: 'failed',
+    cause: { kind: 'not-supported', data: {} },
+  });
+  const waits = (kind: Item['kind'], name: string, on: Item & { status: 'failed' }): Item => ({
+    kind,
+    path: [],
+    name,
+    status: 'withheld',
+    on: [pointerTo(on)],
+  });
+  const why = (items: Item[]): string[] => verdictText(verdictOf(items)).map(lineText);
+
+  it('leaves the design undetermined and is named by the verdict', () => {
+    const items = [ok('sheet', ''), ok('device', 'givens'), part('Q1'), part('XA', ['bias'])];
+    expect(verdictOf(items)).toMatchObject({
+      verdict: 'undetermined',
+      failed: [
+        { kind: 'part', path: [], name: 'Q1' },
+        { kind: 'part', path: ['bias'], name: 'XA' },
+      ],
+    });
+    expect(why(items)).toEqual([
+      'The verdict is undetermined, because Q1 and bias.XA are not supported.',
+    ]);
+    expect(why([part('Q1')])).toEqual([
+      'The verdict is undetermined, because Q1 is not supported.',
+    ]);
+  });
+
+  it('comes after what the designer can correct', () => {
+    const items = [ok('sheet', ''), part('Q1'), failed('value', 'z', notEvaluated)];
+    expect(verdictOf(items).failed.map((f) => f.name)).toEqual(['z', 'Q1']);
+  });
+
+  it('does not hide a critical requirement that fails', () => {
+    const items = [ok('sheet', ''), part('Q1'), failed('requirement', 'c', hardFail)];
+    expect(verdictOf(items)).toMatchObject({ verdict: 'non-compliant', failed: [{ name: 'c' }] });
+  });
+
+  it('leaves the numbers that do not follow from it', () => {
+    const q = part('Q1');
+    const apart = [ok('sheet', ''), ok('device', 'givens'), q];
+    expect([hasDesign(apart), isComplete({ items: apart })]).toEqual([true, true]);
+    const read = [ok('sheet', ''), waits('device', 'givens', q), waits('value', 'P', q), q];
+    expect([hasDesign(read), isComplete({ items: read })]).toEqual([false, false]);
+    expect(incompleteMessage(read)).toBe(
+      'not supported\nQ1 is not supported.\n' +
+        'Its currents are not known, so what depends on them is not calculated.',
+    );
+    expect(describe(read[2]).lines).toEqual(['P is not calculated, because Q1 is not supported.']);
+  });
+
+  it('is one of a few names in a line, however many there are', () => {
+    const line = (n: number): string | undefined => {
+      const found = notSupportedLine(verdictOf(Array.from({ length: n }, (_, k) => part(`Q${k}`))));
+      return found && lineText(found);
+    };
+    expect(line(0)).toBeUndefined();
+    expect(line(3)).toBe('not supported: Q0, Q1, Q2');
+    expect(line(7)).toBe('not supported: Q0, Q1, Q2, Q3, Q4, Q5, Q6');
+    expect(line(8)).toBe('not supported: Q0, Q1, Q2, Q3, Q4, 3 more');
   });
 });
 

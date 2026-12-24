@@ -1957,9 +1957,10 @@ export interface SheetResult {
    *  to. At the top of a tree, a solve of the sheet's own that failed adds
    *  each solved param it did not find, and everything that reads one, directly or through other
    *  values: each with the name of the solved param it traces back to (a param the failure names
-   *  is its own cause). Such a name holds no number in `values`; a device whose givens read one is
-   *  not sized, a block whose override reads one is not evaluated, and a check that reads one is
-   *  `na`. Absent where nothing was. */
+   *  is its own cause). In a sheet file, a name can trace back to a part that is not supported, by the
+   *  path and the name of the part. Such a name holds no number in `values`; a device whose givens
+   *  read one is not sized, a block whose override reads one is not evaluated, and a check that reads
+   *  one is `na`. Absent where nothing was. */
   withheld?: Record<string, string>;
   /** The solved params of this sheet that its solve did not search, each with why (Unsearched).
    *  What follows from one says why it was not searched, never that a search did not find it.

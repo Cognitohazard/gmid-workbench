@@ -70,6 +70,7 @@ import {
   worstPointByCheck,
   pointCheck,
   tableAt,
+  valuesOf,
   conditionKeyId,
   conditionKeyOf,
   conditionLabel,
@@ -921,7 +922,7 @@ describe('runCondition', () => {
       undefined,
       sizedAt,
     );
-    const script = runSheet(doc, tableAt(primary, sizedAt), noDevices);
+    const script = runSheet(doc, valuesOf(tableAt(primary, sizedAt)), noDevices);
     expect(script.verdict?.verdict).toBe('undetermined');
 
     const [sized, held] = runs;
@@ -969,7 +970,7 @@ describe('runCondition', () => {
     ]);
     const mixedScript = runSheet(
       mixedDoc,
-      tableAt(primary, sizedAt),
+      valuesOf(tableAt(primary, sizedAt)),
       projectingResolver(mixedLookup, sizedAt),
     );
     expect(mixed.state === 'not-evaluated' && mixed.result?.verdict).toEqual(mixedScript.verdict);
@@ -1005,7 +1006,7 @@ describe('runCondition', () => {
         },
       ],
     };
-    const res = runSheet(reading, tableAt(primary, key('tt', 27)), noDevices);
+    const res = runSheet(reading, valuesOf(tableAt(primary, key('tt', 27))), noDevices);
     expect(res.verdict?.verdict).toBe('undetermined');
     const text = verdictText(res.verdict!).map(lineText);
     expect(text).toEqual([
@@ -1015,7 +1016,7 @@ describe('runCondition', () => {
     const said = verdictText(
       runSheet(
         reading,
-        tableAt(primary, key('tt', 27)),
+        valuesOf(tableAt(primary, key('tt', 27))),
         Object.assign((): undefined => undefined, { nameOf: () => 'pmos_demo · demo_c' }),
       ).verdict!,
       [],
@@ -1040,7 +1041,7 @@ describe('runCondition', () => {
     expect(run.issues[0]).toMatchObject({ device: 'nch_tail', block: 'tailblk' });
     const script = runSheet(
       withTail('tail-binding'),
-      tableAt(primary, key('tt')),
+      valuesOf(tableAt(primary, key('tt'))),
       projectingResolver(() => child, key('tt')),
     );
     expect(run.result?.verdict).toEqual(script.verdict);
@@ -1074,7 +1075,7 @@ describe('runCondition', () => {
     const three = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'), retag(dev, 'tt'));
     const res = runSheet(
       withTail('tail-binding'),
-      tableAt(primary, key('tt')),
+      valuesOf(tableAt(primary, key('tt'))),
       projectingResolver(() => three, key('tt')),
     );
     expect(verdictText(res.verdict!).map(lineText)).toEqual([
@@ -1101,7 +1102,7 @@ describe('runCondition', () => {
     ]);
     const script = runSheet(
       withTail('tail-binding'),
-      tableAt(primary, key('tt')),
+      valuesOf(tableAt(primary, key('tt'))),
       projectingResolver(() => child, key('tt')),
     );
     expect(script.verdict?.verdict).toBe('undetermined');
@@ -2806,7 +2807,7 @@ describe('sweepAtCondition — one condition, sized there or held there', () => 
     const plain = sweepSheet(
       doc,
       param,
-      tableAt(device, tt),
+      valuesOf(tableAt(device, tt)),
       4,
       projectingResolver(noDevices, tt),
       REFS,
@@ -3283,7 +3284,7 @@ describe('what a set of condition runs says as data', () => {
     expect(on).toEqual([{ kind: 'requirement', path: [], name: 'floor' }]);
     // The same item, failed with the same cause, as in the list the sheet's own run gives.
     const mine = run.items?.find((i) => i.kind === 'requirement' && i.name === 'floor');
-    const sheets = runSheet(doc, tableAt(primary, tt)).items?.find(
+    const sheets = runSheet(doc, valuesOf(tableAt(primary, tt))).items?.find(
       (i) => i.kind === 'requirement' && i.name === 'floor',
     );
     expect(mine?.status).toBe('failed');
@@ -3302,7 +3303,7 @@ describe('what a set of condition runs says as data', () => {
       ],
     };
     const run = runCondition(doc, primary, tt, noDevices);
-    const alone = runSheet(doc, tableAt(primary, tt));
+    const alone = runSheet(doc, valuesOf(tableAt(primary, tt)));
     expect(run.result?.verdict?.verdict).toBe('undetermined');
     expect(run.result?.values).toEqual(alone.values);
     expect(run.result?.items).toEqual(alone.items);

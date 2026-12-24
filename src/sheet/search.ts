@@ -537,12 +537,13 @@ function freeNodeOf(
     const free = wires.map((w) => freeNode(flat, { isKnown, currentOf }, w, side));
     const [at] = free;
     if (!at || free.includes(undefined)) continue;
-    const { wire, source } = at;
+    const { wire, source, part } = at;
     const by = source && {
       name: childPath(source.sheet.inst, source.element.name),
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
     };
-    return { kind: 'free-node', name: p.name, wire, side, ...(by ? { source: by } : {}) };
+    const what = { ...(by ? { source: by } : {}), ...(part === undefined ? {} : { part }) };
+    return { kind: 'free-node', name: p.name, wire, side, ...what };
   }
   return undefined;
 }

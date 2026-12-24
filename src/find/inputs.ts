@@ -2,7 +2,7 @@
 // found, and the inputs that a found length depends on. Pure; zero DOM.
 
 import { PATH_SEP } from '../sheet/types';
-import type { ConditionKey, DeviceTable } from '../types';
+import type { AnyTable, ConditionKey } from '../types';
 import { conditionKeyId } from '../condition';
 import { ContentHash, contentText, tableContentHash, withoutWords } from '../content';
 import {
@@ -155,7 +155,7 @@ export function foundFor(
   });
   const at = base ?? keys[0];
   const probe = pointProbe(doc, primaryDevice, keys, deviceOf, refs, base, opts);
-  const tables = new Set<DeviceTable>();
+  const tables = new Set<AnyTable>();
   const walk = (
     d: LinedSheet | TransistorLine,
     chain: Parameters<PointProbe['tables']>[0],

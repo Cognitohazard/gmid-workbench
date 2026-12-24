@@ -382,6 +382,7 @@ describe('the sentences of a proof', () => {
         { kind: 'free-node', name: 'V_s', wire: 'tail', side },
         { kind: 'free-node', name: 'V_s', wire: 'tail', side, source: { name: 'I0', kind: 'I' } },
         { kind: 'free-node', name: 'V_s', wire: 'out', side, source: { name: 'V0', kind: 'V' } },
+        { kind: 'free-node', name: 'V_s', wire: 'out', side, part: 'Q1' },
       ]),
       { kind: 'inner-range', name: 'k' },
       { kind: 'group', members: ['V_s', 'V_x', 'V_y'] },

@@ -23,6 +23,7 @@ import {
   projectingResolver,
   runConditions,
   tableAt,
+  valuesOf,
   type DeviceLookup,
 } from './index';
 
@@ -86,8 +87,12 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
       const written = linesOf(resolveSheetRefs(doc, REFS).doc);
       const resolve = projectingResolver(deviceOf, key);
       const circuit = openCircuit({
-        ...bindDeclaredPolarity(written, 'n', channelLookup(resolve, tableAt(primary, key))),
-        table: tableAt(primary, key),
+        ...bindDeclaredPolarity(
+          written,
+          'n',
+          channelLookup(resolve, valuesOf(tableAt(primary, key))),
+        ),
+        table: valuesOf(tableAt(primary, key)),
         resolveDevice: resolve,
       });
       rows.design = atDesign(circuit, sized.result!, written);

@@ -38,13 +38,14 @@ import {
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
 import { namesOf, type SyntaxProblem } from '../expr';
-import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
+import { STRUCTURE, undeterminedBy, type Origin, type StructureFinding } from './gate';
 import { chainOf, setterOf } from './depends';
 import {
   asLines,
   assignments,
   belowOf,
   isLine,
+  isUnsupported,
   leastHeadroomsOf,
   membersOf,
   openedOf,
@@ -118,19 +119,34 @@ export const structureCause = (
   },
 });
 
+/** Whether a sheet has a part of that name that is not supported. */
+const isPart = (at: At | undefined, name: string | undefined): boolean =>
+  !!at && !isLine(at) && isUnsupported(at, name);
+
 /** The item a withheld name traces back to (SheetResult.withheld): the sheet's own, where the
- *  structure gate withheld it; the device; a param of this sheet; or a block's sheet. A param that
- *  has a number is no cause, so the name is then a block's. */
+ *  structure gate withheld it; the device; a part that is not supported, here or in a block; a param of
+ *  this sheet; or a block's sheet. A param that has a number is no cause, so the name is then a
+ *  block's. */
 function refOfCause(at: At, res: SheetResult, cause: string): ItemRef {
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
   if (cause === OWN_DEVICE) return { kind: 'device', path: [], name: OWN_DEVICE };
+  const path = cause.split(PATH_SEP);
+  const last = path.pop();
+  if (isPart(sheetIn(at, path), last)) return { kind: 'part', path, name: last! };
   const p = Object.hasOwn(res.values, cause)
     ? undefined
     : placeOf(at).params.find((q) => q.name === cause);
   return p
     ? { kind: paramKind(p), path: [], name: cause }
-    : { kind: 'sheet', path: cause.split('.'), name: '' };
+    : { kind: 'sheet', path: cause.split(PATH_SEP), name: '' };
 }
+
+/** The sheet or the transistor that a path of block names leads to. */
+const sheetIn = (at: At, path: readonly string[]): At | undefined =>
+  path.reduce<At | undefined>((sheet, name) => {
+    const member = sheet && placeOf(sheet).members.find((m) => m.name === name);
+    return member && belowOf(member);
+  }, at);
 
 const itemIn = (items: readonly Item[], ref: ItemRef): Item | undefined =>
   items.find(
@@ -236,7 +252,18 @@ export const under = (block: string, items: readonly Item[]): Item[] =>
 export interface SheetPlace {
   readonly tree: SheetTree;
   readonly path: string;
+  /** What each name of it follows from that has no number because of something else. Absent for the top
+   *  sheet, where SheetResult.withheld says all of it. */
+  readonly origins?: ReadonlyMap<string, Origin>;
 }
+
+/** An origin outside a block, as the items of the block name it (WithheldOn). The top sheet itself has no
+ *  name. */
+export const outsideOrigin = (origin: Origin | undefined): { readonly from?: string } => {
+  const { level = '', name = '' } = origin ?? {};
+  const from = [...level.split(PATH_SEP), name].filter(Boolean).join(PATH_SEP);
+  return from ? { from } : {};
+};
 
 /**
  * The full item list of one node's evaluation, the sheet first. The search items a failed solve
@@ -255,6 +282,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       (twice.length
         ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
         : { kind: 'sheet', path: [], name: '', status: 'ok' }),
+    ...(isLine(at) ? [] : (at.unsupported ?? [])).map(({ name }): Item => ({
+      kind: 'part',
+      path: [],
+      name,
+      status: 'failed',
+      cause: { kind: 'not-supported', data: {} },
+    })),
   ];
   // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
   const isBelow = place.tree.isFromFile && place.path !== '' && !sheetWritten && !twice.length;
@@ -262,7 +296,11 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     const c = res.withheld?.[name];
     if (c === undefined) return undefined;
     const ref = refOfCause(at, res, c);
-    return [isBelow && c === STRUCTURE ? { ...ref, frame: 'parent' } : onOf(written, ref)];
+    return [
+      isBelow && c === STRUCTURE
+        ? { ...ref, frame: 'parent', ...outsideOrigin(place.origins?.get(name)) }
+        : onOf(written, ref),
+    ];
   };
   // One item for each name, so a name declared twice, which the structure gate withholds, is one
   // item.
@@ -333,6 +371,12 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         continue;
       }
       const value = p.open || p.expr !== undefined ? res.values[p.name] : p.value;
+      const from = res.withheld?.[p.name];
+      if (!Number.isFinite(value) && from !== undefined && from !== p.name) {
+        const on = withheldOn(p.name) as WithheldOn[];
+        out.push({ kind: 'value', path: [], name: p.name, status: 'withheld', on });
+        continue;
+      }
       out.push(
         typeof value === 'number' && Number.isFinite(value)
           ? { kind: 'value', path: [], name: p.name, status: 'ok' }
@@ -469,10 +513,17 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     );
   }
   for (const name of calculated.keys()) list(name);
-  // In the order of the file: the sheet, its params, its device and its equations.
+  // In the order of the file: the sheet, its params, its device and its equations, and then its parts
+  // that are not supported.
   const names = [...params, { name: OWN_DEVICE }, ...equations].map((x) => x.name);
   const rank = (i: Item): number =>
-    i.kind === 'sheet' ? -1 : i.kind === 'device' ? params.length : names.indexOf(i.name);
+    i.kind === 'sheet'
+      ? -1
+      : i.kind === 'device'
+        ? params.length
+        : i.kind === 'part'
+          ? names.length
+          : names.indexOf(i.name);
   out.sort((a, b) => rank(a) - rank(b));
 
   // The requirements: one item for each id, so a check written twice under one id is one item,
@@ -633,6 +684,7 @@ function readerOf(
   // A name that a block provides and has no value for is declared: the block lists it.
   const declared = (n: string): boolean =>
     meaning(n).kind !== 'nothing' ||
+    isPart(sheet, splitProvide(n)?.[0]) ||
     meaning(n).blocks.length > 0 ||
     Object.hasOwn(res.values, n) ||
     Object.hasOwn(res.withheld ?? {}, n);
@@ -664,6 +716,7 @@ function readerOf(
     // A name that has no number though what it stands for has one is a quantity of the device.
     if (i && i.status !== 'ok') return i;
     const block = splitProvide(n)?.[0];
+    if (block && isPart(sheet, block)) return find({ kind: 'part', path: [], name: block });
     return (
       tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
     );
@@ -814,10 +867,10 @@ export function noValueOn(items: readonly Item[], name: string): WithheldOn | un
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,
  *  pointing at the item its withheld name traces back to, once every item and finding is in the
  *  list: a search, the device, or an item of a block. A block's other items were pointed when its
- *  list was made. */
-export const resolveWithheld = (list: readonly Item[]): Item[] => {
+ *  list was made. `path` is where the sheet stands in the circuit. */
+export const resolveWithheld = (list: readonly Item[], path: string): Item[] => {
   const items = list.map((i) => onWhatStoppedIt(i, list));
-  return onWhatHoldsWait(resolveIn(items));
+  return onWhatHoldsWait(resolveIn(items, path));
 };
 
 /** A hold gives no number because of the item it reads. Where that item itself waits on another,
@@ -880,13 +933,13 @@ const unloadedAtEach = (at: UnevaluableAt, list: readonly Item[]): ItemRef | und
       )
     : undefined;
 
-const resolveIn = (items: readonly Item[]): Item[] =>
+const resolveIn = (items: readonly Item[], path: string): Item[] =>
   items.map((i) =>
     i.status === 'withheld' &&
     (i.path.length === 0 ||
       (i.kind === 'sheet' && i.path.length === 1) ||
       i.on.some((o) => o.frame === 'parent'))
-      ? { ...i, on: distinct(i.on.map((o) => resolveOn(items, o))) }
+      ? { ...i, on: distinct(i.on.map((o) => resolveOn(items, o, path))) }
       : i,
   );
 
@@ -895,17 +948,22 @@ const distinct = (on: readonly WithheldOn[]): WithheldOn[] =>
   on.filter(
     (o, k) =>
       on.findIndex(
-        (p) => p.kind === o.kind && p.name === o.name && p.path.join('.') === o.path.join('.'),
+        (p) => p.kind === o.kind && fromOf(p) === fromOf(o) && fullName(p) === fullName(o),
       ) === k,
   );
+
+/** What an item outside the block is called in the top sheet (WithheldOn). */
+const fromOf = (o: WithheldOn): string | undefined => (o.frame === 'parent' ? o.from : undefined);
 
 /** The full name of an item: its blocks' path and its own name, joined by dots. */
 const fullName = (r: ItemRef): string => [...r.path, r.name].filter(Boolean).join('.');
 
 /** A dependency resolved against the full list: the item whose full name is the one the withheld
  *  name traced back to, a failed one first, with its cause. Kept as it was where none is. */
-function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn {
-  const name = fullName(o);
+function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 0): WithheldOn {
+  const from = fromOf(o);
+  if (from !== undefined && !from.startsWith(path)) return o;
+  const name = from?.slice(path.length) ?? fullName(o);
   const hits = items.filter((i) => fullName(i) === name);
   const hit = hits.find((i) => i.status === 'failed') ?? hits[0];
   if (!hit) return o;
@@ -915,15 +973,12 @@ function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn
   // followed as far as the list goes, never round a loop.
   if (hit.status === 'withheld' && hit.on[0] && fullName(hit.on[0]) !== name) {
     // This sheet waits on its own parent, whose items are not in this list.
-    if (ownSheet(hit) && hit.on[0].frame === 'parent') return hit.on[0];
-    const {
-      frame: _frame,
-      inputs: _inputs,
-      ...next
-    } = hit.on[0] as WithheldOn & {
-      inputs?: unknown;
-    };
-    return depth < items.length ? resolveOn(items, next as WithheldOn, depth + 1) : hit.on[0];
+    const [on] = hit.on;
+    const isNamed = fromOf(on) !== undefined;
+    if (ownSheet(hit) && on.frame === 'parent' && !isNamed) return on;
+    const { frame: _frame, inputs: _inputs, ...next } = on as WithheldOn & { inputs?: unknown };
+    if (depth >= items.length) return on;
+    return resolveOn(items, isNamed ? on : (next as WithheldOn), path, depth + 1);
   }
   // A block whose own sheet item is not failed: the first failed item inside it, other than a
   // requirement that fails, which withholds nothing. What waits on the sheet above waits on none of them.
@@ -1188,6 +1243,9 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     return { kind: 'sheet', path: [''], name: '' };
   const parts = (location ?? '').split('.').filter(Boolean);
   const path: string[] = [];
+  const above = parts.slice(0, -1);
+  if (sheet && isPart(sheetIn(sheet, above), parts.at(-1)))
+    return { kind: 'part', path: above, name: parts.at(-1)! };
   let below = sheet;
   let at = below && placeOf(below);
   for (;;) {
@@ -1227,6 +1285,8 @@ export function entryOfItem(
     [at, within] = [member.doc, `${within}${part}${PATH_SEP}`];
   }
   if (kind === 'sheet' || kind === 'device') return undefined;
+  if (kind === 'part')
+    return isUnsupported(at, name) ? { sheet: within, list: 'elements', name } : undefined;
   if (kind === 'requirement') {
     if (at.checks.some((c) => c.id === name)) return { sheet: within, list: 'checks', name };
     const least = leastHeadroomsOf(at).find((h) => h.id === name);
@@ -1674,6 +1734,7 @@ const ITEM_RULE: Readonly<Record<ItemKind, string>> = {
   search: 'sheet-solve',
   requirement: 'sheet-nonfinite',
   sheet: 'sheet-block-param',
+  part: 'sheet-part',
 };
 
 /** The rules of the findings that say why an item failed: those, and the structure gate's. */

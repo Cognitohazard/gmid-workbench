@@ -15,13 +15,15 @@ export type ProofReason =
    *  not checked there, so it has no `why`. */
   | { readonly kind: 'circuit'; readonly why?: OnePointReason }
   /** The circuit does not keep the node `wire` within the range that was searched on one side of it, so the
-   *  node `name` can be beyond that range. `source` is the source that can take it there. */
+   *  node `name` can be beyond that range. `source` is the source that can take it there, and
+   *  `part` is the part that can, which is not supported. */
   | {
       readonly kind: 'free-node';
       readonly name: string;
       readonly wire: string;
       readonly side: 'below' | 'above';
       readonly source?: { readonly name: string; readonly kind: 'I' | 'V' };
+      readonly part?: string;
     }
   /** For the outer search of a pair, `name` is the inner value, and the wiring gives it no range. */
   | { readonly kind: 'inner-range'; readonly name: string }

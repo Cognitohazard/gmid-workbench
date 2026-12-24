@@ -301,6 +301,7 @@ export function standardProblems(line: string | Line): string[] {
  *  "did not settle"; their first detail line tells them apart, and the data keep the two kinds. */
 export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'not-read': 'sheet not read',
+  'not-supported': 'not supported',
   'not-determined': 'design not determined',
   'outside-table': 'outside the table',
   'cannot-evaluate': 'cannot be calculated',
@@ -445,6 +446,29 @@ const blockSegment = (path: readonly string[]): Segment =>
  *  item it is, where the caller knows which. */
 const inBlock = (name: string, path: readonly string[], ref?: ItemRef): Line =>
   path.length ? t`${nm(name, ref)} in block ${blockSegment(path)}` : [nm(name, ref)];
+
+/** The names of parts of the circuit, each with its link: all of them, or where there are more than
+ *  seven, the first five and how many more. */
+const partNames = (parts: readonly ItemRef[]): Line[] => {
+  const names = parts.map((p): Line => [nm([...p.path, p.name].join('.'), p)]);
+  return names.length > 7 ? [...names.slice(0, 5), t`${String(names.length - 5)} more`] : names;
+};
+
+/** That parts are not supported, as a clause: "Q1, Q2 and XA are not supported". */
+const notSupported = (parts: readonly ItemRef[]): Line =>
+  t`${andLines(partNames(parts))} ${parts.length > 1 ? 'are' : 'is'} not supported`;
+
+/** The parts that keep a design from a verdict, for the line that starts with the word of the verdict:
+ *  "not supported: Q1, Q2, XA". Undefined where the verdict rests on no part. */
+export function notSupportedLine(v: Verdict<string>): Line | undefined {
+  const parts = v.failed.filter((f) => f.kind === 'part');
+  return parts.length
+    ? partNames(parts).reduce<Line>(
+        (l, name, k) => t`${l}${k ? ', ' : ' '}${name}`,
+        t`not supported:`,
+      )
+    : undefined;
+}
 
 /** An unknown as a reader reads it. */
 const unknownName = (d: Pick<SearchData, 'path' | 'unknown'>): Line =>
@@ -886,9 +910,13 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
     case 'free-node': {
       const U = nameText(r.name);
       const by = r.source;
+      const what =
+        r.part !== undefined
+          ? t`The part ${nm(r.part)}, which is not supported,`
+          : by && t`${by.kind === 'I' ? 'Current' : 'Voltage'} source ${nm(by.name)}`;
       return [
-        by
-          ? t`${by.kind === 'I' ? 'Current' : 'Voltage'} source ${nm(by.name)} can take node ${nm(r.wire)} ${r.side} the other nodes.`
+        what
+          ? t`${what} can take node ${nm(r.wire)} ${r.side} the other nodes.`
           : t`Nothing in the circuit stops node ${nm(r.wire)} from going ${r.side} the other nodes.`,
         t`A solution can then have ${U} outside the range that was searched.`,
       ];
@@ -2749,6 +2777,11 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
   switch (c.kind) {
     case 'not-read':
       return notReadText(c.data);
+    case 'not-supported':
+      return [
+        ...(ref ? [t`${notSupported([ref])}.`] : []),
+        t`Its currents are not known, so what depends on them is not calculated.`,
+      ];
     case 'not-determined':
       return notDeterminedText(c.data, ref);
     case 'outside-table':
@@ -2801,6 +2834,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'statement-false':
+    case 'not-supported':
       return undefined;
     // The designer chooses which requirement or decision to change. A region requirement that the
     // sheet does not state is the engine's default, so its fix says where the sheet states one.
@@ -3127,6 +3161,8 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
       return t`${n} names no device, and more than one is loaded`;
     case 'incompatible':
       return t`the tables of ${n} do not sweep the same axes`;
+    case 'other-type':
+      return t`${n} has a table of the other channel type`;
   }
 };
 
@@ -3144,6 +3180,8 @@ export function withheldClause(r: WithheldOn): Line {
         : r.path.length
           ? t`the engine cannot read block ${nm(r.path.join('.'))}`
           : t`the engine cannot read the sheet`;
+    case 'not-supported':
+      return notSupported([r]);
     case 'not-determined':
       if (r.unfound) return t`no value was found for ${n}`;
       return r.kind === 'sheet'
@@ -3281,6 +3319,7 @@ const COUNTED: Readonly<Record<Item['kind'], readonly [one: string, many: string
   requirement: ['requirement', 'requirements'],
   device: ['transistor', 'transistors'],
   sheet: ['block', 'blocks'],
+  part: ['part', 'parts'],
 };
 
 /** For each reason that items wait: how many wait for it, by what they are ("9 values and 2
@@ -3606,7 +3645,7 @@ export function verdictText(
   }
   if (v.verdict === 'undetermined')
     for (const f of rootsFirst(v.failed).map(rooted)) {
-      if (unresolvedDevice(f) || holdWaitsOn(f, v.failed)) continue;
+      if (saidTogether(f) || holdWaitsOn(f, v.failed)) continue;
       if (!lead && !isEndEntry(f) && (!f.path.length || parentSaysWhy(f, within))) continue;
       const clause = failedClause(f);
       lines.push(
@@ -3615,8 +3654,20 @@ export function verdictText(
           : upperFirst(t`${clause}.`),
       );
     }
+  const parts = v.verdict === 'undetermined' ? v.failed.filter((f) => f.kind === 'part') : [];
+  if (parts.length) {
+    const clause = notSupported(parts.map(rooted));
+    lines.push(
+      lead ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.` : t`${clause}.`,
+    );
+  }
   return distinctLines(lines);
 }
+
+/** Whether the verdict tells a failed item in one line with others like it: a block with no table to
+ *  size on, or a part that is not supported. */
+const saidTogether = (f: ItemRef & { readonly cause: Cause }): boolean =>
+  f.kind === 'part' || unresolvedDevice(f) !== undefined;
 
 /** Everything a verdict rests on, in full, for a reader that names the verdict itself: what the run
  *  imposed or could not size, then the text of each other failed item with its detail and its fix.
@@ -3628,7 +3679,7 @@ export const verdictReason = (
   distinctLines([
     ...verdictText(v, [], { lead: false }),
     ...v.failed
-      .filter((f) => !unresolvedDevice(f) && !holdWaitsOn(f, v.failed))
+      .filter((f) => !saidTogether(f) && !holdWaitsOn(f, v.failed))
       .flatMap((f) => findingLines(describe(failedItem(f), [], { end: f.end, list: items }))),
   ]);
 
@@ -3647,7 +3698,7 @@ export function verdictBrief(
   // A block with no table to size on is the root of what else gives no number, and its line holds
   // its fix.
   const unloaded = v.failed.some(unresolvedDevice);
-  if (!first || unloaded) {
+  if (!first || unloaded || first.kind === 'part') {
     const [line, ...rest] = verdictText(v, [], { lead: false });
     return { text: line ? lineText(line) : '', fix: unloaded, cut: rest.length > 0 };
   }
@@ -3714,6 +3765,10 @@ const UNRESOLVED_TEXT: Record<
   'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),
   ambiguous: (d) => deviceProblemText('ambiguous', d, t`this condition`),
   incompatible: (d) => deviceProblemText('incompatible', d, t`this condition`),
+  'other-type': (d, _, blocks = 1) => [
+    t`the table of ${d} is of the other channel type`,
+    t`Give ${blocks > 1 ? 'them' : 'it'} a device of ${blocks > 1 ? 'their' : 'its'} own channel type.`,
+  ],
 };
 
 /** What is wrong with a loaded device at a condition (`at`), and its one fix: the one wording the
@@ -3775,7 +3830,12 @@ export function incompleteText(
     return [describe(only, [], options)];
   const missing = incompleteOn(items);
   if (!missing.length) return [];
-  const why = missing.filter((i) => i.status === 'failed').map((i) => describe(i));
+  const waitedOn = (part: Item): boolean =>
+    missing.some((i) => i.status === 'withheld' && i.on.some((o) => pointedAt(o, [part])));
+  const why = [
+    ...missing.filter((i) => i.status === 'failed'),
+    ...items.filter((i) => i.kind === 'part' && waitedOn(i)),
+  ].map((i) => describe(i));
   return why.length ? why : [finding('', [t`The evaluation did not complete.`])];
 }
 

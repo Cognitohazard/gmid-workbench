@@ -57,8 +57,8 @@ describe('the currents at each node', () => {
 });
 
 describe('a node between the known voltages of a circuit', () => {
-  /** The node that lets `wire` pass the known voltages on each side, with the source that takes it there.
-   *  Ground, the supply and the gate bias are known. */
+  /** The node that lets `wire` pass the known voltages on each side, with the source or the part that
+   *  takes it there. Ground, the supply and the gate bias are known. */
   const free = (
     parts: Record<string, string>,
     wire: string,
@@ -71,7 +71,7 @@ describe('a node between the known voltages of a circuit', () => {
     };
     const at = (side: 'below' | 'above'): string | undefined => {
       const x = freeNode(flat, known, wire, side);
-      return x && [x.wire, ...(x.source ? [x.source.element.name] : [])].join(' ');
+      return x && [x.wire, x.source?.element.name ?? x.part ?? []].flat().join(' ');
     };
     return { below: at('below'), above: at('above') };
   };
@@ -103,6 +103,12 @@ describe('a node between the known voltages of a circuit', () => {
     expect(free({ r: 'R vdd out', s: 'R out gnd', i: 'I vdd out' }, 'out')).toEqual({
       above: 'out i',
     });
+  });
+
+  it('is free where a part that is not supported is on it, there or further on', () => {
+    const parts = { ...pair, sink: 'n tail in gnd gnd', q: 'X tail b gnd' };
+    expect(free(parts, 'tail')).toEqual({ below: 'tail q', above: 'tail q' });
+    expect(free({ ...pair, q: 'X tail b gnd' }, 'x')).toEqual({ below: 'tail q' });
   });
 
   it('is free where nothing brings current to it, and where something outside can', () => {

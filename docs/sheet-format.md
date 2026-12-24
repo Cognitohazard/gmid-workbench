@@ -1070,16 +1070,17 @@ Each item has one of three statuses:
 A range end or a checked condition that the engine did not run reads `not run`, with the reason. It has
 no item status, because the engine asked it nothing (`NOT_ASKED_NAME` in `src/sheet/describe.ts`).
 
-The causes form a closed list of eleven (`CAUSES` in `states.ts`). Each cause has a key in the data
+The causes form a closed list of twelve (`CAUSES` in `states.ts`). Each cause has a key in the data
 and a short name, which is the heading of the item on the screen (`CAUSE_NAMES` in `describe.ts`).
 A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 
 | Key | Heading | Items | Meaning |
 |-|-|-|-|
-| `not-read` | sheet not read | any | The engine cannot read the sheet or one entry. Examples are a format that it does not read, a reference that the library does not hold, a field that is not valid and a device with no table. |
+| `not-read` | sheet not read | any but part | The engine cannot read the sheet or one entry. Examples are a format that it does not read, a reference that the library does not hold, a field that is not valid and a device with no table. |
+| `not-supported` | not supported | part | A part of the circuit has no table and no law here, such as a bipolar transistor of a netlist. Its currents are not known, so each current that only the balance at one of its nodes gives is withheld on it. |
 | `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. So does a length with `prefer` for which no value was found. |
 | `outside-table` | outside the table | device | The device is asked for a point that its table does not hold. |
-| `cannot-evaluate` | cannot be calculated | any | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
+| `cannot-evaluate` | cannot be calculated | any but part | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
 | `no-solution` | no solution (proved) | search | The search covered the whole physical range of a node voltage, and the engine showed that no part of it holds a solution. |
 | `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
 | `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
@@ -1900,6 +1901,8 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
+- a comment for each part that is not supported, with its name and its nodes, because the netlist
+  leaves the part out;
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
   AC: the port it names sits at its own voltage plus or minus a gain of 1000 times the node's
   departure from its voltage, read through a 1 TH inductor and a 1 TF capacitor. The sign follows from
