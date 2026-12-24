@@ -124,6 +124,13 @@ describe('an LDO from its netlist', () => {
     expect(rowsOf(complete).left).toEqual([]);
   });
 
+  it('names what is left to set in the order of the rows', () => {
+    const { file } = sheetFile.rename(ldo, 'part', 'M1', 'Z1') as { file: FileSheet };
+    expect(rowsOf(file).left.map(inWords).slice(0, 3)).toEqual([
+      ...['gm/ID of M0', 'gm/ID of Z1', 'gm/ID of M3'],
+    ]);
+  });
+
   it('shows the quantity that is picked for a transistor in place of the missing one', () => {
     const picked = rowsOf(ldo, { quantities: new Map([['M1', 'W']]) });
     expect(transistors(picked)[4]).toBe('M1, 500 n m, W empty');
@@ -237,7 +244,7 @@ describe('an empty field that nothing sets', () => {
     expect(vinnOf(rows)).toMatchObject({ state: 'empty', isLeft: true });
     expect(listOf(rows, vinnOf(rows))).toEqual([
       'Nothing sets V(vinn). Type it, or one of these:',
-      ...['V(tail)', 'ID of tail', 'find'],
+      ...['V(out)', 'ID of in', 'find'],
     ]);
   });
 
@@ -317,7 +324,7 @@ it('can find a value in place of a statement that is one too many', () => {
     { sheet: '', list: 'required', name: 'V(VOUT)' },
   );
   const { fixes } = messages.get(toCorrect[0].to)!;
-  expect(fixes.map(({ html }) => html)).toEqual(['clear', expect.stringMatching(/^find /)]);
+  expect(fixes.map(({ html }) => html)).toEqual(['clear', 'find R1']);
   const { file } = fixes[1].change() as { file: FileSheet };
   expect(rowsOf(file)).toMatchObject({ left: [], toCorrect: [] });
 });

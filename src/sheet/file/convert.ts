@@ -492,19 +492,24 @@ class Conversion {
 
   /** Finds the statements that the circuit gives. Where the sheet says one thing in several ways, a size
    *  stays before a node voltage, that before a search, and that before a current. The voltages of the
-   *  transistors come last, because the nodes give them. */
+   *  transistors come last, because the nodes give them. Of two alike, the first in the sheet stays. */
   private findRepeated(): Set<string> {
     const { imposed, required } = this.typedNodes();
-    const order = ({ sheet, list, key = '' }: StatementPlace): number => {
+    const { params, transistors } = this.lines;
+    const names = [...params, ...transistors].map(({ name }) => name);
+    const places = new Map(names.map((name, i) => [name, i / names.length]));
+    const order = ({ sheet, list, name, key = '' }: StatementPlace): number => {
       if (sheet !== '') return 0;
-      if (list === 'transistors') return key === 'id' ? 4 : key in TERMINAL_VOLTAGES ? 5 : 1;
-      return list === 'params' ? 3 : 2;
+      const place = places.get(name) ?? 0;
+      if (list === 'transistors')
+        return place + (key === 'id' ? 4 : key in TERMINAL_VOLTAGES ? 5 : 1);
+      return place + (list === 'params' ? 3 : 2);
     };
     const { tooMany } = countStatements(
       {
         ...this.lines,
         // A searched value that is the voltage of a node is no statement. The new file reads the node.
-        params: this.lines.params.map((p) =>
+        params: params.map((p) =>
           this.gone.get(p.name) === 'circuit' ? { ...p, expr: this.values.get(p.name) } : p,
         ),
         // The voltages that this sheet sets at the ports of a block go in any case (linesInside).

@@ -307,6 +307,24 @@ describe('the parts of a circuit', () => {
     ]);
   });
 
+  it('ask on this sheet before the sheet of a block, but not for an empty field of the block', () => {
+    const stage = { name: 'load', type: 'p', d: 'out', g: 'vbp', s: 'vdd', b: 'vdd' };
+    const load = (keys: object) =>
+      small({ ports: ['out', 'vbp', 'vdd'], transistors: [{ ...stage, ...keys }] });
+    const file = (keys: object) =>
+      small({
+        ports: ['in', 'out', 'vdd'],
+        imposed: { vdd: 1.8, in: 0.6, vbp: 1.1 },
+        blocks: [{ name: 'a', ref: 'load', ports: { out: 'out', vbp: 'vbp', vdd: 'vdd' } }],
+        sheets: [{ name: 'load', sheet: load(keys) }],
+      });
+    const [missing] = counted(file({ L: 5e-7, gm_id: 12 })).left;
+    expect(missing.at).toMatchObject({ sheet: '', name: 'M1' });
+    expect(missing.instead.map(({ sheet }) => sheet)).toContain('a.');
+    const [empty] = counted(file({ W: 1e-6 })).left;
+    expect(empty.at).toMatchObject({ sheet: 'a.', key: 'L' });
+  });
+
   it('are not there in a sheet without a node, where a transistor states its own voltages', () => {
     const alone = (keys: object) => {
       const transistor = { name: 'M1', type: 'n', L: 5e-7, vds: 0.6, vsb: 0, ...keys };
@@ -450,6 +468,32 @@ describe('a value that the tool finds', () => {
     expect(foundIn(gate)).toEqual({ 'imposed/g1': 'transistors/m1/gm_id' });
   });
 
+  it('is not set by the transistor that has it in a field', () => {
+    const stage = {
+      ...circuit({ g1: 0.6, g2: 1.2 }, [
+        ['m1', 'x', 'g1', 'gnd', { W: 1e-6 }],
+        ['m2', 'vdd', 'g2', 'x', { gm_id: 12, id: 'id_m2' }],
+      ]),
+      params: [{ name: 'id_m2', owner: 'choice', value: FIND, range }],
+    };
+    expect(countOf(stage)).toEqual(RIGHT);
+    expect(foundIn(stage as unknown as FileSheet)).toEqual({
+      'params/id_m2/value': 'transistors/m1/W',
+    });
+  });
+
+  it('is set by the nearest statement, and each statement sets only one value', () => {
+    const path = 'otas/gain-boosted-cascode-ota';
+    const { doc } = REFS.get(path) as { doc: unknown };
+    const { file } = convertSheet(doc, { path, library: REFS });
+    // The boosting amplifiers hold the sources of the cascodes.
+    expect(foundIn(file!)).toMatchObject({
+      'imposed/vinn': 'required/V(out)',
+      'imposed/vgn': 'required/V(a)',
+      'imposed/vgp': 'required/V(b)',
+    });
+  });
+
   it('is set by the goal where nothing on the way to it states a value', () => {
     expect(foundIn(withKeys(ota, 'params', 'I_tail', { value: FIND, range }))).toEqual({
       'params/I_tail/value': undefined,
@@ -462,24 +506,39 @@ describe('a value that the tool finds', () => {
     expect(counted(file).tooMany[0].balances).toEqual(['mir']);
   });
 
-  it('can take the place of an input in a conflict, or else of a component', () => {
+  it('can take the place of a resistor in a conflict, or else of an input', () => {
     const findIn = (file: unknown) =>
       counted(file).tooMany.map(({ find }) => find && wayIn(file)(find));
+    const V_cm = { name: 'V_cm', owner: 'spec', value: 0.9 } as const;
     const { feedback: _, ...conflict } = { ...ota, imposed: { ...ota.imposed, vinn: 'V_cm' } };
-    const params = [...ota.params!, { name: 'V_cm', owner: 'spec', value: 0.9 } as const];
-    expect(findIn({ ...conflict, params })).toEqual(['imposed/vinn']);
+    expect(findIn({ ...conflict, params: [...ota.params!, V_cm] })).toEqual(['imposed/vinn']);
     // Each end of an operating range is the choice of the designer.
-    const operatingRange = { min: 0.8, max: 1 };
-    const swept = params.map((p) => (p.name === 'V_cm' ? { ...p, operatingRange } : p));
-    const names = findIn({ ...conflict, params: swept });
-    expect(names).not.toContain('imposed/vinn');
-    const follower = circuit({ g1: 0.8 }, [['m1', 'vdd', 'g1', 'x', POINT]], [['x', 'gnd', 1e4]]);
-    expect(findIn(follower)).toEqual(['imposed/g1']);
-    expect(findIn({ ...follower, params, imposed: { vdd: 1.8, g1: 'V_cm' } })).toEqual([
-      'imposed/g1',
-    ]);
-    const inRange = { ...follower, params: swept, imposed: { vdd: 1.8, g1: 'V_cm' } };
-    expect(findIn(inRange)).toEqual(['elements/R1/value']);
+    const swept = [...ota.params!, { ...V_cm, operatingRange: { min: 0.8, max: 1 } }];
+    expect(findIn({ ...conflict, params: swept })).not.toContain('imposed/vinn');
+
+    const follower = (value: string | number, owner = 'choice') => ({
+      ...circuit({ g1: 0.8 }, [['m1', 'vdd', 'g1', 'x', POINT]], [['x', 'gnd', value]]),
+      params: [{ name: 'RS', owner, value: 1e4 }],
+    });
+    expect(findIn(follower(1e4))).toEqual(['elements/R1/value']);
+    expect(findIn(follower('RS'))).toEqual(['params/RS/value']);
+    // A load that is given stays, and so does the current of a source.
+    expect(findIn(follower('RS', 'spec'))).toEqual(['imposed/g1']);
+    const pair = circuit({}, [['m1', 'ref', 'ref', 'gnd', POINT]]);
+    const elements = [{ name: 'I1', kind: 'I', between: ['vdd', 'ref'], value: 1e-5 }];
+    expect(findIn({ ...pair, imposed: { vdd: 1.8 }, elements })).toEqual([undefined]);
+  });
+
+  it('is a resistor of the divider and not the reference of an LDO', () => {
+    const netlist = sheetFromNetlist(LDO).file!;
+    const file = {
+      ...netlist,
+      params: netlist.params!.map((p) => ({ value: 1e5, ...p })),
+      transistors: netlist.transistors!.map((t) => ('W' in t ? t : { ...t, gm_id: 12 })),
+      required: { 'V(VOUT)': 1.5 },
+    } as FileSheet;
+    const [{ find }] = counted(file).tooMany;
+    expect(find?.name).toBe('R1');
   });
 });
 
@@ -498,6 +557,35 @@ describe('a forgotten supply', () => {
       ],
     );
     expect(countOf(chain).left).toEqual(['imposed/top']);
+  });
+
+  it('is named over a divider that only a gate reads', () => {
+    const m1: Drawn = ['m1', 'vdd', 'x', 'gnd', { L: 5e-7, W: 2e-6 }];
+    const file = {
+      ...circuit(
+        {},
+        [m1],
+        [
+          ['rail', 'x', 1e4],
+          ['x', 'gnd', 2e4],
+        ],
+      ),
+      imposed: { vdd: 1.8 },
+    };
+    expect(countOf(file)).toEqual({ ...RIGHT, left: ['imposed/rail'] });
+    expect(countOf({ ...file, imposed: { vdd: 1.8, rail: 1.2 } })).toEqual(RIGHT);
+  });
+
+  it('is not the output of a filter', () => {
+    const file = circuit(
+      { g1: 0.6 },
+      [['m1', 'vdd', 'g1', 'gnd', { W: 2e-6 }]],
+      [['g1', 'y', 1e4]],
+    );
+    const C1 = { name: 'C1', kind: 'C', between: ['y', 'gnd'], value: 1e-12 };
+    const elements = [...file.elements, C1];
+    for (const ports of [file.ports, [...file.ports, 'y']])
+      expect(countOf({ ...file, ports, elements })).toEqual(RIGHT);
   });
 });
 

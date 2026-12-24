@@ -234,8 +234,7 @@
             type="button"
             class="link"
             onclick={() => onGo(by.to)}>{@html inWords(by)}</button
-          >
-        {/if}{note.says}</span
+          >{/if}{note.by ? ' ' : ''}{note.says}</span
       >{/if}</span
   >
 {/snippet}
@@ -708,6 +707,10 @@
   }
   .link:hover {
     text-decoration: underline;
+  }
+  /* The lines under two headings side by side stay at one height, with or without a link in them. */
+  h3 .link {
+    line-height: 1rem;
   }
   /* A name opens the form of its part, so it reads as text until it is pointed at. */
   .name {
