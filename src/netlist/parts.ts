@@ -87,8 +87,14 @@ export function partOf(st: Statement, def: Definition): PartLine | { reason: str
   const rest = words.slice(1).filter((w) => w.key !== undefined || !/^params:$/i.test(w.text));
   const given = new Map(rest.flatMap((w) => (w.key === undefined ? [] : [[w.key, w.text]])));
   const part = { ...st, letter, name, given };
+  // CDL writes a slash between the nodes of a call and the name of the subcircuit.
+  if (letter === 'X') {
+    const ends = rest.findIndex((w) => w.key !== undefined);
+    const slash = (ends < 0 ? rest.length : ends) - 2;
+    if (rest[slash]?.text === '/') rest.splice(slash, 1);
+  }
   if (rest.some((w) => w.key === undefined && w.text === '/'))
-    return { reason: 'A slash before the subcircuit name is CDL syntax. Remove the slash.' };
+    return { reason: 'A slash can stand only before the name of a subcircuit. Remove the slash.' };
 
   if (letter === 'V' || letter === 'I') {
     const nodes = rest.slice(0, 2);

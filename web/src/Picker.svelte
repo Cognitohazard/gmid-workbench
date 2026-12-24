@@ -347,8 +347,18 @@
     time: 'search ran out of time; verdict at the point it reached',
     evaluations: 'search ran out of evaluations; verdict at the point it reached',
   };
+  /** A limit can also end the last step of a search that closed, which looks for the lowest current. */
+  const LAST_STEP: typeof RAN_OUT = {
+    time: 'search closed; out of time before the lowest current',
+    evaluations: 'search closed; out of evaluations before the lowest current',
+  };
   function searchText(c: PickerCandidate): string {
-    const how = c.verdict === 'did-not-close' && c.limit ? RAN_OUT[c.limit] : SEARCH[c.verdict];
+    const ended = {
+      closed: LAST_STEP,
+      'did-not-close': RAN_OUT,
+      'could-not-be-searched': undefined,
+    };
+    const how = (c.limit && ended[c.verdict]?.[c.limit]) ?? SEARCH[c.verdict];
     return `${how} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
   }
 
@@ -374,10 +384,13 @@
     return valueText(v, p?.unit, p?.displayUnit);
   };
 
+  /** The end of the operating range that a value was read at, where it is not the design point. */
+  const placeText = (m: { place?: string }): string => (m.place ? ` at ${m.place}` : '');
+
   function why(c: PickerCandidate): string {
     if (c.cause) return c.cause;
     return c.worstMargin
-      ? `tightest: ${checkName(c.path, c.worstMargin.id)}`
+      ? `tightest: ${checkName(c.path, c.worstMargin.id)}${placeText(c.worstMargin)}`
       : 'no critical requirement could be measured at this point';
   }
 
@@ -400,13 +413,13 @@
         id: m.id,
         typed: m.name !== undefined,
         missed: true,
-        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}${end}`,
+        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}${placeText(m)}${end}`,
       })),
       ...(c.verdict === 'closed' ? (c.notCalculated ?? []) : []).map((n) => ({
         id: n.id,
         typed: n.name !== undefined,
         missed: false,
-        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}${end}`,
+        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}${placeText(n)}${end}`,
       })),
     ].filter((a) => a.typed === typed);
   }
@@ -430,10 +443,11 @@
 
   function marginTitle(c: PickerCandidate): string {
     if (!c.worstMargin) return 'no critical requirement could be measured at this point';
-    const at = checkName(c.path, c.worstMargin.id);
-    if (marginSpeaksFor(c)) return `worst critical margin at this point: ${at}`;
+    const name = checkName(c.path, c.worstMargin.id);
+    const at = placeText(c.worstMargin);
+    if (marginSpeaksFor(c)) return `worst critical margin of this design: ${name}${at}`;
     // No requirement fails here, so the margin of one that passes says nothing about the reason.
-    return `No critical requirement fails at this point. The smallest margin is ${checkMarginText(c.worstMargin)}, at ${at}.`;
+    return `No critical requirement of this design fails. The smallest margin is ${checkMarginText(c.worstMargin)}, for ${name}${at}.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that

@@ -200,7 +200,7 @@ group('one point', () => {
   it('reads the sized design where the engine sized it, and the sized design at its centre', () => {
     expect(text(sized, 0)).toEqual([
       'The engine sized the design at tt\u00a0·\u00a027\u00a0°C.',
-      'The design is feasible there.',
+      'The design is compliant there.',
     ]);
     expect(text(held, 0)).toEqual(['The sized design is compliant at ss\u00a0·\u00a0125\u00a0°C.']);
   });
@@ -336,7 +336,7 @@ group('the margins', () => {
     marginPoints: { read: 5, unreadable: 0, notCalculated: 0, total: 5 },
     worst: null,
     onLimit: [],
-    verdict: { verdict: 'feasible', failed: [] },
+    verdict: { verdict: 'feasible', decidedBy: [] },
     ...over,
   });
   const w = (marginPct: number, rangeEnd?: string) => ({
@@ -595,7 +595,7 @@ group('why a point has no verdict that passes', () => {
     expect(runs.map((r) => r.points[0].verdict?.verdict)).toEqual(['undetermined', 'undetermined']);
     const agg = aggregateConditionRuns(runs);
     expect(agg.verdict?.verdict).toBe('undetermined');
-    expect(agg.checkedPoints).toMatchObject({ undetermined: 1, total: 1 });
+    expect(agg.checkedPoints).toMatchObject({ undetermined: 2, total: 2 });
     for (const r of runs)
       expect(pointReason({ run: r, index: 0, device }).lines.map(lineText).join(' ')).toContain(
         'nosuch',
@@ -717,7 +717,7 @@ group('the aggregate from real runs', () => {
     const runs = runConditions(ranged(), device, [tt, ss], noDevices, undefined, tt);
     const agg = aggregateConditionRuns(runs);
     expect(read(checkedPointsText(agg.checkedPoints).lines)).toEqual([
-      'The sized design is compliant at 3 of 5 points and non-compliant at 2.',
+      'The sized design is compliant at 4 of 6 points and non-compliant at 2.',
     ]);
   });
 

@@ -34,8 +34,7 @@ test('verdict words: no file of the app writes a verdict word of its own', () =>
 
 // Four verdicts, and a value that was not calculated: five looks a reader tells apart at a glance,
 // without colour too — so each differs from every other by its glyph and by its border or fill.
-// Infeasible and no operating point need a proof no run gives yet, so this renders a made-up
-// result of each kind from the app's own looks.
+// No one sheet gives them all, so this renders a made-up result of each kind from the app's own looks.
 test('verdict looks: each verdict reads apart from the others without colour', async ({ page }) => {
   await page.goto('/');
   const looks = await page.evaluate(async () => {

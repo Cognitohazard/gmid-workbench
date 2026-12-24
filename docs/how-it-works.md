@@ -89,12 +89,12 @@ The points on convergence and proof hold for one unknown, or for two that depend
 
 ## Checks and verdicts
 
-Each check gives one of three answers. It is satisfied, it fails, or it cannot be evaluated because a value that it reads is missing. The checks combine by three-valued logic into one of four [verdicts](terms.md#verdict). These rules apply in order, and the first rule that applies gives the verdict:
+Each check gives one of three answers. It is satisfied, it fails, or it cannot be evaluated because a value that it reads is missing. At the design point, the checks combine by three-valued logic into one of four [verdicts](terms.md#verdict). These rules apply in order, and the first rule that applies gives the verdict:
 
 1. A script gave a value to a solved parameter, so no search ran for it. The result calls this an [imposed value](terms.md#imposed-value). The verdict is undetermined even when a critical check fails, because the values are not at a solved design.
 2. A search proved that no solution exists, and that search was not a member of a group. The verdict is infeasible.
 3. A critical check fails. The verdict is non-compliant, whatever else is still unknown.
-4. Every device is sized, every search landed and every critical check is satisfied. The verdict is feasible.
+4. Every device is sized, every search landed and every critical check is satisfied. The verdict is feasible, if each corner passes too.
 5. In any other case, the verdict is undetermined. The result lists each item that failed and why.
 
 The result names each advisory requirement that fails or that gives no number, beside the verdict.
@@ -103,7 +103,9 @@ The tool then checks the same hardware at each other condition. It sizes the OTA
 
 The result also gives the [input range](terms.md#input-range) of the sized OTA. It is the lowest and the highest input common-mode voltage that keep every transistor in saturation. Each end names the transistor that sets it. The input range is a result and not a check, so it does not change the verdict. [Input range](sheet-format.md#input-range) gives the method.
 
-Each corner check gives its own verdict by the same rules. The four verdicts of a corner check are compliant, non-compliant, no operating point and undetermined. The result gives the worst-case margin of each spec and the point where it occurs. A failure at one corner never changes the feasibility verdict at the nominal corner. [Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance) gives the rules.
+Each corner check gives its own verdict by the same rules. The four verdicts of a corner check are compliant, non-compliant, no operating point and undetermined. The result gives the worst-case margin of each spec and the point where it occurs.
+
+The verdict of the sheet follows the worst point: the design point, each end of the operating range, and each condition that the designer selects. If a critical check fails at one corner, the sheet is non-compliant, and the result names the corner. The sheet is also non-compliant when the sized design has no operating point at a corner. It is not infeasible then, because a design with other sizes can have an operating point there. If a corner has no answer and nothing fails, the sheet is undetermined. The sheet is feasible only when every point passes. [Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance) gives the rules.
 
 ## Design choices and sweeps
 

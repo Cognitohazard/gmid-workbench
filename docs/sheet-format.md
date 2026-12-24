@@ -20,8 +20,7 @@ A sheet answers two questions, and keeping them apart is what makes its verdicts
 
 - **Feasibility** — *can this design TYPE meet the spec at all?* A type-level question, so the
   evaluation is free to re-derive the design: move a choice and every device re-sizes around it.
-  The sheet's own run, the sweeps and the topology picker's search all work this way. It is
-  asked once, where the design is sized, and it has one answer.
+  The sheet's own run, the sweeps and the topology picker's search all work this way.
 - **Compliance** — *does the ONE design that run produced still work everywhere it is promised
   to?* An instance-level question, so nothing is rebuilt: each device is held at the geometry
   the run sized it to and only the bias re-settles. It is asked at **points**: the design's own
@@ -33,41 +32,59 @@ instance a compliance point is about is simply whatever the current settings pro
 frozen reference design: turn a choice and a different instance is held, and each sample of a
 sweep holds its own sample's design.
 
-**The two answers are never folded into one.** A design that meets every requirement where it is
-sized and misses one at one end of its range is feasible, and it is non-compliant at that end. The
-result states both facts, in two places. Nothing that the engine calculates at a range end or at
-another condition changes the verdict of the design point. A feasible design is not shown to be
-compliant at any other point.
+**The sheet has one verdict, and it follows the worst point that is checked.** `verdict.verdict` in
+the result of a run is about the design point and each end of the operating range. Over several
+conditions, `aggregateConditionRuns` gives the verdict over every point of every condition. The first
+line that applies decides (`sheetVerdictOf` in `src/sheet/states.ts`):
 
-**Each point has one verdict, and the screen and a script read it from the same field.** The verdict
-of the design point is `verdict.verdict` in the result of a run. Each range end in `rangeEnds` has
-its own `verdict`, and so has each point of a condition run (`points`). A block has `verdict` where
-it is sized and `sizedVerdict` where its fixed sizes are checked. The samples of a sweep have their
-words in `verdicts`. The app evaluates a sheet with `runConditions`, so a script that calls it gets
-the words of the screen. That function evaluates nothing for a sheet that validation refuses, so
-there is no verdict, and the screen writes `not calculated`. `runSheet` evaluates what the problem
-does not touch. Its verdict for that sheet is undetermined, unless a critical requirement fails or
-the design is infeasible. The words where the design is sized differ from the words at a checked
-point, because the second question is about one fixed design:
+| verdict of the sheet | meaning |
+|-|-|
+| `infeasible` | The engine proved, where the design is sized, that no design exists. |
+| `non-compliant` | A critical requirement fails at a point, or the engine proved that the sized design has no operating point at a checked point. |
+| `undetermined` | A point is undetermined, or the engine did not calculate it. |
+| `feasible` | Each critical requirement is satisfied at every point. |
 
-| where the design is sized | at a checked point | meaning |
-|---|---|---|
-| `feasible` | `compliant` | Each critical requirement is satisfied there. |
-| `non-compliant` | `non-compliant` | A critical requirement fails there. |
-| `infeasible` | `no-operating-point` | The engine proved that no design exists, or that the sized design has no operating point there. |
-| `undetermined` | `undetermined` | The engine did not find the answer and proved nothing. For example, a search found no crossing or did not settle (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)), a device was asked for a point that its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or an expression gives no number. |
-| no `verdict` | no `verdict` | The engine did not calculate this point. The screen writes `not calculated`. |
+A sized design with no operating point at a corner makes the sheet non-compliant and not infeasible.
+Only these sizes were checked there, and a design with other sizes can have an operating point.
+`verdict.decidedBy` lists the points that decide the verdict, and it is empty for a feasible sheet. In
+`verdict.failed`, an item that is read at a range end has the name of that end in `end`.
+
+**Each point has its own verdict too, and the screen and a script read it from the same field.** The
+verdict of the design point is `designPoint` in the result of a run. Each range end in `rangeEnds` has
+its own `verdict`, and so has each point of a condition run (`points`). A point has one of these
+words:
+
+| verdict of a point | meaning |
+|-|-|
+| `compliant` | Each critical requirement is satisfied there. |
+| `non-compliant` | A critical requirement fails there. |
+| `no-operating-point` | The engine proved that the design has no operating point there. |
+| `undetermined` | The engine did not find the answer and proved nothing. For example, a search found no crossing or did not settle (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)), a device was asked for a point that its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or an expression gives no number. |
+| no verdict | The engine did not calculate this point. The screen writes `not calculated`. |
+
+For example, take a design that meets each requirement where it is sized and misses one at one end of
+its range. That end is non-compliant, the design point is compliant, and the sheet is non-compliant.
+
+A block has `verdict` where it is sized and `sizedVerdict` where its fixed sizes are checked.
+`blockOver` in `src/corners/index.ts` gives the verdict of one block over every point, by the same
+rule. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweeps)).
+
+The app evaluates a sheet with `runConditions`, so a script that calls it gets the words of the
+screen. That function evaluates nothing for a sheet that validation refuses, so there is no verdict,
+and the screen writes `not calculated`. `runSheet` evaluates what the problem does not touch. Its
+verdict for that sheet is undetermined, unless a critical requirement fails or the design is
+infeasible.
 
 **Undetermined marks the point that has the problem, and not calculated marks each point that waits
 for it.** For example, take a sheet with four range ends in which a device rests on a voltage classed
 `assumed`. The design point is undetermined, because the sheet does not determine the design. The
 four range ends are not calculated, because there is no design to check there. Neither word is a
-pass or a failure. So a summary over many points is a count, for example `Complies at 5 of 9
-corners · 1 non-compliant · 2 undetermined · 1 not calculated`.
+pass or a failure, so the count of the points keeps them apart. An example is `Complies at 5 of 9
+corners · 2 undetermined · 1 not calculated`, where the ninth corner is non-compliant.
 
 **A verdict also names what does not decide it.** `verdict.missed` lists the advisory requirements
-that fail at the point, and `verdict.notCalculated` lists those that give no number. A script reads
-both lists there (see [Items, statuses and causes](#items-statuses-and-causes)).
+that fail, and `verdict.notCalculated` lists those that give no number. Each is listed once, at the
+design point or at the first range end where it fails. A script reads both lists there (see [Items, statuses and causes](#items-statuses-and-causes)).
 
 **Process corners add points; they do not add a third question.** The same sheet can be
 evaluated at any condition its device tables are loaded for. Which conditions to evaluate is a
@@ -98,7 +115,7 @@ operating range.
 
 **One design across the conditions.** A set of conditions is asked about one design, not one
 design per corner. The design is sized once — at the base condition of the selection, or at
-the only condition asked about when the bench designates none — and that run answers feasibility.
+the only condition asked about when the bench designates none.
 Every other condition is then asked about that same hardware: the widths and lengths that run
 produced, the currents the sheet authors, and the gate biases its nodes under a gate needed, with only
 the operating point re-settled on that condition's tables. This is the same fixed-hardware
@@ -118,7 +135,10 @@ Three things leave a condition's points without a verdict:
 - The run at the nominal condition gave no design, so there is nothing to check elsewhere.
 - The design rests on a voltage classed `assumed`. A typed guess that stays fixed while the
   conditions move says nothing about the hardware. This applies to the range ends too, and the
-  verdict of the design point is undetermined.
+  design point is undetermined.
+
+A point without a verdict leaves the sheet undetermined, unless a requirement fails at a different
+point. Nothing shows that the design complies there.
 
 ## The document model
 
@@ -135,7 +155,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `checks` | array | Named comparisons the design must satisfy (see [Checks](#checks-checks)). |
 | `blocks` | array, optional | Child sheets this sheet composes (see [Composition](#composition)). |
 | `provides` | array of string, optional | The names this sheet exposes to a parent. Inert to the engine at the top level, but load-bearing there as the sheet's declared interface (see [Port contracts](#port-contracts)). |
-| `operatingRange` | array, optional | The ends of the range the sheet claims to work across. A corner check evaluates the sized design at each one; each end has its own verdict, beside the verdict of the design point (see [The operating range](#the-operating-range-operatingrange)). |
+| `operatingRange` | array, optional | The ends of the range the sheet claims to work across. A corner check evaluates the sized design at each one. Each end has its own verdict, and the verdict of the sheet follows the worst point (see [The operating range](#the-operating-range-operatingrange)). |
 | `operatingAxes` | array, optional | The givens the claim spans, each from a low end to a high end. Every corner of the box they span is one more point the sized design is asked at, ahead of the named ends (see [The operating axes](#the-operating-axes-operatingaxes)). |
 | `formatVersion` | `2`, optional | The document format. Absent: the earlier format, still read, though a sized device in it is refused until it is migrated (see [Every sheet names its wiring](#every-sheet-names-its-wiring)). `2`: the format with a netlist — the keys below (see [Wiring](#wiring-nodes-levels)). |
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
@@ -880,7 +900,8 @@ so it gives no warning.
 
 ## Feasibility
 
-The verdict of a sheet is feasible only when all of the following hold:
+The verdict of a sheet is feasible only when all of the following hold at the design point, at each
+end of the operating range and at each checked condition:
 
 - the declared givens gave a size, and `gm/ID` is at or below the `ceiling` of the data;
 - every critical check (`physical` and `spec`) is `pass` or `amber`;
@@ -889,9 +910,7 @@ The verdict of a sheet is feasible only when all of the following hold:
 
 When one of them does not hold, the failed items decide which other verdict the sheet has (see
 [Items, statuses and causes](#items-statuses-and-causes)). An advisory requirement never decides it.
-A sheet with no givens and no children is feasible whenever its critical checks hold. What the
-engine calculates at an end of the operating range does not enter the verdict, because that end has
-a verdict of its own (see [The operating range](#the-operating-range-operatingrange)).
+A sheet with no givens and no children is feasible whenever its critical checks hold.
 
 ## The structure gate
 
@@ -1027,8 +1046,9 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
 data keep the two keys, so a script can also tell them apart.
 
-Only `no-solution` can make a design infeasible, and only `fails` on a critical check can make it
-non-compliant (`verdictOf` in `states.ts`). A search that fails as one member of a set proves
+Only `no-solution` where the design is sized can make a sheet infeasible. A sheet is non-compliant
+where a critical check has `fails` at a point, or where a search has `no-solution` at a checked point
+(`verdictOf` and `sheetVerdictOf` in `states.ts`). A search that fails as one member of a set proves
 nothing, because the engine kept the other members where they stood.
 
 The verdict also names the advisory requirements that did not decide it, those of blocks included:
@@ -1747,7 +1767,8 @@ port map, every resistor, capacitor and source at its value, every node voltage 
 top sheet's ports at the voltages its wiring derives, and the sheet's figures by name. It reads the result and nothing else.
 `spiceText(netlist, options)` writes that record as an ngspice netlist that runs as written:
 
-- a header comment with the verdict and the condition;
+- a header comment with the condition, and with the verdict of the sheet and where it applies, for
+  example `verdict: non-compliant at 1 of 2 conditions`;
 - where every sized device's table declares one process in its `# pdk:` header (`sky130` or
   `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
   corner and the condition's temperature, and each placement as the process calls its devices: an
@@ -2350,12 +2371,15 @@ Each failure is its own `sheet-solve` error; `solve` is the last of them.
 
 The verdict of the point follows from the outcome of the search:
 
-| outcome | where the design is sized | in a corner check (a range end, another process condition) |
-|-|-|-|
-| settled and verified | feasible where every critical check holds | compliant where every critical check holds |
-| no crossing anywhere in the range the wiring gives, and the engine shows that the relation only rises or only falls there | infeasible | no operating point |
-| any other search with no crossing, a step, or a relation that does not single out a value | undetermined, with the message of the search as the error | undetermined, with the message of the search as the error |
-| did not settle, which includes a member of a set that found nothing where the others stood | undetermined | undetermined |
+| outcome | verdict of the point |
+|-|-|
+| settled and verified | compliant where every critical check holds |
+| no crossing anywhere in the range the wiring gives, and the engine shows that the relation only rises or only falls there | no operating point |
+| any other search with no crossing, a step, or a relation that does not single out a value | undetermined, with the message of the search as the error |
+| did not settle, which includes a member of a set that found nothing where the others stood | undetermined |
+
+Where the design is sized, no operating point means that no design exists, so the sheet is
+infeasible. At a checked point, it makes the sheet non-compliant.
 
 A critical check that fails makes the point non-compliant, also where a search it does not read
 failed.
@@ -2371,8 +2395,7 @@ and checks each device the relation reads on its table (the gate voltage of a de
 fixed gm/ID along one moving bias axis; the stored drain current of a device sized from a width and
 a current, or from a gate voltage). The search must also be of the unknown alone, and every other
 unknown the relation reads must itself be shown to have only one root over the range its wiring
-allows. Then the outcome is "no solution (proved)": infeasible where the design is sized, no
-operating point in a corner check. Where any of these fails, the result names the first that failed.
+allows. Then the outcome is "no solution (proved)". Where any of these fails, the result names the first that failed.
 A range of the author's own may simply be in the wrong place, and a set's member that
 found nothing did so where the other members happened to stand, so neither says anything about the
 design either. A search with an end that read a device beyond its table, or had a device refused,
@@ -2790,7 +2813,8 @@ A sweep reports whether its samples were asked at these points (`range`: `checke
 `not-checked`); unchecked, each sample is the design point alone. The map of two choices always asks at
 them.
 
-**Each range end has its own verdict.** `verdict.verdict` of the end is one of four words:
+**Each range end has its own verdict, and the verdict of the sheet follows the worst of them.**
+`verdict.verdict` of the end is one of four words:
 
 - `compliant` — the sized design was calculated there and every critical check holds.
 - `non-compliant` — a critical check fails there. The end's own `checks` hold the failing ones.
@@ -2838,14 +2862,15 @@ calculated`. There are three reasons:
 
 A check FAILURE at the centre does not stop the range ends being run — a design that misses a
 spec is still a design, and whether it holds across its claimed range is still a real question.
-No field of the result sums up the ends. A script that needs one word for all of them reads the
-verdict of each end, and the verdict of the design point stays its own.
+The verdict of the sheet covers the design point and every end (see [Two questions: feasibility, and
+compliance](#two-questions-feasibility-and-compliance)). A script that needs the design point alone
+reads `designPoint`.
 
 A validation error about one range end is a problem of the sheet, not an outcome at that end. That
 end is not calculated, and its own list carries the finding. The other ends keep their results
 (`runSheet` in `src/sheet/index.ts`). The verdict of the sheet then reads undetermined and names
-that end, unless a requirement fails or the design is infeasible (`sheetVerdictOf` in
-`src/sheet/states.ts`). A validation
+that end, unless a requirement fails or the design is infeasible (`runVerdict` in
+`src/sheet/items.ts`). A validation
 error about the operating axes applies to every corner in the same way. A validation error about
 the sheet as a whole leaves every end not calculated.
 
@@ -2858,8 +2883,8 @@ the full landscape. Costs and semantics to know:
   range — the sheet's own run, each sample of a checked sweep and each design of a map — except where the base
   run did not stand, which costs one. A 21-point sweep of a sheet with a design constraint goes
   from ~0.6 s to ~1.8 s with two ends. A sweep evaluates the range ends only when you
-  give `range: 'checked'`, because the default is `not-checked`. The topology picker reads the
-  design point only, so it never evaluates a range end.
+  give `range: 'checked'`, because the default is `not-checked`. The search of the topology picker
+  reads the design point. Its last step, which lowers the current, also asks each end.
 - A composed child's `operatingRange` is **not evaluated** (validation warns): in composition the
   parent typically drives the child's spec params, which would make the child's own range
   claim a fiction. Re-declare the claim on the parent if it should be asked there.
@@ -2875,7 +2900,7 @@ the full landscape. Costs and semantics to know:
 - In the 1-D sweep each range end rides as one aggregate curve (legended `complies at cm-lo`):
   the sized design's worst critical-check margin there, per sample, SKIPPING margins that sit exactly
   on zero — the end's own range check is parked there by construction (the snap) and carries no
-  headroom information. It is a compliance curve and never changes which samples are feasible.
+  headroom information. A sample that is non-compliant at an end is not feasible.
   An end the design measurably fails without leaving a margin draws at the bottom clip; a
   sample whose end was not calculated, or is undetermined, leaves a GAP in the curve, because there
   is no margin to draw and the bottom clip would read as a failure.
@@ -3150,7 +3175,7 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
 - **One-parameter sweep** — walk one sweepable param across its `[min, max]` and, at each
   sample, plot every check's relative margin plus the verdict (`verdicts`). This is the classic
   feasibility-region view: wherever every critical check's curve sits at or above zero, the design
-  is feasible. In a composed sweep, each descendant block's critical checks ride along with
+  meets its requirements. In a composed sweep, each descendant block's critical checks ride along with
   path-prefixed ids (`cs.headroom`), so the constraint that actually binds is on the chart wherever
   it lives.
 - **One-parameter sweep at one condition** — `sweepAtCondition(doc, param, device, key,
@@ -3160,13 +3185,18 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   sample sizes the design at `base` with the swept parameter at its value and holds it at `key` — widths,
   lengths, currents and gate biases fixed, the operating point re-settled, exactly as a condition
   run holds it — so the curves are the sized design's margins there and its `verdicts` read
-  `compliant` where that design complies at its own operating point. The result says which (`design:
-  "sized" | "checked"`).
+  `compliant` where that design complies. The result says which (`design: "sized" | "checked"`).
+
+**The words in `verdicts` say what was asked.** Give `range: 'checked'`, and each sample has the
+verdict of the sheet, over its design point and its range ends. A sheet that declares no operating
+range has the same words. Without the range ends, a sample of a sheet that declares some has the
+word of its design point, for example `compliant`. The sheet is feasible only where every point
+passes, and that sweep did not ask them all. A sweep in a corner check also has the words of a point.
 
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
 parameter the design passes, to better than the sample spacing: pass `{ windows: true }` to `sweepSheet` or
 `sweepAtCondition` and the result carries `windows`, one per stretch of the range where every critical
-check holds (on a corner-check sweep, where the sized design complies). An edge that lies between two
+check holds at the points that the sweep asks. An edge that lies between two
 samples is located by halving the gap between them eight times — a ten-thousandth of the range at
 the default 41 samples — and is the last passing value found, so a window never claims a value
 that fails. Each edge inside the range names the critical checks that fail just past it (`below`,
@@ -3175,19 +3205,20 @@ that fails. Each edge inside the range names the critical checks that fail just 
 that found no solution. A spec written as an inequality is the
 author's to place inside its window: `p_2X >= floor` leaves `I_REF` a window whose lower edge is the
 current that puts the pole on its floor, and the parameter is set inside it, rounded the way the design
-needs. Pinning costs a few evaluations per edge, at the design point only, so a caller that scans many
+needs. Pinning costs a few evaluations per edge, each at the points of a sample, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
 charts. A
-stretch narrower than the sample spacing between two failing samples is not seen. A window judges the
-design point only. The [feasible range of a choice](#the-feasible-range-of-a-choice) also covers the ends
-of the operating range and every checked condition, so it can be shorter.
+stretch narrower than the sample spacing between two failing samples is not seen. A window covers one
+condition. The [feasible range of a choice](#the-feasible-range-of-a-choice) covers every checked
+condition and the ends of the operating range, so it can be shorter.
 
 **Why a sample has no design.** For each sample of a sweep, `stops` holds the
 failed items that leave it with no design. It is null where the sample has one. `stopClause`
 and `stopLines` write an entry as text, for example "the engine found no solution for
 V_tail". In a corner check, `unsized` marks a sample whose design has no size at `base`, so the
 engine checked nothing at `key`. `failing` lists the critical checks that fail at each sample of a
-one-parameter sweep. The curve of a named result holds the item that each of its gaps waits on in
+one-parameter sweep. A check that fails only at a range end has the name of the end before its id,
+for example `cm-lo@sr-spec`. The curve of a named result holds the item that each of its gaps waits on in
 `on`. `gapGroups` counts the samples of each reason.
 
 A margin says how much room a check has but not which choice moves it, so the core also exports
@@ -3279,9 +3310,9 @@ silently repairs one.
 6. **A claimed operating range is a claim to check.** Declare `operatingRange` so both ends are
    re-checked on every run — on the design that run produced, with its devices fixed — and say
    in the note that the ends are checked exactly while the sweep owns the interior (see
-   *The operating range*). Backstop: an end the design does not comply at is reported as
-   exactly that — beside the verdict of the design point, under a check id qualified with the end's
-   name — and an end that is undetermined or not calculated is never counted as complying.
+   *The operating range*). Backstop: an end where the design does not comply makes the sheet
+   non-compliant, and its check has the name of the end in its id. A sheet with an end that is
+   undetermined or not calculated is never feasible.
 7. **Start each target as critical.** Write a target of the application as a `spec` check, so a
    design that misses it never reads feasible. The designer can clear its `critical` box (see
    *Check kinds*). An `==` check carries a tolerance. A critical check whose side cannot compute

@@ -1,0 +1,430 @@
+// The lines of a drawing: from the places of the parts to the lines of each node, with a dot where lines
+// of one node meet. A search on a grid finds each line (board.ts). A node whose line finds no way, or a
+// very long one, is shown by its name in each place. Pure; zero DOM.
+
+import { board, crosses, inside, lay, open, search, toll, write, COST, type Edge } from './board';
+import type { KeptPort } from './keep';
+import { LETTER, bodyOf, nameBox, terminalsOf, type Pin, type PlacedPart } from './symbols';
+
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+/** A straight line between two points, across or down. */
+export interface Line {
+  readonly node: string;
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+export interface Dot extends Point {
+  readonly node: string;
+}
+/** The end of a line at the edge of the drawing, where something outside connects. */
+export interface PortEnd extends Dot {
+  readonly side: Edge;
+}
+/** The name of a node that stands in place of a line, at a point of that node. It reads away from the
+ *  point to the left or to the right, or stands over it. */
+export interface NameTag extends Dot {
+  readonly at: Edge | 'over';
+}
+/** A supply or ground: a line over or under the parts, or a short bar at one terminal. */
+export interface Rail {
+  readonly node: string;
+  readonly y: number;
+  readonly x1: number;
+  readonly x2: number;
+}
+
+export interface Routed {
+  readonly lines: readonly Line[];
+  readonly dots: readonly Dot[];
+  readonly ports: readonly PortEnd[];
+  readonly names: readonly NameTag[];
+  readonly rails: readonly Rail[];
+  /** What the lines cost to read: their length, corners and crossings, and each name in place of one. */
+  readonly cost: number;
+  /** The points where a line across passes over a line down of another node without joining it. A
+   *  screen can draw a jump there. */
+  readonly crossings: readonly Point[];
+}
+
+export interface ToRoute {
+  readonly parts: readonly PlacedPart[];
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly supplies: ReadonlySet<string>;
+  readonly grounds: ReadonlySet<string>;
+  readonly ports: ReadonlyMap<string, { readonly input: boolean }>;
+  /** The nodes that may be shown by name where a line would be long. */
+  readonly byName: ReadonlySet<string>;
+  /** The places of ports that the designer has set. */
+  readonly keptPorts?: ReadonlyMap<string, KeptPort>;
+  /** What it costs to pass over the line of another node. */
+  readonly crossing: number;
+  /** How many times each node may look for a better way once the lines of the others are there. */
+  readonly again: number;
+  /** A cost from which on the lines are of no use, because better ones are known. */
+  readonly under: number;
+}
+
+/** What the longest line may cost before a name stands in its place. */
+const LONGEST = { byName: 60, port: 70, other: 400 } as const;
+/** The cost of each name in place of a line. */
+const NAME_COST = 40;
+/** What it costs to put an input on the right edge, or an output on the left one. */
+const OTHER_EDGE = 20;
+/** How far apart two ports on one edge stand. */
+const PORT_GAP = 2;
+/** The length of the line at a port that only its name joins to the circuit. */
+const STUB = 2;
+
+/** The points that the lines of a node join. A node has more than one group where names join them. */
+type Group = Set<number>;
+
+/** The lines for the places, or nothing where they cost `under` or more. */
+export function route(input: ToRoute): Routed | undefined {
+  const { left, top, supplies, grounds, ports, byName } = input;
+  const b = board(input.width, input.height, input.crossing);
+  const { width, height, xOf, yOf, across, down } = b;
+  const parts = input.parts.map((p) => ({ ...p, x: p.x - left, y: p.y - top }));
+  const nodes = ['', ...new Set(parts.flatMap(terminalsOf).map((t) => t.node))];
+  const ids = new Map(nodes.map((w, i) => [w, i]));
+  const at = (x: number, y: number): number => y * width + x;
+  const isRail = (w: string): boolean => supplies.has(w) || grounds.has(w);
+
+  const pins = new Map<number, Pin[]>();
+  const lines: Line[] = [];
+  const rails: Rail[] = [];
+  const names: NameTag[] = [];
+  for (const p of parts) {
+    for (const [x, y] of bodyOf(p)) if (inside(b, x, y)) b.blocked[at(x, y)] = 1;
+    const name = nameBox(p);
+    const from = Math.floor(name.x1);
+    for (let y = name.y1; y <= name.y2; y++) write(b, from, y, Math.floor(name.x2) - from + 1, 1);
+    for (const t of terminalsOf(p)) {
+      const id = ids.get(t.node)!;
+      b.pin[at(t.x, t.y)] = id;
+      if (t.gate || !isRail(t.node)) pins.set(id, [...(pins.get(id) ?? []), t]);
+    }
+  }
+  railLines(true, supplies);
+  railLines(false, grounds);
+
+  const groups = new Map<number, Group[]>();
+  const ends = new Map<number, PortEnd>();
+  const kept = new Map<number, { side: Edge; row: number }>();
+  for (const [node, { side, y }] of input.keptPorts ?? []) {
+    const id = ids.get(node);
+    const row = id && ports.has(node) ? rowAt(id, side, y - top, () => true) : undefined;
+    if (id && row !== undefined) kept.set(id, { side, row });
+  }
+  // Nodes that can fall back on a name come last, then the ports, and the short lines come first.
+  const span = (xs: readonly number[]): number => Math.max(...xs) - Math.min(...xs);
+  const order = [...pins]
+    .map(([id, ps]) => ({
+      id,
+      rank: Number(byName.has(nodes[id])) * 2 + Number(ports.has(nodes[id])),
+      size: span(ps.map((p) => p.x)) + span(ps.map((p) => p.y)),
+      toEdge: Math.min(...ps.map((p) => Math.min(p.x, width - 1 - p.x))),
+    }))
+    .sort((p, q) => p.rank - q.rank || p.size - q.size || p.toEdge - q.toEdge)
+    .map(({ id }) => id);
+  for (const id of order) straight(id);
+  let spent = 0;
+  for (const id of order) {
+    connect(id);
+    spent += costOf(id);
+    if (spent >= input.under) return undefined;
+  }
+  // The first lines were laid without the later ones, so each node looks again for its way.
+  for (let k = 0, better = true; better && k < input.again; k++) {
+    better = false;
+    for (const id of order) if (improve(id)) better = true;
+  }
+  return drawn();
+
+  /** The line over or under the parts for the rail with the most of them, and a bar of its own for each
+   *  other terminal: on another rail, or with something in its way. A supply is up. */
+  function railLines(up: boolean, these: ReadonlySet<string>): void {
+    const drops = parts.flatMap(terminalsOf).filter((t) => !t.gate && these.has(t.node));
+    const count = (w: string): number => drops.filter((d) => d.node === w).length;
+    const [main] = [...these].sort((p, q) => count(q) - count(p));
+    const edge = up ? 0 : height - 1;
+    const step = up ? -1 : 1;
+    const reached: number[] = [];
+    for (const { node, x, y } of drops) {
+      const id = ids.get(node)!;
+      const free = (to: number): boolean => {
+        for (let j = y + step; j !== to + step; j += step)
+          if (b.blocked[at(x, j)] || b.pin[at(x, j)]) return false;
+        return true;
+      };
+      const far = node === main && free(edge);
+      const to = far ? edge : y + step;
+      const bar = [x - 1, x, x + 1].map((i) => at(i, to));
+      if (!far && bar.some((c) => b.blocked[c] || b.pin[c] || across[c] || down[c])) {
+        names.push({ node, x: x + left, y: y + top, at: 'right' });
+        continue;
+      }
+      line(node, x, y, x, to);
+      for (let j = y; j !== to + step; j += step) down[at(x, j)] = id;
+      if (far) reached.push(x);
+      else {
+        rail(node, to, x - 1, x + 1);
+        for (const c of bar) b.blocked[c] = 1;
+      }
+    }
+    if (!reached.length) return;
+    rail(main, edge, Math.min(...reached) - 2, Math.max(...reached) + 2);
+    for (let x = 0; x < width; x++) b.blocked[at(x, edge)] = 1;
+  }
+  function rail(node: string, y: number, x1: number, x2: number): void {
+    rails.push({ node, y: y + top, x1: x1 + left, x2: x2 + left });
+  }
+  function line(node: string, x1: number, y1: number, x2: number, y2: number): void {
+    lines.push({ node, x1: x1 + left, y1: y1 + top, x2: x2 + left, y2: y2 + top });
+  }
+
+  /** Join the terminals of a node that stand straight under one another, so that a column stays a
+   *  straight line. */
+  function straight(id: number): void {
+    const own: Group[] = [];
+    groups.set(id, own);
+    let above: Pin | undefined;
+    for (const p of [...pins.get(id)!].sort((q, r) => q.x - r.x || q.y - r.y)) {
+      const way: number[] = [];
+      if (above?.x === p.x) for (let y = above.y; y <= p.y; y++) way.push(at(p.x, y));
+      above = p;
+      if (way.length && way.every((c) => open(b, id, c) && (!down[c] || down[c] === id))) {
+        lay(b, id, way);
+        for (const c of way) own[own.length - 1].add(c);
+      } else own.push(new Set([at(p.x, p.y)]));
+    }
+  }
+
+  /** Join the groups of a node by lines, and take one to an edge where the node is a port. */
+  function connect(id: number): void {
+    const node = nodes[id];
+    const ps = pins.get(id)!;
+    const [first, ...rest] = groups.get(id)!;
+    const own = [first];
+    groups.set(id, own);
+    const all = (): Group => new Set(own.flatMap((g) => [...g]));
+    /** Lay a line that starts at one of the groups, and give that group. */
+    const add = (path: readonly number[]): Group => {
+      const group = own.find((g) => g.has(path[0]))!;
+      for (const c of path) group.add(c);
+      lay(b, id, path);
+      return group;
+    };
+    const [x, y] = [ps[0].x, ps[0].y];
+    const near = (g: Group): number =>
+      Math.min(...[...g].map((c) => Math.abs(xOf[c] - x) + Math.abs(yOf[c] - y)));
+    for (const g of rest.sort((p, q) => near(p) - near(q))) {
+      const limit = byName.has(node) ? LONGEST.byName : LONGEST.other;
+      const ways = ps
+        .map((p) => at(p.x, p.y))
+        .filter((c) => g.has(c))
+        .flatMap((c) => search(b, id, all(), c, limit) ?? []);
+      if (ways.length) {
+        const group = add(ways.reduce((p, q) => (q.cost < p.cost ? q : p)).path);
+        for (const c of g) group.add(c);
+      } else own.push(g);
+    }
+    const port = ports.get(node);
+    if (!port) return;
+    const set = kept.get(id);
+    const usual: readonly Edge[] = port.input ? ['left', 'right'] : ['right', 'left'];
+    const sides = set ? [set.side] : usual;
+    const ways = sides.flatMap((side) => {
+      const free = (row: number): boolean => (set ? row === set.row : isFree(id, side, row));
+      const other = set || side === usual[0] ? 0 : OTHER_EDGE;
+      const way = search(b, id, all(), side, LONGEST.port - other, free);
+      return way ? [{ side, path: way.path, cost: way.cost + other }] : [];
+    });
+    if (ways.length) {
+      const { side, path } = ways.reduce((p, q) => (q.cost < p.cost ? q : p));
+      add(path);
+      endAt(side, path[path.length - 1]);
+      return;
+    }
+    // The line would be too long, so a short one stands at the edge, and the name joins the two.
+    for (const side of sides) {
+      const out = side === 'left' ? 0 : width - 1;
+      const stub = (r: number): number[] =>
+        Array.from({ length: STUB + 1 }, (_, i) => at(Math.abs(out - STUB + i), r));
+      const row = rowAt(id, side, set?.row ?? y, (r) =>
+        stub(r).every((c) => open(b, id, c) && !crosses(b, id, c)),
+      );
+      if (row === undefined) continue;
+      own.push(new Set(stub(row)));
+      lay(b, id, stub(row));
+      endAt(side, at(out, row));
+      return;
+    }
+
+    function endAt(side: Edge, c: number): void {
+      ends.set(id, { node, x: xOf[c], y: yOf[c], side });
+      writePort(id, 1);
+    }
+  }
+  /** Whether a port of a node may stand at a row: far enough from the other ports at that edge. */
+  function isFree(id: number, side: Edge, row: number): boolean {
+    const near = (own: number, edge: Edge, r: number): boolean =>
+      own !== id && edge === side && Math.abs(r - row) < PORT_GAP;
+    return (
+      ![...ends].some(([own, e]) => near(own, e.side, e.y)) &&
+      ![...kept].some(([own, k]) => near(own, k.side, k.row))
+    );
+  }
+  /** The row nearest to `y` where a port of a node may stand, and which `fits`. */
+  function rowAt(
+    id: number,
+    side: Edge,
+    y: number,
+    fits: (row: number) => boolean,
+  ): number | undefined {
+    for (let far = 0; far < height; far++)
+      for (const row of [y - far, y + far])
+        if (row > 0 && row < height - 1 && isFree(id, side, row) && fits(row)) return row;
+    return undefined;
+  }
+  /** Add or take away the end of a port with the name over it. No other line may use its point. */
+  function writePort(id: number, by: 1 | -1): void {
+    const end = ends.get(id);
+    if (!end) return;
+    b.pin[at(end.x, end.y)] = by === 1 ? id : 0;
+    const long = Math.ceil(end.node.length * LETTER);
+    write(b, end.side === 'left' ? 0 : width - long, end.y - 1, long, by);
+  }
+
+  /** Find the lines of one node again, and keep the new ones where they cost less. */
+  function improve(id: number): boolean {
+    const [oldAcross, oldDown, own, end] = [
+      across.slice(),
+      down.slice(),
+      groups.get(id)!,
+      ends.get(id),
+    ];
+    const cost = costOf(id);
+    writePort(id, -1);
+    ends.delete(id);
+    for (const g of own)
+      for (const c of g) {
+        if (across[c] === id) across[c] = 0;
+        if (down[c] === id) down[c] = 0;
+      }
+    straight(id);
+    connect(id);
+    if (costOf(id) < cost) return true;
+    writePort(id, -1);
+    ends.delete(id);
+    across.set(oldAcross);
+    down.set(oldDown);
+    groups.set(id, own);
+    if (end) ends.set(id, end);
+    writePort(id, 1);
+    return false;
+  }
+
+  /** Whether lines show the whole node. A gate on a rail shows the name of the rail. */
+  function whole(id: number): boolean {
+    const port = ports.has(nodes[id]) && !ends.has(id);
+    return groups.get(id)!.length === 1 && !port && !isRail(nodes[id]);
+  }
+  /** The groups that show the name of the node. The one at the edge has the name of the port. */
+  function named(id: number): Group[] {
+    const end = ends.get(id);
+    return whole(id) ? [] : groups.get(id)!.filter((g) => !end || !g.has(at(end.x, end.y)));
+  }
+  /** Which ways the lines of a node leave a point: right, left, down, up. */
+  function arms(id: number, c: number): boolean[] {
+    const [x, y] = [xOf[c], yOf[c]];
+    const has = (line: Int16Array, i: number, j: number): boolean =>
+      line[c] === id && inside(b, i, j) && line[at(i, j)] === id;
+    return [has(across, x + 1, y), has(across, x - 1, y), has(down, x, y + 1), has(down, x, y - 1)];
+  }
+  function costOf(id: number): number {
+    const own = groups.get(id)!;
+    const end = ends.get(id);
+    // Each group of terminals that no line joins to the others costs a name, also where the port has it.
+    const apart = own.filter((g) => pins.get(id)!.some((p) => g.has(at(p.x, p.y))));
+    let cost = whole(id) ? 0 : NAME_COST * apart.length;
+    if (end && (end.side === 'left') !== ports.get(end.node)!.input) cost += OTHER_EDGE;
+    for (const g of own)
+      for (const c of g) {
+        const ways = arms(id, c);
+        const [level, upright] = [ways[0] || ways[1], ways[2] || ways[3]];
+        cost += ways.filter(Boolean).length / 2;
+        if (level && upright) cost += COST.corner;
+        if (level) cost += toll(b, id, c, true);
+        if (upright) cost += toll(b, id, c, false);
+      }
+    return cost;
+  }
+
+  /** What the grid holds, as lines, dots and names. */
+  function drawn(): Routed {
+    const dots: Dot[] = [];
+    const crossings: Point[] = [];
+    let cost = 0;
+    for (let c = 0; c < across.length; c++)
+      if (across[c] && down[c] && across[c] !== down[c])
+        crossings.push({ x: xOf[c] + left, y: yOf[c] + top });
+    for (const [id, own] of groups) {
+      const node = nodes[id];
+      const terminals = new Set(pins.get(id)!.map((p) => at(p.x, p.y)));
+      cost += costOf(id);
+      for (const g of own) {
+        for (const c of g) {
+          const [x, y] = [xOf[c], yOf[c]];
+          const [right, back, under, over] = arms(id, c);
+          const met = [right, back, under, over, terminals.has(c)].filter(Boolean).length;
+          if (met > 2) dots.push({ node, x: x + left, y: y + top });
+          let to = c;
+          if (right && !back) while (arms(id, to)[0]) to++;
+          if (to !== c) line(node, x, y, xOf[to], y);
+          to = c;
+          if (under && !over) while (arms(id, to)[2]) to += width;
+          if (to !== c) line(node, x, y, x, yOf[to]);
+        }
+      }
+      for (const g of named(id)) names.push(tag(id, g));
+    }
+    const out = [...ends.values()].map((e) => ({ ...e, x: e.x + left, y: e.y + top }));
+    return { lines, dots, ports: out, names, rails, cost, crossings };
+  }
+
+  /** Where the name of a group stands: where the most of it is clear. A name on a crossing would name
+   *  both lines, so it stands beside one. */
+  function tag(id: number, group: Group): NameTag {
+    const node = nodes[id];
+    const long = Math.ceil(node.length * LETTER);
+    const clear = (x: number, y: number): boolean => {
+      const c = at(x, y);
+      return inside(b, x, y) && !b.blocked[c] && !across[c] && !down[c] && !b.pin[c] && !b.text[c];
+    };
+    let best = { c: [...group][0], at: 'right' as NameTag['at'], n: -1 };
+    const offer = (c: number, side: NameTag['at'], dir: 1 | -1): void => {
+      if ((across[c] && across[c] !== id) || (down[c] && down[c] !== id)) return;
+      const [x, y] = side === 'over' ? [xOf[c], yOf[c] - 1] : [xOf[c] + dir, yOf[c]];
+      let n = 0;
+      while (n < long && clear(x + dir * n, y)) n++;
+      if (n > best.n) best = { c, at: side, n };
+    };
+    for (const p of pins.get(id)!)
+      if (p.out && group.has(at(p.x, p.y)))
+        offer(at(p.x, p.y), p.out === 1 ? 'right' : 'left', p.out);
+    for (const c of group) if (across[c] === id) offer(c, 'over', 1);
+    for (const c of group) offer(c, 'right', 1);
+    const [x, y] = [xOf[best.c], yOf[best.c]];
+    if (best.at === 'over') write(b, x, y - 1, long, 1);
+    else write(b, best.at === 'right' ? x + 1 : x - long, y, long, 1);
+    return { node, x: x + left, y: y + top, at: best.at };
+  }
+}

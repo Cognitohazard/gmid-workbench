@@ -381,7 +381,7 @@ test('a block whose device is not loaded, beside a requirement that fails: non-c
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   const multi = sp.locator('[data-feasibility]').first();
   await expect(multi).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(multi).toHaveClass(/\bno\b/);
+  await expect(multi).toHaveClass(/\bv-fail\b/);
   const sized = sp.locator('[data-corner-row="tt"]');
   await expect(sized).toHaveClass(/\bst-no\b/);
   await expect(sized.locator('.ccl')).toHaveText('✗ non-compliant');

@@ -500,7 +500,8 @@ describe('the structure gate', () => {
       operatingRange: [{ name: 'hi', set: { b: '1' } }],
     } as unknown as SheetDoc;
     const res = runSheet(doc, table);
-    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.designPoint?.verdict).toBe('compliant');
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.structure).toBeUndefined();
     const [end] = res.rangeEnds ?? [];
     expect(end.verdict?.verdict).toBe('undetermined');

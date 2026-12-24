@@ -121,7 +121,8 @@ const sheet = {
 };
 
 const out = runSheet(sheet, table);
-// feasible, non-compliant, infeasible or undetermined, with the failed items that it rests on.
+// The verdict over every point that is checked: feasible, non-compliant, infeasible or
+// undetermined, with the failed items that it rests on. `out.designPoint` is the design point alone.
 console.log(out.verdict.verdict, out.values.W, out.checks);
 
 // The gm_id choice across its range [min, max].

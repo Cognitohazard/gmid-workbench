@@ -52,6 +52,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
 - `device/` — sizing from any two given quantities, mismatch (Pelgrom), and thermal and integrated noise
 - `netlist/` — reads a SPICE netlist as circuits, opens one circuit as a flat list of parts, nodes and sizes, and compares it with the circuit of a sheet
+- `drawing/` — draws a circuit from its connections: the places of the parts, the lines of each node, and the dots, ports and names, on one grid
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
@@ -92,11 +93,12 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - A set that settles is checked as one simultaneous answer. A set that does not settle reads undetermined, and this never proves that no design exists. Where such a set has more than one solution, the start decides which one the engine finds.
   - A designer can declare a simplified circuit, for example a circuit with no channel-length modulation. The engine then also solves that circuit and reports it apart. The result says which circuit each statement is about. The engine can suggest a simplification that separates a set, but it never applies one itself.
   - Each verdict is one of four, and each verdict has its own label:
-    - Feasible means that the engine found a design and that each critical requirement is satisfied.
-    - Non-compliant means that a critical requirement fails, whatever is still unknown.
+    - Feasible means that the engine found a design and that each critical requirement is satisfied at every point that is checked.
+    - Non-compliant means that a critical requirement fails at a point, whatever is still unknown. It also means that the engine proved that the sized design has no operating point at a corner.
     - Infeasible means that the engine proved that no design exists.
-    - Undetermined means that the engine found no design and did not prove that none exists. The result gives the reason.
-  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that condition.
+    - Undetermined means that a point has no answer, and that the engine did not prove that no design exists. The result gives the reason.
+  - The points that are checked are the design point, each end of the operating range, and each condition that the designer selects. The verdict of a sheet follows the worst of them.
+  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Each point has its own verdict, which is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that point.
   - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
   - Critical requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one critical requirement fails, it decides the verdict. If the engine cannot evaluate a critical requirement, the verdict is undetermined, unless a different one fails.
   - An imposed value comes before the requirements. It is a value that a script gives to a solved parameter, so the engine takes it as given and does not search for it. The verdict is then undetermined even when a critical requirement fails, because the values are not at a design that the engine solved.

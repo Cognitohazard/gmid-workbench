@@ -56,7 +56,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
+import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
@@ -3308,13 +3308,25 @@ export function rowReason(item: Item, list?: readonly Item[]): string {
   return [lead, ...rest].join(' ');
 }
 
-/** A failed item as a clause, after "because" or a place: "the engine found no solution for V_tail". */
-const failedClause = (f: ItemRef & { readonly cause: Cause; readonly end?: string }): Line =>
-  f.end !== undefined
+type FailedAt = Verdict['failed'][number];
+
+/** Whether a failed item is the entry of a range end, which no list of the design point holds. */
+const isEndEntry = (f: FailedAt): boolean =>
+  f.end !== undefined && endEntryNotWellFormed([failedItem(f)]) !== undefined;
+
+/** A failed item as a clause, after "because" or a place: "the engine found no solution for V_tail",
+ *  and "… at range end cm-lo" for one that is read there. */
+const failedClause = (f: FailedAt): Line => {
+  if (f.end === undefined) return ownClause(f);
+  return isEndEntry(f)
     ? t`the entry of range end ${nm(f.end)} is not well formed`
-    : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
-      ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-      : (selectorClause(f.cause) ?? withheldClause(pointerTo(f)));
+    : t`${ownClause(f)} at range end ${nm(f.end)}`;
+};
+
+const ownClause = (f: FailedAt): Line =>
+  f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
+    ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+    : (selectorClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
  *  a hold that waits on another of them says nothing of its own. */
@@ -3382,8 +3394,8 @@ export function verdictText(
   // An undetermined verdict gives one clause for each failed item it rests on: a range end's own
   // item by the end's name.
   // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
-  // only an item inside a block (told in full in that block) and a range end's malformed entry
-  // (which has no text of its own) are said here, as a sentence of their own.
+  // only an item inside a block (told in full in that block) and the entry of a range end
+  // (isEndEntry) are said here, as a sentence of their own.
   // A block whose device has no table to size on: one clause for each device and reason, naming
   // every block sized on it and the one fix. What follows from those blocks is withheld, and says
   // so in its own list; it names no fix of its own.
@@ -3443,7 +3455,7 @@ export function verdictText(
   if (v.verdict === 'undetermined')
     for (const f of rootsFirst(v.failed).map(rooted)) {
       if (unresolvedDevice(f) || holdWaitsOn(f, v.failed)) continue;
-      if (!lead && f.end === undefined && (!f.path.length || parentSaysWhy(f, within))) continue;
+      if (!lead && !isEndEntry(f) && (!f.path.length || parentSaysWhy(f, within))) continue;
       const clause = failedClause(f);
       lines.push(
         lead

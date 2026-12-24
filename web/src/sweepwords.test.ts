@@ -59,11 +59,12 @@ const names: SweepNames = {
 const whyText = (s: Sentence): string[] =>
   whyLines(s).map((l) => lineText(l).replaceAll('\u00a0', ' '));
 /** 13 samples, 0.1 V apart. */
-const sweep = (doc: SheetDoc, key = tt, base = tt): ConditionSweep =>
+const sweep = (doc: SheetDoc, key = tt, base = tt, range?: 'checked'): ConditionSweep =>
   sweepAtCondition(doc, 'VD', device, key, () => undefined, undefined, {
     base,
     points: 13,
     windows: true,
+    ...(range ? { range } : {}),
   });
 /** The stretch that the chart hatches: the samples past the end of the table, from the edge before
  *  them. */
@@ -113,6 +114,34 @@ describe('the sentences under a sweep', () => {
       'At 4 of the 13 swept values, the device of this sheet is outside its table.',
     );
     expect(whyText(counted)[0]).toBe('This is the reason at VD = 1.3 V.');
+  });
+
+  it('say which points were asked where they are not every point that the sheet checks', () => {
+    const kept = [{ name: 'L of ld', value: 345e-9 }];
+    const first = (s: ConditionSweep, n: Partial<SweepNames> = {}) =>
+      sentenceText(windowSentences(s, s.windows!, [], { ...names, ...n })[0]).replaceAll(
+        '\u00a0',
+        ' ',
+      );
+    const ranged = sheet({ operatingRange: [{ name: 'g-lo', set: { g: '10' } }] });
+    const own = sweep(ranged);
+    const values = 'for VD from 0.4 V to 1.2 V.';
+    expect(first(own)).toBe(
+      `At its design values, the sheet meets every critical requirement ${values}`,
+    );
+    expect(first(own, { kept })).toBe(
+      `With L of ld at 345 nm, the sheet meets every critical requirement at its design values ${values}`,
+    );
+    // Asked at each corner of the range, a sample has the verdict of the sheet.
+    const whole = sweep(ranged, tt, tt, 'checked');
+    expect(first(whole)).toBe(`The sheet is ${VERDICT_WORDS.feasible} ${values}`);
+    // The sweep is at one condition, and the sheet is checked at others too.
+    expect(first(whole, { at: 'tt' })).toBe(
+      `At tt, the sheet meets every critical requirement ${values}`,
+    );
+    expect(first(own, { at: 'tt' })).toBe(
+      `At tt, at its design values, the sheet meets every critical requirement ${values}`,
+    );
   });
 
   it('start with the found lengths that every sample keeps', () => {

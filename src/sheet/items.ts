@@ -13,6 +13,7 @@ import {
   finds,
   isConstantName,
   isHardCheck,
+  rangePoints,
   OWN_DEVICE,
   PROVIDE_SEP,
   MIN_WIDTH_CHECK_ID,
@@ -21,11 +22,13 @@ import {
   regionRequirement,
   withoutRestated,
   type CheckResult,
+  type RangeEndReport,
   type Region,
   type SheetBlockReport,
   type SheetCheck,
   type SheetDoc,
   type SheetResult,
+  type SheetSweep,
   type SheetVar,
   type SizingReport,
   type SolveFailure,
@@ -59,10 +62,14 @@ import {
   holdWaitsOn,
   pointerTo,
   endEntryNotWellFormed,
+  atPoint,
   sizedVerdictOf,
   sheetVerdictOf,
+  verdictOf,
   withSimplifiedProof,
-  type EndList,
+  type AtEnd,
+  type RunPoint,
+  type SheetVerdict,
   type SizedVerdict,
   type Verdict,
   type NotReadData,
@@ -1946,21 +1953,88 @@ export function blockLists(
         ? {}
         : held
           ? { sizedVerdict: sizedVerdictOf(own, unreadIn(blockDoc, own)) }
-          : { verdict: designVerdict(blockDoc, own) };
+          : { verdict: verdictOf(own, unreadIn(blockDoc, own)) };
     const below = blockLists(blockDoc, items, b.blocks, held, at);
     return { ...rest, items: own, ...verdict, ...(below ? { blocks: below } : {}) };
   });
 }
 
-/** The verdict of a sheet (sheetVerdictOf) from its document, its design point's list and its range
- *  ends' lists: the one place a verdict of a sheet is formed, so the values no requirement and no
- *  output reads (unreadValues) are always the document's own. */
-export const designVerdict = (
-  doc: SheetDoc | undefined,
-  design: readonly Item[],
-  ends: readonly EndList[] = [],
+/** What runVerdict reads besides the document and the design point's list. */
+interface RunVerdictOptions {
+  /** The range ends that the run was asked at. */
+  readonly ends?: readonly RangeEndReport[];
   /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport):
    *  read only where the full circuit has no design (withSimplifiedProof). */
-  simplified?: readonly Item[],
-): Verdict =>
-  withSimplifiedProof(sheetVerdictOf(design, ends, unreadIn(doc, design)), design, simplified);
+  readonly simplified?: readonly Item[] | undefined;
+  /** The run holds a design that was sized elsewhere. */
+  readonly held?: boolean;
+}
+
+/** Each item once: at the design point where its list has it, else at the first range end. The sheet
+ *  item of a range end is about the entry of that end alone. */
+const onceEach = <R extends AtEnd>(items: readonly R[]): R[] => {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    const own = i.kind === 'sheet' && !i.path.length ? i.end : undefined;
+    const key = JSON.stringify([i.kind, i.path, i.name, own]);
+    return !seen.has(key) && seen.add(key);
+  });
+};
+
+/** The verdict of one run and of its design point, from its document, its design point's list and its
+ *  range ends: the one place where they are formed, so the values that no requirement and no output
+ *  reads (unreadValues) are always the document's own. Neither is present where the engine calculated
+ *  no point. */
+export function runVerdict(
+  doc: SheetDoc | undefined,
+  design: readonly Item[],
+  { ends = [], simplified, held = false }: RunVerdictOptions = {},
+): { verdict?: SheetVerdict; designPoint?: Verdict<SizedVerdict> } {
+  const designPoint = held
+    ? endVerdict(design, doc)
+    : atPoint(withSimplifiedProof(verdictOf(design, unreadIn(doc, design)), design, simplified));
+  const at = <R extends ItemRef>(end: string, items: readonly R[] = []): AtEnd<R>[] =>
+    items.map((i) => ({ ...i, end }));
+  const over = sheetVerdictOf<RunPoint>([
+    { at: {}, sized: !held, ...(designPoint ? { verdict: designPoint } : {}) },
+    ...ends.map((e) => ({
+      at: { rangeEnd: e.name },
+      ...(e.verdict ? { verdict: e.verdict } : {}),
+    })),
+  ]);
+  if (!over) return {};
+  const decides = new Set(over.decidedBy.map((p) => p.rangeEnd));
+  const failed: Verdict['failed'][number][] = [
+    ...(decides.has(undefined) ? (designPoint?.failed ?? []) : []),
+    ...ends.flatMap((e): Verdict['failed'][number][] => {
+      if (!decides.has(e.name)) return [];
+      if (e.verdict) return at(e.name, e.verdict.failed);
+      // The entry of the end gives no point to check, so the end's own list says why.
+      const own = endEntryNotWellFormed(e.items);
+      return own ? at(e.name, [{ kind: own.kind, path: [], name: '', cause: own.cause }]) : [];
+    }),
+  ];
+  const missed = onceEach([
+    ...(designPoint?.missed ?? []),
+    ...ends.flatMap((e) => at(e.name, e.verdict?.missed)),
+  ]);
+  const notCalculated = onceEach([
+    ...(designPoint?.notCalculated ?? []),
+    ...ends.flatMap((e) => at(e.name, e.verdict?.notCalculated)),
+  ]);
+  return {
+    ...(designPoint ? { designPoint } : {}),
+    verdict: {
+      ...over,
+      failed: onceEach(failed),
+      ...(designPoint?.imposed ? { imposed: designPoint.imposed } : {}),
+      ...(missed.length ? { missed } : {}),
+      ...(notCalculated.length ? { notCalculated } : {}),
+    },
+  };
+}
+
+/** Whether the samples of a sweep are asked at every point of the sheet, so that a sample has the
+ *  verdict of the sheet: a sweep that leaves the range ends out has only its design point. */
+export const asksEveryPoint = (doc: SheetDoc, range: SheetSweep['range']): boolean =>
+  range === 'checked' || !rangePoints(doc).length;

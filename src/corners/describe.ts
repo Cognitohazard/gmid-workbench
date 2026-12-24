@@ -41,7 +41,6 @@ import {
 } from '../sheet/describe';
 import {
   pointerTo,
-  type DesignVerdict,
   type SizedVerdict,
   type Item,
   type ItemRef,
@@ -164,10 +163,10 @@ const ofAll = (n: number, total: number, what: string): string =>
 
 type Counts = ConditionAggregate['checkedPoints'];
 
-/** The held-point counts, read in one order: compliant, non-compliant, no operating point,
+/** The counts of the points, read in one order: compliant, non-compliant, no operating point,
  *  undetermined. */
-const HELD_ORDER = ['compliant', 'nonCompliant', 'noOperatingPoint', 'undetermined'] as const;
-const HELD_WORD: Record<(typeof HELD_ORDER)[number], SizedVerdict> = {
+const POINT_ORDER = ['compliant', 'nonCompliant', 'noOperatingPoint', 'undetermined'] as const;
+const POINT_WORD: Record<(typeof POINT_ORDER)[number], SizedVerdict> = {
   compliant: 'compliant',
   nonCompliant: 'non-compliant',
   noOperatingPoint: 'no-operating-point',
@@ -187,7 +186,7 @@ export interface CountText {
 }
 
 /**
- * The held-point counts (ConditionAggregate.checkedPoints) as sentences and a chip. One sentence over
+ * The counts of the points (ConditionAggregate.checkedPoints) as sentences and a chip. One sentence over
  * the points the engine calculated, in the order compliant, non-compliant, no operating point,
  * undetermined, the first with its "of N points", zero counts left out; the points the engine did
  * not calculate in a sentence of their own. With one point in all there is no count to read: the
@@ -200,12 +199,12 @@ export interface CountText {
 export function checkedPointsText(counts: Counts): CountText {
   const total = counts.total;
   const lines: Line[] = [];
-  const present = HELD_ORDER.filter((k) => counts[k] > 0);
+  const present = POINT_ORDER.filter((k) => counts[k] > 0);
   if (total > 1) {
     if (present.length) {
       let last: 'is' | 'has' | undefined;
       const clauses = present.map((k, i) => {
-        const { verb, word } = sizedClause(HELD_WORD[k]);
+        const { verb, word } = sizedClause(POINT_WORD[k]);
         const n = counts[k];
         const at = i === 0 ? ofAll(n, total, 'points') : `at ${n}`;
         const lead = verb === last ? '' : `${verb} `;
@@ -233,7 +232,7 @@ function countChip(counts: Counts, what: string): string {
     (k) => counts[k] > 0,
   );
   const word = worse
-    ? VERDICT_WORDS[HELD_WORD[worse]]
+    ? VERDICT_WORDS[POINT_WORD[worse]]
     : counts.compliant
       ? VERDICT_WORDS.compliant
       : VERDICT_WORDS['not-calculated'];
@@ -256,8 +255,8 @@ export function endCountText(run: ConditionRun): string {
     total: ends.length,
   };
   for (const p of ends) {
-    const v = p.verdict?.verdict as SizedVerdict | undefined;
-    const k = HELD_ORDER.find((h) => HELD_WORD[h] === v);
+    const v = p.verdict?.verdict;
+    const k = POINT_ORDER.find((h) => POINT_WORD[h] === v);
     counts[k ?? 'notCalculated']++;
   }
   return countChip(counts, 'range ends');
@@ -297,24 +296,15 @@ function setsText(set: Readonly<Record<string, number>>, doc?: SheetDoc): Line {
 
 /** A verdict of the design at a place, with its reason: the subject ("The sized design", "The
  *  design") and the place ("at ss 125 °C", "there"). */
-function verdictLines(
-  subject: string,
-  v: Verdict<SizedVerdict> | Verdict<DesignVerdict>,
-  where: Line,
-): Line[] {
-  const { verb, word } =
-    v.verdict === 'no-operating-point'
-      ? sizedClause(v.verdict)
-      : { verb: 'is', word: VERDICT_WORDS[v.verdict] };
+function verdictLines(subject: string, v: Verdict<SizedVerdict>, where: Line): Line[] {
+  const { verb, word } = sizedClause(v.verdict);
   const head = t`${subject} ${verb} ${word} ${where}`;
   switch (v.verdict) {
     case 'compliant':
-    case 'feasible':
       return [t`${head}.`];
     case 'non-compliant':
       return [t`${head}, because ${failsClause(v.failed)}.`];
-    case 'no-operating-point':
-    case 'infeasible': {
+    case 'no-operating-point': {
       const first = v.failed[0];
       const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;
       return line ? [t`${head}.`, line] : [t`${head}.`];
@@ -344,11 +334,11 @@ export interface PointPlace {
 
 /**
  * One point in sentences: what the design is there, and why, with the note of its condition.
- * - The condition the design is sized at: "The engine sized the design at tt 27 °C." and the design
- *   verdict "there".
- * - A held centre: the sized-design verdict at the condition.
- * - A range end: what the end sets at the condition, and the sized-design verdict "there"; a range end the
- *   engine did not calculate, one sentence whose reason is the end's own item's.
+ * - The condition the design is sized at: "The engine sized the design at tt 27 °C." and its verdict
+ *   "there".
+ * - A held centre: its verdict at the condition.
+ * - A range end: what the end sets at the condition, and its verdict "there"; a range end the engine
+ *   did not calculate, one sentence whose reason is the end's own item's.
  * - A point with no verdict: that the engine did not calculate or run it, and why.
  */
 export function pointText(place: PointPlace): Said {
@@ -373,8 +363,7 @@ export function pointText(place: PointPlace): Said {
   }
 
   if (index === 0) {
-    if (v)
-      return said(verdictLines('The sized design', v as Verdict<SizedVerdict>, t`at ${where}`));
+    if (v) return said(verdictLines('The sized design', v, t`at ${where}`));
     return said(
       noDesignToCheck(run)
         ? [
@@ -389,7 +378,7 @@ export function pointText(place: PointPlace): Said {
   if (v)
     return said([
       t`At ${where}, range end ${nm(name)} ${setsText(end?.set ?? {}, doc)}.`,
-      ...verdictLines('The sized design', v as Verdict<SizedVerdict>, t`there`),
+      ...verdictLines('The sized design', v, t`there`),
     ]);
   // Not calculated: the reason is the end's own item's (endClause), or its list's text.
   const head = t`The engine did not calculate range end ${nm(name)} at ${where}`;
@@ -449,7 +438,7 @@ export function pointReason(place: PointPlace): Said {
     lines: distinct(lines),
     notes: notesOf(device, [run.key]),
   });
-  if (v?.verdict === 'compliant' || v?.verdict === 'feasible') return said([]);
+  if (v?.verdict === 'compliant') return said([]);
   if (v) {
     const at = index === 0 ? run.result : run.result?.rangeEnds?.[index - 1];
     return said(verdictReason(v, at?.items));
