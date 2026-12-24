@@ -1,7 +1,15 @@
 // Numeric-entry and margin formatting shared by the panels. Presentation only: parsing and
 // formatting live in the core, and these are the idioms every panel wraps them in.
 
-import { displayConversion, formatDisplay, marginText, parseDisplay } from '@gmid/mostab-core';
+import {
+  UNIT_SPACE,
+  displayConversion,
+  formatDisplay,
+  marginText,
+  millivoltText,
+  parseDisplay,
+  spellUnit,
+} from '@gmid/mostab-core';
 
 /** A value as prose reads it: in its display unit where it has one ("23.52 dB", "5 V/µs"), else
  *  engineering notation with SI prefixes, a space and the unit ("750 mV", "3.168 MHz"); a ratio
@@ -127,3 +135,36 @@ export function commitEng(
 
 /** A check's relative margin as a signed percentage: the core's one form (marginText). */
 export const pct = marginText;
+
+/** The scales on which a difference is a number of its own, because a percentage of them says nothing. */
+const OWN_DIFFERENCE: ReadonlySet<string> = new Set(['dB', 'deg']);
+
+/**
+ * How far `to` is from `from`, in percent of `from`: `−23 %`. A value in dB or in degrees has the
+ * difference in its own unit (`+0.6 dB`), and so has a headroom (`+39 mV`). Both values count as the
+ * screen shows them, so a reader who subtracts them finds the same. Empty where there is no such number,
+ * for example after a zero.
+ */
+export function differenceText(
+  from: number,
+  to: number,
+  { unit, displayUnit }: { readonly unit?: string; readonly displayUnit?: string },
+  isHeadroom = false,
+): string {
+  const conversion = displayConversion(unit, displayUnit);
+  const own = isHeadroom ? 'V' : (conversion?.unit ?? unit ?? '');
+  const [a, b] = [from, to].map((v) => {
+    const shown = conversion ? conversion.to(v) : v;
+    return own === 'dB' ? Math.round(shown * 100) / 100 : Number(shown.toPrecision(4));
+  });
+  const apart = b - a;
+  if (!Number.isFinite(apart)) return '';
+  if (isHeadroom) return apart ? millivoltText(apart, true) : `0${UNIT_SPACE}mV`;
+  if (OWN_DIFFERENCE.has(own)) {
+    const size = Math.abs(apart);
+    const number = size >= 100 ? Math.round(size) : Number(size.toPrecision(2));
+    return `${apart > 0 ? '+' : apart < 0 ? '−' : ''}${number}${UNIT_SPACE}${spellUnit(own)}`;
+  }
+  if (!apart) return `0${UNIT_SPACE}%`;
+  return a ? marginText(apart / Math.abs(a)) : '';
+}

@@ -480,7 +480,8 @@ of 1 % or less. These places have no marks:
   `table error not calculated`, and `why` gives the reason. A summary can't hold a `why`, so the one
   for the node voltages is under the open list.
 - The charts, the map, the Sensitivity tab and the simplified circuit never show a table error, so a
-  missing mark says nothing there.
+  missing mark says nothing there. The same holds for
+  [two designs side by side](#two-designs-side-by-side).
 
 A copied result writes the error as text, for example `± 1.1 % table error`.
 
@@ -1452,14 +1453,75 @@ button that declares the simplification on the sheet. The engine never declares 
 itself. After the declaration, an `info` banner says what changed and offers Undo. Undo stays only
 until the next change to the sheet.
 
+### Two designs side by side
+
+A sheet with a circuit has the buttons `Keep` and `Compare` beside `Undo`, in the bar over its rows
+(`KeepAndCompare.svelte`). `Keep` stores the present design, which is the sheet with the copies of its
+blocks and the time. The button then says `Kept` until the next change, so no design is stored two times.
+A kept design has no results. Both designs are calculated with the tables that are loaded now, so a
+difference never comes from a table.
+
+`Compare` opens a panel under the bar (`Compare.svelte`). It is not a dialog, and it stays open while you
+change a row beside it. Escape closes it, and the cursor returns to the button. The list
+`Compare with` has these entries:
+
+- `before the last change` is the design that `Undo` gives back.
+- `kept 14:20` is a kept design with its time, and with its date where that is not today. The panel opens
+  with the design that was kept last, or else with the one before the last change.
+- Each other open sheet with a circuit stands under its title, with `open sheet` beside it.
+- `a netlist…` opens [the comparison with a netlist](#the-comparison-with-a-netlist).
+
+Beside the name of an earlier design stand the choices in which it differs from the present one, for
+example `gm/ID of MP 10, of M1 15`. After three choices the list gives only a count.
+
+The columns of the table are the other design, `now` and `difference`. The rows come in this order:
+
+- `evaluated differently` has the equations, the connections and the blocks with another version. A
+  difference in the results can come from these rows alone. Two expressions that are too wide for their
+  columns stand one below the other.
+- `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
+  the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
+  Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
+- `Verdict` has the word of each design in its colour. It says `calculating` until the numbers of that
+  design are there.
+- `results, each at its worst point` has each requirement with its mark. Its value is the one at the worst
+  point that is checked, and pointing at the value names the point. The supply current and the gate area
+  stand at the design point. `widths` opens the width of each transistor.
+
+These rules hold for the results (`designresults.ts`):
+
+- Both designs are checked at the conditions of the present sheet.
+- The difference is in percent of the left column. A value in dB or in degrees has it in its own unit, and
+  a headroom has it in millivolts. It never has a colour, because the table does not say which design is
+  better.
+- A limit that both designs have stands beside the name. Two different limits stand under their values.
+- `not calculated` stands in place of a number that a design does not have. It also stands where a
+  critical requirement has no number at one of the points, because the design is undetermined for that
+  reason. The gate area has a number only when each transistor has a size.
+
+Two different sheets have no list of differences. One line says that `each sheet has its own equations`,
+and the head of each column is the title of its sheet. The requirements pair by their names, and only
+where they have one unit. `not asked` stands where one of the sheets does not have the requirement. The
+ranges that each sheet must work over follow, as in `input range, asked`.
+
+Two designs on two processes have the process in the heads of their columns. Each one is sized at the
+nominal condition of its own process, so `tt` can stand beside `typical`. The other conditions pair by
+name and temperature. A condition that only one process has is left out of both columns, and a line under
+the table names it.
+
+`Use the kept design` puts a kept design in the place of the present one, and `Undo` takes that back.
+`delete` removes it. The kept designs are stored with their sheet, so they come back after a reload.
+They go away when another sheet takes the panel. Stored data in the settings lists each of them.
+
 ### The comparison with a netlist
 
 The line under the checks that says `wiring clean` also has the action `compare with a netlist`
-(`[data-netlist-compare]`). A sheet that is not a circuit has no such line, so it has no action. The
-action opens the file picker at once, and the dialog behind it also takes pasted text
+(`[data-netlist-compare]`). A sheet with a circuit in format version 3 has this action in the list of
+[`Compare`](#two-designs-side-by-side) instead. A sheet that is not a circuit has no such line, so it has
+no action. The action opens the file picker at once, and the dialog behind it also takes pasted text
 (`NetlistDialog.svelte`).
 
-After a comparison, its result stands on the line in place of the action, and it opens the dialog
+After a comparison, its result stands on the line that says `wiring clean`, and it opens the dialog
 again:
 
 - `✓ same circuit as ota.spice` uses `--ok`. It shows only when nothing differs, each port and each
@@ -1665,6 +1727,7 @@ refused.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
+The kept designs of a sheet stand under that sheet.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
 (`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.

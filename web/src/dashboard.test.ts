@@ -4,10 +4,12 @@
 import { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import {
+  keptAs,
   persistedDashboard,
   persistedFiles,
   sanitizeDashboard,
   sheetTitle,
+  withKept,
   withStoredFiles,
   type Dashboard,
   type Panel,
@@ -82,5 +84,33 @@ describe('the sheets with a circuit', () => {
     const back = reloaded(d, [{ ...b, panel: { file: 5 } }, ...others]);
     expect(titles(back)).toEqual(['a', 'c', 'd']);
     expect(sheetTitle(back.sheets[back.activeSheet])).toBe('c');
+  });
+});
+
+describe('the kept designs of a sheet', () => {
+  const d = layoutOf([file('a')], 0);
+  const [panel] = d.sheets;
+  const withDesigns = (kept: unknown): Dashboard =>
+    ({ ...d, sheets: [{ ...panel, kept }] }) as Dashboard;
+
+  it('come back with the sheet, and one that is broken is left out', () => {
+    const kept = [
+      { at: 1, file: file('a') },
+      { at: 2, file: file('b') },
+    ];
+    expect(reloaded(withDesigns(kept)).sheets[0].kept).toEqual(kept);
+    for (const broken of [null, 5, { at: 'x', file: file('a') }, { at: 3 }, { at: 3, file: 5 }])
+      expect(reloaded(withDesigns([kept[0], broken])).sheets[0].kept).toEqual([kept[0]]);
+    for (const broken of [null, 5, {}, []])
+      expect(reloaded(withDesigns(broken)).sheets[0].kept).toBeUndefined();
+  });
+
+  it('have one of each design, and a time of its own for each', () => {
+    const once = withKept([], file('a'), 5);
+    expect(withKept(once, file('a'), 9)).toBe(once);
+    const twice = withKept(once, file('b'), 5);
+    expect(twice.map(({ at }) => at)).toEqual([5, 6]);
+    expect(keptAs(twice, file('b'))).toBe(twice[1]);
+    expect(keptAs(twice, file('c'))).toBeUndefined();
   });
 });

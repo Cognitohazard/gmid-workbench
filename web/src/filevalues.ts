@@ -94,7 +94,7 @@ export function checkAt(
 }
 
 /** The id of the check that a requirement of the file is. Absent for what the design must reach exactly. */
-function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['path'], of: string) {
+export function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['path'], of: string) {
   if (list === 'checks') return lines.checks[Number(index)]?.id;
   if (list === 'required') return undefined;
   const name = list === 'transistors' ? of.split('.')[0] : undefined;
@@ -200,6 +200,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       display,
     });
     return {
+      value: check.lhsValue,
       valueHtml: valueHtml(row, check),
       marginHtml: escapeHtml(marks.within?.margin ?? checkMarginText(check)),
       // A margin that is smaller than its table error decides nothing.
@@ -224,7 +225,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (asked === undefined) return { html };
     const isReached = Math.abs(v - asked) <= REACHED * Math.max(Math.abs(v), Math.abs(asked));
     return {
-      atDesign: { valueHtml: html, marginHtml: '', status: isReached ? 'pass' : 'fail' },
+      atDesign: { value: v, valueHtml: html, marginHtml: '', status: isReached ? 'pass' : 'fail' },
     };
   }
 

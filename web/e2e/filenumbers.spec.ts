@@ -1,86 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, OTA, type Opened } from './circuit';
-import { confirmImport, loadSheetFile, sheetTab } from './helpers';
+import { test, expect, type Locator } from '@playwright/test';
+import { N, open, P, slow, table, whole, withColumn } from './circuit';
+import { confirmImport, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.
-
-const FIXTURES = 'e2e/fixtures';
-const N = 'demo-coarse.mostab.csv';
-const P = 'pmos-demo-coarse.mostab.csv';
-
-const table = (name: string, change = (text: string): string => text) => ({
-  name,
-  mimeType: 'text/csv',
-  buffer: Buffer.from(change(readFileSync(`${FIXTURES}/${name}`, 'utf8'))),
-});
-
-/** A table with a column more, which holds one value. */
-const withColumn = (column: string, value: number) => (text: string) => {
-  let isHead = true;
-  return text
-    .split('\n')
-    .map((line) => {
-      if (!line || line.startsWith('#')) return line;
-      const more = isHead ? column : value;
-      isHead = false;
-      return `${line},${more}`;
-    })
-    .join('\n');
-};
-
-/** The table at another condition, with 1.5 times the output conductance. */
-const slow = (text: string): string => {
-  let gds = -1;
-  return text
-    .split('\n')
-    .map((line) => {
-      if (line.startsWith('# corner')) return '# corner: ss';
-      if (line.startsWith('# temp')) return '# temp: -40';
-      if (!line || line.startsWith('#')) return line;
-      const cells = line.split(',');
-      if (gds < 0) gds = cells.indexOf('GDS');
-      else cells[gds] = String(1.5 * Number(cells[gds]));
-      return cells.join(',');
-    })
-    .join('\n');
-};
-
-/** The OTA with every value, a gain and a requirement on it. */
-const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {
-  const { gain = 10, ...rest } = over;
-  const min = { name: 'Av_min', owner: 'spec', value: gain, unit: 'V/V', displayUnit: 'dB' };
-  return {
-    ...OTA,
-    params: [...OTA.params, min],
-    imposed: { ...OTA.imposed, vinn: 'V_vinp' },
-    equations: [
-      ...OTA.equations,
-      { name: 'Rout', expr: '1/(M2.gds + M4.gds)', unit: 'ohm' },
-      { name: 'Av', expr: 'M1.gm*Rout', unit: 'V/V' },
-    ],
-    checks: [
-      ...OTA.checks,
-      { id: 'av', label: 'Av', kind: 'critical', lhs: 'Av', op: '>=', rhs: 'Av_min' },
-    ],
-    ...rest,
-  };
-};
-
-async function open(
-  page: Page,
-  sheet: { title: string },
-  tables: ReturnType<typeof table>[] = [table(N), table(P)],
-): Promise<Opened> {
-  await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles(tables);
-  await confirmImport(page);
-  await loadSheetFile(page, sheet);
-  const opened = inPanel(page);
-  await expect(opened.design).toBeVisible();
-  return opened;
-}
 
 test('a complete sheet has its verdict and each number in the row of its part', async ({
   page,

@@ -52,7 +52,7 @@ export const ELEMENT_WORDS = [
 
 /** The name of a node as the screen writes it. The file has the reference node in lower case. */
 export const nodeName = (node: string): string => (node === GROUND ? 'GND' : node);
-const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
+export const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
 
 // ---------------------------------------------------------------------------------------------
@@ -378,6 +378,7 @@ export function noValueWords(value: ShownValue | undefined): string {
 
 /** What the calculation gives for a requirement at one point of the design. */
 export interface RequirementPoint {
+  readonly value: number;
   readonly valueHtml: string;
   readonly marginHtml: string;
   readonly status: Exclude<CheckStatus, 'na'>;
@@ -387,6 +388,14 @@ export interface RequirementPoint {
   /** The transistor that has the value, where the least one of several counts, as for the headroom. */
   readonly partHtml?: string;
 }
+
+/** The mark of a requirement at a point: its look, its glyph, and the glyph in words. */
+export const MARKS: Readonly<Record<RequirementPoint['status'], [string, string, string]>> = {
+  pass: ['ok', '✓', 'met'],
+  amber: ['near', '!', 'met, close to the limit'],
+  fail: ['fail', '✗', 'not met'],
+};
+
 export interface RequirementResult {
   readonly atDesign: RequirementPoint;
   /** The point with the smallest margin, where it is another one, with its conditions: "supply 1.62 V". */
@@ -434,6 +443,22 @@ export interface FileRows {
   readonly offersAt: (view: FieldView) => FieldOffers | undefined;
   /** The field that is left to set after the field `id`, or else the first one. */
   readonly nextLeft: (id: string) => string | undefined;
+}
+
+/** What stops the calculation of a sheet: what is wrong in it, or else what it leaves open. */
+export interface OpenEntries {
+  readonly items: readonly Item[];
+  readonly kind: 'left to set' | 'to correct' | 'choice open';
+  /** How many there are, where that is another number than that of the names. */
+  readonly count?: number;
+}
+
+/** What is left open in a sheet, or undefined where nothing is. While there is something, the sheet is
+ *  undetermined. */
+export function openEntries({ toCorrect, left, choices }: FileRows): OpenEntries | undefined {
+  if (toCorrect.length) return { items: toCorrect, kind: 'to correct' };
+  if (left.length) return { items: left, kind: 'left to set' };
+  return choices.count ? { ...choices, kind: 'choice open' } : undefined;
 }
 
 /** A few words under a field, such as "V(out) sets it", where `by` leads to V(out). */
@@ -855,7 +880,16 @@ export function lineValue(
   return { waitsFor: [...new Set([...own, ...others])] };
 }
 
-const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
+/** The sign of a requirement as the screen writes it. */
+export const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
+
+/** What a requirement limits, by its name or as the expression that it is. */
+const limitedHtml = (lhs: string): string =>
+  /^[\w.]+$/.test(lhs) ? qLabel(sheetFile.withJoinedNames(lhs)) : escapeHtml(lhs);
+
+/** The name of a requirement: its label, or else what it limits. */
+export const requirementHtml = ({ label, lhs }: Partial<sheetFile.FileCheck>): string =>
+  escapeHtml(String(label ?? '')) || limitedHtml(String(lhs));
 
 /** The equations of the sheet, and an empty line for each name that something reads and nothing
  *  defines. */
@@ -917,8 +951,6 @@ function requirementRows(
   reader: sheetFile.LineReader,
   equations: readonly EquationRow[],
 ): RequirementRow[] {
-  const nameOf = (lhs: string): string =>
-    /^[\w.]+$/.test(lhs) ? qLabel(sheetFile.withJoinedNames(lhs)) : escapeHtml(lhs);
   const resultOf = (lhs: string): Pick<RequirementRow, 'of' | 'givenBy' | 'waitsFor'> => {
     const definition = entryOf(file, 'value', lhs);
     // A value without a field elsewhere has one under the equations.
@@ -957,9 +989,9 @@ function requirementRows(
         : [
             {
               path: ['required', lhs],
-              nameHtml: nameOf(lhs),
+              nameHtml: limitedHtml(lhs),
               op: '=',
-              field: fields.add(['required', lhs], nameOf(lhs)),
+              field: fields.add(['required', lhs], limitedHtml(lhs)),
               ...resultOf(lhs),
               isWrong: false,
             },
@@ -968,7 +1000,7 @@ function requirementRows(
     ...listOf(file, 'checks').map((check, i): RequirementRow => {
       const path = ['checks', i];
       const [lhs, op] = [String(check.lhs), String(check.op)];
-      const nameHtml = escapeHtml(String(check.label ?? '')) || nameOf(lhs);
+      const nameHtml = requirementHtml(check);
       return {
         path,
         nameHtml,

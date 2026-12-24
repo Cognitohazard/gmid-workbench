@@ -880,7 +880,12 @@
     // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
     // Another sheet in the panel is not the one from the netlist.
-    if (patch.sheet || patch.file === EMPTY_FILE) imported.delete(cfg.id);
+    if (patch.sheet || patch.file === EMPTY_FILE) {
+      imported.delete(cfg.id);
+      // Nor are the kept designs those of another sheet.
+      delete cfg.kept;
+    }
+    if (!cfg.kept?.length) delete cfg.kept;
     // A sheet panel has a document or a file.
     if (patch.file) delete cfg.sheet;
     else if (patch.sheet) delete cfg.file;
@@ -1437,13 +1442,16 @@
     if (section) settingsSection = section;
     settingsOpen = true;
   }
+  /** The size of a value in the browser's storage, which has two bytes for each character. */
+  const bytesOf = (stored: unknown): number => 2 * JSON.stringify(stored).length;
   /** The sheets on the dashboard, kept in the browser with its layout. */
   const settingsSheets = $derived<SheetRow[]>(
     (dashboard?.sheets ?? []).map((p) => ({
       id: p.id,
       tab: 'Sheets',
       title: sheetTitle(p),
-      bytes: 2 * JSON.stringify(p.file ?? p.sheetStored ?? p.sheet ?? null).length,
+      bytes: bytesOf(p.file ?? p.sheetStored ?? p.sheet ?? null),
+      kept: (p.kept ?? []).map(({ at, file }) => ({ at, bytes: bytesOf(file) })),
     })),
   );
   function setStoredByKey(key: string, stored: boolean): void {
@@ -1485,6 +1493,11 @@
   function deleteSheetPanel(id: string): void {
     if (!dashboard || layoutLost?.held) return;
     removeSheet(id);
+  }
+  /** Remove a kept design of a sheet, under the same condition. */
+  function deleteKept(id: string, at: number): void {
+    const cfg = layoutLost?.held ? undefined : dashboard?.sheets.find((p) => p.id === id);
+    if (cfg) changePanel(cfg, { kept: cfg.kept?.filter((k) => k.at !== at) });
   }
   /**
    * Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
@@ -2268,6 +2281,7 @@
   onSetStored={setStoredByKey}
   onDeleteTable={deleteStoredTable}
   onDeleteSheet={deleteSheetPanel}
+  onDeleteKept={deleteKept}
   onDeleteEverything={deleteEverything}
   onClearTables={clearAll}
   picks={rememberedPicks}
@@ -3041,6 +3055,11 @@
                   titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
                   onOpen: (k) => (dd.activeSheet = k),
+                  files: dd.sheets.flatMap((p) =>
+                    p.file && p.id !== cfg.id
+                      ? [{ id: p.id, title: sheetTitle(p), file: p.file }]
+                      : [],
+                  ),
                 }}
               />
             </div>

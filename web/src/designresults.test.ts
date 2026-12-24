@@ -1,0 +1,197 @@
+// The results of two designs beside each other, on a common-source stage and the demo tables.
+
+import {
+  ALL_CORNERS,
+  groupDevices,
+  runConditions,
+  selectionRun,
+  sheetFile,
+  type ConditionKey,
+  type CornerSelection,
+} from '@gmid/mostab-core';
+import { describe, expect, it } from 'vitest';
+import { withCondition } from '../../src/condition';
+import { generateDemoDevice } from '../../src/demo';
+import { amplifier, damage, numbersFrom } from '../../src/sheet/file/file.fixtures';
+import {
+  calculatedDesign,
+  countedDesign,
+  pairedConditions,
+  primaryFor,
+  resultRows,
+  widthRows,
+  type Design,
+  type ResultCell,
+  type ResultRow,
+} from './designresults';
+import { htmlPlain } from './labels';
+
+type FileSheet = sheetFile.FileSheet;
+
+const table = generateDemoDevice({
+  vds: { min: 0, max: 1.8, step: 0.1 },
+  vsb: { min: 0, max: 0.9, step: 0.1 },
+});
+/** The demo table at a condition, as a device of a process. */
+const tableAt = (corner: string, temp: number, pdk?: string, device = 'nmos_demo') => {
+  const moved = withCondition(table, { corner, temp });
+  if (!moved.ok) throw new Error(moved.error);
+  const { id, meta, ...rest } = moved.table;
+  return { ...rest, id: { ...id, device }, meta: { ...meta, pdk } };
+};
+const [device] = groupDevices([tableAt('tt', 27), tableAt('ss', -40)]);
+
+const NOMINAL: CornerSelection = { ...ALL_CORNERS, conditions: [{ corner: 'tt', temp: 27 }] };
+/** A sheet with its calculation at the selected conditions. */
+function designOf(file: FileSheet, selection: CornerSelection = NOMINAL): Design {
+  const design = countedDesign(file)!;
+  const { lines } = design.counted;
+  const { keys, base, doc } = selectionRun(device, lines, selection);
+  const runs = runConditions(doc, device, keys, () => device, undefined, base);
+  return calculatedDesign(design, runs, device);
+}
+
+const cellText = (cell: ResultCell): string =>
+  [
+    'missing' in cell ? cell.missing : `${cell.status ? `${cell.status} ` : ''}${cell.html}`,
+    ...(cell.limitHtml ? [`(${cell.limitHtml})`] : []),
+    ...('at' in cell && cell.at ? [`at ${cell.at}`] : []),
+  ].join(' ');
+const inLine = ({ nameHtml, limitHtml, one, other, difference }: ResultRow): string =>
+  htmlPlain(
+    [
+      [nameHtml, limitHtml].filter(Boolean).join(' '),
+      cellText(one),
+      cellText(other),
+      ...(difference ? [difference] : []),
+    ].join(' | '),
+  ).replaceAll('\u00a0', ' ');
+
+const { params, checks, transistors } = amplifier() as Required<FileSheet>;
+const withParam = (name: string, change: object): FileSheet =>
+  amplifier({ params: params.map((p) => (p.name === name ? { ...p, ...change } : p)) });
+
+describe('the results of two designs', () => {
+  const now = designOf(amplifier());
+
+  it('stand at the worst point of each design, with the difference in percent of the first', () => {
+    const kept = designOf(withParam('gm_id_in', { value: 15 }));
+    expect([kept.verdict, now.verdict]).toEqual(['feasible', 'feasible']);
+    expect(resultRows(kept, now, true).map(inLine)).toMatchInlineSnapshot(`
+      [
+        "A0 ≥ 15 | pass 24.95 at V_out = 700 mV | pass 19.88 at V_out = 700 mV | −20 %",
+        "supply current | 20 µA | 20 µA | 0 %",
+        "gate area | 1.86 µm² | 1.12 µm² | −40 %",
+      ]
+    `);
+    expect(widthRows(kept, now).map(inLine)).toMatchInlineSnapshot(`
+      [
+        "W of M1 | 2.98 µm | 1.511 µm | −49 %",
+        "W of M2 | 733.8 nm | 733.8 nm | 0 %",
+      ]
+    `);
+  });
+
+  it('have each limit under its value where the limits differ', () => {
+    const [check] = checks;
+    const other = designOf(amplifier({ checks: [{ ...check, rhs: 20 }] }));
+    expect(inLine(resultRows(other, now, true)[0])).toMatchInlineSnapshot(
+      `"A0 | fail 19.88 (≥ 20) at V_out = 700 mV | pass 19.88 (≥ 15) at V_out = 700 mV | 0 %"`,
+    );
+  });
+
+  it('say what one of two sheets does not ask, and pair a name only in one unit', () => {
+    const [check] = checks;
+    const more = { ...check, id: 'swing', lhs: 'V(vdd) - V(out)', rhs: 0.5 };
+    const other = designOf(amplifier({ title: 'another stage', checks: [check, more] }));
+    expect(resultRows(other, now, false).map(inLine)).toMatchInlineSnapshot(`
+      [
+        "A0 ≥ 15 | pass 19.88 at V_out = 700 mV | pass 19.88 at V_out = 700 mV | 0 %",
+        "V(vdd) - V(out) | pass 700 mV (≥ 0.5) at V_out = 1.1 V | not asked",
+        "voltage range, asked | 700 mV to 1.1 V | 700 mV to 1.1 V",
+        "supply current | 20 µA | 20 µA | 0 %",
+        "gate area | 1.12 µm² | 1.12 µm² | 0 %",
+      ]
+    `);
+    // The same name for a result in another unit is not the same requirement.
+    const current = designOf(
+      amplifier({
+        equations: [{ name: 'A0', expr: 'M1.id', unit: 'A' }],
+        checks: [{ ...check, rhs: 1e-6 }],
+      }),
+    );
+    const rows = resultRows(current, now, false);
+    expect(rows.slice(0, 2).map((r) => [r.one, r.other].map((c) => 'missing' in c))).toEqual([
+      [false, true],
+      [true, false],
+    ]);
+  });
+
+  it('are not calculated where the design has no number, without a part of the gate area', () => {
+    const unsized = transistors.map(({ ...t }) => {
+      if (t.name === 'M2') delete (t as { gm_id?: unknown }).gm_id;
+      return t;
+    });
+    const open = designOf(amplifier({ transistors: unsized }));
+    expect(open.verdict).toBe('undetermined');
+    expect(resultRows(open, now, true).map(inLine)).toMatchInlineSnapshot(`
+      [
+        "A0 ≥ 15 | not calculated | pass 19.88 at V_out = 700 mV",
+        "supply current | not calculated | 20 µA",
+        "gate area | not calculated | 1.12 µm²",
+      ]
+    `);
+  });
+
+  it('name the condition of the worst point where several are checked', () => {
+    const all = designOf(amplifier(), ALL_CORNERS);
+    expect(all.runs).toHaveLength(2);
+    expect(inLine(resultRows(all, all, true)[0])).toMatchInlineSnapshot(
+      `"A0 ≥ 15 | pass 19.88 at tt, V_out = 700 mV | pass 19.88 at tt, V_out = 700 mV | 0 %"`,
+    );
+  });
+
+  it('can be shown for any damaged file that can be read', () => {
+    const next = numbersFrom(3);
+    for (let n = 0; n < 200; n++) {
+      const damaged = structuredClone(amplifier());
+      damage(damaged, next);
+      const file = JSON.parse(JSON.stringify(damaged)) as FileSheet;
+      const design = countedDesign(file);
+      if (!design) continue;
+      const other = calculatedDesign(design, [], device);
+      resultRows(other, now, true);
+      resultRows(now, other, false);
+    }
+  });
+});
+
+describe('two designs on two processes', () => {
+  const typical = tableAt('typical', 27, 'two', 'nmos_two');
+  const [a, given] = groupDevices([
+    tableAt('tt', 27, 'one'),
+    tableAt('ss', -40, 'one'),
+    tableAt('ff', 125, 'one'),
+    typical,
+    tableAt('ss', -40, 'two', 'nmos_two'),
+    tableAt('sf', 27, 'two', 'nmos_two'),
+  ]);
+  const b = { ...given, nominal: typical };
+
+  it('pair the nominal conditions, then those of one name and temperature', () => {
+    const run = selectionRun(a, countedDesign(amplifier())!.counted.lines, ALL_CORNERS);
+    const { selection, isPaired, leftOut } = pairedConditions(run, ALL_CORNERS, a, b);
+    const corners = (keys: readonly ConditionKey[]) => keys.map((k) => k.corner).sort();
+    expect(corners(selection.conditions as ConditionKey[])).toEqual(['ss', 'typical']);
+    expect(selection.base?.corner).toBe('typical');
+    expect(corners(run.keys.filter(isPaired))).toEqual(['ss', 'tt']);
+    expect(leftOut.map((name) => name.replaceAll(/\s/g, ' '))).toEqual(['ff · 125 °C', 'sf']);
+  });
+
+  it('calculate a sheet on the process of the devices that it names', () => {
+    const deviceOf = (binding: string) => (binding === 'two' ? b : undefined);
+    const bound = transistors.map((t) => ({ ...t, device: 'two' }));
+    expect(primaryFor(amplifier({ transistors: bound }), a, deviceOf).device).toBe('nmos_two');
+    expect(primaryFor(amplifier(), a, deviceOf).device).toBe('nmos_demo');
+  });
+});
