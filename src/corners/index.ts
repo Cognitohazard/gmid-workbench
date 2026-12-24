@@ -1208,22 +1208,19 @@ export function pointProbe(
    *  point, tries others, and comes back to it for the other points. */
   const designs = new Map<string, ReturnType<typeof designAt>>();
 
-  /** What every device is on at each condition asked about, made once and only where it is asked for. */
-  let on: readonly ReturnType<typeof devicesOf>[] | undefined;
+  // The device of every part, and no table of it: a page asks which tables a design is on before it has
+  // read their values.
+  const on = devicesOf(bound);
 
   return {
     doc: prepared.doc,
     points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
     tables: (chain) => {
-      on ??= asked.map((key) =>
-        devicesOf(
-          bound,
-          { table: valuesOf(tableAt(primaryDevice, key)) },
-          projectingResolver(deviceOf, key),
-        ),
-      );
-      const device = chain.map(({ name }) => name).join(PATH_SEP) || OWN_DEVICE;
-      return on.flatMap((at) => at.get(device)?.table ?? []);
+      const part = on.get(chain.map(({ name }) => name).join(PATH_SEP) || OWN_DEVICE);
+      // No loaded device has the channel type that the part states.
+      if (!part || (part.device === undefined && part.without)) return [];
+      const device = part.device === undefined ? primaryDevice : deviceOf(part.device);
+      return asked.flatMap((key) => (device && tableAt(device, key)) ?? []);
     },
     at: (set, point) => {
       const id = JSON.stringify(set);
