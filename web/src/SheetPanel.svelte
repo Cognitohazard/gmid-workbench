@@ -1552,9 +1552,16 @@
   /** Brings a field of a sheet file into view and puts the cursor in it. A mistake without a field
    *  leads to its row. */
   async function goToField(id: string): Promise<void> {
+    // A field that was opened just now is not on the page yet.
+    await tick();
     const field = inSheet('data-field', id);
     await showRow(field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id));
     field?.focus({ preventScroll: true });
+  }
+  /** The same as a click in the field, which also opens the list of an empty one. */
+  async function clickField(id: string): Promise<void> {
+    await goToField(id);
+    inSheet('data-field', id)?.click();
   }
 
   // ── What the header says: the verdict of the sheet over every point, and the count of the points
@@ -4910,7 +4917,7 @@
                 >{verdictPlace}{/snippet}
               {#if openItems}{@render word()}<OpenItems
                   {...openItems}
-                  onGo={goToField}
+                  onGo={clickField}
                 />{:else if byValues}<span class="lv">{@render word()}</span>
                 {@render lineValues()}{#if toCorrect.length}{@render corrections()}{/if}{:else if noPointAt && v === 'non-compliant'}<span
                   class="lv">{@render word()}</span
@@ -5047,7 +5054,13 @@
       hidden={tab !== 'design'}
       data-pane="design"
     >
-      {#if rows}<FileDesign {host} {rows} devices={bench.options} before={cornerControl} />{:else}
+      {#if rows}<FileDesign
+          {host}
+          {rows}
+          devices={bench.options}
+          onGo={goToField}
+          before={cornerControl}
+        />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button
             type="button"

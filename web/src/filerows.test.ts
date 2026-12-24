@@ -5,6 +5,7 @@ import { ldoSheet } from '../../src/sheet/file/fromnetlist.fixtures';
 import { htmlPlain } from './labels';
 import {
   fileRows,
+  idOf,
   itemLine,
   setByOptions,
   type FieldView,
@@ -218,6 +219,108 @@ describe('a five-transistor OTA with its bias block', () => {
     const { file: more } = sheetFile.typeEquation(file, 'n = 3') as { file: FileSheet };
     expect(rowsOf(more).values.map((v) => [v.labelHtml, v.text])).toEqual([['n', '3']]);
   });
+});
+
+describe('an empty field that nothing sets', () => {
+  const { feedback: _, required: __, ...open } = example('five-transistor-ota');
+  const VINN = ['imposed', 'vinn'];
+  const vinnOf = ({ outside }: FileRows): FieldView =>
+    outside.find(({ path }) => path[1] === 'vinn')!.field;
+  const listOf = (rows: FileRows, field: FieldView): string[] | undefined => {
+    const list = rows.offersAt(field);
+    return list && [list.headingHtml, ...list.offers.map((o) => o.nameHtml)].map(htmlPlain);
+  };
+  const rows = rowsOf(open);
+
+  it('names a voltage and a current that would do the same', () => {
+    expect(rows.left.map(inWords)).toEqual(['V(vinn)']);
+    expect(vinnOf(rows)).toMatchObject({ state: 'empty', isLeft: true });
+    expect(listOf(rows, vinnOf(rows))).toEqual([
+      'Nothing sets V(vinn). Type it, or one of these:',
+      ...['V(out)', 'ID of in', 'find'],
+    ]);
+  });
+
+  it('names what gives its value already, and then only find', () => {
+    const given = rowsOf({ ...open, required: { 'V(out)': 'V_out_dc' } });
+    expect(given.left.map(inWords)).toEqual(['V(vinn)']);
+    expect(listOf(given, vinnOf(given))).toEqual(['V(out) sets V(vinn).', 'find']);
+  });
+
+  it('gives its place to the field where the designer types instead', () => {
+    const R1_VALUE = ['elements', 0, 'value'];
+    const VOUT = ['required', 'V(VOUT)'];
+    const found = typed(complete, [R1_VALUE, 'find']);
+    const turns = new Map([[idOf(R1_VALUE), idOf(VOUT)]]);
+    expect(rowsOf(found).left.map(inWords)).toEqual(['range of R1']);
+    const turned = rowsOf(found, { turns });
+    expect(turned.left).toEqual([{ nameHtml: 'V(VOUT)', to: idOf(VOUT) }]);
+    expect(turned.nodes[2].field).toMatchObject({ state: 'empty', isLeft: true });
+    expect(turned.components[0].field!.range).toBeUndefined();
+    expect(rowsOf(typed(found, [VOUT, '1.5']), { turns }).left).toEqual([]);
+  });
+
+  it('has no list for a limit, or for a field that only the designer opened', () => {
+    const limit = typed(open, [['checks', 0, 'rhs'], '']);
+    const { requirements, nodes, offersAt } = rowsOf(limit, {
+      places: new Set(['required.V(out)']),
+    });
+    expect(requirements[0].field).toMatchObject({ state: 'empty', isLeft: true });
+    expect(offersAt(requirements[0].field)).toBeUndefined();
+    const { field } = nodes.find(({ name }) => name === 'out')!;
+    expect(field).toMatchObject({ state: 'empty', isLeft: false });
+    expect(offersAt(field!)).toBeUndefined();
+  });
+
+  it('says that no result needs a supply that nothing reads', () => {
+    const { outside, notes } = rowsOf({
+      ...ldo,
+      ports: [...ldo.ports!, 'VSUB'],
+      imposed: { ...ldo.imposed, VSUB: '' },
+    });
+    expect(outside.map((r) => notes.get(r.field.id)?.says)).toContain('no result needs it');
+  });
+
+  it('can leave the value to the tool, and says what sets it', () => {
+    const file = typed({ ...open, required: { 'V(out)': 'V_out_dc' } }, [VINN, 'find']);
+    const rows = rowsOf(file);
+    expect(rows.left).toEqual([]);
+    expect(vinnOf(rows)).toMatchObject({ state: 'find', isLeft: false, range: undefined });
+    const { by, says } = rows.notes.get(vinnOf(rows).id)!;
+    expect(`${inWords(by!)} ${says}`).toBe('V(out) sets it');
+  });
+});
+
+describe('a value to find that needs a range', () => {
+  const file = typed(complete, [R1, 'find']);
+
+  it('is left to set until it has one', () => {
+    const { left, components } = rowsOf(file);
+    const { state, isLeft, range } = components[0].field!;
+    expect([state, isLeft, range!.min.isLeft, range!.max.isLeft]).toEqual([
+      'find',
+      false,
+      true,
+      true,
+    ]);
+    expect(left.map((item) => [inWords(item), item.to])).toEqual([['range of R1', range!.min.id]]);
+    const ranged = rowsOf(typed(file, [range!.min.path, '10k'], [range!.max.path, '1M']));
+    expect(ranged.left).toEqual([]);
+    expect(inField(ranged.components[0].field!.range!.max)).toBe('1 M Ω');
+  });
+});
+
+it('can find a value in place of a statement that is one too many', () => {
+  const over = typed(complete, [['required', 'V(VOUT)'], '1.5']);
+  const { messages, toCorrect } = rowsOf(
+    over,
+    {},
+    { sheet: '', list: 'required', name: 'V(VOUT)' },
+  );
+  const { fixes } = messages.get(toCorrect[0].to)!;
+  expect(fixes.map(({ html }) => html)).toEqual(['clear', 'find R1']);
+  const { file } = fixes[1].change() as { file: FileSheet };
+  expect(rowsOf(file)).toMatchObject({ left: [], toCorrect: [] });
 });
 
 it('says each quantity once in the line, and counts what it leaves out', () => {

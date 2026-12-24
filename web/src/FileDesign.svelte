@@ -12,6 +12,7 @@
   import type { FileHost } from './fileHost.svelte';
   import {
     idOf,
+    inWords,
     nodeName,
     setByOptions,
     typeFactor,
@@ -29,6 +30,7 @@
     host,
     rows,
     devices,
+    onGo,
     before,
     after,
   }: {
@@ -36,6 +38,8 @@
     rows: FileRows;
     /** The devices that have a table. */
     devices: readonly DeviceOption[];
+    /** Brings a field into view and puts the cursor in it. */
+    onGo: (id: string) => void;
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
@@ -175,6 +179,16 @@
     (_key: string, to: string): string | undefined =>
       make(sheetFile.rename(file, kind, from, to));
 
+  function find(view: FieldView, instead?: Path): void {
+    host.find(view.path, instead);
+    if (instead) onGo(idOf(instead));
+  }
+  function takeFindBack({ id }: FieldView): boolean {
+    const from = host.takeFindBack(id);
+    if (from !== undefined) onGo(from);
+    return from !== undefined;
+  }
+
   /** The indices of a tied group that take their size from another transistor. */
   const followers = (group: FileRows['groups'][number]): number[] =>
     group.rows.filter((r) => r.width).map((r) => r.index);
@@ -193,15 +207,27 @@
       onMake={(change) => void make(change)}
     />{/if}{/snippet}
 
-{#snippet field(view: FieldView, options: { hint?: string; hasUnit?: boolean } = {})}<span
-    class="fieldbox"
-    ><FileField
-      {view}
-      hint={options.hint}
-      isWrong={rows.messages.has(view.id)}
-      onType={(text) => host.type(view.path, text)}
-    />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
-  >{/snippet}
+<!-- A field with its unit, and under it in grey what gives a value that is not typed. -->
+{#snippet field(view: FieldView, options: { hint?: string; hasUnit?: boolean } = {})}
+  {@const note = rows.notes.get(view.id)}
+  <span class="fieldcell"
+    ><span class="fieldbox"
+      ><FileField
+        {view}
+        hint={options.hint}
+        isWrong={rows.messages.has(view.id)}
+        onType={(text) => host.type(view.path, text)}
+        offersNow={() => rows.offersAt(view)}
+        onFind={(instead) => find(view, instead)}
+        onTakeBack={() => takeFindBack(view)}
+      />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
+    >{#if note}{@const { by, says } = note}<span class="note" data-note
+        >{#if by}<button type="button" class="link" onclick={() => onGo(by.to)}
+            >{@html inWords(by)}</button
+          >{' '}{/if}{says}</span
+      >{/if}</span
+  >
+{/snippet}
 
 {#snippet nameButton(id: string, nameHtml: string, title: string)}<button
     type="button"
@@ -258,8 +284,8 @@
         <FileValue what={`${q} of ${row.name}`} value={undefined} /></span
       >
     {/each}
-    {#if typeof row.length !== 'string'}{@render below(row.length.id)}{/if}
-    {#each row.setBy as { field: view } (view.id)}{@render below(view.id)}{/each}
+    {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
+    {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
     {@render below(
       idOf([...row.path, 'W']),
       row.setBy.some((s) => s.quantity === 'W'),
@@ -280,12 +306,23 @@
   </div>
 {/snippet}
 
-<!-- The message of a field, on a line of its own under the row. -->
+<!-- The message of a row or a field, on a line of its own under the row. -->
 {#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.has(id)}<div
       class="below"
     >
       {@render message(id)}
     </div>{/if}{/snippet}
+
+<!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
+{#snippet under({ id, range, unit }: FieldView, isSetBy = false)}
+  {#if range}<div class="below between" class:ofsetby={isSetBy} data-range>
+      between {@render field(range.min, { hasUnit: false })} and
+      {@render field(range.max, { hasUnit: false })}
+      <span class="unit">{unit}</span>
+    </div>{/if}
+  {@render below(id)}
+  {#if range}{@render below(range.min.id)}{@render below(range.max.id)}{/if}
+{/snippet}
 
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
@@ -312,7 +349,7 @@
           onclick={() => host.open(row.rangePath!)}>+ range</button
         >{/if}
     </span>
-    {@render below(row.field.id)}
+    {@render under(row.field)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
       <div class="below">
@@ -359,7 +396,7 @@
               /></label
             >
           {/if}
-          {@render below(row.field.id)}
+          {@render under(row.field)}
           {@render below(idOf(row.path), row.field.id === idOf(row.path))}
         </div>
       {/each}
@@ -382,7 +419,7 @@
           <div class="row vrow" data-row={idOf(view.path.slice(0, 2))}>
             <span class="ename">{@html view.labelHtml}</span>
             {@render field(view)}
-            {@render below(view.id)}
+            {@render under(view)}
           </div>
         {/each}
       {/if}
@@ -461,11 +498,11 @@
             {@render nameButton(id, escapeHtml(row.name), 'Rename')}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
-              {@const { number, text } = row.outside.field}
+              {@const { number, text, state } = row.outside.field}
               <span class="value"
                 ><FileValue
                   what={voltage}
-                  value={text ? { html: escapeHtml(number ?? text) } : undefined}
+                  value={state === 'typed' ? { html: escapeHtml(number ?? text) } : undefined}
                 /></span
               >
             {:else}
@@ -478,7 +515,7 @@
               >
             {/if}
             <span class="gives">{row.outside?.word ?? ''}</span>
-            {#if row.field}{@render below(row.field.id)}{/if}
+            {#if row.field}{@render under(row.field)}{/if}
             {#if editing === id}
               <div class="below">
                 <PartForm
@@ -507,7 +544,7 @@
             {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
               >{/if}
             <span class="gives">{row.between}</span>
-            {#if row.field}{@render below(row.field.id)}{/if}
+            {#if row.field}{@render under(row.field)}{/if}
             {@render below(id)}
             {#if editing === id}
               <div class="below">
@@ -564,7 +601,7 @@
               {#each row.fields as view (view.id)}
                 <span class="param">{@html qLabel(String(view.path[3]))} {@render field(view)}</span
                 >
-                {@render below(view.id)}
+                {@render under(view)}
               {/each}
             </span>
           </div>
@@ -727,7 +764,30 @@
     grid-column: 1 / -1;
   }
   .trow .below {
-    padding-left: 3.25rem;
+    grid-column: 2 / -1;
+  }
+  .trow .ofsetby {
+    grid-column: 3 / -1;
+  }
+  .fieldcell {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .note {
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .note .link {
+    font: inherit;
+  }
+  .between {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1);
+    padding-bottom: var(--s-1);
+    color: var(--muted);
   }
   .value {
     text-align: right;
@@ -794,8 +854,13 @@
     .trow {
       grid-template-columns: 2.75rem repeat(2, minmax(0, 1fr));
     }
-    .trow .setby {
+    .trow .setby,
+    .trow .ofsetby {
       grid-column: 2 / -1;
+    }
+    /* The numbers come after everything that belongs to a field. */
+    .trow .value {
+      order: 1;
     }
     .trow .value {
       grid-column: auto;
