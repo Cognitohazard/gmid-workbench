@@ -90,6 +90,23 @@ describe('the text of a field', () => {
     expect(readTyped(`  ${expression} `, m)).toEqual({ expression });
   });
 
+  it.each(['180 - deg(atan(2))', '10 - 3', '2 - V', '3 V + V', '2 dB(3)', '4 - s*4'])(
+    'takes %s as an expression, and not as its first number with a unit',
+    (expression) => {
+      for (const unit of [undefined, 'V', 'deg', 's'])
+        expect(readTyped(expression, { unit })).toEqual({ expression });
+    },
+  );
+
+  it.each([
+    ['0.1 1/V', 0.1, '1/V'],
+    ['2 nV/√Hz', 2e-9, 'V/sqrt(Hz)'],
+    ['3 m^-1', 3, 'm^-1'],
+    ['10 fF/µm', 1e-8, 'F/m'],
+  ])('reads the unit of %s', (text, value, unit) => {
+    expect(readTyped(text)).toEqual({ value, units: { unit } });
+  });
+
   it.each([
     ['45 dB', { unit: '1' }, { value: 177.827941003892, units: { unit: '1', displayUnit: 'dB' } }],
     ['100 V/V', { unit: 'dB' }, { value: 40 }],
