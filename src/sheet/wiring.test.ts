@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { makeGrid } from '../grid';
+import { lookup } from '../lookup';
 import { carriedBlockWiring, carriedConvention, carriedDocWiring, nodesProblems } from './nodes';
 import { sanitizeSheet } from './load';
 import { describe as describeItem } from './describe';
@@ -817,6 +818,70 @@ describe("the ideal bias is held on its device's gate node only", () => {
       checks: [],
     };
     expect(levelEligibility(doc, '', 'I_bias - p__id').kind).toBe('refused');
+  });
+});
+
+describe('a transistor with its drain and its source on one node', () => {
+  const ota = withParams(librarySheet('otas/five-transistor-ota.json'), { vos_target: 0.03 });
+  /** The OTA with a transistor of 10 µm by 1 µm from its output, at 0.9 V, to its tail node. */
+  const withCapacitor = (
+    givens: Partial<SheetGivens> = { region: 'none' },
+    simplifications?: SheetDoc['simplifications'],
+  ): SheetDoc => ({
+    ...structuredClone(ota),
+    ...(simplifications ? { simplifications } : {}),
+    blocks: [
+      ...structuredClone(ota.blocks!),
+      {
+        name: 'mc',
+        doc: {
+          title: 'Capacitor',
+          polarity: 'n',
+          params: [vparam('V_c', 0)],
+          givens: { L: '1e-6', W: '10e-6', vgs: 'V_c', vds: '0', ...givens },
+          equations: [],
+          checks: [],
+          provides: ['cgg', 'id'],
+        },
+        params: { V_c: 'V_out_dc - V_tail' },
+        nodes: { d: 'tail', g: 'out', s: 'tail', b: 'gnd' },
+      },
+    ],
+  });
+  const run = (doc: SheetDoc) => runSheet(doc, ekvTable(), undefined, REFS);
+  const bare = run(ota);
+
+  it('is a capacitor with no current, and leaves the bias of the circuit as it is', () => {
+    const r = run(withCapacitor());
+    expect(r.verdict?.verdict).toBe(bare.verdict?.verdict);
+    for (const [name, v] of Object.entries(bare.values))
+      expect([name, r.values[name]]).toEqual([name, v]);
+    expect(r.values.mc__id).toBe(0);
+    // The table gives the capacitance at V_DS = 0, and the width scales it.
+    const V_tail = r.values.V_tail;
+    const at = lookup(ekvTable(), { l: 1e-6, vgs: 0.9 - V_tail, vds: 0, vsb: V_tail }, ['cgg']);
+    expect(r.values.mc__cgg).toBeCloseTo((at.values.cgg * 10e-6) / ekvTable().meta.W!, 24);
+    expect(r.items!.filter((i) => i.path[0] === 'mc' && i.status === 'failed')).toEqual([]);
+  });
+
+  it('is the same capacitor where a simplification reads each other transistor at its V_GS', () => {
+    const { blocks } = run(withCapacitor({ region: 'none' }, ['no-channel-length-modulation']));
+    const read = (name: string) => blocks!.find((b) => b.name === name)!.simplification!.read;
+    expect(read('tail')).toMatchObject({ vds: 'own-gate' });
+    expect(read('mc')).toBeNull();
+  });
+
+  it('is refused where it requires a region, or states no width', () => {
+    const shorted = 'has its drain and its source on node tail, which shorts it.';
+    for (const givens of [
+      {},
+      { region: 'none', W: undefined, id: '1e-6' },
+    ] as Partial<SheetGivens>[]) {
+      const r = run(withCapacitor(givens));
+      expect(r.verdict?.verdict).toBe('undetermined');
+      const item = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
+      expect(describeItem(item, [], { list: r.items }).lines.join(' ')).toContain(shorted);
+    }
   });
 });
 

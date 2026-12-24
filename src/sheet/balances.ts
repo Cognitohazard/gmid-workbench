@@ -27,7 +27,7 @@ export type NodeCurrent = {
 );
 
 /** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
- *  with one. */
+ *  with one, or a transistor with its drain and its source on one node. */
 export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
   const out = new Map<string, NodeCurrent[]>();
   const put = (w: string, c: NodeCurrent): void => {
@@ -37,6 +37,7 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
   };
   for (const device of devices)
     device.wires.forEach((on, i) => {
+      if (on.d === on.s) return;
       const placed = `${device.name}${device.wires.length > 1 ? `[${i}]` : ''}`;
       for (const end of ['d', 's'] as const) {
         const into = currentInto(device.line.polarity, end);
@@ -91,9 +92,9 @@ function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, rea
  *
  * `fed` is a port that something outside feeds, because the currents of the sheet can only flow one way
  * there. Examples are a supply and the output of a mirror with one transistor on it. Kirchhoff's current
- * law gives the current that enters at such a port, and not its voltage. At any other port the currents can both arrive and leave. Such a port carries no
- * current of its own, because nothing is connected to it. The ports of a block are nodes of the sheet that
- * places it, so none of them is `fed`.
+ * law gives the current that enters at such a port, and not its voltage. At any other port the currents
+ * can both arrive and leave. Such a port carries no current of its own, because nothing is connected to
+ * it. The ports of a block are nodes of the sheet that places it, so none of them is `fed`.
  */
 export type NodeRule = 'held' | 'fed' | 'stuck' | 'balanced';
 

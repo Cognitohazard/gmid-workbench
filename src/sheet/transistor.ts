@@ -8,6 +8,8 @@ import type { AxisGap, DeviceTable, OutsideTable, QAWarning } from '../types';
 import { DERIVED_FORMS, fallbackMessage, noiseSource, readerNotes } from '../derive';
 import {
   AXIS_DEFAULT_BIAS,
+  BASE_KEYS,
+  PER_WIDTH_KEYS,
   affixedColumn,
   engineNameReason,
   passthroughKeys,
@@ -16,7 +18,7 @@ import {
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
-import { reportsDerived, storedKeys } from '../lookup';
+import { lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import type { TransistorLine } from './lines';
@@ -469,6 +471,8 @@ const boundBy = (line: TransistorLine): (typeof BINDABLE)[number][] =>
  *  one. */
 export function sizeTransistor(line: TransistorLine, input: TransistorInput): Sized {
   const { stated, columns } = input;
+  const capacitor = line.capacitor && capacitorOn(line, input);
+  if (capacitor) return capacitor;
   const read = readOn(line, input, () => {
     const q: Partial<SizeQuery> = {};
     for (const k of boundBy(line)) {
@@ -489,7 +493,6 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     if (name !== undefined) quantities[name] = v;
   }
   const passthrough = res.passthrough.map(nameOf).filter((n): n is string => n !== undefined);
-  const { device } = table.id;
   const report: SizingReport = {
     ok: true,
     W: res.W,
@@ -500,17 +503,9 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     gmIds: [res.floor, res.ceiling],
     noise: noiseSource(table.grid),
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
-    ...(res.readerNotes.length
-      ? { readerNotes: { table: device, notes: readerNotes(table, `table ${device}`) } }
-      : {}),
-    minWidth: {
-      table: device,
-      ...(table.meta.minWidth !== undefined ? { smallest: table.meta.minWidth } : {}),
-    },
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(passthrough.length ? { passthrough } : {}),
-    ...(Object.keys(at.bias).length ? { bias: at.bias } : {}),
-    ...(at.assumed.length ? { assumed: at.assumed } : {}),
+    ...reportOn(table, at, res.readerNotes.length > 0),
   };
   // The notes about fallback forms are a fact about the table, like `noise`, so they are carried
   // beside it on the report, once per device rather than once per warning list. So are the readout
@@ -533,6 +528,49 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
       vdsat: res.quantities.vdsat,
     },
     notes: res.warnings.filter((m) => !fellBack.has(m)),
+  };
+}
+
+/** What the report of a sized transistor says about its table, which owes notes to its readers where
+ *  `noted` is set, and about its bias point. */
+function reportOn(
+  table: DeviceTable,
+  { bias, assumed }: Biased,
+  noted: boolean,
+): Partial<SizingReport> {
+  const { device } = table.id;
+  const { minWidth } = table.meta;
+  return {
+    ...(noted
+      ? { readerNotes: { table: device, notes: readerNotes(table, `table ${device}`) } }
+      : {}),
+    minWidth: { table: device, ...(minWidth !== undefined ? { smallest: minWidth } : {}) },
+    ...(Object.keys(bias).length ? { bias } : {}),
+    ...(assumed.length ? { assumed } : {}),
+  };
+}
+
+/** A transistor that is a capacitor, with its width and its gate voltage stated, or undefined where it
+ *  can't be read. Its drain and its source are one node, so its current is zero, whatever the table
+ *  holds. The table gives its capacitances. */
+function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | undefined {
+  const { table, stated, perturb } = input;
+  const [W, vgs, W0] = [stated('W'), stated('vgs'), table?.meta.W];
+  if (!table || !W || W < 0 || !W0 || W0 < 0 || vgs === undefined) return undefined;
+  const at = placed(line, table, input);
+  if ('error' in at || at.outside.length || bindProblem(boundBy(line))) return undefined;
+  const keys = [...BASE_KEYS].filter((k) => at.table.grid.quantities.has(k));
+  const { values } = lookup(at.table, { l: at.L, vgs }, keys);
+  const quantities: Record<string, number> = {};
+  for (const k of keys) quantities[k] = values[k] * (PER_WIDTH_KEYS.has(k) ? W / W0 : 1);
+  Object.assign(quantities, { W, w0: W0, vgs, id: 0 });
+  const perturbed = perturb && keys.includes(perturb.key) ? { ...perturb } : undefined;
+  if (perturbed) quantities[perturbed.key] *= perturbed.factor;
+  const sized = { ok: true, W, L: at.L, W0, vgs, id: 0, ...(perturbed ? { perturbed } : {}) };
+  return {
+    report: { ...sized, ...reportOn(table, at, readerNotes(table).length > 0) },
+    point: {},
+    quantities,
   };
 }
 

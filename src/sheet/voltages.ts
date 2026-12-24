@@ -200,7 +200,8 @@ export interface Written {
 export const nodeId = (wire: string): string => `n:${wire}`;
 
 /** The name that an expression reads an unknown by: a quantity of a block as its parent reads it, the
- *  voltage of a node as V_ and its name, and the current of a component as I_ and its name. `taken` holds the names that stand for something else. */
+ *  voltage of a node as V_ and its name, and the current of a component as I_ and its name. `taken` holds
+ *  the names that stand for something else. */
 export function nameFor(id: string, taken: { has(name: string): boolean }): string {
   const own = id.slice(2);
   const symbol = { 'n:': 'V', 'i:': 'I' }[id.slice(0, 2)];

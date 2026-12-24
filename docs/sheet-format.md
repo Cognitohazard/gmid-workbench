@@ -1452,7 +1452,12 @@ validating the unresolved document alone cannot see the child and says nothing a
 - **The gate on the source node** holds vgs at 0 — a device that is off. It is a real constraint,
   not a missing one, and is warned about as an accidental short unless the placement says
   `"intent": "off"`.
-- **The drain on the source node** shorts the device and is refused.
+- **The drain on the source node** makes the device a capacitor from its gate to its other terminals.
+  Write `"region": "none"`, a `W`, a `vgs` and `"vds": "0"` in its givens. The drain current is zero
+  because of the connection, so the node currents and the proof of one operating point leave the device
+  out. The table gives its capacitances at `vds` = 0, at the `vgs` and `vsb` of its nodes. A declared
+  simplification does not change how it is read. Without these givens, the connection is a short, and it
+  is refused.
 - **A node joins two terminals or more**, or has an imposed voltage in `levels`, or is a port. A node one terminal
   names is refused: a misspelt name is the usual cause.
 - **A node only gates touch** draws no current and nothing on the sheet sets its voltage — the check

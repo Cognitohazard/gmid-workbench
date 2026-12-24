@@ -52,6 +52,15 @@ describe("Kirchhoff's current law at each node", () => {
     expect(given(parts, ['d:n__id'])).toEqual({ 'i:r': {}, 'd:p__id': { 'd:n__id': 1 } });
   });
 
+  it('gives a transistor with its drain and its source on one node no current', () => {
+    const parts = { n: 'n out in gnd gnd', p: 'p out bias vdd vdd', c: 'n out vdd out gnd' };
+    expect(currentLaws(flatOf(parts)).map(plain)).toEqual([{ 'd:n__id': -1, 'd:p__id': 1 }]);
+    // It takes no current from a port either, so a port with this and a transistor is still fed.
+    expect(currentLaws(flatOf({ n: 'n out in gnd gnd', c: 'p out in out vdd' }, ['out']))).toEqual(
+      [],
+    );
+  });
+
   it('gives the current of a tail behind two resistors from the balances of three nodes', () => {
     const parts = {
       a: 'n vdd ia sa gnd',

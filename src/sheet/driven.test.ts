@@ -95,6 +95,20 @@ describe('a sheet with fixed sizes', () => {
     expect(second.with('p:V_a').shown).toBe(true);
   });
 
+  it('needs nothing of a transistor that is a capacitor', () => {
+    const doc = followers(1.3);
+    const givens = { L: '1e-6', W: '1e-5', vgs: 'x_m', vds: '0', vsb: 'V_sb', region: 'none' };
+    doc.blocks!.push({
+      name: 'c',
+      doc: { ...part('vgs'), givens } as SheetDoc,
+      params: { x_m: 'VDD - V_b', V_sb: 'V_b' },
+      nodes: { d: 'b', g: 'vdd', s: 'b', b: 'gnd' },
+    });
+    const circuit = held(doc);
+    expect(onePointOf(circuit)).toEqual(onePointOf(held(followers(1.3))));
+    expect(oneWayOf(circuit, 'p:V_b').across.shown).toBe(true);
+  });
+
   it('proves no operating point where a search reads the result of an earlier one', () => {
     const base = runSheet(followers(1.1), table);
     expect(base.values.V_b).toBeGreaterThan(0);

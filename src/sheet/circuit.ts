@@ -371,7 +371,9 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
   ): CircuitLevel => {
     const place = placeOf(at);
     const cover = isLine(at) ? entry : read(at.simplifications, chain, from.path, entry);
-    const line = place.line && simplifiedLine(place.line, cover);
+    // A transistor that is a capacitor has no V_DS on any circuit, so no declaration covers it.
+    const own = place.line?.capacitor ? undefined : cover;
+    const line = place.line && simplifiedLine(place.line, own);
     // The names the sheet gives a meaning of its own: its params, its equations, its blocks'
     // outputs and the table's own scalars (`T`, `UT`, `w`).
     const scalars = table ? sheetScalars(table.meta) : {};
@@ -391,8 +393,8 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
       unread,
       table,
       ...(line ? { line } : {}),
-      bySimplification: cover?.vds === 'own-gate' && place.line?.diode !== true,
-      ...(cover ? { cover } : {}),
+      bySimplification: own?.vds === 'own-gate' && place.line?.diode !== true,
+      ...(own ? { cover: own } : {}),
       ...(line && table ? { names: tableNames(line, table, used) } : {}),
       scalars: Object.fromEntries(
         Object.entries(scalars).filter(
