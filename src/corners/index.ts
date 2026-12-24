@@ -1882,7 +1882,7 @@ function unreadPoints(
 /** One run per condition: the denominator of every fold is unique conditions, so a caller that
  *  passed the same key twice must not double-count it. First-wins here is a de-dup of identical
  *  repeats, not a merge policy — producing at most one run per condition is the caller's job. */
-function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
+export function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
   const byKey = new Map<string, ConditionRun>();
   for (const r of runs) {
     const id = conditionKeyId(r.key);
@@ -1894,27 +1894,30 @@ function uniqueRuns(runs: readonly ConditionRun[]): ConditionRun[] {
 /** The verdicts that say what the design is at a point, so that its numbers may be read there. */
 const MEASURED: ReadonlySet<SizedVerdict> = new Set(['compliant', 'non-compliant']);
 
-/** Every point of `runs` whose checks were measured, in run order, the centre before the range
- *  ends, with the evaluation that measured it — the one walk every margin fold reads. A point
- *  counts where its verdict says what the design is there (compliant or non-compliant)
- *  and its run is complete (isComplete, incompleteOn): elsewhere its outcomes were read somewhere
- *  other than the point asked about, or not at all. */
-function measuredPoints(runs: readonly ConditionRun[]): {
+/** A point whose checks were measured, with the evaluation that measured it. */
+interface MeasuredPoint {
   run: ConditionRun;
   point: CompliancePoint;
   at: { checks: readonly CheckResult[]; blocks?: readonly SheetBlockReport[] };
-}[] {
-  const out: ReturnType<typeof measuredPoints> = [];
-  for (const run of runs)
-    run.points.forEach((point, i) => {
-      if (!point.verdict || !MEASURED.has(point.verdict.verdict)) return;
-      // points[0] is the run's own tree; points[i] mirrors result.rangeEnds[i - 1].
-      const at = i === 0 ? run.result : run.result?.rangeEnds?.[i - 1];
-      if (!at?.items || !isComplete(at)) return;
-      out.push({ run, point, at: readChecks(at, at.items) });
-    });
-  return out;
 }
+
+/** One point of a run, where its checks were measured. A point counts where its verdict says what
+ *  the design is there (compliant or non-compliant) and its run is complete (isComplete,
+ *  incompleteOn): elsewhere its outcomes were read somewhere other than the point asked about, or
+ *  not at all. */
+function measuredAt(run: ConditionRun, index: number): MeasuredPoint | undefined {
+  const point = run.points[index];
+  if (!point?.verdict || !MEASURED.has(point.verdict.verdict)) return undefined;
+  // points[0] is the run's own tree; points[i] mirrors result.rangeEnds[i - 1].
+  const at = index === 0 ? run.result : run.result?.rangeEnds?.[index - 1];
+  if (!at?.items || !isComplete(at)) return undefined;
+  return { run, point, at: readChecks(at, at.items) };
+}
+
+/** Every point of `runs` whose checks were measured, in run order, the centre before the range
+ *  ends — the one walk every margin fold reads. */
+const measuredPoints = (runs: readonly ConditionRun[]): MeasuredPoint[] =>
+  runs.flatMap((run) => run.points.flatMap((_, i) => measuredAt(run, i) ?? []));
 
 /** The check outcomes of one complete point whose requirement's margin can be read there
  *  (marginReadable): a requirement failed for any other cause than failing gives no margin, whatever
@@ -1951,11 +1954,23 @@ function readChecks(
  * the centre.
  */
 export function pointCheck(run: ConditionRun, index: number): NamedMargin | undefined {
-  const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
+  const m = measuredAt(run, index);
   if (!m) return undefined;
   const others = withoutWidths(m.at);
   const own = run.design === 'sized' && index === 0;
   const c = (own ? undefined : bindingCheck(others)) ?? bindingCheck(m.at) ?? limitingCheck(others);
+  return c && { ...c, marginPct: clampMargin(c.marginPct) };
+}
+
+/**
+ * The requirement that is closest to breaking, or that fails worst, at one point of a run
+ * (tightestRequirement), with its margin clamped: at one point what the aggregate's `tightest` is
+ * over all of them. `undefined` where pointCheck reads nothing either, and where no requirement has
+ * a margin.
+ */
+export function pointTightest(run: ConditionRun, index: number): NamedMargin | undefined {
+  const m = measuredAt(run, index);
+  const c = m && tightestRequirement(m.at);
   return c && { ...c, marginPct: clampMargin(c.marginPct) };
 }
 

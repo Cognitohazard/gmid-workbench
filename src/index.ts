@@ -27,6 +27,7 @@ export * from './corners';
 export * from './corners/describe';
 export * from './corners/inputrange';
 export * from './corners/selection';
+export * from './corners/table';
 export * from './corners/tableerror';
 export { headerOf, tableContentHash } from './content';
 export * from './find';
