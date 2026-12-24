@@ -951,9 +951,9 @@ test('registry: a version-1 bench with a legacy pdk key restores, re-keys, and k
   const saved = await page.evaluate(() =>
     JSON.parse(localStorage.getItem('gmid.tables') ?? 'null'),
   );
-  expect(saved.v).toBe(2); // the stamp a later migration reads to know what it is looking at
+  expect(saved.v).toBe(3); // the stamp a later migration reads to know what it is looking at
   expect(saved.order.some((u: string) => u.startsWith('stale-key'))).toBe(false);
-  expect(Object.values(saved.nominalByFamily)).not.toContain('stale-key-ss');
+  expect(Object.values(saved.nominalByFamily)).toEqual([{ corner: 'ss', temp: -40 }]);
 
   expect(errors).toEqual([]);
 });

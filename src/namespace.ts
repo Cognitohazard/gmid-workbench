@@ -436,13 +436,22 @@ export function quantityLabel(key: string): string | undefined {
   );
 }
 
+/** The number of fingers of a transistor, by the name that an expression reads it under. */
+export const FINGERS = 'nf';
+
+/** The number of fingers of `Wf` [m] in a width of `W` [m]. The width follows from the current, so this is
+ *  rarely a whole number. */
+export const fingersIn = (W: number, Wf: number): number => W / Wf;
+
 /** The unit of each name a sizing writes that is no base or derived quantity: the sized width, under
- *  its two names, the length it was sized at, and SIZING_SCALARS. `EF` is the header that the
- *  definition of `ef` reads. */
+ *  its two names, the length it was sized at, the width and the number of the fingers, and
+ *  SIZING_SCALARS. `EF` is the header that the definition of `ef` reads. */
 const SIZING_UNITS: Readonly<Record<string, string>> = {
   W: 'm',
   w: 'm',
   L: 'm',
+  Wf: 'm',
+  nf: '1',
   w0: 'm',
   ceiling: '1/V',
   feasible: '1',

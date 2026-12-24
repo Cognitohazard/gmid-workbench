@@ -1881,13 +1881,18 @@ export interface SizingReport {
    *  sizing that failed at the operating point — a given that did not resolve, or givens that
    *  do not size at all, is reported alone — so the UI can offer an in-place fix. */
   needs?: string[];
-  /** A sizing that failed because a quantity it derives — gm, gm/ID, the drain current or the
-   *  width — is not a positive finite number at the operating point the table gives: which, and
-   *  the value it came to. */
-  notPositive?: { quantity: 'gm' | 'gm_id' | 'id' | 'W'; value: number };
+  /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
+   *  It is one that the sizing derives at the operating point the table gives, or one of the two that
+   *  it was given (`isGiven`). */
+  notPositive?: { quantity: string; value: number; isGiven?: true };
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
-  unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
+  unresolved?: {
+    readonly name: string;
+    readonly problem: UnresolvedDevice;
+    readonly candidates?: readonly string[];
+    readonly finger?: number;
+  };
   /** A sizing that failed because the expression of a given gives no number: which given. */
   given?: string;
   /** Where the circuit gives that quantity, and not the line of the transistor: the values without a number
@@ -1940,6 +1945,9 @@ export interface SizingReport {
    *  table. `smallest` is absent where the table gives none: the width of the device is then not
    *  checked, and a run says so (SheetResult.widthsNotChecked). Present on a sizing that succeeded. */
   minWidth?: { table: string; smallest?: number };
+  /** The finger width [m] of the table this device was sized on, with the table, where the device is
+   *  narrower than one finger (SizeResult.partFinger). */
+  partFinger?: { table: string; finger: number };
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };

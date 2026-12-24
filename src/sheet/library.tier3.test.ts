@@ -647,12 +647,12 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     expect(relErr(res.values.inr__id, iDiode)).toBeLessThan(1e-3);
     // Each cascode carries the current of the transistor at its source: the NMOS cascode that of the
     // pair, and the PMOS cascode that of the mirror. The mirror device of the diode side carries the
-    // current of that side. The balance of a node hands each on to the last bit.
+    // current of that side. The balance of a node hands each on, to the rounding of a sum.
     for (const [name, from] of [
       ['casc_n', 'in'],
       ['casc_p', 'mir'],
     ])
-      expect([name, block(res, name).id]).toEqual([name, block(res, from).id]);
+      expect(relErr(block(res, name).id!, block(res, from).id!), name).toBeLessThan(1e-15);
     for (const name of ['casc_nr', 'casc_pr', 'mirr'])
       expect([name, block(res, name).id]).toEqual([name, block(res, 'inr').id]);
   });

@@ -23,7 +23,7 @@ export function biasSources(file: FileSheet, lines: LinedSheet): Omit<FileElemen
   const flat = flatCircuit(treeOf(lines).levels.values());
   const transistors = transistorsOf(flat);
   // A part that is not supported can bring a current.
-  const unknown = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
+  const unknown = new Set(flat.unsupported.flatMap(({ currentAt }) => currentAt));
   const taken = new Set([...namesIn(file, 'part'), ...namesIn(file, 'value')].map(String));
   return [...nodeRules(flat, () => 1)].flatMap(([node, { currents, rule }]) => {
     if (rule !== 'fed' || unknown.has(node) || isSupply(node, transistors)) return [];

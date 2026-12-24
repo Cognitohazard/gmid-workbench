@@ -5,6 +5,7 @@ import type { PointProbe } from '../corners';
 import type { AnyTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
 import { chainOf, setBy } from '../sheet/depends';
+import { fingerChoices } from '../sheet/fingers';
 import type { Values } from './readings';
 import type { NoValue } from './result';
 
@@ -147,6 +148,8 @@ export function placeFor(
   p: SheetVar,
   at: Values = {},
 ): Place | NoValue | undefined {
+  // Between two finger widths there is no table to try.
+  if (fingerChoices(probe.doc).has(p.name)) return undefined;
   const here = at[p.name] ?? p.value;
   const { min, max } = p.range ?? {};
   const inside = (

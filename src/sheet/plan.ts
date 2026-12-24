@@ -18,10 +18,12 @@ import {
   type Row,
   type SizedLine,
 } from './currents';
-import { REF } from './flat';
+import { REF, type FlatCircuit } from './flat';
 import type { Forms } from './forms';
+import { lawOf, quantityLaw } from './laws';
 import { add, atomPoly, factorsOf, replaced, scale, type Poly } from './linear';
 import { productOf, times, type Product, type Sums } from './products';
+import type { Law } from './states';
 import type { Level } from './structure';
 import {
   STATEMENT_KINDS,
@@ -54,6 +56,7 @@ export interface EqualStatement {
   readonly sides: readonly [Written, Written];
   /** The first less the second, over the plain terms of the circuit. */
   readonly form: Poly;
+  readonly law: Law;
 }
 
 /** A statement of the sheet about a voltage, a current or another quantity. */
@@ -68,6 +71,12 @@ export interface Equality extends Pick<Written, 'at' | 'binds' | 'scalars'> {
   readonly rhs: string;
   /** The left side, where it is a ratio that can't be zero or negative and the right side is one. */
   readonly ratio?: Product;
+  /** What says it. Where this is absent, it is Kirchhoff's current law. */
+  readonly law?: Law;
+  /** For a balance: the unknowns of its currents, and one of those on the left side where that side has
+   *  only currents that all arrive or all leave. */
+  readonly currents?: readonly string[];
+  readonly over?: string;
 }
 
 /** What gives each node its voltage and each branch its current, and what is left over. */
@@ -77,7 +86,7 @@ export interface NodePlan {
    *  that other ones give, by its unknown. */
   readonly currents: ReadonlyMap<string, Written>;
   /** What gives each share that the currents say (Share), by its unknown. */
-  readonly shares: ReadonlyMap<string, Written>;
+  readonly shares: ReadonlyMap<string, Written & Pick<Equality, 'law' | 'currents'>>;
   /** The statements of the sheet that give nothing: those about voltages in the order of statementOrder,
    *  then those about currents. */
   readonly left: readonly Statement[];
@@ -138,6 +147,7 @@ export interface Open {
   /** What two unknowns, or two relations, are compared by where either would do: their places in the
    *  circuit (ranksOf). */
   readonly rankOf: (id: string) => string;
+  readonly flat: FlatCircuit;
 }
 
 /** The unknowns that have a value so far. */
@@ -224,6 +234,8 @@ interface ValueLaw {
   readonly form: Poly;
   readonly s?: Statement;
   readonly sides?: EqualStatement['sides'];
+  readonly law?: Law;
+  readonly currents?: readonly string[];
   /** Notes that the choice meets a law that is no statement. */
   readonly meet?: () => void;
 }
@@ -397,6 +409,7 @@ export function chooseGivers(
       lhs: `${own}/(${expr})`,
       rhs: '1',
       binds: { ...rest.binds, [own]: x.width.W },
+      ...(x.width.typed && { law: { ...x.width.typed, isRatio: true } }),
     };
   };
   const give = (id: string, how: Written): void => {
@@ -515,11 +528,12 @@ export function chooseGivers(
       const { src, at, place } = s.expr;
       const own = atomPoly(terms.get(s.id)!);
       const form = add(own, sym.srcIn(src, at, place, false), -1);
-      return { s, sides: [plainVoltage(own, ids, namesIn(how))!, how], form };
+      const law = quantityLaw(s.id, src, at.path);
+      return { s, sides: [plainVoltage(own, ids, namesIn(how))!, how], form, law };
     }),
     ...equal.map((s) => ({ s, ...s })),
   ];
-  const shareBy = new Map<string, Written>();
+  const shareBy = new Map<string, Written & Pick<Equality, 'law' | 'currents'>>();
   const wires = [...new Set([...all.flatMap((s) => [s.a, s.b]), ...(left?.nodes ?? [])])]
     .filter((w) => w !== REF)
     .sort((x, y) => cmp(rankOf(nodeId(x)), rankOf(nodeId(y))));
@@ -538,7 +552,7 @@ export function chooseGivers(
       ...[...finds, ...ofNodes].filter(isOpen).map((x) => ({ ...x, by: equalities })),
       ...finds.filter((x) => !x.hasRange && isOpen(x)).map((x) => ({ ...x, by: laws })),
     ].flatMap(({ id, term, by, ...of }) =>
-      by.flatMap(({ s, sides, form, meet }: ValueLaw): Choice[] => {
+      by.flatMap(({ s, sides, form, meet, law, currents }: ValueLaw): Choice[] => {
         if (s && used.has(s)) return [];
         const how =
           sides?.find((_, i) => sides[1 - i].binds[sides[1 - i].expr.trim()] === id) ??
@@ -549,7 +563,7 @@ export function chooseGivers(
           meet?.();
           if ('wire' in of)
             return place({ ...how, wire: of.wire, from: REF, root: REF, form: atomPoly(term) });
-          shareBy.set(id, how);
+          shareBy.set(id, { ...how, law, currents });
           known.add(id);
         };
         return [{ how, order: [RANK.share, reads(how)], use }];
@@ -563,7 +577,7 @@ export function chooseGivers(
       const [x, y] = [at(s.a), at(s.b)];
       if (!x || !y || x.root !== y.root || !known.has(s.through!)) return [];
       const drop = withAmount(s.form, s.through!);
-      return [{ s, form: add(add(x.form, y.form, -1), drop, -1) }];
+      return [{ s, form: add(add(x.form, y.form, -1), drop, -1), law: lawOf(s) }];
     }),
     ...[...flows.sumsFrom(known)].flatMap(([id, sum]): ValueLaw[] => {
       const amount = fixed.get(id);
@@ -571,7 +585,7 @@ export function chooseGivers(
       const form = [...sum].reduce<Poly>((f, [by, c]) => add(f, amountOf(by), -c), amount);
       const meet = (): void =>
         void said.set(id, new Map([...sum].map(([by, c]) => [by, productOf([], c)])));
-      return [{ form, meet }];
+      return [{ form, meet, currents: [id, ...sum.keys()] }];
     }),
   ];
 
@@ -739,9 +753,11 @@ export function chooseGivers(
         ...over.map((s) => {
           const said = saidBy(s, read);
           const expr = s.sign === 1 ? said.expr : `-(${said.expr})`;
-          return equalityOf(differenceOf(s, said), { ...said, expr });
+          return { ...equalityOf(differenceOf(s, said), { ...said, expr }), law: lawOf(s) };
         }),
-        ...equalities.flatMap(({ s, sides }) => (used.has(s) ? [] : [equalityOf(...sides)])),
+        ...equalities.flatMap(({ s, sides, law }) =>
+          used.has(s) ? [] : [{ ...equalityOf(...sides), law }],
+        ),
         ...flows.unmet(known, amounts, said, tabled).flatMap((x) => balanced(x) ?? []),
       ],
       sums,
@@ -781,7 +797,8 @@ const writtenAs = (p: Product, sums: Sums): Written => {
 /** That a ratio is one. */
 export const isOne = (ratio: Product, sums: Sums): Equality => {
   const { expr, ...rest } = writtenAs(ratio, sums);
-  return { ...rest, lhs: expr, rhs: '1', ...(sums.isPositive(ratio) && { ratio }) };
+  const [over] = Object.values(rest.binds);
+  return { ...rest, lhs: expr, rhs: '1', over, ...(sums.isPositive(ratio) && { ratio }) };
 };
 
 /** The voltage between the two nodes of a statement, beside what the statement says. */
@@ -821,11 +838,14 @@ function balanceOf(row: Poly): Equality {
   const over = all.filter((x) => !under.includes(x));
   const [plus, minus] = [1, -1].map((k) => sum(over.filter(([, c]) => c * sign * k > 0)));
   const top = minus ? `${plus || 0} - (${minus})` : plus;
-  if (!under.length) return { lhs: top, rhs: '0', at: '', binds };
+  const currents = [...row.keys()];
+  if (!under.length) return { lhs: top, rhs: '0', at: '', binds, currents };
   const [[x, a], [y, b]] = [over[0] ?? ['', 0], under[0]];
   const isPair = all.length === 2 && isOfDevice(x);
   const ratio = isPair && times(productOf([x], Math.abs(a)), productOf([y], Math.abs(b)), -1);
-  return { lhs: `(${top})/(${sum(under)})`, rhs: '1', at: '', binds, ...(ratio && { ratio }) };
+  const sides = { lhs: `(${top})/(${sum(under)})`, rhs: '1' };
+  const left = !minus && over.length ? { over: over[0][0] } : {};
+  return { ...sides, at: '', binds, currents, ...left, ...(ratio && { ratio }) };
 }
 
 /** How many quantities an expression reads. */

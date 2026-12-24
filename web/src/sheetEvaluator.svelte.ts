@@ -21,7 +21,7 @@
 import { tick, untrack } from 'svelte';
 import {
   sameCondition,
-  tableAt,
+  tablesRead,
   type CharacterizedDevice,
   type ConditionRun,
   type AnyTable,
@@ -477,22 +477,21 @@ export class SheetEvaluator {
       ...$state.snapshot({
         ...d,
         conditions: [],
-        nominal: undefined,
         nominalPassedOver: undefined,
       }),
       conditions: d.conditions.map(tableUid),
-      nominal: d.nominal === undefined ? undefined : tableUid(d.nominal),
     }));
-    // The job evaluates each device's table at each condition it asks about, so a job at one condition
-    // of a nine-condition device reads one table, not nine.
+    // The job evaluates each device's table at each condition it asks about and of each finger width in
+    // the sheet, so a job at one condition of a nine-condition device reads one table, not nine.
     const conditions = jobConditions(p.job);
-    const evaluated = [...devices.values()].flatMap((d) =>
-      conditions.flatMap((key) => tableAt(d, key) ?? []),
-    );
+    const evaluated = tablesRead(p.job.doc, p.primary, conditions, p.bench.deviceOf, {
+      refs: p.refs,
+      ...(p.job.kind === 'sweep' ? { sweep: p.job.param } : {}),
+    });
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message
     const full = new Set(evaluated.map(tableUid));
     const headers = [...devices.values()].flatMap((d) =>
-      [...d.conditions, ...(d.nominal ? [d.nominal] : [])].flatMap((t): [string, TableHeader][] => {
+      d.conditions.flatMap((t): [string, TableHeader][] => {
         const uid = tableUid(t);
         return full.has(uid) ? [] : [[uid, $state.snapshot(headerOf(t)) as TableHeader]];
       }),

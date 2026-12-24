@@ -12,6 +12,7 @@ import {
   groupDevices,
   runConditions,
   sweepAtCondition,
+  tableAt,
   valuesOf,
   type CharacterizedDevice,
 } from './index';
@@ -112,10 +113,15 @@ describe('the corner selection', () => {
     ]);
 
     // The sensitivity view reads the same cut sheet: a corner check it ranks is one of the two.
-    const [row] = sheetSensitivities(run.doc, valuesOf(device.nominal!), undefined, {
-      params: ['x_floor'],
-      check: 'V=lo@node-floor',
-    });
+    const [row] = sheetSensitivities(
+      run.doc,
+      valuesOf(tableAt(device, device.nominal!, undefined)),
+      undefined,
+      {
+        params: ['x_floor'],
+        check: 'V=lo@node-floor',
+      },
+    );
     expect(row.error).toBeUndefined();
     expect(row.checks.map((c) => c.id).filter((id) => id.includes('@'))).toEqual([
       'V=lo@node-floor',
