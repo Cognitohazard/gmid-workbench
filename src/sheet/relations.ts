@@ -37,6 +37,7 @@ import {
   type Level,
   type SheetTree,
 } from './structure';
+import { expressionSites } from './sites';
 import { GROUND, PATH_SEP, type DeviceNodes } from './types';
 import { nodeId } from './voltages';
 
@@ -224,6 +225,15 @@ export class Relations {
 
   // --- expressions -----------------------------------------------------------------------------
 
+  /** Whether the sheet of a value reads it. A block is without its test bench, so the current of a source
+   *  there has no reader, and the sheet around the block gives the current at the port. */
+  private isRead(id: string, { at, path }: Level): boolean {
+    if (isLine(at)) return true;
+    return expressionSites(at).some(({ exprs }) =>
+      exprs.some((expr) => this.tree.reads(String(expr), path).ids.includes(id)),
+    );
+  }
+
   /** What an expression reads, and its form. Each quantity of a transistor gets its table. */
   private read(expr: string, path: string, post = true) {
     const { ids, binds } = this.tree.reads(expr, path, post);
@@ -305,6 +315,7 @@ export class Relations {
       } else if (over !== undefined && parent)
         this.algebra.push({ id, ...this.is(id, over, parent.path, false) });
       else if (p.expr !== undefined) this.algebra.push({ id, ...this.is(id, p.expr, path) });
+      else if (p.open && parent && !this.isRead(id, lv)) continue;
       else if (p.open && p.role !== 'spec') this.open.push({ id, p, lv });
       else {
         // The tool looks for no spec, so one without a value is still to set in any case.
@@ -355,7 +366,8 @@ export class Relations {
     );
     const enter = (w: string, kind: NodeKind): void =>
       void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
-    const loose = looseNodes(levels);
+    const unread = nodesOfUnreadBlocks(levels);
+    const loose = new Set([...unread, ...nodesOfUnsupported(levels)]);
     const feeds = feedsThroughResistors(flat, () => 1);
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
@@ -371,7 +383,7 @@ export class Relations {
       );
       this.laws.push({ id: `k:${w}`, reads, form, gives: reads, node: w });
     }
-    for (const w of loose) this.known.push({ id: `s:${w}`, reads: [nodeId(w)] });
+    for (const w of unread) this.known.push({ id: `s:${w}`, reads: [nodeId(w)] });
 
     /** The V_GS of the first transistor of each type on a gate node and a source node. */
     const firsts = new Map<string, string>();
@@ -428,12 +440,14 @@ export class Relations {
     // The law of a V_GS that equals an earlier one names that one, so the last law goes first.
     for (const { id, reads } of [...this.laws].reverse())
       if (id.startsWith('w:') && named.has(reads[0])) for (const end of reads) named.add(end);
+    // The gm/ID of a diode-connected transistor gives the voltage of a bias port, but none gives a supply.
+    const gated = new Set([...this.placed.values()].map((on) => on.g));
     for (const [w, { kind, sheet, name }] of this.nodes) {
       const id = nodeId(w);
       if (kind === 'balanced' || !read.has(id) || this.toFind.has(w)) continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
       const isCoupled = kind === 'gates' && this.coupled.has(w);
-      if (kind === 'fed' && !named.has(id)) {
+      if (kind === 'fed' && !named.has(id) && !gated.has(w)) {
         this.missing.push(at);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.add(`s:${w}`);
@@ -534,19 +548,27 @@ export class Relations {
   }
 }
 
-/** The nodes of a part whose currents are not known: one that has no law here, or a block whose sheet is
- *  missing. No balance holds there, and the part can give the voltage. */
-function looseNodes(levels: readonly Level[]): Set<string> {
-  const loose = new Set<string>();
-  for (const lv of levels) {
-    if (isLine(lv.at)) continue;
-    const { unsupported = [], blocks } = lv.at;
-    const parts = [
-      ...unsupported.map((part) => part.nodes),
-      ...blocks.flatMap((b) => (b.doc ? [] : [b.ports ?? {}])),
-    ];
-    for (const w of parts.flatMap((nodes) => Object.values(nodes)))
-      if (typeof w === 'string' && w !== GROUND) loose.add(wireAt(lv, w));
-  }
-  return loose;
+/** The nodes of `partsIn` each sheet, by their names in the circuit. */
+function nodesOfParts(
+  levels: readonly Level[],
+  partsIn: (sheet: LinedSheet) => readonly Readonly<Record<string, unknown>>[],
+): Set<string> {
+  const wires = levels.flatMap((lv) =>
+    isLine(lv.at)
+      ? []
+      : partsIn(lv.at)
+          .flatMap((nodes) => Object.values(nodes))
+          .flatMap((w) => (typeof w === 'string' && w !== GROUND ? [wireAt(lv, w)] : [])),
+  );
+  return new Set(wires);
 }
+
+/** The nodes of a part that has no law here. Its currents are not known, so no balance holds there, and
+ *  the voltage is still to set where nothing else gives it. */
+const nodesOfUnsupported = (levels: readonly Level[]): Set<string> =>
+  nodesOfParts(levels, ({ unsupported = [] }) => unsupported.map((part) => part.nodes));
+
+/** The nodes of a block whose sheet is missing. No balance holds there, and the block can give the
+ *  voltage. The missing sheet is a finding of its own. */
+const nodesOfUnreadBlocks = (levels: readonly Level[]): Set<string> =>
+  nodesOfParts(levels, ({ blocks }) => blocks.flatMap((b) => (b.doc ? [] : [b.ports ?? {}])));

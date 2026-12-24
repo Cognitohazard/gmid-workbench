@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import {
   DRAIN_BY_EQUATION,
@@ -6,6 +7,9 @@ import {
   loadSheetFile,
   pickSheet,
   addSheet,
+  confirmImport,
+  deviceDetails,
+  openAddMenu,
 } from './helpers';
 
 // The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
@@ -187,4 +191,68 @@ test('SPICE export: for a value to correct, the refusal quotes the message at it
   await expect(dlg.locator('[data-spice-refusal]')).toContainText('as the sheet panel shows it:');
   expect(await dlg.locator('[data-spice-reason]').innerText()).toBe(`${name}: ${message}`);
   await dlg.screenshot({ path: `${SCREENS}/spice-refused-value.png` });
+});
+
+test('SPICE export: a table of any process states its cards and its models, and the netlist opens again', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const [device, models] = ['netlist-device: X1 d g s b', "netlist-models: .lib '/pdk/top.l' tt"];
+  const table = (name: string, type: 'n' | 'p') => ({
+    name: `${name}.mostab.csv`,
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      readFileSync('e2e/fixtures/demo-few-steps.mostab.csv', 'utf8')
+        .replace(
+          /^# device: .*$/m,
+          `# device: ${name}\n# ${device} ${name}_mac l=130n w=1u nf=1 multi=1 sa=0\n# ${models}`,
+        )
+        .replace(/^# polarity: .*$/m, `# polarity: ${type}`),
+    ),
+  });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([table('nch_lvt', 'n'), table('pch_lvt', 'p')]);
+  await confirmImport(page);
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
+    'data-verdict',
+    /^(feasible|non-compliant)$/,
+  );
+
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('[data-spice-open]').click();
+  const dlg = page.locator('[data-spice-export="netlist"]');
+  const text = await dlg.locator('[data-spice-text]').innerText();
+  const size = String.raw`[\d.]+u`;
+  const card = (nodes: string, model: string): RegExp =>
+    new RegExp(`^XM\\w+ +${nodes} +${model} +l=${size} +w=${size} +nf=1 +multi=\\d+$`, 'm');
+  expect(text).toMatch(card('tail +vbn +0 +0', 'nch_lvt_mac'));
+  expect(text).toMatch(card('out +mir +vdd +vdd', 'pch_lvt_mac'));
+  expect(text.match(/^\.lib .*$/gm)).toEqual([".lib '/pdk/top.l' tt"]);
+  await dlg.screenshot({ path: `${SCREENS}/spice-export-own-lines.png` });
+  await page.keyboard.press('Escape');
+
+  // The table says the model and the unit of its netlist, so the sheet opens without the screen that
+  // asks for them.
+  const menu = await openAddMenu(page);
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    menu.locator('[data-new="netlist"]').click(),
+  ]);
+  await chooser.setFiles({ name: '5t.sp', mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await expect(page.locator('.sheet:visible [data-left-to-set]')).toBeVisible();
+  await expect(page.locator('[data-netlist-screen]')).toHaveCount(0);
+  const values = await page
+    .locator('.sheet:visible input')
+    .evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+  expect(values).toEqual(expect.arrayContaining(['500 n', '1 µ', '600 n']));
+
+  // Both lines stand in the details of the table.
+  await expect(await deviceDetails(page)).toContainText(".lib '/pdk/top.l' tt");
+  expect(errors).toEqual([]);
 });

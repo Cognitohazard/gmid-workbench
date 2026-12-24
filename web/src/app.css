@@ -778,6 +778,15 @@ table.ct tr.hl {
   color: var(--faint);
 }
 
+/* The place of a number that the design has no value for yet. */
+.hatch {
+  display: inline-block;
+  width: 3.625rem;
+  height: 0.6875rem;
+  vertical-align: middle;
+  background: repeating-linear-gradient(-45deg, var(--faint) 0 1px, transparent 1px 4px);
+}
+
 /* ---------- Empty state: what is missing, in a sentence, and the one action that fills it */
 .empty-state {
   border: 1.5px dashed var(--rule);

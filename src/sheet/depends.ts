@@ -297,3 +297,17 @@ export function setBy(doc: LinedSheet, quantity: 'L' | 'gm_id'): Map<string, Lev
 /** The members from the top sheet down to a level. */
 export const chainOf = (lv: Level): Member[] =>
   lv.parent && lv.member ? [...chainOf(lv.parent), lv.member] : [];
+
+/** The equations that read themselves or each other, each loop in the order in which one reads the next
+ *  and back to the first. No order calculates them. A loop through a transistor is left out, because the
+ *  calculation can search for a value there. */
+export function loopedEquations(sheet: LinedSheet): string[][] {
+  const tree = treeOf(sheet);
+  const isEquation = (id: string): boolean => partsOf(id).kind === 'equation';
+  const itself = tree.graph.relations.flatMap(({ determines: id, binds }) =>
+    id && isEquation(id) && Object.values(binds ?? {}).includes(id) ? [[id]] : [],
+  );
+  return [...tree.graph.cycles.filter((c) => c.every(isEquation)), ...itself].map((c) =>
+    loopOf(tree, c),
+  );
+}

@@ -30,6 +30,11 @@ export const withDots = (expr: string): string =>
 export const withJoinedNames = (expr: string): string =>
   expr.replace(DOTTED, (name) => name.replaceAll('.', PROVIDE_SEP));
 
+/** The name of a quantity with the letters that the file has for the length and the width of a transistor,
+ *  `L` and `W`. The old form also reads them by the names of the table, `l` and `w`. */
+export const withSizes = (name: string): string =>
+  name.replace(/(?<![^.])[lw]$/, (size) => size.toUpperCase());
+
 /** What a name in an expression stands for: a value or an equation, a part of the circuit (a transistor,
  *  a component or a block), or a node. One name can be all three in one sheet. */
 export type NameKind = 'value' | 'part' | 'node';

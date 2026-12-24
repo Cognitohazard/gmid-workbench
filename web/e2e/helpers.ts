@@ -280,10 +280,18 @@ export async function dashMenu(page: Page) {
   return menu;
 }
 
-/** Open a new design sheet, as the designer does: the Sheets view, then its "+ sheet". */
-export async function addSheet(page: Page) {
+/** Open the menu under "+ sheet" in the Sheets view. */
+export async function openAddMenu(page: Page): Promise<Locator> {
   await page.locator('[data-view="sheets"]').click();
   await page.getByRole('button', { name: '+ sheet' }).click();
+  return page.locator('[data-add-sheet]');
+}
+
+/** Open a new design sheet, as the designer does: the first one of the whole library. */
+export async function addSheet(page: Page) {
+  const menu = await openAddMenu(page);
+  await menu.locator('[data-new="all"]').click();
+  await menu.getByRole('menuitem', { name: 'Single NMOS gm/ID sizing' }).click();
 }
 
 /** The header chip of one condition of the device the bench reads (its exact label). */

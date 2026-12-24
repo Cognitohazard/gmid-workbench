@@ -1,0 +1,30 @@
+[
+  {
+    "name": "sky130",
+    "nominal": "sky130A",
+    "dir": "{variant}/libs.tech/ngspice",
+    "unit": 1e-6,
+    "corners": ["tt", "ss", "ff", "sf", "fs"],
+    "models": [
+      ".param mc_mm_switch=0",
+      ".param mc_pr_switch=0",
+      ".include {dir}/corners/{corner}.spice"
+    ],
+    "spiceinit": [],
+    "transistors": ["^sky130_fd_pr__(?:esd_|special_)?([np])fet_(?!20v0)"],
+    "capacitor": "^sky130_fd_pr__cap_",
+    "resistor": "^sky130_fd_pr__res_"
+  },
+  {
+    "name": "gf180mcu",
+    "nominal": "gf180mcuD",
+    "dir": "{variant}/libs.tech/ngspice",
+    "unit": 1,
+    "corners": ["typical", "ss", "ff", "sf", "fs"],
+    "models": [".include {dir}/design.ngspice", ".lib '{dir}/sm141064.ngspice' {corner}"],
+    "spiceinit": ["set ngbehavior=hsa"],
+    "transistors": ["^([np])fet_0[356]v[03](?:_|$)", "^([np])mos_[36]p[03](?:_|$)"],
+    "capacitor": "^(?:cap_[np]mos|cap_mim|[np]moscap|mim)_",
+    "resistor": "^(?:[np](?:plus|polyf)_[su]|nwell|rm\\d|tm\\d+k)(?:_|$)"
+  }
+]
