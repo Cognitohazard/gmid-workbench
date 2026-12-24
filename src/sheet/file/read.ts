@@ -636,7 +636,7 @@ const indexOf = (list: unknown, key: string, name: string | undefined): number =
 
 /** The way to an entry of the lines in the file that they come from, also to a key that is not there
  *  yet. Undefined for an entry that the file doesn't have. */
-export function entryOf(file: FileSheet, entry: LineEntry): EntryPath | undefined {
+export function pathOf(file: FileSheet, entry: LineEntry): EntryPath | undefined {
   const { sheet, list, name, key } = entry;
   const path: (string | number)[] = [];
   let within = file;

@@ -9,7 +9,7 @@ import { example } from './file.fixtures';
 import type { FileSheet } from './form';
 import { sheetFromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
-import { entryOf, readSheet } from './read';
+import { pathOf, readSheet } from './read';
 
 interface Counted {
   /** The first statement to clear in each conflict, and then the others. */
@@ -25,7 +25,7 @@ function countOf(file: unknown, options?: CountOptions): Counted {
   expect(findings).toEqual([]);
   const way = (at: StatementPlace): string => {
     let within: unknown = file;
-    return entryOf(file as FileSheet, at)!
+    return pathOf(file as FileSheet, at)!
       .map((key) => {
         within = (within as Record<string, unknown> | undefined)?.[key];
         const { name } = (typeof key === 'number' ? within : {}) as { name?: string };

@@ -8,7 +8,7 @@ import { MAX_BLOCK_DEPTH } from '../types';
 import { countStatements } from '../count';
 import { EXAMPLES, example, numbersFrom } from './file.fixtures';
 import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
-import { entryOf, placeOf, readSheet, readText, type FileRead } from './read';
+import { pathOf, placeOf, readSheet, readText, type FileRead } from './read';
 import { writeSheet } from './write';
 
 /** A small sheet with one transistor of each kind of entry that a test changes. */
@@ -680,7 +680,7 @@ describe('a damaged file', () => {
         const { tooMany, left, noRange } = countStatements(read.lines);
         const places = [...tooMany.flatMap((t) => t.statements), ...left.map((l) => l.at)];
         for (const at of [...places, ...noRange])
-          expect(entryOf(read.file!, at), JSON.stringify(at)).toBeDefined();
+          expect(pathOf(read.file!, at), JSON.stringify(at)).toBeDefined();
       }
       if (read.file) expect(readText(writeSheet(read.file)).file).toEqual(read.file);
       expect(() => readSheet(sheet)).not.toThrow();
