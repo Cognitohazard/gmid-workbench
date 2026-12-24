@@ -663,9 +663,11 @@ const sheetsOf = (sheet: LinedSheet): PlaceAt<LinedSheet>[] =>
 export function netlistRefused(sheet: LinedSheet): boolean {
   const refused = (ws: readonly QAWarning[]): boolean => ws.some((w) => w.severity === 'error');
   // In a sheet file, the count of the statements names a node that has no voltage, whether it has one
-  // terminal or a feedback loop has to hold it. The rest of the circuit is still calculated.
+  // terminal or a feedback loop has to hold it. The rest of the circuit is still calculated. A voltage on
+  // a node with no part, such as a supply that is not used yet, changes nothing in the circuit.
   const isCounted = ({ about, location }: QAWarning): boolean =>
-    location === 'feedback' || (about?.kind === 'netlist' && about.problem === 'one-terminal');
+    location === 'feedback' ||
+    (about?.kind === 'netlist' && ['one-terminal', 'level-unnamed'].includes(about.problem));
   return (
     sheetsOf(sheet).some(
       ({ at }) =>

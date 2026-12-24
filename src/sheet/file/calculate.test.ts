@@ -933,6 +933,36 @@ describe('a sheet with a mistake', () => {
     const ids = new Set(unknowns.map((u) => u.id));
     expect(relations.flatMap((x) => x.reads).filter((id) => !ids.has(id))).toEqual([]);
   });
+
+  /** Two diode-connected transistors in series, with no source for their current yet. */
+  const stacked = (over: object = {}): SheetResult =>
+    calculated(
+      ota({
+        ...{ params: [], ports: ['x'], imposed: {}, equations: [], checks: [] },
+        transistors: [
+          { ...wired('M1', 'n', 'y y gnd gnd'), L: 1e-6, gm_id: 10 },
+          { ...wired('M2', 'n', 'x x y gnd'), L: 1e-6, gm_id: 10 },
+        ],
+        ...over,
+      }),
+    );
+
+  it('is calculated beside a voltage of a node that no part is on yet', () => {
+    const unused = ota({ imposed: { ...ota().imposed, vcc: 1.2 } });
+    const { 'V(vcc)': vcc, ...values } = calculated(unused).values;
+    expect(vcc).toBe(1.2);
+    expect(values).toEqual(calculated(ota()).values);
+    const [first, second] = [stacked(), stacked({ imposed: { vdd: 1.8 } })].map((r) => r.values);
+    expect(first.M2__vsb).toBeCloseTo(first.M1__vgs, 9);
+    expect(second['V(x)']).toBe(first['V(x)']);
+  });
+
+  it('has no operating point where the wiring that gives the body voltage has a mistake', () => {
+    const wrong = { name: 'R1', kind: 'R', between: ['x', 'gnd'], value: -1 };
+    const res = stacked({ elements: [wrong] });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    for (const v of ['V(x)', 'M2__vgs', 'M2__vsb']) expect(res.values).not.toHaveProperty([v]);
+  });
 });
 
 describe('the width of the table', () => {

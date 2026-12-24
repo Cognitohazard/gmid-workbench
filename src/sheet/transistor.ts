@@ -177,7 +177,7 @@ export type Stated = (quantity: string) => number | undefined;
 function biased(
   line: TransistorLine,
   table: DeviceTable,
-  { states, stated, bySimplification = false }: BiasInput,
+  { states, stated, bySimplification = false, isUnwired = false }: BiasInput,
   lacking: AxisGap[],
   outside: OutsideTable[],
 ): Biased | Refusal {
@@ -250,6 +250,9 @@ function biased(
       // beyond the table.
       slice(axis, ends(live.values), v);
       outside.push(...pastTable(t, axis, v));
+    } else if (isUnwired && line.nodes) {
+      // The nodes give this voltage, so a default is a guess.
+      needs.push({ axis, ...heldOn(t, axis) });
     } else if (live) {
       // Undeclared, but the table has this axis live. An axis the namespace gives a safe default
       // (vsb = 0, body-grounded) takes it — but ONLY when the table characterizes that point: if
@@ -339,7 +342,7 @@ export interface RegionPoint {
 }
 
 /** What sets the voltages of a transistor beside its line. */
-type BiasInput = Pick<TransistorInput, 'states' | 'stated' | 'bySimplification'>;
+type BiasInput = Pick<TransistorInput, 'states' | 'stated' | 'bySimplification' | 'isUnwired'>;
 
 /** What a transistor is calculated from beside its line. */
 export interface TransistorInput {
@@ -352,6 +355,8 @@ export interface TransistorInput {
   /** The device is read on its diode diagonal because a declared simplification says so, not
    *  because it is diode-connected. */
   readonly bySimplification?: boolean;
+  /** Validation refuses the wiring of the sheet file, so its nodes give the transistor no voltage. */
+  readonly isUnwired?: boolean;
   /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
   readonly unresolved?: SizingReport['unresolved'];
   /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
