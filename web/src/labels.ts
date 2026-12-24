@@ -9,7 +9,7 @@ import {
   spellUnit,
   quantityAvailability,
   simplificationLabel,
-  type DeviceTable,
+  type AnyTable,
 } from '@gmid/mostab-core';
 
 // The label of a declared simplification has one source, beside the report's sentences that use it.
@@ -125,7 +125,7 @@ export function markNames(
 
 /** The names a table's missing-input sentences carry: the quantities it cannot give, and the
  *  columns they need. */
-export function unavailableNames(table: DeviceTable): { quantities: string[]; columns: string[] } {
+export function unavailableNames(table: AnyTable): { quantities: string[]; columns: string[] } {
   const out = quantityAvailability(table).filter((a) => !a.available);
   return {
     quantities: out.map((a) => a.key),

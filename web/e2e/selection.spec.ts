@@ -384,7 +384,7 @@ test('a stored panel that followed the active table runs at the condition the be
 
   // A stored bench that does not record the active table: the nominal, and the note says so.
   await storeOldFields(page, [{ sheetCornerMode: 'active' }]);
-  await page.evaluate(() => localStorage.removeItem('gmid.devreg'));
+  await page.evaluate(() => localStorage.removeItem('gmid.tables'));
   await reloadBench(page);
   sp = sheetPanels(page).last();
   await expect(sp.locator('[data-corner-conditions]')).toHaveAttribute(
@@ -542,7 +542,7 @@ test('on a device with no nominal, a stored bench with nowhere to size the desig
   const reload = await benchWithoutNominal(page, 2);
   // The second panel followed the active table, which the stored bench does not record.
   await storeOldFields(page, [{ sheetCornerMode: 'all' }, { sheetCornerMode: 'active' }]);
-  await page.evaluate(() => localStorage.removeItem('gmid.devreg'));
+  await page.evaluate(() => localStorage.removeItem('gmid.tables'));
   await reload();
   const [first, second] = [sheetPanels(page).first(), sheetPanels(page).last()];
   for (const sp of [first, second]) {

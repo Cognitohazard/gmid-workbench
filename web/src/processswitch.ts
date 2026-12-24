@@ -37,7 +37,7 @@ import {
   type ConditionKey,
   type DeviceLookup,
   type DevicePolarity,
-  type DeviceTable,
+  type AnyTable,
   type SheetDoc,
 } from '@gmid/mostab-core';
 import { bindingOfDevice } from './families';
@@ -363,7 +363,7 @@ export function bindingFor(row: Row, pick: CharacterizedDevice | undefined, to: 
 export const landing = (
   f: CharacterizedDevice,
   key: ConditionKey | undefined,
-): DeviceTable | undefined => (key ? tableAt(f, key) : undefined);
+): AnyTable | undefined => (key ? tableAt(f, key) : undefined);
 
 /** One typed value that lies outside the table that reads it. */
 export interface OutsideValue {
@@ -387,7 +387,7 @@ const AXIS_WORD: Readonly<Record<string, string>> = { l: 'L', vgs: 'vgs', vds: '
  */
 export function outsideValues(
   doc: SheetDoc,
-  tableFor: (binding: string | undefined) => DeviceTable | undefined,
+  tableFor: (binding: string | undefined) => AnyTable | undefined,
 ): OutsideValue[] {
   const out: OutsideValue[] = [];
   const values = new Map(
