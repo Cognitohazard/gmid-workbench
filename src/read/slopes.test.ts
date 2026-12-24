@@ -6,6 +6,7 @@ import { deriveColumn, readerNotes } from '../derive';
 import { generateDemoDevice, signedMirrorDemo, withColumns } from '../demo';
 import { makeGrid } from '../grid';
 import { lookup } from '../lookup';
+import { familyCurvesXY } from '../series';
 import type { DeviceTable } from '../types';
 import { diodeGrid, interpolate, quantitiesOf, slopeEndAt } from './index';
 
@@ -114,6 +115,17 @@ describe('a point too close to an end of the vgs sweep', () => {
     }
     expect(interpolate(demo.grid, { l: L, vgs: 0.02 }).dgm).toBeGreaterThan(0);
     expect(slopeEndAt(demo.grid, 0.02)).toBeUndefined();
+    expect(slopeEndAt(withColumns(demo, { dgm: 1, d2gm: 1 }).grid, 0.005)).toBeUndefined();
+  });
+
+  it('ends the curve of a chart without a warning, and any other missing point still gives one', () => {
+    const warning = (y: string, sweep = 'vgs', fixed = {}): string =>
+      familyCurvesXY(demo, sweep, y, sweep, null, fixed).warning;
+    expect([warning('dgm'), warning('d2gm/gm')]).toEqual(['', '']);
+    // Two of the 60 points below 0.6 V are at the end of the sweep, as two of the points above it are.
+    expect(warning('dgm*sqrt(vgs - 0.6)')).toMatch(/^58 of 117 points are not drawn: /);
+    // Along the length, a gate voltage at the end leaves the whole curve out.
+    expect(warning('dgm', 'l', { vgs: 1.2 })).toMatch(/^(\d+) of \1 points are not drawn: /);
   });
 });
 

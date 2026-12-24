@@ -317,10 +317,10 @@ passes its peak again gives none either, because leakage does that in a valid ta
 
 Near the largest `gm/ID` of a table, a small change of `gm/ID` is a large change of the width. A device
 sized by `gm_id`, by `vstar`, or by `gm` and `id` carries a warning where 1 % more `gm/ID` makes the
-width more than 15 % larger. For example, `At gm/ID 28, 1 % more gm/ID makes W 33 % larger. Set the
-current density instead.` To set the current density, state `W` and `id`. In strong and moderate
-inversion, 1 % more `gm/ID` makes the width 2 to 7 % larger. The warning never changes a verdict. A
-device that carries one of the two warnings about several gate voltages does not carry this one.
+width more than 15 % larger. For example, `At gm/ID 28, 1 % more gm/ID makes W 33 % larger. Set W and
+ID instead.` In strong and moderate inversion, 1 % more `gm/ID` makes the width 2 to 7 % larger. The
+warning never changes a verdict. A device that carries one of the two warnings about several gate
+voltages does not carry this one.
 
 So legal givens are:
 

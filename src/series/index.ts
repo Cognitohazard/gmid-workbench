@@ -8,7 +8,7 @@ import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
 import { orient, interp1, offHull } from '../grid';
 import { type BiasCurve, isFold, orientBias } from '../lookup';
-import { fineGrid, quantitiesOf, sliceGrid } from '../read';
+import { fineGrid, quantitiesOf, sliceGrid, slopeEndAt } from '../read';
 import {
   DERIVED_FORMS,
   compileExpr,
@@ -16,6 +16,7 @@ import {
   evalColumn,
   expressionNeeds,
   metaScalars,
+  readsNoted,
 } from '../derive';
 import { BASE_QUANTITIES } from '../namespace';
 import { formatQuantity, andList } from '../units';
@@ -219,6 +220,11 @@ export function familyCurvesXY(
   const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
   const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
   const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
+  // Every table leaves a slope of gm without a number at the two ends of the vgs sweep, so a curve of
+  // one ends there, and those points are not counted.
+  const slopeOf = ({ names }: { names: readonly string[] }): boolean =>
+    sweepName === 'vgs' && names.some((n) => readsNoted('gm-slope', n));
+  const [slopeX, slopeY] = [slopeOf(cx), slopeOf(cy)];
   // Table points along vgs are close enough together for straight lines. Along any other axis the
   // read bends visibly between them, so a curve there takes every point of the read.
   const curveAt = (at: Record<string, number>): BiasCurve => {
@@ -228,9 +234,11 @@ export function familyCurvesXY(
     const ys = evalColumn(g, cy, scalars);
     points = Math.max(points, xs.length);
     for (let i = 0; i < xs.length; i++) {
-      total++;
+      const xOk = Number.isFinite(xs[i]);
       const yOk = Number.isFinite(ys[i]);
-      if (Number.isFinite(xs[i]) && yOk) continue;
+      if (((!xOk && slopeX) || (!yOk && slopeY)) && slopeEndAt(g, sweepAxis.values[i])) continue;
+      total++;
+      if (xOk && yOk) continue;
       dropped++;
       if (missingSide === undefined) {
         missingSide = yOk ? xExpr : yExpr;

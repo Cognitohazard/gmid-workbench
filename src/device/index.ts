@@ -361,7 +361,7 @@ const STEEPEST_WIDTH = 15;
 function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): string | undefined {
   const inverse = 1 - (dgm * id) / gm ** 2;
   const at = `At gm/ID ${Number(gmId.toPrecision(3))}`;
-  const fix = 'Set the current density instead.';
+  const fix = 'Set W and ID instead.';
   // gm/ID turns back here, so there is no slope to tell.
   if (inverse <= 0) return `${at}, several widths fit. ${fix}`;
   const percent = 1 / inverse;

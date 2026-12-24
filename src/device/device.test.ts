@@ -1220,7 +1220,7 @@ describe('sizeDevice where gm/ID hardly sets W', () => {
   it('says how much W changes for 1 % more gm/ID, however gm/ID is given', () => {
     const at = sizeDevice({ table, L, id, gm_id: 28 });
     expect(at.warnings).toEqual([
-      'At gm/ID 28, 1\u00a0% more gm/ID makes W 33\u00a0% larger. Set the current density instead.',
+      'At gm/ID 28, 1\u00a0% more gm/ID makes W 33\u00a0% larger. Set W and ID instead.',
     ]);
     const W = (gm_id: number): number => sizeDevice({ table, L, id, gm_id }).W;
     expect((100 * (W(28.028) - W(27.972))) / W(28) / 0.2).toBeCloseTo(33, 0);
@@ -1252,7 +1252,7 @@ describe('sizeDevice where gm/ID hardly sets W', () => {
     const short = leaky.grid.axes[0].values[0];
     const [, top] = gmIdRange(leaky, short);
     expect(sizeDevice({ table: leaky, L: short, id, gm_id: top }).warnings).toEqual([
-      'At gm/ID 28.8, several widths fit. Set the current density instead.',
+      'At gm/ID 28.8, several widths fit. Set W and ID instead.',
     ]);
     const folded = sizeDevice({ table: foldedDemo(), L, id, gm_id: 22.2 }).warnings;
     expect(folded).toHaveLength(1);

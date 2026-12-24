@@ -51,7 +51,7 @@ describe('the names that a chart expression can read', () => {
 
   it('answer gm2, which other texts call the slope of gm, with the name of that slope', () => {
     const gm2 = viewerNames(table, 'vgs').find((n) => n.name === 'gm2');
-    expect(gm2?.unavailable).toBe('gm2 is not defined, and dgm is the slope of gm along V_GS');
+    expect(gm2?.unavailable).toBe('gm2 is not defined. The slope of gm along V_GS is dgm');
   });
 
   it('say what a function gives, for each one that can be called on a column', () => {

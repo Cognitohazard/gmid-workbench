@@ -63,7 +63,7 @@ export function viewerNames(table: DeviceTable, sweep: string): TypedName[] {
   if (!out.has('gm2'))
     out.set('gm2', {
       name: 'gm2',
-      unavailable: 'gm2 is not defined, and dgm is the slope of gm along V_GS',
+      unavailable: 'gm2 is not defined. The slope of gm along V_GS is dgm',
     });
   for (const name of axes)
     if (!out.has(name))

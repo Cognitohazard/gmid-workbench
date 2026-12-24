@@ -69,8 +69,10 @@ export interface SlopeEnd {
   readonly at: number;
 }
 
-/** The end of the vgs sweep of a stored grid to which `vgs` is too close for a slope of gm. */
+/** The end of the vgs sweep of a stored grid to which `vgs` is too close for a slope of gm that the
+ *  read calculates. */
 export function slopeEnd(grid: Grid, vgs: number): SlopeEnd | undefined {
+  if (!slopesGiven(grid).length) return undefined;
   const { values } = grid.axes.find((a) => a.name === 'vgs')!;
   const sides = sidesOf(values);
   const inside = values.filter((_, k) => sides[k]);

@@ -83,7 +83,7 @@ test('each mistake says what is wrong, and a button corrects it', async ({ page 
     ['2 gm/id', 'A * is missing.', ['add it'], '2*gm/id'],
     ['gmm/id', 'gmm is not defined.', ['use gm'], 'gm/id'],
     ['gain*gm', 'gain is not defined.', []],
-    ['gm2/gm', 'gm2 is not defined, and dgm is the slope of gm along V_GS.', []],
+    ['gm2/gm', 'gm2 is not defined. The slope of gm along V_GS is dgm.', []],
     ['20*log(av0)', 'log has two meanings.', ['use log10', 'use ln'], '20*log10(av0)'],
     [
       'gm*ro || 10k',

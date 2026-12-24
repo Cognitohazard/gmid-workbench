@@ -2333,7 +2333,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
                   t`The table of ${d.by ? itemName(d.by) : subject} holds no column for ${nm(d.name)}.`,
                 ]
               : d.notFinite?.length
-                ? noNumberLines(given, d.notFinite, d.slopeEnd)
+                ? [readsNoNumber(given, d.notFinite, d.slopeEnd)]
                 : d.operation
                   ? [operationLine(given, d.operation)]
                   : []),
@@ -2475,7 +2475,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     case 'illegal-pair':
       return [head, t`The two quantities bound on the device do not determine its size.`];
     case 'not-finite':
-      if (d.notFinite?.length) return [head, ...noNumberLines(subject, d.notFinite, d.slopeEnd)];
+      if (d.notFinite?.length) return [head, readsNoNumber(subject, d.notFinite, d.slopeEnd)];
       return [head, ...(d.operation ? [operationLine(subject, d.operation)] : [])];
   }
 }
@@ -2497,21 +2497,20 @@ const syntaxLines = (subject: Line, s: CannotEvaluateData['syntax']): Line[] => 
   ];
 };
 
-/** The names an expression reads that have no number themselves, and the end of the table that leaves a
+/** The names an expression reads that have no number themselves, with the end of the table that leaves a
  *  slope of gm without one. */
-const noNumberLines = (
+const readsNoNumber = (
   subject: Line,
   names: readonly string[],
   end: CannotEvaluateData['slopeEnd'],
-): Line[] => [
-  t`${subject} reads ${andLines(names.map((n) => nameText(n)))}, which ${names.length > 1 ? 'give' : 'gives'} no number.`,
-  ...(end
-    ? [
-        t`${capitalized(partName(end.device))} has a ${quantityWords('vgs').one} of ${quantityText(end.vgs, 'V')}, and table ${nm(end.table)} ${end.end === 'high' ? 'ends' : 'starts'} at ${quantityText(end.at, 'V')}.`,
-        t`A slope of gm needs a stored point on each side.`,
-      ]
-    : []),
-];
+): Line => {
+  const read = t`${subject} reads ${andLines(names.map((n) => nameText(n)))}`;
+  if (!end) return t`${read}, which ${names.length > 1 ? 'give' : 'gives'} no number.`;
+  const vgs = quantityWords('vgs').one;
+  const at = quantityText(end.vgs, 'V');
+  const whose = end.device ? t`its ${vgs} of ${at}` : t`the ${vgs} of ${partName('')}, ${at},`;
+  return t`${read}, and ${whose} is too close to the ${end.end === 'high' ? 'end' : 'start'} of table ${nm(end.table)} at ${quantityText(end.at, 'V')}.`;
+};
 
 /** The table to load where a device is too close to an end of its own for a slope of gm. */
 const slopeEndFix = (d: NonNullable<CannotEvaluateData['slopeEnd']>): Line =>

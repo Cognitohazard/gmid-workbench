@@ -71,8 +71,8 @@ describe('a distortion equation', () => {
 
   it('has no number at an end of the table, and the message names the table and the end', () => {
     for (const [vgs, at, end, beyond] of [
-      ['1.19', '1.19\u00a0V', 'ends at 1.2\u00a0V', 'above 1.2\u00a0V'],
-      ['0.005', '5\u00a0mV', 'starts at 0\u00a0V', 'below 0\u00a0V'],
+      ['1.19', '1.19\u00a0V', 'end of table nch at 1.2\u00a0V', 'above 1.2\u00a0V'],
+      ['0.005', '5\u00a0mV', 'start of table nch at 0\u00a0V', 'below 0\u00a0V'],
     ]) {
       const res = runSheet(sheet({ W: '1e-6', vgs }, 'HD3', hd3), nch);
       expect(res.values.HD3).toBeUndefined();
@@ -80,9 +80,7 @@ describe('a distortion equation', () => {
       const { lines, fix } = describeItem(item);
       expect(lines).toEqual([
         'HD3 gives no number.',
-        'HD3 reads d2gm of transistor M1, which gives no number.',
-        `Transistor M1 has a gate-source voltage of ${at}, and table nch ${end}.`,
-        'A slope of gm needs a stored point on each side.',
+        `HD3 reads d2gm of transistor M1, and its gate-source voltage of ${at} is too close to the ${end}.`,
       ]);
       expect(lineText(fix!)).toBe(
         `Load a table of transistor M1 that holds a gate-source voltage ${beyond}.`,
