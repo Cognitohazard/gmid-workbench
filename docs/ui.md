@@ -19,7 +19,7 @@ for each loaded [condition](terms.md#condition) of the selected device, for exam
 loaded tables. The third row holds the tabs of the views.
 
 The app has three views. The Viewer sizes one transistor from any two quantities that you give, and it
-shows the charts of its table beside the fields. The Sheets view shows one sheet. A sheet is a design that the
+shows the charts of its table beside the fields. It can also show a transistor of an open sheet. The Sheets view shows one sheet. A sheet is a design that the
 designer writes as equations and choices, and the engine evaluates it from the tables. The Picker
 searches the library of sheets for a circuit that meets your specification.
 
@@ -596,8 +596,12 @@ these groups:
   operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
-A name opens the form with the connections of its part, and the cursor returns to the name when the form
-closes. Undo takes back each change of the sheet.
+The name of a transistor opens [its curves in the Viewer](#a-transistor-of-a-sheet-in-the-viewer). The
+`⋯` beside it opens the form with its name, its connections and its table. The two are apart, because
+you look at curves often and change a connection rarely. The name of a node, a component or a value from
+outside opens its form. The cursor returns to the button when the form closes. Where a transistor has a
+connection or a table left to set, the line under the title leads to its form. Undo takes back each
+change of the sheet.
 
 A field has one of three states, and one function decides it for every group (`stateOf` in
 `filerows.ts`):
@@ -973,6 +977,45 @@ Above the row of the fields and the charts is a row with the device selector, th
 the Charts menu (`.viewbar` in `App.svelte`). The menu holds what is common to all charts, which is the
 axis that they run along (`Sweep`), the tabs and the panels.
 
+### A transistor of a sheet in the Viewer
+
+The Viewer shows any transistor of an open sheet that has its circuit (`sheetviewer.svelte.ts`). A click
+on its name in the Design tab opens it, and the list `Transistor` above the charts names the others. With
+`none`, the Viewer shows the device that the header selects. Transistors with the same length and nearly
+the same gm/ID, such as a pair, are one entry, for example `M1, M2 · 5T OTA`. Its voltages are those of
+the first transistor.
+
+**The numbers are those of the sheet.** The table, its condition, V_DS and V_SB come from the result of
+the sheet, and the charts are held there. The point then lies on the curve, because both are one read of
+the table. The device that the header selects stays as it is, because a change of it would change the
+sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
+`SheetPanel.svelte`), so you see what a change does to the requirements.
+
+**Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
+names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
+fields are those of the sheet, so they take the same expressions and give the same messages.
+
+**The feasible range of each choice stands under its field, as in the Sensitivity tab.** A click on the
+hatched bar starts the search, and the two places share the result. On the charts, a wide band in the
+accent colour covers the part of the curve that is feasible for gm/ID. An upright mark through the point
+covers the values that the chart gives over the feasible lengths, at the present gm/ID. It is in ink,
+because the accent colour belongs to the present length. A key below the charts names the two marks while
+they show.
+
+**You can move the point along its curve.** gm/ID moves in steps of 0.1 S/A, and the numbers in the
+fields follow. The sheet is calculated when you release the point, so its line and its numbers change
+then. The arrow keys move the point by 0.1 S/A, and with Shift by 1 S/A. Escape puts it back. A click on
+another curve gives the transistor that length, and the line under the chart says so while you point at
+the curve. Each move is one change of the sheet, and `undo` above the charts takes it back. Where the change
+before is the import of the sheet, this `undo` is off, because it would close the sheet.
+
+A transistor without a size has its fields, and its charts have no point. A note says which voltages the
+charts are held at. A transistor without a table has no charts. Its page then leads to `Load tables` and to
+its form in the sheet.
+
+On a phone the line of the sheet stands between the list and the links, and the fields come before the
+charts.
+
 ### Viewer charts
 
 **One row of switches above the charts chooses the other lengths.** The choice is one for all charts of
@@ -991,6 +1034,9 @@ quantity opens the list of quantities. A click on the unit changes the scale, an
 `log`. The unit of the X axis does the same. The menu `•••` holds the title of the chart with the slice
 that it is read at, the X axis, the family, the tables to overlay, the exports, the table view and the
 removal of the chart.
+
+**What the pointer reads lies over the place below the chart** (`.read` in `Panel.svelte`). It takes no
+room of its own, so the curves hold still while you aim at one.
 
 A family is the set of curves that one swept axis gives, for example one curve for each channel
 length. A family that is not the length has its own buttons on its chart. Its curves have four places,
@@ -1233,7 +1279,8 @@ the row leads to the equation or the field that gives the result.
 
 **A click on a name puts it into the line that has the cursor.** This holds for the name of a
 transistor, a node and a component. After a transistor and its dot, the list opens with the quantities.
-Without a cursor in a line, a click on the name opens the form of that part.
+Without a cursor in a line, a click on the name of a transistor opens its curves, and a click on one of
+the others opens the form of that part.
 
 In the list, each name has its value in the design at the right. Without a value, the place is hatched.
 The list offers `headroom` only on a requirement line. These messages occur only in a line of a sheet:

@@ -1,16 +1,26 @@
 <script lang="ts">
   // The fields of the Viewer: the operating point and the size of one transistor, what follows from
-  // them, and its noise and matching. The numbers come from sizing.svelte.ts.
-  import { formatQuantity } from '@gmid/mostab-core';
+  // them, and its noise and matching. The numbers come from sizing.svelte.ts. A transistor of a sheet has
+  // the numbers of the sheet. It has a field for each choice of the designer, and each other value says
+  // what sets it.
+  import { feasibleText, formatQuantity, paramLabelOf } from '@gmid/mostab-core';
+  import { limitsOf, spokenRange } from './choicerange';
+  import { GM_ID, LENGTH_AXIS, SWEEP_AXIS } from './dashboard';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
+  import FeasibleBar from './FeasibleBar.svelte';
+  import FileField from './FileField.svelte';
+  import FileMessage from './FileMessage.svelte';
   import Help from './Help.svelte';
   import ReaderMark from './ReaderMark.svelte';
+  import LimitName from './LimitName.svelte';
   import { fieldMark, fieldText } from './eng';
   import { typeset } from './errortext';
   import { copyText } from './export';
+  import { markOf, noValueWords } from './filerows';
   import { CONTROL_HELP } from './help';
-  import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
+  import { axisUnit, markNames, qLabel, qPlain, unavailableNames } from './labels';
+  import type { ViewedPoint } from './sheetviewer.svelte';
   import {
     ABETA_UNIT,
     AVTH_UNIT,
@@ -24,7 +34,7 @@
     type Sizing,
   } from './sizing.svelte';
 
-  let { sizing }: { sizing: Sizing } = $props();
+  let { sizing, point }: { sizing: Sizing; point: ViewedPoint } = $props();
 
   /** What an empty field shows: an example with its prefix, where the prefix is the usual form. */
   const EXAMPLE: Record<BindKey, string> = {
@@ -56,6 +66,34 @@
   const fcoReason = $derived(reasonOf(sizing.fco, 'Hz'));
   const bandReason = $derived(reasonOf(sizing.flo, 'Hz') ?? reasonOf(sizing.fhi, 'Hz'));
   let copied = $state(false);
+
+  // ── A transistor of a sheet.
+  const sheet = $derived(point.now?.sheet);
+  const entry = $derived(point.now?.transistor);
+  /** The quantity beside the length that the sheet states, such as gm/ID or V*. */
+  const stated = $derived(entry?.row.setBy.map((s) => s.quantity) ?? []);
+  const isOf = (q: string): boolean => ['vstar', 'ft'].includes(q) && stated.includes(q);
+  const pointRows = $derived([
+    ...stated.filter(isOf),
+    GM_ID,
+    LENGTH_AXIS,
+    ...Object.keys(point.bias ?? {}),
+  ]);
+  const followRows = $derived(
+    [SWEEP_AXIS, ...(hasVdsat ? ['vdsat'] : []), 'gm', 'ft', 'gm_gds', 'id_w'].filter(
+      (q) => !isOf(q),
+    ),
+  );
+  const OF_SHEET: Record<string, string> = { l: 'm', vdsat: 'V', id_w: 'A/m', vstar: 'V' };
+  const unitOf = (q: string): string => OF_SHEET[q] ?? BIND_UNIT[q as BindKey] ?? axisUnit(q);
+  /** The number of a value. While the sheet is calculated, what follows from the point is read from the
+   *  table at the new point. */
+  const numberOf = (q: string): number | undefined => {
+    const follows = q === 'W' || followRows.includes(q);
+    if (point.isPending && follows) return sizing.valueOf(q);
+    return point.numberOf(q) ?? (follows ? sizing.valueOf(q) : undefined);
+  };
+  const isChosen = (q: string): boolean => point.valueOf(q).field !== undefined;
 </script>
 
 <!-- What is said about one value, under its row. -->
@@ -179,108 +217,239 @@
   {#if mark?.open}<dd class="why"><ErrorReason {mark} /></dd>{/if}
 {/snippet}
 
+<!-- A value of a transistor of a sheet: a field for a choice, with its feasible range, else the number. A
+     click on the number leads to what sets it. -->
+{#snippet ofSheet(q: string)}
+  {@const { host, values } = sheet!}
+  {@const { field, number, choice, setBy, to } = point.valueOf(q)}
+  {@const value = values.valueFor(`${entry!.row.name}.${q}`)}
+  <div class="row" class:pending={point.isPending} data-of={q}>
+    <span
+      >{@html qLabel(
+        q,
+      )}{#if q === 'W' && r && (!r.feasible || r.tooNarrow)}{@render verdict()}{/if}</span
+    >
+    {#if field}
+      <span class="choice"
+        ><FileField
+          view={q === GM_ID && point.tried !== undefined
+            ? { ...field, text: fieldText(point.tried, '1/V') }
+            : field}
+          isWrong={host.rows!.messages.has(field.id)}
+          onType={(text) => host.type(field.path, text)}
+        /></span
+      >
+    {:else}
+      {@const v = numberOf(q)}
+      {@const mark = point.isPending ? undefined : markOf(value)}
+      <span class="fld"
+        ><button
+          type="button"
+          class="set"
+          class:own={q === 'W'}
+          title={v === undefined ? `${setBy}, and it is ${noValueWords(value)}.` : `${setBy}.`}
+          onclick={() => sheet!.goTo(to)}
+          >{#if v === undefined}<span class="hatch"></span>{:else}{fieldText(
+              v,
+              q === GM_ID ? '1/V' : unitOf(q),
+            )}{/if}</button
+        ><ErrorMark {mark} about={qPlain(q)} /></span
+      >
+    {/if}
+    <span class="u">{unitOf(q)}</span>
+  </div>
+  {#if field}
+    {@const message = host.rows!.messages.get(field.id)}
+    {#if message?.html}<FileMessage {message} onMake={(change) => void host.make(change)} />{/if}
+    {#if choice && number !== undefined}
+      {@render reach(choice, (q === GM_ID ? point.tried : undefined) ?? number)}
+    {/if}
+  {:else if !point.isPending}<ErrorReason mark={markOf(value)} />{/if}
+{/snippet}
+
+<!-- The feasible range of a choice, as the Sensitivity tab of the sheet has it. -->
+{#snippet reach(name: string, value: number)}
+  {@const { choices, host, limitOf } = sheet!}
+  {@const lines = host.counted!.lines}
+  {@const label = paramLabelOf(lines, name)}
+  {@const range = choices.range(name)}
+  {@const p = lines.params.find((q) => q.name === name)!}
+  {@const hasNone = choices.searched?.has(name) === false}
+  {@const text = range ? feasibleText(range, p) : hasNone ? 'no range given' : ''}
+  {@const { low, high } = limitsOf(range)}
+  <div class="reach" data-reach={name}>
+    <FeasibleBar
+      spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
+      {value}
+      typed
+      searched={choices.searched?.get(name)}
+      {range}
+      ask={choices.ready && !range && !hasNone && !choices.isAsked(name)
+        ? `find the range of ${label}`
+        : undefined}
+      onAsk={() => choices.find([name])}
+    />
+    <div class="ends">
+      <span
+        >{#if low}<LimitName words={limitOf(low)} side="low" />{/if}</span
+      >
+      <span class="between" data-range={name}
+        >{#if choices.isAsked(name)}finding…
+          <button type="button" class="stop" onclick={choices.stop}>stop</button
+          >{:else}{text}{/if}</span
+      >
+      <span
+        >{#if high}<LimitName words={limitOf(high)} side="high" />{/if}</span
+      >
+    </div>
+  </div>
+{/snippet}
+
 <aside class="sizing" aria-label="Operating point and size">
-  <section>
-    <h3>
-      Operating point <span class="x">· your choice</span>
-      <Help text={CONTROL_HELP.bindPoint} />
-    </h3>
-    {@render bindField('gm_id')}
-    <!-- The ceiling matters only where the point lies above it. -->
-    {#if r && !r.feasible}
-      <p class="said bad" data-ceiling>
-        g<sub>m</sub>/I<sub>D</sub> = {formatQuantity(r.gm_id)} is above the table’s ceiling of {formatQuantity(
-          r.ceiling,
-        )} at this length.
-      </p>
-    {/if}
-    {@render notesAt('gm_id')}
-    {#if hasLength}
-      <div class="row" data-length>
-        <label for="sz-L">L</label>
-        <span class="fld"
-          ><input
-            id="sz-L"
-            use:fieldMark={sizing.L}
-            value={fieldText(sizing.L, 'm')}
-            spellcheck="false"
-            onchange={(e) => sizing.commitL(e.currentTarget)}
-          /></span
-        >
-        <span class="u">m</span>
-      </div>
-      {#if sizing.lNote}{@render note(sizing.lNote, 'L')}{/if}
-    {/if}
-    {#each Object.entries(sizing.fixed) as [axis, v] (axis)}
-      {@const beyond = sizing.biasNote(axis)}
-      <div class="row" data-bias={axis}>
-        <label for="sz-bias-{axis}" title={CONTROL_HELP.bias}>{@html qLabel(axis)}</label>
-        <span class="fld"
-          ><input
-            id="sz-bias-{axis}"
-            use:fieldMark={v}
-            value={fieldText(v, axisUnit(axis))}
-            spellcheck="false"
-            onchange={(e) => sizing.commitBias(axis, e.currentTarget)}
-          /></span
-        >
-        <span class="u">{axisUnit(axis)}</span>
-      </div>
-      {#if beyond}{@render note(marked(beyond, axis), axis)}{/if}
-    {/each}
-  </section>
-
-  <section>
-    <h3>
-      Size <span class="x">· set by your target</span>
-      <Help text={CONTROL_HELP.bindSize} />
-    </h3>
-    {@render bindField('id')}
-    {@render bindField('W')}
-    {@render notesAt('W')}
-    {#if sizing.err}
-      <p class="said bad" data-no-size>{@html marked(sizing.err)}</p>
-      {@render fix()}
-    {/if}
-    {#if sizing.copies}
-      {@const c = sizing.copies}
-      <p class="said quiet" data-copies>
-        {c.m} × {formatQuantity(c.each, 'm')} in parallel, each {c.pctText} vs table W
-        <Help text={CONTROL_HELP.copies} />
-      </p>
-    {/if}
-    <p class="said quiet" data-pair>
-      {#if sizing.typed.length === 0}
-        Type any two: an operating point and a size, or two of either.
-      {:else if sizing.typed.length === 1}
-        You set <b>{@html qLabel(sizing.typed[0])}</b>. Type one more.
-      {:else if sizing.typed.length === 2}
-        You set <b>{@html qLabel(sizing.typed[0])}</b> and
-        <b>{@html qLabel(sizing.typed[1])}</b>.
-      {:else}
-        You set {sizing.typed.length}:
-        <b>{@html sizing.typed.map((k) => qLabel(k)).join(', ')}</b>. Release all but two.
+  {#if sheet && entry}
+    {@const { row, scaled } = entry}
+    <section>
+      <h3>
+        Operating point {#if [GM_ID, LENGTH_AXIS].some(isChosen)}<span class="x">· your choice</span
+          >{/if}
+      </h3>
+      {#each pointRows as q (q)}{@render ofSheet(q)}{/each}
+      {#if !point.isSized}
+        <p class="said quiet" data-default-bias>
+          {row.name} has no size yet, so the curves are at {Object.entries(point.bias ?? {})
+            .map(([axis, v]) => `${qPlain(axis)} = ${formatQuantity(v, axisUnit(axis))}`)
+            .join(' and ')}.
+        </p>
       {/if}
-    </p>
-  </section>
+    </section>
+    <section>
+      <h3>
+        Size {#if !['id', 'W'].some(isChosen)}<span class="x">· set by your target</span>{/if}
+      </h3>
+      {@render ofSheet('id')}
+      {@render ofSheet('W')}
+      {#if !point.isPending}
+        {@render notesAt('W')}
+        {#each scaled as name (name)}
+          {@const v = point.numberOf('W', name)}
+          {#if v !== undefined}<p class="said quiet" data-scaled={name}>
+              W of {name} is {formatQuantity(v, 'm')}.
+            </p>{/if}
+        {/each}
+      {/if}
+    </section>
+    <section>
+      <h3>At this point <span class="x">{@render sheet.tableError()}</span></h3>
+      {#each followRows as q (q)}{@render ofSheet(q)}{/each}
+      {#if !point.isPending}
+        {@render notesAt('ft')}
+        {@render notesAt('gm_gds')}
+        {@render notesAt('point')}
+      {/if}
+    </section>
+  {:else}
+    <section>
+      <h3>
+        Operating point <span class="x">· your choice</span>
+        <Help text={CONTROL_HELP.bindPoint} />
+      </h3>
+      {@render bindField('gm_id')}
+      <!-- The ceiling matters only where the point lies above it. -->
+      {#if r && !r.feasible}
+        <p class="said bad" data-ceiling>
+          g<sub>m</sub>/I<sub>D</sub> = {formatQuantity(r.gm_id)} is above the table’s ceiling of {formatQuantity(
+            r.ceiling,
+          )} at this length.
+        </p>
+      {/if}
+      {@render notesAt('gm_id')}
+      {#if hasLength}
+        <div class="row" data-length>
+          <label for="sz-L">L</label>
+          <span class="fld"
+            ><input
+              id="sz-L"
+              use:fieldMark={sizing.L}
+              value={fieldText(sizing.L, 'm')}
+              spellcheck="false"
+              onchange={(e) => sizing.commitL(e.currentTarget)}
+            /></span
+          >
+          <span class="u">m</span>
+        </div>
+        {#if sizing.lNote}{@render note(sizing.lNote, 'L')}{/if}
+      {/if}
+      {#each Object.entries(sizing.fixed) as [axis, v] (axis)}
+        {@const beyond = sizing.biasNote(axis)}
+        <div class="row" data-bias={axis}>
+          <label for="sz-bias-{axis}" title={CONTROL_HELP.bias}>{@html qLabel(axis)}</label>
+          <span class="fld"
+            ><input
+              id="sz-bias-{axis}"
+              use:fieldMark={v}
+              value={fieldText(v, axisUnit(axis))}
+              spellcheck="false"
+              onchange={(e) => sizing.commitBias(axis, e.currentTarget)}
+            /></span
+          >
+          <span class="u">{axisUnit(axis)}</span>
+        </div>
+        {#if beyond}{@render note(marked(beyond, axis), axis)}{/if}
+      {/each}
+    </section>
 
-  <section>
-    <h3>At this point</h3>
-    {@render outField(qLabel('vgs'), 'V', r?.vgs, 'vgs')}
-    {#if hasVdsat}
-      {@render outField(qLabel('vdsat'), 'V', sizing.valueOf('vdsat'), 'vdsat')}
-    {/if}
-    {@render bindField('gm')}
-    {@render bindField('ft')}
-    {@render notesAt('ft')}
-    {@render bindField('gm_gds')}
-    {@render notesAt('gm_gds')}
-    {@render outField(qLabel('id_w'), 'A/m', sizing.valueOf('id_w'), 'id_w')}
-    {@render notesAt('point')}
-    {#each sizing.errorNotes as n (n)}
-      <p class="said quiet" data-table-error-note>{@html typeset(n)}</p>
-    {/each}
-  </section>
+    <section>
+      <h3>
+        Size <span class="x">· set by your target</span>
+        <Help text={CONTROL_HELP.bindSize} />
+      </h3>
+      {@render bindField('id')}
+      {@render bindField('W')}
+      {@render notesAt('W')}
+      {#if sizing.err}
+        <p class="said bad" data-no-size>{@html marked(sizing.err)}</p>
+        {@render fix()}
+      {/if}
+      {#if sizing.copies}
+        {@const c = sizing.copies}
+        <p class="said quiet" data-copies>
+          {c.m} × {formatQuantity(c.each, 'm')} in parallel, each {c.pctText} vs table W
+          <Help text={CONTROL_HELP.copies} />
+        </p>
+      {/if}
+      <p class="said quiet" data-pair>
+        {#if sizing.typed.length === 0}
+          Type any two: an operating point and a size, or two of either.
+        {:else if sizing.typed.length === 1}
+          You set <b>{@html qLabel(sizing.typed[0])}</b>. Type one more.
+        {:else if sizing.typed.length === 2}
+          You set <b>{@html qLabel(sizing.typed[0])}</b> and
+          <b>{@html qLabel(sizing.typed[1])}</b>.
+        {:else}
+          You set {sizing.typed.length}:
+          <b>{@html sizing.typed.map((k) => qLabel(k)).join(', ')}</b>. Release all but two.
+        {/if}
+      </p>
+    </section>
+
+    <section>
+      <h3>At this point</h3>
+      {@render outField(qLabel('vgs'), 'V', r?.vgs, 'vgs')}
+      {#if hasVdsat}
+        {@render outField(qLabel('vdsat'), 'V', sizing.valueOf('vdsat'), 'vdsat')}
+      {/if}
+      {@render bindField('gm')}
+      {@render bindField('ft')}
+      {@render notesAt('ft')}
+      {@render bindField('gm_gds')}
+      {@render notesAt('gm_gds')}
+      {@render outField(qLabel('id_w'), 'A/m', sizing.valueOf('id_w'), 'id_w')}
+      {@render notesAt('point')}
+      {#each sizing.errorNotes as n (n)}
+        <p class="said quiet" data-table-error-note>{@html typeset(n)}</p>
+      {/each}
+    </section>
+  {/if}
 
   <!-- The coefficients belong to the device and the process, so they can be typed before a size exists. -->
   <details class="fold" data-noise>
@@ -417,7 +586,7 @@
     {/if}
   </details>
 
-  {#if r}
+  {#if r && !sheet}
     <button
       class="btn copy"
       onclick={() => copyText(sizing.report(), (on) => (copied = on))}
@@ -496,6 +665,65 @@
   }
   .row .fld.out input {
     border-color: var(--near);
+  }
+  /* A value that the sheet sets, with no edge, as a value that the tool works out. */
+  .set {
+    width: 100%;
+    height: var(--h-field);
+    padding: 0 0.375rem;
+    border: 0;
+    border-radius: var(--r-field);
+    background: var(--sunk);
+    font: var(--t-value);
+    font-size: calc(0.8125rem * var(--text-scale));
+    text-align: right;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .set.own {
+    font-weight: 700;
+  }
+  .set:hover {
+    color: var(--accent);
+  }
+  .choice {
+    --field-width: 100%;
+  }
+  .choice > :global(.box) {
+    display: block;
+  }
+  .choice :global(input) {
+    text-align: right;
+  }
+  .pending .set {
+    color: var(--muted);
+  }
+  /* The feasible range stands under its field, as wide as the field. A mark at an end of the bar is half
+     outside. */
+  .reach {
+    margin: 0 calc(var(--unit) + var(--end)) var(--s-1) var(--name);
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .reach > :global(.fbar) {
+    margin: 0 -0.5rem;
+  }
+  .ends {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: var(--s-1);
+    min-height: 1rem;
+  }
+  .ends > :last-child {
+    text-align: right;
+  }
+  .stop {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--accent);
+    cursor: pointer;
   }
   /* The table error stands inside the field, at the end that the value leaves free. */
   .row .fld :global(.terr) {

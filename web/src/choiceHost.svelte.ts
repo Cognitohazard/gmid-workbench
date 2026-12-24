@@ -57,6 +57,8 @@ export interface ChoiceHost {
   range(name: string): FeasibleRange | undefined;
   /** Whether a feasible range is being calculated. */
   readonly finding: boolean;
+  /** Whether the range of this choice is asked for and not there yet. */
+  isAsked(name: string): boolean;
   /** Calculate the ranges of these choices, before any that still waits. */
   find(names: readonly string[]): void;
   stop(): void;
@@ -193,6 +195,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     get finding() {
       return waiting.length > 0;
     },
+    isAsked: (name) => waiting.includes(name),
     find: (names) => {
       if (!question) return;
       o.answered('feasible');

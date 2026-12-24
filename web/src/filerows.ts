@@ -1286,6 +1286,27 @@ export interface SetByOption {
   readonly givenHtml?: string;
 }
 
+/** The statements that a number for the quantity `q` of a transistor would disagree with, because they give
+ *  it already. */
+function conflictWith(
+  file: FileSheet,
+  { path, name }: Pick<TransistorRow, 'path' | 'name'>,
+  q: string,
+): StatementCount['tooMany'][number] | undefined {
+  const last = { sheet: '', list: 'transistors', name, key: q } as const;
+  const { lines } = sheetFile.readSheet(sheetFile.withEntry(file, [...path, q], 1));
+  return (
+    lines &&
+    sheetFile
+      .countStatements(lines, { last })
+      .tooMany.find(({ statements: [first] }) => first.name === name && first.key === q)
+  );
+}
+
+/** The nodes whose current balance gives the drain current of a transistor that states none. */
+export const balancesOfCurrent = (file: FileSheet, row: TransistorRow): readonly string[] =>
+  conflictWith(file, row, 'id')?.balances ?? [];
+
 /** The quantities that can take the place of `quantity` in the row of a transistor, with the reason for
  *  each one that the sheet gives already. */
 export function setByOptions(
@@ -1296,14 +1317,7 @@ export function setByOptions(
   const without = sheetFile.withEntry(file, [...path, quantity], undefined);
   const others = SET_BY.filter((q) => q !== quantity && at(without, [...path, q]) === undefined);
   const options = [quantity, ...others].map((q): SetByOption => {
-    if (q === quantity) return { quantity: q };
-    const place = { sheet: '', list: 'transistors', name, key: q } as const;
-    const { lines } = sheetFile.readSheet(sheetFile.withEntry(without, [...path, q], 1));
-    const conflict =
-      lines &&
-      sheetFile
-        .countStatements(lines, { last: place })
-        .tooMany.find(({ statements: [first] }) => first.name === name && first.key === q);
+    const conflict = q === quantity ? undefined : conflictWith(without, { path, name }, q);
     if (!conflict) return { quantity: q };
     const fields = new Fields(file);
     const others = distinct(conflict.statements.slice(1).map((p) => itemOf(file, fields, p)));

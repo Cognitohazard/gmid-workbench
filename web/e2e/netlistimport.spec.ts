@@ -352,7 +352,7 @@ test('a table that is loaded after the import is the one of the transistors that
   await make(page).click();
   const form = async (): Promise<Locator> => {
     const row = sheet(page).locator('[data-row="transistors.0"]');
-    await row.getByRole('button', { name: 'M1', exact: true }).click();
+    await row.getByRole('button', { name: 'form of M1' }).click();
     return row.getByLabel('table');
   };
   await expect((await form()).locator('option:checked')).toHaveText('nch (not loaded)');

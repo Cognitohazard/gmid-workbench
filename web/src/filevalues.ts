@@ -54,6 +54,8 @@ export interface CalculatedFile {
 /** What the Design tab takes from a calculation. */
 export interface FileValues {
   readonly valueFor: ValueFor;
+  /** The number itself, in SI units. */
+  readonly numberOf: (name: string) => number | undefined;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
 }
@@ -69,6 +71,7 @@ export interface FoundValue {
 /** The Design tab of a sheet without a calculation. */
 export const NO_VALUES: FileValues = {
   valueFor: () => undefined,
+  numberOf: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
 };
@@ -251,7 +254,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  return { valueFor, resultFor, foundFor };
+  return { valueFor, numberOf, resultFor, foundFor };
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

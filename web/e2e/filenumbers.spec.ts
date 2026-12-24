@@ -1,20 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { test, expect, type Locator, type Page } from '@playwright/test';
-import { inPanel, OTA, type Opened } from './circuit';
-import { confirmImport, loadSheetFile, sheetTab } from './helpers';
+import { test, expect, type Locator } from '@playwright/test';
+import { N_TABLE, open, P_TABLE, table, whole } from './circuit';
+import { confirmImport, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.
-
-const FIXTURES = 'e2e/fixtures';
-const N = 'demo-coarse.mostab.csv';
-const P = 'pmos-demo-coarse.mostab.csv';
-
-const table = (name: string, change = (text: string): string => text) => ({
-  name,
-  mimeType: 'text/csv',
-  buffer: Buffer.from(change(readFileSync(`${FIXTURES}/${name}`, 'utf8'))),
-});
 
 /** A table with a column more, which holds one value. */
 const withColumn = (column: string, value: number) => (text: string) => {
@@ -47,41 +36,6 @@ const slow = (text: string): string => {
     .join('\n');
 };
 
-/** The OTA with every value, a gain and a requirement on it. */
-const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {
-  const { gain = 10, ...rest } = over;
-  const min = { name: 'Av_min', owner: 'spec', value: gain, unit: 'V/V', displayUnit: 'dB' };
-  return {
-    ...OTA,
-    params: [...OTA.params, min],
-    imposed: { ...OTA.imposed, vinn: 'V_vinp' },
-    equations: [
-      ...OTA.equations,
-      { name: 'Rout', expr: '1/(M2.gds + M4.gds)', unit: 'ohm' },
-      { name: 'Av', expr: 'M1.gm*Rout', unit: 'V/V' },
-    ],
-    checks: [
-      ...OTA.checks,
-      { id: 'av', label: 'Av', kind: 'critical', lhs: 'Av', op: '>=', rhs: 'Av_min' },
-    ],
-    ...rest,
-  };
-};
-
-async function open(
-  page: Page,
-  sheet: { title: string },
-  tables: ReturnType<typeof table>[] = [table(N), table(P)],
-): Promise<Opened> {
-  await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles(tables);
-  await confirmImport(page);
-  await loadSheetFile(page, sheet);
-  const opened = inPanel(page);
-  await expect(opened.design).toBeVisible();
-  return opened;
-}
-
 test('a complete sheet has its verdict and each number in the row of its part', async ({
   page,
 }) => {
@@ -106,7 +60,7 @@ test('a complete sheet has its verdict and each number in the row of its part', 
 test('without a table, the line names it and each cell says what it waits for', async ({
   page,
 }) => {
-  const { line, row } = await open(page, whole(), [table(N)]);
+  const { line, row } = await open(page, whole(), [table(N_TABLE)]);
   await expect(line).toContainText('Undetermined at tt · no p-channel table');
   await expect(line.locator('[data-load-missing]')).toHaveAttribute('title', /M3 and M4/);
   // The current mirror of the tail needs no p-channel transistor.
@@ -164,12 +118,14 @@ test('an equation reads a column that only the table of its transistor has', asy
   const sheet = whole({
     equations: [...whole().equations, { name: 'x', expr: 'M1.rg*2', unit: 'ohm' }],
   });
-  const { line, design, row, panel } = await open(page, sheet, [table(P)]);
+  const { line, design, row, panel } = await open(page, sheet, [table(P_TABLE)]);
   await expect(line).toContainText('no n-channel table');
   await expect(line).not.toContainText('to correct');
   await expect(row('equations.3').getByRole('img')).toHaveAttribute('title', /^waits for /);
 
-  await page.locator('.load input[type=file]').setInputFiles([table(N, withColumn('RG', 120))]);
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([table(N_TABLE, withColumn('RG', 120))]);
   await confirmImport(page);
   await expect(row('equations.3')).toContainText('240 Ω');
   await expect(line).toContainText('Feasible at tt');
@@ -231,7 +187,7 @@ test('the corners of a range stand below the equations, with the voltages found 
 });
 
 test('a requirement that fails at another condition shows its value there', async ({ page }) => {
-  const tables = [table(N), table(N, slow), table(P), table(P, slow)];
+  const tables = [table(N_TABLE), table(N_TABLE, slow), table(P_TABLE), table(P_TABLE, slow)];
   const { line, row, design, panel } = await open(page, whole({ gain: 15 }), tables);
   await expect(line).toContainText('Feasible at tt');
   await design.getByRole('button', { name: /^all conditions/ }).click();

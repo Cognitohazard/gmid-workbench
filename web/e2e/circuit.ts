@@ -1,4 +1,6 @@
-import type { Locator, Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { expect, type Locator, type Page } from '@playwright/test';
+import { confirmImport, loadSheetFile } from './helpers';
 
 // A sheet with its circuit, and its parts in the panel.
 
@@ -82,3 +84,49 @@ export const inPanel = (page: Page): Opened => {
     },
   };
 };
+
+export const N_TABLE = 'demo-coarse.mostab.csv';
+export const P_TABLE = 'pmos-demo-coarse.mostab.csv';
+
+/** A table of the fixtures as a file, with a change of its text. */
+export const table = (name: string, change = (text: string): string => text) => ({
+  name,
+  mimeType: 'text/csv',
+  buffer: Buffer.from(change(readFileSync(`e2e/fixtures/${name}`, 'utf8'))),
+});
+
+/** The OTA with every value, a gain and a requirement on it. */
+export const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {
+  const { gain = 10, ...rest } = over;
+  const min = { name: 'Av_min', owner: 'spec', value: gain, unit: 'V/V', displayUnit: 'dB' };
+  return {
+    ...OTA,
+    params: [...OTA.params, min],
+    imposed: { ...OTA.imposed, vinn: 'V_vinp' },
+    equations: [
+      ...OTA.equations,
+      { name: 'Rout', expr: '1/(M2.gds + M4.gds)', unit: 'ohm' },
+      { name: 'Av', expr: 'M1.gm*Rout', unit: 'V/V' },
+    ],
+    checks: [
+      ...OTA.checks,
+      { id: 'av', label: 'Av', kind: 'critical', lhs: 'Av', op: '>=', rhs: 'Av_min' },
+    ],
+    ...rest,
+  };
+};
+
+/** Opens a sheet file beside its tables. */
+export async function open(
+  page: Page,
+  sheet: { title: string },
+  tables: ReturnType<typeof table>[] = [table(N_TABLE), table(P_TABLE)],
+): Promise<Opened> {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles(tables);
+  await confirmImport(page);
+  await loadSheetFile(page, sheet);
+  const opened = inPanel(page);
+  await expect(opened.design).toBeVisible();
+  return opened;
+}

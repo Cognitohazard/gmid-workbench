@@ -39,7 +39,8 @@
     type Marker,
   } from './chart';
   import ReaderMark from './ReaderMark.svelte';
-  import ChartBox from './ChartBox.svelte';
+  import ChartBox, { type PointMove } from './ChartBox.svelte';
+  import { stretchOf } from './curvestretch';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
   import { PICK_MAX, familyFraction, isLogFamily, middleValue, openingFamily } from './familyscale';
@@ -57,6 +58,7 @@
     clampLegendCount,
     defaultScale,
     deviceKey,
+    GM_ID,
     LENGTH_AXIS,
     MAX_SLOTS,
     UNRESTORED_SHEET,
@@ -65,6 +67,7 @@
     type LegendConfig,
     type Scale,
   } from './dashboard';
+  import type { SheetViewer } from './sheetviewer.svelte';
   import type { Sizing } from './sizing.svelte';
   import { UNREAD, unread } from './tablevalues.svelte';
 
@@ -94,6 +97,10 @@
     sweep,
     bias,
     sizing,
+    move,
+    takeLength,
+    reach,
+    alongLengths,
     lengths = [],
     cfg,
     families,
@@ -103,6 +110,7 @@
     onRemove,
     open,
     imported,
+    viewer,
     overlayMenu = [],
   }: {
     device: AnyTable;
@@ -115,6 +123,12 @@
     bias: Record<string, number>;
     /** The transistor of the Viewer: a chart draws its length and its point. */
     sizing?: Sizing;
+    /** What moves its point, and what gives it the length of another curve. */
+    move?: PointMove;
+    takeLength?: (l: number) => void;
+    /** Its feasible gm/ID, and what an expression can be over its feasible lengths. */
+    reach?: readonly [number, number];
+    alongLengths?: (expr: string) => readonly [number, number] | undefined;
     /** The other lengths that a chart draws beside the one of the transistor. */
     lengths?: readonly number[];
     cfg: Panel;
@@ -127,6 +141,8 @@
     open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
     /** What came with a sheet from a netlist. */
     imported?: Imported;
+    /** What shows a transistor of a sheet on the curves of its table. */
+    viewer?: SheetViewer;
     /** The other loaded tables a chart can draw against this one, grouped by device. */
     overlayMenu?: readonly OverlayGroup[];
   } = $props();
@@ -280,7 +296,9 @@
   });
 
   /** The length of the transistor, on a chart with one curve for each length. */
-  const ownLength = $derived(family === LENGTH_AXIS ? sizing?.L : undefined);
+  const ownLength = $derived(
+    family === LENGTH_AXIS && Number.isFinite(sizing?.L) ? sizing?.L : undefined,
+  );
 
   // The overlaid family of curves across the primary + any overlay devices, on one shared X
   // lattice. A degenerate X or bad expression yields no curves and a message, and the plot area
@@ -436,6 +454,29 @@
     return { x: x.value, y: y.value, label };
   });
 
+  /** The gm/ID along x on the curve of the transistor, where its feasible range is known. */
+  const ownGmId = $derived.by(() => {
+    if (!reach || !built.ov || !primary) return undefined;
+    if (cfg.xExpr === GM_ID) return { x: built.ov.x, y: built.ov.x };
+    try {
+      const at = overlayCurvesXY(
+        [primary],
+        cfg.xExpr,
+        GM_ID,
+        sweep,
+        family || null,
+        pinned,
+        0,
+        ownLength,
+        xLog,
+      );
+      const k = at.meta.findIndex((m) => ownLength === undefined || m.famValue === ownLength);
+      return k < 0 ? undefined : { x: at.x, y: at.lines[k] };
+    } catch {
+      return undefined;
+    }
+  });
+
   // Produces the drawn lines, their colours (family value → colour on the shared scale), their
   // dashes (device → dash), and the meta behind each drawn line (load-bearing for hover).
   const display = $derived.by(() => {
@@ -559,6 +600,15 @@
     const panelYLog =
       yLog && lines.every((ln) => ln.every((v) => v == null || v > 0) && ln.some((v) => v != null));
     const yRange = groupIds.length > 1 ? sharedRange(lines, panelYLog) : undefined;
+    // The feasible part of the transistor's curve, and what y can be over its feasible lengths.
+    const ownAt = drawnMeta.findIndex(
+      (m) => m.tableIndex === 0 && (own === undefined ? drawnMeta.length === 1 : isOwn(m)),
+    );
+    const stretch =
+      reach && ownGmId && ownAt >= 0
+        ? stretchOf({ x: ov.x, y: lines[ownAt] }, ownGmId, reach)
+        : undefined;
+    const overLengths = cfg.xExpr === GM_ID && point ? alongLengths?.(cfg.yExpr) : undefined;
     const groups = groupIds.map((g) => {
       // The transistor's own curve is drawn last, over the others.
       const idx = [
@@ -593,6 +643,8 @@
         yLog: panelYLog,
         ...(yRange ? { yRange } : {}),
         ...(point ? { point } : {}),
+        ...(stretch ? { stretch } : {}),
+        ...(overLengths ? { span: overLengths } : {}),
         xPlain: data.xPlain,
         yPlain: data.yPlain,
       };
@@ -630,6 +682,17 @@
   const seriesKey = $derived(
     (display?.data.lineLabels ?? []).map((label, i) => ({ label, look: display!.looks[i] })),
   );
+
+  /** The length that a click on a drawn line gives to the transistor, or undefined where it gives none. */
+  const lengthOfLine = (i: number | null | undefined): number | undefined => {
+    const m = i == null ? undefined : display?.drawnMeta[i];
+    const isOther = !!m && display?.famName === LENGTH_AXIS && m.famValue !== ownLength;
+    return takeLength && isOther ? m.famValue : undefined;
+  };
+  function clickLine(i: number): void {
+    const l = lengthOfLine(i);
+    if (l !== undefined) takeLength!(l);
+  }
 
   let el = $state<HTMLDivElement>();
   // The cursor of the chart under the pointer, with its line indices made the panel's own.
@@ -1266,6 +1329,8 @@
         cfg={cfg.sheet ?? UNRESTORED_SHEET}
         file={cfg.file}
         {imported}
+        id={cfg.id}
+        {viewer}
         restoreLost={cfg.sheetLost}
         unrestored={!cfg.sheet && !cfg.file}
         restoreStored={cfg.sheetStored}
@@ -1306,6 +1371,9 @@
               onAxisToggle={(axis) => toggleScale(axis)}
               onScale={(eff) => gi === 0 && (effScale = eff)}
               onEndLabels={(shown) => onChartLabels(gi, shown)}
+              onLine={(k) => clickLine(g.idx[k])}
+              {move}
+              gmIdAt={(x) => (cfg.xExpr === GM_ID ? x : sizing?.gmIdWhere(cfg.xExpr, x))}
             />
             <!-- This chart's own key, where its curves are not labelled at their ends (or where
                  overlaid devices need their dashes named). -->
@@ -1361,25 +1429,35 @@
     </div>
   {/if}
 
+  <!-- What the pointer reads lies over what is below the chart, so the curves hold still under it. -->
   <div class="pfoot">
-    {#if opPoint}
-      <strong>{@render sw(opPoint.look)}{opPoint.label}</strong>
-      {#each OP_FIELDS as [label, key, unit]}<span>{label} {fmt(opPoint.q[key], unit)}</span>{/each}
-    {:else if display && display.mode === 'colorbar'}
+    {#if display?.mode === 'colorbar'}
       <span class="hint"
         >hover a curve · color = {@html qLabel(display.famName)}{#if display.famLog}, log{/if}</span
       >
-    {:else if cursor}
-      <span class="x">{cfg.xExpr} {fmt(cursor.x, quantityUnit(cfg.xExpr))}</span>
-      {#each cursor.perLine as p, i}<span
-          >{@render sw(
-            display?.groups[cursorAt?.chart ?? 0]
-              ? display.looks[display.groups[cursorAt?.chart ?? 0].idx[i]]
-              : undefined,
-          )}{fmt(p.value, quantityUnit(cfg.yExpr))}</span
-        >{/each}
     {:else if !display?.slots && !display?.byLength}
       {#each seriesKey as s}<span class="key">{@render sw(s.look)}{s.label}</span>{/each}
+    {/if}
+    {#if opPoint}
+      <div class="read">
+        <strong>{@render sw(opPoint.look)}{opPoint.label}</strong>
+        {#each OP_FIELDS as [label, key, unit]}<span>{label} {fmt(opPoint.q[key], unit)}</span
+          >{/each}
+        {#if lengthOfLine(cursor?.focusedLine) !== undefined}<span class="hint" data-take-length
+            >click to take this length</span
+          >{/if}
+      </div>
+    {:else if cursor && display?.mode !== 'colorbar'}
+      <div class="read">
+        <span class="x">{cfg.xExpr} {fmt(cursor.x, quantityUnit(cfg.xExpr))}</span>
+        {#each cursor.perLine as p, i}<span
+            >{@render sw(
+              display?.groups[cursorAt?.chart ?? 0]
+                ? display.looks[display.groups[cursorAt?.chart ?? 0].idx[i]]
+                : undefined,
+            )}{fmt(p.value, quantityUnit(cfg.yExpr))}</span
+          >{/each}
+      </div>
     {/if}
   </div>
 </div>
@@ -1776,15 +1854,29 @@
     text-align: left;
     color: var(--faint);
   }
-  .pfoot {
+  .pfoot,
+  .read {
     display: flex;
     flex-wrap: wrap;
     gap: 0.15rem 0.7rem;
     align-items: center;
+  }
+  .pfoot {
+    position: relative;
     font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
     color: var(--muted);
     padding-top: 0.2rem;
+  }
+  .read {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 3;
+    padding: 0.2rem 0 0.3rem;
+    background: var(--bg);
+    pointer-events: none;
   }
   .pfoot span {
     display: inline-flex;
