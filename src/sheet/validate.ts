@@ -17,7 +17,15 @@ import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
 const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
-import { LOGIC_WORDS, createEngine, namesOf, nodeVoltageName, refusal, scalarScope } from '../expr';
+import {
+  LOGIC_WORDS,
+  createEngine,
+  namesOf,
+  nodeCapacitanceName,
+  nodeVoltageName,
+  refusal,
+  scalarScope,
+} from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, lineText, meantSlope, structureMessage } from './describe';
@@ -464,6 +472,8 @@ function refusalText(r: LevelRefusal): string {
       return `it reads a quantity of ${deviceName(r.device)}, and a node voltage derived from a device is never imposed`;
     case 'node':
       return `it reads ${nodeVoltageName(r.node)}, and an imposed voltage reads typed values only`;
+    case 'capacitance':
+      return `it reads ${nodeCapacitanceName(r.node)}, and an imposed voltage reads typed values only`;
     case 'equation':
       return `it reads equation "${r.name}"`;
     case 'analysis':
@@ -539,7 +549,7 @@ function levelReasons(tree: SheetTree, path: string, expr: string): LevelRefusal
     const { kind, path: at, name } = partsOf(id);
     if (kind === 'equation') return [{ reason: 'equation', name: at + name }];
     if (kind === 'device') return [{ reason: 'device', device: blockPath(at) }];
-    if (kind === 'node') return [{ reason: 'node', node: at + name }];
+    if (kind === 'node' || kind === 'capacitance') return [{ reason: kind, node: at + name }];
     const passed = tree.passed(id);
     if (passed) {
       const loop = tree.graph.cycles.find((c) => c.includes(id) && c.every((x) => tree.passed(x)));

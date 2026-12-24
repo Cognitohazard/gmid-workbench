@@ -397,30 +397,32 @@ export const leastHeadroomsOf = (at: LinedSheet | TransistorLine): HeadroomRequi
         ),
       ];
 
-/** A transistor that must be in saturation, by its path from the sheet that is asked: `bias.M3`, and
- *  empty for the sheet's own transistor. A block whose sheet is not there has no `line`, because its
- *  transistors are not known. */
-export interface InSaturation {
+/** A transistor by its path from the sheet that is asked: `bias.M3`, and empty for the sheet's own
+ *  transistor. A block whose sheet is not there has no `line`, because its transistors are not known. */
+export interface TransistorAt {
   readonly device: string;
   readonly line?: TransistorLine;
 }
 
-const isInSaturation = (line: TransistorLine): boolean =>
-  regionRequirement(line)?.region === 'saturation';
-
-/** The transistors of a sheet and of its blocks that must be in saturation, by path from the sheet that
- *  `path` starts at (`''`, `amp.`). */
-export function inSaturation(sheet: LinedSheet, path = ''): InSaturation[] {
+/** The transistors of a sheet and of its blocks, by path from the sheet that `path` starts at (`''`,
+ *  `amp.`). */
+export function transistorsIn(sheet: LinedSheet, path = ''): TransistorAt[] {
   const own = ownLine(sheet);
   return [
-    ...(own && isInSaturation(own) ? [{ device: path.slice(0, -PATH_SEP.length), line: own }] : []),
-    ...membersOf(sheet).flatMap((m): InSaturation[] => {
+    ...(own ? [{ device: path.slice(0, -PATH_SEP.length), line: own }] : []),
+    ...membersOf(sheet).flatMap((m): TransistorAt[] => {
       const device = path + m.name;
-      if (isLine(m)) return isInSaturation(m) ? [{ device, line: m }] : [];
-      return m.doc ? inSaturation(m.doc, device + PATH_SEP) : [{ device }];
+      if (isLine(m)) return [{ device, line: m }];
+      return m.doc ? transistorsIn(m.doc, device + PATH_SEP) : [{ device }];
     }),
   ];
 }
+
+/** Those of them that must be in saturation. */
+export const inSaturation = (sheet: LinedSheet, path = ''): TransistorAt[] =>
+  transistorsIn(sheet, path).filter(
+    ({ line }) => !line || regionRequirement(line)?.region === 'saturation',
+  );
 
 /**
  * The transistors that a least headroom of `sheet` covers. The one of a transistor covers that
@@ -432,7 +434,7 @@ export function coveredBy(
   sheet: LinedSheet,
   { of }: HeadroomRequirement,
   path = '',
-): InSaturation[] {
+): TransistorAt[] {
   const own = new Set(sheet.transistors.filter((t) => t.headroom));
   return inSaturation(sheet, path).filter(({ line }) =>
     of ? line === of : line === undefined || !own.has(line),

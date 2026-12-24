@@ -1,6 +1,8 @@
 // Circuits for the tests of the small-signal solution, and the questions that they ask. Outside the vitest
 // glob, and not exported from the package.
 
+import { table } from '../sheet/library.fixtures';
+import type { DeviceTable } from '../types';
 import {
   currentOf,
   shareOf,
@@ -18,6 +20,18 @@ import {
   type Quantities,
   type Term,
 } from './terms';
+
+/** The demo device with columns for its other capacitances, as shares of its gate capacitance. */
+export const withShares = (shares: Readonly<Record<string, number>>): DeviceTable => {
+  const { grid } = table;
+  const cgg = grid.quantities.get('cgg')!;
+  const more = Object.entries(shares).map(([k, x]) => [k, cgg.map((c) => c * x)] as const);
+  return { ...table, grid: { ...grid, quantities: new Map([...grid.quantities, ...more]) } };
+};
+/** The capacitances as a simulator exports them for a transistor in saturation: two terminals have the
+ *  negative of the capacitance between them. */
+export const TO_GATE = { cdd: 0.2, css: 0.8, cgd: -0.05, cgs: -0.85 };
+export const ALL_SHARES = { ...TO_GATE, cdg: -0.35, csg: -0.5, cds: 0.4, csd: 0.001 };
 
 /** A circuit from one entry for each part, and the nodes that a source holds beside ground. A transistor is
  *  its drain, gate, source and body nodes with its quantities. A component is its kind and its two nodes

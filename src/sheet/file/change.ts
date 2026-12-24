@@ -66,7 +66,7 @@ import {
   type FileSheet,
   type FileSized,
 } from './form';
-import { nodeOfVoltage, reads, type NameKind } from './names';
+import { nodeRead, reads, type NameKind } from './names';
 import { canBeFound, outsideWords } from './outside';
 import { readSheet } from './read';
 import { lineReader } from './reads';
@@ -690,11 +690,13 @@ export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Ch
 
 /** Why no equation can define `name`: it belongs to the circuit, which has its own place for it. */
 function ofCircuit(file: FileSheet, name: string): string | undefined {
-  const node = nodeOfVoltage(name);
-  if (node)
-    return nodesOf(file).has(node)
-      ? 'Type the voltage at the node.'
-      : `This sheet has no node ${node}.`;
+  const read = nodeRead(name);
+  if (read)
+    return !nodesOf(file).has(read.node)
+      ? `This sheet has no node ${read.node}.`
+      : read.letter === 'V'
+        ? 'Type the voltage at the node.'
+        : 'The tool adds up the capacitance of a node.';
   const [part, quantity] = name.split('.');
   const list = entryOf(file, 'part', part)?.[0];
   if (list !== 'transistors' && list !== 'blocks') return undefined;

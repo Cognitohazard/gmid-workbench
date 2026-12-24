@@ -64,7 +64,7 @@ export const CLOSURE_NOTE =
 
 /** A voltage as the messages quote one: to four significant figures, with an SI prefix below a
  *  tenth of a volt. */
-const volts = (v: number): string => quantityText(v, 'V', 4);
+const volts = (v: number, digits = 4): string => quantityText(v, 'V', digits);
 
 /** A current as a reader reads one: an SI prefix, `10 µA` rather than `0.00001 A`. */
 const amps = (i: number): string => formatQuantity(i, 'A');
@@ -238,10 +238,20 @@ const deviceWords = (d: string): string =>
   d === OWN_DEVICE ? 'the device of this sheet' : `transistor ${d}`;
 
 /** Voltages as differences, all in one unit: millivolts where the largest is under a volt. */
-const differences = (...vs: number[]): string[] =>
+const differences = (vs: readonly number[], digits = 4): string[] =>
   Math.max(...vs.map(Math.abs)) < 1
-    ? vs.map((v) => `${quantityText(v * 1e3, undefined, 4)}${UNIT_SPACE}mV`)
-    : vs.map(volts);
+    ? vs.map((v) => `${quantityText(v * 1e3, undefined, digits)}${UNIT_SPACE}mV`)
+    : vs.map((v) => volts(v, digits));
+
+const DIGITS_MOST = 12;
+
+/** Two different voltages as text, to four significant figures or to as many as tell them apart. */
+function toldApart(write: (digits: number) => string[]): string[] {
+  for (let digits = 4; ; digits++) {
+    const texts = write(digits);
+    if (texts[0] !== texts[1] || digits === DIGITS_MOST) return texts;
+  }
+}
 
 /** The warning of a block of loops that does not close. It tells both claims of the loop that misses by
  *  the most, and of the others how many there are and the statements that every loop reads, because a
@@ -259,7 +269,7 @@ function misfitText(
     (x, y) => Math.abs(y.residual) - Math.abs(x.residual),
   );
   const { by, a, b, value, residual, cycle } = worst;
-  const [apart, limit] = differences(Math.abs(residual), tol);
+  const [apart, limit] = differences([Math.abs(residual), tol]);
   const missed = `The difference is ${apart}, and the limit is ${limit}.`;
   const shared = cycle
     .filter((s) => others.every((l) => l.cycle.includes(s)))
@@ -276,7 +286,7 @@ function misfitText(
     : `The wiring does not close. The sizes follow the nodes, not the typed voltage${others.length ? 's' : ''}.`;
   // Both ends on one node: the statement alone is the loop.
   if (a === b) {
-    const [said] = differences(Math.abs(value));
+    const [said] = differences([Math.abs(value)]);
     const t = by.terminal;
     const claim = t
       ? `The ${PAIRS[t.pair].ends} of ${deviceWords(t.device)} are both on node ${a}, but its ` +
@@ -286,11 +296,13 @@ function misfitText(
   }
   // Where the statement and the rest of the loop put one node: against ground, or above another node.
   const at = [value, value + residual];
-  const by2 = differences(...at.map(Math.abs));
+  const sizes = toldApart((digits) =>
+    a === REF ? at.map((v) => volts(-v, digits)) : differences(at.map(Math.abs), digits),
+  );
   const put = at.map((v, i) => {
-    if (a === REF) return `${i ? 'it' : `node ${b}`} at ${volts(-v)}`;
+    if (a === REF) return `${i ? 'it' : `node ${b}`} at ${sizes[i]}`;
     if (v === 0) return `${i ? 'it' : `node ${a}`} at the voltage of node ${b}`;
-    return `${i ? 'it' : `node ${a}`} ${by2[i]} ${v > 0 ? 'above' : 'below'}${i ? '' : ` node ${b}`}`;
+    return `${i ? 'it' : `node ${a}`} ${sizes[i]} ${v > 0 ? 'above' : 'below'}${i ? '' : ` node ${b}`}`;
   });
   const rest = cycle.filter((s) => s !== by);
   // "That device" is clear only where the sentence names no other one.

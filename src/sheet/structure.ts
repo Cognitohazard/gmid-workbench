@@ -24,7 +24,15 @@
 // which names each table gives; without them the graph reads the sheet alone. Deterministic: every
 // order is the document's. Pure; zero DOM.
 
-import { parse, type ExprNode, namesOf, nodeOfName, nodeVoltageName } from '../expr';
+import {
+  parse,
+  type ExprNode,
+  namesOf,
+  nodeCapacitanceName,
+  nodeOfCapacitance,
+  nodeOfName,
+  nodeVoltageName,
+} from '../expr';
 import { BINDABLE, EXTENSIVE, OP_SELECTORS } from '../device';
 import {
   BASE_KEYS,
@@ -66,12 +74,15 @@ import {
   type Member,
   type TransistorLine,
 } from './lines';
+import { capacitanceOn, type TerminalCapacitance } from '../smallsignal/terms';
+import type { NodePart } from './capacitance';
 import { openedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
 import {
   REF,
   firstPlacementsFirst,
   flatCircuit,
+  hasParts,
   nodesIn,
   prefixAt,
   sizedAt,
@@ -103,6 +114,7 @@ import { finest } from './ratios';
 import { hasRange, Relations } from './relations';
 import {
   STATEMENT_KINDS,
+  capacitanceId,
   currentTerm,
   nameFor,
   namer,
@@ -114,7 +126,7 @@ import {
   type Written,
 } from './voltages';
 
-export type UnknownKind = 'param' | 'equation' | 'device' | 'node' | 'component';
+export type UnknownKind = 'param' | 'equation' | 'device' | 'node' | 'component' | 'capacitance';
 
 export type RelationKind =
   | 'value'
@@ -126,11 +138,12 @@ export type RelationKind =
   | 'default'
   | 'table'
   | 'node'
-  | 'component';
+  | 'component'
+  | 'capacitance';
 
 export interface StructureUnknown {
-  /** `p:`, `e:`, `d:`, `n:` or `i:` plus the qualified name, so a param, a device quantity, a node and
-   *  the current of a component stay apart where they have one name. */
+  /** `p:`, `e:`, `d:`, `n:`, `i:` or `C:` plus the qualified name, so a param, a device quantity, a node,
+   *  the current of a component and the capacitance of a node stay apart where they have one name. */
   id: string;
   kind: UnknownKind;
   /** The block path prefix the unknown belongs to: `''` at the top, `in.` for a child. */
@@ -170,6 +183,18 @@ export interface StructureRelation {
   /** The names the expression reads that nothing on the sheet places (StructureReport.unresolved),
    *  qualified: the evaluation may find each anywhere, a column of a device's table say. */
   unplaced?: readonly string[];
+  /** What adds up to the unknown, where the engine adds it up by itself: the capacitance of a node. Such
+   *  a relation has no expression of its own. */
+  sum?: readonly Summand[];
+}
+
+/** One term of a sum that the engine adds up by itself. */
+export interface Summand {
+  readonly part: NodePart;
+  /** The unknowns that the term reads, and what it says in the names of the level where it is read. */
+  readonly said: Bound;
+  /** What the table of a transistor gives for its terminals on the node. */
+  readonly charge?: TerminalCapacitance;
 }
 
 /** The input decomposeGraph takes: unknowns, and relations each naming the unknowns it reads. */
@@ -416,14 +441,24 @@ const EXTENSIVES: ReadonlySet<string> = new Set(EXTENSIVE);
 /** The device coordinates every sized device has as unknowns, whatever its givens name. */
 export const COORDINATES: readonly string[] = ['L', 'vgs', 'vds', 'vsb', 'W', 'id'];
 
+/** Why a sheet file has no quantity of a node: it places no part of a circuit, so nothing says what is on
+ *  the node; it has no node of the name; or the node is ground, which has no capacitance of its own. */
+export type NoNode = 'no-circuit' | 'no-node' | 'ground';
+
+/** Names that read a node, such as `C(mir)`, and that stand for nothing, each with why. */
+export type NoNodes = Readonly<Record<string, NoNode>>;
+
 /** What a name in an expression stands for. */
 export interface NameMeaning {
-  /** `node` is the voltage of a node, by its name in the flat circuit. `value` is a constant or a scalar
-   *  of the table. `nothing` is a name that nothing provides. */
-  readonly kind: 'param' | 'equation' | 'device' | 'node' | 'value' | 'nothing';
+  /** `node` is the voltage of a node and `capacitance` its capacitance, each by the name of the node in the
+   *  flat circuit. `value` is a constant or a scalar of the table. `nothing` is a name that nothing
+   *  provides. */
+  readonly kind: 'param' | 'equation' | 'device' | 'node' | 'capacitance' | 'value' | 'nothing';
   /** Its name at the place that has it, or that does not provide it. */
   readonly name: string;
   readonly at: Level;
+  /** For the name of a quantity of a node that a sheet file does not have: why. */
+  readonly noNode?: NoNode;
 }
 
 /** Where a name is read, beside the level it is read at. */
@@ -448,12 +483,21 @@ interface ReadAt extends Pick<StructureOptions, 'columns' | 'gives'> {
 function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   const is = (kind: NameMeaning['kind']): NameMeaning => ({ kind, name, at: lv });
   const { post } = from;
-  const node = nodeOfName(name);
+  const charged = nodeOfCapacitance(name);
+  const node = charged ?? nodeOfName(name);
   const sheet = isLine(lv.at) ? lv.parent : lv;
-  if (node !== undefined && sheet)
-    return node === GROUND || nodesIn(sheet.at as LinedSheet).has(node)
-      ? { kind: 'node', name: wireAt(sheet, node), at: topOf(sheet) }
-      : is('nothing');
+  if (node !== undefined && sheet) {
+    const doc = sheet.at as LinedSheet;
+    const kind = charged === undefined ? 'node' : 'capacitance';
+    const isKnown = node === GROUND ? kind === 'node' : nodesIn(doc).has(node);
+    const at = topOf(sheet);
+    // A sheet of an earlier format does not say what is on a node.
+    if (isKnown && (kind === 'node' || (doc.fromFile && hasParts(at.at as LinedSheet))))
+      return { kind, name: wireAt(sheet, node), at };
+    if (!doc.fromFile) return is('nothing');
+    const noNode = node === GROUND ? 'ground' : hasParts(doc) ? 'no-node' : 'no-circuit';
+    return { ...is('nothing'), noNode };
+  }
   if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
     return meaningOf(sheet, name, from);
   const quantity = !!lv.line && isQuantity(lv.line, name) && !META_PUBLISHED.has(name);
@@ -562,6 +606,10 @@ class Builder {
     return this.unknown(nodeId(wire), 'node', '', wire);
   }
 
+  capacitance(wire: string): string {
+    return this.unknown(capacitanceId(wire), 'capacitance', '', nodeCapacitanceName(wire));
+  }
+
   /** The current of a component, by its id (componentId). */
   component(id: string): string {
     return this.unknown(id, 'component', '', id.slice('i:'.length));
@@ -575,8 +623,8 @@ class Builder {
   bound(lv: Level, expr: unknown, post: boolean, equation?: string): Bound {
     const { columns, gives } = this.opts;
     const read = boundAt(lv, expr, { post, equation, columns, gives }, (m) =>
-      m.kind === 'node'
-        ? this.node(m.name)
+      m.kind === 'node' || m.kind === 'capacitance'
+        ? this[m.kind](m.name)
         : this[m.kind as 'param' | 'equation' | 'device'](m.at, m.name),
     );
     for (const n of read.unplaced) this.unresolved.add(n);
@@ -612,6 +660,7 @@ const KINDS: Readonly<Record<string, UnknownKind>> = {
   d: 'device',
   n: 'node',
   i: 'component',
+  C: 'capacitance',
 };
 
 /** An unknown by its id: `d:amp.m1.gm` is the quantity `gm` at the level `amp.m1.`. */
@@ -624,7 +673,8 @@ export const partsOf = (
 };
 
 /** The unknown that a name stands for, by the meaning of the name. */
-const idOf = (m: NameMeaning): string => `${m.kind[0]}:${m.at.path}${m.name}`;
+export const idOf = (m: NameMeaning): string =>
+  m.kind === 'capacitance' ? capacitanceId(m.name) : `${m.kind[0]}:${m.at.path}${m.name}`;
 
 /** What `expr` reads at `lv`, with the expression and each name's unknown kept beside it. Every
  *  identifier is resolved in the engine's own scope order, constants' names included: a param,
@@ -658,7 +708,7 @@ const written = (b: Bound): Pick<StructureRelation, 'expr' | 'at' | 'binds' | 's
 });
 
 /** What an expression reads (Builder.bound): the unknowns, and the expression they were read from. */
-interface Bound {
+export interface Bound {
   ids: string[];
   expr: string;
   at: string;
@@ -716,8 +766,16 @@ function algebra(b: Builder, lv: Level): void {
 /** The relations of the values and the equations of a sheet from a file. A value that is still empty has
  *  no number. What gives one that the tool finds is chosen with the node voltages (nodes). */
 function algebraOf(b: Builder, { algebra, open }: Relations): void {
-  for (const { id, said: [how] = [] } of algebra) {
+  for (const { id, said: [how] = [], parts } of algebra) {
     const { kind, path, name } = partsOf(id);
+    if (parts) {
+      const sum = parts.map((part) => summandOf(b, part));
+      const read = sum.flatMap(({ said }) => said.ids);
+      const about = nodeCapacitanceName(name);
+      const relation = relationOf(id, 'capacitance', '', about, b.capacitance(name), read);
+      b.relations.push({ ...relation, sum });
+      continue;
+    }
     const lv = b.levelAt(path);
     // The check of the sheet refuses a name with a dot in it, and no expression can read one.
     if (!lv) continue;
@@ -729,6 +787,20 @@ function algebraOf(b: Builder, { algebra, open }: Relations): void {
     else b.relation(`v:${about}`, 'value', path, about, b.param(lv, name), reads);
   }
   for (const { p, lv } of open) b.param(lv, p.name);
+}
+
+/** What a part adds to the capacitance of a node. A transistor adds what its table gives for its terminals
+ *  there, and a capacitor adds its value. */
+function summandOf(b: Builder, part: NodePart): Summand {
+  const { at } = part;
+  const lv = b.levelAt(at)!;
+  if (part.kind === 'capacitor') return { part, said: b.bound(lv, part.value, true) };
+  const { columns, gives } = b.opts;
+  // Where no table is known, none of its columns is known to be missing.
+  const charge = capacitanceOn(part.on, (q) => !columns?.(at) || !!gives?.(at, q));
+  const binds = Object.fromEntries(charge.columns.map((q) => [q, b.device(lv, q)]));
+  const said = { ids: Object.values(binds), expr: charge.text, at, binds, scalars: {} };
+  return { part, charge, said: { ...said, unplaced: [] } };
 }
 
 /** What a transistor is calculated from. */
@@ -2093,6 +2165,15 @@ export class SheetTree {
     return meaningOf(this.at(path), name, { ...this.opts, post });
   }
 
+  /** Why each of `names` that reads a node at the level at `path` and that stands for nothing does so. */
+  noNodeIn(names: readonly string[], path: string): { readonly noNode?: NoNodes } {
+    const why = names.flatMap((name) => {
+      const { noNode } = this.meaning(name, path);
+      return noNode ? [[name, noNode] as const] : [];
+    });
+    return why.length ? { noNode: Object.fromEntries(why) } : {};
+  }
+
   /** Each name that an expression of the level at `path` reads, in the order of first use, with what
    *  it stands for. */
   meanings(expr: unknown, path: string, post = true): ReadonlyMap<string, NameMeaning> {
@@ -2410,6 +2491,10 @@ function searchReads(r: CircuitGraph): SearchRelation[] {
       return { id: x.id, own: x.about, reads };
     });
 }
+
+/** The solved params that the relation of the solved param `id` reads, itself among them, by path. */
+export const solvedReadBy = (graph: CircuitGraph, id: string): readonly string[] =>
+  searchReads(graph).find((x) => x.own === id)?.reads ?? [];
 
 /** A solved param's path in the tree, from its unknown's id. */
 const pathOf = (id: string): string => id.slice('p:'.length);

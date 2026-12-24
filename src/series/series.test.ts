@@ -171,6 +171,40 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     }
   });
 
+  it('draws one more length between the stored ones, through the numbers a lookup reads there', () => {
+    const l = 7e-7; // the table stores 0.18, 0.5, 1 and 2 µm
+    const plain = familyCurvesXY(dev, 'gm_id', 'id_w', 'vgs', 'l');
+    const fc = familyCurvesXY(dev, 'gm_id', 'id_w', 'vgs', 'l', {}, 0, l);
+    expect([...fc.famValues]).toEqual([1.8e-7, 5e-7, l, 1e-6, 2e-6]);
+    for (const vgs of [0.4, 0.555, 0.8]) {
+      const at = lookup(dev, { l, vgs }, ['gm_id', 'id_w']).values;
+      const drawn = interp1([...fc.x], [...fc.lines[2]], at.gm_id);
+      expect(Math.abs(drawn / at.id_w - 1), `vgs ${vgs}`).toBeLessThan(5e-3);
+    }
+    // A length that the table stores, or does not reach, adds nothing.
+    for (const none of [5e-7, 3e-6])
+      expect(familyCurvesXY(dev, 'gm_id', 'id_w', 'vgs', 'l', {}, 0, none)).toEqual(plain);
+  });
+
+  it('covers every decade of a current for a logarithmic X axis', () => {
+    const fc = familyCurvesXY(dev, 'id', 'ft', 'vgs', 'l', {}, 0, undefined, true);
+    const steps = Array.from(fc.x.slice(1), (v, j) => v / fc.x[j]);
+    expect(Math.max(...steps) / Math.min(...steps)).toBeCloseTo(1, 6);
+    for (const [k, l] of [...fc.famValues].entries())
+      for (const vgs of [0.3, 0.45, 0.7]) {
+        const at = lookup(dev, { l, vgs }, ['id', 'ft']).values;
+        const drawn = interp1([...fc.x], [...fc.lines[k]], at.id);
+        expect(Math.abs(drawn / at.ft - 1), `L ${l}, vgs ${vgs}`).toBeLessThan(0.03);
+      }
+    // Several tables share one such lattice.
+    const both = overlayCurvesXY([dev, dev], 'id', 'ft', 'vgs', 'l', {}, 0, undefined, true);
+    expect(Math.max(...both.x.map((v, j) => Math.abs(v / fc.x[j] - 1)))).toBeLessThan(1e-9);
+    // An axis that holds zero cannot be logarithmic, so its steps are equal in value.
+    const vgs = (log: boolean) =>
+      familyCurvesXY(dev, 'vgs - 0.5', 'ft', 'vgs', 'l', {}, 0, undefined, log).x;
+    expect(vgs(true)).toEqual(vgs(false));
+  });
+
   it('degenerate when X is ~constant along the sweep (gm/ID vs a vds sweep)', () => {
     const dev3 = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.1 } });
     const fc = familyCurvesXY(dev3, 'gm/id', 'id', 'vds', 'l');
@@ -349,6 +383,14 @@ describe('overlayCurvesXY (several devices on one shared X lattice)', () => {
     expect(Array.from(ov.famValues)).toEqual([0.1e-6, 0.2e-6, 0.5e-6, 1e-6]);
     expect(ov.notes).toEqual([null, null]);
     for (const ln of ov.lines) expect(ln.length).toBe(ov.x.length);
+  });
+
+  it('draws one more family value on each table that reaches it', () => {
+    const long = generateDemoDevice({ lengths: [0.5e-6, 2e-6] });
+    const short = generateDemoDevice({ lengths: [0.1e-6, 0.5e-6] });
+    const ov = overlayCurvesXY([long, short], 'gm_id', 'id_w', 'vgs', 'l', {}, 0, 1e-6);
+    expect(ov.meta.filter((m) => m.famValue === 1e-6)).toEqual([{ tableIndex: 0, famValue: 1e-6 }]);
+    expect([...ov.famValues]).toEqual([0.1e-6, 0.5e-6, 1e-6, 2e-6]);
   });
 
   it('a narrower table keeps NaN gaps outside its native range; union spans both', () => {

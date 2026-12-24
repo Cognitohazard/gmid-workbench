@@ -2395,7 +2395,7 @@
     return {
       x: shownParam(active)?.value ?? NaN,
       y: shownParam(active2)?.value ?? NaN,
-      ...(sized && answeredRun ? { area: gateArea(cfg, sized) } : {}),
+      ...(sized && answeredRun ? { area: gateArea(rr.doc, sized) } : {}),
       ...(miss ? { misses: checkLabelOf(rr.doc, keyOf(miss.ref)) } : {}),
     };
   });

@@ -213,6 +213,9 @@ export interface Written {
 /** The unknown that stands for the voltage of a node. */
 export const nodeId = (wire: string): string => `n:${wire}`;
 
+/** The unknown that stands for the capacitance of a node. The relation of a solved value has the letter `c`. */
+export const capacitanceId = (wire: string): string => `C:${wire}`;
+
 /** The value that a search gives a node, by its path in the tree. */
 const SEARCHED_NODE = /^(.*)V\((\w+)\)$/;
 

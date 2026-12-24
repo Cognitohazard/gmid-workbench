@@ -780,8 +780,10 @@ export interface DeviceNodes {
  *  gate, drain and body voltage; it may not mix diode-connected and other placements. */
 export type SheetNodes = DeviceNodes | DeviceNodes[];
 
+export type Terminal = 'd' | 'g' | 's' | 'b';
+
 /** The terminals of a placement, in the order they are reported. */
-export const TERMINALS: readonly ('d' | 'g' | 's' | 'b')[] = ['d', 'g', 's', 'b'];
+export const TERMINALS: readonly Terminal[] = ['d', 'g', 's', 'b'];
 
 /** The exact key set of a placement. */
 export const NODE_KEYS: ReadonlySet<string> = new Set([...TERMINALS, 'intent']);
@@ -1447,6 +1449,40 @@ export const ELEMENT_UNITS: Readonly<Record<SheetElement['kind'], string>> = {
  *  `checks` (and nested `blocks`) carry the child's own check outcomes so a composed
  *  report or sweep can show WHICH check below the top sheet binds — otherwise a
  *  change of verdict caused by a child's check has no visible cause at the top. */
+/**
+ * A value that the engine calculates by itself, with the equation that gave it and what each part of the
+ * circuit has in it. The capacitance of a node, which an expression reads as `C(mir)`, is one.
+ */
+export interface CalculatedValue {
+  /** The name that the sheet reads it by. */
+  readonly name: string;
+  readonly unit: string;
+  /** Absent where one of its parts has no value. */
+  readonly value?: number;
+  /** The equation as it was evaluated, in the names of the whole circuit, such as
+   *  `M4.cgg + M3.cgg + M3.cdd - 2*M3.cgd + CL`. */
+  readonly equation: string;
+  readonly parts: readonly CalculatedPart[];
+}
+
+/** What one transistor or one component has in a calculated value. */
+export interface CalculatedPart {
+  /** The transistor or the component, by its path from the top of the circuit. */
+  readonly of: string;
+  /** For the capacitance of a node, the terminals of the transistor that are on the node. */
+  readonly terminals?: readonly Terminal[];
+  /** Its term of the equation as it was evaluated: `cgg + cdd - 2*cgd` by the names of its table, or the
+   *  value of the component as its sheet writes it. */
+  readonly term: string;
+  readonly value?: number;
+  /** The device of the table that a transistor is read on. */
+  readonly table?: string;
+  /** The lesser forms that the term uses. */
+  readonly fallbacks?: readonly FallbackNote[];
+  /** The column that the term reads and that the table lacks, so that it has no value. */
+  readonly lacks?: string;
+}
+
 export interface SheetBlockReport {
   name: string;
   title: string;
@@ -1462,6 +1498,8 @@ export interface SheetBlockReport {
   /** Every number of a block of a sheet file, by the names that the sheet of the block reads, as in
    *  SheetResult.values. A corner check takes what stays in the block from here. */
   values?: Record<string, number>;
+  /** What the engine calculates by itself for the expressions of the block (see SheetResult.calculated). */
+  calculated?: readonly CalculatedValue[];
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
   /** This block's own held expressions at this run (see SheetResult.holdValues). */
@@ -1920,6 +1958,9 @@ export interface SizingReport {
  */
 export interface SheetResult {
   values: Record<string, number>;
+  /** Each value that the engine calculates by itself and that an expression of this sheet reads. Absent where
+   *  no expression reads one. */
+  calculated?: readonly CalculatedValue[];
   sizing?: SizingReport;
   checks: CheckResult[];
   warnings: QAWarning[];
@@ -2249,9 +2290,6 @@ export interface SolveRange {
   /** The author's `min` and `max`, searched first; absent where the author states none and the
    *  range is the wiring's or the table's alone. */
   author?: [number, number];
-  /** The part of the wiring's range that is searched first on a sheet from a file, where the author
-   *  states no range for a node: the transistors around the node are in saturation there. */
-  first?: [number, number];
   /** The wires whose level the param is, where it is one (see wiringOf); absent for a param
    *  that is no wire's level, whose range can only be its author's. */
   wires?: string[];
@@ -2379,7 +2417,9 @@ export const outsideIn = (
     : devicesIn(res, (s, device) => (s.outside ?? []).map((r) => ({ ...r, device })));
 
 /** One evaluation's tree as the walks over its sizings read it. */
-export type TreeSizings = { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] };
+export type TreeSizings = Pick<SheetResult, 'sizing' | 'calculated'> & {
+  blocks?: readonly SheetBlockReport[];
+};
 
 /** What `f` reads of every device sized anywhere in one evaluation's tree, in tree order — each
  *  named as findings name it: `givens` for the sheet's own device, the block path below it. */

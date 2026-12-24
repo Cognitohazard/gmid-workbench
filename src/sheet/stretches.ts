@@ -1,0 +1,591 @@
+// Over which parts of its range the relation of a searched value only rises or only falls.
+//
+// The circuit is calculated in its one order (calculate.ts), with a span in the place of each number:
+// the range of a quantity over a stretch of the searched value, and the range of its slope (span.ts).
+// Where the slope of the relation has one sign, the relation has at most one root in the stretch. Where
+// it can have both, the stretch is halved. A stretch is left out where a transistor that must be in a
+// region is outside it over the whole stretch, because no design that satisfies the sheet lies there.
+// Pure; zero DOM.
+
+import { AXIS_DEFAULT_BIAS } from '../namespace';
+import { valueOf, type Pass, type Reading, type Step } from './calculate';
+import { isOutsideRegion } from './checks';
+import { axisDirection } from './forms';
+import type { TransistorLine } from './lines';
+import {
+  NoSpan,
+  hasOneSign,
+  minus,
+  pointSpan,
+  product,
+  quotient,
+  reciprocal,
+  spanOfText,
+  sum,
+  times,
+  type Range,
+  type Span,
+} from './span';
+import { widthInvariant } from './structure';
+import { tableSpans, type TableSpanReason, type TableSpans, type Transistor } from './tablespan';
+import { placedBy } from './transistor';
+import { BIAS_AXES, regionRequirement } from './types';
+
+/** Why a relation is not shown to move one way over a stretch. */
+export type StretchReason =
+  | TableSpanReason
+  /** The slope can have both signs over `at`: the slope of a quantity of a transistor that the
+   *  relation reads, or, without one, of the relation itself. */
+  | {
+      readonly kind: 'both-ways';
+      readonly device?: string;
+      readonly quantity?: string;
+      readonly at: Range;
+    }
+  /** The relation is so near zero at the end `at` of a part that the values found before it, each known
+   *  within the tolerance of its search, leave its sign open. */
+  | { readonly kind: 'near-zero'; readonly at: number }
+  /** The range was divided as often as the engine divides it. */
+  | { readonly kind: 'limit'; readonly at: Range };
+
+/** What is shown of the roots of a relation in one part of the range of its searched value. */
+export interface Part {
+  readonly at: Range;
+  /** How many roots the relation has there that a design can stand at. Absent where that is not
+   *  shown, and `why` then says what stopped it. */
+  readonly roots?: 0 | 1;
+  /** 1 where the relation only rises there, and -1 where it only falls. Without it, the relation is
+   *  on one side of zero over the whole part, or `outside` is given. */
+  readonly way?: 1 | -1;
+  /** The transistor that is outside its region over the whole part, by its path. */
+  readonly outside?: string;
+  readonly why?: StretchReason;
+}
+
+/** What is asked: the relation of a searched value, on a circuit with the values before it known. */
+export interface PartsAsked {
+  /** A calculation of the circuit. It gives every quantity that does not move. */
+  readonly pass: Pass;
+  /** The searched value, by its path. */
+  readonly of: string;
+  /** Other searched values that are known within a range, by path. */
+  readonly known?: ReadonlyMap<string, Span>;
+  /** The other value of a pair, by its path, with the range that the circuit allows it. Its own relation
+   *  gives it at each value of the searched one. */
+  readonly inner?: { readonly of: string; readonly within: Range };
+}
+
+/** The transistor of a level as a reason names it. */
+const deviceAt = (level: string): string => level.replace(/\.$/, '');
+
+const MOVED = new WeakMap<Pass['of'], ReadonlySet<number>>();
+
+/** The place in the calculation of each quantity that moves with a searched value. */
+function movedIn(calculation: Pass['of']): ReadonlySet<number> {
+  const known = MOVED.get(calculation);
+  if (known) return known;
+  const moved = new Set<number>();
+  MOVED.set(calculation, moved);
+  const { order, held } = calculation;
+  for (const step of order.steps) {
+    const path = step.kind === 'transistor' ? '' : `${step.level}${step.name}`;
+    // A value that a script gives stays where it is.
+    if (step.kind !== 'transistor' && Object.hasOwn(held.imposed ?? {}, path)) continue;
+    const isMoved =
+      step.kind === 'param'
+        ? order.sides.get(path)?.calculated === false
+        : [...(step.kind === 'transistor' ? step.states : step.reading.cells).values()].some((c) =>
+            moved.has(c),
+          );
+    if (!isMoved) continue;
+    for (const c of step.kind === 'transistor' ? step.gives.values() : [step.cell]) moved.add(c);
+    if (step.kind === 'statement' && step.also !== undefined) moved.add(step.also);
+  }
+  return moved;
+}
+
+/** A quantity of the circuit, by its id, where no searched value moves it. */
+export function stillValue(pass: Pass, id: string): number | undefined {
+  const c = pass.of.order.cell.get(id);
+  return c === undefined || movedIn(pass.of).has(c) ? undefined : pass.values[c];
+}
+
+type TransistorStep = Extract<Step, { kind: 'transistor' }>;
+
+/** A circuit over a stretch, with a span for each of the searched values that are known (`seeds`). What
+ *  waits on another searched value has none. A quantity is calculated when something asks for it. Where
+ *  the stretch has no width, the slopes are the ones at that point. */
+export class SpanPass {
+  /** Each quantity that has been asked for, or why it has no span, by its place in the calculation. */
+  private readonly known = new Map<number, Span | NoSpan<StretchReason>>();
+  private readonly placed = new Map<TransistorStep, (name: string) => Span>();
+  private readonly moved: ReadonlySet<number>;
+
+  constructor(
+    private readonly pass: Pass,
+    seeds: ReadonlyMap<string, Span>,
+  ) {
+    const { order } = pass.of;
+    this.moved = movedIn(pass.of);
+    for (const step of order.steps) {
+      const seed = step.kind === 'param' && seeds.get(`${step.level}${step.name}`);
+      if (seed) this.known.set(step.cell, seed);
+    }
+  }
+
+  /** The span of a quantity of the circuit, by its id (Order.cell). Throws NoSpan where it has none. */
+  quantity(id: string): Span {
+    return this.cell(this.pass.of.order.cell.get(id)!, id);
+  }
+
+  /** `lhs - rhs` of the relation of a searched value. Throws NoSpan where it has no span. */
+  relation(of: string): Span {
+    const { lhs, rhs } = this.pass.of.order.sides.get(of)!;
+    return sum(this.read(lhs), minus(this.read(rhs)));
+  }
+
+  /** A transistor that is outside its region over the whole stretch. */
+  outside(): string | undefined {
+    for (const step of this.pass.of.order.steps)
+      if (step.kind === 'transistor' && step.part !== 'size' && this.isOutside(step))
+        return deviceAt(step.level);
+    return undefined;
+  }
+
+  /** The first quantity of a transistor, in the order of the calculation, that has been asked for and
+   *  whose slope can have both signs. */
+  turning(): { device: string; quantity: string } | undefined {
+    for (const step of this.pass.of.order.steps) {
+      if (step.kind !== 'transistor') continue;
+      for (const [quantity, c] of step.gives) {
+        const s = this.known.get(c);
+        if (s && !(s instanceof NoSpan) && !hasOneSign(s.slope))
+          return { device: deviceAt(step.level), quantity };
+      }
+    }
+    return undefined;
+  }
+
+  private cell(c: number, name: string): Span {
+    if (!this.moved.has(c)) {
+      const v = this.pass.values[c];
+      if (v === undefined) throw new NoSpan<StretchReason>({ kind: 'unknown-name', name });
+      return pointSpan(v);
+    }
+    let s = this.known.get(c);
+    if (!s) {
+      // A quantity that reads itself has no value.
+      this.known.set(c, new NoSpan<StretchReason>({ kind: 'unknown-name', name }));
+      this.known.set(c, (s = this.made(c, name)));
+    }
+    if (s instanceof NoSpan) throw s;
+    return s;
+  }
+
+  private made(c: number, name: string): Span | NoSpan<StretchReason> {
+    const step = this.pass.of.order.givenBy.get(c);
+    if (!step || step.kind === 'param')
+      return new NoSpan<StretchReason>({ kind: 'unknown-name', name });
+    try {
+      const s =
+        step.kind === 'transistor'
+          ? this.quantitiesOf(step)([...step.gives].find(([, at]) => at === c)![0])
+          : this.read(step.reading);
+      return [...s.value, ...s.slope].every(Number.isFinite)
+        ? s
+        : new NoSpan<StretchReason>({ kind: 'sign', expr: name, values: s.value });
+    } catch (e) {
+      if (!(e instanceof NoSpan)) throw e;
+      return e as NoSpan<StretchReason>;
+    }
+  }
+
+  private read({ src, literal, cells, scalars, unplaced }: Reading): Span {
+    if (literal !== undefined) return pointSpan(literal);
+    if (unplaced.length)
+      throw new NoSpan<StretchReason>({ kind: 'unknown-name', name: unplaced[0] });
+    return spanOfText(src, (name) => {
+      const c = cells.get(name);
+      if (c !== undefined) return this.cell(c, name);
+      const s = scalars.get(name);
+      const v = s && this.pass.of.circuit.levels.get(s.level)?.scalars[s.name];
+      return v === undefined ? undefined : pointSpan(v);
+    });
+  }
+
+  /** What a step reads of a line: whether it states a quantity, and the value that it states. */
+  private readonly statedIn = ({ states }: TransistorStep) => ({
+    isStated: (k: string): boolean => states.has(k),
+    stated: (k: string): Span => this.cell(states.get(k)!, k),
+  });
+
+  /** What gives each quantity of a transistor. Throws where the transistor can't be placed. */
+  private quantitiesOf(step: TransistorStep): (name: string) => Span {
+    let read = this.placed.get(step);
+    if (read) return read;
+    const { circuit, held } = this.pass.of;
+    const device = deviceAt(step.level);
+    const { line, table } = circuit.levels.get(step.level) ?? {};
+    if (!line || !table || line.capacitor || held.perturb)
+      read = (quantity) => {
+        throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity });
+      };
+    else read = this.quantities(step, line, { device, table });
+    this.placed.set(step, read);
+    return read;
+  }
+
+  /** The voltages that a transistor is read at. */
+  private bias(step: TransistorStep, { diode }: TransistorLine): Record<string, Span> {
+    const { isStated, stated } = this.statedIn(step);
+    return Object.fromEntries(
+      BIAS_AXES.flatMap((axis) => {
+        if (axis === 'vds' && diode) return [];
+        const usual = AXIS_DEFAULT_BIAS.get(axis);
+        const at = isStated(axis)
+          ? stated(axis)
+          : usual === undefined
+            ? undefined
+            : pointSpan(usual);
+        return at ? [[axis, at] as const] : [];
+      }),
+    );
+  }
+
+  /** What gives each quantity of a transistor over the stretch. Throws where it can't be placed. */
+  private quantities(
+    step: TransistorStep,
+    line: TransistorLine,
+    { device, table }: Pick<Transistor, 'device' | 'table'>,
+  ): (name: string) => Span {
+    const { isStated, stated } = this.statedIn(step);
+    const L = stated('L');
+    const by = placedBy(step);
+    if (!by || L.value[0] !== L.value[1])
+      throw new NoSpan<StretchReason>({ kind: 'no-rule', device, quantity: by ? 'l' : 'vgs' });
+    const over = (a: Span, b: Span, expr: string): Span => {
+      const q = quotient(a, b);
+      if (!q) throw new NoSpan<StretchReason>({ kind: 'sign', expr, values: b.value });
+      return q;
+    };
+    const { quantity, ratio } = by;
+    const at = ratio ? over(stated(ratio[0]), stated(ratio[1]), ratio[1]) : stated(quantity);
+    const placed: TableSpans = tableSpans({
+      device,
+      table,
+      L: L.value[0],
+      diode: line.diode === true,
+      by: { quantity, at },
+      bias: this.bias(step, line),
+    });
+    const W0 = pointSpan(table.meta.W ?? NaN);
+    /** How many times as wide as the table's the transistor is. */
+    let times: Span | undefined;
+    const wider = (): Span =>
+      (times ??= isStated('W')
+        ? over(stated('W'), W0, 'W0')
+        : over(read('id'), placed.at('id'), 'id'));
+    const read = (name: string): Span => {
+      if (name === quantity) return at;
+      if (name !== 'vds' && name !== 'vsb' && isStated(name)) return stated(name);
+      switch (name) {
+        case 'W':
+          return product(wider(), W0);
+        case 'w0':
+          return W0;
+        // With no stated width, the current is stated, or it follows from the stated gm.
+        case 'id':
+          return isStated('W')
+            ? product(placed.at('id'), wider())
+            : over(stated('gm'), read('gm_id'), 'gm/ID');
+        case 'gm':
+          return isStated('W') && quantity !== 'gm_id'
+            ? product(placed.at('gm'), wider())
+            : product(read('gm_id'), read('id'));
+        default:
+          return widthInvariant(name) ? placed.at(name) : placed.sized(name, wider());
+      }
+    };
+    return read;
+  }
+
+  /** Whether a transistor is outside the region that its line requires, over the whole stretch. */
+  private isOutside(step: TransistorStep): boolean {
+    const { line, table } = this.pass.of.circuit.levels.get(step.level) ?? {};
+    const at = step.states.get('vds');
+    if (!line || !table || line.diode || line.capacitor || at === undefined) return false;
+    const region = regionRequirement(line)?.region;
+    if (region !== 'saturation' && region !== 'triode') return false;
+    if (![...step.states.values()].some((c) => this.moved.has(c))) return false;
+    const { stated } = this.statedIn(step);
+    const way = axisDirection(table, 'vds') ?? 1;
+    const spanOrNone = (make: () => Span): Span | undefined => {
+      try {
+        return make();
+      } catch (e) {
+        if (e instanceof NoSpan) return undefined;
+        throw e;
+      }
+    };
+    const vds = spanOrNone(() => stated('vds'));
+    if (!vds) return false;
+    // The voltage from drain to source in the direction of the current.
+    const [lo, hi] = way > 0 ? vds.value : [-vds.value[1], -vds.value[0]];
+    const vdsat = spanOrNone(() => this.quantitiesOf(step)('vdsat'))?.value;
+    // Turned round, a transistor is outside its region whatever its VDSAT is.
+    if (hi < 0) return isOutsideRegion(region, hi, 0);
+    if (region === 'triode') return !!vdsat && isOutsideRegion(region, lo, vdsat[1]);
+    const least = vdsat
+      ? vdsat[0]
+      : this.leastVdsat(step, line, { device: deviceAt(step.level), table });
+    return least !== undefined && isOutsideRegion(region, hi, least);
+  }
+
+  /** The least VDSAT that the table holds at the voltages of a transistor, whatever its gate voltage
+   *  is, where the transistor can't be placed. A voltage beyond the table is read at its end. */
+  private leastVdsat(
+    step: TransistorStep,
+    line: TransistorLine,
+    { device, table }: Pick<Transistor, 'device' | 'table'>,
+  ): number | undefined {
+    const ends = (name: string): Range | undefined => {
+      const v = table.grid.axes.find((a) => a.name === name)?.values;
+      return v && [v[0], v[v.length - 1]];
+    };
+    const gate = ends('vgs');
+    if (!gate) return undefined;
+    try {
+      const within = Object.entries(this.bias(step, line)).map(([name, s]): [string, Span] => {
+        const [lo, hi] = ends(name) ?? [-Infinity, Infinity];
+        const clamped = s.value.map((x) => Math.min(Math.max(x, lo), hi));
+        return [name, { value: [clamped[0], clamped[1]], slope: [0, 0] }];
+      });
+      return tableSpans({
+        device,
+        table,
+        L: this.statedIn(step).stated('L').value[0],
+        diode: false,
+        by: { quantity: 'vgs', at: { value: gate, slope: [0, 0] } },
+        bias: Object.fromEntries(within),
+      }).at('vdsat').value[0];
+    } catch (e) {
+      if (e instanceof NoSpan) return undefined;
+      throw e;
+    }
+  }
+}
+
+/** The circuit over the stretch `at` of the value `by`, with the others in the ranges `known`. */
+const spansOver = (
+  pass: Pass,
+  by: string,
+  at: Range,
+  known: ReadonlyMap<string, Span> = new Map(),
+): SpanPass => new SpanPass(pass, new Map([...known, [by, { value: at, slope: [1, 1] }]]));
+
+/** A transistor that is outside its region where searched values are at `found`, by its path. One that
+ *  waits on another searched value is not asked about. */
+export const outsideAt = (pass: Pass, found: ReadonlyMap<string, number>): string | undefined =>
+  new SpanPass(pass, new Map([...found].map(([id, x]) => [id, pointSpan(x)]))).outside();
+
+/** The sign of the relation of a searched value at `x`, for every value that the others can have, or
+ *  undefined where it is not the same for all of them. */
+function signAt({ pass, of, known }: PartsAsked, x: number): 1 | -1 | undefined {
+  try {
+    const { value } = spansOver(pass, of, [x, x], known).relation(of);
+    return hasOneSign(value) ? (value[0] > 0 ? 1 : -1) : undefined;
+  } catch (e) {
+    if (e instanceof NoSpan) return undefined;
+    throw e;
+  }
+}
+
+/** How finely a range is divided: into `FIRST` parts, and each of these in two up to `HALVINGS`
+ *  times, with at most `MOST` parts calculated. */
+const FIRST = 16;
+const HALVINGS = 8;
+const MOST = 300;
+
+/** Whether a transistor is beyond its table over a whole stretch, so that nothing there has a number. */
+export const isBeyondTable = (why: StretchReason | undefined): boolean =>
+  why?.kind === 'table-reach' && (why.asked[0] >= why.held[1] || why.asked[1] <= why.held[0]);
+
+/** Whether a reason holds for each half of a stretch too: nothing gives a quantity a slope, or a
+ *  transistor is beyond its table over the whole stretch. */
+const holdsForHalves = (why: StretchReason): boolean =>
+  isBeyondTable(why) || ['no-rule', 'jump', 'unknown-name', 'table-shape'].includes(why.kind);
+
+/** What is shown of the roots in one stretch. */
+interface Read extends Part {
+  /** For a pair, the range that holds the one value of the inner one, at every value in the stretch. */
+  readonly inner?: Range;
+}
+
+/** The parts of `range`, in order, with what is shown of the roots of the relation in each. With `stop`,
+ *  it ends at the first one where nothing can be shown, and gives that one alone. */
+export function rootParts(asked: PartsAsked, range: Range, stop = false): Part[] {
+  const [lo, hi] = range;
+  const edge = (i: number): number => (i === FIRST ? hi : lo + ((hi - lo) * i) / FIRST);
+  let open = Array.from({ length: FIRST }, (_, i): Omit<Read, 'why'> => ({
+    at: [edge(i), edge(i + 1)],
+  }));
+  const done: Read[] = [];
+  let left = MOST;
+  // All stretches of one size come before their halves, so what no size can show ends it early.
+  for (let halvings = 0; open.length; halvings++) {
+    const halves: typeof open = [];
+    for (const { at, inner } of open) {
+      const p: Read = left-- > 0 ? read(asked, at, inner) : { at, why: { kind: 'limit', at } };
+      if (p.why && halvings < HALVINGS && left > 0 && !holdsForHalves(p.why)) {
+        const mid = (at[0] + at[1]) / 2;
+        for (const half of [[at[0], mid] as const, [mid, at[1]] as const])
+          halves.push({ at: half, ...(p.inner ? { inner: p.inner } : {}) });
+      } else if (p.why && stop) return [p];
+      else done.push(p);
+    }
+    open = halves;
+  }
+  const out: Part[] = [];
+  for (const { inner: _, ...p } of done.sort((p, q) => p.at[0] - q.at[0])) {
+    const before = out.at(-1);
+    const isSame =
+      before && !before.why && !p.why && before.way === p.way && before.outside === p.outside;
+    if (isSame) out[out.length - 1] = { ...before, at: [before.at[0], p.at[1]] };
+    else out.push(p);
+  }
+  // A relation that only rises or only falls has one root where its sign changes, and none elsewhere.
+  return out.map((p) => {
+    if (!p.way) return p;
+    const [a, b] = p.at.map((x) => signOf(asked, x));
+    if (!a || !b) return { ...p, why: { kind: 'near-zero', at: p.at[a ? 1 : 0] } };
+    return { ...p, roots: a === b ? 0 : 1 };
+  });
+}
+
+/** What is shown of the roots over one stretch. `inner` is what a longer one showed (Read.inner). */
+function read(asked: PartsAsked, at: Range, inner?: Range): Read {
+  const { pass, of } = asked;
+  if (asked.inner) {
+    const out = spansOver(pass, of, at, asked.known).outside();
+    if (out !== undefined) return { at, roots: 0, outside: out };
+  }
+  let known = asked.known;
+  let found: Range | undefined;
+  let spans: SpanPass | undefined;
+  let why: StretchReason;
+  try {
+    if (asked.inner) {
+      found = innerRoot(asked, asked.inner, at, inner);
+      if (!found) return { at, roots: 0 };
+      known = new Map([
+        ...(known ?? []),
+        [asked.inner.of, innerSpan(asked, asked.inner.of, at, found)],
+      ]);
+    }
+    spans = spansOver(pass, of, at, known);
+    const { value, slope } = spans.relation(of);
+    if (hasOneSign(slope)) return { at, way: slope[0] > 0 ? 1 : -1 };
+    if (hasOneSign(value)) return { at, roots: 0 };
+    why = { kind: 'both-ways', at, ...spans.turning() };
+  } catch (e) {
+    if (!(e instanceof NoSpan)) throw e;
+    why = (e as NoSpan<StretchReason>).reason;
+  }
+  const outside = (spans ?? spansOver(pass, of, at, known)).outside();
+  return outside === undefined
+    ? { at, why, ...(found ? { inner: found } : {}) }
+    : { at, roots: 0, outside };
+}
+
+/** The sign of a relation at `x` (signAt), for a pair with the inner value that its own relation gives. */
+function signOf(asked: PartsAsked, x: number): 1 | -1 | undefined {
+  const { pass, of, known, inner } = asked;
+  if (!inner) return signAt(asked, x);
+  try {
+    const found = innerRoot(asked, inner, [x, x]);
+    if (!found) return undefined;
+    const at = new Map([...(known ?? []), [inner.of, { value: found, slope: [0, 0] } as Span]]);
+    return signAt({ pass, of, known: at }, x);
+  } catch (e) {
+    if (e instanceof NoSpan) return undefined;
+    throw e;
+  }
+}
+
+/** The range that holds the one value of `inner` that solves its relation, at every value in the stretch
+ *  `at` of the outer one, or undefined where none does. Throws NoSpan where more than one could, or
+ *  where that is not shown. */
+function innerRoot(
+  { pass, of, known }: PartsAsked,
+  inner: NonNullable<PartsAsked['inner']>,
+  at: Range,
+  within?: Range,
+): Range | undefined {
+  const own: PartsAsked = {
+    pass,
+    of: inner.of,
+    known: new Map([...(known ?? []), [of, { value: at, slope: [0, 0] }]]),
+  };
+  let one = within;
+  if (!one) {
+    const parts = rootParts(own, inner.within, true);
+    const open = parts.find((p) => p.roots === undefined);
+    if (open) throw new NoSpan(open.why);
+    const [first, more] = parts.filter((p) => p.roots === 1);
+    if (!first) return undefined;
+    if (more) throw new NoSpan<StretchReason>({ kind: 'both-ways', at: more.at });
+    one = first.at;
+  }
+  // The root in the middle of the stretch, by halving. The range that holds the others lies about it.
+  const middle = (at[0] + at[1]) / 2;
+  const relation = (y: number): number => {
+    const trial = { ...pass.trial, [of]: middle, [inner.of]: y };
+    return relationIn(pass.of.run(trial, pass), inner.of);
+  };
+  let [lo, hi] = one;
+  const low = Math.sign(relation(lo));
+  for (let i = 0; i < ROOT_HALVINGS; i++) {
+    const y = (lo + hi) / 2;
+    if (Math.sign(relation(y)) === low) lo = y;
+    else hi = y;
+  }
+  const found = rangeOfRoot(own, [lo, hi], one);
+  if (!found) throw new NoSpan<StretchReason>({ kind: 'near-zero', at: lo });
+  return found;
+}
+const ROOT_HALVINGS = 45;
+
+/** `lhs - rhs` of the relation of a searched value in a calculation, or NaN where it has none. */
+const relationIn = (pass: Pass, of: string): number => {
+  const { lhs, rhs } = pass.of.order.sides.get(of)!;
+  return (valueOf(lhs, pass) ?? NaN) - (valueOf(rhs, pass) ?? NaN);
+};
+
+/** The inner value of a pair as the outer one moves over `at`: it moves so that its own relation stays
+ *  zero. */
+function innerSpan({ pass, of, known }: PartsAsked, inner: string, at: Range, value: Range): Span {
+  const still = (id: string, range: Range): Map<string, Span> =>
+    new Map([...(known ?? []), [id, { value: range, slope: [0, 0] }]]);
+  const byOuter = spansOver(pass, of, at, still(inner, value)).relation(inner).slope;
+  const byInner = spansOver(pass, inner, value, still(of, at)).relation(inner).slope;
+  if (!hasOneSign(byInner)) throw new NoSpan<StretchReason>({ kind: 'both-ways', at: value });
+  return { value, slope: times([-1, -1], times(byOuter, reciprocal(byInner))) };
+}
+
+/** The smallest range about `around` that holds the root of the relation for every value that the others
+ *  can have, where the relation has one root in `within`. Undefined where none is shown to, and where
+ *  `around` lies outside `within`. */
+export function rangeOfRoot(asked: PartsAsked, around: Range, within: Range): Range | undefined {
+  // A search can land outside the part that holds the one root.
+  if (around[0] > within[1] || around[1] < within[0]) return undefined;
+  const whole = within[1] - within[0];
+  for (let more = Math.max(around[1] - around[0], whole * 1e-12); more < whole; more *= 4) {
+    const at: Range = [
+      Math.max(around[0] - more, within[0]),
+      Math.min(around[1] + more, within[1]),
+    ];
+    const [a, b] = at.map((x) => signAt(asked, x));
+    if (a && b && a !== b) return at;
+  }
+  return undefined;
+}
