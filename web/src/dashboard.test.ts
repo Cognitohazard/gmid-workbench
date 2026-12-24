@@ -75,4 +75,12 @@ describe('the sheets with a circuit', () => {
       expect(titles(back)).toEqual(['a', 'c']);
     }
   });
+
+  it('leave the shown sheet as it is where one before it is broken', () => {
+    const d = layoutOf(sheets, 2);
+    const [b, ...others] = persistedFiles(d);
+    const back = reloaded(d, [{ ...b, panel: { file: 5 } }, ...others]);
+    expect(titles(back)).toEqual(['a', 'c', 'd']);
+    expect(sheetTitle(back.sheets[back.activeSheet])).toBe('c');
+  });
 });

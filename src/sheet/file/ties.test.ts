@@ -68,6 +68,15 @@ describe('the ties of a sheet', () => {
     ]);
   });
 
+  it('reads a factor that is an expression, and no width that reads another transistor', () => {
+    const widthOf = (W: string) =>
+      widthTie(sheet(n('M1', 'a', 'a', 'gnd', {}), n('M2', 'b', 'a', 'gnd', { W })), 1);
+    expect(widthOf('(3/2)*M1.W')).toEqual({ of: 'M1', times: '3/2' });
+    expect(widthOf('(2*(k + 1)) * M1.W')).toEqual({ of: 'M1', times: '2*(k + 1)' });
+    for (const other of ['(M1.gm/M2.gm)*M1.W', '(k + 1)*(k + 2)*M1.W', '3/2*M1.W', 'M1.W + 1u'])
+      expect(widthOf(other)).toBeUndefined();
+  });
+
   it('says only that the size is the same where the connections show no reason', () => {
     const [a, b] = [
       { L: 'L_M1', W: 2e-6 },

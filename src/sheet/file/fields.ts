@@ -118,13 +118,21 @@ export function resultsOf(file: FileSheet): (expr: unknown) => Result {
 // The fields and their numbers
 // ---------------------------------------------------------------------------------------------
 
-/** What a width such as `4*M0.W` or `M0.W` says: the transistor that it is taken from, and the factor as the
- *  file writes it. An expression that reads more than one factor and one width says neither. */
+/** What a width such as `4*M0.W`, `(3/2)*M0.W` or `M0.W` says: the transistor that it is taken from, and
+ *  the factor without its parentheses. A width that says anything else is taken from none, and neither is
+ *  one with a factor that reads a transistor. */
 export function widthFrom(said: unknown): { of: string; times?: string } | undefined {
-  const [, times, of] = WIDTH.exec(String(said)) ?? [];
-  return of === undefined ? undefined : { of, ...(times === undefined ? {} : { times }) };
+  const [, single, inside, of] = WIDTH.exec(String(said)) ?? [];
+  const times = single ?? inside?.trim();
+  if (of === undefined || /[A-Za-z_]\w*\./.test(inside ?? '')) return undefined;
+  return { of, ...(times === undefined ? {} : { times }) };
 }
-const WIDTH = /^\s*(?:([A-Za-z_]\w*|\d+\.?\d*|\.\d+)\s*\*\s*)?([A-Za-z_]\w*)\.W\s*$/;
+const WIDTH =
+  /^\s*(?:(?:([A-Za-z_]\w*|\d+\.?\d*|\.\d+)|\(((?:[^()]|\([^()]*\))*)\))\s*\*\s*)?([A-Za-z_]\w*)\.W\s*$/;
+
+/** A factor as an expression writes it, in parentheses where it is an expression itself. */
+export const factorText = (times: string): string =>
+  /^[\w.]+$/.test(times) ? times : `(${times})`;
 
 /** The name that the field at `path` reads, or else what it says. The one in a width such as `m_M5*M6.W` is
  *  the factor. */
