@@ -204,7 +204,7 @@ describe('a search one end of whose range is beyond the table', () => {
     const doc = withParams(sheet('otas/folded-cascode-ota.json'), { CM_dc: 0.7 });
     const short = runSheet(doc, shortTable, undefined, REFS);
     expect(short.verdict?.verdict).toBe('undetermined');
-    expect(short.solve).toMatchObject({ kind: 'not-settled' });
+    expect(short.solve).toMatchObject({ kind: 'no-solution', endsRead: false });
     expect(whyUnmeasured(short)).toMatch(
       /Load a table of transistor in that holds drain-source voltages above 1\.2\u00a0V\.$/,
     );

@@ -1562,7 +1562,14 @@ where the devices of the sheet can't both bring and take current, a circuit outs
 the law gives nothing there. A voltage source carries what its two nodes need, so these two nodes balance
 together.
 
-The `id` in the givens gives a current only where the law does not. Where the law does, the device
+Widths that the sheet ties together say how a current divides. For example, the load `ld` of the 5T OTA
+has the width `ldr__W`. The currents of `ld` and `ldr` then have the ratio of their current densities,
+which the table gives at the bias point of each. So the law divides the tail current between the two
+halves of the pair, and nothing searches for the split. Two devices with one width and known currents
+also have the ratio of these currents between their current densities. This places the second device of
+the pair, at any tail current.
+
+The `id` in the givens gives a current only where neither the law nor a width does. Where the law does, the device
 carries the current from the law, and the wiring check compares the `id` with it once. For example, a load states `"id": "1.05*in__id"` and shares its
 drain node with `in` alone. The load carries the current of `in`, and a warning gives both currents and
 the difference of 5 %.
@@ -1912,7 +1919,8 @@ parameter. The relation then says what the parameter equals, so the engine calcu
 current-mirror OTA is an example. A PMOS mirror output device has its drain on the node of an NMOS
 diode, and `V_nmir` solves for the gate-source voltage of that diode, `nmir__vgs`. The diode is sized
 at a stated gm/ID, so its gate-source voltage reads neither its current nor `V_nmir`. The same goes for
-a design constraint with the parameter alone on one side. In a corner check the widths are fixed, so
+a design constraint with the parameter alone on one side. Several such parameters can read each other. The
+engine then searches the fewest of them, and it calculates the others. In a corner check the widths are fixed, so
 the gate-source voltage reads the current, and the engine searches for `V_nmir`. A calculated value is
 held to these ranges:
 
@@ -2381,7 +2389,7 @@ error that names the parameter:
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
 | no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
-| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after 20 sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 20 times, and they still moved. …` |
+| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after 20 sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share, V_casc and V_casco read each other, and the engine could not settle them. The engine searched them in turn 20 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
 on each block's report, for that sheet's own solved parameters — `{ kind: "settled" }`,
@@ -2540,11 +2548,12 @@ at its design point is the example. Its output-side NMOS cascode node is constra
 cascode's gate sits on the bias node (`V_a + casc_n__vgs = cbn__V_c`). That cascode is sized by
 gm/ID and carries the pair's current, but its gate-source voltage reads only its gm/ID, its length
 and the voltages around it, so `V_a` reads no other solved parameter and is searched first, alone;
-the PMOS cascode node `V_b` likewise. The tail node, constrained to the common mode, the two
-diode-side cascode nodes and the share of the tail current the output side carries read each other
-through the currents the tail node lets through, and are settled together after them. In a
-corner check, every width is fixed and each cascode's gate-source voltage reads the current it
-carries, so all six read each other and settle as one set.
+the PMOS cascode node `V_b` likewise. The two halves of the mirror have one width, so their current
+densities give the share of the tail current that the output side carries. The two diode-side cascode
+nodes and the tail node, constrained to the common mode, then follow one after the other, each with a
+search of its own. In a corner check, every width is fixed and each cascode's gate-source voltage reads
+the current it carries. The tail node, `V_b`, the two diode-side cascode nodes and the share then read
+each other and settle as one set, and `V_a` comes after them.
 
 A solved parameter whose relation the analysis places in no set (one whose relation does not read
 it, which validation refuses) is searched alone, and still ordered by what it reads: it comes after
@@ -2560,7 +2569,8 @@ then not within its tolerance is not found, and the verdict is undetermined, nev
 Two solved parameters that read each other are found as one pair. The engine searches one of them,
 the outer member, with the bracketed search of one unknown. At each trial value of the outer
 member, it searches for the inner member with its own bracketed search, and then reads the outer
-relation where the inner member landed. A node voltage goes outside, then a parameter in volts,
+relation where the inner member landed. Of two members in different sheets, the one in the sheet
+nearest the top goes outside. In one sheet, a node voltage goes outside, then a parameter in volts,
 then the first in the search order, because a designer selects the voltage of one node and
 calculates what follows from it. If that order finds nothing and proves nothing, the engine
 searches the pair once more with the roles swapped. The inner relation can have a root over part
@@ -2576,31 +2586,22 @@ search's cause. That is never read as no solution.
 
 Each search item of a pair found this way carries `nested: { outer, inner }` in its attributes, and
 its finding says that the engine found the two by a search inside a search. A pair that fails
-fails on its outer member, and the inner member waits on it. On the 5T OTA with its common mode
-set above what the pair can reach, the message is:
-
-> No value of V_tail makes CM_in equal to CM_dc. The search range on the sheet, from 0.15 V to
-> 0.8 V, holds no solution. The engine then searched the physical range. The engine searched from
-> 0 V to 0.9 V, the whole range node tail can take. CM_in is 0.562 V at the low end and 1.64 V at
-> the high end. CM_dc is 1.75 V. This is not a proof. mir_err is not the voltage of a node, so the
-> engine has no physical range for it. The engine cannot show that no value of mir_err outside its
-> search range solves the pair.
-
-The finding also says that the engine searched for `mir_err` at each value of `V_tail` it tried,
-and that the swapped order, with `mir_err` outside, found nothing either.
+fails on its outer member, and the inner member waits on it. The finding also says that the engine
+searched for the inner member at each value of the outer one it tried, and that the swapped order found
+nothing either. An example of a pair is the tail node and the mirror error of the 5T OTA in a corner
+check. The widths are fixed there, so the gate-source voltage of the pair reads its current.
 
 #### A set of three or more, settled by sweeps
 
-A set of three or more parameters that read each other, like the cascode-compensated two-stage
-OTA's tail node, output split and cascode node, is settled by **sweeps**. Each sweep
+A set of three or more parameters that read each other is settled by **sweeps**. An example is the tail
+node, the output split and the two cascode nodes of the cascode-compensated two-stage OTA in a corner
+check. Each sweep
 searches every member in turn, in document order, the others at their current values. The set has
 settled when every member's relation, read from the sweep's last evaluation — where every member
 sits at the value it landed on — is within its tolerance: each member within its tolerance of
 its root, by its slope, given where the others ended up. On the demo device, the
 library's sets of three or more settle in two or three sweeps from the middle of each range. A
-cascode that is short of saturation makes its set need more: some telescopic OTAs on sky130 need more
-than ten. The
-number of sweeps is a cap stated before the solve starts — 20 by default (`solveSweeps`, see
+cascode that is short of saturation makes its set need more. The number of sweeps is a cap stated before the solve starts — 20 by default (`solveSweeps`, see
 [Solver settings](#solver-settings)) — never "until it converges": a set still moving after 20
 depends on itself too strongly for repeated one-unknown searches, and the solve says so — `did not
 settle in 20 sweeps`,
@@ -2685,7 +2686,7 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    device cannot be sized there, every member is held at the middle instead, and the report names
    that device and why. Each search still brackets its own range and takes no starting value.
    After any other outcome every member is held at the middle, as it would be with nothing
-   declared. On the library sheets, on both test devices, the result was the same either way to
+   declared. On the library sheets without their netlists, on both test devices, the result was the same either way to
    within 4 parts in 10 million, in the same number of repetitions. The report says which start
    each parameter had;
 3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit

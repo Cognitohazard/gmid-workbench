@@ -291,8 +291,8 @@ describe('a line that has no small sheet', () => {
       return { on: Object.fromEntries(values.map((v) => [v.name, v.on])), stops };
     });
     const first = { kind: 'search', name: 'V_tail', cause: 'no-crossing' };
-    // The nodes give the drain voltage of pcs_r, in other words than its line.
-    expect([small.on.Av?.[0], small.on.pcs_r__gm?.[0]]).toMatchObject([first, first]);
+    // The nodes give the drain voltage of inr, in other words than its line.
+    expect([small.on.Av?.[0], small.on.inr__gm?.[0]]).toMatchObject([first, first]);
     expect(own.on).toMatchObject(small.on);
     expect(own.stops).toEqual(small.stops);
   });

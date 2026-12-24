@@ -31,7 +31,7 @@ vi.mock('./structure', async (importOriginal) => {
 });
 
 import { runSheet } from './index';
-import { REFS, sheet, table } from './library.fixtures';
+import { REFS, sheet, table, unwiredSheet } from './library.fixtures';
 
 describe.each([
   ['the simple device', () => table],
@@ -51,7 +51,7 @@ describe.each([
   it('are the ones the simplified start takes', () => {
     for (const [file, n] of Object.entries(REPETITIONS)) {
       const r = runSheet(
-        { ...sheet(file), simplifications: ['no-channel-length-modulation'] },
+        { ...unwiredSheet(sheet(file)), simplifications: ['no-channel-length-modulation'] },
         tableOf(),
         undefined,
         REFS,

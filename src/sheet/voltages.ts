@@ -209,14 +209,32 @@ export function nameFor(id: string, taken: { has(name: string): boolean }): stri
   return name;
 }
 
+/** Gives each unknown the name that an expression reads it by, and fills `binds` with it. `taken` holds
+ *  the names that stand for something else. */
+export function namer(taken: Iterable<string> = []): {
+  binds: Record<string, string>;
+  nameOf: (id: string) => string;
+} {
+  const names = new Map<string, string>();
+  const binds: Record<string, string> = {};
+  const nameOf = (id: string): string => {
+    let name = names.get(id);
+    if (name === undefined) {
+      names.set(id, (name = nameFor(id, new Set([...taken, ...names.values()]))));
+      binds[name] = id;
+    }
+    return name;
+  };
+  return { binds, nameOf };
+}
+
 /** Writes forms as expressions over their plain terms, which `binds` fills with. A form with a term that
  *  is not plain gives undefined. */
 function writer(
   ids: ReadonlyMap<string, string>,
   taken: Iterable<string> = [],
 ): { binds: Record<string, string>; write: (form: Poly) => string | undefined } {
-  const names = new Map<string, string>();
-  const binds: Record<string, string> = {};
+  const { binds, nameOf } = namer(taken);
   const write = (form: Poly): string | undefined => {
     const terms: { readonly text: string; readonly c: number }[] = [];
     for (const [key, c] of [...form].sort(([x], [y]) => cmp(x, y))) {
@@ -224,12 +242,7 @@ function writer(
       for (const f of factorsOf(key)) {
         const id = ids.get(f);
         if (id === undefined) return undefined;
-        let name = names.get(id);
-        if (name === undefined) {
-          names.set(id, (name = nameFor(id, new Set([...taken, ...names.values()]))));
-          binds[name] = id;
-        }
-        product.push(name);
+        product.push(nameOf(id));
       }
       const k = Math.abs(c);
       terms.push({ text: [...(k === 1 && product.length ? [] : [k]), ...product].join('*'), c });

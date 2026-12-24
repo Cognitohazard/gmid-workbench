@@ -3706,7 +3706,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     equations: [
       { name: 'fx', expr: `${C}*x - ${S}*y + 1` },
       { name: 'fy', expr: `${S}*x + ${C}*y + 1${z ? ' + 0.001*z' : ''}` },
-      ...(z ? [{ name: 'fz', expr: '1 + 0.001*y' }] : []),
+      ...(z ? [{ name: 'fz', expr: '0.5*z + 0.5 + 0.0005*y' }] : []),
     ],
     checks: [],
   });
@@ -4188,7 +4188,7 @@ describe('solved params — what the search guarantees', () => {
         title: 'pair',
         polarity: 'n',
         params: [
-          P('s', 0, 1, 's', '0.6 + 0.01*V'),
+          P('s', 0, 1, '2*s', '1.2 + 0.02*V'),
           P('V', 0.1, 0.8, 'V + 0.5*(s - 0.5)*10', '0.9'),
         ],
         equations: [],
@@ -4480,7 +4480,7 @@ describe('a solve reads only a child whose own solve landed', () => {
           value: 0,
           min: 0,
           max: 1,
-          designConstraint: { lhs: 'Q', rhs: 'A > 0.45 and A < 0.55 ? 5 : 0.5' },
+          designConstraint: { lhs: '2*Q', rhs: 'A > 0.45 and A < 0.55 ? 10 : 1' },
         },
       ],
       equations: [],
