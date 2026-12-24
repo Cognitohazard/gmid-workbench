@@ -4,7 +4,7 @@
 
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { OP_SELECTORS } from '../device';
-import { nodeOfName, nodeVoltageName } from '../expr';
+import { nodeCapacitanceName, nodeOfCapacitance, nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
@@ -26,6 +26,7 @@ export {
   residualText,
 } from './quantity';
 import {
+  BIAS_AXES,
   AXES_LOCATION,
   FORMAT_VERSION,
   MIN_WIDTH_CHECK_ID,
@@ -72,9 +73,11 @@ import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
 import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
-import type { ProofReason } from './proof';
+import type { OnePointReason } from './onepoint';
+import type { ProofDirection, ProofReason } from './proof';
 import type { StatementPlace } from './relations';
-import type { TableCheckRecord } from './tablecheck';
+import type { NoNodes } from './structure';
+import type { CurrentReason, TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -568,28 +571,38 @@ const sidesOf = (r: { lhs: string; rhs: string }): { lhs: Line; rhs: Line } =>
     ? { lhs: nameText(r.lhs), rhs: nameText(r.rhs) }
     : { lhs: t`the left side`, rhs: t`the right side` };
 
-/** What a shown direction says about a relation, and no more: which way the left side minus the
- *  right side moves with the unknown and, from its sign at the two ends, which it keeps, whether
- *  its size grows or shrinks. The way is the shown one, else the one the ends read. */
-function monotonicText(d: SearchData & NoSolutionRead): Line {
+/** Why a relation has no root in the range searched: the parts where a transistor is outside its region,
+ *  and what the left side minus the right side does in the others. */
+function noRootLines(
+  d: SearchData & NoSolutionRead,
+  p?: Extract<ProofDirection, { shown: true }>,
+): Line[] {
   const { lhs, rhs } = sidesOf(d.relation);
   const U = unknownName(d);
-  const [lo, hi] = d.ends;
-  const g0 = lo.lhs - lo.rhs;
-  const g1 = hi.lhs - hi.rhs;
-  const rises = d.direction?.shown ? d.direction.way === 'rising' : g1 >= g0;
-  const above = g0 > 0 && g1 > 0;
-  const below = g0 < 0 && g1 < 0;
-  const way = rises ? 'rises' : 'falls';
-  if (!above && !below) return t`${lhs} minus ${rhs} only ${way} with ${U}`;
-  const grows = above === rises ? 'grows' : 'shrinks';
-  return t`${lhs} minus ${rhs} only ${way} with ${U}, so its size only ${grows}`;
+  const [g0, g1] = d.ends.map((e) => e.lhs - e.rhs);
+  const outside = p?.outside ?? [];
+  const [from, to] = d.range.wiring?.range ?? d.searched;
+  const left = outside.reduce((rest, { at }) => rest - (at[1] - at[0]), to - from);
+  if (outside.length)
+    return [
+      ...outside.map(
+        ({ device, at }) =>
+          t`With ${U} ${spanText(at[0], at[1], d.unit)}, ${partName(device)} is outside its region.`,
+      ),
+      left <= 1e-9 * (to - from)
+        ? t`That is the whole range, so no solution exists.`
+        : t`In the rest of the range, ${lhs} minus ${rhs} is never zero, so no solution exists.`,
+    ];
+  const side = g0 > 0 ? 'above' : 'below';
+  if (!p?.way) return [t`${lhs} minus ${rhs} stays ${side} zero, so no solution exists.`];
+  const way = p.way === 'rising' ? 'rises' : 'falls';
+  const only = t`${lhs} minus ${rhs} only ${way} with ${U}`;
+  const grows = g0 > 0 === (p.way === 'rising') ? 'grows' : 'shrinks';
+  return [
+    g0 * g1 > 0 ? t`${only}, so its size only ${grows}.` : t`${only}.`,
+    t`It is ${side} zero at both ends, so no solution exists.`,
+  ];
 }
-
-/** Which side of zero the left side minus the right side stays on across a search with no
- *  crossing. */
-const provedSide = (d: SearchData & NoSolutionRead): string =>
-  d.ends[0].lhs - d.ends[0].rhs > 0 ? 'above' : 'below';
 
 /** The unit the two sides of a relation are quoted in: the relation's own, or, until the relation
  *  carries one, the unknown's where the unknown is a level. */
@@ -793,114 +806,127 @@ const proofQuantity = (q: string): string =>
   q === 'W' ? 'width' : q === 'id/W' ? 'current density' : quantityWords(q).one;
 
 /** One table check a proof rests on, in one line. */
-function checkLine(c: TableCheckRecord): Line {
-  const part = upperFirst(partName(c.device));
-  if (c.check === 'gm/ID along one bias axis') {
-    const [axis] = Object.keys(c.moving);
-    return t`${part} was checked at ${String(c.nodes[axis])} ${quantityWords(axis).many} by ${String(c.nodes.vgs)} gate-source voltages, table points included.`;
-  }
-  return t`${part} was checked at every table point in its drain-current range, and between them.`;
-}
+const checkLine = (c: TableCheckRecord): Line =>
+  t`${upperFirst(partName(c.device))} was checked at every table point in its drain-current range, and between them.`;
 
 /** That nothing shows which way a relation moves with its unknown. */
 const notOneWay = (d: SearchData): Line =>
   t`The engine did not show that ${sidesOf(d.relation).lhs} minus ${sidesOf(d.relation).rhs} only rises or only falls.`;
 
-/** Why a search over the physical range, both ends read, is not a proof: the first condition that
- *  failed, with the fix where one exists. */
+/** Why the table of a transistor doesn't show what a proof needs. */
+function tableReasonLines(r: CurrentReason): Line[] {
+  const part = partName(r.device);
+  switch (r.kind) {
+    case 'table-reach': {
+      const w = quantityWords(r.axis);
+      return [
+        r.asked[0] === r.asked[1]
+          ? t`${upperFirst(part)} needs a ${w.one} of ${quantityText(r.asked[0], w.unit)}.`
+          : t`${upperFirst(part)} needs ${w.many} ${spanText(r.asked[0], r.asked[1], w.unit)}.`,
+        t`Its table holds ${w.many} ${spanText(r.held[0], r.held[1], w.unit)}.`,
+      ];
+    }
+    case 'table-shape':
+      return [t`On the table of ${part}, the check does not read the axis ${nm(r.axis)}.`];
+    case 'table-mixed': {
+      const a = quantityWords(r.axis);
+      const [v0, v1] = r.example.values;
+      const vgs = r.example.at.vgs;
+      const moves = t`it ${v1 > v0 ? 'rises' : 'falls'} from ${quantityText(v0, 'A')} to ${quantityText(v1, 'A')}`;
+      const between = `${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}`;
+      return [
+        t`On the table of ${part}, the drain current both rises and falls along the ${a.one}.`,
+        ...(vgs === undefined
+          ? [t`Between ${between}, ${moves}.`]
+          : [
+              t`At a gate-source voltage of ${quantityText(vgs, 'V')}, ${moves}.`,
+              t`That is between ${between}.`,
+            ]),
+      ];
+    }
+    case 'table-id-not-positive':
+      return [
+        t`On the table of ${part}, the drain current is not positive at a point the check reads.`,
+      ];
+  }
+}
+
+/** Why a search over the physical range is not a proof: the first condition that failed. */
 function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
   const U = unknownName(d);
-  const goes = (w: string): string =>
-    w === 'rising' ? 'rises' : w === 'falling' ? 'falls' : 'stays';
-  const tableOf = (device: string): Line => t`the table of ${partName(device)}`;
-  const num = (x: number): string => quantityText(x, undefined, 4);
+  const { lhs, rhs } = sidesOf(d.relation);
+  const oneWay = (why?: OnePointReason): Line[] =>
+    why?.kind === 'table' && why.why.kind !== 'wrong-way'
+      ? tableReasonLines(why.why)
+      : [notOneWay(d)];
   switch (r.kind) {
-    case 'two-axes':
+    case 'both-ways': {
+      const moving =
+        r.device !== undefined && r.quantity !== undefined
+          ? t`the ${proofQuantity(r.quantity)} of ${partName(r.device)}`
+          : t`${lhs} minus ${rhs}`;
       return [
-        t`${upperFirst(partName(r.device))} reads ${U} through both its drain-source and source-body voltages, and the check covers one.`,
-        t`Declaring no channel-length modulation removes the drain-source voltage, and the simplified circuit can then be proved.`,
+        t`The engine did not show which way ${moving} moves with ${U}.`,
+        t`This is in the part of the range ${spanText(r.at[0], r.at[1], d.unit)}.`,
       ];
+    }
+    case 'near-zero':
+      return [
+        t`At ${U} = ${quantityText(r.at, d.unit)}, ${lhs} minus ${rhs} is too near zero.`,
+        t`The engine could not show its sign there.`,
+      ];
+    case 'limit':
+      return [
+        t`The engine reached its calculation limit before it read the part of the range ${spanText(r.at[0], r.at[1], d.unit)}.`,
+      ];
+    case 'root':
+      return [
+        t`The relation has a solution with ${U} ${spanText(r.at[0], r.at[1], d.unit)}.`,
+        t`The search did not land on it.`,
+      ];
+    case 'jump':
+      return [t`The ${r.form} in ${ex(r.expr)} can jump as ${U} moves.`];
     case 'no-rule':
       return 'form' in r
         ? [t`The engine has no rule for the ${r.form} in ${ex(r.expr)}.`]
         : [
             t`The engine has no rule for how the ${proofQuantity(r.quantity)} of ${partName(r.device)} moves with ${U}.`,
           ];
-    case 'opposed-inputs':
-      return [
-        t`On ${partName(r.device)}, the ${proofQuantity(r.parts[0].input)} and the ${proofQuantity(r.parts[1].input)} move the ${proofQuantity(r.quantity)} opposite ways.`,
-      ];
-    case 'input-not-finite':
-      return [
-        t`The ${proofQuantity(r.input)} of ${partName(r.device)} has no value at an end of the range.`,
-      ];
-    case 'input-sign':
-      return [
-        t`The ${proofQuantity(r.input)} of ${partName(r.device)} is not positive at both ends of the range.`,
-      ];
-    case 'table-reach': {
-      const w = quantityWords(r.axis);
-      return [
-        r.asked[0] === r.asked[1]
-          ? t`${upperFirst(partName(r.device))} needs a ${w.one} of ${quantityText(r.asked[0], w.unit)}, and its table holds ${spanText(r.held[0], r.held[1], w.unit)}.`
-          : t`${upperFirst(partName(r.device))} needs ${w.many} ${spanText(r.asked[0], r.asked[1], w.unit)}, and its table holds ${spanText(r.held[0], r.held[1], w.unit)}.`,
-      ];
-    }
-    case 'table-shape':
-      return [t`On ${tableOf(r.device)}, the check does not read the axis ${nm(r.axis)}.`];
-    case 'table-mixed': {
-      const a = quantityWords(r.axis);
-      const [v0, v1] = r.example.values;
-      const vgs = r.example.at.vgs;
-      return [
-        t`On ${tableOf(r.device)}, ${proofQuantity(r.quantity)} both rises and falls along the ${a.one}.`,
-        vgs === undefined
-          ? t`Between ${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}, it ${v1 > v0 ? 'rises' : 'falls'} from ${num(v0)} to ${num(v1)}.`
-          : t`At a gate-source voltage of ${quantityText(vgs, 'V')}, it ${v1 > v0 ? 'rises' : 'falls'} from ${num(v0)} to ${num(v1)}.`,
-        ...(vgs === undefined
-          ? []
-          : [
-              t`That is between ${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}.`,
-            ]),
-      ];
-    }
-    case 'table-unordered':
-      return [
-        t`On ${tableOf(r.device)}, ${proofQuantity(r.quantity)} is not strictly ordered in gate-source voltage.`,
-        t`It reads ${num(r.values[0])} at ${quantityText(r.vgs[0], 'V')} and ${num(r.values[1])} at ${quantityText(r.vgs[1], 'V')}.`,
-      ];
-    case 'table-crossing': {
-      const a = quantityWords(r.axis);
-      return [
-        t`On ${tableOf(r.device)}, the gm/ID at ${quantityText(r.vgs[0], 'V')} and ${quantityText(r.vgs[1], 'V')} change order between table points.`,
-        t`That is between ${a.many} of ${quantityText(r.between[0], a.unit)} and ${quantityText(r.between[1], a.unit)}.`,
-      ];
-    }
-    case 'table-dropped':
-      return [
-        t`On ${tableOf(r.device)}, the gm/ID at ${quantityText(r.vgs, 'V')} has a value at some points and none at others.`,
-      ];
-    case 'table-id-not-positive':
-      return [
-        t`On ${tableOf(r.device)}, the drain current is not positive at a point the check reads.`,
-      ];
-    case 'opposed':
-      return [
-        t`In ${ex(r.expr)}, ${ex(r.parts[0].expr)} ${goes(r.parts[0].way)} and ${ex(r.parts[1].expr)} ${goes(r.parts[1].way)} with ${U}.`,
-        t`They move ${ex(r.expr)} opposite ways.`,
-      ];
     case 'sign':
-      return [t`The engine needs the sign of ${ex(r.expr)}, and it is not the same at both ends.`];
-    case 'not-finite':
-      return [t`${ex(r.expr)} has no value at an end of the range.`];
+      return [t`The engine did not show that ${ex(r.expr)} keeps one sign across the range.`];
     case 'unknown-name':
       return [t`The engine cannot follow ${nm(r.name)}.`];
+    case 'table-turns':
+      return [
+        t`On the table of ${partName(r.device)}, the ${proofQuantity(r.quantity)} does not move one way with the gate-source voltage.`,
+        t`This is at gate-source voltages ${spanText(r.vgs[0], r.vgs[1], 'V')}.`,
+        t`One value of it can then stand for more than one gate voltage.`,
+      ];
+    case 'table-reach':
+    case 'table-shape':
+    case 'table-id-not-positive':
+      return tableReasonLines(r);
     case 'circuit':
-      return r.why?.kind === 'table' && r.why.why.kind !== 'wrong-way'
-        ? proofReasonLines(d, r.why.why)
-        : [notOneWay(d)];
-    case 'range':
-      return [t`The search did not cover the whole physical range of ${U}.`];
+      return oneWay(r.why);
+    case 'free-node': {
+      const U = nameText(r.name);
+      const by = r.source;
+      const what =
+        r.part !== undefined
+          ? t`The part ${nm(r.part)}, which is not supported,`
+          : by && t`${by.kind === 'I' ? 'Current' : 'Voltage'} source ${nm(by.name)}`;
+      return [
+        what
+          ? t`${what} can take node ${nm(r.wire)} ${r.side} the other nodes.`
+          : t`Nothing in the circuit stops node ${nm(r.wire)} from going ${r.side} the other nodes.`,
+        t`A solution can then have ${U} outside the range that was searched.`,
+      ];
+    }
+    case 'inner-range':
+      return [
+        t`${nameText(r.name)} is not the voltage of a node, so the engine has no physical range for it.`,
+        t`The engine cannot show that no value of ${nameText(r.name)} outside its search range solves the pair.`,
+      ];
     case 'group':
       // A member of a set that failed says it beside the set (setLines), with the fix.
       return d.set && d.set.length > 1
@@ -936,72 +962,22 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
           return [
             t`The engine reached its calculation limit before it read ${N} at both ends of its search tolerance.`,
           ];
-        case 'walk':
+        case 'circuit':
           return [
-            t`The engine did not show which way the relation moves as ${U} and ${N} move within their ranges.`,
-            ...(r.walk ? proofReasonLines(d, r.walk) : []),
+            t`The engine did not show which way the relation moves as ${N} moves within its search tolerance.`,
+            ...(r.circuit?.kind === 'table' ? oneWay(r.circuit) : []),
           ];
         case 'many':
           return [
             t`The relation reads ${N} and other values that the engine found, more than it checks at their search tolerance.`,
-          ];
-        case 'pair':
-          return [
-            t`The relation reads ${N}, which the engine found within its search tolerance.`,
-            t`The proof over a pair reads ${N} only where the engine found it, so it could not exclude a root.`,
           ];
       }
       break;
     }
     case 'block-search':
       return [t`The relation reads ${nm(r.name)}, which is solved inside its block.`];
-    case 'cycle':
-      return [t`${nm(r.name)} reads itself.`];
-    case 'level':
-      return [t`The relation does not move with ${U}.`];
     case 'block':
       return [t`The search runs inside a block, whose inputs its parent may still be finding.`];
-    case 'no-record':
-      return [
-        t`The engine kept no record of the ends of this search, so it did not check its direction.`,
-      ];
-    case 'nested': {
-      const I = nameText(r.inner);
-      switch (r.step) {
-        case 'range':
-          return [
-            t`${I} is not the voltage of a node, so the engine has no physical range for it.`,
-            t`The engine cannot show that no value of ${I} outside its search range solves the pair.`,
-          ];
-        case 'outside':
-          return [t`The engine found ${I} outside its physical range.`];
-        case 'budget':
-          return [
-            t`The engine reached its calculation limit before it read every corner of the physical ranges of ${U} and ${I}.`,
-          ];
-        case 'corner':
-          return [
-            t`At a corner of the physical ranges of ${U} and ${I}, a device is outside its table or not sized.`,
-          ];
-        case 'across':
-          // The walk of the inner relation as the outer member rises and the inner one moves the
-          // opposite way: its reason is about the outer member.
-          return [
-            t`The engine did not show which way the relation of ${I} moves across the physical ranges of ${U} and ${I}.`,
-            ...(r.why ? proofReasonLines(d, r.why) : []),
-          ];
-        case 'edge':
-          // The walk of the inner relation in the inner member alone: its reason is about it.
-          return r.why
-            ? [
-                t`The engine did not show that the relation of ${I} only rises or only falls with ${I}.`,
-                ...proofReasonLines({ ...d, unknown: r.inner }, r.why),
-              ]
-            : [
-                t`The engine did not show that the relation of ${I} moves strictly with ${I}, so the value of ${I} it found may not be the only one.`,
-              ];
-      }
-    }
   }
 }
 
@@ -1062,10 +1038,7 @@ function noSolutionText(
       t`${lhs} jumps past ${rhs} at ${U} = ${quantityText(e.at.x, d.unit)} without reaching it.`,
     );
   if (c.kind === 'no-solution') {
-    lines.push(
-      t`${monotonicText(d)}.`,
-      t`It is ${provedSide(d)} zero at both ends, so no solution exists.`,
-    );
+    lines.push(...noRootLines(d, d.direction?.shown ? d.direction : undefined));
     if (d.direction?.shown) {
       if (d.direction.nested)
         lines.push(
@@ -1076,12 +1049,8 @@ function noSolutionText(
     }
   } else if (c.kind === 'no-crossing') {
     lines.push(t`This is not a proof.`);
-    if (e.kind === 'sign' && c.data.notProof === 'not-monotonic')
-      lines.push(
-        ...(d.direction && !d.direction.shown
-          ? proofReasonLines(d, d.direction.reason)
-          : [notOneWay(d)]),
-      );
+    if (d.direction && !d.direction.shown) lines.push(...proofReasonLines(d, d.direction.reason));
+    else if (e.kind === 'sign' && c.data.notProof === 'not-monotonic') lines.push(notOneWay(d));
   } else if (d.range.from === 'table')
     lines.push(advice(t`Load a table that holds a wider range of lengths.`));
   else if (d.stage === 'sheet') lines.push(advice(t`Widen the search range of ${U}.`));
@@ -1136,6 +1105,11 @@ function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
         ? t`The engine searched each of them once, and they still moved.`
         : t`The engine searched them in turn ${String(why.sweeps)} times, and they still moved.`,
       t`In the last pass, ${member(why.moved.name)} moved by ${quantityText(why.moved.by, m?.unit)}.`,
+      ...(why.lost === undefined
+        ? []
+        : [
+            t`The search of ${member(why.lost)} then found nothing beside the new values of the others.`,
+          ]),
       ...simplificationLines(d, ref),
     ];
   }
@@ -1759,6 +1733,10 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           t`Range end ${nm(d.names[0])} holds ${andLines(d.unrecorded.map((n) => [nm(n)]))} at the value of the design run.`,
           t`The design run recorded no value for ${d.unrecorded.length > 1 ? 'them' : 'it'}.`,
         ];
+      if (d.outside)
+        return [
+          t`The operating range of ${nm(d.outside.param)} does not hold its value, ${quantityText(d.outside.value, d.outside.unit)}.`,
+        ];
       return d.reversed ? reversedLines(d.reversed) : [head];
     case 'under':
     case 'cycle':
@@ -1767,8 +1745,11 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'duplicate':
     case 'left':
     case 'many':
+    case 'one-way':
     case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
+    case 'file':
+      return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
       // sheet's general sentence; its fix follows separately.
@@ -1809,15 +1790,36 @@ export const structureMessage = (fs: readonly StructureFinding[]): string =>
 export const structureProblems = (fs: readonly StructureFinding[]): StructureProblem[] =>
   fs.map((f) => ({ ...f, fix: lineText(upperFirst(structureFix(f))) }));
 
+/** Why a name that an expression of `sheet` reads stands for nothing: no entry defines it, or it reads a
+ *  node that is not there (NoNode). */
+const notDefinedLine = (n: string, noNode?: NoNodes, sheet = 'the sheet'): Line => {
+  const node = nodeOfName(n) ?? nodeOfCapacitance(n) ?? n;
+  switch (noNode?.[n]) {
+    case 'ground':
+      return t`ground has no capacitance of its own`;
+    case 'no-node':
+      return t`${sheet} has no node ${nm(node)}`;
+    case 'no-circuit':
+      return t`${sheet} has no circuit, so the tool does not know what is on node ${nm(node)}`;
+    default:
+      return t`${sheet} does not define ${nm(n)}`;
+  }
+};
+
 /** What gives a value to names that the sheet does not define, as the start of a sentence. A name
- *  that is read from a block, such as `load__gm`, is defined only by a value the block provides. */
-const defineLine = (ns: readonly string[]): Line => {
-  const own = ns.filter((n) => !splitProvide(n));
+ *  that is read from a block, such as `load__gm`, is defined only by a value the block provides. A name
+ *  that reads a node needs another node, or the circuit. */
+const defineLine = (ns: readonly string[], noNode?: NoNodes): Line => {
+  const own = ns.filter((n) => !splitProvide(n) && !noNode?.[n]);
+  const nodes = ns.filter((n) => noNode?.[n] && noNode[n] !== 'no-circuit');
+  const isWithoutCircuit = ns.some((n) => noNode?.[n] === 'no-circuit');
   return capitalized(
     andLines([
       ...(own.length ? [t`define ${andLines(own.map((n) => [nm(n)]))}`] : []),
+      ...(isWithoutCircuit ? [t`add the circuit to the sheet`] : []),
+      ...nodes.map((n) => t`name another node in ${nm(n)}`),
       ...ns.flatMap((n) => {
-        const from = splitProvide(n);
+        const from = noNode?.[n] ? undefined : splitProvide(n);
         return from ? [t`provide ${nm(from[1])} from a block named ${nm(from[0])}`] : [];
       }),
     ]),
@@ -1834,9 +1836,10 @@ function structureFix(f: StructureFinding): Line {
     );
   switch (f.why) {
     case 'unresolved':
+      if (!f.relations.length) return t`${defineLine(f.names)}.`;
       return f.column && !f.names.some(splitProvide)
-        ? t`${defineLine(f.names)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
-        : t`${defineLine(f.names)}, or change ${names(f.relations, 'or')}.`;
+        ? t`${defineLine(f.names, f.noNode)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
+        : t`${defineLine(f.names, f.noNode)}, or change ${names(f.relations, 'or')}.`;
     case 'under':
       return f.names.length > 1
         ? t`Give each of ${names(f.names, 'and')} a relation that moves with it, or type their values.`
@@ -1853,6 +1856,8 @@ function structureFix(f: StructureFinding): Line {
       return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
+    case 'file':
+      return t`Correct the entry in the sheet file, or remove it.`;
     case 'left':
       return f.names.length > 1 ? t`Give each of them a value.` : t`Give it a value.`;
     case 'many': {
@@ -1860,6 +1865,8 @@ function structureFix(f: StructureFinding): Line {
       const it = first ? placeLine(first) : names(f.names.slice(0, 1), 'and');
       return f.names.length > 1 ? t`Remove ${it}, or another one of them.` : t`Remove ${it}.`;
     }
+    case 'one-way':
+      return netlistFix(f.netlist!, [])!;
     case 'pick':
       return f.names.length > 1
         ? t`Give each of them a value, or a statement that sets it.`
@@ -1921,6 +1928,8 @@ function structureLines(p: StructureFinding): Line[] {
   const what = ((): Line => {
     switch (p.why) {
       case 'unresolved':
+        if (p.noNode)
+          return t`${read} ${p.relations.length > 1 ? 'read' : 'reads'} ${names}, and ${notDefinedLine(p.names[0], p.noNode)}.`;
         return p.relations.length
           ? t`Nothing defines ${names}, which ${read} ${p.relations.length > 1 ? 'read' : 'reads'}.`
           : t`Nothing defines ${names}.`;
@@ -1945,12 +1954,16 @@ function structureLines(p: StructureFinding): Line[] {
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
         return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
+      case 'file':
+        return t`${p.message!}`;
       case 'left':
         return upperFirst(t`${places} ${several ? 'are' : 'is'} left to set.`);
       case 'many':
         return several
           ? t`One of ${places} is one too many, because the others already give it.`
           : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
+      case 'one-way':
+        return upperFirst(t`${oneWayClause(p.netlist!)}.`);
       case 'pick':
         return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
     }
@@ -1962,12 +1975,20 @@ function structureLines(p: StructureFinding): Line[] {
       : p.why === 'unresolved'
         ? meantSlope(p.names)
         : [];
-  return [what, ...how, advice(structureFix(p))];
+  // What the reader of a sheet file says of an entry says what to correct too.
+  return p.why === 'file' ? [what] : [what, ...how, advice(structureFix(p))];
 }
 
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
 const distinctLines = (ls: readonly Line[]): Line[] =>
   ls.filter((l, k) => ls.findIndex((m) => lineText(m) === lineText(l)) === k);
+
+/** The clause of a node whose currents all flow one way, with the parts that carry them. */
+const oneWayClause = (
+  { wires = [], devices = [], way }: NetlistAbout,
+  parts: readonly Line[] = devices.map((d) => [nm(d)]),
+): Line =>
+  t`the current of ${andLines(parts)} ${way === 'in' ? 'arrives at' : 'leaves'} node ${nm(wires[0])}, but nothing ${way === 'in' ? 'takes it from there' : 'brings it there'}`;
 
 /** A problem of the netlist check, with the wires and the devices it is about. Its devices are
  *  named as the sheet at `at` (the item's path) names them: its own device as `givens`, a part by
@@ -2022,9 +2043,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
     case 'one-way':
-      return [
-        t`The current of ${andLines(parts)} ${n.way === 'in' ? 'arrives at' : 'leaves'} node ${wire}, but nothing ${n.way === 'in' ? 'takes it from there' : 'brings it there'}.`,
-      ];
+      return [upperFirst(t`${oneWayClause(n, parts)}.`)];
     case 'unbalanced':
       return [
         t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
@@ -2175,6 +2194,8 @@ function refusalClause(r: LevelRefusal): Line {
       return t`it reads a quantity of ${partName(r.device)}`;
     case 'node':
       return t`it reads ${nm(nodeVoltageName(r.node))}`;
+    case 'capacitance':
+      return t`it reads ${nm(nodeCapacitanceName(r.node))}`;
     case 'equation':
       return t`it reads equation ${nm(r.name)}`;
     case 'analysis':
@@ -2226,6 +2247,10 @@ function refusalLines(r: LevelRefusal): Line[] {
     case 'node':
       return [
         t`The node voltage reads ${nm(nodeVoltageName(r.node))}, and an imposed voltage reads typed values only.`,
+      ];
+    case 'capacitance':
+      return [
+        t`The node voltage reads ${nm(nodeCapacitanceName(r.node))}, and an imposed voltage reads typed values only.`,
       ];
     case 'equation':
       return [
@@ -2432,7 +2457,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
           ? syntaxLines(given, d.syntax)
           : d.why === 'not-defined'
             ? [
-                t`${given} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`,
+                t`${given} reads ${nm(d.name)}, and ${notDefinedLine(d.name, d.noNode)}.`,
                 ...meantSlope([d.name]),
               ]
             : d.why === 'no-column'
@@ -2475,7 +2500,9 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
           : t`This block`;
     return [
       t`${block} is not calculated, because ${parentGivesNo(d.inputs)}.`,
-      ...(d.why === 'not-defined' ? [t`The parent sheet does not define ${nm(d.name)}.`] : []),
+      ...(d.why === 'not-defined'
+        ? [t`${capitalized(notDefinedLine(d.name, d.noNode, 'the parent sheet'))}.`]
+        : []),
       ...(d.why === 'syntax'
         ? syntaxLines(t`the expression for ${nm(d.inputs[0])}`, d.syntax)
         : []),
@@ -2538,7 +2565,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
       const n = d.sides?.[s];
       return n
         ? [
-            t`The ${SIDE_WORD[s]} side of ${subject} reads ${nm(n)}, and the sheet does not define ${nm(n)}.`,
+            t`The ${SIDE_WORD[s]} side of ${subject} reads ${nm(n)}, and ${notDefinedLine(n, d.noNode)}.`,
             ...meantSlope([n]),
           ]
         : [];
@@ -2556,7 +2583,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     case 'not-defined':
       return [
         ...(ref && ref.name !== d.name
-          ? [t`${subject} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
+          ? [t`${subject} reads ${nm(d.name)}, and ${notDefinedLine(d.name, d.noNode)}.`]
           : [head, t`The sheet does not define ${nm(d.name)}.`]),
         ...meantSlope([d.name]),
       ];
@@ -2892,6 +2919,18 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
   }
 }
 
+/** To load a table of a transistor that goes further than what its table holds of a quantity. */
+function widerTable(
+  device: string,
+  quantity: string,
+  held: readonly [number, number],
+  isBelow: boolean,
+): Line {
+  const w = quantityWords(quantity);
+  const end = quantityText(held[isBelow ? 0 : 1], w.unit);
+  return t`Load a table of ${partName(device)} that holds ${w.many} ${isBelow ? 'below' : 'above'} ${end}.`;
+}
+
 /** A failed search's fix: a relation that does not read its unknown is rewritten; a search that
  *  stepped in because a part left its table needs that part's table to reach; a range the author
  *  typed is widened or moved; a length the table does not hold needs a table that holds it. The
@@ -2909,15 +2948,16 @@ function searchFix(
   if (d.ended.kind === 'hold-flat') return undefined;
   if (c.kind === 'no-solution') return undefined;
   const authors = d.stage === 'sheet' || d.range.from === 'author';
-  const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
-  if (out) {
-    // The search stepped past the table's end, so the point it asked for is just beyond it: the
-    // table's end, and the side, say where the new table has to reach.
-    const w = quantityWords(out.quantity.toLowerCase());
-    const below = out.asked < out.held[0];
-    const end = quantityText(below ? out.held[0] : out.held[1], w.unit);
-    return t`Load a table of ${partName(out.device)} that holds ${w.many} ${below ? 'below' : 'above'} ${end}.`;
+  // The voltages that a table lacks can hide a solution. Otherwise the search stepped past the end of a
+  // table. The end of the table, and the side, say where the new table has to reach.
+  const why = d.direction?.shown === false ? d.direction.reason : undefined;
+  if (why?.kind === 'table-reach' && [...BIAS_AXES, 'vgs'].includes(why.axis)) {
+    const [below, above] = [why.held[0] - why.asked[0], why.asked[1] - why.held[1]];
+    return widerTable(why.device, why.axis, why.held, below > above);
   }
+  const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
+  if (out)
+    return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
   if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
   if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
   if (authors) return t`Move or widen the search range of ${U}.`;
@@ -3058,6 +3098,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'loop':
       return undefined;
     case 'operating-range':
+      if (d.outside) return t`Change the operating range of ${nm(d.outside.param)}, or its value.`;
       return d.reversed && t`Set ${axisEnds(d.reversed, 'above')}.`;
     // The structure gate: one problem names its own change; several name no single one.
     case 'under':
@@ -3067,8 +3108,12 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'duplicate':
     case 'left':
     case 'many':
+    case 'one-way':
     case 'pick':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
+    // The message of the reader says what to correct.
+    case 'file':
+      return undefined;
   }
 }
 
@@ -3102,7 +3147,7 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     if (d.why === 'no-sweep' || d.why === 'no-bias')
       return gapsFix(d.gaps ?? gapsNamed(d.name), d.why);
     if (d.given && d.why === 'not-defined')
-      return t`${defineLine([d.name])}, or change ${nm(d.given.quantity)} of ${subject}.`;
+      return t`${defineLine([d.name], d.noNode)}, or change ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'syntax')
       return t`Correct the syntax of ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'no-column')
@@ -3122,7 +3167,9 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
   if (d.inputs?.length)
     return d.why === 'not-defined'
-      ? t`Define ${nm(d.name)} in the parent sheet.`
+      ? d.noNode
+        ? t`Change the expression for ${nm(d.inputs[0])} in the parent sheet.`
+        : t`Define ${nm(d.name)} in the parent sheet.`
       : d.operation || d.why === 'syntax'
         ? t`Change the expression for ${nm(d.inputs[0])} in the parent sheet.`
         : undefined;
@@ -3135,11 +3182,11 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.rangeEnd || d.region) return undefined;
   if (d.sides && (d.sides.lhs || d.sides.rhs)) {
     const undefinedNames = [d.sides.lhs, d.sides.rhs].filter((n): n is string => !!n);
-    return t`${defineLine(undefinedNames)}, or change ${subject}.`;
+    return t`${defineLine(undefinedNames, d.noNode)}, or change ${subject}.`;
   }
   switch (d.why) {
     case 'not-defined':
-      return t`${defineLine([d.name])}, or change ${subject}.`;
+      return t`${defineLine([d.name], d.noNode)}, or change ${subject}.`;
     case 'syntax':
       return d.side && d.side !== 'both'
         ? t`Correct the ${SIDE_WORD[d.side]} side of check ${subject}.`
@@ -3195,18 +3242,26 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
 };
 
 /** What a value of a sheet file waits for, as the findings of the count that say it. */
-const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] =>
-  (['left', 'many', 'pick'] as const).flatMap((why) => {
+const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] => [
+  ...blockers.flatMap(({ why, at, names = [], netlist }): StructureFinding[] =>
+    why === 'unresolved' || why === 'one-way'
+      ? [{ why, names, relations: [lineText(placeLine(at))], statements: [at], netlist }]
+      : [],
+  ),
+  ...(['left', 'many', 'pick'] as const).flatMap((why) => {
     const statements = blockers.flatMap((b) => (b.why === why ? [b.at] : []));
     const names = statements.map((at) => lineText(placeLine(at)));
     return statements.length ? [{ why, names, relations: [], statements }] : [];
-  });
+  }),
+];
 
-/** The clause of an item that a sheet file does not determine: what is left to set or to take away
- *  before it has a value. */
+/** The clause of an item that a sheet file does not determine: what is left to set, to correct or to take
+ *  away before it has a value. */
 const blockersClause = (blockers: readonly Blocker[]): Line =>
   andLines(
-    findingsOn(blockers).map(({ why, statements }) => {
+    findingsOn(blockers).map(({ why, names, statements, netlist }) => {
+      if (why === 'unresolved') return t`nothing defines ${andLines(names.map((n) => [nm(n)]))}`;
+      if (why === 'one-way') return oneWayClause(netlist!);
       const places = someOf(statements ?? []);
       const [is, it] = statements?.length === 1 ? ['is', 'a value'] : ['are', 'values'];
       if (why === 'left') return t`${places} ${is} left to set`;
@@ -3215,6 +3270,10 @@ const blockersClause = (blockers: readonly Blocker[]): Line =>
         : t`no statement gives ${places} ${it}`;
     }),
   );
+
+/** Why a name of a sheet file has no number, from what it waits for (SheetResult.waitsFor). */
+export const waitsText = (blockers: readonly Blocker[]): string =>
+  lineText(t`Not calculated, because ${blockersClause(blockers)}.`);
 
 /** The clause a withheld item's sentence gives for the failed item it depends on: one for each
  *  cause, so the not-proved cause never reads as a proof. */

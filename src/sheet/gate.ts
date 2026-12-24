@@ -5,6 +5,7 @@
 // evaluation; the rest is evaluated as usual. Pure and table-free: it reads one report.
 
 import { nodeOfName } from '../expr';
+import type { NetlistAbout } from '../types';
 import type { StatementPlace } from './relations';
 import {
   givenBy,
@@ -14,6 +15,7 @@ import {
   relationsOf,
   restsOn,
   type CircuitGraph,
+  type NoNodes,
   type StructureRelation,
 } from './structure';
 import { OWN_DEVICE, PATH_SEP, parses } from './types';
@@ -30,11 +32,22 @@ export const STRUCTURE = '';
  *    of them set one wire (repeatedStatements in wiring.ts);
  *  - `duplicate`: a name that more than one param or equation of the level has, so no one value is
  *    the value of that name;
+ *  - `file`: something that a sheet file states and that its lines leave out (LinedSheet.leftOut);
  *  - `left`: statements that a sheet file still needs (countStatements);
  *  - `many`: statements of a sheet file of which one is too many (countStatements);
+ *  - `one-way`: a node of a sheet file whose currents all arrive, or all leave (NodeRule `stuck`);
  *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick. */
 export type StructureWhy =
-  'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate' | 'left' | 'many' | 'pick';
+  | 'under'
+  | 'cycle'
+  | 'unresolved'
+  | 'wiring'
+  | 'duplicate'
+  | 'file'
+  | 'left'
+  | 'many'
+  | 'one-way'
+  | 'pick';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
@@ -50,6 +63,8 @@ export interface StructureFinding {
   /** For a name that does not resolve at a level that sizes a device: a column of a table other
    *  than the one evaluated could define it. */
   readonly column?: true;
+  /** For a name of a sheet file that reads a node and that does not resolve: why, by the name. */
+  readonly noNode?: NoNodes;
   /** For a name declared more than once: the 1-based position of each declaration in the level's
    *  params list, and in its equations list. */
   readonly places?: readonly number[];
@@ -57,6 +72,10 @@ export interface StructureFinding {
   /** For a sheet file, the places of the statements in it: those that are missing, or those of which one
    *  has to go, with the one to clear first at the start. */
   readonly statements?: readonly StatementPlace[];
+  /** For what the lines of a sheet file leave out: the message that says so. */
+  readonly message?: string;
+  /** For a node whose currents all flow one way: the node, and the transistors on it. */
+  readonly netlist?: NetlistAbout;
 }
 
 /** The finding that nothing determines the solved param `name`: its relation does not move with it. */
@@ -73,10 +92,15 @@ export interface StructureProblem extends StructureFinding {
 }
 
 /** What a value waits for in a sheet file: a statement that is missing (`left`), one that is too many
- *  (`many`), or a value to find that nothing picks (`pick`). */
+ *  (`many`), one that reads a name which nothing defines (`unresolved`), a value to find that nothing
+ *  picks (`pick`), or the voltage of a node whose currents all flow one way (`one-way`). */
 export interface Blocker {
-  readonly why: 'left' | 'many' | 'pick';
+  readonly why: 'left' | 'many' | 'unresolved' | 'pick' | 'one-way';
   readonly at: StatementPlace;
+  /** The names that nothing defines. */
+  readonly names?: readonly string[];
+  /** The node whose currents all flow one way, and the transistors on it. */
+  readonly netlist?: NetlistAbout;
 }
 
 /** The same with the unknowns that have no one value because of it alone, by their ids, and with those that
@@ -109,6 +133,8 @@ export interface GateOptions {
    *  does not hold, because its sheet is not known or it is nested too deep.
    *  The block's own item says why it is not evaluated, and what reads it waits on that block. */
   readonly waits?: (level: string, name: string) => boolean;
+  /** Why a name of a level that nothing defines reads no node (StructureFinding.noNode). */
+  readonly noNode?: (level: string, names: readonly string[]) => { readonly noNode?: NoNodes };
   /** What the count of the statements of a sheet file finds. */
   readonly counted?: Counted;
   /** The unknowns that something outside the graph leaves without a value, by their ids, each with what
@@ -143,6 +169,12 @@ export interface Origin {
   /** Whether it is a part that is not supported. */
   readonly isPart?: true;
 }
+
+/** A part that is not supported, by its path, as what a quantity waits on. */
+export const originOfPart = (part: string): Origin => {
+  const at = part.lastIndexOf(PATH_SEP) + 1;
+  return { level: part.slice(0, at), name: part.slice(at), isPart: true };
+};
 
 /** The structure gate of a circuit. */
 export interface StructureGates {
@@ -239,7 +271,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   for (const level of new Set(['', ...r.relations.map((x) => x.level)])) {
     const own = (l: string): boolean => l === level;
     /** An unknown by the name the level reads it by: `p:V_x` is `V_x`, `d:vds` is `vds`. */
-    const nameOf = (id: string): string => id.slice(2 + level.length);
+    const nameOf = (id: string): string =>
+      (unknowns.get(id)?.name ?? id.slice(2)).slice(level.length);
     // Each problem with what it touches. An imposed param is a value in the run that imposes it:
     // nothing about it is found, so it is no unknown a problem can leave undetermined.
     const found: { finding: StructureFinding; touches: string[] }[] = [];
@@ -286,6 +319,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
           names: [name],
           relations: reads.map((x) => nameOf(givenBy(x))),
           ...(sized ? { column: true as const } : {}),
+          ...opts.noNode?.(level, [name]),
         },
         reads.map(givenBy),
       );
@@ -329,7 +363,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       withheld.set(id, here);
       if (u.kind === 'param') params.add(nameOf(id));
       else if (u.kind === 'equation') equations.add(nameOf(id));
-      else device = true;
+      else if (u.kind !== 'capacitance') device = true;
     }
     levels.set(level, {
       problems: found.map((f) => f.finding),

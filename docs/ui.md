@@ -18,8 +18,8 @@ for each loaded [condition](terms.md#condition) of the selected device, for exam
 °C. The second row is one line that counts the problems that the data-quality checks found in the
 loaded tables. The third row holds the tabs of the views.
 
-The app has four views. The Viewer shows charts of the loaded tables. The Sizer sizes one transistor
-from any two quantities that you give. The Sheets view shows one sheet. A sheet is a design that the
+The app has three views. The Viewer sizes one transistor from any two quantities that you give, and it
+shows the charts of its table beside the fields. The Sheets view shows one sheet. A sheet is a design that the
 designer writes as equations and choices, and the engine evaluates it from the tables. The Picker
 searches the library of sheets for a circuit that meets your specification.
 
@@ -473,13 +473,13 @@ amount. A number whose estimated [table error](sheet-format.md#table-error) is o
 (`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
 
 Marks show in the check rows, the values, the transistors, the operating points, the solved
-fields, the cards of the blocks, the corners and the Sizer. There, a number with no mark has an error
+fields, the cards of the blocks, the corners and the fields of the Viewer. There, a number with no mark has an error
 of 1 % or less. These places have no marks:
 
 - The estimate does not cover the node voltages and the delivered currents. Their lines say
   `table error not calculated`, and `why` gives the reason. A summary can't hold a `why`, so the one
   for the node voltages is under the open list.
-- The charts, the map, the Sensitivity tab and the simplified circuit never show a table error, so a
+- The charts, the point on a chart, the map, the Sensitivity tab and the simplified circuit never show a table error, so a
   missing mark says nothing there.
 
 A copied result writes the error as text, for example `± 1.1 % table error`.
@@ -501,7 +501,7 @@ under the row (`ErrorReason.svelte`), and `aria-expanded` gives its state. The r
 the error, where most of it comes from, and what to add to the table. It names a transistor only when
 less than half of the error remains without it. It names none until that calculation ends. The last
 line says what the estimate keeps, because that decides which numbers have an error. A sheet keeps
-every width, so a typed gm/ID has an error. The Sizer keeps the two values that you type, so the width
+every width, so a typed gm/ID has an error. The Viewer keeps the two values that you type, so the width
 has one.
 
 A margin can be smaller than its own table error, so the table can't decide the check. The mark is
@@ -528,7 +528,7 @@ of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules h
 What the estimate leaves out is a line in the notes of the sheet, and an open reason repeats it. It is
 not a data-quality warning, because the table is valid.
 
-The estimate for one transistor takes milliseconds, so the marks of the Sizer come with the result.
+The estimate for one transistor takes milliseconds, so the marks in the Viewer come with the result.
 Each field has a column beside it for the control that releases it or for its mark. The operating
 points also keep room for the marks, so every value stays in its column when they arrive.
 
@@ -643,7 +643,10 @@ hold:
 - A number that is not calculated is a hatch. On hover, on focus and for a screen reader, it says what
   it waits for, for example `waits for gm/ID of M1`. With more than two reasons, it gives the first two
   and a count, such as `and 2 more`. Where a search finds no solution, it names the node, as in
-  `waits for V(tail)`. Without a table it says `not calculated, because transistor M3 has no table`.
+  `waits for V(tail)`. Where nothing defines a name, it names it, as in `waits for nope`. Without a
+  table it says `not calculated, because transistor M3 has no table`. Where currents only leave a node,
+  it says `not calculated, because the current of M8 and M9 leaves node net9, but nothing brings it
+  there`.
 - A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
   Sensitivity tab and the Sweep tab say `gm/ID of M1`.
 
@@ -1009,29 +1012,96 @@ example `none found · gain fails everywhere`. The screen never says that no des
 In a panel narrower than 44 rem, the map is square and as wide as the panel, and the table stands under
 it.
 
+### The transistor in the Viewer
+
+The Viewer has two parts (`Viewer.svelte`). The left column holds the fields of one transistor, and the
+charts of its table stand at the right. Each part scrolls by itself. The values come from
+`sizing.svelte.ts`, and `SizingFields.svelte` shows them. The column has these groups:
+
+- `Operating point · your choice` holds gm/ID, L and one field for each bias of the table. These set
+  the operating point, which does not depend on the width.
+- `Size · set by your target` holds I_D and W, because a target such as GBW sets one of them.
+- `At this point` holds what follows: V_GS, V_dsat where the table stores it, gm, f_T, gm/g_ds and
+  I_D/W.
+- `Noise and matching` is folded. The closed line gives the thermal noise. The coefficients in it can
+  be typed before the transistor has a size.
+
+**You type any two of six quantities, and the others follow.** The six are gm/ID, f_T, gm/g_ds, I_D, gm
+and W. Each of the two that you type has a × that releases it. A line under the size names the two, for
+example `You set gm/ID and ID.` Each other quantity then shows in a solved field. To type in a solved
+field, you first release one of your two quantities. An empty field shows an example with its prefix,
+such as `e.g. 100 µ`.
+
+**L takes any length inside the table.** A length outside it is refused, and the reason names the range
+of the table. The typed length stays when you select a device whose table does not reach it. The
+transistor is then read at the shortest length of that table, and a line under L says so. A bias
+outside the table is read at the end of the table, and a line under its field says so.
+
+**Each mark and each note stands at the value that it is about** (`notesAt`). A mark in the label of W
+says whether the size can be built from the table. A ✓ is a size inside the table, a ! is a width below
+the smallest width of the table, and a ✗ is a gm/ID above what the table reaches. The reason of a ! or a
+✗ is a line under the field. For example, a line under W says `W of 310 nm is below the smallest width
+of the table, 420 nm.` A typed value that this length does not reach turns its field red. The reason
+under it gives the range, for example `gm/ID is 40. At this L the table has 1.088 to 29.54.` (`outsideText`
+in `correct.ts`), and the next line gives the lengths that work. On many tables gm/g_ds falls again
+toward weak inversion, so one value can stand at several gate voltages. The reason then says `At this L,
+gm/gds rises and falls along VGS, so it does not set the operating point.` Where only such a curve
+holds the value, the next line says `The table has it at L = 1 µm, but gm/gds rises and falls along VGS
+there. Type another quantity.`
+
+A note about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
+
+Where the sized width is at least 1.5 table widths, a line gives it as copies in parallel, in the
+layout that the SPICE export writes for a transistor that no other one has to match: m copies of
+W/m, so the total is the sized width (`widthCopies`). A width is never split into copies below the
+smallest width of the table. The line also shows how far each copy is from the table width, because
+the table describes a device at that width.
+
+**The transistor stands on each chart.** The curve of its length is in the accent colour, 2 px wide,
+and drawn over the others. It is drawn also where L lies between two lengths of the table. A circle
+marks the point, and its label gives the value that the chart plots. A chart along any X axis shows the
+point at its own place. A chart draws the current of the width that the table was made at, so the label
+of a quantity that grows with the width names that width, for example `76.7 µA for W 10 µm`. With no
+size, the charts show no point.
+
+The charts are held at the length and the bias in the fields. When the charts run along another axis
+than V_GS, they are held at the V_GS of the transistor. With no size, a V_GS field stands above them.
+
+Above the row of the fields and the charts is a row with the device selector, the source details and
+the Charts menu (`.viewbar` in `App.svelte`). The menu holds what is common to all charts, which is the
+axis that they run along (`Sweep`), the tabs and the panels.
+
 ### Viewer charts
 
-When a chart in the Viewer shows a few series, it holds four at most (`Panel.svelte`). Each of the
-four places has its own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`), so you can
-tell the series apart without colour. A fifth series opens a second chart. A channel length keeps
-its place, and so its look, while it stays on the screen.
+**One row of switches above the charts chooses the other lengths.** The choice is one for all charts of
+a tab, and it stays with the tab. The switch of the transistor's own length is on, and it stays on. The
+other lengths are thin and grey, because their order and their names tell them apart. A chart holds four
+of them at most, and a fifth opens a second chart, which draws the transistor too. When eight are on, one line
+says why you cannot turn on another. The row shows for a table with up to 16 lengths (`PICK_MAX`).
+
+A tab opens on four lengths, spread evenly from the shortest to the longest (`openingValues` in
+`familyscale.ts`). They are always values that the table stores. They spread by their logarithm,
+because a table stores short lengths closer together. For example, a table with 13 lengths from
+0.15 µm to 2 µm opens on 0.15, 0.4, 1 and 2 µm.
+
+**The header of a chart has the quantity, its unit and one menu** (`Panel.svelte`). A click on the
+quantity opens the list of quantities. A click on the unit changes the scale, and the unit then says
+`log`. The unit of the X axis does the same. The menu `•••` holds the title of the chart with the slice
+that it is read at, the X axis, the family, the tables to overlay, the exports, the table view and the
+removal of the chart.
 
 A family is the set of curves that one swept axis gives, for example one curve for each channel
-length. Each value of the family has a button, in order, and a click turns its curve on or off. With
-two charts, the buttons are grouped by chart, then come the values that are off. Each group is in
-order. The buttons wrap onto more rows, and each row starts under the first button. When eight
-curves are on, one line says why you cannot turn on another.
+length. A family that is not the length has its own buttons on its chart. Its curves have four places,
+and each place has its own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`), so you can
+tell the curves apart without colour. A fifth curve opens a second chart. A value keeps its place, and
+so its look, while it stays on the screen. With two charts, the buttons are grouped by chart, then come
+the values that are off. When eight curves are on, one line says why you cannot turn on another.
 
-A chart opens with four curves. When the family has more than four values, the four spread evenly
-from the smallest value to the largest (`openingValues` in `familyscale.ts`). They are always values
-that the table stores. Lengths spread by their logarithm, because a table stores short lengths closer
-together. For example, a table with 13 lengths from 0.15 µm to 2 µm opens on 0.15, 0.4, 1 and 2 µm. A
-choice that you make stays with the panel.
-
-A family with 9 to 16 values (`PICK_MAX`) also has a button that says what a click shows. `all curves`
-draws every value in one chart on a colour scale, and `pick curves` goes back to the buttons. A family
-with more than 16 values has no buttons. It opens on the colour scale, and you can change to a sample
-of its curves. Only the table that the bench reads sets the view, so an overlay never changes it.
+A family with 9 to 16 values also has a button in the menu that says what a click shows. `all curves`
+draws every value in one chart on a colour scale, and `pick curves` goes back to the switches. A family
+with more than 16 values opens on the colour scale, and you can change to a sample of its curves. Only
+the table that the bench reads sets the view, so an overlay never changes it. The transistor's own
+length is drawn over the colour scale too.
 
 The colour scale is the viridis colormap (`colourOf` in `Panel.svelte`). For lengths it is
 logarithmic, so the short lengths do not all take one colour. Its title is then `L, log`, and the bar
@@ -1041,26 +1111,32 @@ The colormap uses only the stretch whose colours hold a contrast of 3:1 against 
 theme (`viridisSpan` in `colormap.ts`). On a light ground, it stops before its light yellow end. On
 a dark ground, it starts after its dark purple end. The map uses the same stretch.
 
-Labels at the ends of the lines name the lines where they fit. Each label is ink with a swatch, as
-on the margin chart. Where they do not fit, a key under the chart names them.
+The name of a length stands at an end of its curve (`namesAtEnds` in `labelgeom.ts`). It touches the
+curve, and every other line is farther away, because the grey curves look alike and only the place of
+a name tells which curve it belongs to. The names stand at the end where more of them find such
+a place, and the rest at the other end. A name that finds none is not drawn. Where fewer than half of
+the other lengths would have a name, the chart names only the length of the transistor. The pointer
+names each curve. The name of the transistor's length is bold and in the accent colour, so it can also
+stand a short line away from its curve.
 
-Each chart panel has an `overlay…` menu (`Panel.svelte`). It lists each condition of each loaded
+The curves of each other family have labels with a swatch, as on the margin chart. Where a chart is too
+narrow for names, a key under it names the lines, and the other lengths then have markers.
+
+The menu of each chart lists the tables to overlay. It lists each condition of each loaded
 device, and a device with several conditions also has a box for all of them. Each table that you
 tick is drawn dashed on every chart, and the table that the bench reads stays solid. The key and
 the labels then name the condition or the device of each line. The overlay is drawn for the values
-whose buttons are on. If a table that you tick has no curve at those values, a note names it. The
+whose switches are on. If a table that you tick has no curve at those values, a note names it. The
 colour scale and the sample draw only the table that the bench reads, and a note then says that the
 overlay is hidden.
 
 A chart against gm/ID or V\* draws one value for each X. Where a table gives one gm/ID at several
 gate voltages, the curve shows the one nearest strong inversion, and the cursor reads the same point.
-It is the point that the Sizer uses. The curve then drops steeply past the first peak of gm/ID. A note
+It is the point that a transistor is sized at. The curve then drops steeply past the first peak of gm/ID. A note
 above the curves names the curves where this happens, and it wraps so that a phone shows all of it.
 
-A row of controls above the charts shows only in the Viewer (`.viewbar` in `App.svelte`). It holds
-the device selector, the source details, the bias fields, the sweep and a Charts menu with the tabs
-and the panels. The Sizer has no such row, because its own bias fields set the bias that the sizing
-reads. Both sets of fields change the same shared bias.
+A chart with a logarithmic X axis draws its curves at equal steps of the logarithm, so a curve over
+current covers each of its decades.
 
 ### The data-quality line
 
@@ -1099,15 +1175,15 @@ smallest width of the device, or `not given`. A field that the importer
 filled in is marked as assumed, with the reason (`assumedMark` in `App.svelte`).
 
 A missing column is not a data-quality problem, so a table with fewer columns can still read clean.
-The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
+The import screen, the quantity picker, the fields of the Viewer and the chart notes say which quantities the
 missing column costs.
 
 A table can lack the overlap capacitance. The data-quality line then gives the full sentence with the
-fix. The Sizer, and each chart that reads a gate capacitance or fT, show a short mark. A sheet gives
+fix. The f_T field of the Viewer, and each chart that reads a gate capacitance or fT, show a short mark. A sheet gives
 one warning for each such table and names what reads it. It gives none where nothing reads it.
 
 A table can give no slope of the flicker noise. Each chart that reads `ef` or `fco`, and the noise of
-the Sizer, then show `≈ flicker slope 1 assumed · none in the table`. The mark is muted and starts with
+the transistor in the Viewer, then show `≈ flicker slope 1 assumed · none in the table`. The mark is muted and starts with
 ≈, because the slope is a stand-in and the data is not wrong. A sheet gives one warning, as it does for
 the overlap. The data-quality line stays silent, because the table is complete for every other figure.
 
@@ -1157,25 +1233,6 @@ edge of the group does not show twice.
 
 The description of a sheet and the note of a value show on one line until you open them. A click or
 a key opens each one, and each one keeps its own state (the `clamp` snippet in `SheetPanel.svelte`).
-
-The fields of the Sizer have two headings. `Operating point · your choice` is over the quantities that
-do not depend on the width, for example gm/ID and f_T. `Size · set by your target` is over the
-width, the current and gm, because a target such as GBW sets one of them.
-
-In the Sizer, a line under the fields names the quantities that you set (`Sizer.svelte`). The two
-quantities that you type keep the accent tint and the accent edge of `.fld.changed`. Each other
-quantity shows in a solved field. To type in a solved field, you first clear one of your two
-quantities.
-
-Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
-layout that the SPICE export writes for a transistor that no other one has to match: m copies of
-W/m, so the total is the sized width (`widthCopies`). A width is never split into copies below the smallest width of the table. The line
-also shows how far each copy is from the table width, because the table describes a device at that
-width.
-
-The Sizer has no requirements, so a width that is too small is a line in its warnings, for example
-`W of 310 nm is below the smallest width of the table, 420 nm.` The line of the result then starts
-with ! in place of ✓. A width that can be drawn gives no line.
 
 A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
 is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.
@@ -1291,6 +1348,7 @@ The list offers `headroom` only on a requirement line. These messages occur only
 | `M8 = 3`                                            | M8 is a transistor.                             | none                           |
 | `M1.gm = 3`                                         | Type it in the row of M1.                       | none                           |
 | `V(out) = 1.5`                                      | Type the voltage at the node.                   | none                           |
+| `C(out) = 1p`                                       | The tool adds up the capacitance of a node.     | none                           |
 | `Rout = 2*x`, and Rout has an equation              | Rout is defined already.                        | none                           |
 | `CL = 10 pF`, and CL has a value                    | CL is 4.7 µF already.                           | `use 10 pF`                    |
 | `headroom <= 50 mV`                                 | Headroom needs a lower limit.                   | `use headroom >= 50 mV`        |
@@ -1763,7 +1821,7 @@ Appearance and Export. Stored data lists each stored item with its size and its 
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
 (`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.
-The app reads the values of a stored table when a sheet, a chart or the Sizer uses them
+The app reads the values of a stored table when a sheet or the Viewer uses them
 (`tablevalues.svelte.ts`). When it cannot read them, for example because another tab deleted the table,
 a line under the header names the table and asks you to load its file again. Until then a sheet reads
 the table as not loaded, so it never uses another table in its place.
@@ -1795,8 +1853,10 @@ keep their accessible names. A menu then spans the window, so it never opens pas
 Each panel sets its layout from its own width, with container queries. In the sheet panel, each
 column of the Design tab is a container of its own, so a table in the result column takes its
 narrow form when the column is narrow. The width of a panel changes
-with the window, the grid and the font settings. For example, the Sizer uses two columns from a
-width of 40 rem. The Viewer holds only charts.
+with the window, the grid and the font settings.
+
+The Viewer puts the fields beside the charts above 760 px. In a narrower window, the fields come first,
+then the charts one below the other, and all of it scrolls together. The Viewer holds no sheet.
 
 The Sheets view shows one sheet at a time, which you select by its title. The sheet has its own
 scroll box, so the page itself never scrolls and the tabs of the views stay in place. From a sheet

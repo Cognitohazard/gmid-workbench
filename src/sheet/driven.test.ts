@@ -121,7 +121,7 @@ describe('a sheet with fixed sizes', () => {
       status: 'failed',
       cause: {
         kind: 'no-solution',
-        data: { direction: { shown: true, way: 'rising', strict: true } },
+        data: { direction: { shown: true, way: 'rising' } },
       },
     });
   });

@@ -5,6 +5,7 @@
   import { fileHost } from '../../src/fileHost.svelte';
   import type { RequirementResult, RequirementRow, ShownValue } from '../../src/filerows';
   import { NO_VALUES } from '../../src/filevalues';
+  import { htmlPlain } from '../../src/labels';
   import { finished, NUMBERS, RESULTS } from './ldo';
 
   let file = $state.raw<sheetFile.FileSheet>(finished());
@@ -13,6 +14,10 @@
   // A number that a line has to give waits for that line, as in a calculated design.
   const valueFor = (name: string): ShownValue | undefined =>
     host.rows!.reader.waitsFor(name).length ? undefined : NUMBERS[name];
+  const numberFor = (name: string): string | undefined => {
+    const value = valueFor(name);
+    return value && 'html' in value ? htmlPlain(value.html) : undefined;
+  };
   const resultFor = (row: RequirementRow): RequirementResult | undefined =>
     row.waitsFor.length ? undefined : RESULTS[row.of];
 
@@ -26,7 +31,7 @@
     {host}
     rows={host.rows!}
     devices={[]}
-    values={{ ...NO_VALUES, valueFor, resultFor }}
+    values={{ ...NO_VALUES, valueFor, numberFor, resultFor }}
     {onGo}
   />
 </main>

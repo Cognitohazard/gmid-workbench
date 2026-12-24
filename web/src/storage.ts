@@ -91,9 +91,9 @@ export function storedKey(key: string, label: string): string {
   return key;
 }
 
-/** The sizer's persisted problem (bound pair, band, chosen L) — defined here so the
- *  bench-wide "clear all" can wipe it without importing the component. */
-export const SIZER_KEY = storedKey('gmid.sizer', 'the sizer’s last problem');
+/** What is typed in the fields of the Viewer (the pair, the length, the noise band) — defined here so
+ *  the bench-wide "clear all" can wipe it without importing the component. */
+export const SIZER_KEY = storedKey('gmid.sizer', 'the transistor typed in the Viewer');
 
 /** Every key under which this app keeps something in localStorage. */
 export const APP_KEY_PREFIX = 'gmid.';

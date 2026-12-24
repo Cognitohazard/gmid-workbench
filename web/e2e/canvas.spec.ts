@@ -51,14 +51,16 @@ test('a click on a part opens its row under the drawing', async ({ page }) => {
   expect(await textIn(part('CL'))).toBe('load capacitor 2 pF');
   expect(await textIn(node('vdd'))).toBe('vdd1.8 V');
   expect(await textIn(node('ibias'))).toBe('ibias10 µA');
-  await expect(part('M1').locator('[data-is-hatch]')).toHaveCount(1);
+  // The headroom of M1 does not depend on V(vinn), and the one of M2 waits for it.
+  await expect(part('M2').locator('[data-is-hatch]')).toHaveCount(1);
+  await expect(part('M1')).toContainText(/\d+\smV$/);
 
   await node('vinn').click();
   expect(await shownRows()).toEqual(['imposed.vinn']);
   await type('V(vinn)', '1.1');
   await expect(node('vinn')).toContainText(/1.1\sV/);
   await expect(design.locator('[data-is-open]')).toHaveCount(0);
-  await expect(part('M5')).toContainText(/\d+\smV$/);
+  await expect(part('M2')).toContainText(/\d+\smV$/);
 
   // A transistor comes with those that it shares its sizes with.
   await part('M5').click();

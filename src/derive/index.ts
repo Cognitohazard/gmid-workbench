@@ -166,6 +166,8 @@ export interface FallbackNote {
    *  through a ratio: the ratio, and how many points of the table hold no positive value of it
    *  (see storedReads). */
   readonly drawn?: { readonly points: number; readonly ratio: string };
+  /** Set where no table has a column for the quantity, so `missing` names none. */
+  readonly inNoTable?: true;
 }
 
 /**
@@ -265,7 +267,9 @@ export function fallbackMessage(n: FallbackNote): string {
         ? `the table has no ${n.header} header`
         : n.drawn
           ? `the table holds ${n.drawn.points} point${n.drawn.points === 1 ? '' : 's'} above vds = 0 where ${n.drawn.ratio} is not a positive number`
-          : `the table has no ${n.missing.join(' or ')} column`;
+          : n.inNoTable
+            ? 'no table holds it'
+            : `the table has no ${n.missing.join(' or ')} column`;
   return `${n.quantity} is read as ${n.form} because ${why} — ${n.says}`;
 }
 

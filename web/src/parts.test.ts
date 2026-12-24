@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SheetBlock, SheetDoc, SheetResult } from '@gmid/mostab-core';
 import {
-  deviceAt,
   devicesNamed,
   partAt,
   partsIn,
@@ -64,16 +63,9 @@ describe('a transistor or a block of a sheet', () => {
 });
 
 describe('the device of a transistor or a block', () => {
-  it('is its own one, or that of the nearest block around it', () => {
-    expect(deviceAt(amp, ['bias', 'out'])).toBe('hvt');
-    expect(deviceAt(amp, ['bias', 'ref'])).toBe('lvt');
-    expect(deviceAt(amp, ['load'])).toBeUndefined();
-    expect(deviceAt(amp, [])).toBeUndefined();
-  });
-
   it('is set by name, and goes back to the one around it', () => {
     const next = withDevice(amp, ['bias', 'ref'], 'nfet');
-    expect(deviceAt(next, ['bias', 'ref'])).toBe('nfet');
+    expect(partAt(next, ['bias', 'ref'])?.device).toBe('nfet');
     expect(partAt(withDevice(next, ['bias', 'ref'], ''), ['bias', 'ref'])).toEqual({ name: 'ref' });
   });
 

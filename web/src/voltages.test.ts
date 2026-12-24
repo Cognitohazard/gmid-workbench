@@ -192,9 +192,9 @@ describe('the places of the branches', () => {
 
 describe('what a box says', () => {
   it('gives the reason of a voltage that is not known, one time for the nodes that share it', () => {
-    const { inn: _, ...imposed } = ota().imposed!;
+    const { inp: _, ...imposed } = ota().imposed!;
     const { values } = shown({ ...ota(), imposed } as FileSheet);
-    expect(reasonsOf(['tail', 'out'], values)).toEqual(['V(tail), V(out): waits for V(inn)']);
+    expect(reasonsOf(['tail', 'out'], values)).toEqual(['V(tail), V(out): waits for V(inp)']);
   });
 
   it('names what a diode-connected transistor is for', () => {

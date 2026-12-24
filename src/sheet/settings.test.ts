@@ -75,6 +75,36 @@ describe('evaluating under settings', () => {
     expect(one.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([undefined, undefined]);
   });
 
+  it('says that a set whose moves grow did not settle, and not that a range is too narrow', () => {
+    // Each value moves `k` times as far as the one before it, the other way. With k above one, the sweeps
+    // leave the solution near 0.45, until one value has no solution in its range beside the others.
+    const three = (k: number): SheetDoc => ({
+      title: 'Three values',
+      params: ['a', 'b', 'c'].map((name, i) => ({
+        name,
+        value: 0.4,
+        min: 0,
+        max: 0.9,
+        designConstraint: {
+          lhs: `${name} + 0.1*${name}^3`,
+          rhs: `0.45 - ${k}*(${'cab'[i]} - 0.45)`,
+        },
+      })),
+      equations: [],
+      checks: [],
+    });
+    expect(runSheet(three(0.5), table).solve).toEqual({ kind: 'settled' });
+    for (const k of [1.2, 1.5, 3]) {
+      const r = runSheet(three(k), table);
+      expect(r.solve, `${k}`).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
+      expect(r.verdict?.verdict).toBe('undetermined');
+      const { message } = r.warnings.find((w) => w.rule === 'sheet-solve')!;
+      expect(message).toMatch(/they still moved\. In the last pass, [abc] moved by /);
+      expect(message).toMatch(/then found nothing beside the new values of the others\.$/);
+      expect(message).not.toMatch(/[Ww]iden/);
+    }
+  });
+
   it('settles a cascode that is short of saturation after two sweeps, and names it', () => {
     // A low gm/ID in the NMOS cascode and in the diode that biases its gate leaves the cascode
     // little drain voltage, so the node voltages change strongly with one another.

@@ -2171,11 +2171,10 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         `holds no root the circuit allows — in the range node x can take, ${W}`,
     ]);
     // At VG = 0.4 V the author's range holds a root below ground, where the wiring cannot put the
-    // node: it is dropped, the wiring's range is searched, and it holds no crossing — not proved
-    // to hold no solution, so the design is undetermined.
+    // node: it is dropped, the wiring's range is searched, and it is shown to hold no solution.
     const below = runSheet(follower([-0.5, 2.5], { VG: 0.4 }), tw);
     expect(below.solve).toMatchObject({ kind: 'no-solution', range: [0, 1.8], endsRead: true });
-    expect(below.verdict?.verdict).toBe('undetermined');
+    expect(below.verdict?.verdict).toBe('infeasible');
   });
 
   it('refuses a root that a search in a block finds beyond the nodes around it', () => {
@@ -2244,10 +2243,10 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(r.verdict?.verdict).toBe('undetermined');
   });
 
-  it('reads no crossing anywhere in the wiring’s range, both ends read, as not proved: undetermined', () => {
+  it('proves that there is no design where the whole range of the wiring holds no solution', () => {
     // At VG = 0.4 V the gate would need the node below ground; the wiring puts it at or above.
     const r = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), tw);
-    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(r.verdict?.verdict).toBe('infeasible');
     expect(r.solve).toMatchObject({
       kind: 'no-solution',
       range: [0, 1.8],
@@ -2262,16 +2261,15 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         'then searched the physical range. The engine searched from 0\u00a0V to 1.8\u00a0V, the whole ' +
         'range node x can take.',
     );
-    expect(message).toContain('This is not a proof.');
-    // Finding no crossing is not shown to be no solution, so the verdict is undetermined.
+    expect(message).toContain('It is above zero at both ends, so no solution exists.');
     expect(whyUnmeasured(r)).toBe(message);
-    // The condition runs read the same centre: undetermined, not infeasible.
+    // The condition runs read the same centre.
     const tt = { corner: 'tt', temp: 27 };
     const [device] = groupDevices([{ ...tw, id: { device: tw.id.device, condition: tt } }]);
     const runs = runConditions(follower([-0.5, 0.8], { VG: 0.4 }), device, [tt], () => undefined);
     expect(runs[0].points[0]).toEqual({ verdict: runs[0].result?.designPoint });
-    expect(runs[0].result?.verdict?.verdict).toBe('undetermined');
-    expect(aggregateConditionRuns(runs).verdict?.verdict).toBe('undetermined');
+    expect(runs[0].result?.verdict?.verdict).toBe('infeasible');
+    expect(aggregateConditionRuns(runs).verdict?.verdict).toBe('infeasible');
     // And at a checked point: the range end lowers the gate as far.
     const held = runSheet(
       follower([0.1, 0.8], { ends: [{ name: 'low', set: { VG: '0.4' } }] }),
@@ -2294,9 +2292,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   });
 
   it('names the last of two failed searches as the solve outcome, whichever failed first', () => {
-    // V_x finds no crossing over the wiring's range, both ends read; Z, which reads nothing of
-    // V_x, finds none in its author's range. Neither is shown to have no solution, so the point
-    // has no answer and the verdict is undetermined, in either order; the outcome is the last.
+    // V_x is shown to have no solution in the wiring's range. Z, which reads nothing of V_x, finds none
+    // in its author's range, which shows nothing about the values outside it. The proof decides the
+    // verdict, in either order, and the outcome is the last.
     const base = follower([-0.5, 0.8], { VG: 0.4 });
     const z = param('Z', 0.5, { min: 0, max: 1, designConstraint: { lhs: 'Z*Z', rhs: '-1' } });
     for (const [params, last, from] of [
@@ -2310,11 +2308,11 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       );
       expect(failed.map((i) => [i.name, i.status === 'failed' ? i.cause.kind : '']).sort()).toEqual(
         [
-          ['V_x', 'no-crossing'],
+          ['V_x', 'no-solution'],
           ['Z', 'none-in-range'],
         ],
       );
-      expect(r.verdict?.verdict).toBe('undetermined');
+      expect(r.verdict?.verdict).toBe('infeasible');
     }
   });
 

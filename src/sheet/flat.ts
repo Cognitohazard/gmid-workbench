@@ -69,6 +69,11 @@ export function carriesWiring(doc: LinedSheet): boolean {
   );
 }
 
+/** Whether a sheet places a part of a circuit: a transistor, a component, a block or a part that is not
+ *  supported. */
+export const hasParts = (doc: LinedSheet): boolean =>
+  !!(membersOf(doc).length || doc.elements?.length || doc.unsupported?.length);
+
 /** Whether a sheet states wiring of its own (see carriesWiring) in the format that has it. */
 export const statesWiring = (doc: LinedSheet): boolean => formatOf(doc) === 2 && carriesWiring(doc);
 
@@ -240,6 +245,23 @@ export interface FlatCircuit {
   readonly elements: readonly FlatElement[];
   readonly unsupported: readonly FlatUnknown[];
 }
+
+/** The blocks whose sheet is missing, by path, each with the nodes that its ports are on. */
+export const blocksWithoutSheet = (levels: Iterable<Level>): { path: string; nodes: string[] }[] =>
+  [...levels].flatMap((lv) =>
+    (isLine(lv.at) ? [] : lv.at.blocks).flatMap(({ doc, name, ports }) =>
+      doc
+        ? []
+        : [
+            {
+              path: `${lv.path}${name}${PATH_SEP}`,
+              nodes: Object.values(ports ?? {}).flatMap((w: unknown) =>
+                typeof w === 'string' && w !== GROUND ? [wireAt(lv, w)] : [],
+              ),
+            },
+          ],
+    ),
+  );
 
 const NODES = new WeakMap<LinedSheet, ReadonlySet<string>>();
 
