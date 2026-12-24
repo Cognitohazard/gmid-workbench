@@ -10,9 +10,10 @@ import { standardProblems } from '../describe';
 import { sizedNetlist, spiceText } from '../spice';
 import type { SpiceModelFacts } from '../spiceprocess';
 import { numbersFrom } from './file.fixtures';
-import type { FileSheet, FileSized } from './form';
+import type { FileElement, FileSheet, FileSized } from './form';
 import { sheetFromNetlist, type FromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
+import { outsideWords } from './outside';
 import { readSheet, readText } from './read';
 import { writeSheet } from './write';
 
@@ -291,6 +292,44 @@ I_ib out 0 1u
 .ends
 ${MODELS}`);
     expect(mirror.elements!.at(-1)).toMatchObject({ name: 'I_ib_2', between: ['ib', 'gnd'] });
+  });
+
+  it('has a bias current at the input of a wide-swing mirror, below any number of cascodes', () => {
+    for (const cascodes of [1, 2]) {
+      const stack = (top: string, bottom: string, at: string): string =>
+        cascodes === 1
+          ? `MC${at} ${top} vc ${bottom} 0 nch W=1u L=1u`
+          : `MC${at} ${top} vc c${at} 0 nch W=1u L=1u\nMD${at} c${at} vd ${bottom} 0 nch W=1u L=1u`;
+      const file = sheet(`.subckt mirror ib vc vd out
+${stack('ib', 'a', '1')}
+M1 a ib 0 0 nch W=4u L=1u
+${stack('out', 'b', '2')}
+M2 b ib 0 0 nch W=4u L=1u
+.ends
+${MODELS}`);
+      expect(file.elements).toEqual([BIAS]);
+      const { lines } = readSheet(file);
+      expect(outsideWords(file, lines!).ofElement(file.elements![0] as FileElement)).toBe(
+        'bias current',
+      );
+      const { left, tooMany } = countStatements(lines!);
+      expect(tooMany).toEqual([]);
+      const places = left.map(({ at }) => `${at.list}/${at.name}`);
+      expect(places).toContain('params/I_ib');
+      expect(places).not.toContain('imposed/ib');
+    }
+  });
+
+  it('has no bias current at an output without its load', () => {
+    // An open drain, and a common-source stage that drives the gate of the next stage.
+    for (const next of ['', 'M2 y out 0 0 nch W=1u L=1u\nM3 y y vdd vdd pch W=1u L=1u']) {
+      const file = sheet(`.subckt stage in out vdd
+M1 out in 0 0 nch W=1u L=1u
+${next}
+.ends
+${MODELS}`);
+      expect(file.elements).toBeUndefined();
+    }
   });
 
   it('has no such source where a part brings the current, or where no diode takes it', () => {

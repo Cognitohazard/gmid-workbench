@@ -1416,9 +1416,8 @@ you press Escape or when the focus leaves it.
 `From a netlist…` opens the file picker at once, and the screen behind it also takes pasted text. When
 the netlist and the loaded tables say everything, the sheet opens in the Design tab without a
 question. The lengths, the pairs, the mirrors, the components and the sources of the testbench are then
-filled in, and the line under the title names what is left to set. A port with a diode-connected
-transistor and no source gets a bias current without a value, because a designer has a current there and
-not a voltage.
+filled in, and the line under the title names what is left to set. The input of a mirror that has no
+source gets a bias current without a value, because a designer has a current there and not a voltage.
 
 The screen of the import stays (`NetlistScreen.svelte`) when the netlist leaves something to the
 designer:

@@ -10,7 +10,7 @@ import type { LinedSheet } from '../lines';
 import { unionFind } from '../nodes';
 import { treeOf } from '../structure';
 import { GROUND, type SheetElement } from '../types';
-import { transistorsOf } from './bias';
+import { isMirrorInput, transistorsOf } from './bias';
 import { listOf } from './entries';
 import type { FileElement, FileSheet } from './form';
 
@@ -67,8 +67,6 @@ export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
   const pairs = transistors.flatMap((a, i) =>
     transistors.slice(i + 1).flatMap((b) => (isPair(a, b, isHeld) ? [[a.nodes, b.nodes]] : [])),
   );
-  const isDiode = (node: string): boolean =>
-    transistors.some(({ nodes: { d, g, s } }) => g === node && d === node && s !== node);
   const isTail = (node: string): boolean => !isHeld(node) && pairs.some(([{ s }]) => s === node);
   /** Whether what flows out of the circuit can leave it at a node. */
   const isOutput = (node: string): boolean =>
@@ -80,7 +78,7 @@ export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
     kind === 'I' &&
     between.some(isOutput) &&
     between.some(isHeld) &&
-    !between.some((node) => isDiode(node) || isTail(node));
+    !between.some((node) => isMirrorInput(node, transistors) || isTail(node));
   const loaded = new Set(
     elements
       .filter((e) => e.testbench && isLoadCurrent(e))
@@ -121,7 +119,7 @@ export function outsideWords(file: FileSheet, lines: LinedSheet): OutsideWords {
       const [a, b] = between;
       if (kind === 'I') {
         const inner = between.filter((node) => !isHeld(node));
-        if (inner.some(isDiode)) return 'bias current';
+        if (inner.some((node) => isMirrorInput(node, transistors))) return 'bias current';
         if (inner.some(isTail)) return 'tail current';
         if (isLoadCurrent(element)) return 'load current';
       }
