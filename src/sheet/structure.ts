@@ -1368,7 +1368,7 @@ function nodes(
       ]);
     else if (rule) b.relations.push(rule);
   });
-  if (netlist.open) searches(b, netlist, plan);
+  if (netlist.open) searches(b, netlist, chosen);
   // The current of a component whose value can't be read has no number.
   for (const { reads } of b.relations)
     for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
@@ -1424,11 +1424,11 @@ interface ToMeet {
  *  gives what a quantity is calculated from. */
 function toMeet(
   { open: left }: Netlist,
-  plan: NodePlan,
+  { plan, known }: Chosen,
   more: readonly Equality[],
   readsOf: (id: string) => readonly string[] | undefined,
 ): ToMeet {
-  const { searchOf, waiting, rankOf } = left!;
+  const { searchOf, rankOf } = left!;
   const { searched } = plan;
   const values = searched.map((id) =>
     id.startsWith('n:') ? searchOf(id.slice('n:'.length)).id : id,
@@ -1439,10 +1439,11 @@ function toMeet(
     const reached = behind(ids);
     return new Set(values.filter((id) => reached.has(id)));
   };
-  // Nothing meets a statement about something that waits for the designer.
-  const all = [...plan.unmet, ...more].filter(
-    ({ binds }) =>
-      !waiting.size || ![...behind(Object.values(binds))].some((id) => waiting.has(id)),
+  // A statement can read a value that nothing gives: one that waits for the designer, or a current that only
+  // an unsupported part would give. No search can meet it, and the count of the statements names what is
+  // missing.
+  const all = [...plan.unmet, ...more].filter(({ binds }) =>
+    [...behind(Object.values(binds))].every((id) => known.has(id)),
   );
   const others = all.filter((x) => !x.ratio);
   const ratios = finest(
@@ -1466,11 +1467,12 @@ function toMeet(
 /** How many values have to be searched for together in the largest group of a choice. */
 function largestGroup(
   netlist: Netlist,
-  { plan, known }: Chosen,
+  chosen: Chosen,
   relations: readonly StructureRelation[],
 ): number {
+  const { plan, known } = chosen;
   const byId = new Map(relations.map((x) => [x.id, x.reads]));
-  const { values, relations: said } = toMeet(netlist, plan, [], (id) => {
+  const { values, relations: said } = toMeet(netlist, chosen, [], (id) => {
     const how = id.startsWith('n:')
       ? plan.givers.get(id.slice('n:'.length))
       : plan.currents.get(id);
@@ -1488,11 +1490,12 @@ function largestGroup(
  * a statement with such a current where it can be, and else one that reads the value in another way. A node
  * or a value that no statement is left for has no number, and the count of the statements names it.
  */
-function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
+function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
+  const { plan } = chosen;
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
-  const { values, said, relations } = toMeet(netlist, plan, b.unmet, (id) => reads.get(id));
+  const { values, said, relations } = toMeet(netlist, chosen, b.unmet, (id) => reads.get(id));
   const movesOf = movedBy(netlist, plan, reads);
   const pairs = relations.flatMap(({ id, reads }) => {
     const by = Object.values(said.get(id)!.binds).map(movesOf);
