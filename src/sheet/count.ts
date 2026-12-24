@@ -7,6 +7,7 @@
 // is still to set in any case. A value that is marked for the tool to find counts as set. Pure; zero DOM.
 
 import { nodeVoltageName, type ExprNode } from '../expr';
+import type { NetlistAbout } from '../types';
 import { lineText, placeLine } from './describe';
 import { originOfPart, type Counted, type GateOptions, type StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
@@ -14,16 +15,19 @@ import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
 import {
   Relations,
+  graphOf,
   isOfPoint,
   placeOfValue,
   sheetPath,
+  hasRange,
   type CircuitNode,
   type NodeKind,
   type Relation,
   type Said,
   type StatementPlace,
+  type Undefined,
 } from './relations';
-import { decomposeGraph, partsOf, reach, type Level, type StructureGraph } from './structure';
+import { decomposeGraph, partsOf, reach, type Level } from './structure';
 import { PATH_SEP } from './types';
 import { nodeId } from './voltages';
 
@@ -62,8 +66,14 @@ export interface Found {
 }
 
 export interface StatementCount {
+  /** The statements that read a name which nothing defines. Each counts as one that sets its value, and no
+   *  conflict names it. */
+  readonly unread: readonly Undefined[];
   readonly tooMany: readonly TooMany[];
   readonly left: readonly LeftToSet[];
+  /** The nodes whose currents all flow one way, with the transistors on each. No voltage balances them, so
+   *  what is missing is a part and not a statement. */
+  readonly oneWay: readonly NetlistAbout[];
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
@@ -91,14 +101,17 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   const all = new Relations(sheet);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
-  const conflicts = repeatsOf(all);
+  const isRead = ({ id }: Relation): boolean => !all.unread.has(id);
+  const conflicts = repeatsOf(all).filter((conflict) => conflict.every(isRead));
   // Kirchhoff's current law gives the voltage of each of these nodes, so there is nothing to find.
   for (const [w, at] of all.toFind) {
     const balance = all.laws.find((r) => r.node === w);
     if (balance) conflicts.push([{ id: `f:${nodeId(w)}`, reads: [nodeId(w)], at }, balance]);
   }
   const again = new Set(conflicts.map(([r]) => r));
-  const said = distinct([...all.laws, ...all.algebra, ...statements]).filter((r) => !again.has(r));
+  const every = distinct([...all.laws, ...all.algebra, ...statements]);
+  const said = every.filter((r) => isRead(r) && !again.has(r));
+  const unread = every.filter((r) => !isRead(r));
 
   // A statement can be a sum of others, such as the current of a tail and those of its two halves. The
   // matching can still find an unknown for it, so these go first.
@@ -109,11 +122,8 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
 
   // The tool finds each of these values, so one counts as set where no statement gives it.
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
-  const finds = [
-    ...marked.filter(({ id, p }) => hasRange(p) || all.points.has(id)).map(({ id }) => id),
-    ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
-  ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
-  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
+  const finds = all.finds();
+  const stated = [...said.filter((r) => !out.has(r)), ...all.known, ...finds, ...unread];
   const given = [...stated, ...givenByParts(all, stated)];
   const { under } = decomposeGraph(graphOf(given));
   const places = under.length ? placesToSet(all, new Set(under)) : [];
@@ -123,7 +133,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
 
   const missing = places.filter((r) => !settled.isOver(r));
   const { settledBy } = settled;
-  const without = new Set<Relation | undefined>([undefined, ...finds, ...places]);
+  const without = new Set<Relation | undefined>([undefined, ...finds, ...unread, ...places]);
   const noRange = marked.filter(({ id }) => {
     if (without.has(settledBy(id)) || all.points.has(id)) return false;
     const loop = reach([id], (u) => settledBy(u)?.reads);
@@ -132,12 +142,14 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   // Any statement of a conflict can be the one to go, so nothing that rests on one of them is certain.
   const unsure = new Set(conflicts.flat().filter((r) => r.at && !all.algebra.includes(r)));
   const certain = given.filter(
-    (r) => !unsure.has(r) && !finds.includes(r) && !all.absent.has(r.id),
+    (r) => isRead(r) && !unsure.has(r) && !finds.includes(r) && !all.absent.has(r.id),
   );
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
   return {
+    unread: [...all.unread.values()],
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
     left: leftToSet(all, stated, places, settled),
+    oneWay: all.oneWay,
     ...foundIn(all, finds, settled),
     noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
     withheld: withheldFor(all, [...stated, ...missing]),
@@ -150,10 +162,23 @@ type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted }
 
 /** What the count of a sheet finds, for the gate of its calculation. */
 export function countedIn(sheet: LinedSheet): CountedSheet {
-  const { tooMany, left, found, choices, open, withheld } = countStatements(sheet);
+  const { unread, tooMany, left, oneWay, found, choices, open, withheld } = countStatements(sheet);
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
   const findings = [
+    ...unread.map(({ at, names }) => ({
+      why: 'unresolved' as const,
+      names,
+      // A requirement on something that nothing defines is no reader of it.
+      relations: names.includes(at.name) ? [] : [lineText(placeLine(at))],
+      statements: [at],
+    })),
+    ...oneWay.map((netlist) => ({
+      why: 'one-way' as const,
+      names: netlist.wires!.map(nodeVoltageName),
+      relations: [],
+      netlist,
+    })),
     ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
     ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
     ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
@@ -169,17 +194,6 @@ const saidIn = (
   names: statements.map((at) => lineText(placeLine(at))),
   relations: [],
   statements,
-});
-
-const hasRange = ({
-  range,
-}: {
-  readonly range?: { readonly min?: unknown; readonly max?: unknown };
-}) => range?.min !== undefined && range.max !== undefined;
-
-const graphOf = (relations: readonly Relation[]): StructureGraph => ({
-  unknowns: [...new Set(relations.flatMap((r) => r.reads))],
-  relations,
 });
 
 /** Which relation sets each unknown, and which ones are left over. */

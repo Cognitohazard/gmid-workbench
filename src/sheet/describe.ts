@@ -1733,6 +1733,10 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           t`Range end ${nm(d.names[0])} holds ${andLines(d.unrecorded.map((n) => [nm(n)]))} at the value of the design run.`,
           t`The design run recorded no value for ${d.unrecorded.length > 1 ? 'them' : 'it'}.`,
         ];
+      if (d.outside)
+        return [
+          t`The operating range of ${nm(d.outside.param)} does not hold its value, ${quantityText(d.outside.value, d.outside.unit)}.`,
+        ];
       return d.reversed ? reversedLines(d.reversed) : [head];
     case 'under':
     case 'cycle':
@@ -1741,8 +1745,11 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'duplicate':
     case 'left':
     case 'many':
+    case 'one-way':
     case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
+    case 'file':
+      return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
       // sheet's general sentence; its fix follows separately.
@@ -1829,6 +1836,7 @@ function structureFix(f: StructureFinding): Line {
     );
   switch (f.why) {
     case 'unresolved':
+      if (!f.relations.length) return t`${defineLine(f.names)}.`;
       return f.column && !f.names.some(splitProvide)
         ? t`${defineLine(f.names, f.noNode)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
         : t`${defineLine(f.names, f.noNode)}, or change ${names(f.relations, 'or')}.`;
@@ -1848,6 +1856,8 @@ function structureFix(f: StructureFinding): Line {
       return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
+    case 'file':
+      return t`Correct the entry in the sheet file, or remove it.`;
     case 'left':
       return f.names.length > 1 ? t`Give each of them a value.` : t`Give it a value.`;
     case 'many': {
@@ -1855,6 +1865,8 @@ function structureFix(f: StructureFinding): Line {
       const it = first ? placeLine(first) : names(f.names.slice(0, 1), 'and');
       return f.names.length > 1 ? t`Remove ${it}, or another one of them.` : t`Remove ${it}.`;
     }
+    case 'one-way':
+      return netlistFix(f.netlist!, [])!;
     case 'pick':
       return f.names.length > 1
         ? t`Give each of them a value, or a statement that sets it.`
@@ -1928,12 +1940,19 @@ function structureLines(p: StructureFinding): Line[] {
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
         return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
+      case 'file':
+        return t`${p.message!}`;
       case 'left':
         return upperFirst(t`${places} ${several ? 'are' : 'is'} left to set.`);
       case 'many':
         return several
           ? t`One of ${places} is one too many, because the others already give it.`
           : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
+      case 'one-way':
+        return oneWayLine(
+          p.netlist!,
+          p.netlist!.devices!.map((d) => [nm(d)]),
+        );
       case 'pick':
         return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
     }
@@ -1945,12 +1964,17 @@ function structureLines(p: StructureFinding): Line[] {
       : p.why === 'unresolved'
         ? meantSlope(p.names)
         : [];
-  return [what, ...how, advice(structureFix(p))];
+  // What the reader of a sheet file says of an entry says what to correct too.
+  return p.why === 'file' ? [what] : [what, ...how, advice(structureFix(p))];
 }
 
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
 const distinctLines = (ls: readonly Line[]): Line[] =>
   ls.filter((l, k) => ls.findIndex((m) => lineText(m) === lineText(l)) === k);
+
+/** A node whose currents all flow one way, with the parts that carry them. */
+const oneWayLine = ({ wires = [], way }: NetlistAbout, parts: readonly Line[]): Line =>
+  t`The current of ${andLines(parts)} ${way === 'in' ? 'arrives at' : 'leaves'} node ${nm(wires[0])}, but nothing ${way === 'in' ? 'takes it from there' : 'brings it there'}.`;
 
 /** A problem of the netlist check, with the wires and the devices it is about. Its devices are
  *  named as the sheet at `at` (the item's path) names them: its own device as `givens`, a part by
@@ -2005,9 +2029,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
     case 'one-way':
-      return [
-        t`The current of ${andLines(parts)} ${n.way === 'in' ? 'arrives at' : 'leaves'} node ${wire}, but nothing ${n.way === 'in' ? 'takes it from there' : 'brings it there'}.`,
-      ];
+      return [oneWayLine(n, parts)];
     case 'unbalanced':
       return [
         t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
@@ -3062,6 +3084,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'loop':
       return undefined;
     case 'operating-range':
+      if (d.outside) return t`Change the operating range of ${nm(d.outside.param)}, or its value.`;
       return d.reversed && t`Set ${axisEnds(d.reversed, 'above')}.`;
     // The structure gate: one problem names its own change; several name no single one.
     case 'under':
@@ -3071,8 +3094,12 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'duplicate':
     case 'left':
     case 'many':
+    case 'one-way':
     case 'pick':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
+    // The message of the reader says what to correct.
+    case 'file':
+      return undefined;
   }
 }
 
