@@ -14,7 +14,7 @@
 </script>
 
 <p class="wrong" role="alert" data-file-message>
-  {@html message.html}
+  <span>{@html message.html}</span>
   {#each message.fixes as { html, change }, i (i)}
     <button type="button" class="btn" onclick={() => onMake(change())}>{@html html}</button>
   {/each}
