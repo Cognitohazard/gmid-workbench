@@ -184,7 +184,8 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       if (!q.startsWith(level) || name.includes(PATH_SEP) || opts.waits?.(level, name)) continue;
       // A given or a block's override that reads one is refused where it is evaluated, in its own
       // words: the device is not sized, the block's param has no value. Validation refuses the
-      // voltage of a node that reads one. The gate takes the rest: an equation, and a solved
+      // voltage of a node that reads one, and the wiring check names a component whose value does.
+      // The gate takes the rest: an equation, and a solved
       // relation, whose search would otherwise only find nothing evaluates.
       const reads = r.relations.filter(
         (x) =>
@@ -192,6 +193,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
           x.kind !== 'given' &&
           x.kind !== 'override' &&
           x.kind !== 'node' &&
+          x.kind !== 'component' &&
           own(x.at ?? x.level),
       );
       if (!reads.length) continue;

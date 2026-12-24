@@ -24,7 +24,7 @@ Most relations on a sheet are explicit. Each one sets one unknown from values th
 
 A few unknowns have no explicit formula. On the OTA, `V_tail` is the voltage of the tail node. The spec gives the input common mode `CM_dc`, and the common mode is `V_tail` plus the `vgs` of the pair. The table gives that `vgs` at the bias point of the pair. That bias point depends on `V_tail` itself, because `V_tail` sets the `vsb` of the pair and also its `vds`. So `V_tail` is on both sides of its equation. The sheet marks `V_tail` as [solved](terms.md#solved-parameter), and it states the relation `CM_in = CM_dc` that `V_tail` must satisfy. The sheet format calls this a [design constraint](terms.md#design-constraint).
 
-The OTA has a second solved value, `mir_err`. It is the fractional imbalance of the tail current between the two sides of the pair, so `in` carries `tail__id*(1 + mir_err)/2`. Its relation is Kirchhoff's current law at the output node, `in__id = ld__id`.
+The OTA has a second solved value, `mir_err`. It is the fractional imbalance of the tail current between the two sides of the pair, so `in` carries `tail__id*(1 + mir_err)/2`. Its relation is `in__id = ld__id`, which says that the ideal source at `out` carries no current.
 
 Before the tool evaluates anything, it reads the structure of the sheet, with no numbers. It pairs each relation with the one unknown that the relation sets. It then finds the parts of the sheet with too many relations for their unknowns, and the parts with too few. It groups the solved values that depend on each other. It then orders the groups, so that each group comes after the groups that it reads.
 
@@ -42,9 +42,11 @@ The tool calculates each quantity after everything that it reads. A quantity is 
 
 Each node of the netlist has one voltage, and each transistor is read from its table at the voltages of its nodes. On the OTA, the sheet imposes the voltage of `out`, and `V_tail` gives the voltage of the tail node. The `vds` of `in` is the difference between the two. The gate-source voltage of `ldr` puts the node `mir` below `vdd`, and that gives the `vds` of `inr`. [How a node gets its voltage](sheet-format.md#how-a-node-gets-its-voltage) gives the rules.
 
+Kirchhoff's current law gives each current that the other currents of a node decide. On the OTA, `in` states its current. The tail node then gives `inr` the rest of the tail current, and the node `mir` gives `ldr` the current of `inr`. The sheet also states the currents of `inr` and `ldr`. These statements repeat the law, so the tool only compares them with it. [How a device gets its current](sheet-format.md#how-a-device-gets-its-current) gives the rules.
+
 The tool finds each solved value with a bracketed search around this evaluation. It gives the solved value a trial value, calculates again everything that depends on it, and reads the relation. It repeats this and narrows an interval that contains the root. The search never starts from a guess, because a guess is not a design decision. It says nothing about the circuit, but it can change the result. The search starts from the two ends of a range, so the same sheet always gives the same root.
 
-Some solved values need no search. If nothing in the relation depends on the solved value, the relation says what the value equals, and the tool calculates it.
+Some solved values need no search. If nothing in the relation depends on the solved value, the relation says what the value equals, and the tool calculates it. A solved value can also have a relation that only repeats Kirchhoff's current law. The tool then calculates the value from the current that the sheet states with it. The mirror error of the beta multiplier is an example.
 
 The range of a search comes from one of two places. If the solved value is a node voltage, the netlist gives it a [physical range](terms.md#physical-range). The tail node lies between ground and the nodes above it. When a neighbour is itself a solved node, its range bounds this one, so the tool reads the ranges again until none widens. It does this at most 2n + 3 times for the n solved values of the top sheet. For any other solved value, such as a current, a ratio or a resistance, the designer gives the [search range](terms.md#search-range). It is the `min` and `max` of the parameter. A length can leave out its range, because its table gives one.
 
@@ -55,14 +57,14 @@ At an end of the range, the relation can give no number, for example because a t
 A search can end in three ways, and each one says something different:
 
 - The relation changes sign across the range. A root exists there, and the search closes on it. This is the normal case. If the relation jumps inside the bracket, or a stretch of it cannot be evaluated, the result says so instead.
-- The relation keeps one sign across the whole physical range of a node voltage. The tool also shows that the relation moves one way across that range. Then no root exists, and the search reports "no solution (proved)". To show the direction, the tool follows the relation back to the unknown, rule by rule. It uses the direction of each expression, and it checks in the table that each device quantity moves one way.
+- The relation keeps one sign across the whole physical range of a node voltage. The tool also shows that the relation moves one way across that range. Then no root exists, and the search reports "no solution (proved)". To show the direction, the tool follows the relation back to the unknown, rule by rule. It uses the direction of each expression, and it checks in the table that each device quantity moves one way. In a corner check the sizes are fixed, and the tool then shows the direction from Kirchhoff's current law at all nodes together.
 - The relation keeps one sign, but the tool cannot show that it moves one way, or the range is a typed one. Then the search found no root and proved nothing. The result is undetermined, and it gives the reason.
 
 ## Values that depend on each other
 
 Two solved values that depend on each other are found as one pair, with a search inside a search. On the OTA, `V_tail` is the outer member, because a node voltage goes outside. At each trial value of `V_tail`, a second bracketed search finds `mir_err`. The relation of `V_tail` is then read at the point where `mir_err` landed. If that order finds nothing, the pair is searched once more with the roles swapped.
 
-A pair can prove that no solution exists only when both members have a physical range. On the OTA, `mir_err` is a ratio with no physical range, so a failure of this pair is never a proof. [A pair found by a search inside a search](sheet-format.md#a-pair-found-by-a-search-inside-a-search) gives the conditions, and the message that the OTA then gives.
+A pair can prove that no solution exists only when both members have a physical range. On the OTA, `mir_err` is a ratio with no physical range, so a failure of this pair is never a proof. In a corner check, this holds for every pair. [A pair found by a search inside a search](sheet-format.md#a-pair-found-by-a-search-inside-a-search) gives the conditions, and the message that the OTA then gives.
 
 Three or more solved values that depend on each other are settled with sweeps. Each sweep searches every member in turn, with the others at their current values. Every member starts at the middle of its range. A sheet can declare a simplification, and the members then start at the solution of the [simplified circuit](terms.md#simplified-circuit). This needs a solution at which the full circuit can be calculated. No member starts at a stored value. The number of sweeps has a limit, which is 20 by default. A group that settles is checked as one simultaneous answer. If the group still moves after the last sweep, the result says that it did not settle, and the verdict is undetermined. A group that does not settle never proves that no design exists. Where a group has more than one solution, the start decides which one is found. For example, the tail node, the output split and the cascode node of the cascode-compensated two-stage OTA form one group of three.
 
@@ -70,7 +72,7 @@ A sheet can declare a simplification that a designer makes by hand, such as no c
 
 After the last search, the tool reads every relation again, at the values where the searches landed. If one no longer holds, the order of the searches missed a dependency. The value is then not found, and the verdict is undetermined, never feasible.
 
-Last, the tool checks the finished design against the netlist. It sums the currents at each node. It also compares each voltage that the sheet states with the voltages of its two nodes. This check reads the design and never changes it.
+Last, the tool checks the finished design against the netlist. It sums the currents at each node. It compares each current that repeats Kirchhoff's current law with the current that the law gives. It also compares each voltage that the sheet states with the voltages of its two nodes. This check reads the design and never changes it. A difference is a warning, and it changes no verdict. If all currents at a node flow into it, or all flow out of it, no value can balance the node. The verdict is then undetermined, and the result names the node.
 
 ## Problems of a starting guess
 

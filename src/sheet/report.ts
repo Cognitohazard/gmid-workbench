@@ -5,13 +5,13 @@
 // search has to say why. Pure; zero DOM.
 
 import { namesOf } from '../expr';
-import { sheetOf, type Level, type SheetTree } from './structure';
+import { partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
 import { addedChecks, evalCheck } from './checks';
-import { providesOf, type CircuitLevel, type UnreadBlock } from './circuit';
+import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { structureMessage } from './describe';
 import { solveFailureOf } from './derived';
 import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
@@ -177,6 +177,28 @@ export function unknownBlock(
     : undefined;
 }
 
+/**
+ * What leaves an unknown of the graph without a number whatever the calculation reads: a block that is
+ * not evaluated, a param that was not found, a transistor with no table, or the structure gate. `beyond` has
+ * the transistors that a typed value puts beyond their tables. What a table gives has no number there, and
+ * the rest of the circuit can still give the current.
+ */
+export function stoppedBy(
+  id: string,
+  { graph, levels }: Circuit,
+  on: Pick<Standing, 'unfound' | 'gates'> & { readonly beyond?: ReadonlySet<string> },
+): Origin | undefined {
+  const { kind, path, name } = partsOf(id);
+  // The nodes and the components of a circuit belong to its top sheet.
+  const level = kind === 'node' || kind === 'component' ? '' : path;
+  if (!levels.has(level)) return unreadAt(levels, level);
+  const isBeyond = (): boolean =>
+    on.beyond?.has(level) === true && relationsOf(graph).get(id)?.kind === 'table';
+  if (kind === 'device' && (!levels.get(level)?.table || isBeyond()))
+    return { level, name: OWN_DEVICE };
+  return (kind === 'param' && on.unfound.get(`${path}${name}`)) || on.gates.withheld.get(id);
+}
+
 /** A value, and a range, of a param as a message quotes them. */
 export const valueText = ({ p }: Pick<Solved, 'p'>, x: number): string => quantityText(x, p.unit);
 export const spanOf = ({ p }: Pick<Solved, 'p'>, lo: number, hi: number): string =>
@@ -278,13 +300,10 @@ export class Report {
     if (!level) return unreadAt(circuit.levels, step.level);
     if (step.kind === 'transistor') return this.originOfDevice(level);
     if (step.kind === 'statement') return this.originOfReading(step.reading);
-    const { name } = step;
-    const id = `${level.path}${name}`;
-    const isParam = step.kind === 'param' || step.of === 'param';
-    const found = isParam ? this.on.unfound.get(id) : undefined;
-    if (found) return found;
-    const gate = this.on.gates.withheld.get(`${isParam ? 'p' : 'e'}:${id}`);
-    if (gate) return gate;
+    const { id, name } = step;
+    const isParam = id.startsWith('p:');
+    const stopped = stoppedBy(id, circuit, this.on);
+    if (stopped) return stopped;
     // An axis-sign selector whose tables disagree, and a choice with nothing found for it: what
     // reads one is withheld on its own item.
     if (isParam && this.isOpen(level, name)) return { level: level.path, name };

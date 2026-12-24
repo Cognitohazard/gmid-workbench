@@ -3,10 +3,11 @@
 // loop drives to keep one. It reads names and signs, and it calculates no design. Pure; zero DOM.
 
 import { scalarScope } from '../../expr';
-import { currentsAt, portsFedFromOutside } from '../balances';
+import { currentsAt, type NodeCurrent } from '../balances';
 import { flatCircuit, portsOf, REF, type FlatElement } from '../flat';
 import { valueIn } from '../forms';
 import { add, type Poly } from '../linear';
+import { isVoltage } from '../plan';
 import type { SheetTree } from '../structure';
 import { GROUND, PROVIDE_SEP } from '../types';
 import { nodeVoltage } from './names';
@@ -37,7 +38,7 @@ export function nodeValues(tree: SheetTree, names: readonly string[]): Map<strin
   };
   const givers = [...plan.givers.values()];
   for (const { wire, root, form } of givers) say(wire, root, form);
-  for (const s of [...givers.flatMap(({ by }) => (by ? [by] : [])), ...plan.left])
+  for (const s of [...givers.flatMap(({ by }) => (by ? [by] : [])), ...plan.left.filter(isVoltage)])
     say(s.a, s.b, s.form);
   for (const x of givers)
     for (const y of givers) if (x.root === y.root) say(x.wire, y.wire, add(x.form, y.form, -1));
@@ -57,13 +58,28 @@ export function heldBySource(tree: SheetTree, typed: readonly string[]): Set<str
   // A source whose value needs a calculation counts as positive, which is how a sheet draws it.
   const currentOf = ({ element, sheet }: FlatElement): number =>
     (sheet === top ? valueIn(element.value, values) : undefined) ?? 1;
-  const held = portsFedFromOutside(flat, currentOf, typed);
   const currents = currentsAt(flat);
-  const feedsOnly = (part: FlatElement): boolean =>
-    part.element.kind === 'R' && part.from !== GROUND && part.to !== GROUND;
-  for (const node of typed)
-    if (currents.get(node)?.every((c) => 'element' in c && feedsOnly(c.element))) held.add(node);
-  return held;
+  // A resistor and a voltage source can carry a current either way.
+  const ways = (c: NodeCurrent): readonly number[] => {
+    if ('device' in c) return [c.into];
+    if (c.element.element.kind !== 'I') return [1, -1];
+    return [c.into * Math.sign(currentOf(c.element))];
+  };
+  const isOneWay = (parts: readonly NodeCurrent[]): boolean => {
+    const all = parts.flatMap(ways);
+    return !(all.includes(1) && all.includes(-1));
+  };
+  const feedsOnly = (c: NodeCurrent): boolean =>
+    'element' in c &&
+    c.element.element.kind === 'R' &&
+    c.element.from !== GROUND &&
+    c.element.to !== GROUND;
+  return new Set(
+    typed.filter((node) => {
+      const parts = currents.get(node) ?? [];
+      return isOneWay(parts) || parts.every(feedsOnly);
+    }),
+  );
 }
 
 /** How many parts bring direct current to a node or take it from there. A node of gates has none. */

@@ -1413,7 +1413,10 @@ function nextCause(prior: Cause, found: Cause): Cause {
     found.kind === 'not-determined' &&
     found.data.why === 'netlist'
   ) {
-    const netlist = [...(prior.data.netlist ?? []), ...(found.data.netlist ?? [])];
+    const both = [...(prior.data.netlist ?? []), ...(found.data.netlist ?? [])];
+    // Where only one terminal names a node, that also says why its current has nowhere to go.
+    const lone = both.flatMap((n) => (n.problem === 'one-terminal' ? (n.wires ?? []) : []));
+    const netlist = both.filter((n) => n.problem !== 'one-way' || !lone.includes(n.wires![0]));
     return {
       kind: 'not-determined',
       data: { ...prior.data, netlist, names: netlistNames(netlist) },
