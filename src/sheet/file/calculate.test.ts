@@ -184,6 +184,27 @@ describe('a circuit with the choices of its designer and nothing more', () => {
       expect(back.values[v]).toBeCloseTo(res.values[v], 9);
   });
 
+  it('has no design where the tail has to be below ground, unless an ideal source is there', () => {
+    // With the inputs at 0.5 V, the pair needs its source at about -0.02 V.
+    const low = { vdd: 1.4, inp: 0.5, inn: 0.5 };
+    expect(calculated(ota({ imposed: { ...low, vb: 'find' } })).verdict?.verdict).toBe(
+      'infeasible',
+    );
+    const ideal = calculated(
+      ota({
+        imposed: low,
+        ports: ['vdd', 'inp', 'inn'],
+        transistors: ota().transistors!.filter((t) => t.name !== 'M5'),
+        elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
+      }),
+    );
+    expect(ideal.verdict?.verdict).toBe('undetermined');
+    expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
+      'This is not a proof. Current source I0 can take node tail below the other nodes. A solution ' +
+        'can then have V(tail) outside the range that was searched.',
+    );
+  });
+
   it('reads a transistor used as a capacitor at the voltage of its nodes', () => {
     const cap = { ...wired('MC', 'n', 'gnd out gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' };
     const back = calculated(ota({ transistors: [...ota().transistors!, cap] }));
@@ -586,6 +607,28 @@ describe('a sized design of a sheet file at another condition', () => {
     // The gm/ID that a sheet types is a choice in the file, and not the gm/ID of its transistor there.
     for (const c of old.checks.filter((x) => !['region', 'feasible-inversion'].includes(x.id!)))
       expect(res.checks.find((x) => x.id === c.id)!.lhsValue / c.lhsValue).toBeCloseTo(1, 8);
+  });
+
+  it('is not shown to have no operating point where an ideal source can take a node below ground', () => {
+    // The follower is at 3 mV, and it needs more V_GS at the condition with less current.
+    const follower = {
+      formatVersion: 3,
+      title: 'source follower',
+      params: [],
+      imposed: { vdd: 0.5, in: 0.52 },
+      transistors: [{ ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, gm_id: 15 }],
+      elements: [{ name: 'I0', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+      equations: [],
+      checks: [],
+    } as unknown as FileSheet;
+    expect(calculated(follower).values['V(out)']).toBeCloseTo(0.003, 3);
+    const res = at(readSheet(follower).lines!);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.items!.find((i) => i.kind === 'search')).toMatchObject({
+      cause: {
+        data: { direction: { reason: { kind: 'free-node', wire: 'out', side: 'below' } } },
+      },
+    });
   });
 
   it('says that nothing keeps a required voltage there yet', () => {

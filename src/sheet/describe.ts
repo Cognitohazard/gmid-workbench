@@ -882,6 +882,16 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return tableReasonLines(r);
     case 'circuit':
       return oneWay(r.why);
+    case 'free-node': {
+      const U = nameText(r.name);
+      const by = r.source;
+      return [
+        by
+          ? t`${by.kind === 'I' ? 'Current' : 'Voltage'} source ${nm(by.name)} can take node ${nm(r.wire)} ${r.side} the other nodes.`
+          : t`Nothing in the circuit stops node ${nm(r.wire)} from going ${r.side} the other nodes.`,
+        t`A solution can then have ${U} outside the range that was searched.`,
+      ];
+    }
     case 'inner-range':
       return [
         t`${nameText(r.name)} is not the voltage of a node, so the engine has no physical range for it.`,

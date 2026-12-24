@@ -5,29 +5,19 @@
 // DOM.
 
 import type { Circuit } from './circuit';
-import {
-  GROUND,
-  deviceName,
-  engineSolved,
-  ranged,
-  regionRequirement,
-  type SheetVar,
-  type SolveRange,
-} from './types';
+import { GROUND, deviceName, engineSolved, ranged, type SheetVar, type SolveRange } from './types';
 import { REF, flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
-import { formsOf, givenPlace } from './forms';
 import { solvedRelation, type LinedSheet } from './lines';
 import { quantityText, rangeText } from './quantity';
-import { relationsOf, type Level } from './structure';
+import type { Level } from './structure';
 import { openRanges, paramsOfTree, spelled } from './validate';
 import { loopsOf, rowOf, type NodePlan } from './plan';
-import { sizeTransistor } from './transistor';
 
 /** A range read for a param: the physical one that its wiring gives a node, or the table's for a
  *  length — or why none could be read. */
 export type FoundRange =
-  | (Pick<SolveRange, 'range' | 'wires' | 'wiring' | 'first'> & { from: 'wiring' | 'table' })
+  | (Pick<SolveRange, 'range' | 'wires' | 'wiring'> & { from: 'wiring' | 'table' })
   | { why: string; wires?: string[] };
 
 /** A node that a transistor's channel joins another one to, and the transistor. */
@@ -59,15 +49,6 @@ export interface Wiring {
   /** For a sheet from a file, which gives no range for a node: ground and the nodes that sources hold.
    *  They bound a node on a side where nothing nearer does. */
   readonly outer: readonly string[];
-  /** The channel of each transistor, from its higher node to its lower one. */
-  readonly channels: readonly Channel[];
-}
-
-interface Channel {
-  readonly device: string;
-  readonly at: Level;
-  readonly high: string;
-  readonly low: string;
 }
 
 /** What a plan of the nodes says each node is at (Wiring.forms), and the nodes that each form is
@@ -114,11 +95,11 @@ export function wiringOf(
   const flat = flatCircuit(tree.levels.values());
   const isOpen = tree.isFromFile;
   const { forms, at } = formsIn(plan);
-  const channels = flat.devices.flatMap(({ name: device, at, line, wires }) =>
+  const channels = flat.devices.flatMap(({ name: device, line, wires }) =>
     wires.flatMap(({ d, s }) => {
       if (d === s) return [];
       const [high, low] = line.polarity === 'p' ? [s, d] : [d, s];
-      return [{ device, at, high, low }];
+      return [{ device, high, low }];
     }),
   );
   const listed = (all: readonly ChannelNeighbour[]): ChannelNeighbour[] =>
@@ -149,7 +130,7 @@ export function wiringOf(
     if (Number.isFinite(v)) held.set(wire, v);
   }
   const outer = isOpen ? [GROUND, ...flat.levels.map(({ wire }) => wire)] : [];
-  return { wires, forms: (w) => forms.get(w) ?? [], held, outer, channels };
+  return { wires, forms: (w) => forms.get(w) ?? [], held, outer };
 }
 
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
@@ -311,73 +292,6 @@ export function readWiringRanges(
 }
 
 /**
- * The part of a node's range where each transistor between it and the nodes with a known voltage is in
- * saturation: from below, the known voltage and the saturation voltage of each transistor on the way,
- * and the same from above. Undefined where no voltage is left.
- */
-function saturatedPart(
-  wiring: Wiring,
-  wires: readonly string[],
-  valueOf: (atom: string) => number | undefined,
-  saturation: (channel: Channel) => number,
-): [number, number] | undefined {
-  const end = (wire: string, side: 'low' | 'high', passed: readonly string[]): number[] => {
-    const known = wire === GROUND ? 0 : levelOf(wiring, wire, valueOf);
-    if (known !== undefined) return [known];
-    const sign = side === 'low' ? 1 : -1;
-    const from = side === 'low' ? 'high' : 'low';
-    return wiring.channels.flatMap((c) =>
-      c[from] === wire && !passed.includes(c[side])
-        ? end(c[side], side, [...passed, wire]).map((v) => v + sign * saturation(c))
-        : [],
-    );
-  };
-  const lo = Math.max(...wires.flatMap((w) => end(w, 'low', [])));
-  const hi = Math.min(...wires.flatMap((w) => end(w, 'high', [])));
-  return Number.isFinite(lo) && Number.isFinite(hi) && lo < hi ? [lo, hi] : undefined;
-}
-
-/**
- * The saturation voltage of a transistor before its circuit is calculated, or zero where nothing says it.
- * The table gives it at the gm/ID that the line types, or at that of the transistor whose width the line
- * takes. The drain-source voltage is in the middle of the table.
- */
-function saturationOf(
-  { tree, levels }: Circuit,
-  typed: (quantity: string, at: Level) => number | undefined,
-): (channel: Channel) => number {
-  const relations = relationsOf(tree.graph);
-  const inversionOf = (at: Level, passed = 0): number | undefined => {
-    if (at.line?.states.gm_id) return typed('gm_id', at);
-    const width = relations
-      .get(`d:${at.path}W`)
-      ?.reads.find((id) => /^d:.+[.]W$/.test(id) && id !== `d:${at.path}W`);
-    const from = width && tree.levels.get(width.slice('d:'.length, -1));
-    return from && passed < levels.size ? inversionOf(from, passed + 1) : undefined;
-  };
-  const known = new Map<string, number>();
-  const read = ({ at }: Channel): number => {
-    const { line, table } = levels.get(at.path) ?? {};
-    if (!line || !table || regionRequirement(line)?.region !== 'saturation') return 0;
-    const drain = table.grid.axes.find((a) => a.name === 'vds')?.values ?? [0];
-    const states = new Map([
-      ['L', typed('L', at)],
-      ['gm_id', inversionOf(at)],
-      ['id', 1e-6],
-      ['vds', (drain[0] + drain[drain.length - 1]) / 2],
-    ]);
-    if ([...states.values()].some((v) => v === undefined)) return 0;
-    const { quantities } = sizeTransistor(line, { table, states, stated: (q) => states.get(q) });
-    return Math.abs(quantities?.vdsat ?? 0);
-  };
-  return (channel) => {
-    const { path } = channel.at;
-    if (!known.has(path)) known.set(path, read(channel));
-    return known.get(path)!;
-  };
-}
-
-/**
  * The range that is read for each solved param of the tree, by its path, and for each held one that
  * states no range. It is read once at the top of the tree, where the whole netlist is. A param that is
  * the voltage of a node gets the range that the nodes around it permit, wherever in the tree it is
@@ -420,24 +334,13 @@ export function rangesOfTree(
   const units = new Map(asked.map(({ p, atom }) => [atom, p.unit]));
   const wiring = wiringOf(circuit, names);
   const valueOf = (atom: string): number | undefined => values.get(atom);
-  const sym = formsOf(circuit.tree);
-  const saturation = sheet.fromFile
-    ? saturationOf(circuit, (q, at) => {
-        const typed = at.line?.states[q]?.written;
-        const form = typed && sym.srcIn(typed, at, givenPlace(at, q), false);
-        return form ? linearValue(form, valueOf) : undefined;
-      })
-    : undefined;
   const reads = readWiringRanges(wiring, names, reach, valueOf, (a) => units.get(a));
   return new Map(
     asked.map(({ id, atom }): [string, FoundRange] => {
       const r = reads.get(atom);
       const wires = wiring?.wires.get(atom)?.wires;
-      if (r && 'range' in r && wires) {
-        const first = saturation && saturatedPart(wiring!, wires, valueOf, saturation);
-        const part = first && { first };
-        return [id, { from: 'wiring', wires, range: r.range, wiring: r, ...part }];
-      }
+      if (r && 'range' in r && wires)
+        return [id, { from: 'wiring', wires, range: r.range, wiring: r }];
       if (r && 'why' in r) return [id, { why: r.why, wires }];
       const lengths = open.get(id)?.lengths;
       if (lengths) return [id, lengthsHeld(circuit, lengths)];

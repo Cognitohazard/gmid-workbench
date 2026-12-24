@@ -356,6 +356,11 @@ describe('the sentences of a proof', () => {
       { kind: 'table-reach', ...on, axis: 'id_w', asked: [1, 2], held: [3, 4] },
       { kind: 'table-shape', ...on, axis: 'vsb' },
       { kind: 'table-id-not-positive', ...on },
+      ...(['below', 'above'] as const).flatMap((side): ProofReason[] => [
+        { kind: 'free-node', name: 'V_s', wire: 'tail', side },
+        { kind: 'free-node', name: 'V_s', wire: 'tail', side, source: { name: 'I0', kind: 'I' } },
+        { kind: 'free-node', name: 'V_s', wire: 'out', side, source: { name: 'V0', kind: 'V' } },
+      ]),
       { kind: 'inner-range', name: 'k' },
       { kind: 'group', members: ['V_s', 'V_x', 'V_y'] },
       { kind: 'earlier', name: 'V_x' },

@@ -2,7 +2,7 @@
 // expected rows are worked by hand from Kirchhoff's current law.
 
 import { describe, expect, it } from 'vitest';
-import { balanceChanges, currentsAt, nodeRules, type SlopeName } from './balances';
+import { balanceChanges, currentsAt, freeNode, nodeRules, type SlopeName } from './balances';
 import { flatOf } from './circuit.fixtures';
 import type { FlatCircuit } from './flat';
 import { atomPoly, canon, normalizeSrc, type Poly } from './linear';
@@ -53,6 +53,66 @@ describe('the currents at each node', () => {
         .get('t')!
         .map((c) => c.terminal),
     ).toEqual(['pair[0].s', 'pair[1].s']);
+  });
+});
+
+describe('a node between the known voltages of a circuit', () => {
+  /** The node that lets `wire` pass the known voltages on each side, with the source that takes it there.
+   *  Ground, the supply and the gate bias are known. */
+  const free = (
+    parts: Record<string, string>,
+    wire: string,
+    { value = 1e-5, ports = [] }: { value?: number; ports?: string[] } = {},
+  ): Record<string, string | undefined> => {
+    const flat = flatOf(parts, ports);
+    const known = {
+      isKnown: (w: string) => ['gnd', 'vdd', 'in'].includes(w),
+      currentOf: () => (Number.isNaN(value) ? undefined : value),
+    };
+    const at = (side: 'below' | 'above'): string | undefined => {
+      const x = freeNode(flat, known, wire, side);
+      return x && [x.wire, ...(x.source ? [x.source.element.name] : [])].join(' ');
+    };
+    return { below: at('below'), above: at('above') };
+  };
+  const pair = { m: 'n x in tail gnd', load: 'p x x vdd vdd' };
+
+  it('is kept there by the transistors on the way to them', () => {
+    expect(free({ ...pair, sink: 'n tail in gnd gnd' }, 'tail')).toEqual({});
+    const cascode = { c: 'n y in a gnd', m: 'n a in tail gnd', sink: 'n tail in gnd gnd' };
+    expect(free({ ...cascode, load: 'p y in vdd vdd' }, 'a')).toEqual({});
+  });
+
+  it('is free where only a current source takes its current, there or further on', () => {
+    expect(free({ ...pair, i: 'I tail gnd' }, 'tail')).toEqual({ below: 'tail i' });
+    const cascode = { c: 'n y in a gnd', load: 'p y in vdd vdd', m: 'n a in tail gnd' };
+    expect(free({ ...cascode, i: 'I tail gnd' }, 'a')).toEqual({ below: 'tail i' });
+    // Turned round, the source brings current, and nothing takes it.
+    expect(free({ ...pair, i: 'I tail gnd' }, 'tail', { value: -1e-5 })).toEqual({ below: 'tail' });
+  });
+
+  it('is kept by resistors, unless a source pushes current past them', () => {
+    const follower = { m: 'n vdd in out gnd', r: 'R out mid', s: 'R mid gnd' };
+    expect(free(follower, 'out')).toEqual({});
+    expect(free({ ...follower, i: 'I mid gnd' }, 'out')).toEqual({ below: 'mid i' });
+    expect(free({ ...follower, i: 'I vdd mid' }, 'out')).toEqual({});
+    // A source with no known value can push either way. The transistor still keeps the node below vdd.
+    expect(free({ ...follower, i: 'I vdd out' }, 'out', { value: NaN })).toEqual({
+      below: 'out i',
+    });
+    expect(free({ r: 'R vdd out', s: 'R out gnd', i: 'I vdd out' }, 'out')).toEqual({
+      above: 'out i',
+    });
+  });
+
+  it('is free where nothing brings current to it, and where something outside can', () => {
+    expect(free({ m: 'n vdd g gnd gnd' }, 'g')).toEqual({ below: 'g', above: 'g' });
+    expect(free({ r: 'R port g' }, 'g', { ports: ['port'] })).toEqual({
+      below: 'port',
+      above: 'port',
+    });
+    // Two transistors that join the same two nodes in both directions.
+    expect(free({ a: 'n p in q gnd', b: 'n q in p gnd' }, 'p')).toEqual({ below: 'p', above: 'p' });
   });
 });
 

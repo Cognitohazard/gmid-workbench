@@ -2398,11 +2398,12 @@ has each transistor in the region that its line requires. At the design point, t
 range first. It then checks the region of each transistor at the root. If one is outside its region, or if the
 search finds nothing, the engine searches the parts of the range where no transistor is shown to be outside
 its region. If these hold no root either, it searches the other parts, from the low end up. It takes the lowest
-root that it finds, and the region checks fail there. A member of a set that is settled by sweeps, a parameter
+root that it finds, and the region checks fail there. It skips a part where a transistor is beyond its table,
+because nothing can be calculated there. A member of a set that is settled by sweeps, a parameter
 of a block and a corner check use only the search of the whole range.
 
 **What no crossing means.** A search over the whole wiring range that finds no crossing is a finding
-about the design, because the circuit can put the node nowhere else. It proves that no design exists only
+about the design. It proves that no design exists only
 where the engine shows that no part of the range holds a root (see
 [A search that finds no root](#a-search-that-finds-no-root)). A search can also step in past a stretch at an end
 that does not evaluate. Examples are a device read beyond its table, a gap in the data, and a search in a block
@@ -2502,7 +2503,8 @@ failed.
 
 #### A search that finds no root
 
-A range the wiring reads holds every voltage the circuit can put the node at. A search with no crossing
+A range that the wiring gives holds every voltage that the transistors and the resistors of the circuit allow
+the node. Only an ideal source can take the node beyond it. A search with no crossing
 anywhere in it shows only that the relation has the same sign at the points read. Between them it can still
 cross zero and cross back. So the outcome is "no solution found (not proved)" and the verdict is
 undetermined, unless the engine shows that no part of the range holds a root.
@@ -2529,6 +2531,11 @@ The proof has these conditions. Where one fails, the result names the first reas
 - Every unknown that the relation reads from an earlier search is a node voltage that is itself shown to have one
   root in the range that the wiring gives.
 - The search is of one unknown or of a pair, in the top sheet. A set of three or more proves nothing.
+- The circuit keeps the node inside the range, on each side. A transistor does this, because its current passes
+  from its higher node to its lower one. A resistor does it too, unless an ideal source pushes current past it. The
+  next node must be kept inside the range in the same way, up to a node with a known voltage. An example that
+  fails is a pair with an ideal current source from its tail to ground. Such a source can take the tail below
+  ground, where the engine does not search. This condition holds in a corner check too.
 
 In a corner check every width is fixed, so the engine shows this from the whole circuit instead.
 Suppose that the relation is off by the same amount at two values of the unknown. The circuit then has

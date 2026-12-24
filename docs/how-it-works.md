@@ -60,7 +60,7 @@ A search can end in three ways, and each one says something different:
 
 - The relation changes sign across the range. A root exists there, and the search closes on it. This is the normal case. If the relation jumps inside the bracket, or a stretch of it cannot be evaluated, the result says so instead.
 - The search finds no root across the whole physical range of a node voltage, and the tool shows that none exists. The search then reports "no solution (proved)". To show this, the tool divides the range into parts. For each part it calculates the least and the greatest value of the relation, and of its slope. A part holds no root where the relation stays on one side of zero, or where it moves one way and has the same sign at both ends. A part where a transistor is outside its stated region holds no design either. In a corner check the sizes are fixed, and the tool then shows from Kirchhoff's current law at all nodes together that the relation moves one way.
-- The search finds no root, but the tool cannot show that none exists, or the range is a typed one. Then the search proved nothing. The result is undetermined, and it gives the reason. For example, a part of the range can ask a transistor for voltages beyond its table.
+- The search finds no root, but the tool cannot show that none exists, or the range is a typed one. Then the search proved nothing. The result is undetermined, and it gives the reason. For example, a part of the range can ask a transistor for voltages beyond its table. Another example is an ideal current source from the tail node to ground. It can take that node below ground, where the tool does not search.
 
 ## Values that depend on each other
 

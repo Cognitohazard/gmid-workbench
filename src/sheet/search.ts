@@ -9,8 +9,10 @@ import type { OutsideTable } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { additiveCoefficient, scalarScope, namesOf } from '../expr';
 import {
+  GROUND,
   OWN_DEVICE,
   PATH_SEP,
+  childPath,
   engineSolved,
   constraintIssue,
   failedParams,
@@ -47,6 +49,10 @@ import {
   type Reading,
 } from './calculate';
 import type { Asked, Circuit } from './circuit';
+import { freeNode } from './balances';
+import { componentId } from './currents';
+import { flatCircuit, type FlatElement } from './flat';
+import { nodeId } from './voltages';
 import {
   Report,
   stoppedBy,
@@ -81,7 +87,15 @@ import { itemsOf, structureCause, withFindings, withStatements } from './items';
 import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
 import type { Range, Span } from './span';
-import { outsideAt, rangeOfRoot, rootParts, type Part, type PartsAsked } from './stretches';
+import {
+  isBeyondTable,
+  outsideAt,
+  rangeOfRoot,
+  rootParts,
+  stillValue,
+  type Part,
+  type PartsAsked,
+} from './stretches';
 import type { OnePointReason } from './onepoint';
 import { readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
 
@@ -225,7 +239,7 @@ export interface Unknown extends Solved {
   /** A node under a gate, re-solved in a corner check (see SheetVar.hold). */
   readonly field: RelationField;
   readonly fromHold: boolean;
-  /** The stretch one search runs over: the range that comes first, or a stage's (see searchStaged). */
+  /** The stretch one search runs over: the author's range, or a stage's (see searchStaged). */
   readonly lo: number;
   readonly hi: number;
   /** The span of the range: the tolerance is never coarser than Settings.solveTolRel of it (see
@@ -251,7 +265,7 @@ export function unknownOf(
   const what = `${fromHold ? 'hold' : 'solved'} param "${p.name}"`;
   // One that states no range and has none to read never reaches here (constraintIssue refuses it).
   const range = searchRangeOf(p, what, read, path === '');
-  const [lo, hi] = range.author ?? range.first ?? range.range;
+  const [lo, hi] = range.author ?? range.range;
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
   const permits = read && 'range' in read && read.from === 'wiring' ? read.range : undefined;
@@ -437,8 +451,10 @@ function proofOf(
   if (inside) return not({ kind: 'block-search', name: [...namesIn(inside.steps)][0] });
   if (ctx.run.options.cornerCheck) {
     if (!endsRead) return undefined;
-    const rec = ctx.searchedEnds.get(u.id) as SearchedEnds;
-    return nest ? not({ kind: 'circuit' }) : aboutFull(ctx, sizedProofOf(ctx, u, rec));
+    if (nest) return not({ kind: 'circuit' });
+    const free = freeNodeOf(ctx, u);
+    if (free) return not(free);
+    return aboutFull(ctx, sizedProofOf(ctx, u, ctx.searchedEnds.get(u.id) as SearchedEnds));
   }
   const { why, parts } = nest ? readParts(ctx, u, nest, nest.range.range) : partsIn(ctx, u);
   if (why) return not(why);
@@ -486,8 +502,42 @@ function readParts(ctx: SolveContext, u: Unknown, nest?: Unknown, inner?: Range)
     known: before.known,
     ...(nest && inner ? { inner: { of: nest.id, within: inner } } : {}),
   };
-  return { ...before, parts: rootParts(asked, u.range.range, !!inner) };
+  const why = freeNodeOf(ctx, u) ?? (nest && freeNodeOf(ctx, nest)) ?? before.why;
+  const parts = rootParts(asked, u.range.range, !!inner);
+  return { known: before.known, parts, ...(why ? { why } : {}) };
 }
+
+/** The node that lets the voltage `u` pass an end of the range that its wiring gives, if there is one: the
+ *  circuit does not keep it below, or above, every voltage that is known (freeNode). */
+function freeNodeOf(
+  ctx: SolveContext,
+  { p, range: { wires = [], wiring } }: Unknown,
+): ProofReason | undefined {
+  if (!wiring) return undefined;
+  const pass = anyPass(ctx);
+  const flat = flatCircuit(ctx.run.circuit.tree.levels.values());
+  const currentOf = (e: FlatElement): number | undefined => stillValue(pass, componentId(e));
+  const [lo, hi] = wiring.range;
+  for (const side of ['below', 'above'] as const) {
+    const isKnown = (w: string): boolean => {
+      const v = w === GROUND ? 0 : stillValue(pass, nodeId(w));
+      return v !== undefined && (side === 'below' ? v >= lo - AT_END : v <= hi + AT_END);
+    };
+    const free = wires.map((w) => freeNode(flat, { isKnown, currentOf }, w, side));
+    const [at] = free;
+    if (!at || free.includes(undefined)) continue;
+    const { wire, source } = at;
+    const by = source && {
+      name: childPath(source.sheet.inst, source.element.name),
+      kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
+    };
+    return { kind: 'free-node', name: p.name, wire, side, ...(by ? { source: by } : {}) };
+  }
+  return undefined;
+}
+
+/** How far past an end of a range a known voltage counts as at that end: the rounding of a voltage. */
+const AT_END = 1e-9;
 
 /** A calculation of the circuit, for the values that no searched value moves. */
 const anyPass = (ctx: SolveContext): Pass =>
@@ -632,13 +682,12 @@ function sizedProofOf(ctx: SolveContext, u: Unknown, { lo, hi }: SearchedEnds): 
  * put the wire, the whole wiring range. A root found there outside the author's range is used: the
  * author's range picks which root is meant where there are several, and bounds nothing (the region
  * and saturation checks say what the design requires). A budget that ran out is the search's answer
- * at once; nothing a second stage does can give it back. A node of a sheet from a file is searched the
- * same way, first where the transistors around it are in saturation.
+ * at once; nothing a second stage does can give it back.
  */
 function searchStaged(ctx: SolveContext, u: Unknown, how: How): Found {
   ctx.parts.delete(u.id);
   if (u.range.from !== 'wiring') return search(ctx, u, how);
-  if (u.range.author ?? u.range.first) {
+  if (u.range.author) {
     const first = search(ctx, u, how);
     const [wlo, whi] = u.range.range;
     if (first.ok ? first.x >= wlo && first.x <= whi : outOfBudget(first.failure)) return first;
@@ -662,7 +711,10 @@ function searchPhysical(ctx: SolveContext, u: Unknown, range: Range, how: How): 
   if (whole.ok ? inRegions(ctx, u, nest, whole) : outOfBudget(whole.failure)) return whole;
   const { parts } = partsIn(ctx, u, nest);
   let found = whole;
-  for (const at of runsOf(parts, ({ outside }) => outside === undefined)) {
+  // Nothing more is in a part whose one root is the one that was found, or beyond a table.
+  const isRead = ({ at, roots, why }: Part): boolean =>
+    isBeyondTable(why) || (roots === 1 && whole.ok && whole.x >= at[0] && whole.x <= at[1]);
+  for (const at of runsOf(parts, (p) => p.outside === undefined && !isRead(p))) {
     const next = over(at);
     if (next.ok && inRegions(ctx, u, nest, next)) return next;
     if (next.ok && !(found.ok && found.x <= next.x)) found = next;

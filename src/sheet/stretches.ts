@@ -104,6 +104,12 @@ function movedIn(calculation: Pass['of']): ReadonlySet<number> {
   return moved;
 }
 
+/** A quantity of the circuit, by its id, where no searched value moves it. */
+export function stillValue(pass: Pass, id: string): number | undefined {
+  const c = pass.of.order.cell.get(id);
+  return c === undefined || movedIn(pass.of).has(c) ? undefined : pass.values[c];
+}
+
 type TransistorStep = Extract<Step, { kind: 'transistor' }>;
 
 /** A circuit over a stretch, with a span for each of the searched values that are known (`seeds`). What
@@ -400,12 +406,14 @@ const FIRST = 16;
 const HALVINGS = 8;
 const MOST = 300;
 
+/** Whether a transistor is beyond its table over a whole stretch, so that nothing there has a number. */
+export const isBeyondTable = (why: StretchReason | undefined): boolean =>
+  why?.kind === 'table-reach' && (why.asked[0] >= why.held[1] || why.asked[1] <= why.held[0]);
+
 /** Whether a reason holds for each half of a stretch too: nothing gives a quantity a slope, or a
  *  transistor is beyond its table over the whole stretch. */
 const holdsForHalves = (why: StretchReason): boolean =>
-  why.kind === 'table-reach'
-    ? why.asked[0] >= why.held[1] || why.asked[1] <= why.held[0]
-    : ['no-rule', 'jump', 'unknown-name', 'table-shape'].includes(why.kind);
+  isBeyondTable(why) || ['no-rule', 'jump', 'unknown-name', 'table-shape'].includes(why.kind);
 
 /** What is shown of the roots in one stretch. */
 interface Read extends Part {

@@ -249,12 +249,9 @@ function gateVoltage(t: Transistor, grid: Grid, bias: readonly Side[]): Span {
     cells: [],
   };
   const sides = [...bias, all];
-  const read = (y: Float64Array, slopeOf = -1): Float64Array =>
-    lattice(
-      y,
-      sides,
-      sides.map((s, i) => (i === slopeOf ? s.cells : s.nodes)),
-    );
+  /** A column at the points `gates` of V_GS, or its slope along the bias axis `slopeOf`. */
+  const read = (y: Float64Array, gates = all.nodes, slopeOf = -1): Float64Array =>
+    lattice(y, sides, [...bias.map((s, i) => (i === slopeOf ? s.cells : s.nodes)), gates]);
   const top = read(over);
   const low = under && read(under);
   const ratio = (row: Float64Array, down: Float64Array | undefined): Float64Array =>
@@ -319,10 +316,12 @@ function gateVoltage(t: Transistor, grid: Grid, bias: readonly Side[]): Span {
           });
       });
 
-  // The slope along each bias axis, for each of its cells.
+  // The slope along each bias axis, for each of its cells, between the points of V_GS that are read.
+  const [k0, k1] = rangeOf([walk[first - 1], walk[last]]);
+  const gates = all.nodes.slice(k0, k1 + 1);
   const tilts = bias.map((_, a) => ({
-    over: read(over, a),
-    under: under && read(under, a),
+    over: read(over, gates, a),
+    under: under && read(under, gates, a),
   }));
   let found: Range = [Infinity, -Infinity];
   let slope: Range = [Infinity, -Infinity];
@@ -348,7 +347,7 @@ function gateVoltage(t: Transistor, grid: Grid, bias: readonly Side[]): Span {
       const tilt = (a: number, k: number): Range => {
         const { over: dOver, under: dUnder } = tilts[a];
         const near = Array.from({ length: at.length }, (_, x) => x).filter((x) => !((x >> a) & 1));
-        const slopes = near.map((x) => place(corner(cell, x), a) * n + k);
+        const slopes = near.map((x) => place(corner(cell, x), a) * gates.length + k - k0);
         if (!low || !dUnder) return times([scale, scale], rangeOf(slopes.map((o) => dOver[o])));
         const nodes = near.map((x) => at[x] + k);
         const above = productsOver(
