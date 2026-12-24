@@ -300,9 +300,11 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   let gates = byImposed.get(key);
   if (!gates) {
     const counted = file && countedIn(file);
+    // What the lines leave out goes first, because it can be the reason for what the count finds.
+    const findings = [...leftOutOf(file), ...(counted?.findings ?? [])];
     gates = structureGates(graph, {
       imposed,
-      ...(counted && { counted: { ...counted, refused: tree.refused } }),
+      ...(counted && { counted: { ...counted, findings, refused: tree.refused } }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
@@ -326,6 +328,16 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const problems = [...top.problems, ...wiring];
   return { ...gates, levels: new Map(gates.levels).set('', { ...top, problems }) };
 }
+
+/** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
+ *  not of the design, so they give no verdict. */
+const leftOutOf = (file?: LinedSheet): StructureFinding[] =>
+  (file?.leftOut ?? []).map(({ location, message }) => ({
+    why: 'file',
+    names: location ? [location] : [],
+    relations: [],
+    message,
+  }));
 
 const GATES = new WeakMap<CircuitGraph, Map<string, StructureGates>>();
 

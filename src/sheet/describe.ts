@@ -1750,6 +1750,8 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'one-way':
     case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
+    case 'file':
+      return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
       // sheet's general sentence; its fix follows separately.
@@ -1835,6 +1837,8 @@ function structureFix(f: StructureFinding): Line {
       return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
+    case 'file':
+      return t`Correct the entry in the sheet file, or remove it.`;
     case 'left':
       return f.names.length > 1 ? t`Give each of them a value.` : t`Give it a value.`;
     case 'many': {
@@ -1915,6 +1919,8 @@ function structureLines(p: StructureFinding): Line[] {
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
         return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
+      case 'file':
+        return t`${p.message!}`;
       case 'left':
         return upperFirst(t`${places} ${several ? 'are' : 'is'} left to set.`);
       case 'many':
@@ -1937,7 +1943,8 @@ function structureLines(p: StructureFinding): Line[] {
       : p.why === 'unresolved'
         ? meantSlope(p.names)
         : [];
-  return [what, ...how, advice(structureFix(p))];
+  // What the reader of a sheet file says of an entry says what to correct too.
+  return p.why === 'file' ? [what] : [what, ...how, advice(structureFix(p))];
 }
 
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
@@ -3042,6 +3049,9 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'one-way':
     case 'pick':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
+    // The message of the reader says what to correct.
+    case 'file':
+      return undefined;
   }
 }
 

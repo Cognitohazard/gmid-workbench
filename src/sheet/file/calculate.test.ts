@@ -24,7 +24,7 @@ import {
   withoutMirrorBias,
 } from './circuits.fixtures';
 import type { FileChoice, FileParam, FileSheet, FileSized, FileSpec, FileTransistor } from './form';
-import { readSheet } from './read';
+import { readSheet, readText } from './read';
 
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
   evaluateLines(readSheet(file).lines!, t, undefined, { settings, rangePoint: 'none' });
@@ -542,6 +542,69 @@ describe('a resistor or a source whose value is to find', () => {
       equations: [{ name: 'gain', expr: 'M1.gm*(V(vdd) - V(x))/M1.id' }],
     });
     expect(values.gain).toBeCloseTo(8, 9);
+  });
+});
+
+describe('something in a file that its lines leave out', () => {
+  const said = 'value of component R1 is true. It takes a number or an expression.';
+  const R1 = { name: 'R1', kind: 'R', between: ['out', 'gnd'], value: true };
+  const gain = (rhs: number, more: object = {}): Partial<FileSheet> =>
+    ({
+      equations: [{ name: 'Av', expr: 'M1.gm/(M2.gds + M4.gds)', ...more }],
+      checks: [{ id: 'gain', kind: 'critical', lhs: 'Av', op: '>=', rhs }],
+    }) as Partial<FileSheet>;
+  const withR1 = (over: Partial<FileSheet>): FileSheet =>
+    ota({ ...over, elements: [R1] as unknown as FileSheet['elements'] });
+
+  it('leaves the verdict undetermined, also where a requirement fails', () => {
+    expect(calculated(ota(gain(20))).verdict?.verdict).toBe('feasible');
+    for (const rhs of [20, 100])
+      for (const res of [
+        calculated(withR1(gain(rhs))),
+        runSheet(readSheet(withR1(gain(rhs))).lines!, table),
+      ]) {
+        expect(res.verdict?.verdict).toBe('undetermined');
+        expect(verdictReason(res.verdict!, res.items).map(lineText)).toEqual([said]);
+      }
+  });
+
+  it('is named before what the count finds', () => {
+    const params: FileParam[] = [{ name: 'I_tail', owner: 'choice', unit: 'A' }];
+    const { items, verdict } = calculated(withR1({ params }));
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
+      said,
+      'I_tail is left to set.',
+      'Give it a value.',
+    ]);
+  });
+
+  it.each([
+    ['a wrong key', gain(20, { unitt: '1' }), 'unitt is not a key of equation Av.'],
+    [
+      'a key that the tool does not calculate with yet',
+      gain(20, { measures: { what: 'gain', from: 'V(inp)', to: 'V(out)' } }),
+      'The tool does not calculate with measures of equation Av yet.',
+    ],
+  ])('can be %s', (_what, over, message) => {
+    const { verdict, items, values } = calculated(ota(over));
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
+    expect(values.Av).toBeGreaterThan(20);
+  });
+
+  it('can be a second key of one name in the text', () => {
+    const text = JSON.stringify(ota()).replace('"title"', '"title":"first","title"');
+    const { warnings, verdict } = evaluateLines(readText(text).lines!, table);
+    expect(verdict?.verdict).toBe('undetermined');
+    const errors = warnings.filter((w) => w.severity === 'error').map((w) => w.message);
+    expect(errors).toEqual(['The key title is written twice. Keep one of the two.']);
+  });
+
+  it('does not include a second transistor of one name, which has an error of its own', () => {
+    const second = { ...wired('M1', 'n', 'out inn tail gnd'), L: 5e-7, gm_id: 10 };
+    const { verdict } = calculated(ota({ transistors: [...ota().transistors!, second] }));
+    expect(verdict?.verdict).toBe('undetermined');
+    expect(verdict?.failed.map(({ path }) => path)).toEqual([['M1']]);
   });
 });
 

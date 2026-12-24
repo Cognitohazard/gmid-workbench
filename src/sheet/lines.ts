@@ -164,6 +164,14 @@ export interface SizedFrom {
   readonly typedReads: readonly TypedRead[];
 }
 
+/** Something that a sheet file states and that its lines don't hold, or not as the file states it, with a
+ *  message that says so. */
+export interface LeftOut {
+  /** The name of the entry. */
+  readonly location: string;
+  readonly message: string;
+}
+
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
   /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
@@ -176,6 +184,9 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
+  /** For the top sheet of a file, what the lines leave out of the whole file: each mistake in it, and then
+   *  what the tool does not calculate with yet. The lines are then not the design of the file. */
+  readonly leftOut?: readonly LeftOut[];
   /** For every transistor in the sheet and in its blocks (coveredBy). */
   readonly headroom?: LeastHeadroom;
   /** On a sheet from a file whose transistors have the sizes of a design point. */
