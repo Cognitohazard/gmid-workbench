@@ -1,10 +1,11 @@
 // The input range of a sized design: the lowest and the highest input common-mode voltage at which
-// every transistor stays in saturation, and what sets each end.
+// every transistor stays in saturation, and what sets each end. Where the sheet makes a least headroom
+// critical, a transistor must also keep that headroom.
 //
 // The sheet solves a node for a typed input voltage. At an end of the range one transistor has
-// |V_DS| = V_DSAT. So the sheet is asked the other way round: that relation takes the place of the
-// one that solves the node, the same search finds the node, and the input voltage is then a result.
-// The saturation checks of each such run show whether another transistor leaves saturation first.
+// |V_DS| = V_DSAT, or its least headroom more. So the sheet is asked the other way round: that relation
+// takes the place of the one that solves the node, the same search finds the node, and the input
+// voltage is then a result. The checks of each such run show whether another transistor limits first.
 // Where another search of the sheet has no answer that way, the end is searched between two input
 // voltages at which the design is known.
 //
@@ -23,10 +24,11 @@ import {
   type SheetVar,
 } from '../sheet';
 import {
-  isLine,
+  coveredBy,
+  inSaturation,
+  leastHeadroomFor,
+  leastHeadroomsOf,
   linesOf,
-  membersOf,
-  ownLine,
   replaceTyped,
   solvedRelation,
   type LinedSheet,
@@ -43,9 +45,10 @@ import {
   blockPath,
   engineSolved,
   holds,
+  isHardCheck,
   joinProvide,
   rangePoints,
-  regionRequirement,
+  treeCheckResults,
   type DeviceNodes,
 } from '../sheet/types';
 import {
@@ -58,10 +61,17 @@ import {
 } from './held';
 import type { CharacterizedDevice, DeviceLookup } from './index';
 
+/** What a transistor needs above V_DSAT: its critical least headroom [V]. Absent where the sheet asks
+ *  for no more than saturation. */
+interface Needs {
+  readonly least?: number;
+}
+
 /** What sets an end of the input range. */
 export type InputLimit =
-  /** The transistor, by its block path, that leaves saturation beyond the end. */
-  | { readonly kind: 'transistor'; readonly device: string }
+  /** The transistor, by its block path, that leaves saturation beyond the end, or that has less than
+   *  its least headroom there. */
+  | ({ readonly kind: 'transistor'; readonly device: string } & Needs)
   /** No transistor does: the end is the supply, or ground. */
   | { readonly kind: 'rail' }
   /** No transistor does up to here, and beyond it a device is read past the end of its table. The
@@ -70,12 +80,12 @@ export type InputLimit =
 
 /** Why an end of the input range has no number. */
 export type InputGap =
-  /** The transistor is out of saturation at the typed input voltage, and no input voltage was found
-   *  at which it enters saturation. So there is no range. */
-  | { readonly kind: 'out'; readonly device: string }
-  /** The transistor is out of saturation at the input voltage `at`, so the end lies further in. The
-   *  voltage where it leaves saturation was not found. */
-  | { readonly kind: 'inside'; readonly device: string; readonly at: number }
+  /** The transistor is out of saturation at the typed input voltage, or has less than its least
+   *  headroom, and no input voltage was found at which it has enough. So there is no range. */
+  | ({ readonly kind: 'out'; readonly device: string } & Needs)
+  /** The same at the input voltage `at`, so the end lies further in. The voltage where the transistor
+   *  has just enough was not found. */
+  | ({ readonly kind: 'inside'; readonly device: string; readonly at: number } & Needs)
   /** The design gives no answer where the end was looked for: the items that failed there. */
   | { readonly kind: 'no-answer'; readonly stop: SampleStop };
 
@@ -181,23 +191,29 @@ function inputOf(sheet: LinedSheet): Input | undefined {
 
 // --- the transistors that must be in saturation ---------------------------------------------------
 
-/** One of them. */
-interface Candidate {
-  /** Its block path, or `givens` for the sheet's own. */
-  readonly device: string;
-  readonly line: TransistorLine;
+/** A critical least headroom, of the sheet or of a block. */
+interface Least {
+  /** The blocks down to the sheet that states it, and its limit in the names of that sheet. */
+  readonly path: readonly string[];
+  readonly min: string;
+  /** Its key in the tree of check results. */
+  readonly key: string;
+  /** The transistors that it covers, by block path. */
+  readonly devices: readonly string[];
 }
 
-function candidatesOf(sheet: LinedSheet, path: readonly string[] = []): Candidate[] {
-  const own = ownLine(sheet);
-  const at = (name: string): string => [...path, name].join(PATH_SEP);
-  const lines = [
-    ...(own ? [{ device: path.join(PATH_SEP) || OWN_DEVICE, line: own }] : []),
-    ...membersOf(sheet).flatMap((m) => (isLine(m) ? [{ device: at(m.name), line: m }] : [])),
-  ];
+function leastIn(sheet: LinedSheet, path: readonly string[] = []): Least[] {
+  const prefix = path.map((name) => name + PATH_SEP).join('');
   return [
-    ...lines.filter(({ line }) => regionRequirement(line)?.region === 'saturation'),
-    ...sheet.blocks.flatMap((b) => (b.doc ? candidatesOf(b.doc, [...path, b.name]) : [])),
+    ...leastHeadroomsOf(sheet)
+      .filter(({ kind }) => isHardCheck(kind))
+      .map((h) => ({
+        path,
+        min: h.min,
+        key: prefix + h.id,
+        devices: coveredBy(sheet, h, prefix).map(({ device }) => device),
+      })),
+    ...sheet.blocks.flatMap((b) => (b.doc ? leastIn(b.doc, [...path, b.name]) : [])),
   ];
 }
 
@@ -235,25 +251,65 @@ function withHeadroom(
   return put({ ...sheet, transistors }, `${vds} - ${joinProvide(first, 'vdsat')}`);
 }
 
+/** The sheet with one equation more, `expr` in the names of the block at `path`, and its name. Each block
+ *  on the way down hands the value up. */
+function withVoltage(
+  sheet: LinedSheet,
+  [first, ...rest]: readonly string[],
+  expr: string,
+): { sheet: LinedSheet; name: string } {
+  const name = freeName(sheet, 'least');
+  const put = (s: LinedSheet, value: string): { sheet: LinedSheet; name: string } => ({
+    sheet: { ...s, equations: [...s.equations, { name, expr: value, unit: 'V' }] },
+    name,
+  });
+  const block = sheet.blocks.find((b) => b.name === first);
+  if (!block?.doc) return put(sheet, expr);
+  const below = withVoltage(block.doc, rest, expr);
+  const doc = { ...below.sheet, provides: [...(below.sheet.provides ?? []), below.name] };
+  const blocks = sheet.blocks.map((b) => (b === block ? { ...b, doc } : b));
+  return put({ ...sheet, blocks }, joinProvide(block.name, below.name));
+}
+
 // --- one evaluation -------------------------------------------------------------------------------
 
-/** One evaluation of the design: the input voltage, and V_DS - V_DSAT of each transistor that must
- *  be in saturation, by block path. Where it has no answer: its items, which say why. */
+/** One evaluation of the design: the input voltage, and for each transistor that must be in
+ *  saturation, by block path, the headroom that it must keep (`least`, zero for saturation alone) and
+ *  how far V_DS - V_DSAT is above that (`headroom`). Where it has no answer: its items, which say
+ *  why. */
 type Read =
-  | { readonly at: number; readonly headroom: ReadonlyMap<string, number> }
+  | {
+      readonly at: number;
+      readonly headroom: ReadonlyMap<string, number>;
+      readonly least: ReadonlyMap<string, number>;
+    }
   | { readonly at?: undefined; readonly items: readonly Item[] };
 
-function readOf(res: SheetResult | undefined, input: Input): Read {
+function readOf(res: SheetResult | undefined, input: Input, limits: readonly Least[]): Read {
+  const run = { checks: res?.checks ?? [], blocks: res?.blocks, items: res?.items };
+  const checks = treeCheckResults(run);
+  const least = new Map<string, number>();
   const headroom = new Map(
-    headroomOf({ checks: res?.checks ?? [], blocks: res?.blocks, items: res?.items }).map(
-      ({ device, here }) => [device || OWN_DEVICE, here?.headroom ?? NaN] as const,
-    ),
+    headroomOf(run).map(({ device, here }) => {
+      const asked = limits.flatMap(({ key, devices }) =>
+        devices.includes(device) ? [checks.get(key)?.rhsValue ?? NaN] : [],
+      );
+      const needs = Math.max(0, ...asked);
+      least.set(device || OWN_DEVICE, needs);
+      return [device || OWN_DEVICE, (here?.headroom ?? NaN) - needs] as const;
+    }),
   );
   const at = answered(res)?.values[input.name];
   return at !== undefined && [at, ...headroom.values()].every(Number.isFinite)
-    ? { at, headroom }
+    ? { at, headroom, least }
     : { items: res?.items ?? [] };
 }
+
+/** A transistor with what it needs above V_DSAT in one evaluation. */
+const needing = (device: string, read: Read): { device: string } & Needs => {
+  const least = (read.at !== undefined && read.least.get(device)) || 0;
+  return { device, ...(least > 0 ? { least } : {}) };
+};
 
 /** How far a saturation margin may read below zero at an end that was found, in volts: more than
  *  the tolerance of the search, and less than any margin a designer reads. */
@@ -267,7 +323,7 @@ const TRIES = 12;
 /** The step to a second input voltage, in volts, where the typed one is itself a limit. */
 const STEP = 1e-3;
 
-/** The transistors out of saturation in one evaluation, the furthest out first. */
+/** The transistors with less headroom than they need in one evaluation, the furthest out first. */
 const outIn = (read: Read): string[] =>
   read.at === undefined
     ? []
@@ -278,14 +334,16 @@ const outIn = (read: Read): string[] =>
 
 const NEEDED: ReadonlySet<ItemKind> = new Set(['sheet', 'device', 'search']);
 
-/** Why an evaluation has no answer: each failed item that a design needs, or each saturation check
- *  without a number. */
+/** Why an evaluation has no answer: each failed item that a design needs, or each check of the headroom
+ *  of a transistor without a number. */
 const noAnswer = (items: readonly Item[]): InputGap => ({
   kind: 'no-answer',
   stop: {
     failed: items.flatMap((i) =>
       i.status === 'failed' &&
-      (NEEDED.has(i.kind) || (i.name === REGION_CHECK_ID && i.cause.kind === 'cannot-evaluate'))
+      (NEEDED.has(i.kind) ||
+        ((i.name === REGION_CHECK_ID || leastHeadroomFor(i.name) !== undefined) &&
+          i.cause.kind === 'cannot-evaluate'))
         ? [{ kind: i.kind, path: i.path, name: i.name, cause: i.cause }]
         : [],
     ),
@@ -303,6 +361,7 @@ class Design {
   /** Ground and the supply. */
   readonly rails: readonly [number, number];
   readonly lines: ReadonlyMap<string, TransistorLine>;
+  readonly #least: readonly Least[];
   readonly #values: SheetResult['values'];
 
   constructor(
@@ -312,8 +371,13 @@ class Design {
     readonly set: Readonly<Record<string, number>>,
   ) {
     const res = evaluateHeld(held, set);
-    this.start = readOf(res, input);
-    this.lines = new Map(candidatesOf(held.sheet).map((c) => [c.device, c.line]));
+    this.#least = leastIn(held.sheet);
+    this.start = readOf(res, input, this.#least);
+    this.lines = new Map(
+      inSaturation(held.sheet).flatMap(({ device, line }) =>
+        line ? [[device || OWN_DEVICE, line]] : [],
+      ),
+    );
     this.#values = res?.values ?? {};
     const { levels: stated } = held.sheet;
     const levels = Object.entries(res?.nodes?.levels ?? {}).flatMap(([wire, { level, seed }]) =>
@@ -337,7 +401,7 @@ class Design {
   }
 
   #read(sheet: LinedSheet, set: Readonly<Record<string, number>>): Read {
-    return readOf(evaluateHeld({ ...this.held, sheet }, set), this.input);
+    return readOf(evaluateHeld({ ...this.held, sheet }, set), this.input, this.#least);
   }
 
   /** The design at an input voltage. */
@@ -346,14 +410,21 @@ class Design {
     return this.#read(this.#searched(this.held.sheet, node.name), { ...this.set, [name]: value });
   }
 
-  /** The design where one transistor has V_DS = V_DSAT. The input voltage is then what the circuit
-   *  gives, in place of the typed value. */
+  /** The design where one transistor has V_DS = V_DSAT, or the least headroom more that it needs. The
+   *  input voltage is then what the circuit gives, in place of the typed value. */
   atLimitOf(device: string): Read {
     const { sheet } = this.held;
     const path = device === OWN_DEVICE ? [] : device.split(PATH_SEP);
     const wide = withHeadroom(sheet, path, this.lines.get(device)!);
-    const zero = { lhs: wide.name, rhs: '0' };
-    const { doc, open } = replaceTyped(wide.sheet, this.input.name, zero);
+    let limited = wide.sheet;
+    const least = this.#least.flatMap(({ devices, path: at, min }) => {
+      if (!devices.includes(device)) return [];
+      const { sheet, name } = withVoltage(limited, at, min);
+      limited = sheet;
+      return [name];
+    });
+    const limit = { lhs: wide.name, rhs: least.length ? `max(0, ${least.join(', ')})` : '0' };
+    const { doc, open } = replaceTyped(limited, this.input.name, limit);
     return this.#read(this.#searched(doc, open), this.set);
   }
 
@@ -369,8 +440,8 @@ class Design {
 
 // --- the two ends ---------------------------------------------------------------------------------
 
-/** Where one transistor has V_DS = V_DSAT: `at` is the input voltage there, and `side` the end of
- *  the range it limits. */
+/** Where one transistor has just the headroom that it needs: `at` is the input voltage there, and `side`
+ *  the end of the range it limits. */
 interface Limit {
   readonly device: string;
   readonly side: Side;
@@ -518,7 +589,10 @@ function endOn(limits: Limits, side: Side): InputEnd {
     const inner = limits.innermost(side);
     const { end, read }: { end: InputEnd; read: Read } = inner
       ? {
-          end: { value: inner.read.at, by: { kind: 'transistor', device: inner.device } },
+          end: {
+            value: inner.read.at,
+            by: { kind: 'transistor', ...needing(inner.device, inner.read) },
+          },
           read: inner.read,
         }
       : outermost(design, side);
@@ -526,7 +600,8 @@ function endOn(limits: Limits, side: Side): InputEnd {
     const out = outIn(read).find((d) => d !== inner?.device && !limits.passed(d, at, side));
     if (out === undefined) return end;
     if (!limits.tried.has(out)) limits.find(out);
-    else if (!limits.between(out, read)) return { why: { kind: 'inside', device: out, at } };
+    else if (!limits.between(out, read))
+      return { why: { kind: 'inside', ...needing(out, read), at } };
   }
 }
 
@@ -543,7 +618,9 @@ function confirmed(
     const read = design.at(value);
     if (read.at === undefined) return noAnswer(read.items);
     const [device] = outIn(read);
-    return device === undefined ? undefined : { kind: 'inside', device, at: value };
+    return device === undefined
+      ? undefined
+      : { kind: 'inside', ...needing(device, read), at: value };
   };
   const [lo, hi] = [low.value ?? -Infinity, high.value ?? Infinity];
   const inside = lo <= typed && typed <= hi;
@@ -576,7 +653,7 @@ function endsOf(
   // One that is out at the typed input voltage can be in saturation at a limit found so far.
   for (const device of out)
     if (!limits.has(device) && !limits.between(device, start))
-      return { rails, ...none({ kind: 'out', device }) };
+      return { rails, ...none({ kind: 'out', ...needing(device, start) }) };
   const ends = { low: endOn(limits, 'low'), high: endOn(limits, 'high') };
   return { rails, ...confirmed(design, typed, ends) };
 }

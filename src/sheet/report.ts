@@ -10,9 +10,10 @@ import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
-import { addedChecks, evalCheck } from './checks';
+import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { structureMessage } from './describe';
+import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
 import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
 import {
@@ -29,7 +30,9 @@ import {
 import {
   balancedBy,
   belowOf,
+  coveredBy,
   isLine,
+  leastHeadroomsOf,
   placeOf,
   solvedRelation,
   type SolvedStatement,
@@ -553,12 +556,20 @@ export class Report {
     const { nearMiss } = this.on.settings;
     const sized = this.pass.sized.get(path);
     const checks: CheckResult[] = [];
-    if (!isLine(at)) {
-      const scope = sheetScope(this.pass.of.circuit.tree, level, values);
-      const warn = (w: QAWarning): void => say(w, names);
+    const scope = sheetScope(this.pass.of.circuit.tree, level, values);
+    const warn = (w: QAWarning): void => say(w, names);
+    if (!isLine(at))
       for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
-    }
     if (place.line) checks.push(...addedChecks(place.line, table, sized ?? {}, nearMiss));
+    for (const least of leastHeadroomsOf(at)) {
+      const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
+        device,
+        headroom: line && headroomAt(line, this.pass.sized.get(path + levelPrefix(device)) ?? {}),
+      }));
+      const limit = evalScalar(least.min, values, scope, warn, least.id);
+      const check = headroomCheck(least, covered, limit, nearMiss);
+      if (check) checks.push(check);
+    }
 
     // A temperature the table did not state, read by this sheet's own math. A device sized on the
     // table carries the note on its sizing (SizingReport.fallbacks). A sheet that sizes none here
