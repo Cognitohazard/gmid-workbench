@@ -605,6 +605,31 @@ it('says each quantity once in the line, and counts what it leaves out', () => {
   expect(itemLine(eight, true).more).toBe(0);
 });
 
+it('names each part that is not supported, with its row where the sheet has one', () => {
+  const part = (name: string) => ({
+    ...{ name, kind: 'unsupported' as const, nodes: { a: 'out', b: 'gnd' } },
+  });
+  const copy = { ...complete, title: 'inner', elements: [...complete.elements!, part('Q1')] };
+  const { unsupported } = rowsOf({
+    ...complete,
+    elements: [...complete.elements!, part('XA')],
+    blocks: [{ name: 'X1', ref: 'inner', ports: {} }],
+    sheets: [{ name: 'inner', sheet: copy }],
+  });
+  expect(unsupported.map((item) => [inWords(item), item.to])).toMatchInlineSnapshot(`
+    [
+      [
+        "XA",
+        "elements.6",
+      ],
+      [
+        "X1.Q1",
+        "blocks.0",
+      ],
+    ]
+  `);
+});
+
 describe('a file that is wrong in one place', () => {
   const file = example('five-transistor-ota');
   const broken: Record<string, FileSheet> = Object.fromEntries(

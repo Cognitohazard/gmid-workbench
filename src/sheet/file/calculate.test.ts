@@ -14,6 +14,7 @@ import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { DEFAULT_SETTINGS } from '../settings';
+import { noValueText } from '../items';
 import { isImposed, verdictOf } from '../states';
 import { treeOf } from '../structure';
 import type { SheetBlockReport, SheetDoc, SheetResult, SizingReport } from '../types';
@@ -591,6 +592,19 @@ describe('a sheet with a statement too few or too many', () => {
       /^Not calculated, because .+ is one too many\.$/,
     );
   });
+});
+
+it('names the voltage that a transistor waits for, where its search finds none', () => {
+  // At this input no voltage of the tail gives M1 its gm/ID.
+  const res = calculated(ota({ imposed: { vdd: 1.8, inp: 0.2, inn: 0.2, vb: 'find' } }));
+  const why = (name: string) => noValueText(res.items!, name);
+  expect([why('V(tail)'), why('M1__W'), why('M5__W')]).toMatchInlineSnapshot(`
+    [
+      "Not calculated, because the engine found no solution for V(tail).",
+      "Not calculated, because the engine found no solution for V(tail).",
+      "Not calculated, because the engine found no solution for V(tail).",
+    ]
+  `);
 });
 
 describe('a column that only the table of a transistor has', () => {

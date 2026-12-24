@@ -1,0 +1,194 @@
+import { readFileSync } from 'node:fs';
+import { test, expect, type Page } from '@playwright/test';
+import { inPanel, OTA, type Opened } from './circuit';
+import { confirmImport, loadSheetFile, sheetTab } from './helpers';
+
+// The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
+// the title says what stops the ones that are missing.
+
+const FIXTURES = 'e2e/fixtures';
+const N = 'demo-coarse.mostab.csv';
+const P = 'pmos-demo-coarse.mostab.csv';
+
+const table = (name: string, change = (text: string): string => text) => ({
+  name,
+  mimeType: 'text/csv',
+  buffer: Buffer.from(change(readFileSync(`${FIXTURES}/${name}`, 'utf8'))),
+});
+
+/** A table with a column more, which holds one value. */
+const withColumn = (column: string, value: number) => (text: string) => {
+  let isHead = true;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (!line || line.startsWith('#')) return line;
+      const more = isHead ? column : value;
+      isHead = false;
+      return `${line},${more}`;
+    })
+    .join('\n');
+};
+
+/** The table at another condition, with 1.5 times the output conductance. */
+const slow = (text: string): string => {
+  let gds = -1;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (line.startsWith('# corner')) return '# corner: ss';
+      if (line.startsWith('# temp')) return '# temp: -40';
+      if (!line || line.startsWith('#')) return line;
+      const cells = line.split(',');
+      if (gds < 0) gds = cells.indexOf('GDS');
+      else cells[gds] = String(1.5 * Number(cells[gds]));
+      return cells.join(',');
+    })
+    .join('\n');
+};
+
+/** The OTA with every value, a gain and a requirement on it. */
+const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {
+  const { gain = 10, ...rest } = over;
+  const min = { name: 'Av_min', owner: 'spec', value: gain, unit: 'V/V', displayUnit: 'dB' };
+  return {
+    ...OTA,
+    params: [...OTA.params, min],
+    imposed: { ...OTA.imposed, vinn: 'V_vinp' },
+    equations: [
+      ...OTA.equations,
+      { name: 'Rout', expr: '1/(M2.gds + M4.gds)', unit: 'ohm' },
+      { name: 'Av', expr: 'M1.gm*Rout', unit: 'V/V' },
+    ],
+    checks: [
+      ...OTA.checks,
+      { id: 'av', label: 'Av', kind: 'critical', lhs: 'Av', op: '>=', rhs: 'Av_min' },
+    ],
+    ...rest,
+  };
+};
+
+async function open(
+  page: Page,
+  sheet: { title: string },
+  tables: ReturnType<typeof table>[] = [table(N), table(P)],
+): Promise<Opened> {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles(tables);
+  await confirmImport(page);
+  await loadSheetFile(page, sheet);
+  const opened = inPanel(page);
+  await expect(opened.design).toBeVisible();
+  return opened;
+}
+
+test('a complete sheet has its verdict and each number in the row of its part', async ({
+  page,
+}) => {
+  const { line, row, design, type } = await open(page, whole());
+  await expect(line).toContainText('Feasible at tt');
+  await expect(row('transistors.0').locator('.value.W')).toHaveText('762.8 nm');
+  await expect(row('transistors.0').locator('.value.id')).toHaveText('9.466 µA');
+  await expect(row('node.tail')).toContainText('444.1 mV');
+  await expect(row('checks.1')).toContainText('25.61 dB');
+  await expect(row('checks.1')).toContainText('+91 %');
+  await expect(row('equations.1')).toContainText('167.9 kΩ');
+  await expect(design.getByRole('heading', { name: /^Nodes/ })).toContainText(
+    'table error not calculated',
+  );
+
+  // A requirement that fails stands in the line with its limit and its margin.
+  await type('Lowest Av', '36');
+  await expect(line).toContainText('Non-compliant at tt');
+  await expect(line).toContainText('Av 25.61 dB / 36 dB −70 %');
+});
+
+test('without a table, the line names it and each cell says what it waits for', async ({
+  page,
+}) => {
+  const { line, row } = await open(page, whole(), [table(N)]);
+  await expect(line).toContainText('Undetermined at tt · no p-channel table');
+  await expect(line.locator('[data-load-missing]')).toHaveAttribute('title', /M3 and M4/);
+  // The voltages below M1 follow without the p-channel transistors, and those of M3 do not.
+  await expect(row('transistors.4').locator('.value.W')).toHaveText('515.7 nm');
+  await expect(row('transistors.2').locator('.value.W').getByRole('img')).toHaveAttribute(
+    'title',
+    /^waits for /,
+  );
+});
+
+test('a cell names the empty field that it waits for', async ({ page }) => {
+  const { line, row, field, type } = await open(page, whole());
+  await expect(line).toContainText('Feasible');
+  await field('gm/ID of M1').fill('');
+  await field('gm/ID of M1').press('Enter');
+  await expect(line).toContainText('1 left to set: gm/ID of M1');
+  await expect(row('equations.2').getByRole('img')).toHaveAttribute(
+    'title',
+    'waits for gm/ID of M1',
+  );
+  await type('gm/ID of M1', '12');
+  await expect(row('equations.2')).toContainText('19.07');
+});
+
+test('an equation that adds volts and amperes keeps its number and the verdict', async ({
+  page,
+}) => {
+  const { line, design, row, panel } = await open(page, whole());
+  await expect(line).toContainText('Feasible at tt');
+  const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
+  await empty.fill('a1 = V(out) + M1.id');
+  await empty.press('Enter');
+  await expect(row('equations.3')).toContainText('1.132');
+  await expect(row('equations.3').locator('[data-unit-note]')).toHaveText('V plus A.');
+  await expect(line).toContainText('Feasible at tt');
+  await expect(line).not.toContainText('to correct');
+  // The row says it, so no banner repeats it.
+  await expect(panel.locator('[data-units]')).toHaveCount(0);
+});
+
+test('an equation reads a column that only the table of its transistor has', async ({ page }) => {
+  const sheet = whole({
+    equations: [...whole().equations, { name: 'x', expr: 'M1.rg*2', unit: 'ohm' }],
+  });
+  const { line, design, row, panel } = await open(page, sheet, [table(P)]);
+  await expect(line).toContainText('no n-channel table');
+  await expect(line).not.toContainText('to correct');
+  await expect(row('equations.3').getByRole('img')).toHaveAttribute('title', /^waits for /);
+
+  await page.locator('.load input[type=file]').setInputFiles([table(N, withColumn('RG', 120))]);
+  await confirmImport(page);
+  await expect(row('equations.3')).toContainText('240 Ω');
+  await expect(line).toContainText('Feasible at tt');
+  const empty = design.getByRole('region', { name: 'Equations' }).getByRole('combobox').last();
+  await empty.fill('');
+  await empty.pressSequentially('y = M1.r');
+  await expect(panel.getByRole('option', { name: /M1\.rg/ })).toBeVisible();
+});
+
+test('a value that the tool finds shows its number in its field', async ({ page }) => {
+  const params = whole().params.map((p) =>
+    p.name === 'gm_id_M3' ? { ...p, value: 'find', range: { min: 4, max: 25 } } : p,
+  );
+  const { line, field, row } = await open(page, whole({ params, required: { 'V(out)': 1.1 } }));
+  await expect(line).toContainText('Feasible at tt');
+  await expect(field('gm/ID of M3')).toHaveValue('7.162');
+  await expect(row('node.net1')).toContainText('1.1 V');
+});
+
+test('a requirement that fails at another condition shows its value there', async ({ page }) => {
+  const tables = [table(N), table(N, slow), table(P), table(P, slow)];
+  const { line, row, design, panel } = await open(page, whole({ gain: 15 }), tables);
+  await expect(line).toContainText('Feasible at tt');
+  await design.getByRole('button', { name: /^all conditions/ }).click();
+  await expect(line).toContainText('Non-compliant at 1 of 2 conditions');
+  await expect(row('checks.1')).toContainText('at ss');
+  await expect(row('checks.1')).toContainText('25.61 dB at the design point');
+  await expect(design.locator('table').getByRole('row')).toHaveCount(3);
+
+  // The Sweep tab names the choice as the designer does, and takes the range that the search looks in.
+  await sheetTab(panel, 'sweep');
+  const sweep = panel.locator('[data-pane="sweep"]');
+  await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
+  await expect(sweep).toContainText('No value of gm/ID of M1');
+});
