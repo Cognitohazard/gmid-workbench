@@ -63,6 +63,7 @@ import {
   ownLine,
   passedTo,
   placeOf,
+  readsScalar,
   smallSheetOf,
   solvedRelation,
   transistorOf,
@@ -105,7 +106,6 @@ import {
   deviceName,
   DEVICE_NAMES,
   isObject,
-  META_PUBLISHED,
   parses,
   SIMPLIFICATION_NAMES,
   firstSimplification,
@@ -426,7 +426,7 @@ function provideCoverage(doc: LinedSheet): QAWarning[] {
     // whether it names a real grandchild — from the parent's BLOCK, so a child's bad re-export is
     // reported once there rather than twice.
     if (key.includes(PROVIDE_SEP)) continue;
-    if (own.has(key) || META_PUBLISHED.has(key)) continue;
+    if (own.has(key) || readsScalar(doc, key)) continue;
     out.push({
       rule: 'sheet-provide-coverage',
       severity: 'warning',

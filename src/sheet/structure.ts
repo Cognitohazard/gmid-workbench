@@ -56,6 +56,7 @@ import {
   isQuantity,
   passedTo,
   placeOf,
+  readsScalar,
   restated,
   solvedRelation,
   type SolvedStatement,
@@ -479,7 +480,7 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
     return m ?? is('nothing');
   }
   if (lv.line && post && SIZED_META.has(name)) return is('device');
-  if (META_PUBLISHED.has(name)) return is('value');
+  if (readsScalar((sheet ?? lv).at, name)) return is('value');
   const constant = Object.prototype.hasOwnProperty.call(CONSTANTS, name);
   // A quantity with the name of a constant (`gamma`) is the constant on a table that lacks it.
   if (quantity && !(constant && from.gives?.(lv.path, name) === false)) return is('device');
