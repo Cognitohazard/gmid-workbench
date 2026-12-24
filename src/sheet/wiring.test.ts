@@ -2374,7 +2374,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
                 param('k', 0.2, {
                   min: 0,
                   max: kmax,
-                  designConstraint: { lhs: 'k', rhs: '2*vin' },
+                  designConstraint: { lhs: 'k/2', rhs: 'vin' },
                 }),
               ],
               equations: [],

@@ -2,7 +2,7 @@
 // defaulted where absent, and — at their defaults — the numbers every golden is pinned at.
 
 import { describe, expect, it } from 'vitest';
-import { atHalfMicron, loadLibrary, REFS, sheet, table } from './library.fixtures';
+import { atHalfMicron, loadedAt, loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { signedMirrorDemo } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { withParams, type SheetDoc } from './types';
@@ -62,8 +62,8 @@ describe('evaluating under settings', () => {
       );
   });
 
-  it('reports the folded cascode’s dependent set as not settled when it gets one sweep', () => {
-    const doc = sheet('otas/folded-cascode-ota.json');
+  it('reports a dependent set of the folded cascode as not settled when it gets one sweep', () => {
+    const doc = loadedAt('cr', sheet('otas/folded-cascode-ota.json'));
     expect(runSheet(doc, table, undefined, REFS).solve).toEqual({ kind: 'settled' });
     const one = runSheet(doc, table, undefined, REFS, with_({ solveSweeps: 1 }));
     expect(one.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
@@ -77,8 +77,8 @@ describe('evaluating under settings', () => {
 
   it('settles a cascode that is short of saturation after two sweeps, and names it', () => {
     // A low gm/ID in the NMOS cascode and in the diode that biases its gate leaves the cascode
-    // little drain voltage, so the node voltages and the output split change strongly with one another.
-    const doc = withParams(sheet('otas/telescopic-cascode-ota.json'), {
+    // little drain voltage, so the node voltages change strongly with one another.
+    const doc = withParams(loadedAt('br', sheet('otas/telescopic-cascode-ota.json')), {
       gm_id_casc: 7,
       gm_id_cbn: 9,
       gm_id_mir: 6,
@@ -209,7 +209,7 @@ describe('evaluating under settings', () => {
   it('reaches the sweeps and the sensitivity readout too', () => {
     // The tail current: both ends of its range keep every device on the present table, so the
     // sweep reads the settings, not the table's edge.
-    const doc = sheet('otas/folded-cascode-ota.json');
+    const doc = loadedAt('cr', sheet('otas/folded-cascode-ota.json'));
     const knob = doc.params.find((p) => sweepable(p) && p.name === 'I_tail')!.name;
     expect(sweepSheet(doc, knob, table, 2, undefined, REFS).complete).toEqual([true, true]);
     const swept = sweepSheet(doc, knob, table, 2, undefined, REFS, with_({ solveSweeps: 1 }));

@@ -22,6 +22,7 @@ import {
 } from './types';
 import {
   atHalfMicron,
+  loadedAt,
   loadLibrary,
   namedEnds,
   sheet,
@@ -576,9 +577,13 @@ describe('a block that is not evaluated', () => {
 });
 
 describe('a pair found by a search inside a search, with no solution in its range', () => {
+  // With a resistor at its output, the amplifier no longer divides its tail current by a ratio of widths,
+  // so the tail node and the current error of the mirror are found together.
+  const loaded = (d: SheetDoc): SheetDoc =>
+    withParams(namedEnds(loadedAt('vinn', d)), { CM_dc: 1.75 });
+
   it('fails on the outer member with its own cause, says how it searched, and the inner member waits on it', () => {
-    const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
-    const res = runSheet(d, table, undefined, REFS);
+    const res = runSheet(loaded(sheet('otas/five-transistor-ota.json')), table, undefined, REFS);
     const search = (n: string): Item | undefined =>
       res.items?.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === n);
     const tail = search('V_tail');
@@ -607,8 +612,12 @@ describe('a pair found by a search inside a search, with no solution in its rang
   it('is not a proof where the inner member has no physical range', () => {
     // mir_err is a current ratio, not a node voltage, so the engine searched only its range on the
     // sheet. A root of the pair outside that range is not ruled out.
-    const d = withParams(namedEnds(atHalfMicron('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
-    const res = runSheet(d, table, undefined, REFS);
+    const res = runSheet(
+      loaded(atHalfMicron('otas/five-transistor-ota.json')),
+      table,
+      undefined,
+      REFS,
+    );
     const tail = res.items?.find((i) => i.name === 'V_tail' && i.status === 'failed');
     expect(tail).toMatchObject({
       cause: {
@@ -1214,10 +1223,8 @@ describe('the items of the second audit', () => {
       status: 'withheld',
       on: [{ kind: 'value', name: 'I_tail', cause: 'not-read' }],
     });
-    expect(top(ra, 'search', 'V_tail')).toMatchObject({
-      status: 'withheld',
-      on: [{ name: 'I_tail' }],
-    });
+    // The tail node does not wait on the tail current: every current of its loop is a share of it.
+    expect(top(ra, 'search', 'V_tail')).toMatchObject({ status: 'ok' });
     expectSound(ra);
     const b = clone(ota);
     (b.blocks![0] as { ref?: string }).ref = 'nope/nope';
@@ -1242,7 +1249,7 @@ describe('the items of the second audit', () => {
       expect.objectContaining({ kind: 'value', name: 'CM_in' }),
     ]);
     expectSound(res);
-    // On the EKV table the first part to fail is the tail, whose sizing derives no transconductance.
+    // On the EKV table the first part to fail is the input transistor, whose drain sits at 5 V.
     const ekv = runSheet(withParams(ota, { VDD: 5.9, V_out_dc: 5 }), ekvTable(), undefined, REFS);
     const v = top(ekv, 'search', 'V_tail');
     expect(v).toMatchObject({
@@ -1261,8 +1268,8 @@ describe('the items of the second audit', () => {
         : undefined;
     const first = at?.where === 'nowhere' ? at.points[0]?.failed[0] : undefined;
     expect(first).toMatchObject({
-      ref: { kind: 'device', path: ['tail'], name: 'givens' },
-      cause: { kind: 'cannot-evaluate', data: { sizing: { quantity: 'gm' } } },
+      ref: { kind: 'device', path: ['in'], name: 'givens' },
+      cause: { kind: 'outside-table', data: { quantity: 'vds', asked: 5 } },
     });
     expectSound(ekv);
   });

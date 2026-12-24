@@ -102,8 +102,8 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
   return rows;
 }
 
-/** Each design point whose searches aren't shown to have one root, with the first reason. Values that
- *  are found together have no proof there, and the walk of the relation covers few of the others. */
+/** Each design point whose searches aren't shown to have one root, with the first reason. The
+ *  walk of the relation covers few of them. */
 const NOT_AT_DESIGN = {
   'applications/gm-c-filter-pole': 'V_tail: no-rule',
   'applications/preamp-latch-comparator': 'V_tail: no-rule',
@@ -115,14 +115,14 @@ const NOT_AT_DESIGN = {
   'multistage/fd-telescopic-ota': 'V_a: two-axes',
   'multistage/fd-two-stage-ota': 'V_tail: two-axes',
   'multistage/rail-to-rail-input-stage': 'V_tail_n: two-axes',
-  'multistage/two-stage-cascode-comp-ota': 'V_tail, out_share, V_casco: found together',
+  'multistage/two-stage-cascode-comp-ota': 'V_casco: no-rule',
   'multistage/two-stage-miller-ota': 'V_tail: two-axes',
   'otas/current-mirror-ota': 'V_tail: two-axes',
   'otas/degenerated-differential-pair': 'V_tail: two-axes',
   'otas/differential-pair-tail': 'V_tail: two-axes',
-  'otas/five-transistor-ota': 'V_tail, mir_err: found together',
+  'otas/five-transistor-ota': 'V_tail: cycle',
   'otas/folded-cascode-ota': 'V_fold: two-axes',
-  'otas/gain-boosted-cascode-ota': 'V_tail, V_ar, V_br, out_share: found together',
+  'otas/gain-boosted-cascode-ota': 'V_br: no-rule',
   'otas/telescopic-cascode-ota': 'V_a: two-axes',
   'stages/cascode-cs-amp': 'V_x: two-axes',
   'stages/source-follower': 'vgs_est: no-rule',

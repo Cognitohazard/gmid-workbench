@@ -1731,7 +1731,7 @@ export function searchPlan(graph: CircuitGraph, among: readonly string[]): reado
         const least = Math.min(...set.map(depth));
         const path = sheetOf(set.find((n) => depth(n) === least) as string);
         const below = set.filter((n) => sheetOf(n) !== path);
-        if (set.length < 3 || !below.length) return { names: set };
+        if (!below.length) return { names: set };
         const read = relations.filter((x) => below.includes(x.own)).flatMap((x) => x.reads);
         return {
           names: set.filter((n) => sheetOf(n) === path),

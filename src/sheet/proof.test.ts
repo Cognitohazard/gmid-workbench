@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet } from './index';
-import { REFS, sheet, table } from './library.fixtures';
+import { loadedAt, REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
 import { heldDocument } from './lines.fixtures';
@@ -126,7 +126,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
   });
 
   it('is not a proof where a width at a fixed gm/ID moves with the body bias', () => {
-    const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+    const doc = withParams(loadedAt('vinn', sheet('otas/five-transistor-ota.json')), {
       CM_dc: { value: 1.75, max: 1.8 },
     });
     const r = runSheet(simplified(doc), tableOf(), undefined, REFS);
@@ -143,7 +143,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
     expect(expectStandard(c)).toContain(
       'The engine has no rule for how the width of transistor in moves with V_tail.',
     );
-    // On the full circuit the tail node is settled together with the output share.
+    // On the full circuit the tail node is found together with the current error of the mirror.
     const full = searchCause(r.items, 'V_tail');
     expect(full.kind).toBe('no-crossing');
     expect(r.verdict?.verdict).toBe('undetermined');
@@ -648,8 +648,9 @@ describe('a proof that rests on another node found first', () => {
 
 /** Two source followers, each over its own current sink, so their sources `a` and `b` are node
  *  voltages that the wiring ranges from 0 V to VDD. The constraints couple the two levels
- *  algebraically: `la` = `ca` and `lb` = `cb`, by default V_a + 0.5*V_b = `ca` and V_b = `cb`. */
-function twoNodes(ca: string, cb: string, la = 'V_a + 0.5*V_b', lb = 'V_b'): SheetDoc {
+ *  algebraically: `la` = `ca` and `lb` = `cb`, by default V_a + 0.5*V_b = `ca` and 2*V_b = `cb`. With
+ *  V_b alone on its side, V_b would be calculated, and only V_a searched. */
+function twoNodes(ca: string, cb: string, la = 'V_a + 0.5*V_b', lb = '2*V_b'): SheetDoc {
   const follower: SheetDoc = {
     title: 'Follower',
     formatVersion: 2,
@@ -723,7 +724,7 @@ function twoNodes(ca: string, cb: string, la = 'V_a + 0.5*V_b', lb = 'V_b'): She
 describe('a pair of node voltages found by a search inside a search', () => {
   it('lands on the root, and both items say how they were found', () => {
     // V_b = 0.1 + 0.2*V_a, so V_a + 0.05 + 0.1*V_a = 0.6 gives V_a = 0.5 and V_b = 0.2.
-    const r = runSheet(twoNodes('0.6', '0.1 + 0.2*V_a'), table);
+    const r = runSheet(twoNodes('0.6', '0.2 + 0.4*V_a'), table);
     expect(r.values.V_a).toBeCloseTo(0.5, 6);
     expect(r.values.V_b).toBeCloseTo(0.2, 6);
     const items = (r.items ?? []).filter((i) => i.kind === 'search');
@@ -747,7 +748,7 @@ describe('a pair of node voltages found by a search inside a search', () => {
       ['3', 'below'],
       ['-1', 'above'],
     ]) {
-      const r = runSheet(twoNodes(rhs, '0.1 + 0.2*V_a'), table);
+      const r = runSheet(twoNodes(rhs, '0.2 + 0.4*V_a'), table);
       expect(r.verdict?.verdict, rhs).toBe('infeasible');
       const c = searchCause(r.items, 'V_a');
       expect(c, rhs).toMatchObject({
@@ -768,7 +769,7 @@ describe('a pair of node voltages found by a search inside a search', () => {
   it('is not a proof where the two members move the outer relation opposite ways', () => {
     // V_a + 0.5*V_b - (V_b - 3) has no root either, but V_b moves it down as V_a moves it up, and
     // V_b rises with V_a: nothing shows which way it moves along the pair.
-    const r = runSheet(twoNodes('V_b - 3', '0.1 + 0.2*V_a'), table);
+    const r = runSheet(twoNodes('V_b - 3', '0.2 + 0.4*V_a'), table);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(searchCause(r.items, 'V_a')).toMatchObject({
       kind: 'no-crossing',
@@ -779,7 +780,7 @@ describe('a pair of node voltages found by a search inside a search', () => {
   it('is not a proof where the inner relation is not shown to move one way', () => {
     // V_b = 0.3 + 0.2*(V_a - 0.45)^2 falls and then rises with V_a, so the inner relation moves
     // one way along neither diagonal of the two ranges, and the outer search says so.
-    const r = runSheet(twoNodes('3', '0.3 + 0.2*(V_a - 0.45)^2'), table);
+    const r = runSheet(twoNodes('3', '0.6 + 0.4*(V_a - 0.45)^2'), table);
     expect(r.verdict?.verdict).toBe('undetermined');
     const c = searchCause(r.items, 'V_a');
     expect(c).toMatchObject({
