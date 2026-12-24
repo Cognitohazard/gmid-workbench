@@ -13,6 +13,7 @@ import {
   spiceModelFacts,
   type CharacterizedDevice,
   type CircuitTransistor,
+  type Drawing,
   type PlainNetlist,
   type SpiceCircuitSummary,
   type SpiceFile,
@@ -83,6 +84,8 @@ export interface ModelRow {
   readonly type?: Channel;
   /** Present where only the name of the model gives the type. */
   readonly isGuess: boolean;
+  /** Whether only the designer can tell its type. It stays so after the answer. */
+  readonly isAsked: boolean;
   readonly device?: CharacterizedDevice;
 }
 
@@ -120,9 +123,9 @@ export class NetlistImport {
   #picks = $state.raw<Readonly<Record<string, ModelPick>>>({});
   #sizes = $state.raw<Readonly<Partial<Record<SizeQuestion['key'], string>>>>({});
   #opened = $state.raw<{ readonly in: string; readonly calls: readonly OpenedCall[] }>();
-  /** The pictures of the drawings, each by the circuit that it is of. */
+  /** The last drawing of each circuit, by the name of the circuit, and what it was made from. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
-  readonly pictures = new Map<string, string>();
+  readonly drawings = new Map<string, { readonly from: string; readonly drawing: Drawing }>();
   readonly #bench: () => Bench;
 
   constructor(bench: () => Bench) {
@@ -135,7 +138,7 @@ export class NetlistImport {
     this.#picks = {};
     this.#sizes = {};
     this.#opened = undefined;
-    this.pictures.clear();
+    this.drawings.clear();
     this.circuit = spice.proposed ?? spice.circuits[0]?.name ?? '';
   }
   close(): void {
@@ -169,6 +172,8 @@ export class NetlistImport {
     return stated && type && type !== stated ? undefined : device;
   }
 
+  /** The models of the circuit. Those whose type only the designer can tell come first, and they keep
+   *  their place after the answer. */
   readonly models: readonly ModelRow[] = $derived.by(() => {
     if (!this.source) return [];
     const { deviceOf } = this.#bench();
@@ -179,9 +184,12 @@ export class NetlistImport {
     );
     const byModel: Record<string, CircuitTransistor[]> = {};
     for (const t of read?.transistors ?? []) (byModel[t.model.toLowerCase()] ??= []).push(t);
-    return Object.entries(byModel).map(([key, all]): ModelRow => {
+    const rows = Object.entries(byModel).map(([key, all]): ModelRow => {
       const [{ model, polarity: stated }] = all;
       const pick = this.#picks[key];
+      const own = this.#deviceOf(model, stated);
+      const told = stated ?? (own && channelOf(own));
+      const guess = told ? undefined : channelInName(model);
       const row = {
         key,
         model,
@@ -190,18 +198,16 @@ export class NetlistImport {
         canBeOther: !stated && all.every((t) => /^x/i.test(t.text)),
         isOther: pick === 'other',
         isGuess: false,
+        isAsked: !told && !guess,
       };
       if (pick === 'other') return row;
       if (pick) {
         const device = pick.binding === undefined ? undefined : deviceOf(pick.binding);
         return { ...row, type: pick.type, device };
       }
-      const device = this.#deviceOf(model, stated);
-      const type = stated ?? (device && channelOf(device));
-      if (type) return { ...row, type, device };
-      const guess = channelInName(model);
-      return { ...row, ...(guess ? { type: guess, isGuess: !device } : {}), device };
+      return { ...row, type: told ?? guess, isGuess: guess !== undefined && !own, device: own };
     });
+    return rows.sort((a, b) => Number(b.isAsked) - Number(a.isAsked));
   });
 
   /** What is known of a model, without the answers about its sizes. */

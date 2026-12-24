@@ -1538,19 +1538,24 @@ than from the text. Below 760 px only the text is there, above the questions. Wh
 focus is on the row of a model, its transistors light up in the drawing and its lines in the text.
 
 - **The drawing** (`CircuitDrawing.svelte`) comes from the connections alone. A transistor whose type is
-  open has no arrow and is blue. The answer gives it its arrow.
+  open has no arrow and is blue. The answer gives it its arrow, and every other part stays in its place.
+  Where current passes the transistor the other way than it was drawn, the circuit is drawn new.
 - **A box** stands for a part that the file does not define. In a circuit of more than 30 transistors,
   each call of a circuit of the file is a box too, because the letters would get too small. A click on
   such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
   blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
-- **A wide drawing** scrolls sideways in its pane, so that the letters stay readable. Above 100
-  transistors in one drawing the text comes first, because the drawing then takes seconds. It is made
-  off the page's thread, so the questions can be answered meanwhile.
+- **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
+  full blue. A box under the pointer is filled with `--tint`, and a box with the focus has the ring of
+  every field around it.
+- **A wide drawing** scrolls sideways in its pane, so that its smallest letters are at least 9 px high.
+  Above 100 transistors in one drawing the text comes first, because the drawing then takes seconds. It
+  is made off the page's thread, so the questions can be answered meanwhile.
 - **The notes on the drawing** stand closed under it. They name what it leaves out, such as the third
   node of a resistor.
 - **In the text,** what no part of the sheet comes from is grey.
 
-Each model has one list of the loaded tables, grouped by NMOS and PMOS. A model takes the table with its
+Each model has one list of the loaded tables, grouped by NMOS and PMOS. The models whose type only the
+designer can tell stand first, and they keep that place after the answer. A model takes the table with its
 name without a question. A type that only the name of the model tells is used, and
 `type guessed from the name` stands under it. `no table` leaves the transistors without results. A table
 with the name of the model that is loaded later gives them, where its type and its process agree and no

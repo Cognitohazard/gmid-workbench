@@ -2,7 +2,7 @@
   // The schematic of the netlist in hand, drawn from its connections. A transistor without a channel type
   // is blue, and so is a box that has one inside. A box that stands for a circuit of the file opens with a
   // click, and the path above the drawing leads back.
-  import type { Part } from '@gmid/mostab-core';
+  import { svgOf, type Drawing, type Part } from '@gmid/mostab-core';
   import { tick } from 'svelte';
   import { drawAside } from './drawaside';
   import type { NetlistImport } from './netlistimport.svelte';
@@ -17,9 +17,9 @@
     lit?: readonly string[];
   } = $props();
 
-  /** The least size of one step of the grid [px]. The letters are still readable at this size, and a wider
+  /** The least size of one step of the grid [px]. The smallest letters are then 9 px high, and a wider
    *  drawing scrolls sideways. */
-  const LEAST_STEP = 6.7;
+  const LEAST_STEP = 7.5;
 
   const plain = $derived(netlist.drawn);
   const calls = $derived(
@@ -40,17 +40,18 @@
     JSON.stringify({ circuit: plain.circuit, parts: plain.parts, ports: plain.ports }),
   );
 
-  let picture = $state.raw<{ of: string | undefined; svg: string }>();
+  let picture = $state.raw<{ of: string; svg: string }>();
   $effect(() => {
-    const key = wanted;
-    const circuit = JSON.parse(key) as typeof plain;
-    const show = (svg: string): void => {
-      netlist.pictures.set(key, svg);
-      picture = { of: circuit.circuit, svg };
+    const from = wanted;
+    const circuit = JSON.parse(from) as typeof plain;
+    const of = circuit.circuit!;
+    const show = (drawing: Drawing): void => {
+      netlist.drawings.set(of, { from, drawing });
+      picture = { of, svg: svgOf(drawing) };
     };
-    const known = netlist.pictures.get(key);
-    if (known === undefined) return drawAside(circuit, show);
-    show(known);
+    const last = netlist.drawings.get(of);
+    if (last?.from !== from) return drawAside(circuit, last?.drawing, show);
+    show(last.drawing);
   });
   /** The picture stays while a new type changes it, and never stands under the name of another circuit. */
   const svg = $derived(picture && picture.of === plain.circuit ? picture.svg : undefined);
@@ -74,6 +75,13 @@
     ...(pane?.querySelectorAll<SVGGElement>('[data-part]') ?? []),
   ];
 
+  function rectOf(x: number, y: number, width: number, height: number): SVGRectElement {
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    for (const [k, v] of Object.entries({ x, y, width, height, rx: 0.5 }))
+      rect.setAttribute(k, String(v));
+    return rect;
+  }
+
   $effect(() => {
     if (svg === undefined) return;
     const picture = pane!.querySelector('svg')!;
@@ -91,6 +99,10 @@
         e.preventDefault();
         void enter(part, circuit);
       };
+      const { x, y, width, height } = g.getBBox();
+      const ring = rectOf(x, y, width, height);
+      ring.dataset.ring = '';
+      g.append(ring);
       if (part === left) g.focus();
     }
     left = undefined;
@@ -105,9 +117,7 @@
       g.toggleAttribute('data-is-untyped', toAnswer.has(part));
       if (!pointed.has(part)) continue;
       const { x, y, width, height } = g.getBBox();
-      const mark = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      const place = { x: x - 0.5, y: y - 0.5, width: width + 1, height: height + 1, rx: 0.5 };
-      for (const [k, v] of Object.entries(place)) mark.setAttribute(k, String(v));
+      const mark = rectOf(x - 0.5, y - 0.5, width + 1, height + 1);
       mark.dataset.lit = part;
       marks.append(mark);
     }
@@ -168,7 +178,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--s-1);
+    gap: var(--s-2);
     margin: 0 0 var(--s-1);
   }
   .path .btn {
@@ -177,7 +187,6 @@
     font: inherit;
   }
   .hint {
-    margin-left: var(--s-1);
     color: var(--muted);
   }
   .pane {
@@ -197,6 +206,10 @@
   .pane :global([data-is-untyped]) {
     color: var(--accent);
   }
+  /* The small names are grey by their transparency, and that is too pale in blue. */
+  .pane :global([data-is-untyped] text) {
+    fill-opacity: 1;
+  }
   .pane :global([data-lit]) {
     fill: var(--accent-tint);
     stroke: none;
@@ -207,16 +220,21 @@
   .pane :global([role='button'] path) {
     pointer-events: all;
   }
-  /* An outline would be as wide as steps of the grid, so the edge of the box shows the focus. */
+  .pane :global([role='button']:hover path) {
+    fill: var(--tint);
+  }
+  /* An outline would be as wide as steps of the grid, so a box has a ring of its own. */
   .pane :global([role='button']:focus-visible) {
     outline: none;
   }
-  .pane :global([role='button']:focus-visible path) {
-    stroke: var(--focus);
-    stroke-width: 0.45;
+  .pane :global([data-ring]) {
+    display: none;
   }
-  .pane :global([role='button']:hover) {
-    color: var(--accent);
+  .pane :global([role='button']:focus-visible [data-ring]) {
+    display: inline;
+    stroke: var(--focus);
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
   }
   /* A drawing is there in a moment, so the words wait before they show. */
   .wait {

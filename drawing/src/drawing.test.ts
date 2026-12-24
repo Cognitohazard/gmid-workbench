@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  drawAgain,
   drawCircuit,
   type Circuit,
   type Drawing,
@@ -11,7 +12,7 @@ import {
   type Part,
 } from '.';
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
-import { terminalsIn } from './parts';
+import { terminalsIn, type Transistor } from './parts';
 import { faultsOf, readBack, touching } from './readback';
 import type { PlacedPart } from './symbols';
 
@@ -169,6 +170,38 @@ describe('kept places', () => {
     expect(placeOf(d, 'M3')).toEqual(on);
     expect(Math.hypot(placeOf(d, 'M5').x - on.x, placeOf(d, 'M5').y - on.y)).toBeLessThan(15);
     expectShows(d, ldo);
+  });
+
+  it.each(circuits)('stay when the type of a transistor of $name is known', ({ circuit }) => {
+    const is = (p: Part): p is Transistor => 'g' in p;
+    for (const { name } of circuit.parts.filter(is).slice(0, 4)) {
+      const open = circuit.parts.map((p) => (is(p) && p.name === name ? { ...p, kind: 'mos' } : p));
+      const before = drawCircuit({ ...circuit, parts: open as Part[] });
+      const now = drawAgain(circuit, before);
+      expectShows(now, circuit);
+      const uppers = (d: Drawing): Map<string, unknown> =>
+        new Map(d.parts.map(({ part }) => [part.name, 'upper' in part && part.upper]));
+      const stays = circuit.parts.every(
+        (p) => JSON.stringify(placeOf(now, p.name)) === JSON.stringify(placeOf(before, p.name)),
+      );
+      if (!stays) {
+        expect(now).toEqual(drawCircuit(circuit));
+        expect(uppers(now)).not.toEqual(uppers(before));
+      }
+    }
+  });
+
+  it('are given up where current passes a transistor the other way', () => {
+    const of = (kind: 'mos' | 'n' | 'p'): Circuit => ({
+      parts: [
+        { name: 'M1', kind, d: 'out', g: 'in', s: 'vdd', b: 'vdd' },
+        { name: 'R1', kind: 'R', between: ['out', 'gnd'] },
+      ],
+      ports: ['vdd', 'in', 'out'],
+    });
+    const before = drawCircuit(of('mos'));
+    expect(placeOf(drawAgain(of('p'), before), 'M1')).toEqual(placeOf(before, 'M1'));
+    expect(drawAgain(of('n'), before)).toEqual(drawCircuit(of('n')));
   });
 
   it('ignore a name that the circuit does not have', () => {

@@ -132,7 +132,10 @@ test('a model without a table is asked about, and the next netlist takes the sam
   await loadDemoPair(page);
   await openNetlist(page, 'buf.sp', UNKNOWN);
   await expect(model(page, 'nch').locator('[data-guess]')).toHaveText('type guessed from the name');
-  await expect(model(page, 'nch').locator('select')).toBeFocused();
+  // The model whose type nothing tells stands first, and keeps its place after the answer.
+  const names = screen(page).locator('[data-netlist-model] code');
+  await expect(names).toHaveText(['power_sw', 'nch', 'pch']);
+  await expect(model(page, 'power_sw').locator('select')).toBeFocused();
   await expect(model(page, 'power_sw').locator('option:checked')).toHaveText('NMOS or PMOS?');
   await expect(make(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(make(page)).toHaveAccessibleDescription('power_sw: NMOS or PMOS?');
@@ -148,6 +151,7 @@ test('a model without a table is asked about, and the next netlist takes the sam
   await model(page, 'power_sw').locator('select').selectOption(device('pmos_twin'));
   await model(page, 'pch').locator('select').selectOption(device('pmos_twin'));
   await expect(model(page, 'pch').locator('[data-guess]')).toHaveCount(0);
+  await expect(names).toHaveText(['power_sw', 'nch', 'pch']);
   await make(page).click();
   await expect(sheet(page).locator('.shead')).toContainText('buf');
 
@@ -192,8 +196,15 @@ test('the circuit is drawn, with the transistors of the model in hand lit and an
   await expect(lit).toHaveAttribute('data-lit', 'M2');
   await page.screenshot({ path: `${SCREENS}/netlist-import-drawing.png` });
 
+  // The answer adds the arrow, and every part stays where it is.
+  const places = (): Promise<unknown> =>
+    drawing(page)
+      .locator('[data-part] > g')
+      .evaluateAll((all) => all.map((g) => g.getAttribute('transform')));
+  const before = await places();
   await model(page, 'power_sw').locator('select').selectOption({ label: 'pmos_twin' });
   await expect(arrow('M3')).toHaveCount(1);
+  expect(await places()).toEqual(before);
   await expect(open).toHaveCount(0);
   await expect(screen(page).locator('[data-drawing-notes]')).toContainText(
     'XR1 has more than two nodes, and only the first two are drawn.',
@@ -242,6 +253,17 @@ test('a circuit inside a large netlist is a box that opens, and the path leads b
   await model(page, 'power_sw').hover();
   await expect(drawing(page).locator('[data-lit]')).toHaveCount(2);
   await page.screenshot({ path: `${SCREENS}/netlist-import-boxes.png` });
+
+  // The smallest letters are 9 px high.
+  const letters = await drawing(page)
+    .locator('text')
+    .evaluateAll((all) =>
+      all.map((t) => {
+        const { a } = (t as SVGTextElement).getScreenCTM()!;
+        return a * Number(t.getAttribute('font-size'));
+      }),
+    );
+  expect(Math.min(...letters)).toBeGreaterThanOrEqual(8.99);
 
   await box.click();
   await expect(drawn(page, 'MN7')).toHaveAttribute('data-is-untyped', '');

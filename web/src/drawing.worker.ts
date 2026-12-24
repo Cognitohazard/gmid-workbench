@@ -1,7 +1,8 @@
 // Draws a circuit off the page's thread, because a circuit of 100 transistors takes seconds.
 
-import { drawCircuit, svgOf, type Circuit } from '@gmid/mostab-core';
+import { drawAgain, drawCircuit, type Circuit, type Drawing } from '@gmid/mostab-core';
 
-self.onmessage = (e: MessageEvent<Circuit>): void => {
-  self.postMessage(svgOf(drawCircuit(e.data)));
+self.onmessage = (e: MessageEvent<{ circuit: Circuit; before?: Drawing }>): void => {
+  const { circuit, before } = e.data;
+  self.postMessage(before ? drawAgain(circuit, before) : drawCircuit(circuit));
 };
