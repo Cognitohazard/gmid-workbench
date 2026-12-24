@@ -122,7 +122,8 @@ export interface NotCompared {
   readonly missing: readonly { readonly side: 'sheet' | 'netlist'; readonly part: string }[];
 }
 
-/** A port or a node with an imposed voltage of the sheet, with its node in the netlist. */
+/** A port of the sheet, or a node whose voltage it imposes or the tool finds, with its node in the
+ *  netlist. */
 export interface PortPair {
   readonly port: string;
   /** Where the circuit puts it. Absent where no part that was found is on it, or where it depends on
@@ -412,8 +413,8 @@ type KeyOf = (key: string) => string;
 // The ports of the sheet
 // ---------------------------------------------------------------------------------------------
 
-/** A node of the sheet that something outside it can hold: a port, a node with an imposed voltage, an
- *  open port of a block, or ground. */
+/** A node of the sheet that something outside it can hold: a port, a node whose voltage the sheet imposes
+ *  or the tool finds, an open port of a block, or ground. */
 interface Port {
   wire: string;
   signal: boolean;
