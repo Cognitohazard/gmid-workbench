@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lookup, lookupByGmId, lookupByQuantity } from './index';
+import { beyondHeld, lookup, lookupByGmId, lookupByQuantity } from './index';
 import { fixTable, invertX } from '../series';
 import { foldedDemo, foldedPmos, leakyDemo } from './fold.fixtures';
 import { makeGrid } from '../grid';
@@ -600,5 +600,51 @@ describe('lookup refuses a point it cannot read as asked, and reports a clamp', 
     expect(r.at.l).toBe(lAx[lAx.length - 1]);
     expect(r.values.gm_id).toBeCloseTo(10, 1);
     expect(lookupByGmId(two, 10, lAx[1]).clamped).toEqual([]);
+  });
+});
+
+describe('beyondHeld', () => {
+  // The second of the three lengths has twice the gm of the others at each voltage.
+  const t = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
+  const [short, long] = t.grid.axes[0].values;
+  const perLength = t.grid.quantities.get('gm')!.length / t.grid.axes[0].values.length;
+  const uneven: DeviceTable = {
+    ...t,
+    grid: makeGrid(
+      [...t.grid.axes],
+      new Map(t.grid.quantities).set(
+        'gm',
+        t.grid.quantities
+          .get('gm')!
+          .map((gm, i) => (Math.floor(i / perLength) === 1 ? 2 * gm : gm)),
+      ),
+    ),
+  };
+  const ends = (L: number): readonly [number, number] => beyondHeld(uneven, 'gm_id', L, 1e3)!;
+
+  it('gives the ends over every voltage at one length', () => {
+    const gm = uneven.grid.quantities.get('gm')!;
+    const id = uneven.grid.quantities.get('id')!;
+    const all = [...gm.map((x, i) => x / id[i])].slice(0, perLength).filter(Number.isFinite);
+    expect(ends(short)).toEqual([Math.min(...all), Math.max(...all)]);
+    expect(ends(long)[1]).toBeCloseTo(2 * ends(short)[1], 1);
+  });
+
+  it('counts the ends of both lengths between two of them', () => {
+    expect(ends((short + long) / 2)).toEqual([ends(short)[0], ends(long)[1]]);
+  });
+
+  it('takes a value beside the stored ones as one that a voltage gives', () => {
+    const [lo, hi] = ends(short);
+    for (const inside of [lo, hi, 1.019 * hi, 0.981 * lo])
+      expect(beyondHeld(uneven, 'gm_id', short, inside)).toBeUndefined();
+    for (const outside of [1.021 * hi, 0.979 * lo])
+      expect(beyondHeld(uneven, 'gm_id', short, outside)).toEqual([lo, hi]);
+  });
+
+  it('gives a V* the ends that its gm/ID has', () => {
+    const [lo, hi] = beyondHeld(uneven, 'vstar', short, 1e3)!;
+    expect(2 / hi).toBeCloseTo(ends(short)[0], 9);
+    expect(2 / lo).toBeCloseTo(ends(short)[1], 9);
   });
 });

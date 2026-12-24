@@ -58,6 +58,7 @@
     clampLegendCount,
     defaultScale,
     deviceKey,
+    deviceNameOf,
     LENGTH_AXIS,
     MAX_SLOTS,
     UNRESTORED_SHEET,
@@ -222,7 +223,7 @@
     if (cfg.render === 'sheet' || !primary || !(readsGamma(cfg.yExpr) || readsGamma(cfg.xExpr)))
       return '';
     const per = tablesAll.map((t) => ({
-      device: deviceKey(t),
+      device: deviceKey(t, tablesAll),
       label: markedNoiseLabel(noiseSource(t.grid), tableFallbacks(t)),
     }));
     return per.every((p) => p.label === per[0].label)
@@ -237,7 +238,10 @@
       : tablesAll.flatMap((t) =>
           readerNotes(t)
             .filter((n) => [cfg.yExpr, cfg.xExpr].some((src) => expressionReadsNoted(n.about, src)))
-            .map((said) => ({ said, name: tablesAll.length > 1 ? deviceKey(t) : undefined })),
+            .map((said) => ({
+              said,
+              name: tablesAll.length > 1 ? deviceKey(t, tablesAll) : undefined,
+            })),
         ),
   );
   const overlaid = $derived(overlays.length > 0);
@@ -492,7 +496,11 @@
     // Tag each table by the parts of (device, corner, temp) that VARY across the drawn
     // set: overlaying four corners of one device tags curves "tt"/"ss"/"ff", not four
     // copies of the same device name.
-    const ids = tablesAll.map((tb) => ({ device: tb.id.device, cond: conditionOf(tb.id) }));
+    const idOf = (tb: AnyTable) => ({
+      device: deviceNameOf(tb, tablesAll),
+      cond: conditionOf(tb.id),
+    });
+    const ids = tablesAll.map(idOf);
     const names = [...new Set(ids.flatMap((i) => Object.keys(i.cond)))];
     const varies = (read: (i: (typeof ids)[number]) => unknown): boolean =>
       new Set(ids.map(read)).size > 1;
@@ -517,7 +525,7 @@
           ? `${qPlain(ov.famName)} = ${formatQuantity(m.famValue, famUnit)}`
           : '';
       if (!overlaid) return fam || dev.id.device;
-      const tag = tagOf({ device: dev.id.device, cond: conditionOf(dev.id) });
+      const tag = tagOf(idOf(dev));
       return fam ? `${tag} ${fam}` : tag;
     };
 
@@ -604,9 +612,7 @@
     const undrawn =
       overlaid && (slots || byLength)
         ? tablesAll.flatMap((tb, t) =>
-            ov.notes[t] || drawnMeta.some((m) => m.tableIndex === t)
-              ? []
-              : [tagOf({ device: tb.id.device, cond: conditionOf(tb.id) })],
+            ov.notes[t] || drawnMeta.some((m) => m.tableIndex === t) ? [] : [tagOf(idOf(tb))],
           )
         : [];
     return {
@@ -702,7 +708,8 @@
   );
   /** The device, with how many tables are drawn over it: none where the view hides the overlay. */
   const deviceText = $derived(
-    device.id.device + (overlaid && mode === 'discrete' ? ` + ${overlays.length} overlaid` : ''),
+    deviceNameOf(device, tablesAll) +
+      (overlaid && mode === 'discrete' ? ` + ${overlays.length} overlaid` : ''),
   );
   const sliceText = $derived(
     [deviceText, ...sliceParts.map((p) => `${qPlain(p.k)} ${p.v}`)].join(' · '),
@@ -1204,7 +1211,7 @@
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}
       {#if note}<p class="pwarn" title={note}>
-          ! {tablesAll[t]?.id.device ?? `table ${t}`}: {note}
+          ! {tablesAll[t] ? deviceNameOf(tablesAll[t], tablesAll) : `table ${t}`}: {note}
         </p>{/if}
     {/each}
   {/if}

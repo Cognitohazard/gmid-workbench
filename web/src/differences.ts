@@ -87,6 +87,7 @@ const KIND_OF_PART: Readonly<Record<Part, DifferenceKind>> = {
   imposed: 'outside',
   required: 'requirement',
   feedback: 'equation',
+  Wf: 'transistor',
   headroom: 'requirement',
   sigmas: 'requirement',
   goal: 'value',
@@ -111,6 +112,8 @@ const KEY_WORDS: Readonly<Record<string, string>> = {
   testbench: 'test bench',
   tolPct: 'tolerance, %',
 };
+/** The quantities of a transistor that a designer calls by a word. */
+const QUANTITY_WORDS: Readonly<Record<string, string>> = { nf: 'fingers', Wf: 'finger width' };
 const TERMINALS: Readonly<Record<string, string>> = {
   d: 'drain',
   g: 'gate',
@@ -122,6 +125,7 @@ const TYPES: Readonly<Record<string, string>> = { n: 'n-channel', p: 'p-channel'
 /** The word for a key of the file, or none. The file can have any key, such as `constructor`. */
 const wordIn = (words: Readonly<Record<string, string>>, key: unknown): string | undefined =>
   Object.hasOwn(words, String(key)) ? words[String(key)] : undefined;
+const quantityWords = (key: string): string => wordIn(QUANTITY_WORDS, key) ?? qLabel(key);
 const keyWords = (key: string | number): string => wordIn(KEY_WORDS, key) ?? String(key);
 const listed = (part: Part): boolean =>
   ['params', 'blocks', 'transistors', 'elements', 'equations', 'checks', 'sheets'].includes(part);
@@ -186,13 +190,16 @@ function formAt(file: FileSheet, path: Path): Form | undefined {
   }
   const said = at(file, path);
   if (said === undefined) return undefined;
-  const field = fieldAt(file, path);
+  const [, first] = key === 'Wf' ? (/^(\w+)\.Wf$/.exec(String(said)) ?? []) : [];
+  if (first) return plain(`as ${first}`);
+  // The finger width of the whole sheet has no field of its own there.
+  const field = part === 'Wf' ? { unit: 'm' } : fieldAt(file, path);
   const definition = entryOf(file, 'value', said);
   const entry = definition && at(file, definition);
   const units = { ...unitsIn(field), ...(entry ? unitsIn(entry) : {}) };
   if (definition?.[0] === 'params')
     return valueForm(at(entry, ['value']), units.unit === undefined ? unitsIn(field) : units);
-  const isOwn = field !== undefined && ownName(file, path, field) !== undefined;
+  const isOwn = field !== undefined && 'name' in field && ownName(file, path, field) !== undefined;
   return valueForm(definition && isOwn ? at(entry, ['expr']) : said, unitsIn(field));
 }
 
@@ -319,7 +326,8 @@ class Rows {
   private named({ part, name, key }: Place): [DifferenceKind, Omit<Item, 'to'>] {
     const nameHtml = escapeHtml(name);
     if (part === 'transistors')
-      return ['transistor', { quantityHtml: qLabel(String(key[0])), nameHtml }];
+      return ['transistor', { quantityHtml: quantityWords(String(key[0])), nameHtml }];
+    if (part === 'Wf') return ['transistor', { nameHtml: quantityWords(part) }];
     if (part === 'blocks') return ['value', { quantityHtml: qLabel(String(key[1])), nameHtml }];
     if (part === 'imposed') return ['outside', { nameHtml: voltageHtml(name) }];
     if (part === 'required')
@@ -434,7 +442,7 @@ class Rows {
     // A second placement has the sizes of the first one.
     const sizes = changed.includes('placed') ? ['L', 'W'] : [];
     const quantities = [
-      ...new Set([...changed.filter((key) => QUANTITIES.includes(key)), ...sizes]),
+      ...new Set([...changed.filter((key) => key === 'Wf' || QUANTITIES.includes(key)), ...sizes]),
     ];
     return [
       ...(isWhole ? type : []),
@@ -559,7 +567,13 @@ class Rows {
     if (part === 'blocks') return this.block(difference);
     if (part === 'equations') return this.equation(difference);
     if (part === 'sheets' && inside) return this.version(difference, inside);
-    if (part === 'imposed' || part === 'headroom' || part === 'required' || part === 'checks')
+    if (
+      part === 'Wf' ||
+      part === 'imposed' ||
+      part === 'headroom' ||
+      part === 'required' ||
+      part === 'checks'
+    )
       return this.field({ part, name, key: [] });
     return [];
   }

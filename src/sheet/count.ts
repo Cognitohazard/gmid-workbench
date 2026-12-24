@@ -33,6 +33,7 @@ import {
   type StatementPlace,
   type Undefined,
 } from './relations';
+import type { FlatUnknown } from './flat';
 import { decomposeGraph, partsOf, reach, type Level } from './structure';
 import { PATH_SEP } from './types';
 import { nodeId } from './voltages';
@@ -89,8 +90,9 @@ export interface StatementCount {
   /** What nothing gives while a part is not supported, because it follows from the current of the part.
    *  Each unknown comes with the names of the parts that it follows from. */
   readonly withheld: ReadonlyMap<string, readonly string[]>;
-  /** The unknowns that have no one value until each statement that is missing is there and each one that
-   *  is too many is gone, by their ids in the structure of the sheet. A value to pick is one of them. */
+  /** The unknowns that have no one value until each statement that is missing is there, each one that is too
+   *  many is gone and each part that is left out is corrected, by their ids in the structure of the sheet. A
+   *  value to pick is one of them. */
   readonly open: ReadonlySet<string>;
 }
 
@@ -165,52 +167,79 @@ function countOf(
     const one = tooManyOf(conflict, all, last);
     return one ? [{ one, conflict }] : [];
   });
+  const [byMistake, withheld] = [true, false].map((isLeftOut) =>
+    [...withheldFor(all, [...stated, ...missing])].filter(
+      ([, parts]) => parts.some((x) => !!x.leftOut) === isLeftOut,
+    ),
+  );
   return {
     count: {
-      unread: [...all.unread.values()],
+      unread: [...all.unread.values()].filter(({ names }) => names.length),
       tooMany: tooMany.map(({ one }) => one),
       left,
       oneWay: [...all.oneWay.values()],
       found,
       choices,
       noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
-      withheld: withheldFor(all, [...stated, ...missing]),
-      open: new Set(openWith(certain)),
+      withheld: new Map(withheld.map(([id, parts]) => [id, parts.map(({ name }) => name)])),
+      open: new Set([...openWith(certain), ...byMistake.map(([id]) => id)]),
     },
     blockers: () => {
-      // The sheet with every statement that is missing, and without each one that is too many.
-      const complete = relations.filter((r) => !settled.isOver(r));
+      // The sheet with every statement that is missing, and without each one that is too many. A missing
+      // statement can be what gives a value to find, so it goes before the values that the tool finds.
+      const filled = left.map(({ at }): Relation => {
+        const place = places.find((r) => isSame(r.at!, at));
+        const absent = [...all.absent].find(([, other]) => other === at)?.[0];
+        const open = all.open.find(({ p, lv }) => isSame(placeOfValue(lv, p), at));
+        const node = [...all.empty].find(([, other]) => isSame(other, at))?.[0];
+        return (
+          place ??
+          relations.find((r) => r.id === absent) ?? {
+            id: `+:${at.sheet}${at.list}/${at.name}`,
+            reads: [open ? open.id : nodeId(node!)],
+            at,
+          }
+        );
+      });
+      const others = given.filter((r) => !finds.includes(r) && !filled.includes(r));
+      const inOrder = [...others, ...filled, ...finds];
+      const { isOver } = settledIn(inOrder);
+      const complete = inOrder.filter((r) => !isOver(r));
       const lacking = (isGone: (r: Relation) => boolean): Pick<OpenBlocker, 'open' | 'settled'> => {
         const open = new Set(openWith(complete.filter((r) => !isGone(r))));
         return { open, settled: new Set(unknowns.filter((u) => !open.has(u))) };
       };
       return [
-        ...unread.map((r) => ({
-          why: 'unresolved' as const,
-          ...all.unread.get(r.id)!,
-          ...lacking((x) => x === r),
-        })),
+        ...unread.flatMap((r) => {
+          // One that reads only a part with a mistake waits for that part, which is a finding of its own.
+          const { at, names } = all.unread.get(r.id)!;
+          return names.length
+            ? [{ why: 'unresolved' as const, at, names, ...lacking((x) => x === r) }]
+            : [];
+        }),
         ...[...all.oneWay].map(([id, netlist]) => ({
           why: 'one-way' as const,
           at: all.absent.get(id)!,
           netlist,
           ...lacking((r) => r.id === id),
         })),
-        ...left.map(({ at }) => ({
+        ...left.map(({ at }, i) => ({
           why: 'left' as const,
           at,
-          ...lacking((r) => (places.includes(r) ? isSame(r.at!, at) : all.absent.get(r.id) === at)),
+          ...lacking((r) => r === filled[i]),
         })),
         ...tooMany.map(({ one, conflict }) => ({
           why: 'many' as const,
           at: one.statements[0],
           ...lacking((r) => unsure.has(r) && conflict.includes(r)),
         })),
-        ...unpicked.map(({ id, at }) => ({
-          why: 'pick' as const,
-          at,
-          ...lacking((r) => r.id === `f:${id}`),
-        })),
+        ...unpicked
+          .filter(({ id }) => complete.some((r) => r.id === `f:${id}`))
+          .map(({ id, at }) => ({
+            why: 'pick' as const,
+            at,
+            ...lacking((r) => r.id === `f:${id}`),
+          })),
       ];
     },
   };
@@ -307,44 +336,50 @@ const keepFirst = ({ list, key }: StatementPlace): number =>
 /**
  * The unknowns that the currents of the parts would give, each as a relation that counts it as set. Such a
  * part sets no voltage that the count can rely on, so the voltage of its node is still to set. It gives one
- * of the other currents at the node, because the currents there add up to zero with its own.
+ * of the other currents at the node, because the currents there add up to zero with its own. A part that is
+ * left out for a mistake gives the voltage too, because nothing is missing once the mistake is corrected.
  */
 function givenByParts(all: Relations, stated: readonly Relation[]): Relation[] {
   if (!all.unsupported.length) return [];
   const under = new Set(decomposeGraph(graphOf(stated)).under);
   const voltages = [...all.nodes].flatMap(([w, { kind }]) =>
-    kind === 'part' && under.has(nodeId(w)) ? [{ id: `v:${w}`, reads: [nodeId(w)], node: w }] : [],
+    (kind === 'part' || all.byMistake.has(w)) && under.has(nodeId(w))
+      ? [{ id: `v:${w}`, reads: [nodeId(w)], node: w }]
+      : [],
   );
   const { matching } = decomposeGraph(graphOf([...stated, ...voltages, ...all.unbalanced]));
   // No statement can set the voltage of a node in a second copy of a block, so only the part gives it.
-  const byParts = [...voltages.filter(({ node }) => all.ofCopies.has(node)), ...all.unbalanced];
+  const isByPart = (node: string): boolean => all.ofCopies.has(node) || all.byMistake.has(node);
+  const byParts = [...voltages.filter(({ node }) => isByPart(node)), ...all.unbalanced];
   const ids = new Set(byParts.map(({ id }) => id));
   return [...matching].flatMap(([u, id]) => (ids.has(id) ? [{ id: `s:${u}`, reads: [u] }] : []));
 }
 
-/** What `relations` don't give, by the parts at the nodes that it follows from (StatementCount.withheld).
- *  The parts at a node itself come first. */
+/** What `relations` don't give, by the parts at the nodes that it follows from. The parts at a node itself
+ *  come first. */
 function withheldFor(
   { unsupported, unbalanced, nodes }: Relations,
   relations: readonly Relation[],
-): Map<string, string[]> {
-  const out = new Map<string, string[]>();
+): Map<string, FlatUnknown[]> {
+  const out = new Map<string, FlatUnknown[]>();
   if (!unsupported.length) return out;
   const under = new Set(decomposeGraph(graphOf(relations)).under);
   const readers = new Map<string, Relation[]>();
   for (const r of relations)
     for (const u of new Set(r.reads))
       if (under.has(u)) readers.set(u, [...(readers.get(u) ?? []), r]);
-  for (const { name, nodes: on } of unsupported) {
+  for (const part of unsupported) {
+    const on = part.currentAt;
     const starts = [
       ...on.filter((w) => nodes.get(w)?.kind === 'part').map(nodeId),
+      ...part.voltageAt.map(nodeId),
       ...unbalanced.flatMap((r) => (on.includes(r.node!) ? r.reads : [])),
     ].filter((u) => under.has(u));
     const next = (u: string): string[] =>
       (readers.get(u) ?? []).flatMap(({ reads }) => reads.filter((x) => under.has(x)));
     for (const u of reach(starts, next)) {
       const others = out.get(u) ?? [];
-      out.set(u, starts.includes(u) ? [name, ...others] : [...others, name]);
+      out.set(u, starts.includes(u) ? [part, ...others] : [...others, part]);
     }
   }
   return out;
@@ -587,10 +622,13 @@ function foundIn(
   for (const { id, r } of pairs.sort(bestFirst))
     if (!setBy.has(id) && ![...setBy.values()].includes(r))
       setBy.set(id, isOpen(r) ? undefined : r);
+  // A part that is left out for a mistake can be what gives one of these, so nothing is to pick before that
+  // part is corrected. No value follows from a capacitor.
+  const isLeft = all.unsupported.some(({ leftOut }) => !!leftOut && leftOut !== 'capacitor');
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
-    choices: picked.length,
-    unpicked: marks.filter(({ id }) => !setBy.get(id)),
+    choices: isLeft ? 0 : picked.length,
+    unpicked: isLeft ? [] : marks.filter(({ id }) => !setBy.get(id)),
   };
 }
 

@@ -14,6 +14,9 @@ import {
   dimensionName,
   deviceIdentityOf,
   extraScalar,
+  fingerText,
+  fingerWidthOf,
+  fingersOf,
   groupDevices,
   pdkOf,
   sameCondition,
@@ -233,6 +236,25 @@ export function deviceFit(
   return groups.some((g) => g !== own && deviceIdentityOf(g.deviceUid)?.device === key)
     ? 'apart'
     : 'new';
+}
+
+/** The finger width of each row's table, empty where its file states none. Undefined where no device has
+ *  tables of several, among the rows as they are named now and the other tables on the `bench`. */
+export function rowFingers(
+  rows: readonly ImportRow[],
+  bench: readonly AnyTable[],
+): readonly string[] | undefined {
+  const own = new Set(rows.map((r) => r.table));
+  const named = rows.map(({ table, cells }): AnyTable => {
+    const moved = withDevice({ id: table.id, meta: table.meta }, cells.device ?? '');
+    return moved.ok ? { ...table, ...moved.table } : table;
+  });
+  const devices = groupDevices([...bench.filter((t) => !own.has(t)), ...named]);
+  if (!devices.some((d) => fingersOf(d).length > 1)) return undefined;
+  return rows.map(({ table }) => {
+    const width = fingerWidthOf(table);
+    return width === undefined ? '' : fingerText(width);
+  });
 }
 
 /**

@@ -54,7 +54,7 @@ import {
 } from './lines';
 export { formatOf, placementsOf, wiredDiode } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
-import { flattened, placedDevices, statesWiring, wireOk } from './flat';
+import { flattened, nodesOfPart, placedDevices, statesWiring, wireOk } from './flat';
 
 /** How far apart two statements of one voltage may be before they disagree [V]: the default of
  *  Settings.closureTol, 10 mV, which says why. */
@@ -588,8 +588,13 @@ function levelProblems(ctx: LintContext): void {
     if (!toFind.includes(w) && (typeof e !== 'string' || !parses(e)))
       err(`levels "${w}": the node voltage must be an expression that parses`, 'levels');
     if (!ctx.touches.has(w) && !ctx.ports.has(w))
-      err(
-        `levels holds node ${w}, which no terminal, component or port of this sheet names`,
+      // In a sheet file, the supply can come before the first part on it, and every number is right without it.
+      ctx.say(
+        ctx.doc.fromFile ? 'warning' : 'error',
+        ctx.doc.fromFile
+          ? `Nothing connects to node ${w}, so its voltage has no effect. Connect a part to the node, ` +
+              `correct the name ${w}, or remove its voltage.`
+          : `levels holds node ${w}, which no terminal, component or port of this sheet names`,
         'levels',
         { problem: 'level-unnamed', wires: [w] },
       );
@@ -645,7 +650,9 @@ function feedbackProblems(ctx: LintContext): void {
  *  statements says whether something does (count.ts). What a part that is not supported needs at its
  *  nodes is not known, so neither rule reads a node of one. */
 function incidenceProblems(ctx: LintContext): void {
-  const onPart = new Set(ctx.doc.unsupported?.flatMap(({ nodes }) => Object.values(nodes)));
+  const onPart = new Set(
+    ctx.doc.unsupported?.flatMap((part) => nodesOfPart(ctx.doc, part).map(({ node }) => node)),
+  );
   const open = (w: string): boolean =>
     w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w) && !onPart.has(w);
   for (const [w, by] of ctx.touches)

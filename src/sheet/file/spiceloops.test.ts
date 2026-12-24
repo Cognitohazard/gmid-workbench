@@ -151,7 +151,10 @@ describe('the direction of a loop', () => {
   });
 
   it('is not known where the circuit has a part that is not supported', () => {
-    const unsupported = [{ name: 'Q1', nodes: ['fol', 'inv', 'gnd'] }];
+    const nodes = ['fol', 'inv', 'gnd'];
+    const unsupported = [
+      { name: 'Q1', nodes, currentAt: nodes, voltageAt: [], leftOut: undefined },
+    ];
     expect(held({ unsupported }, 'inv')[0].move).toEqual({ unknown: 'Q1 is not supported' });
   });
 });

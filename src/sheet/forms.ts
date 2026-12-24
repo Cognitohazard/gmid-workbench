@@ -21,7 +21,14 @@ import {
   selectorRoot,
   type Poly,
 } from './linear';
-import { AXIS_GIVENS, inNamesOfSheet, isSelector, passedTo, type TransistorLine } from './lines';
+import {
+  AXIS_GIVENS,
+  FINGER,
+  inNamesOfSheet,
+  isSelector,
+  passedTo,
+  type TransistorLine,
+} from './lines';
 import type { Level, SheetTree } from './structure';
 import { GROUND, META_PUBLISHED } from './types';
 import { capacitanceId, type TerminalSigns } from './voltages';
@@ -306,6 +313,8 @@ export function formsOf(
         ? guarded(`${spelt}#`, () => srcIn(given, at, givenPlace(at, name), false))
         : atom(spelt, 'd:');
     }
+    // A finger width is a number that the table of its transistor is selected by.
+    if (kind === 'value' && name === FINGER) return atomPoly(`scalar(${spelt})`);
     // Neither a constant nor a name of the sheet: an unresolved term (see Resolver).
     if (kind === 'nothing' || !hasConstant(name)) return atomPoly(`unresolved(${spelt})`);
     if (!literals)

@@ -2,6 +2,7 @@
 
 import {
   ALL_CORNERS,
+  conditionKeyOf,
   groupDevices,
   runConditions,
   selectionRun,
@@ -190,7 +191,7 @@ describe('two designs on two processes', () => {
     tableAt('ss', -40, 'two', 'nmos_two'),
     tableAt('sf', 27, 'two', 'nmos_two'),
   ]);
-  const b = { ...given, nominal: typical };
+  const b = { ...given, nominal: conditionKeyOf(typical.id) };
 
   it('pair the nominal conditions, then those of one name and temperature', () => {
     const run = selectionRun(a, countedDesign(amplifier())!.counted.lines, ALL_CORNERS);

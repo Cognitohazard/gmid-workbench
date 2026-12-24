@@ -26,7 +26,8 @@ export type NoCircuit =
   | { readonly kind: 'no-wiring' }
   /** The transistor doesn't name its four nodes. */
   | { readonly kind: 'no-nodes'; readonly part: string }
-  /** The transistor has no size and operating point here, or the block no sheet of its own. */
+  /** The transistor has no size and operating point here, the block has no sheet of its own, or the entry of
+   *  the part has a mistake. */
   | { readonly kind: 'no-result'; readonly part: string }
   /** No table and no law describes the part. */
   | { readonly kind: 'not-supported'; readonly part: string }
@@ -41,7 +42,11 @@ export function circuitOfSheet(pass: Pass): SheetCircuit | NoCircuit {
   const flat = flatCircuit(tree.levels.values());
   for (const { doc, inst } of flat.sheets) {
     const [part] = doc.unsupported ?? [];
-    if (part) return { kind: 'not-supported', part: childPath(inst, part.name) };
+    if (part)
+      return {
+        kind: part.leftOut ? 'no-result' : 'not-supported',
+        part: childPath(inst, part.name),
+      };
     const block = doc.blocks.find((b) => !b.doc);
     if (block) return { kind: 'no-result', part: childPath(inst, block.name) };
   }

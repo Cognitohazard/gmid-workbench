@@ -41,6 +41,12 @@ describe('the small-signal circuit of a sheet file', () => {
     expect(circuit).toEqual({ kind: 'not-supported', part: 'D1' });
   });
 
+  it('names a part whose entry has a mistake', () => {
+    const load = { name: 'RL', kind: 'R', between: ['out', 'gnd'], value: '' };
+    const circuit = circuitOfSheet(passOf(amplifier({ elements: [load] })));
+    expect(circuit).toEqual({ kind: 'no-result', part: 'RL' });
+  });
+
   it('has each placement of a block at its own operating point', () => {
     const stage: FileSheet = {
       formatVersion: 3,

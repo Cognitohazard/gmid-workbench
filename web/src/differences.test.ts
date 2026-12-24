@@ -105,6 +105,32 @@ describe('what differs between two sheets', () => {
     `);
   });
 
+  it('names the finger width of the sheet and of a transistor, and the number of fingers', () => {
+    expect(
+      rowsOf(
+        ['Wf', 1e-6],
+        ['transistors/in/Wf', 4e-6],
+        ['transistors/inr/Wf', 'in.Wf'],
+        ['transistors/ldr/gm_id', undefined],
+        ['transistors/ldr/nf', 6],
+      ),
+    ).toMatchInlineSnapshot(`
+      [
+        "transistor: finger width of in | – | 4 µm",
+        "transistor: finger width of inr | – | as in",
+        "transistor: gm/ID of ldr | 8 S/A | –",
+        "transistor: fingers of ldr | – | 6",
+        "transistor: finger width | – | 1 µm",
+      ]
+    `);
+    const wider = differenceRows(changed(ota, ['Wf', 1e-6]), changed(ota, ['Wf', 4e-6]));
+    expect(wider.map(inLine)).toMatchInlineSnapshot(`
+      [
+        "transistor: finger width | 1 µm | 4 µm | +300 %",
+      ]
+    `);
+  });
+
   it('names a requirement by its limit, and a part that only one sheet has', () => {
     const part = { type: 'p', d: 'out', g: 'mir', s: 'vdd', b: 'vdd', L: 'ld.L', gm_id: 12 };
     expect(

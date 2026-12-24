@@ -13,7 +13,9 @@ import {
 } from './spiceprocess';
 import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
 import { resolveSheetRefs, runSheet } from './index';
-import { atHalfMicron, REFS, table } from './library.fixtures';
+import { atHalfMicron, REFS, wideTable } from './library.fixtures';
+
+const table = wideTable();
 
 describe('the open processes', () => {
   const at = ['d', 'g', '0', 'b'] as const;

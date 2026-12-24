@@ -23,6 +23,7 @@
     processGroups,
     qaSummary,
     removeDimension,
+    rowFingers,
     typed,
     type Identity,
     type ImportRow,
@@ -93,7 +94,10 @@
       .filter(Boolean)
       .join(' ') || undefined;
   const cap = (n: string): string => n.charAt(0).toUpperCase() + n.slice(1);
-  const cols = $derived(dimNames.length + 5);
+  /** The finger widths, a column only where one device has several: two files at one condition then don't
+   *  look like doubles, and a wrong width in a header is seen before the import. */
+  const fingers = $derived(rowFingers(rows, bench));
+  const cols = $derived(dimNames.length + (fingers ? 6 : 5));
   const subtitle = $derived(
     `${mode === 'new' ? `from ${plural(files, 'file', 'files')}` : plural(rows.length, 'table', 'tables')} · ${plural(groups.length, 'process', 'processes')}`,
   );
@@ -210,6 +214,7 @@
           <th>{mode === 'new' ? 'File' : 'Table'}</th>
           <th>Process</th>
           <th>Device</th>
+          {#if fingers}<th>Finger</th>{/if}
           <th>Polarity</th>
           {#each dimensions as d (dimensionName(d.name))}
             {@const n = dimensionName(d.name)}
@@ -264,6 +269,12 @@
                     or polarity
                   </div>{/if}
               </td>
+              {#if fingers}
+                <td class="v" data-finger
+                  >{#if fingers[i]}{fingers[i]}{:else}<span class="faint">not declared</span
+                    >{/if}</td
+                >
+              {/if}
               <td class="v" data-polarity>
                 {polarityLabel(r.table) ?? ''}{#if !r.table.meta.polarity}<span class="faint"
                     >not declared</span
