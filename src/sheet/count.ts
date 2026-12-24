@@ -30,7 +30,7 @@ export interface TooMany {
   readonly statements: readonly StatementPlace[];
   /** The one of them that says nothing new after those that stay before it. Absent where it is an
    *  equation or a law of the circuit. */
-  readonly last?: StatementPlace;
+  readonly extra?: StatementPlace;
   /** The nodes whose current balance takes part in it. One of a block has the path of the block before
    *  it, as in `bias.vb`. */
   readonly balances: readonly string[];
@@ -163,7 +163,7 @@ function tooManyOf(
       : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at));
   return {
     statements: statements.sort((a, b) => rank(a) - rank(b)),
-    last: relations[0].at,
+    extra: relations[0].at,
     balances: relations.flatMap(({ node }) => {
       const at = node === undefined ? undefined : nodes.get(node);
       return at ? [`${at.sheet}${at.name}`] : [];
@@ -235,15 +235,17 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
             : { list: 'imposed', name }),
         });
   };
-  // A transistor with a known source and a stated gm/ID gives the voltage of its gate.
-  const given = new Set(
-    lines.flatMap(({ lv, line }) => {
+  // A loop gives the voltage of a gate that it drives, and so does a transistor with a known source and
+  // a stated gm/ID.
+  const given = new Set([
+    ...all.driven,
+    ...lines.flatMap(({ lv, line }) => {
       const on = all.placed.get(lv);
       const isPoint = (q: string): boolean => isOfPoint(q) && q !== 'L' && !BRANCH.has(q);
       const hasPoint = Object.keys(line.states).some((q) => line.states[q] && isPoint(q));
       return on && hasPoint && !under.has(nodeId(on.s)) ? [on.g] : [];
     }),
-  );
+  ]);
   addNodes('fed');
   addNodes('gates', (w) => !given.has(w));
   addEach('id');

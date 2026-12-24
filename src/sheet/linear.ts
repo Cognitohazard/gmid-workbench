@@ -201,11 +201,15 @@ export function normalize(
   }
 }
 
-/** The polynomial an expression stands for, or one opaque factor spelling the source when the
- *  parser refuses it. */
-export function normalizeSrc(src: string, resolve: Resolver): Poly {
+/** The polynomial an expression stands for (see normalize), or one opaque factor spelling the source
+ *  when the parser refuses it. */
+export function normalizeSrc(
+  src: string,
+  resolve: Resolver,
+  signOf?: (name: string) => 1 | -1 | undefined,
+): Poly {
   const node = parseExpr(src);
-  return node ? normalize(node, resolve) : atomPoly(`src(${src.replace(/\s+/g, '')})`);
+  return node ? normalize(node, resolve, signOf) : atomPoly(`src(${src.replace(/\s+/g, '')})`);
 }
 
 /** Whether a polynomial is linear in atoms the caller resolved: every monomial is the constant or

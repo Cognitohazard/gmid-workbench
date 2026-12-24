@@ -99,6 +99,12 @@ export const placeOfValue = (
     ? { sheet: parent.path, list: 'blocks', name: member.name, key: name }
     : { sheet: path, list: 'params', name, key: 'value' };
 
+/** Whether an unknown is a voltage of a transistor that is never negative while it conducts. */
+const isPositive = (id: string): boolean => {
+  const { kind, name } = partsOf(id);
+  return kind === 'device' && (name === 'vgs' || name === 'vds');
+};
+
 /** What the unknowns of one placement of a transistor start with. */
 const placementId = ({ at }: FlatDevice, i: number): string =>
   i ? `d:${at.path.slice(0, -PATH_SEP.length)}[${i}]${PATH_SEP}` : `d:${at.path}`;
@@ -135,6 +141,8 @@ export class Relations {
   readonly points = new Set<string>();
   /** The nodes of the circuit by their names there. Empty for a sheet that is no circuit. */
   readonly nodes = new Map<string, CircuitNode>();
+  /** The nodes that a loop outside the sheet drives. */
+  readonly driven: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
   readonly tree: SheetTree;
@@ -142,6 +150,7 @@ export class Relations {
 
   constructor(sheet: LinedSheet) {
     this.tree = treeOf(sheet);
+    this.driven = new Set(Object.values(sheet.feedback ?? {}));
     const levels = [...this.tree.levels.values()];
     for (const lv of levels) this.values(lv);
     for (const lv of levels) if (!isLine(lv.at)) this.required(lv, lv.at);
@@ -161,8 +170,11 @@ export class Relations {
       const lv = this.tree.levels.get(at);
       if (kind === 'device' && lv) this.quantity(lv, name);
     }
-    const form = normalizeSrc(expr, (name) =>
-      Object.hasOwn(binds, name) ? atomPoly(binds[name]) : undefined,
+    const form = normalizeSrc(
+      expr,
+      (name) => (Object.hasOwn(binds, name) ? atomPoly(binds[name]) : undefined),
+      // The size of a gate or a drain voltage is that voltage, because the transistor conducts.
+      (name) => (Object.hasOwn(binds, name) && isPositive(binds[name]) ? 1 : undefined),
     );
     return { reads: ids, form, said: { expr, binds } };
   }

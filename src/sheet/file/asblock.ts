@@ -4,8 +4,7 @@
 
 import type { LinedSheet } from '../lines';
 import { GROUND, PROVIDE_SEP } from '../types';
-import { expressionsOf, type Expression, type FileSheet, type FileSized } from './form';
-import { MISMATCH, type Sized } from './mismatch';
+import { expressionsOf, type Expression, type FileSheet } from './form';
 import { nodeOfVoltage, reads, withDots } from './names';
 import { inParent, linesInParent } from './read';
 
@@ -24,8 +23,6 @@ export interface BlockSheet {
   /** The values that only the voltage or the current at a port reads. They count where the sheet is
    *  used alone, so a parent has none to set. */
   readonly atPort: ReadonlyMap<string, AtPort>;
-  /** The transistors whose mismatch a parent can read, with what the sheet states of each. */
-  readonly sized: readonly Sized[];
   /** The sheet as a part of the circuit of its parent. */
   readonly lines?: LinedSheet;
 }
@@ -40,10 +37,6 @@ export function asBlock(file: FileSheet, own: string): BlockSheet {
       ),
     params: new Set(file.params?.map((p) => p.name)),
     atPort: valuesAtPorts(file),
-    sized: (file.transistors ?? []).filter(
-      (t): t is FileSized & Sized =>
-        t.placed === undefined && MISMATCH.every((q) => provides.has(`${t.name}.${q}`)),
-    ),
     lines: linesInParent(file),
   };
 }

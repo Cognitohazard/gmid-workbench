@@ -347,19 +347,49 @@ function isAtPorts(expr: string, ports: readonly string[]): boolean {
 
 /**
  * A sheet as a part of the sheet that uses it as a block. The marked parts of its test bench are not
- * there, and neither are the voltages of its ports and what it says of the design as a whole, because
- * the sheet around it states these.
+ * there, and neither is an equation or a requirement that reads them. A value that reads them is open,
+ * so that the sheet around it can set it. That sheet also states the voltages of the ports, and what
+ * holds for the design as a whole.
  */
 export function inParent(file: FileSheet): FileSheet {
   const { feedback: _, goal: __, sigmas: ___, ...rest } = file;
   const { ports = [], imposed = {}, required = {}, elements, transistors, blocks } = rest;
+  const parts = [...(elements ?? []), ...(transistors ?? []), ...(blocks ?? [])];
+  const bench = new Set(parts.filter((part) => part.testbench).map((part) => part.name));
   const stays = (part: { testbench?: boolean }): boolean => !part.testbench;
+
+  let equations = rest.equations ?? [];
+  /** The equations that aren't there. Another one can read them. */
+  const without = new Set<string>();
+  /** Whether each of the expressions says the same without the test bench. */
+  const isInside = (...expressions: (Expression | undefined)[]): boolean => {
+    let isOutside = false;
+    for (const e of expressions)
+      withReads(String(e ?? ''), (name, of) => {
+        isOutside ||= of === 'part' ? bench.has(name) : of === 'value' && without.has(name);
+        return name;
+      });
+    return !isOutside;
+  };
+  for (let before = -1; before !== equations.length;) {
+    before = equations.length;
+    equations = equations.filter((e) => isInside(e.expr) || !without.add(e.name));
+  }
+  const only = (all: Readonly<Record<string, Expression>>, isIn: (left: string) => boolean) =>
+    Object.fromEntries(
+      Object.entries(all).filter(([left, value]) => isIn(left) && isInside(left, value)),
+    );
   return {
     ...rest,
-    imposed: Object.fromEntries(Object.entries(imposed).filter(([node]) => !ports.includes(node))),
-    required: Object.fromEntries(
-      Object.entries(required).filter(([left]) => !isAtPorts(left, ports)),
-    ),
+    params: rest.params?.map((p) => {
+      if (isInside(p.value)) return p;
+      const { value: _value, ...open } = p;
+      return open;
+    }),
+    imposed: only(imposed, (node) => !ports.includes(node)),
+    required: only(required, (left) => !isAtPorts(left, ports)),
+    equations,
+    checks: rest.checks?.filter((c) => isInside(c.lhs, c.rhs)),
     elements: elements?.filter(stays) ?? [],
     transistors: transistors?.filter(stays) ?? [],
     blocks: blocks?.filter(stays) ?? [],
@@ -406,15 +436,17 @@ function linesOfFile(
       return [name, said(value)];
     });
 
+  const noValue = (says: string, place: Place): void =>
+    void notYet.push({
+      ...place,
+      message: `${says} has no value, and the tool does not find it yet.`,
+    });
+
+  /** Whether a value is open. One that is there and wrong is a finding, and not open. */
+  const isOpen = (p: FileParam): boolean => !Object.hasOwn(at(p).written, 'value');
   const valueLine = (p: FileParam): LinedVar => {
-    // A value that is there and wrong is a finding, and not open.
-    const isOpen = !Object.hasOwn(at(p).written, 'value');
-    if (isOpen) {
-      const message = `${at(p).says} has no value, and the tool does not find it yet.`;
-      notYet.push({ ...keyOf(at(p), 'value'), message });
-    }
     const [stated] = line<Partial<LinedVar>, FileParam>(p, IN_LINES.param);
-    return { value: NaN, ...stated, ...(isOpen ? { open: true } : {}) } as LinedVar;
+    return { value: NaN, ...stated, ...(isOpen(p) ? { open: true } : {}) } as LinedVar;
   };
 
   const axisOf = (p: FileParam): SheetAxis[] => {
@@ -500,6 +532,10 @@ function linesOfFile(
   const sheetLines = (whole: FileSheet, isBlock = false): LinedSheet => {
     const sheet = isBlock ? inParent(whole) : whole;
     entries.set(sheet, at(whole));
+    sheet.params?.forEach((p, i) => {
+      const of = at(whole.params![i]);
+      entries.set(p, p === whole.params![i] ? of : { ...of, written: { ...p } });
+    });
     const { params = [], equations = [], checks = [], blocks = [], elements = [] } = sheet;
     const [rest] = line<LinedSheet, FileSheet>(sheet, IN_LINES.sheet);
     const levels = expressions(sheet, 'imposed', sheet.imposed);
@@ -520,8 +556,12 @@ function linesOfFile(
       const [rest] = line<LinedBlock, FileBlock>(b, IN_LINES.block);
       const passed = b.params && Object.fromEntries(expressions(b, 'params', b.params));
       const doc = b.ref === undefined ? undefined : copies.get(b.ref);
+      for (const { name, open } of doc?.params ?? [])
+        if (open && !Object.hasOwn(b.params ?? {}, name))
+          noValue(`${name} of ${at(b).says}`, keyOf(at(b), 'params', name));
       return { ...rest, at: i, ...(passed ? { params: passed } : {}), ...(doc ? { doc } : {}) };
     });
+    if (!isBlock) for (const p of params.filter(isOpen)) noValue(at(p).says, keyOf(at(p), 'value'));
     const transistors = sizedOf(sheet.transistors ?? []).map(([t, seconds], i) =>
       transistorLine(t, seconds, blocks.length + i),
     );

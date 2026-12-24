@@ -5,9 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { standardProblems } from '../describe';
 import { SheetTree, treeOf } from '../structure';
 import { MAX_BLOCK_DEPTH } from '../types';
+import { countStatements } from '../count';
 import { EXAMPLES, example, numbersFrom } from './file.fixtures';
 import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
-import { placeOf, readSheet, readText, type FileRead } from './read';
+import { entryOf, placeOf, readSheet, readText, type FileRead } from './read';
 import { writeSheet } from './write';
 
 /** A small sheet with one transistor of each kind of entry that a test changes. */
@@ -52,8 +53,7 @@ describe('the examples', () => {
     expect(ways(ota.notYet)).toEqual(['headroom', 'required/V(out)']);
     const twoStage = readText(EXAMPLES['two-stage-ota']);
     expect(twoStage.findings).toEqual([]);
-    const first = 'sheets/0/sheet';
-    expect(ways(twoStage.notYet).sort()).toEqual(['required/V(out)', `${first}/params/4/value`]);
+    expect(ways(twoStage.notYet).sort()).toEqual(['required/V(out)']);
   });
 
   it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
@@ -193,6 +193,41 @@ describe('the lines of a file', () => {
     expect(rest).not.toHaveProperty('feedback');
     expect(ways(notYet).filter((way) => /goal|sigmas/.test(way))).toEqual([]);
     expect(linesOfSheet(small({ elements: inner.elements })).elements).toHaveLength(2);
+  });
+
+  it('leaves out of a block what reads its test bench, and opens the values that do', () => {
+    const inner = {
+      params: [
+        { name: 'W1', owner: 'spec', value: 'bias.W' },
+        { name: 'W2', owner: 'choice', value: 2e-6 },
+      ],
+      required: { 'V(x)': 'bias.vgs', 'M1.id': 'ratio*2' },
+      equations: [
+        { name: 'ratio', expr: 'M1.W/bias.W' },
+        { name: 'twice', expr: '2*ratio' },
+        { name: 'A0', expr: 'M1.gm/M1.gds' },
+      ],
+      checks: [
+        { id: 'a', kind: 'critical', lhs: 'twice', op: '<=', rhs: 3 },
+        { id: 'b', kind: 'critical', lhs: 'A0', op: '>=', rhs: 20 },
+      ],
+      transistors: [
+        { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, W: 'W1' },
+        { name: 'bias', type: 'n', d: 'in', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, testbench: true },
+      ],
+    } as const;
+    const read = (params: object) =>
+      readSheet(small({ blocks: [{ name: 'a', ref: 'a', params }], sheets: [copy('a', inner)] }));
+    const { doc } = read({}).lines!.blocks[0];
+    expect(doc!.params.map((p) => [p.name, p.value, p.open])).toEqual([
+      ['W1', NaN, true],
+      ['W2', 2e-6, undefined],
+    ]);
+    expect(doc!.required).toBeUndefined();
+    expect(doc!.equations.map((e) => e.name)).toEqual(['A0']);
+    expect(doc!.checks.map((c) => c.id)).toEqual(['b']);
+    expect(ways(read({}).notYet)).toEqual(['blocks/0/params/W1']);
+    expect(ways(read({ W1: 1e-6 }).notYet)).toEqual([]);
   });
 
   it('says of a sheet without a node that it is not a circuit', () => {
@@ -641,6 +676,12 @@ describe('a damaged file', () => {
         expect(placeOf(text, f).to).toBeGreaterThan(0);
       }
       expect(!!read.lines || read.findings.length > 0).toBe(true);
+      if (read.lines) {
+        const { tooMany, left, noRange } = countStatements(read.lines);
+        const places = [...tooMany.flatMap((t) => t.statements), ...left.map((l) => l.at)];
+        for (const at of [...places, ...noRange])
+          expect(entryOf(read.file!, at), JSON.stringify(at)).toBeDefined();
+      }
       if (read.file) expect(readText(writeSheet(read.file)).file).toEqual(read.file);
       expect(() => readSheet(sheet)).not.toThrow();
     }
