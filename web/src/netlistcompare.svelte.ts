@@ -102,7 +102,8 @@ export class NetlistCompare {
     return (
       this.file &&
       spiceCircuit(this.file.spice, this.circuit, (m) => ({
-        ...(spiceModelFacts(m) ?? this.#loaded(m)),
+        ...spiceModelFacts(m),
+        ...this.#loaded(m),
         ...said(m),
       }))
     );

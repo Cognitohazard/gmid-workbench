@@ -1,17 +1,13 @@
-// How the export calls each open process, held against the deck builder the tables are generated
-// with (tools/gmid_decks.py): the same transistor card, in the same units, and the same lines that
-// load the models at a corner. The builder's card goes on with the drain and source areas its tables
-// are made with, which the export leaves out. The builder's self-test asserts its cards and its source states its
-// model lines; both are read from the file here, so the two cannot drift apart unnoticed.
+// How the export calls each open process: the transistor card with its units, the lines that load the
+// models at a corner, and what the model names of the process stand for.
 
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   channelInName,
   processOfModel,
   sameSpiceTransistor,
   spiceModelFacts,
+  spiceModelLines,
   spiceProcessCard,
   spiceProcessOf,
 } from './spiceprocess';
@@ -19,61 +15,35 @@ import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from '
 import { resolveSheetRefs, runSheet } from './index';
 import { atHalfMicron, REFS, table } from './library.fixtures';
 
-const DECKS = readFileSync(
-  fileURLToPath(new URL('../../tools/gmid_decks.py', import.meta.url)),
-  'utf8',
-);
+describe('the open processes', () => {
+  const at = ['d', 'g', '0', 'b'] as const;
 
-describe('the process forms match the deck builder', () => {
-  it('names the processes the generator stamps in a table’s # pdk: header', () => {
-    for (const name of ['sky130', 'gf180mcu']) {
-      expect(DECKS).toContain(`name="${name}"`);
-      expect(spiceProcessOf(name)?.name).toBe(name);
-    }
-  });
-
-  it('writes the transistor card the builder’s self-test asserts, sky130 in bare microns', () => {
-    const sky = spiceProcessOf('sky130')!;
-    const card = spiceProcessCard(
-      sky,
-      'M1',
-      ['d', 'g', '0', 'b'],
-      'sky130_fd_pr__nfet_01v8',
-      1e-6,
-      0.15e-6,
-      1,
+  it('write a transistor of sky130 in bare microns, and one of gf180mcu in microns with a u', () => {
+    const [sky, gf] = [spiceProcessOf('sky130')!, spiceProcessOf('gf180mcu')!];
+    expect(
+      spiceProcessCard(sky.card, 'M1', at, 'sky130_fd_pr__nfet_01v8', 1e-6, 0.15e-6, 1).join(' '),
+    ).toBe('XM1 d g 0 b sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1 m=1');
+    expect(spiceProcessCard(gf.card, 'M1', at, 'nfet_03v3', 10e-6, 0.28e-6, 4).join(' ')).toBe(
+      'XM1 d g 0 b nfet_03v3 L=0.28u W=10u nf=1 m=4',
     );
-    expect(card.join(' ')).toBe('XM1 d g 0 b sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1 m=1');
-    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')} ad=`);
   });
 
-  it('writes the transistor card the builder’s self-test asserts, gf180mcu in u-suffixed microns', () => {
-    const gf = spiceProcessOf('gf180mcu')!;
-    const card = spiceProcessCard(gf, 'M1', ['d', 'g', '0', 'b'], 'nfet_03v3', 10e-6, 0.28e-6, 1);
-    expect(card.join(' ')).toBe('XM1 d g 0 b nfet_03v3 L=0.28u W=10u nf=1 m=1');
-    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')} ad=`);
-  });
-
-  it('loads the models with the lines the builder writes, under the same directory', () => {
-    // The builder's model directories, relative to its PDK_ROOT.
-    const dir = (v: string): string =>
-      DECKS.match(new RegExp(`${v} = f"\\{_PDK_ROOT\\}/([^"]+)"`))![1];
+  it('load their models at each of their corners', () => {
     const sky = spiceProcessOf('sky130')!;
-    expect(dir('_SKY_NG')).toBe(`${sky.variant}/libs.tech/ngspice`);
-    // Each line, with the directory and the corner put back as the builder's template spells them.
-    const template = (line: string, ng: string, corner: string): string =>
-      line
-        .replace(`${ng}`, ng === dir('_SKY_NG') ? '{_SKY_NG}' : '{_GF_NG}')
-        .replace(` ${corner}`, ' {c}')
-        .replace(`/${corner}.`, '/{c}.');
-    const [mm, pr, inc] = sky.library('tt');
-    expect([mm, pr]).toEqual(['.param mc_mm_switch=0', '.param mc_pr_switch=0']);
-    expect(DECKS).toContain('pre_params=("mc_mm_switch=0", "mc_pr_switch=0")');
-    expect(DECKS).toContain(`f"${template(inc, dir('_SKY_NG'), 'tt')}"`);
-    const gf = spiceProcessOf('gf180mcu')!;
-    expect(dir('_GF_NG')).toBe(`${gf.variant}/libs.tech/ngspice`);
-    for (const line of gf.library('typical'))
-      expect(DECKS).toContain(`f"${template(line, dir('_GF_NG'), 'typical')}"`);
+    expect(sky.corners).toEqual(['tt', 'ss', 'ff', 'sf', 'fs']);
+    for (const corner of sky.corners)
+      expect(spiceModelLines(sky, corner)).toEqual([
+        '.param mc_mm_switch=0',
+        '.param mc_pr_switch=0',
+        `.include sky130A/libs.tech/ngspice/corners/${corner}.spice`,
+      ]);
+    const gf = spiceProcessOf('gf180mcuC')!;
+    expect(gf.corners).toEqual(['typical', 'ss', 'ff', 'sf', 'fs']);
+    for (const corner of gf.corners)
+      expect(spiceModelLines(gf, corner)).toEqual([
+        '.include gf180mcuC/libs.tech/ngspice/design.ngspice',
+        `.lib 'gf180mcuC/libs.tech/ngspice/sm141064.ngspice' ${corner}`,
+      ]);
   });
 
   it('reads a variant from the header, and knows no other process', () => {

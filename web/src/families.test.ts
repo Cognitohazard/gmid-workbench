@@ -2,7 +2,14 @@
 
 import { deviceUidFrom, type DeviceTable } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
-import { benchDevices, bindingOfDevice, deviceLookup, listedBinding } from './families';
+import {
+  benchDevices,
+  bindingOfDevice,
+  deviceLookup,
+  deviceOfModel,
+  listedBinding,
+  modelFactsOf,
+} from './families';
 
 function table(device: string, pdk?: string, type?: 'n' | 'p'): DeviceTable {
   return {
@@ -47,4 +54,20 @@ describe('the device that a sheet names', () => {
     expect(listedBinding(named('pch'), deviceOf)).toBe(named('pch'));
     expect(listedBinding('', deviceOf)).toBe('');
   });
+});
+
+it('is found by the model that one of its tables states for a netlist, and gives its unit', () => {
+  const line = 'X1 d g s b nch_lvt_mac l=30n w=1u nf=1 multi=1';
+  const [tt, ss] = [table('nch_lvt', 'fab', 'n'), table('nch_lvt', 'fab', 'n')];
+  const stated = {
+    ...ss,
+    id: { device: 'nch_lvt', corner: 'ss', temp: 27 },
+    meta: { ...ss.meta, extra: { 'netlist-device': line } },
+  };
+  const devices = benchDevices([tt, stated], {});
+  expect(devices).toHaveLength(1);
+  for (const model of ['nch_lvt', 'NCH_lvt_mac'])
+    expect(deviceOfModel(devices, model)?.device).toBe('nch_lvt');
+  expect(deviceOfModel(devices, 'nch_mac')).toBeUndefined();
+  expect(modelFactsOf(devices[0])).toMatchObject({ polarity: 'n', unit: 1, copies: 'multi' });
 });

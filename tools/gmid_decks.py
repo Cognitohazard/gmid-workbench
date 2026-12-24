@@ -47,6 +47,7 @@ draws them (``Pdk.drain_um``).
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable
@@ -164,8 +165,8 @@ class Pdk:
     """A PDK's deck recipe."""
 
     name: str
-    corner_lines: Callable[[str], list[str]]   # corner -> directive lines that load its models
-    pre_params: tuple = ()                      # `.param` lines emitted before the corner load
+    corners: tuple                              # the corners its models load at
+    models: tuple                               # the lines that load them, at `{corner}`
     is_subckt: bool = True                      # True: X-instance + @<prefix>.xm1.<internal>; False: bare M1
     internal: Callable[[str], str] = lambda subckt: f"m{subckt}"   # internal device name from subckt
     si_units: bool = False                      # False: L/W bare microns (sky130); True: SI, `u`-suffixed (gf180/IHP)
@@ -175,6 +176,12 @@ class Pdk:
     # diffusion: the shortest one that the layout generator of the PDK draws with one row of
     # contacts. The junction capacitance follows from it.
     drain_um: float = 0.0
+
+    def corner_lines(self, corner: str) -> list[str]:
+        """The lines that load the models at ``corner``."""
+        if corner not in self.corners:
+            raise ValueError(f"{self.name} has no corner {corner!r}: {', '.join(self.corners)}")
+        return [line.replace("{corner}", corner) for line in self.models]
 
 
 def diffusion(pdk: Pdk, W_um: float, nf: int) -> str:
@@ -250,8 +257,7 @@ def build_deck(
     lines = [f"* {pdk.name} {subckt} gm/ID  corner={corner} L={L_um}u W={W_um}u "
              f"vsb={vsb} temp={temp} ({'NMOS' if dev_type == 'n' else 'PMOS'})"]
     lines += list(pdk.extra_head)
-    lines += [f".param {p}" for p in pdk.pre_params]
-    lines += list(pdk.corner_lines(corner))
+    lines += pdk.corner_lines(corner)
     # Always stated, 27 C included: the deck then says the temperature it was run at rather than
     # leaving it to the simulator's default.
     lines.append(f".temp {_g(temp)}")
@@ -320,36 +326,34 @@ def _g(x: float) -> str:
 # repo-local `.pdk/` (two levels up from this file) used during development.
 _DEFAULT_PDK_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".pdk")
 _PDK_ROOT = os.environ.get("PDK_ROOT", _DEFAULT_PDK_ROOT)
-_SKY_NG = f"{_PDK_ROOT}/sky130A/libs.tech/ngspice"
-_GF_NG = f"{_PDK_ROOT}/gf180mcuD/libs.tech/ngspice"
 
-SKY130 = Pdk(
-    name="sky130",
-    corner_lines=lambda c: [f".include {_SKY_NG}/corners/{c}.spice"],
-    pre_params=("mc_mm_switch=0", "mc_pr_switch=0"),
-    is_subckt=True,
-    si_units=False,
-    drain_um=0.29,
-)
+# The names, corners, units and model lines of the open processes, which the netlist export of the
+# app reads too (src/sheet/spiceprocess.ts says what each value is).
+_PROCESSES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "src", "sheet", "processes.json")
 
-GF180 = Pdk(
-    name="gf180mcu",
-    # design.ngspice sets the model-selection switches (fnoicor, sw_stat_*, skews) the
-    # corner cards assume are already defined; include it before the sectioned corner .lib.
-    corner_lines=lambda c: [f".include {_GF_NG}/design.ngspice",
-                            f".lib '{_GF_NG}/sm141064.ngspice' {c}"],
-    is_subckt=True,
-    internal=lambda _subckt: "m0",   # gf180 wrapper's inner BSIM device is literally m0
-    si_units=True,                   # gf180 subckts take L/W in METERS -> use `u`
-    drain_um=0.44,
-)
+
+def open_process(name: str, **own) -> Pdk:
+    """The recipe of an open process from the shared file, with what only a sweep needs in ``own``."""
+    with open(_PROCESSES, encoding="utf-8") as f:
+        p = next(p for p in json.load(f) if p["name"] == name)
+    models = f"{_PDK_ROOT}/{p['dir'].replace('{variant}', p['nominal'])}"
+    return Pdk(name=name, corners=tuple(p["corners"]), si_units=p["unit"] == 1,
+               models=tuple(line.replace("{dir}", models) for line in p["models"]), **own)
+
+
+SKY130 = open_process("sky130", drain_um=0.29)
+
+# The inner BSIM device of the gf180 wrapper is literally m0.
+GF180 = open_process("gf180mcu", internal=lambda _subckt: "m0", drain_um=0.44)
 
 
 def _selftest() -> None:
+    sky, gf = (f"{_PDK_ROOT}/{v}/libs.tech/ngspice" for v in ("sky130A", "gf180mcuD"))
     # sky130 NMOS: positive sweep, bulk -vsb, hierarchical save, .include corner, bare microns.
     d = build_deck(SKY130, subckt="sky130_fd_pr__nfet_01v8", dev_type="n", vdd=1.8,
                    corner="tt", L_um=0.15, W_um=1.0, vsb=0.6)
-    assert ".param mc_mm_switch=0" in d and f".include {_SKY_NG}/corners/tt.spice" in d
+    assert ".param mc_mm_switch=0" in d and f".include {sky}/corners/tt.spice" in d
     assert "vb b 0 -0.6" in d
     assert "XM1 d g 0 b sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1 ad=0.29 pd=2.58 as=0.29 ps=2.58\n" in d   # bare microns
     assert ".dc vg 0 1.8 0.025 vd 0 1.8 0.15" in d
@@ -361,8 +365,8 @@ def _selftest() -> None:
     # gf180: sectioned .lib, SI units (u-suffixed), internal m0, sw_stat switches.
     g = build_deck(GF180, subckt="nfet_03v3", dev_type="n", vdd=3.3, corner="typical",
                    L_um=0.28, W_um=10.0, vsb=0.0)
-    assert f".include {_GF_NG}/design.ngspice" in g
-    assert f".lib '{_GF_NG}/sm141064.ngspice' typical" in g
+    assert f".include {gf}/design.ngspice" in g
+    assert f".lib '{gf}/sm141064.ngspice' typical" in g
     assert "XM1 d g 0 b nfet_03v3 L=0.28u W=10u nf=1 ad=4.4p pd=20.88u as=4.4p ps=20.88u\n" in g   # SI
     assert "@m.xm1.m0[gm]" in g                                      # gf180 inner device m0
     assert ".dc vg 0 3.3 0.025 vd 0 3.3 0.15" in g

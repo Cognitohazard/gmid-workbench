@@ -7,7 +7,6 @@
 // second definition of a device — only of how this app addresses one.
 
 import {
-  axisSpan,
   dimensionName,
   extraScalar,
   deviceIdentityOf,
@@ -15,6 +14,8 @@ import {
   deviceUidOf,
   spiceProcessOf,
   groupDevices,
+  tableLines,
+  tableModelFacts,
   pdkOf,
   type CharacterizedDevice,
   type ConditionDimension,
@@ -171,19 +172,22 @@ export const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
 export const devicePdk = (f: CharacterizedDevice): string =>
   f.conditions[0] ? pdkOf(f.conditions[0]) : '';
 
-/** What the tables of a device say of the model of a netlist that it was characterized from. */
-export function modelFactsOf(f: CharacterizedDevice): SpiceModelFacts {
-  const [polarity, table] = [channelOf(f), f.nominal ?? f.conditions[0]];
-  const lengths = table && axisSpan(table, 'l');
-  return { kind: 'mos', ...(polarity ? { polarity } : {}), ...(lengths ? { lengths } : {}) };
-}
+/** What the tables of a device say of the model of a netlist that it was characterized from. The
+ *  nominal table wins over the others. */
+export const modelFactsOf = (f: CharacterizedDevice): SpiceModelFacts =>
+  Object.assign({}, ...[...f.conditions, ...(f.nominal ? [f.nominal] : [])].map(tableModelFacts));
 
-/** The devices with this SPICE model name. */
+/** The devices with this SPICE model name: the one that a table of the device states for a netlist, or
+ *  the name of the device. */
 const devicesNamed = (
   devices: readonly CharacterizedDevice[],
   model: string,
 ): readonly CharacterizedDevice[] =>
-  devices.filter((f) => spiceModelName(f.device).toLowerCase() === model.toLowerCase());
+  devices.filter((f) =>
+    [spiceModelName(f.device), ...f.conditions.map((t) => tableLines(t).transistor?.model)].some(
+      (name) => name?.toLowerCase() === model.toLowerCase(),
+    ),
+  );
 
 /** The loaded device with the name of a model, as this app writes that name into a netlist too. Of
  *  several with one name, it is the one of `process`, and otherwise none is chosen. */

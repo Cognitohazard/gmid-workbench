@@ -59,6 +59,8 @@ Keys the importer interprets:
 | `ABETA` | Pelgrom current-factor coefficient of a matched pair, σ(Δβ/β)·√(W·L) | number, m | — |
 | `FCO` | 1/f (flicker) noise corner frequency | number, Hz | — |
 | `EF` | Slope of the flicker noise along frequency: `S(f) = sfl/f^EF` | number above 0 | 1, and each result that reads the slope says so |
+| `netlist-device` | How the process writes this transistor in a netlist, see [Lines for a netlist](#lines-for-a-netlist) | one transistor line | the form of the process in `pdk` if that is sky130 or gf180mcu, else a generic `M` card |
+| `netlist-models` | The line that loads the models at the corner of this table, see [Lines for a netlist](#lines-for-a-netlist) | one `.lib` or `.include` line | the library of the process in `pdk` if that is sky130 or gf180mcu, else no models, and the netlist says so |
 
 Polarity is honored **only** from this explicit declaration — it is never inferred
 from the device name or sniffed from data signs. An unrecognized polarity value
@@ -86,6 +88,47 @@ unknown sign convention — no device is sized from a table whose `polarity` lin
 be read. The others are information. Where another line of the file gave the same field a
 value, nothing goes unread and the finding is information. Numbers are plain SI values:
 `1e-6`, not `1u`.
+
+### Lines for a netlist
+
+The tool writes a sized design as an ngspice netlist. It has the form of a transistor and the models line
+for sky130 and gf180mcu. A table of any other process can state both in two lines:
+
+```
+# netlist-device: X1 d g s b nch_lvt_mac l=30n w=1u nf=1 multi=1
+# netlist-models: .lib '/pdk/models/top.l' tt
+```
+
+**The transistor line** is one transistor as the process writes it. Copy it from a netlist of your
+schematic editor. Its numbers are only an example, and the netlist has the sizes of the design in their
+place. The tool reads these facts from the line:
+
+- The first letter. `X` calls a subcircuit, and `M` is a transistor of the simulator itself.
+- The model name. It can differ from `# device:`.
+- Four nodes, in the order drain, gate, source, body.
+- The parameters `l` and `w`, and `nf` or `ng` for the fingers if the line has one. Letter case has no
+  effect. The netlist writes one finger.
+- The parameter that counts copies in parallel, `m` or `multi`. If the line has both, or none, the netlist
+  uses `m`.
+- The unit of the sizes. A number with a suffix or an exponent, such as `30n` or `3e-8`, is in metres. A
+  number without them is in metres or in microns, whichever puts it inside the lengths of the table.
+  The netlist then writes bare microns, or microns with the suffix `u` for a process in metres.
+
+The netlist leaves out every other parameter, such as `sa` or `nrd`, because the layout sets it. A comment
+in the netlist names them.
+
+**The models line** loads the models at the corner of this table. Each table file is for one corner, so
+each has its own line. The netlist has the line as it stands in the table, and it writes a line that
+several tables share only once. If your process needs more than one line, put them in a file and include
+that file. The line holds a path on your computer, so remove it before you share the table.
+
+A table that has these lines uses them, also when its `# pdk:` is sky130 or gf180mcu. If only some tables
+of a design have them, each transistor is written as its own table says, and a comment names the
+transistors whose table has no line. QA warns about a line that cannot be read, with the reason (rule
+`unreadable-header`), and the netlist is written without that line.
+
+When the tool reads a netlist, it finds the table by the model name in the transistor line too. It then
+reads the sizes in the unit of that line, and the copies from its parameter.
 
 **Strict-superset rule:** any other `# key: value` line (for example `# mostab: 0.1`,
 `# license: …`, `# source: …`) is preserved verbatim through import, under its
