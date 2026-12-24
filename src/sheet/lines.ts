@@ -386,6 +386,10 @@ export function coveredBy(
 export const inNamesOfSheet = (line: TransistorLine): boolean =>
   line.name !== '' && line.block === undefined;
 
+/** Whether the circuit gives what the line of a transistor leaves out. */
+export const isOpenLine = (line: TransistorLine): boolean =>
+  inNamesOfSheet(line) && BINDABLE.filter((k) => line.states[k] !== undefined).length < 2;
+
 /** The transistor of a member: the line, or the own transistor of the block's sheet. */
 export const transistorOf = (member: Member): TransistorLine | undefined => {
   const at = belowOf(member);

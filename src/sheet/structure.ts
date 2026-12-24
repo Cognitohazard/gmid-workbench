@@ -52,6 +52,7 @@ import {
   belowOf,
   inNamesOfSheet,
   isLine,
+  isOpenLine,
   isQuantity,
   passedTo,
   placeOf,
@@ -708,7 +709,9 @@ function algebra(b: Builder, lv: Level): void {
 function algebraOf(b: Builder, { algebra, open }: Relations): void {
   for (const { id, said: [how] = [] } of algebra) {
     const { kind, path, name } = partsOf(id);
-    const lv = b.levelAt(path)!;
+    const lv = b.levelAt(path);
+    // The check of the sheet refuses a name with a dot in it, and no expression can read one.
+    if (!lv) continue;
     const about = `${path}${name}`;
     const reads = how ? b.bound(b.levelAt(how.at)!, how.expr, how.post, name) : [];
     if (kind === 'equation') b.relation(id, 'equation', path, about, b.equation(lv, name), reads);
@@ -774,17 +777,13 @@ const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: stri
 const typedIn = (b: Builder, lv: Level, line: TransistorLine, k: string): Bound =>
   b.bound(levelOfGiven(b, lv, line, k), line.states[k]?.written, false);
 
-/** Whether the circuit gives what the line of a transistor leaves out. */
-const isOpen = (line: TransistorLine): boolean =>
-  inNamesOfSheet(line) && BINDABLE.filter((k) => line.states[k] !== undefined).length < 2;
-
 /** What places a transistor on its table. A line that states its current and its width is placed by the
  *  two. One that leaves out what places it is placed by its nodes or, where it states its width, by that
  *  width and its current. */
 function placingOf(line: TransistorLine): SizedLine['placed'] {
   const { states } = line;
   if (states.W === undefined || OP_SELECTORS.some((k) => states[k] !== undefined)) return 'point';
-  return isOpen(line) ? 'open' : states.id !== undefined ? 'size' : 'point';
+  return isOpenLine(line) ? 'open' : states.id !== undefined ? 'size' : 'point';
 }
 
 /**
@@ -820,7 +819,7 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
     b.assume.has('fixed-vds-lookups');
   const noVsb = b.assume.has('no-body-effect');
   const bias = [d('L'), ...(noVds ? [] : [d('vds')]), ...(noVsb ? [] : [d('vsb')])];
-  const byCircuit = wired !== undefined && isOpen(line);
+  const byCircuit = wired !== undefined && isOpenLine(line);
   if (byCircuit && selector === undefined)
     out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
   if (byCircuit && selector === undefined ? placed === 'open' : !typed.has('vgs'))
@@ -1131,7 +1130,7 @@ function saidOf(
 /** Whether Kirchhoff's current law gives the current of a transistor whose line leaves it out. The
  *  current of one that states its transconductance follows from its table. */
 const isAsked = (line: TransistorLine): boolean =>
-  isOpen(line) &&
+  isOpenLine(line) &&
   BINDABLE.every((k) => k === 'W' || !EXTENSIVES.has(k) || line.states[k] === undefined);
 
 /** The difference of two node voltages, as a relation reads it. */
@@ -1209,6 +1208,9 @@ function nodes(
     else if (rule) b.relations.push(rule);
   });
   if (netlist.open) searches(b, netlist.open, plan);
+  // The current of a component whose value can't be read has no number.
+  for (const { reads } of b.relations)
+    for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
 }
 
 /**
@@ -1239,7 +1241,7 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
     const how = said.get(matching.get(id) ?? '');
     const isNode = nodeOfName(name) !== undefined;
     b.unknown(id, 'param', path, `${path}${name}`, how !== undefined);
-    const own: LinedVar = b.levelAt(path)!.params.find((p) => p.name === name) ?? {
+    const own: LinedVar = b.levelAt(path)?.params.find((p) => p.name === name) ?? {
       name,
       unit: 'V',
       value: NaN,

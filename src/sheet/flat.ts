@@ -185,12 +185,16 @@ export interface FlatDevice {
 export const placedName = ({ name, wires }: FlatDevice, placement: number): string =>
   wires.length > 1 ? `${name}[${placement}]` : name;
 
-/** A voltage that a sheet imposes on a node (`levels`). */
-export interface FlatLevel {
+/** A node whose voltage comes from outside. */
+export interface FlatNode {
   readonly sheet: FlatSheet;
   /** The node as its sheet writes it, and as the flat circuit names it. */
   readonly written: string;
   readonly wire: string;
+}
+
+/** A voltage that a sheet imposes on a node (`levels`). */
+export interface FlatLevel extends FlatNode {
   readonly expr: unknown;
 }
 
@@ -220,6 +224,9 @@ export interface FlatCircuit {
   /** Those that name some of their four nodes and not all, by block path. */
   readonly halfWired: readonly string[];
   readonly levels: readonly FlatLevel[];
+  /** The nodes whose voltage the tool finds (`toFind`). The mark of a block at a port that the sheet
+   *  around it joins is left out, because that sheet sets the node. */
+  readonly toFind: readonly FlatNode[];
   readonly elements: readonly FlatElement[];
   readonly unsupported: readonly FlatUnknown[];
 }
@@ -316,13 +323,17 @@ function read(all: readonly Level[]): FlatCircuit {
   }
 
   const levels: FlatLevel[] = [];
+  const toFind: FlatNode[] = [];
   const elements: FlatElement[] = [];
   const unsupported: FlatUnknown[] = [];
   for (const sheet of sheets) {
-    const { doc, rename } = sheet;
+    const { at, doc, rename } = sheet;
     const held: unknown = doc.levels;
     for (const [w, expr] of Object.entries(isObject(held) ? held : {}))
       if (w !== GROUND && wireOk(w)) levels.push({ sheet, written: w, wire: rename(w), expr });
+    for (const w of doc.toFind ?? [])
+      if (wireOk(w) && rename(w) === `${prefixAt(at)}${w}`)
+        toFind.push({ sheet, written: w, wire: rename(w) });
     const idle = resistorsWithoutDcCurrent(doc);
     for (const e of Array.isArray(doc.elements) ? doc.elements : []) {
       if (!isObject(e) || !Array.isArray(e.between) || e.between.length !== 2) continue;
@@ -343,7 +354,7 @@ function read(all: readonly Level[]): FlatCircuit {
         nodes: [...new Set(Object.values(nodes).map(rename))],
       });
   }
-  return { sheets, devices, unwired, halfWired, levels, elements, unsupported };
+  return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
 }
 
 /**
@@ -382,7 +393,7 @@ export interface CircuitOfSheet extends Circuit {
 }
 
 export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
-  const { sheets, devices, elements, levels, unwired, halfWired } = flat;
+  const { sheets, devices, elements, levels, toFind, unwired, halfWired } = flat;
   const parts: Part[] = [];
   for (const device of devices)
     device.wires.forEach(({ d, g, s, b }, i) =>
@@ -395,10 +406,9 @@ export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
       between: [from, to],
     });
   const open = sheets.flatMap((s) => s.open);
-  const toFind = sheets.flatMap(({ doc, rename }) => (doc.toFind ?? []).map(rename));
   return {
     parts,
-    ports: [...portsOf(sheets[0]), ...open, ...levels.map((l) => l.wire), ...toFind],
+    ports: [...portsOf(sheets[0]), ...open, ...[...levels, ...toFind].map((n) => n.wire)],
     undrawn: [...unwired, ...halfWired],
   };
 }

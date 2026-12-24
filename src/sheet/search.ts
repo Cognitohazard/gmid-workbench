@@ -1553,7 +1553,7 @@ function ends(s: Searcher): { lo: Probe; hi: Probe; whole: boolean; stretch: Str
     if (lo.g === undefined && hi.g === undefined) {
       const tried: Probe[] = [];
       for (const part of s.parts) {
-        mid = s.probe(u.lo + (u.hi - u.lo) * part);
+        mid = s.probe(u.lo * (1 - part) + u.hi * part);
         if (!mid) return s.exhausted();
         if (mid.g !== undefined) break;
         tried.push(mid);

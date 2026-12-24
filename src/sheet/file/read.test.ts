@@ -6,7 +6,7 @@ import { standardProblems } from '../describe';
 import { SheetTree, treeOf } from '../structure';
 import { MAX_BLOCK_DEPTH } from '../types';
 import { countStatements } from '../count';
-import { EXAMPLES, example, numbersFrom } from './file.fixtures';
+import { damage, EXAMPLES, example, numbersFrom } from './file.fixtures';
 import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
 import { pathOf, placeOf, readSheet, readText, type FileRead } from './read';
 import { writeSheet } from './write';
@@ -663,34 +663,6 @@ describe('the text of a file', () => {
 
 describe('a damaged file', () => {
   const COUNT = 500;
-  type Holder = Record<string | number, unknown>;
-
-  /** Every object and list in some data. */
-  const holders = (x: unknown, out: Holder[] = []): Holder[] => {
-    if (typeof x === 'object' && x !== null) {
-      out.push(x as Holder);
-      for (const item of Object.values(x)) holders(item, out);
-    }
-    return out;
-  };
-  const VALUES = [
-    null,
-    '',
-    -1,
-    0,
-    1e300,
-    NaN,
-    true,
-    'a.b.c',
-    'V(',
-    '((',
-    [],
-    {},
-    [[]],
-    { name: 1 },
-    '__proto__',
-  ];
-  const KEYS = ['__proto__', 'constructor', 'toString', 'name', '0', '', 'V(x)', 'a__b'];
 
   it('gives a finding or a sheet, and never an exception, for a random change of the data', () => {
     const next = numbersFrom(1);
@@ -698,21 +670,7 @@ describe('a damaged file', () => {
     let found = 0;
     for (let i = 0; i < COUNT; i++) {
       const sheet = example(pick(['five-transistor-ota', 'two-stage-ota'] as const));
-      for (let n = 0; n < 1 + 2 * next(); n++) {
-        const holder = pick(holders(sheet));
-        const key = pick(Object.keys(holder));
-        const how = Array.isArray(holder) ? 0.8 * next() : next();
-        if (how < 0.4) holder[key] = structuredClone(pick(VALUES));
-        else if (how < 0.6) delete holder[key];
-        else if (how < 0.8) holder[key] = structuredClone(pick(holders(sheet)));
-        else
-          Object.defineProperty(holder, pick(KEYS), {
-            value: structuredClone(pick(VALUES)),
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
-      }
+      damage(sheet, next);
       const text = writeSheet(sheet);
       const read = readText(text);
       if (read.findings.length) found++;

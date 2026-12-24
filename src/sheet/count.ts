@@ -8,7 +8,7 @@
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { lineText, placeLine } from './describe';
-import type { GateOptions, Origin, StructureFinding } from './gate';
+import type { Counted, GateOptions, Origin, StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -143,8 +143,11 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   };
 }
 
+/** What the count tells the gate of the calculation of a sheet. */
+type CountedSheet = Pick<GateOptions, 'without'> & { readonly counted: Counted };
+
 /** What the count of a sheet finds, for the gate of its calculation. */
-export function countedIn(sheet: LinedSheet): Pick<GateOptions, 'counted' | 'without'> {
+export function countedIn(sheet: LinedSheet): CountedSheet {
   const { tooMany, left, found, choices, open, withheld } = countStatements(sheet);
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
@@ -166,7 +169,7 @@ const originOfPart = (part: string): Origin => {
 
 /** What stops the calculation of a sized design at another condition. A required voltage stays there where
  *  a loop keeps it, and moves where none does. Neither is calculated. */
-export function countedAtCondition(sheet: LinedSheet): ReturnType<typeof countedIn> {
+export function countedAtCondition(sheet: LinedSheet): CountedSheet {
   const all = new Relations(sheet);
   const required = all.statements.flatMap(({ at }) => (at?.list === 'required' ? [at] : []));
   return {

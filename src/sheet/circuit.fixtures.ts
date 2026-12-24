@@ -45,6 +45,7 @@ export function flatOf(
     unwired: [],
     halfWired: [],
     levels: [],
+    toFind: [],
     elements,
     unsupported: [],
   };

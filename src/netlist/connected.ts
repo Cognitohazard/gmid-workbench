@@ -42,6 +42,11 @@ export function outerNodes(
   return [...new Set(all.map(at))].filter((k) => k !== '0');
 }
 
+/** Whether a part does nothing because one node joins these terminals: the two ends of a component, or
+ *  the drain, the gate and the source of a transistor. */
+export const onOneNode = (terminals: readonly string[]): boolean =>
+  terminals.every((n) => n === terminals[0]);
+
 /** The parts of a circuit on the nodes that `at` gives. */
 export function connectedParts(
   { transistors, elements, others }: Pick<SpiceCircuit, 'transistors' | 'elements' | 'others'>,
@@ -58,7 +63,7 @@ export function connectedParts(
       const { name } = t;
       const [d, g, s, b] = [at(t.nodes.d), at(t.nodes.g), at(t.nodes.s), at(t.nodes.b)];
       if (isAbsent(t)) return [];
-      if (d === s && g === s) {
+      if (onOneNode([d, g, s])) {
         note(t, `${name} has its drain, gate and source on one node, so it is left out.`);
         return [];
       }
@@ -73,7 +78,7 @@ export function connectedParts(
     elements: elements.flatMap((e): CircuitElement[] => {
       const [a, b] = [at(e.between[0]), at(e.between[1])];
       if (isProbe(e) || isAbsent(e)) return [];
-      if (a === b) {
+      if (onOneNode([a, b])) {
         note(e, `${e.name} has both ends on one node, so it is left out.`);
         return [];
       }

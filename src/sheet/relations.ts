@@ -411,13 +411,9 @@ export class Relations {
       const form = add(voltage(w), voltage(first), -1);
       this.laws.push({ id: `f:${w}`, reads: [nodeId(w), nodeId(first)], form });
     }
-    for (const lv of levels)
-      for (const name of isLine(lv.at) ? [] : (lv.at.toFind ?? [])) {
-        const w = wireAt(lv, name);
-        // The sheet around a block sets the port that it joins.
-        if (this.nodes.get(w)?.sheet === lv.path)
-          this.toFind.set(w, { sheet: lv.path, list: 'imposed', name });
-      }
+    for (const { sheet, written, wire } of flatCircuit(levels).toFind)
+      if (this.nodes.has(wire))
+        this.toFind.set(wire, { sheet: sheet.at.path, list: 'imposed', name: written });
     /** The nodes that a statement gives as they are. */
     const stated = new Set([
       ...this.known.flatMap(({ reads }) => reads),
