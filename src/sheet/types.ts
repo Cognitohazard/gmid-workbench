@@ -1760,15 +1760,25 @@ export interface CheckResult {
   /** This is the check of the smallest width that the engine adds. Its left side is the width of the
    *  device, its right side the smallest width that its table gives, in metres. */
   minWidth?: true;
+  /** This is a least headroom that the sheet states. Its left side is the headroom of this transistor,
+   *  by its path from the sheet that holds the check: the least of the transistors that it covers, or
+   *  the first one whose headroom is not known. Both sides are voltages, as for a region. */
+  transistor?: string;
 }
 
-/** The margin of a check as text reads it: relative to its limit, and, for the check of a device's
- *  region requirement, the region and the margin in volts. */
+/** The margin of a check as text reads it: relative to its limit, and, for a check that compares
+ *  the headroom of a transistor (`region`, `transistor`), also the margin in volts. */
 export interface CheckMargin {
   marginPct: number;
   margin?: number;
   region?: Region;
+  transistor?: string;
 }
+
+/** The margin in volts of a check whose margin is read so, because both its sides are voltages of a
+ *  transistor. */
+export const voltsOf = (m: CheckMargin): number | undefined =>
+  m.region !== undefined || m.transistor !== undefined ? m.margin : undefined;
 
 /** A check by its tree key (treeCheckResults), with its margin. */
 export interface NamedMargin extends CheckMargin {
@@ -1778,7 +1788,9 @@ export interface NamedMargin extends CheckMargin {
 /** The margin of an outcome as text reads it. */
 export const marginOf = (c: CheckResult): CheckMargin => ({
   marginPct: c.marginPct,
-  ...(c.region ? { region: c.region, margin: c.margin } : {}),
+  ...(c.region ? { region: c.region } : {}),
+  ...(c.transistor !== undefined ? { transistor: c.transistor } : {}),
+  ...(voltsOf(c) !== undefined ? { margin: c.margin } : {}),
 });
 
 /**

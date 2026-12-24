@@ -6,9 +6,12 @@
 
 import {
   asLines,
+  headroomLabel,
   isLine,
+  leastHeadroomsOf,
   openedOf,
   placeOf,
+  type HeadroomRequirement,
   type LinedSheet,
   type Member,
   type Place,
@@ -26,6 +29,7 @@ import {
   type EngineCheckId,
 } from './types';
 import { formatDisplay } from '../units/display';
+import { millivoltText } from './quantity';
 
 /** A parameter in the designer's words, or its scripting name where the sheet gives none. */
 export const paramLabel = (p: Pick<SheetVar, 'name' | 'label'>): string => p.label ?? p.name;
@@ -91,17 +95,19 @@ function holderOf(
   sheet: SheetDoc | LinedSheet | undefined,
   key: string,
   resolve?: Resolve,
-): { at: Place | undefined; path: string[]; id: string } {
+): { at: Place | undefined; path: string[]; id: string; least: HeadroomRequirement | undefined } {
   const path = key.split(PATH_SEP);
   const id = path.pop() ?? key;
-  let at = sheet && placeOf(asLines(sheet));
+  let opened: LinedSheet | TransistorLine | undefined = sheet && asLines(sheet);
   for (const name of path) {
-    const m: Member | undefined = at?.members.find((q) => q.name === name);
-    const opened = m && openedOf(m);
+    const m: Member | undefined =
+      opened && placeOf(opened).members.find((q: Member) => q.name === name);
+    opened = m && openedOf(m);
     const ref = m && !isLine(m) && !opened && m.ref !== undefined ? resolve?.(m.ref) : undefined;
-    at = opened ? placeOf(opened) : ref && placeOf(asLines(ref));
+    if (ref) opened = asLines(ref);
   }
-  return { at, path, id };
+  const least = opened && leastHeadroomsOf(opened).find((h) => h.id === id);
+  return { at: opened && placeOf(opened), path, id, least };
 }
 
 /** Which of the checks that the engine adds this is, if any: no sheet writes those. */
@@ -111,8 +117,9 @@ const addedCheck = ({ at, id }: { at: Place | undefined; id: string }): EngineCh
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
  *  words; its id where the sheet gives none or has no such check. A check inside a block is named
  *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and a check
- *  that the engine adds in the words of addedLabel. A block that only references a sheet is read
- *  through `resolve`, where the reader gives one. */
+ *  that the engine adds in the words of addedLabel. A least headroom is named by what it is for: a
+ *  transistor or a whole block. A block that only references a sheet is read through `resolve`, where
+ *  the reader gives one. */
 export function checkLabelOf(
   doc: SheetDoc | LinedSheet | undefined,
   id: string,
@@ -122,7 +129,8 @@ export function checkLabelOf(
   const c = doc?.checks.find((q) => q.id === own);
   if (c) return checkLabel(c);
   const held = holderOf(doc, own, resolve);
-  const { at, path } = held;
+  const { at, path, least } = held;
+  if (least) return headroomLabel([...path, ...(least.of ? [least.of.name] : [])]);
   if (!path.length) {
     const added = addedCheck(held);
     return added ? addedLabel(added, at?.line) : own;
@@ -140,23 +148,25 @@ const ADDED_UNIT: Readonly<Record<EngineCheckId, string>> = {
 };
 
 /** The unit a check of `doc` is measured in, by id (checkUnit). The check of a device's region
- *  requirement compares two voltages, and the check of the smallest width two widths, also in a
- *  block. */
+ *  requirement and a least headroom compare two voltages, and the check of the smallest width two
+ *  widths, also in a block. */
 export function checkUnitOf(
   doc: SheetDoc | LinedSheet | undefined,
   id: string,
 ): string | undefined {
   const c = doc?.checks.find((q) => q.id === ownCheckId(id));
   if (doc && c) return checkUnit(doc, c);
-  const added = addedCheck(holderOf(doc, ownCheckId(id)));
+  const held = holderOf(doc, ownCheckId(id));
+  if (held.least) return 'V';
+  const added = addedCheck(held);
   return added && ADDED_UNIT[added];
 }
 
 /**
  * A side of a check of `doc` as a reader reads it: in the unit the sheet shows that check in,
- * else its own unit, spelled as a reader writes it; in ADDED_UNIT for a check that the engine adds,
- * and the number alone for any other check the sheet does not write. A check inside a
- * block is named by its path, as checkLabelOf names it.
+ * else its own unit, spelled as a reader writes it; in millivolts for a least headroom, in ADDED_UNIT
+ * for a check that the engine adds, and the number alone for any other check the sheet does not write.
+ * A check inside a block is named by its path, as checkLabelOf names it.
  */
 export function checkSideText(
   doc: SheetDoc | LinedSheet | undefined,
@@ -165,7 +175,12 @@ export function checkSideText(
 ): string {
   const own = ownCheckId(id);
   const written = doc?.checks.some((q) => q.id === own);
-  const { at, id: last } = written ? { at: doc, id: own } : holderOf(doc, own);
+  const {
+    at,
+    id: last,
+    least,
+  } = written ? { at: doc, id: own, least: undefined } : holderOf(doc, own);
+  if (least) return millivoltText(v);
   const c = at?.checks.find((q) => q.id === last);
   if (!at || !c) return formatDisplay(v, checkUnitOf(doc, id), undefined, false, true);
   return formatDisplay(v, checkUnit(at, c), checkDisplayUnit(at, c), false, true);

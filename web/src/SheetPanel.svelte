@@ -3996,8 +3996,8 @@
     <tr class="rnoterow" role={ROLE.row}>
       <td role={ROLE.cell} colspan="5">
         <p class="snote">
-          The input common-mode voltages at which every transistor stays in saturation, with the
-          sizes of this design.
+          The input common-mode voltages at which every transistor {row?.within ??
+            'stays in saturation'}, with the sizes of this design.
         </p>
         {#each row?.limits ?? [] as l (l)}<p class="snote">{l}</p>{/each}
       </td>

@@ -119,6 +119,7 @@ import {
   sweepOf,
   sweepable,
   treeCheckResults,
+  voltsOf,
   withParams,
   withoutRange,
   validateSheet,
@@ -1656,9 +1657,10 @@ export interface ConditionAggregate {
   readonly worst: {
     readonly id: string;
     readonly marginPct: number;
-    /** In volts, on the check of a device's region requirement (CheckMargin). */
+    /** In volts, on a check that compares the headroom of a transistor (CheckMargin). */
     readonly margin?: number;
     readonly region?: Region;
+    readonly transistor?: string;
     /** The check's status at that point: whether the tightest hard requirement fails there. */
     readonly status: CheckStatus;
     readonly key: ConditionKey;
@@ -1922,9 +1924,10 @@ export interface CheckWorstPoint {
   /** Its smallest relative margin over the points, clamped like every margin comparison
    *  (clampMargin). */
   readonly marginPct: number;
-  /** In volts, on the check of a device's region requirement (CheckMargin). */
+  /** In volts, on a check that compares the headroom of a transistor (CheckMargin). */
   readonly margin?: number;
   readonly region?: Region;
+  readonly transistor?: string;
   /** Its status at that point. */
   readonly status: CheckStatus;
   /** The condition of that point. */
@@ -1934,15 +1937,15 @@ export interface CheckWorstPoint {
 }
 
 /** What the points of one check are compared by: the margin as its text gives it (checkMarginText). */
-const tightness = (m: CheckMargin): number => (m.region && m.margin) ?? m.marginPct;
+const tightness = (m: CheckMargin): number => voltsOf(m) ?? m.marginPct;
 
 /**
  * For each check, the point where its margin is smallest — the condition, and the range end or
  * the centre — over every point of `runs` whose checks were measured (the same points the
  * aggregate's tightest margin is read over). Every check that produced a finite margin somewhere
  * is listed, whatever its kind: the question is where THIS check is tightest, not whether it
- * gates. The margin is relative to the limit, and in volts for the check of a device's region, whose
- * margin is a headroom. A point where the check could not be computed (`na`) is not a reading of it. Ties go to
+ * gates. The margin is relative to the limit, and in volts for a check that compares the headroom of a
+ * transistor (voltsOf). A point where the check could not be computed (`na`) is not a reading of it. Ties go to
  * the earlier point, in run order and the centre before the range ends. Keyed by tree key.
  */
 export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, CheckWorstPoint> {

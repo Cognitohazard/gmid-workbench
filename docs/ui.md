@@ -436,7 +436,9 @@ The second line of the row is a bar from ground to the supply (`InputRangeBar.sv
 marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
 from `BarTrack.svelte`:
 
-- The clear part is the input range. In the grey part a transistor is out of saturation.
+- The clear part is the input range. In the grey part a transistor is out of saturation. Where the
+  sheet makes a headroom critical, the grey part starts where a transistor has less than that headroom.
+  The text then says so, for example `Transistor inr has less than 50 mV of headroom above 1.345 V.`
 - The hatched part was not calculated, because a table ends there or because the design gives no
   answer.
 - A bracket is an end of the range. The name of the transistor that sets it stands outside the

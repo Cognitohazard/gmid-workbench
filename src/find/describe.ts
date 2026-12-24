@@ -21,6 +21,7 @@ import {
   rangeEndNames,
   t,
   upperFirst,
+  voltsOf,
   type CheckMargin,
   type Line,
   type SheetDoc,
@@ -82,7 +83,7 @@ export const opening = (l: Line): Line => {
 
 /** A margin of a requirement that the length hardly moves, with the digit that shows how little. */
 const fineMargin = (m: CheckMargin): string =>
-  !m.region && Math.abs(m.marginPct) < 0.1
+  voltsOf(m) === undefined && Math.abs(m.marginPct) < 0.1
     ? `${m.marginPct < 0 ? '−' : '+'}${Math.abs(m.marginPct * 100).toFixed(1)}${UNIT_SPACE}%`
     : checkMarginText(m);
 
