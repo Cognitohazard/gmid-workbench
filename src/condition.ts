@@ -5,6 +5,7 @@
 // Pure; zero DOM.
 
 import type {
+  AnyTable,
   ConditionDimension,
   ConditionKey,
   ConditionValue,
@@ -163,15 +164,18 @@ export function conditionKeyId(k: ConditionKey): string {
  * `temp`). The ONE reader, whether or not temperature is one of the bench's condition
  * dimensions.
  */
-export function tableTempC(table: Pick<DeviceTable, 'meta'>): number {
+export function tableTempC(table: Pick<AnyTable, 'meta'>): number {
   return table.meta.temp ?? DEFAULT_TEMP_C;
 }
 
+/** The identity and metadata of a table, or a whole table. A table without its values cannot take
+ *  another identity, because its content hash (ValueFacts) is of the one it has. */
+type Renamable = Pick<DeviceTable, 'id' | 'meta' | 'facts'>;
+
 /** What `withCondition` returns: the table under its new condition, or why the change was
  *  refused. */
-export type WithConditionResult =
-  | { readonly ok: true; readonly table: DeviceTable }
-  | { readonly ok: false; readonly error: string };
+export type WithConditionResult<T = DeviceTable> =
+  { readonly ok: true; readonly table: T } | { readonly ok: false; readonly error: string };
 
 /**
  * The same table under a changed condition — the one way a table's condition changes after
@@ -192,11 +196,11 @@ export type WithConditionResult =
  * Refused: the name `device` or an empty name, an empty text value, a number that is not finite,
  * a value its dimension's kind cannot read, and a `temp` that is not a number.
  */
-export function withCondition(
-  table: DeviceTable,
+export function withCondition<T extends Renamable>(
+  table: T,
   changes: Readonly<Record<string, ConditionValue | null>>,
   dimensions?: readonly ConditionDimension[],
-): WithConditionResult {
+): WithConditionResult<T> {
   const kindOf = new Map(dimensions?.map((d) => [dimensionName(d.name), d.kind]));
   const condition: Record<string, ConditionValue> = { ...conditionKeyNames(conditionOf(table.id)) };
   const set = new Set<string>();
@@ -257,7 +261,7 @@ export function withCondition(
  * other header are unchanged. The name is trimmed; an empty one is refused. A device the
  * importer had to assume is declared from here on.
  */
-export function withDevice(table: DeviceTable, name: string): WithConditionResult {
+export function withDevice<T extends Renamable>(table: T, name: string): WithConditionResult<T> {
   const device = name.trim();
   if (device === '') return { ok: false, error: 'a table needs a device name' };
   const filled = (table.meta.filled ?? []).filter((f) => f !== 'device');

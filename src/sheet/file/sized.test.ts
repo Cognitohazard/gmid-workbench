@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
-import { apart, converted, ota, sizesOf } from './circuits.fixtures';
+import { apart, converted, ota, sizesOf, wired } from './circuits.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 import { libraryEntries, REFS, table } from '../library.fixtures';
@@ -228,5 +228,99 @@ describe('an equation that reads a typed value of a sized design', () => {
     ) as FileSheet['transistors'];
     const equations = [{ name: 'I_need', expr: '2e-4/gm_id_m', unit: 'A' }];
     expect(said({ ...withChoice, transistors, equations })).toEqual([]);
+  });
+});
+
+describe('a block that is placed twice', () => {
+  const VDD = { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' };
+  const params = [{ ...VDD, operatingRange: { min: 1.6, max: 1.9 } }];
+  const equations = [{ name: 'Rz', expr: '1/M1.gm', unit: 'ohm' }];
+  /** A load resistor, and a resistor of 1/gm in series with a capacitor. */
+  const loads = (out: string, z: string) => [
+    { name: `R_${out}`, kind: 'R', between: ['vdd', out], value: 20000 },
+    { name: `R_${z}`, kind: 'R', between: [out, z], value: 'Rz' },
+    { name: `C_${z}`, kind: 'C', between: [z, 'gnd'], value: 1e-12 },
+  ];
+  const size = { L: 5e-7, gm_id: 14, id: 4e-5 };
+  const load = { name: 'RL', kind: 'R', between: ['o2', 'gnd'], value: 50000 };
+  const first = { ...wired('M1', 'n', 'out in gnd gnd'), ...size };
+  const ports = (out: string) => ({ in: 'i', out, vdd: 'vdd' });
+  const twice = {
+    ...{ formatVersion: 3, title: 'two stages', params, imposed: { vdd: 'VDD', i: 'find' } },
+    ...{ ports: ['i', 'o1'], elements: [load], equations: [], checks: [] },
+    blocks: [
+      { name: 'a', ref: 'stage', ports: ports('o1') },
+      { name: 'b', placed: 'a', ports: ports('o2') },
+    ],
+    sheets: [
+      {
+        name: 'stage',
+        sheet: {
+          ...{ formatVersion: 3, title: 'stage', ports: ['in', 'out', 'vdd'], params: [] },
+          ...{ transistors: [first], elements: loads('out', 'z'), equations, checks: [] },
+        },
+      },
+    ],
+  } as unknown as FileSheet;
+  /** The same circuit in one sheet, where the second transistor is a second placement. */
+  const flat = (() => {
+    const M1 = { ...first, ...wired('M1', 'n', 'o1 i gnd gnd') };
+    const M2 = { ...wired('M2', 'n', 'o2 i gnd gnd'), placed: 'M1' };
+    const { blocks: _, sheets: __, ...rest } = twice;
+    return {
+      ...rest,
+      transistors: [M1, M2],
+      elements: [...loads('o1', 'z1'), ...loads('o2', 'z2'), load],
+      equations,
+    } as unknown as FileSheet;
+  })();
+
+  const [{ sheet: stage }] = twice.sheets!;
+  /** The circuit where the gate of the stage is no port, so the tool finds its voltage in the first one. */
+  const gateInside = {
+    ...{ ...twice, ports: ['o1'], imposed: { vdd: 'VDD' } },
+    blocks: twice.blocks!.map(({ ports, ...b }) => ({
+      ...b,
+      ports: { out: ports!.out, vdd: 'vdd' },
+    })),
+    sheets: [
+      { name: 'stage', sheet: { ...stage, ports: ['out', 'vdd'], imposed: { in: 'find' } } },
+    ],
+  } as unknown as FileSheet;
+
+  it.each([
+    ['the copies share the gate', twice],
+    ['the second one stands first in the file', { ...twice, blocks: [...twice.blocks!].reverse() }],
+    ['the gate is inside', gateInside],
+  ])('has the size of the first one, with currents and voltages of its own: %s', (_, sheet) => {
+    const [two, one] = [sheet, flat].map(file);
+    const points = ([tt, ss]: typeof two): (SheetResult | RangeEndReport)[] =>
+      [tt, ss].flatMap((r) => [r, ...r.rangeEnds!]);
+    const other = points(one);
+    points(two).forEach((r, i) => {
+      const [is, was] = [r, other[i]].map((x) => sizesOf(x as SheetResult));
+      const { W, L, id } = is.get('a.M1')!;
+      expect(is.get('b.M1')).toMatchObject({ W, L });
+      expect(apart(is.get('b.M1')!.id, id)).toBeGreaterThan(1e-3);
+      for (const [name, as] of [
+        ['a.M1', 'M1'],
+        ['b.M1', 'M2'],
+      ])
+        for (const q of ['W', 'L', 'id', 'vgs'] as const)
+          expect(apart(is.get(name)![q], was.get(as)![q]), `${name}.${q} at ${i}`).toBeLessThan(
+            1e-5,
+          );
+    });
+    expect(other).toHaveLength(6);
+  });
+
+  it('has the components of the first one', () => {
+    const [tt, ss] = file(twice);
+    const Rz = (r: SheetResult, block: string): number =>
+      r.blocks!.find((b) => b.name === block)!.wiringValues!.elements!.R_z;
+    const value = Rz(tt, 'a');
+    expect(apart(value, tt.blocks![0].values!.Rz)).toBe(0);
+    for (const r of [tt, ss]) for (const block of ['a', 'b']) expect(Rz(r, block)).toBe(value);
+    expect(apart(ss.blocks![1].values!.Rz, value)).toBeGreaterThan(1e-3);
   });
 });

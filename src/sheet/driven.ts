@@ -236,7 +236,7 @@ function flowsOf(
     const current = atomPoly(currentTermOf(c));
     if (element.kind === 'I')
       return { form: formOf(id), wiring: [], size: formOf(id), own: current };
-    const [expr, at] = [String(element.value), sheet.at.path];
+    const [expr, at] = [String(element.value), sheet.statedAt.path];
     const value = said({ expr, at, binds: tree.reads(expr, at).binds });
     const across = add(node(from), node(to), -1);
     if (element.kind === 'R') {

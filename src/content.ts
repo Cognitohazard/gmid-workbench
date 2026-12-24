@@ -3,8 +3,9 @@
 //
 // Pure; zero DOM.
 
-import type { DeviceTable } from './types';
+import type { AnyTable, DeviceTable, TableHeader } from './types';
 import { conditionOf } from './condition';
+import { storedReads } from './read';
 import { DESCRIPTIVE_KEYS, isObject } from './sheet/types';
 
 /** A 32-bit FNV-1a hash, fed text and columns in order. */
@@ -71,7 +72,7 @@ export function contentText(v: unknown): string {
  *  temperature spells them exactly as hashes did before conditions were records, so a stored table
  *  keeps its hash; any other dimension is appended, in name order, only when present. A condition
  *  without both spells all its entries, in name order, as JSON. */
-function identityOf(t: DeviceTable): string {
+function identityOf(t: AnyTable): string {
   const device = t.id.device;
   const byName = Object.entries(conditionOf(t.id)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const { corner, temp } = conditionOf(t.id);
@@ -88,7 +89,8 @@ const MEMO = new WeakMap<DeviceTable, string>();
  * column: sampling would let two tables that differ only in the interior share one. Two imports of
  * one file give one hash. A table is never modified once imported, so its hash is made once.
  */
-export function tableContentHash(t: DeviceTable): string {
+export function tableContentHash(t: AnyTable): string {
+  if (t.facts) return t.facts.contentHash;
   const hit = MEMO.get(t);
   if (hit !== undefined) return hit;
   // ALL metadata participates: two tables with identical grids but different scalar
@@ -107,4 +109,15 @@ export function tableContentHash(t: DeviceTable): string {
   const out = h.toString();
   MEMO.set(t, out);
   return out;
+}
+
+/** What `t` says of itself, without its values. */
+export function headerOf(t: AnyTable): TableHeader {
+  if (t.facts) return t;
+  const { axes, shape, quantities } = t.grid;
+  return {
+    ...t,
+    grid: { axes, shape, quantities: new Set(quantities.keys()) },
+    facts: { contentHash: tableContentHash(t), storedReads: storedReads(t.grid) },
+  };
 }

@@ -5,12 +5,12 @@
 // Pure; zero DOM.
 
 import { isPair, isSupply } from '@gmid/circuit-drawing';
-import { flatCircuit } from '../flat';
+import { flatCircuit, transistorsOf } from '../flat';
 import type { LinedSheet } from '../lines';
 import { unionFind } from '../nodes';
 import { treeOf } from '../structure';
 import { GROUND, type SheetElement } from '../types';
-import { isMirrorInput, transistorsOf } from './bias';
+import { isMirrorInput } from './bias';
 import { listOf } from './entries';
 import type { FileElement, FileSheet } from './form';
 

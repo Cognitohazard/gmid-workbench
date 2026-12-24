@@ -7,7 +7,7 @@
     conditionOf,
     cloneDoc,
     aggregateConditionRuns,
-    projectingResolver,
+    canProjectAt,
     sameCondition,
     conditionKeyId,
     conditionKeyOf,
@@ -595,8 +595,8 @@
   const signHints = $derived.by(() => {
     const out: string[] = [];
     for (const u of rr.doc.blocks ?? []) {
-      if (!u.device || !resolveDevice) continue;
-      const t = resolveDevice(u.device);
+      const d = u.device && bench.deviceOf(u.device);
+      const t = d && refKey && !canProjectAt(d, refKey) ? tableAt(d, refKey) : undefined;
       if (!t) continue;
       // The parser's RECORDED polarity is authoritative and never overridden; the
       // axis shape is only a fallback for tables that declared none — and then only
@@ -1135,10 +1135,6 @@
       '\n\n',
     ),
   );
-  /** The projection at the reference condition, for what the panel itself reads off a child's
-   *  bound table (the sign hints). The evaluations project in the worker through the same core
-   *  function, so nothing on the panel can mix conditions the verdict above it did not. */
-  const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
   /** The typed values that the run found outside a table where the design is sized, for the designer
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(
