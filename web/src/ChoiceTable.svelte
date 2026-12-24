@@ -15,6 +15,7 @@
     type SheetVar,
   } from '@gmid/mostab-core';
   import type { ChoiceHost } from './choiceHost.svelte';
+  import { limitsOf, spokenRange } from './choicerange';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
   import FeasibleBar from './FeasibleBar.svelte';
@@ -82,14 +83,6 @@
       (a, b) => group(a.name) - group(b.name) || size(b.name) - size(a.name),
     );
   });
-
-  /** The limits of a range, on the side where each one stands. */
-  function limitsOf(name: string): { low?: Limit; high?: Limit } {
-    const { ends, none } = host.range(name) ?? {};
-    if (ends) return { low: ends[0].by, high: ends[1].by };
-    if (none?.why === 'conflict') return { low: none.far, high: none.near };
-    return none && 'by' in none ? { low: none.by } : {};
-  }
 </script>
 
 {#snippet limit(side: 'low' | 'high', l: Limit | undefined)}
@@ -146,7 +139,7 @@
           {@const { name } = p}
           {@const label = paramLabelOf(doc, name)}
           {@const range = host.range(name)}
-          {@const { low, high } = limitsOf(name)}
+          {@const { low, high } = limitsOf(range)}
           {@const found = finds(p)}
           {@const value = valueOf(p)}
           {@const text = range
@@ -181,12 +174,7 @@
             <td class="low">{@render limit('low', low)}</td>
             <td class="track"
               ><FeasibleBar
-                spoken={[
-                  label,
-                  text.replace(/\u00a0/g, ' ') || `range ${WITHHELD_NAME}`,
-                  ...(low ? [`${range?.ends ? 'from ' : ''}${limitOf(low).name}`] : []),
-                  ...(high ? [`${range?.ends ? 'up to ' : ''}${limitOf(high).name}`] : []),
-                ].join(', ')}
+                spoken={spokenRange(label, text, range, (l) => limitOf(l).name)}
                 {value}
                 typed={!found}
                 searched={host.searched?.get(name)}

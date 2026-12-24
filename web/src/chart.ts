@@ -23,6 +23,7 @@ import {
   type LabelBox,
   type Spot,
 } from './labelgeom';
+import type { PlotPoint } from './curvestretch';
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
@@ -75,6 +76,11 @@ export interface ChartData {
   /** One point set apart from the lines, such as a sized transistor on its curve: an open circle in
    *  the accent colour, with its words beside it. */
   point?: { x: number; y: number; label: string };
+  /** Pieces of the point's curve that are set apart, such as the feasible part of it: a wide band in the
+   *  accent colour behind the lines. */
+  stretch?: readonly (readonly PlotPoint[])[];
+  /** Between which values of y the point can go, at its x: an upright mark in ink through the point. */
+  span?: readonly [number, number];
   /** Spans of X the chart must not be read across (e.g. where the engine could not calculate the
    *  design): hatched behind the lines, with a label where it fits. */
   spans?: readonly ChartSpan[];
@@ -205,6 +211,23 @@ const TOP_PAD = 17;
 /** The most leaders the margin above a chart is grown to hold; past that a line ends in a tick. */
 const MARGIN_LANES = 4;
 
+/** What a chart tells the panel that it is on. */
+export interface ChartEvents {
+  onCursor?: (info: CursorInfo | null) => void;
+  onAxisToggle?: (axis: 'x' | 'y') => void;
+  /** The EFFECTIVE log flags after every build — which can differ from the requested ones when effLog
+   *  downgrades a log axis to linear on non-positive data. The UI reads this (not the request) so the
+   *  axis label can never claim "log" while the chart renders linear. */
+  onScale?: (eff: { x: boolean; y: boolean }) => void;
+  /** Whether the end labels are drawn, each time that changes: the caller shows its own key under the
+   *  chart only where they are not. */
+  onEndLabels?: (shown: boolean) => void;
+  /** Where the point set apart is, in CSS px on the chart's element, each time that changes. */
+  onPoint?: (at: { x: number; y: number } | undefined) => void;
+  /** A click on a line, by its index in `lines`. */
+  onLine?: (line: number) => void;
+}
+
 export class ChartAdapter {
   private u: uPlot;
   private ro: ResizeObserver;
@@ -247,6 +270,9 @@ export class ChartAdapter {
   private yRange: readonly [number, number] | undefined;
   private lastData: ChartData;
   private onCtx: (e: MouseEvent) => void;
+  private pointAt: { x: number; y: number } | undefined;
+  /** Where the pointer went down on the plot. A click that ends elsewhere was a drag. */
+  private pressed: { x: number; y: number } | undefined;
 
   /** Stroke colour for line `i`, resolved: the supplied per-line colour, else the SERIES cycle. */
   private colorAt(i: number): string {
@@ -261,15 +287,7 @@ export class ChartAdapter {
   constructor(
     private el: HTMLElement,
     data: ChartData,
-    private onCursor?: (info: CursorInfo | null) => void,
-    private onAxisToggle?: (axis: 'x' | 'y') => void,
-    // Reports the EFFECTIVE log flags after every build — which can differ from the requested
-    // ones when effLog downgrades a log axis to linear on non-positive data. The UI reads this
-    // (not the request) so the axis label can never claim "log" while the chart renders linear.
-    private onScale?: (eff: { x: boolean; y: boolean }) => void,
-    // Reports whether the end labels are drawn, each time that changes: the caller shows its own
-    // key under the chart only where they are not.
-    private onEndLabels?: (shown: boolean) => void,
+    private on: ChartEvents = {},
   ) {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
@@ -294,14 +312,14 @@ export class ChartAdapter {
     // Reads `this.u` live so it keeps working across rebuilds; only pre-empts the browser menu
     // when it actually hits a gutter, so a right-click inside the plot behaves normally.
     this.onCtx = (e: MouseEvent) => {
-      if (!this.onAxisToggle) return;
+      if (!this.on.onAxisToggle) return;
       const r = this.u.over.getBoundingClientRect();
       if (e.clientX < r.left) {
         e.preventDefault();
-        this.onAxisToggle('y');
+        this.on.onAxisToggle('y');
       } else if (e.clientY > r.bottom) {
         e.preventDefault();
-        this.onAxisToggle('x');
+        this.on.onAxisToggle('x');
       }
     };
     el.addEventListener('contextmenu', this.onCtx);
@@ -503,7 +521,7 @@ export class ChartAdapter {
 
   /** Surface the effective (post-downgrade) log flags to the UI. */
   private emitScale(): void {
-    this.onScale?.({ x: this.xLog, y: this.yLog });
+    this.on.onScale?.({ x: this.xLog, y: this.yLog });
   }
 
   destroy(): void {
@@ -707,6 +725,7 @@ export class ChartAdapter {
           (self: uPlot) => {
             this.reserved = [];
             this.drawSpans(self);
+            this.drawStretch(self);
             this.drawBelow(self);
             this.drawZero(self);
           },
@@ -732,13 +751,19 @@ export class ChartAdapter {
             this.drawLimits(self);
             if (shown !== this.labelsShown) {
               this.labelsShown = shown;
-              this.onEndLabels?.(shown);
+              this.on.onEndLabels?.(shown);
             }
           },
         ],
       },
     };
     const u = new uPlot(opts, this.aligned(data), this.el);
+    u.over.addEventListener('mousedown', (e) => (this.pressed = { x: e.clientX, y: e.clientY }));
+    u.over.addEventListener('click', (e) => {
+      const { x, y } = this.pressed ?? { x: NaN, y: NaN };
+      const line = this.focusedSeries;
+      if (line && Math.hypot(e.clientX - x, e.clientY - y) < 4) this.on.onLine?.(line - 1);
+    });
     this.tip = null;
     return u;
   }
@@ -1348,6 +1373,7 @@ export class ChartAdapter {
    */
   private drawPoint(self: uPlot): void {
     this.el.dataset.point = '';
+    this.placePoint(self);
     const p = this.lastData.point;
     const { x: xs, y: ys } = self.scales;
     if (!p || xs.min == null || xs.max == null || ys.min == null || ys.max == null) return;
@@ -1384,6 +1410,7 @@ export class ChartAdapter {
       (best, b) => (best && crossed(best) <= crossed(b) ? best : b),
       undefined,
     );
+    this.drawSpan(self, x);
     ctx.beginPath();
     ctx.arc(x, y, 5.5 * dpr, 0, 2 * Math.PI);
     ctx.fillStyle = this.tok.bg;
@@ -1405,6 +1432,73 @@ export class ChartAdapter {
     }
     ctx.restore();
     this.el.dataset.point = JSON.stringify({ x: x / dpr, y: y / dpr, label: p.label });
+  }
+
+  /** Tells where the point is, for the handle that moves it. */
+  private placePoint(self: uPlot): void {
+    const p = this.lastData.point;
+    const at = p && {
+      x: self.over.offsetLeft + self.valToPos(p.x, 'x'),
+      y: self.over.offsetTop + self.valToPos(p.y, 'y'),
+    };
+    const isIn = at && Number.isFinite(at.x) && Number.isFinite(at.y);
+    if (at?.x === this.pointAt?.x && at?.y === this.pointAt?.y) return;
+    this.pointAt = isIn ? at : undefined;
+    this.on.onPoint?.(this.pointAt);
+  }
+
+  /** The value of x at a place on the page, held to the ends of the plot. */
+  xAt(clientX: number): number {
+    const { left, width } = this.u.over.getBoundingClientRect();
+    return this.u.posToVal(Math.min(Math.max(clientX - left, 0), width), 'x');
+  }
+
+  /** The wide bands behind the point's curve. */
+  private drawStretch(self: uPlot): void {
+    const { stretch } = this.lastData;
+    if (!stretch?.length) return;
+    const { ctx, bbox } = self;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+    ctx.clip();
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 7 * devicePixelRatio;
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+    ctx.strokeStyle = this.tok.accent;
+    for (const piece of stretch) {
+      ctx.beginPath();
+      for (const p of piece)
+        ctx.lineTo(self.valToPos(p.x, 'x', true), self.valToPos(p.y, 'y', true));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** The upright mark through the point at `x`, in canvas pixels, held to the plot. Its place is published
+   *  on the chart's element (data-span), in CSS px. */
+  private drawSpan(self: uPlot, x: number): void {
+    this.el.dataset.span = '';
+    const { span } = this.lastData;
+    if (!span) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const [a, b] = span.map((v) =>
+      Math.min(Math.max(self.valToPos(v, 'y', true), bbox.top), bbox.top + bbox.height),
+    );
+    ctx.beginPath();
+    for (const y of [a, b]) {
+      ctx.moveTo(x - 5 * dpr, y);
+      ctx.lineTo(x + 5 * dpr, y);
+    }
+    ctx.moveTo(x, a);
+    ctx.lineTo(x, b);
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.75 * dpr;
+    ctx.strokeStyle = this.tok.ink;
+    ctx.stroke();
+    this.el.dataset.span = JSON.stringify([a / dpr, b / dpr]);
   }
 
   /**
@@ -2076,10 +2170,10 @@ export class ChartAdapter {
   }
 
   private emitCursor(self: uPlot): void {
-    if (!this.onCursor) return;
+    if (!this.on.onCursor) return;
     const idx = self.cursor.idx;
     if (idx == null) {
-      this.onCursor(null);
+      this.on.onCursor(null);
       return;
     }
     const x = self.data[0][idx] as number;
@@ -2094,7 +2188,7 @@ export class ChartAdapter {
       };
     });
     const fs = this.focusedSeries;
-    this.onCursor({ x, focusedLine: fs != null && fs > 0 ? fs - 1 : null, perLine });
+    this.on.onCursor({ x, focusedLine: fs != null && fs > 0 ? fs - 1 : null, perLine });
   }
 }
 

@@ -4,7 +4,7 @@
   // click in an empty one that is left to set opens a list of what else can set it. A text that can't be
   // there stays, and the reason stands under the field until the next entry, while the file keeps what it
   // had.
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { markInvalid } from './eng';
   import { htmlPlain } from './labels';
   import type { FieldOffer, FieldOffers, FieldView } from './filerows';
@@ -81,8 +81,9 @@
     if (!input) return false;
     const typed = input.value.trim();
     const refused = !isTyped() || typed === text ? undefined : onType(typed);
-    // The field shows what was understood.
-    if (refused === undefined) show();
+    // The field shows what was understood. A text that leaves the value to an equation can take the field
+    // away.
+    if (refused === undefined) void tick().then(() => input && show());
     else markInvalid(input, refused);
     return refused === undefined && typed !== '';
   }

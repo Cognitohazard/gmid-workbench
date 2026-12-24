@@ -68,6 +68,8 @@ export interface FileHost {
   /** Takes the last `find` back, if it opened the field `id`. Gives the id of the field that it was in. */
   takeFindBack(id: string): string | undefined;
   readonly canUndo: boolean;
+  /** Whether `undo` takes back a change in the sheet, and not the whole sheet. */
+  readonly canUndoChange: boolean;
   undo(): void;
 }
 
@@ -191,6 +193,9 @@ export function fileHost({ file: opened, store, known, made }: FileHostOpts): Fi
     },
     get canUndo() {
       return !!(lastChange ?? unmake);
+    },
+    get canUndoChange() {
+      return lastChange !== undefined;
     },
     undo() {
       if (!lastChange) {

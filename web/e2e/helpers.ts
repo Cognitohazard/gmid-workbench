@@ -1,4 +1,5 @@
 import { expect, type Page, type Locator } from '@playwright/test';
+import { inPanel, N, P, table, type Opened } from './circuit';
 
 // Fixture-pairing rule: the three nch_lvt fixtures are NOT freely combinable. sample.mostab.csv
 // deliberately declares no `# pdk:` (it is the "declares nothing" fixture), so loading it beside
@@ -237,6 +238,49 @@ export async function typeLength(page: Page, text: string) {
   await input.press('Enter');
 }
 
+/** The middle of the accent curve in a column of a chart, in CSS px from its top. `dx` is the distance
+ *  of the column from the point. */
+async function curveBeside(chart: Locator, at: { x: number; y: number }, dx: number) {
+  return chart.evaluate(
+    (el, [x, y]) => {
+      const canvas = el.querySelector('canvas')!;
+      const dpr = devicePixelRatio;
+      const probe = document.createElement('canvas').getContext('2d')!;
+      probe.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent');
+      probe.fillRect(0, 0, 1, 1);
+      const accent = probe.getImageData(0, 0, 1, 1).data;
+      const top = Math.round((y - 30) * dpr);
+      const column = canvas
+        .getContext('2d')!
+        .getImageData(Math.round(x * dpr), top, 1, Math.round(60 * dpr)).data;
+      const rows: number[] = [];
+      for (let i = 0; i < column.length / 4; i++) {
+        const off = [0, 1, 2].map((c) => Math.abs(column[4 * i + c] - accent[c]));
+        if (column[4 * i + 3] > 200 && Math.max(...off) < 60) rows.push(i);
+      }
+      return rows.length ? (top + rows.reduce((a, b) => a + b, 0) / rows.length + 0.5) / dpr : null;
+    },
+    [at.x + dx, at.y],
+  );
+}
+
+/** The point that a chart draws for a transistor, in CSS px. Its circle lies on the accent curve. */
+export async function pointOnCurve(chart: Locator, name = 'the chart') {
+  await chart.scrollIntoViewIfNeeded();
+  await expect(chart).toHaveAttribute('data-point', /"x"/);
+  const at = JSON.parse((await chart.getAttribute('data-point'))!) as {
+    x: number;
+    y: number;
+    label: string;
+  };
+  // The curve on the two sides of the circle, 9 px away, passes through its middle.
+  const [left, right] = [await curveBeside(chart, at, -9), await curveBeside(chart, at, 9)];
+  expect(left, `${name}: a curve left of the point`).not.toBeNull();
+  expect(right, `${name}: a curve right of the point`).not.toBeNull();
+  expect(Math.abs((left! + right!) / 2 - at.y), name).toBeLessThanOrEqual(2);
+  return at;
+}
+
 /** Open the noise and the matching of the transistor. The help button takes the middle of the line. */
 export async function openNoise(page: Page) {
   const fold = sizingFields(page).locator('[data-noise]');
@@ -452,6 +496,21 @@ export async function loadSheetFile(page: Page, doc: { title: string }): Promise
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(doc)),
   });
+}
+
+/** Opens a sheet file beside its tables. */
+export async function open(
+  page: Page,
+  sheet: { title: string },
+  tables: ReturnType<typeof table>[] = [table(N), table(P)],
+): Promise<Opened> {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles(tables);
+  await confirmImport(page);
+  await loadSheetFile(page, sheet);
+  const opened = inPanel(page);
+  await expect(opened.design).toBeVisible();
+  return opened;
 }
 
 const quantities = [

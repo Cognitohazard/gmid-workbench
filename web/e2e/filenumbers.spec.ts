@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { N, open, P, slow, table, whole, withColumn } from './circuit';
-import { confirmImport, sheetTab } from './helpers';
+import { N, P, slow, table, whole, withColumn } from './circuit';
+import { confirmImport, open, sheetTab } from './helpers';
 
 // The numbers of a sheet that has its circuit. Each one stands in the row of its part, and the line under
 // the title says what stops the ones that are missing.

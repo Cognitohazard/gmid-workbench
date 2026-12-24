@@ -19,6 +19,8 @@ export interface ChartHostOpts {
   onAxisToggle?: (axis: 'x' | 'y') => void;
   onScale?: (eff: { x: boolean; y: boolean }) => void;
   onEndLabels?: (shown: boolean) => void;
+  onPoint?: (at: { x: number; y: number } | undefined) => void;
+  onLine?: (line: number) => void;
 }
 
 /** The live chart, for a panel that drives it beyond its data (e.g. a hover in its own key). */
@@ -56,7 +58,7 @@ export function chartHost(o: ChartHostOpts): ChartHandle {
     }
     if (chart) chart.setData(data);
     else {
-      chart = new ChartAdapter(el, data, o.onCursor, o.onAxisToggle, o.onScale, o.onEndLabels);
+      chart = new ChartAdapter(el, data, o);
       builtEl = el;
       builtStyle = untrack(o.styleVersion); // a fresh build already reflects the current style
     }

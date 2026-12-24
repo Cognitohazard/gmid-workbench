@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, type Locator, type Page } from '@playwright/test';
-import { confirmImport, loadSheetFile } from './helpers';
+import type { Locator, Page } from '@playwright/test';
 
 // A sheet with its circuit, and its parts in the panel.
 
@@ -147,18 +146,3 @@ export const whole = (over: { gain?: number; [key: string]: unknown } = {}) => {
     ...rest,
   };
 };
-
-/** Opens a sheet on the tables. */
-export async function open(
-  page: Page,
-  sheet: { title: string },
-  tables: ReturnType<typeof table>[] = [table(N), table(P)],
-): Promise<Opened> {
-  await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles(tables);
-  await confirmImport(page);
-  await loadSheetFile(page, sheet);
-  const opened = inPanel(page);
-  await expect(opened.design).toBeVisible();
-  return opened;
-}
