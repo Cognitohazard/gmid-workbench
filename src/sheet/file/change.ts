@@ -66,9 +66,10 @@ import {
   type FileSheet,
   type FileSized,
 } from './form';
-import { reads, type NameKind } from './names';
+import { nodeOfVoltage, reads, type NameKind } from './names';
 import { canBeFound, outsideWords } from './outside';
 import { readSheet } from './read';
+import { lineReader } from './reads';
 import { without } from './remove';
 import type { EntryPath } from './text';
 import { lengthTie, untied, widthTie, withLengthsTied, withWidths } from './ties';
@@ -216,10 +217,20 @@ export const setKey = (file: FileSheet, path: EntryPath, value: unknown): Change
  *
  * An expression takes the place of the number in the field. The name of the number stays, as an
  * equation, where something else reads it, such as a transistor that is tied to this one. It also stays
- * for a component, because an equation can read `R1`, and for a number with a label or a note.
+ * for a component, because an equation can read `R1`, and for a number with a label or a note. A choice
+ * that gets an expression is an equation too.
  */
-export const typeValue = (file: FileSheet, path: EntryPath, text: string): Change =>
-  isGone(file, path) ? GONE : changed(file, withTyped(file, path, text), path);
+export function typeValue(file: FileSheet, path: EntryPath, text: string): Change {
+  if (isGone(file, path)) return GONE;
+  const next = withTyped(file, path, text);
+  const name = path[0] === 'params' && at(file, [...path.slice(0, 2), 'name']);
+  const now = 'refused' in next ? undefined : entryOf(next, 'value', name);
+  return changed(file, next, now?.[0] === 'equations' ? now : path);
+}
+
+const hasRange = (name: string): Refused => ({
+  refused: `${name} has a range, so it takes a number. Remove the range first.`,
+});
 
 /** The keys of a value that say no more than what was typed in its field. */
 const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displayUnit'];
@@ -312,8 +323,7 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
 
   const { expression } = typed;
   const isOther = own !== undefined && !reads(expression, own);
-  if (isOther && param && ('range' in param || 'operatingRange' in param))
-    return { refused: `${own} has a range, so it takes a number. Remove the range first.` };
+  if (isOther && param && ('range' in param || 'operatingRange' in param)) return hasRange(own);
   if (isOther && isKept) return withEquation(file, own, expression);
   if (isComponent && own === undefined) {
     const named = withNamed(file, path, field);
@@ -325,9 +335,16 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
 /** The sheet with a typed text in a key whose number has no name: a number of a value or of its range,
  *  or an expression, such as that of an equation. */
 function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
-  if (text.trim() === '') return withEntry(file, path, undefined);
+  const [list, index, key] = path;
   const param = path.slice(0, 2);
-  if (text.trim() === FIND && path[0] === 'params' && path[2] === 'value') {
+  const isChoice = list === 'params' && at(file, [list, index, 'owner']) === 'choice';
+  const name = String(at(file, [list, index, 'name']));
+  if (text.trim() === '') {
+    // A choice that nothing reads and that has no number says nothing.
+    const isUseless = isChoice && key === 'value' && readsOf(file, name) === 0;
+    return withEntry(file, isUseless ? param : path, undefined);
+  }
+  if (text.trim() === FIND && list === 'params' && key === 'value') {
     const present = at(file, param) as FileParam;
     return present.owner === 'spec'
       ? IS_GIVEN
@@ -338,8 +355,12 @@ function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet 
   if ('refused' in typed) return typed;
   if ('expression' in typed) {
     const { expression } = typed;
-    return path[0] === 'equations' && path[2] === 'expr'
-      ? withExpression(file, path.slice(0, 2), expression)
+    if (isChoice && key === 'value')
+      return at(file, [list, index, 'range']) === undefined
+        ? withEquation(file, name, expression)
+        : hasRange(name);
+    return list === 'equations' && key === 'expr'
+      ? withExpression(file, param, expression)
       : withEntry(file, path, expression);
   }
   if (path[0] === 'params' && typed.value <= 0 && isRatio(file, at(file, [...param, 'name'])))
@@ -634,8 +655,11 @@ function withHeadroom(
 
 /**
  * Adds the equation that a line states, such as `T0 = beta*A_ea`, or puts it in place of the equation at
- * `row`. What reads the old name of that equation stays as it is. A value that is still open, such as
- * that of R1, gets the equation in place of a number.
+ * `row`. A new one stands under the equation that reads it (`MissingName`), else at the end. A value that
+ * is still open, such as that of R1, gets the equation in place of a number.
+ *
+ * A line at `row` with another name and the same expression renames the equation everywhere. With another
+ * expression too it is another equation, so what reads the old name keeps it.
  *
  * A line with one number, such as `CL = 10 pF`, states a value and no equation.
  */
@@ -644,6 +668,11 @@ export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Ch
   if ('refused' in read) return read;
   if (row && at(file, row) === undefined) return GONE;
   const { name, expr } = read;
+  const refused = ofCircuit(file, name);
+  if (refused) return { refused };
+  const present = row && (at(file, row) as Partial<FileEquation>);
+  if (present?.name !== undefined && present.name !== name && present.expr === expr)
+    return rename(file, 'value', present.name, name);
   const replaced = row && withExpression(file, row, expr);
   if ('value' in readTyped(expr)) {
     const old = replaced && (at(replaced, row) as FileEquation);
@@ -655,10 +684,30 @@ export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Ch
   const isOpen =
     definition?.[0] === 'params' &&
     [undefined, FIND].includes(at(file, [...definition, 'value']) as string | undefined);
-  const next = isOpen
-    ? withEquation(file, name, expr)
-    : appended(file, 'equations', { name, expr });
-  return changed(file, next, ['equations', listOf(file, 'equations').length]);
+  const end = listOf(file, 'equations').length;
+  if (isOpen) return changed(file, withEquation(file, name, expr), ['equations', end]);
+  const place = lineReader(file).missing.find((m) => m.name === name);
+  return add(file, 'equations', { name, expr }, place?.index ?? end);
+}
+
+/** Why no equation can define `name`: it belongs to the circuit, which has its own place for it. */
+function ofCircuit(file: FileSheet, name: string): string | undefined {
+  const node = nodeOfVoltage(name);
+  if (node)
+    return nodesOf(file).has(node)
+      ? 'Type the voltage at the node.'
+      : `This sheet has no node ${node}.`;
+  const [part, quantity] = name.split('.');
+  const list = entryOf(file, 'part', part)?.[0];
+  if (list !== 'transistors' && list !== 'blocks') return undefined;
+  if (quantity !== undefined) return `Type it in the row of ${part}.`;
+  return `${name} is a ${list === 'blocks' ? 'block' : 'transistor'}.`;
+}
+
+/** Puts the name `to` in place of a name that nothing defines, everywhere that the sheet reads it. */
+export function replaceMissing(file: FileSheet, name: string, to: string): Change {
+  if (entryOf(file, 'value', name)) return { refused: TAKEN.value(name) };
+  return changed(file, withRenamed(file, { value: new Map([[name, to]]) }), []);
 }
 
 /**

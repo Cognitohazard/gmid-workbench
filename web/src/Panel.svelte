@@ -50,6 +50,7 @@
   import SheetPanel from './SheetPanel.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import ExpressionField from './ExpressionField.svelte';
+  import { expressionCheck } from './typingwords';
   import { viewerNames } from './viewernames';
   import {
     clampLegendCount,
@@ -139,6 +140,7 @@
       return (e as Error).message;
     }
   };
+  const checkExpr = $derived(expressionCheck(typedNames, namespaceUnit, cannotDraw));
   const setExpr = (which: 'x' | 'y', v: string) =>
     onChange(which === 'y' ? { yExpr: v } : { xExpr: v });
   // The axis whose list just gave way to a field, because the user picked "ƒx custom…". That field
@@ -906,11 +908,10 @@
     <ExpressionField
       value={expr}
       names={typedNames}
-      unitOf={namespaceUnit}
-      refuse={cannotDraw}
+      check={checkExpr}
       label="{label} expression"
       title={`${label}: ${CONTROL_HELP.custom}`}
-      onAccept={(v) => setExpr(which, v)}
+      onAccept={(v) => checkExpr(v) ?? void setExpr(which, v)}
       grabFocus={focusCustom === which}
     />
     <button class="rm tiny" onclick={() => backToList(which)} title="back to the list">↩</button>

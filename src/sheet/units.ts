@@ -128,6 +128,10 @@ function unitReader(tree: UnitTree): UnitReader {
   return read;
 }
 
+/** What the units of an expression show that a sheet writes itself. */
+export const unitsOfExpression = (sheet: LinedSheet, expr: string): ExpressionUnits =>
+  unitReader(treeOf(sheet))(expr, '');
+
 /** Why the engine gives no number for an expression that parses: a prefix or an operator in it is also
  *  a name of the sheet (nameRefusal), or it puts values that are not resistances in parallel with
  *  `||`. */

@@ -73,7 +73,7 @@ import {
   type FileSized,
   type FileTransistor,
 } from './form';
-import { meanVoltage, nodeVoltage, withDots, withJoinedNames, withNames } from './names';
+import { meanVoltage, nodeVoltage, withDots, withJoinedNames, withNames, withSizes } from './names';
 import { currentCount, equalHalves, heldBySource, loopPorts, nodeValues } from './nodevoltages';
 import { readSheet } from './read';
 
@@ -430,18 +430,18 @@ class Conversion {
     if (split) return this.memberName(split[0], split[1]);
     const ownQuantity =
       kind === 'device' || (name === equation && !!ownLine(this.lines) && DEVICE_NAMES.has(name));
-    if (ownQuantity) return `${this.own}.${name}`;
+    if (ownQuantity) return `${this.own}.${withSizes(name)}`;
     if (kind === 'param') return this.values.get(name) ?? name;
     return kind === 'nothing' ? withDots(name) : name;
   }
 
   /** What the new sheet calls the scalar `name` of one of its transistors or blocks. */
   private memberName(member: string, name: string): string {
-    const plain = `${member}.${withDots(name)}`;
+    const { kind } = this.tree.meaning(name, `${member}${PATH_SEP}`);
+    const plain = `${member}.${kind === 'device' ? withSizes(withDots(name)) : withDots(name)}`;
     const small = this.smallSheet(this.lines.transistors.find((t) => t.name === member));
     const value = small?.doc.params.find((p) => p.name === name)?.value;
-    const isValue = this.tree.meaning(name, `${member}${PATH_SEP}`).kind === 'param';
-    if (value === undefined || !isValue || this.reading.has(plain)) return plain;
+    if (value === undefined || kind !== 'param' || this.reading.has(plain)) return plain;
     this.reading.add(plain);
     const said = this.say(heldIn(small?.params, name) ?? value, false);
     this.reading.delete(plain);
@@ -977,7 +977,8 @@ class Conversion {
   private provides(): string[] | undefined {
     return this.old.provides?.map((name) => {
       const said = String(this.say(this.newNames(name)));
-      if (said === withDots(name) || said === `${this.own}.${name}`) return said;
+      const own = `${this.own}.${name}`;
+      if ([withDots(name), own].some((x) => said === x || said === withSizes(x))) return said;
       const as = name.replaceAll(PROVIDE_SEP, '_');
       this.equations.push({ name: as, expr: numeric(said) });
       return as;

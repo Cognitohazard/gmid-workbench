@@ -791,6 +791,35 @@ describe('an equation that sets nothing', () => {
   });
 });
 
+describe('a length that is the length of another transistor', () => {
+  const pair = (L1: unknown, L2: unknown, more: object = {}) =>
+    countOf({
+      ...circuit({ g1: 0.6, d1: 1, d2: 1 }, [
+        ['m1', 'd1', 'g1', 'gnd', { L: L1, W: 1e-6 }],
+        ['m2', 'd2', 'g1', 'gnd', { L: L2, W: 1e-6 }],
+      ]),
+      ...more,
+    });
+
+  it('is set where that transistor has one', () => {
+    expect(pair(5e-7, 'm1.L')).toEqual(RIGHT);
+    expect(pair('L', 'm1.L', { params: [{ name: 'L', owner: 'choice' }] }).left).toEqual([
+      'params/L/value',
+    ]);
+    expect(pair('m2.L', 'm1.L').tooMany).toEqual([['transistors/m2/L', 'transistors/m1/L']]);
+  });
+
+  it('can be found from a requirement on either of the two', () => {
+    const params = [{ name: 'L', owner: 'choice', value: FIND }];
+    for (const name of ['m1.L', 'm2.L'])
+      expect(pair('L', 'm1.L', { params, required: { [name]: 1e-6 } })).toEqual(RIGHT);
+    const typed = pair(1e-6, 5e-7, { required: { 'm1.L': '2*m2.L' } });
+    expect(typed.tooMany.map((all) => all.sort())).toEqual([
+      ['required/m1.L', 'transistors/m1/L', 'transistors/m2/L'],
+    ]);
+  });
+});
+
 describe('two transistors on one gate and one source', () => {
   const pair = (a: object, b: object, L_b: number | typeof FIND = 5e-7) =>
     countOf({

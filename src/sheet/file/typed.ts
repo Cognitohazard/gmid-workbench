@@ -202,12 +202,14 @@ export interface EquationLine {
   readonly expr: string;
 }
 
-const COMPARISONS = /[<>=!]=|[<>≤≥=]/g;
+const COMPARISONS = /[<>=!]=|=[<>]|[<>≤≥=]/g;
 const OPS: Readonly<Record<string, CheckOp>> = {
   '>=': '>=',
+  '=>': '>=',
   '≥': '>=',
   '>': '>=',
   '<=': '<=',
+  '=<': '<=',
   '≤': '<=',
   '<': '<=',
   '==': '==',
@@ -230,7 +232,7 @@ const comparisonsOf = (line: string): RegExpExecArray[] =>
 
 /**
  * Reads a line as a requirement: `T0 >= 45 dB`, `45 dB <= T0`, or `T0` alone, which is at least a
- * value that is still to be typed. The signs `>` and `<` are read as `>=` and `<=`.
+ * value that is still to be typed. The signs `>` and `=>` are read as `>=`, and `<` and `=<` as `<=`.
  */
 export function readRequirement(line: string): RequirementLine | Refused {
   const isNumber = (text: string): boolean => 'value' in readTyped(text);
@@ -254,5 +256,5 @@ export function readEquation(line: string): EquationLine | Refused {
   const expr = line.slice((found?.index ?? 0) + 1).trim();
   return found?.[0] === '=' && name && expr
     ? { name, expr }
-    : { refused: 'Write a name, = and an expression, such as gain = gm*Rout.' };
+    : { refused: 'Write a name, = and an expression, such as gain = M1.gm*Rout.' };
 }

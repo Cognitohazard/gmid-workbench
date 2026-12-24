@@ -274,12 +274,17 @@ export interface Place {
   readonly members: readonly Member[];
 }
 
-const EVERY_QUANTITY: ReadonlySet<string> = new Set([...DEVICE_NAMES, 'L']);
+/** What a transistor gives that has a line of its own. `L` and `W` are its length and its width, and `l`
+ *  and `w` are the names of the table for them. */
+export const TRANSISTOR_NAMES: ReadonlySet<string> = new Set([
+  'L',
+  ...[...DEVICE_NAMES].filter((name) => name !== 'l' && name !== 'w'),
+]);
 
-/** Whether a transistor has a quantity of that name. The length has the name `L` only on a line that is
- *  in the names of its sheet, because a sheet of one transistor names its length itself. */
+/** Whether a transistor has a quantity of that name. A sheet of one transistor names its length itself, so
+ *  its line has the names of the table. */
 export const isQuantity = (line: TransistorLine, name: string): boolean =>
-  (inNamesOfSheet(line) ? EVERY_QUANTITY : DEVICE_NAMES).has(name);
+  (inNamesOfSheet(line) ? TRANSISTOR_NAMES : DEVICE_NAMES).has(name);
 
 const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
 
@@ -293,7 +298,7 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
           equations: [],
           checks: [],
           // A line that comes from no sheet of its own gives everything that a transistor has.
-          provides: at.block ? (at.block.doc.provides ?? []) : [...EVERY_QUANTITY],
+          provides: at.block ? (at.block.doc.provides ?? []) : [...TRANSISTOR_NAMES],
           line: at,
           members: [],
         }
