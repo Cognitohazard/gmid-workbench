@@ -470,9 +470,39 @@ describe('the check of a file', () => {
     ],
     [
       'a sheet inside a block',
-      { blocks: [{ name: 'a', doc: {} }] },
+      { blocks: [{ name: 'a', ref: 'b', doc: {} }] },
       'doc is not a key of block a.',
       'blocks/0/doc',
+    ],
+    [
+      'a block with no sheet',
+      { blocks: [{ name: 'a' }] },
+      'block a needs the key ref.',
+      'blocks/0',
+    ],
+    [
+      'a second copy of no block',
+      { blocks: [{ name: 'a', placed: 'b' }] },
+      'second copy a takes the sizes of b, which is not a block with a sheet.',
+      'blocks/0/placed',
+    ],
+    [
+      'a second copy of itself',
+      { blocks: [{ name: 'a', placed: 'a' }] },
+      'second copy a takes the sizes of a, which is not a block with a sheet.',
+      'blocks/0/placed',
+    ],
+    [
+      'a second copy of a second copy',
+      {
+        blocks: [
+          { name: 'a', ref: 'x' },
+          { name: 'b', placed: 'a' },
+          { name: 'c', placed: 'b' },
+        ],
+      },
+      'second copy c takes the sizes of b, which is not a block with a sheet.',
+      'blocks/2/placed',
     ],
     ['zero sigmas', { sigmas: 0 }, 'sigmas is 0. It takes a number above zero.', 'sigmas'],
     [

@@ -77,14 +77,7 @@ import { evalFinite } from './scalar';
 import { problemAt } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
-import {
-  isLine,
-  membersOf,
-  writtenOf,
-  solvedRelation,
-  type LinedSheet,
-  type SolvedStatement,
-} from './lines';
+import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
 import type { OnePoint } from './onepoint';
 import { readWiringRanges, searchRangeOf, wiringOf, type FoundRange } from './ranges';
@@ -995,16 +988,18 @@ function stoppedAt(pass: Pass, on: SolveContext, u: Unknown): Stopped[] {
       return c !== undefined && cells.has(c);
     });
   };
-  const doc = writtenOf(u.doc);
   const place = { tree: pass.of.circuit.tree, path: u.path };
   const { pass: res } = new Report(pass, on).at(u.path);
-  const failed = withFindings(itemsOf(doc, res, place), res.warnings, doc, 'evaluation').flatMap(
-    (i): Stopped[] => {
-      if (i.status !== 'failed' || i.kind === 'requirement') return [];
-      const ref = { kind: i.kind, path: i.path, name: i.name };
-      return waitsOn(ref) ? [{ ref, cause: i.cause }] : [];
-    },
-  );
+  const failed = withFindings(
+    itemsOf(u.doc, res, place),
+    res.warnings,
+    u.doc,
+    'evaluation',
+  ).flatMap((i): Stopped[] => {
+    if (i.status !== 'failed' || i.kind === 'requirement') return [];
+    const ref = { kind: i.kind, path: i.path, name: i.name };
+    return waitsOn(ref) ? [{ ref, cause: i.cause }] : [];
+  });
   // The item of a transistor waits first on what it is not given, such as its current. The relation
   // can read only its operating point, which needs no current and lies beyond the table.
   for (const level of unsized) {
@@ -2059,7 +2054,7 @@ function refuseUnsearchable(ctx: SolveContext, path: string, doc: LinedSheet): v
       fail(
         withStatements(
           { kind: 'not-determined', data: { why: declarationWhy(doc, names), names, message } },
-          writtenOf(doc),
+          doc,
         ),
       );
     first = false;

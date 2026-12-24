@@ -124,6 +124,17 @@ export default tseslint.config(
     rules: { 'no-restricted-imports': ['error', { patterns: [VERSION_3] }] },
   },
   {
+    // The unit check warns of decibels beside a ratio, and the functions that change a file read the
+    // same scale of a value. It has one definition, and that reads the names of a file.
+    files: ['src/sheet/units.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ ...VERSION_3, group: [...VERSION_3.group, '!./file/scale'] }] },
+      ],
+    },
+  },
+  {
     // eval.ts puts a result together from what the searches find, so it reads search.ts.
     files: ['src/sheet/search.ts'],
     rules: {

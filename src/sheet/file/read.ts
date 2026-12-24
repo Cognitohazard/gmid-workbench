@@ -45,8 +45,10 @@ import {
   type Expression,
   type FileBlock,
   type FileCheck,
+  type FileCheckKind,
   type FileElement,
   type FileEquation,
+  type FileHeadroom,
   type FileParam,
   type FilePlaced,
   type FileSheet,
@@ -221,7 +223,7 @@ function check(raw: Readonly<Record<string, unknown>>): Checked {
 
 /** A key that the calculation doesn't read yet. */
 const LATER = Symbol('later');
-/** What the lines hold of a key that only the count of the statements reads yet. */
+/** What the lines hold of a key that only the count of the statements and the checks read yet. */
 class Counted {
   constructor(readonly as: object) {}
 }
@@ -240,12 +242,19 @@ const said = (e: Expression): string => withJoinedNames(String(e));
 /** Whether an expression reads the voltage of a node, which the calculation doesn't do yet. */
 const isLater = (e: Expression): boolean => readsNodeVoltage(String(e));
 
+const lineKind = (kind: FileCheckKind): Pick<SheetCheck, 'kind'> => ({
+  kind: kind === 'critical' ? 'spec' : kind,
+});
+
 const inText =
   <K extends string>(key: K) =>
   (value: Expression): object => {
     const as = { [key]: said(value) };
     return isLater(value) ? new Counted(as) : as;
   };
+
+const headroom = ({ min, kind }: FileHeadroom): Counted =>
+  new Counted({ headroom: { min: said(min), ...lineKind(kind) } });
 
 /** The quantities of a transistor that the calculation can start from. */
 const STATED: ReadonlySet<string> = new Set(['L', ...GIVENS_KEYS]);
@@ -284,7 +293,7 @@ const IN_LINES: {
     ...Object.fromEntries(QUANTITIES.map((q) => [q, APART])),
     ...{ d: APART, g: APART, s: APART, b: APART, placed: APART },
     type: 'polarity',
-    headroom: LATER,
+    headroom,
     testbench: APART,
     [BOTH_WAYS]: LATER,
     simplifications,
@@ -297,14 +306,14 @@ const IN_LINES: {
   block: {
     ...DESCRIBED,
     params: APART,
-    placed: LATER,
+    placed: (placed) => new Counted({ placed }),
     testbench: APART,
     devices: LATER,
     simplifications,
   },
   equation: { label: APART, expr: inText('expr'), measures: LATER },
   check: {
-    kind: (kind) => ({ kind: kind === 'critical' ? 'spec' : kind }),
+    kind: lineKind,
     lhs: inText('lhs'),
     rhs: inText('rhs'),
     sigmas: LATER,
@@ -321,7 +330,7 @@ const IN_LINES: {
     checks: APART,
     sheets: APART,
     metadata: APART,
-    headroom: LATER,
+    headroom,
     sigmas: LATER,
     goal: LATER,
     provides: (names) => ({ provides: names.map(withJoinedNames) }),
@@ -480,6 +489,20 @@ function linesOfFile(
     return sized;
   };
 
+  /** The blocks of a sheet without a second copy of something that is no block with a sheet. */
+  const blocksOf = (all: readonly FileBlock[]): FileBlock[] =>
+    all.filter((b) => {
+      const isThere =
+        b.placed === undefined ||
+        all.some(({ name, placed }) => name === b.placed && placed === undefined);
+      if (!isThere)
+        report(
+          keyOf(at(b), 'placed'),
+          `${at(b).says} takes the sizes of ${b.placed}, which is not a block with a sheet.`,
+        );
+      return isThere;
+    });
+
   const transistorLine = (
     t: FileSized,
     seconds: readonly FilePlaced[],
@@ -538,7 +561,8 @@ function linesOfFile(
       const of = at(whole.params![i]);
       entries.set(p, p === whole.params![i] ? of : { ...of, written: { ...p } });
     });
-    const { params = [], equations = [], checks = [], blocks = [], elements = [] } = sheet;
+    const { params = [], equations = [], checks = [], elements = [] } = sheet;
+    const blocks = blocksOf(sheet.blocks ?? []);
     const [rest] = line<LinedSheet, FileSheet>(sheet, IN_LINES.sheet);
     const levels = expressions(sheet, 'imposed', sheet.imposed);
     const required = requiredOf(sheet);

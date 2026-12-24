@@ -116,6 +116,7 @@ export {
 } from './depends';
 export { configEligibility, levelEligibility, validateSheet } from './validate';
 export { inWordsOfCause, tellsFinding } from './items';
+export { docExpressions, expressionSites, type ExpressionSite, type SiteUnit } from './sites';
 export { unitsNotCheckedText } from './units';
 export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
@@ -201,8 +202,9 @@ export function runSheet(
   // A block bound by its declared channel type is bound by evaluateSheet (bindLinesByPolarity),
   // which every evaluation passes through, and noted on its result.
   const r = resolvedSheet(doc, refs);
-  const pre = [...r.warnings, ...validateSheet(r.doc)];
-  const assumptions = typedVoltages(r.doc).assumed;
+  const sheet = linesOf(r.doc);
+  const pre = [...r.warnings, ...validateSheet(sheet)];
+  const assumptions = typedVoltages(sheet).assumed;
   const res = evaluateSheet(r.doc, table, resolveDevice, {
     assumed: assumptions,
     settings: opts.settings,
@@ -212,14 +214,14 @@ export function runSheet(
   // said once for the run rather than by every evaluation inside it (see inheritedPolarityWarnings).
   // So is a block bound to a device of another process (mixedProcessWarnings).
   const bound = [
-    ...inheritedPolarityWarnings(linesOf(r.doc), table, resolveDevice),
-    ...mixedProcessWarnings(linesOf(r.doc), table, resolveDevice),
+    ...inheritedPolarityWarnings(sheet, table, resolveDevice),
+    ...mixedProcessWarnings(sheet, table, resolveDevice),
   ];
-  const { items, ...verdicts } = judged(r.doc, res, pre);
+  const { items, ...verdicts } = judged(sheet, res, pre);
   // Each block's own list is the run's list, validation's findings included, under its path.
-  const blocks = blockLists(r.doc, items, res.blocks, false);
+  const blocks = blockLists(sheet, items, res.blocks, false);
   return {
-    ...withValidation([...pre, ...bound], res, r.doc, items),
+    ...withValidation([...pre, ...bound], res, sheet, items),
     assumptions,
     ...verdicts,
     ...(blocks ? { blocks } : {}),
@@ -231,11 +233,11 @@ export function runSheet(
  *  leave: what a script reads from runSheet, and what a sample of a sweep reads. */
 type Judged = Pick<SheetResult, 'verdict' | 'designPoint' | 'rangeEnds'> & { items: Item[] };
 
-function judged(doc: SheetDoc, res: SheetResult, pre: readonly QAWarning[]): Judged {
+function judged(sheet: LinedSheet, res: SheetResult, pre: readonly QAWarning[]): Judged {
   // Each finding is on the entry it names: a finding about one range end on the sheet item of that
   // end's own list, which an end that was not run has too. A finding about the operating axes is
   // about every corner they span.
-  const points = rangePoints(doc);
+  const points = rangePoints(sheet);
   const endNames = new Set(points.map((e) => e.name));
   const corners = new Set(points.filter((e) => e.corner).map((e) => e.name));
   const onEnd = (w: QAWarning): boolean =>
@@ -249,7 +251,7 @@ function judged(doc: SheetDoc, res: SheetResult, pre: readonly QAWarning[]): Jud
   const items = withFindings(
     res.items ?? [],
     pre.filter((w) => !onEnd(w)),
-    doc,
+    sheet,
     'validation',
   );
   // A range end's run evaluates the entries of the sheet, so its list takes validation's findings
@@ -257,7 +259,7 @@ function judged(doc: SheetDoc, res: SheetResult, pre: readonly QAWarning[]): Jud
   // the design point's list; the end is then not calculated, as it is where the design point gives
   // no design, so an end never reads compliant on a sheet with a validation error.
   const errors = pre.filter((w) => w.severity === 'error' && !onEnd(w));
-  const entries = errors.filter((w) => !aboutTheSheet(doc, w));
+  const entries = errors.filter((w) => !aboutTheSheet(sheet, w));
   const wholeSheet = errors.length > entries.length;
   const rangeEnds = res.rangeEnds?.map((e) => {
     const own = pre.filter((w) => w.severity === 'error' && onEnd(w) && ownedBy(w, e.name));
@@ -268,10 +270,10 @@ function judged(doc: SheetDoc, res: SheetResult, pre: readonly QAWarning[]): Jud
         ? notCalculated(items)
         : (e.items ?? [{ kind: 'sheet', path: [], name: '', status: 'ok' }]),
       notRun ? own : [...own, ...entries],
-      doc,
+      sheet,
       'validation',
     );
-    const blocks = blockLists(doc, list, e.blocks, true);
+    const blocks = blockLists(sheet, list, e.blocks, true);
     // An end refused on its own entry is not run: it carries nothing its run evaluated, no set
     // values, no checks, no landing and no verdict.
     if (own.length)
@@ -285,12 +287,12 @@ function judged(doc: SheetDoc, res: SheetResult, pre: readonly QAWarning[]): Jud
         ...(blocks ? { blocks } : {}),
       };
     const { verdict: _verdict, ...rest } = e;
-    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list, doc) };
+    return { ...rest, items: list, ...(blocks ? { blocks } : {}), ...withVerdict(list, sheet) };
   });
   return {
     items,
     ...(rangeEnds ? { rangeEnds } : {}),
-    ...runVerdict(doc, items, { ends: rangeEnds, simplified: res.simplified?.items }),
+    ...runVerdict(sheet, items, { ends: rangeEnds, simplified: res.simplified?.items }),
   };
 }
 
@@ -716,7 +718,7 @@ export function sweepSheet(
   const whole = asksEveryPoint(doc, range);
   const sample = (d: SheetDoc, findings: readonly QAWarning[]): SweepSample => {
     const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
-    const { items, rangeEnds, verdict, designPoint } = judged(d, res, findings);
+    const { items, rangeEnds, verdict, designPoint } = judged(linesOf(d), res, findings);
     return {
       res: rangeEnds ? { ...res, rangeEnds } : res,
       verdict: (whole ? verdict : designPoint)?.verdict ?? null,

@@ -76,13 +76,13 @@ import {
   withFindings,
 } from './items';
 import {
+  asLines,
   belowOf,
   formatOf,
   isLine,
   linesOf,
   membersOf,
   placeOf,
-  writtenOf,
   type LinedSheet,
   type TransistorLine,
 } from './lines';
@@ -451,7 +451,7 @@ export function evaluateLines(
   // wiring walk of the evaluation reads that one value.
   const asked: EvaluateOptions = {
     ...opts,
-    assumed: opts.assumed ?? typedVoltages(writtenOf(doc)).assumed,
+    assumed: opts.assumed ?? typedVoltages(doc).assumed,
     settings: settingsFrom(opts.settings ?? DEFAULT_SETTINGS),
   };
   // rangePoints reads only well-formed lists: evaluate never throws, and a malformed doc
@@ -501,8 +501,6 @@ function evaluateNode(
   opts: EvaluateOptions = {},
 ): SheetResult {
   const settings = opts.settings ?? DEFAULT_SETTINGS;
-  // The items and the verdict name the entries of the file.
-  const written = writtenOf(doc);
   const asked: Asked = { doc, table, resolveDevice };
   const opened = { asked, circuit: openCircuit(asked), settings, options: opts };
   const run: Run = {
@@ -530,20 +528,20 @@ function evaluateNode(
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the sized design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
-    const lists = blockLists(written, r.items, r.blocks, opts.cornerCheck === true);
+    const lists = blockLists(doc, r.items, r.blocks, opts.cornerCheck === true);
     const blocks = lists && simple ? withSimplificationReads(simple, lists) : lists;
     const listed = {
       ...r,
-      warnings: standingFindings(written, r.items ?? [], r.warnings),
+      warnings: standingFindings(doc, r.items ?? [], r.warnings),
       ...(blocks ? { blocks } : {}),
     };
     if (opts.cornerCheck === true) {
       const { verdict: _v, designPoint: _p, ...rest } = listed;
-      return { ...rest, ...runVerdict(written, r.items ?? [], { held: true }) };
+      return { ...rest, ...runVerdict(doc, r.items ?? [], { held: true }) };
     }
     if (!simplified) return listed;
     const { items: other } = simplified;
-    return { ...listed, simplified, ...runVerdict(written, r.items ?? [], { simplified: other }) };
+    return { ...listed, simplified, ...runVerdict(doc, r.items ?? [], { simplified: other }) };
   };
   const idealBiases = opts.cornerCheck ? idealBiasWarnings(doc) : [];
   const imposedNote = imposedWarnings(solved);
@@ -560,7 +558,7 @@ function evaluateNode(
   return top(
     listed && !opts.assumed?.length
       ? out
-      : withItems(written, out, { tree: opened.circuit.tree, path: '' }, opts.assumed),
+      : withItems(doc, out, { tree: opened.circuit.tree, path: '' }, opts.assumed),
   );
 }
 
@@ -870,7 +868,7 @@ function evaluateWithRange(
   const withEnds = (ends: RangeEndReport[]): SheetResult => ({
     ...base,
     rangeEnds: ends,
-    ...runVerdict(writtenOf(doc), base.items ?? [], {
+    ...runVerdict(doc, base.items ?? [], {
       ends,
       simplified: base.simplified?.items,
       held: opts.cornerCheck === true,
@@ -908,9 +906,9 @@ function evaluateWithRange(
 /** A range end's verdict from its list (endVerdict), where the engine calculated the end. */
 export const withVerdict = (
   items: readonly Item[] | undefined,
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
 ): { verdict?: Verdict<SizedVerdict> } => {
-  const verdict = endVerdict(items, doc);
+  const verdict = endVerdict(items, asLines(doc));
   return verdict ? { verdict } : {};
 };
 
@@ -1047,7 +1045,7 @@ function runRangeEnd(
       ...(unwalked ? { nodes: unwalked } : {}),
       ...assumed,
       items,
-      ...withVerdict(items, writtenOf(held.doc)),
+      ...withVerdict(items, held.doc),
     });
   };
   // A named end reads every expression against the base result. A corner reads it against the base
@@ -1151,7 +1149,7 @@ function runRangeEnd(
     ...(res.ranges ? { ranges: res.ranges } : {}),
     warnings: res.warnings,
     ...(res.items ? { items: res.items } : {}),
-    ...withVerdict(res.items, writtenOf(held.doc)),
+    ...withVerdict(res.items, held.doc),
     ...(err !== undefined ? { error: err } : {}),
     ...(outside.length ? { outside } : {}),
     ...(res.nodes ? { nodes: res.nodes } : {}),

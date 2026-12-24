@@ -929,7 +929,8 @@ function boundForRun(
 
 function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
   const resolved = resolvedSheet(doc, refs);
-  const warnings = validateSheet(resolved.doc);
+  const sheet = linesOf(resolved.doc);
+  const warnings = validateSheet(sheet);
   // A name declared twice stops no run: the evaluation withholds what reads the name, and its
   // result carries the same finding.
   const errors = [...resolved.warnings, ...warnings].filter(
@@ -939,16 +940,16 @@ function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
   // sheet's own run uses for validation's findings, from the findings alone.
   const blockers = errors.map((w): ConditionIssue => ({
     kind: 'invalid-sheet-or-ref',
-    on: withFindings([], [w], resolved.doc, 'validation', { uncovered: true }).map(refOf),
+    on: withFindings([], [w], sheet, 'validation', { uncovered: true }).map(refOf),
   }));
   return {
     doc: resolved.doc,
     warnings,
     blockers,
     ...(errors.length
-      ? { items: withFindings([], errors, resolved.doc, 'validation', { uncovered: true }) }
+      ? { items: withFindings([], errors, sheet, 'validation', { uncovered: true }) }
       : {}),
-    assumptions: typedVoltages(resolved.doc).assumed,
+    assumptions: typedVoltages(sheet).assumed,
     // The tree is already resolved, so this walk adds no warnings of its own.
     bindings: blockers.length ? [] : namedBindings(resolved.doc).bindings,
   };
@@ -1406,7 +1407,6 @@ function runPrepared(
   // `runSheet`'s two halves, with its validation pass already in hand: the doc is resolved and
   // validated above, so this is exactly what it would return — an error-free validation neither
   // blocks the verdict nor changes a warning.
-  const doc = held ? writtenOf(held.doc) : prepared.doc;
   // Where the sheet's own device gives no table, the engine is told why (DeviceResolver.ownDevice).
   const own =
     primary === undefined
@@ -1444,7 +1444,7 @@ function runPrepared(
     ...mixedProcessWarnings(toRun, primary, resolve),
   ];
   const result: SheetResult = {
-    ...withValidation([...prepared.warnings, ...bound], evaluated, doc, evaluated.items ?? []),
+    ...withValidation([...prepared.warnings, ...bound], evaluated, toRun, evaluated.items ?? []),
     assumptions: [...prepared.assumptions],
   };
   // Whether every number of the run is there (isComplete): what a condition that was not evaluated

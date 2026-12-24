@@ -120,7 +120,7 @@ function blockRead(
     };
   // A child document in a format this app does not read is kept as stored, never evaluated.
   if (!isLine(at) && formatOf(at) === 'unknown')
-    return { message: `block "${name}": ${formatProblems(writtenOf(at))[0].message}`, own: true };
+    return { message: `block "${name}": ${formatProblems(at)[0].message}`, own: true };
   if (depth >= MAX_BLOCK_DEPTH)
     return {
       message: `block "${name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
@@ -477,8 +477,7 @@ const TREES = new WeakMap<
   { readonly refused: boolean; readonly byNames: Map<string, SheetTree> }
 >();
 
-const refusesNetlist = (doc: LinedSheet): boolean =>
-  statesWiring(doc) && netlistRefused(writtenOf(doc));
+const refusesNetlist = (doc: LinedSheet): boolean => statesWiring(doc) && netlistRefused(doc);
 
 /** What the graph reads of a table's names, as text. */
 const signatureOf = ({ gives, columns }: TableNames): string =>

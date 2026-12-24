@@ -1352,8 +1352,8 @@ describe('a placement that is not well formed', () => {
         : undefined;
     expect(netlist?.filter((n) => n.problem === 'placement').map((n) => n.placement)).toEqual([
       { fault: 'unknown-key', key: 'bulk' },
-      { fault: 'no-wire', terminal: 'b' },
       { fault: 'intent', value: 'on' },
+      { fault: 'no-wire', terminal: 'b' },
     ]);
     expectSound(res);
   });

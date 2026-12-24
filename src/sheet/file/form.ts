@@ -516,10 +516,10 @@ const SECOND_BLOCK = kind<
   note: TEXT,
 });
 
-const BLOCK = kind<Omit<FileBlock, 'placed'>>('block', {
+const BLOCK = kind<Omit<FileBlock, 'placed' | 'ref'> & { ref: string }>('block', {
   name: needed(PART),
   label: TEXT,
-  ref: TEXT,
+  ref: needed(TEXT),
   testbench: MARK,
   device: NAME,
   ports: { names: PORT },

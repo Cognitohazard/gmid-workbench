@@ -29,22 +29,29 @@ import {
   deviceName,
   isObject,
   parses,
-  providedNames,
   type SheetBlock,
   type SheetDoc,
   type SheetElement,
-  type SheetGivens,
 } from './types';
 import {
-  formatOf,
-  isCapacitor,
-  isDiodePlacement,
   AXIS_GIVENS,
+  asLines,
+  belowOf,
+  formatOf,
+  isDiodePlacement,
+  inNamesOfSheet,
+  isLine,
   isSelector,
-  linesOf,
+  membersOf,
+  namesProvided,
+  ownLine,
   placementsOf,
+  transistorOf,
+  type LinedSheet,
+  type Member,
+  type TransistorLine,
 } from './lines';
-export { blockWires, formatOf, placementsOf, structuralDiode, wiredDiode } from './lines';
+export { formatOf, placementsOf, wiredDiode } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
 import { flattened, placedDevices, statesWiring, wireOk } from './flat';
 
@@ -61,7 +68,7 @@ export const KCL_TOL_REL = DEFAULT_SETTINGS.kclTolRel;
 // ---------------------------------------------------------------------------------------------
 
 /** Whether a sheet wires its own device. */
-const wiresOwnDevice = (doc: Pick<SheetDoc, 'formatVersion' | 'nodes'>): boolean =>
+const wiresOwnDevice = (doc: LinedSheet): boolean =>
   formatOf(doc) === 2 && placementsOf(doc.nodes) !== undefined;
 
 // ---------------------------------------------------------------------------------------------
@@ -114,7 +121,7 @@ const present = (obj: unknown, keys: readonly string[]): string[] =>
  * written before the netlist is an error naming the migration: that key is read by no format. Any
  * other version: refused (see sheetFormat).
  */
-export function formatProblems(doc: SheetDoc): QAWarning[] {
+export function formatProblems(from: SheetDoc | LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   const err = (message: string, location: string, about?: EntryAbout): void => {
     out.push({
@@ -125,15 +132,17 @@ export function formatProblems(doc: SheetDoc): QAWarning[] {
       ...(about ? { about } : {}),
     });
   };
-  const format = formatOf(doc);
+  const format = formatOf(from);
   if (format === 'unknown') {
-    err(`${unreadFormat(doc.formatVersion)}${KEPT_AS_STORED}`, 'formatVersion');
+    err(`${unreadFormat(from.formatVersion)}${KEPT_AS_STORED}`, 'formatVersion');
     return out;
   }
-  const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
+  const doc = asLines(from);
+  // The block as the file writes it: a line has only the keys that it reads.
+  const blocks = membersOf(doc).map((m) => ({ name: m.name, keys: isLine(m) ? m.block : m }));
   const params = Array.isArray(doc.params) ? doc.params : [];
   for (const b of blocks)
-    for (const k of present(b, EARLIER_BLOCK_KEYS))
+    for (const k of present(b.keys, EARLIER_BLOCK_KEYS))
       err(`block "${b.name}": ${earlierKeyFix(k)}`, b.name, {
         kind: 'entry',
         field: k,
@@ -149,7 +158,7 @@ export function formatProblems(doc: SheetDoc): QAWarning[] {
       );
     for (const k of present(doc, WIRING_DOC_KEYS)) later(k, '', k);
     for (const b of blocks)
-      for (const k of present(b, WIRING_BLOCK_KEYS)) later(k, `block "${b.name}": `, b.name);
+      for (const k of present(b.keys, WIRING_BLOCK_KEYS)) later(k, `block "${b.name}": `, b.name);
     for (const p of params)
       for (const k of present(p, WIRING_VAR_KEYS)) later(k, `param "${p.name}": `, p.name);
   }
@@ -322,8 +331,8 @@ export function carriedConvention(
 
 /** What the lints of one document share: where they report, and every wire the document names. */
 interface LintContext {
-  doc: SheetDoc;
-  blocks: SheetBlock[];
+  doc: LinedSheet;
+  members: readonly Member[];
   say: (
     severity: 'error' | 'warning',
     message: string,
@@ -355,13 +364,13 @@ function listAt(
   return Array.isArray(raw) ? raw : [];
 }
 
-/** One device's `nodes`: shape, spelling, shorts, and agreement with the device's diode flag. */
+/** One device's `nodes`: spelling, shorts, and one operating point for every placement. */
 function placementProblems(
   ctx: LintContext,
   raw: unknown,
   who: string,
   location: string,
-  givens: SheetGivens | undefined,
+  line: TransistorLine | undefined,
   device: string,
 ): void {
   const { err, say } = ctx;
@@ -370,27 +379,11 @@ function placementProblems(
     devices: [device],
     placement: fault,
   });
-  const list = placementsOf(raw);
-  if (!list) {
-    err(
-      `${who}: nodes must be one placement {d, g, s, b} or a non-empty list of them` +
-        (location === 'nodes' ? ', or "none"' : ''),
-      location,
-      placed({ fault: 'shape', ...(location === 'nodes' ? { none: true as const } : {}) }),
-    );
-    return;
-  }
+  const list = placementsOf(raw) ?? [];
   list.forEach((placement, i) => {
     const p = placement as unknown as Record<string, unknown>;
     const at = list.length > 1 ? `${who}, placement ${i}` : who;
     const index = list.length > 1 ? { index: i } : {};
-    for (const k of Object.keys(p))
-      if (!NODE_KEYS.has(k))
-        err(
-          `${at}: nodes has unknown key "${k}" — a placement names d, g, s and b`,
-          location,
-          placed({ fault: 'unknown-key', key: k, ...index }),
-        );
     for (const t of TERMINALS) {
       if (p[t] === undefined)
         err(
@@ -401,13 +394,7 @@ function placementProblems(
       else if (!ctx.badWire(p[t], at, location, device))
         ctx.touch(p[t] as string, `${at} ${t}`, t === 'g');
     }
-    if (p.intent !== undefined && p.intent !== 'off')
-      err(
-        `${at}: intent may only be "off", got ${JSON.stringify(p.intent)}`,
-        location,
-        placed({ fault: 'intent', value: p.intent, ...index }),
-      );
-    if (typeof p.d === 'string' && p.d === p.s && !isCapacitor(givens, raw))
+    if (typeof p.d === 'string' && p.d === p.s && !line?.capacitor)
       err(`${at}: drain and source are both on node ${p.d}, which shorts the device`, location, {
         problem: 'short',
         wires: [p.d],
@@ -429,43 +416,28 @@ function placementProblems(
       location,
       placed({ fault: 'mixed-diode' }),
     );
-  if (!givens) return;
-  const diodeFlag: unknown = givens.diode;
-  if (diodes === list.length && diodeFlag === false)
-    err(
-      `${who}: the nodes put the gate on the drain node, which is a diode connection, but the ` +
-        `givens say diode: false — drop the flag, or move the gate`,
-      location,
-      { problem: 'diode-flag', devices: [device], diodeFlag: false },
-    );
-  if (diodes === 0 && diodeFlag === true)
-    err(
-      `${who}: the givens say diode: true, but the nodes put the gate on node ${String(list[0]?.g)} ` +
-        `and the drain on node ${String(list[0]?.d)} — a diode connection is the gate on the drain ` +
-        `node. Drop the flag, or connect it as one`,
-      location,
-      { problem: 'diode-flag', devices: [device], diodeFlag: true },
-    );
 }
 
-/** The sheet's own device's `nodes`, and each block's: what wires which device, never twice. */
-function blockWiringProblems(ctx: LintContext): void {
+/** The sheet's own device's `nodes`, and each member's: what wires which device, never twice. */
+function memberWiringProblems(ctx: LintContext): void {
   const { doc, err } = ctx;
   if (doc.nodes !== undefined && doc.nodes !== 'none') {
-    if (!doc.givens)
+    const own = ownLine(doc);
+    if (!own)
       err(
         `"nodes" on a document names the nodes its own device sits on, and this document sizes no ` +
           `device — connect a child's device from its block instead`,
         'nodes',
       );
-    placementProblems(ctx, doc.nodes, deviceName('givens'), 'nodes', doc.givens, 'givens');
+    placementProblems(ctx, doc.nodes, deviceName('givens'), 'nodes', own, 'givens');
   }
-  for (const b of ctx.blocks) {
-    if (!b) continue;
+  for (const b of ctx.members) {
     const who = `block "${b.name}"`;
+    const child = isLine(b) ? undefined : b.doc;
+    const ports = isLine(b) ? undefined : b.ports;
     // A child that wires itself joins this sheet's walk through its ports, and must say where each
     // goes; one that does not is wired by its block's nodes. Never both.
-    if (b.nodes !== undefined && b.ports !== undefined)
+    if (b.nodes !== undefined && ports !== undefined)
       err(
         `${who}: carries both nodes and ports — nodes connect a child that does not connect itself, ports ` +
           `connect one that does; keep the one that fits the child`,
@@ -473,14 +445,13 @@ function blockWiringProblems(ctx: LintContext): void {
       );
     // (A sheet that states no wiring of its own, or declares "none", is refused for composing such
     // a child by composedWiringProblems, which names the ports itself.)
-    const theirs: unknown = b.doc?.ports;
+    const theirs: unknown = child?.ports;
     if (
       b.nodes === undefined &&
-      b.ports === undefined &&
-      statesWiring(linesOf(doc)) &&
+      ports === undefined &&
+      statesWiring(doc) &&
       doc.nodes !== 'none' &&
-      b.doc &&
-      flattened(linesOf(b.doc)) &&
+      flattened(child) &&
       Array.isArray(theirs) &&
       theirs.length
     )
@@ -491,18 +462,18 @@ function blockWiringProblems(ctx: LintContext): void {
         b.name,
       );
     if (b.nodes === undefined) continue;
-    if (b.doc && !b.doc.givens)
+    if (belowOf(b) && !transistorOf(b))
       err(
         `${who}: "nodes" names the nodes a child's device sits on, and this child sizes no device`,
         b.name,
       );
-    if (b.doc && wiresOwnDevice(b.doc))
+    if (child && wiresOwnDevice(child))
       err(
         `${who}: the child connects its own device (its own nodes), so this block cannot connect it ` +
           `again — connect the child through its ports instead`,
         b.name,
       );
-    placementProblems(ctx, b.nodes, who, b.name, b.doc?.givens, b.name);
+    placementProblems(ctx, b.nodes, who, b.name, transistorOf(b), b.name);
   }
 }
 
@@ -554,8 +525,8 @@ function portProblems(ctx: LintContext): void {
     if (ctx.ports.has(w as string)) err(`ports: "${w}" is listed twice`, 'ports');
     ctx.ports.add(w as string);
   }
-  for (const b of ctx.blocks) {
-    if (!b || b.ports === undefined) continue;
+  for (const b of ctx.members) {
+    if (isLine(b) || b.ports === undefined) continue;
     const who = `block "${b.name}"`;
     const map: unknown = b.ports;
     if (!isObject(map)) {
@@ -614,9 +585,18 @@ function feedbackProblems(ctx: LintContext): void {
     ctx.err('feedback must map each imposed node to the port the loop drives', 'feedback');
     return;
   }
+  // The nodes whose voltage the design must reach.
+  const reached = new Set(
+    Object.keys(ctx.doc.required ?? {}).flatMap((left) =>
+      treeOf(ctx.doc)
+        .reads(left, '')
+        .ids.map(partsOf)
+        .flatMap(({ kind, name }) => (kind === 'node' ? [name] : [])),
+    ),
+  );
   const drivenBy = new Map<string, string>();
   for (const [w, input] of Object.entries(fb)) {
-    if (!ctx.imposed.has(w))
+    if (!ctx.imposed.has(w) && !reached.has(w))
       ctx.err(
         `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
           `listed in levels`,
@@ -643,7 +623,8 @@ function feedbackProblems(ctx: LintContext): void {
  *  own is nearly always a misspelt name. And a wire only gates touch draws no current and is set by
  *  nothing on the sheet: the walk would read its level off one gate's vgs and report it clean, so
  *  something holds it, drives it (a diode, a bias device, a port to whatever does), or the sheet is
- *  missing that device. */
+ *  missing that device. In a sheet file the gm/ID of a transistor on it can set it, so the count of the
+ *  statements says whether something does (count.ts). */
 function incidenceProblems(ctx: LintContext): void {
   const open = (w: string): boolean => w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w);
   for (const [w, by] of ctx.touches)
@@ -654,6 +635,7 @@ function incidenceProblems(ctx: LintContext): void {
         'nodes',
         { problem: 'one-terminal', wires: [w] },
       );
+  if (ctx.members.some((m) => isLine(m) && inNamesOfSheet(m))) return;
   for (const [w, by] of ctx.touches)
     if (open(w) && by.length > 1 && by.every((t) => t.gate))
       ctx.say(
@@ -672,7 +654,7 @@ function noneExclusivity(ctx: LintContext): void {
     ...(['levels', 'elements', 'analyses', 'feedback'] as const).filter(
       (k) => doc[k] !== undefined,
     ),
-    ...ctx.blocks.filter((b) => b?.nodes !== undefined).map((b) => `block "${b.name}" nodes`),
+    ...ctx.members.filter((b) => b.nodes !== undefined).map((b) => `block "${b.name}" nodes`),
   ];
   if (also.length)
     ctx.err(
@@ -691,8 +673,8 @@ function analysisProblems(ctx: LintContext): void {
     ...(Array.isArray(doc.equations) ? doc.equations : []).map((e) => e.name),
     ...ctx.elementNames,
     ...Object.keys(CONSTANTS),
-    ...(doc.givens ? DEVICE_NAMES : []),
-    ...ctx.blocks.flatMap((b) => (b ? providedNames(b) : [])),
+    ...(ownLine(doc) ? DEVICE_NAMES : []),
+    ...ctx.members.flatMap(namesProvided),
   ]);
   const wires = new Set([...ctx.touches.keys(), ...ctx.imposed, ...ctx.ports, GROUND]);
   for (const [i, a] of analyses.entries()) {
@@ -759,7 +741,7 @@ function selectorDeclProblems(ctx: LintContext): void {
   const params = Array.isArray(doc.params) ? doc.params : [];
   // The selectors of this sheet some bias axis reads: its own device's, or a child's through the
   // child's override.
-  const tree = treeOf(linesOf(doc));
+  const tree = treeOf(doc);
   const read = new Set(
     [tree.top, ...tree.top.kids.values()]
       .flatMap((lv) => selectorReads(tree, lv))
@@ -798,14 +780,14 @@ function selectorDeclProblems(ctx: LintContext): void {
 }
 
 /**
- * The structural lints on one document's netlist (format version 2 only; validation recurses
- * into children). Shapes and spelling only — every wire named, nothing misspelt, no short, the
- * diode flag agreeing with the wires — so a sheet is never reported as wiring-checked when its
+ * The structural lints on the netlist of one sheet (format version 2 only; validation recurses
+ * into children). Shapes and spelling only — every wire named, nothing misspelt, no short — so a sheet
+ * is never reported as wiring-checked when its
  * wiring could not be read. Whether an imposed level may be held at all is a question about the
  * whole tree and is asked by validation (see levelEligibility); everything that needs numbers is
  * the DC walk's.
  */
-export function nodesProblems(doc: SheetDoc): QAWarning[] {
+export function nodesProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   const say = (
     severity: 'error' | 'warning',
@@ -828,7 +810,7 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
   const touches = new Map<string, { by: string; gate: boolean }[]>();
   const ctx: LintContext = {
     doc,
-    blocks: Array.isArray(doc.blocks) ? doc.blocks : [],
+    members: membersOf(doc),
     say,
     err,
     touches,
@@ -857,7 +839,7 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
     ports: new Set(),
     elementNames: new Set(),
   };
-  blockWiringProblems(ctx);
+  memberWiringProblems(ctx);
   elementProblems(ctx);
   portProblems(ctx);
   levelProblems(ctx);
@@ -875,8 +857,8 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
 
 /** Every sized device in `doc`'s tree that names no wires, by block path (`givens` for the sheet's
  *  own; see treeDevices). */
-export const unwiredDevices = (doc: SheetDoc): string[] =>
-  placedDevices(treeOf(linesOf(doc)).levels.values())
+export const unwiredDevices = (doc: SheetDoc | LinedSheet): string[] =>
+  placedDevices(treeOf(asLines(doc)).levels.values())
     .filter((d) => !d.placements && !d.written)
     .map((d) => d.name);
 
@@ -885,7 +867,7 @@ export const unwiredDevices = (doc: SheetDoc): string[] =>
  * the wires every sized device sits on, or declares `nodes: "none"` when it is not a circuit; there
  * is no third state in which wiring is simply not checked, and the rule has no off switch.
  */
-export function wiringRefusal(doc: SheetDoc): QAWarning[] {
+export function wiringRefusal(doc: SheetDoc | LinedSheet): QAWarning[] {
   const unwired = unwiredDevices(doc);
   if (!unwired.length) return [];
   return [
@@ -904,7 +886,7 @@ export function wiringRefusal(doc: SheetDoc): QAWarning[] {
 }
 
 /** The ports a child declares, as written (strings only). */
-const declaredPorts = (child: SheetDoc): string[] =>
+const declaredPorts = (child: LinedSheet): string[] =>
   Array.isArray(child.ports) ? child.ports.filter((w): w is string => typeof w === 'string') : [];
 
 /**
@@ -920,15 +902,16 @@ const declaredPorts = (child: SheetDoc): string[] =>
  * the rule is applied where the reference is resolved — runSheet and the condition runs validate
  * the resolved document.
  */
-export function composedWiringProblems(doc: SheetDoc): QAWarning[] {
-  const format = formatOf(doc);
+export function composedWiringProblems(from: SheetDoc | LinedSheet): QAWarning[] {
+  const format = formatOf(from);
   if (format === 'unknown') return [];
+  const doc = asLines(from);
   const none = format === 2 && doc.nodes === 'none';
-  const own = statesWiring(linesOf(doc));
+  const own = statesWiring(doc);
   if (own && !none) return [];
   const out: QAWarning[] = [];
-  for (const b of Array.isArray(doc.blocks) ? doc.blocks : []) {
-    if (!b?.doc || !statesWiring(linesOf(b.doc))) continue;
+  for (const b of doc.blocks) {
+    if (!b.doc || !statesWiring(b.doc)) continue;
     const map = isObject(b.ports) ? b.ports : {};
     const unmapped = declaredPorts(b.doc).filter(
       (w) => !Object.prototype.hasOwnProperty.call(map, w),

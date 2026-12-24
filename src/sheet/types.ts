@@ -18,6 +18,7 @@ import type {
   WithheldOn,
 } from './states';
 import type { StructureFinding } from './gate';
+import type { Place } from './lines';
 import {
   compileExpr,
   metaScalars,
@@ -25,13 +26,7 @@ import {
   type NoiseSource,
   type ReaderNote,
 } from '../derive';
-import {
-  BASE_KEYS,
-  BASE_QUANTITIES,
-  DERIVED_QUANTITIES,
-  SIZING_SCALARS,
-  namespaceUnit,
-} from '../namespace';
+import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
 import { additiveCoefficient, namesOf } from '../expr';
 import { CONSTANTS } from '../constants';
@@ -335,7 +330,7 @@ export type OpenRange = (p: SheetVar) => { ok: true } | { ok: false; why?: strin
 /** The unit of a relation's or a check's two sides: that of the first side that is a single name
  *  the sheet declares a unit for, a param or an equation. Absent where neither is. */
 export function unitOfSides(
-  doc: Pick<SheetDoc, 'params' | 'equations'>,
+  doc: Pick<Place, 'params' | 'equations'>,
   ...sides: readonly string[]
 ): string | undefined {
   for (const side of sides) {
@@ -1408,36 +1403,6 @@ export const DOC_KEYS: ReadonlySet<string> = new Set<string>([
  *  is told how to migrate rather than seeing an unknown key. */
 export const EARLIER_BLOCK_KEYS: readonly string[] = ['wiring'];
 
-/** What the unit of an authored expression must agree with (see ExpressionSite). `unit` is absent
- *  where the entry states none. */
-export type SiteUnit =
-  /** The unit that an equation declares for its own value. */
-  | { readonly kind: 'declared'; readonly unit?: string }
-  /** The unit of what the value is given to. */
-  | { readonly kind: 'needed'; readonly unit?: string }
-  /** The two expressions are compared with each other, in `unit` where the entry states one. */
-  | { readonly kind: 'sides'; readonly unit?: string }
-  /** Nothing outside the expression: `hold`, and an override of a param nobody can read yet. */
-  | { readonly kind: 'none' };
-
-/** One place of a doc that holds an expression, or the two sides of one relation. */
-export interface ExpressionSite {
-  readonly exprs: readonly string[];
-  /** The entry that holds it, as a finding locates it. */
-  readonly location: string;
-  /** What the value is, in a sentence: `Rout`, `I_D of in`, `node out`. */
-  readonly what: string;
-  readonly unit: SiteUnit;
-  /** Whether it is read before the sizing of the sheet's transistor, as a statement of that
-   *  transistor and what the sheet sets for a block are. */
-  readonly beforeSizing?: true;
-  /** Whether no result says that it gives no number, so validation says so. */
-  readonly unsaid?: true;
-  /** The equation or the check that the place is, where it is one. */
-  readonly equation?: SheetEquation;
-  readonly check?: SheetCheck;
-}
-
 /** An expression whose units could not be checked, because a value that it reads states no unit that
  *  is known (SheetResult.unitsNotChecked). */
 export interface UnitsNotChecked {
@@ -1464,81 +1429,6 @@ export const ELEMENT_UNITS: Readonly<Record<SheetElement['kind'], string>> = {
   I: 'A',
   V: 'V',
 };
-
-/**
- * Every place of a doc that holds an authored expression: the givens, constrained and solved params,
- * the equations, both sides of every check, each block's param overrides,
- * each range end's setting, each axis's two ends, each imposed level, and each element value and analysis frequency
- * written as an expression. Lives HERE for the same reason the key sets above do: a consumer
- * keeping its own copy of which fields hold expressions goes silently stale the day a field
- * is added — so a new expression-bearing field joins this walk in the same edit that adds it
- * to its interface.
- */
-export function expressionSites(doc: SheetDoc): ExpressionSite[] {
-  const out: ExpressionSite[] = [];
-  // A persisted document may carry the wrong shape, which validation names.
-  const entries = <T>(list: readonly T[] | undefined) =>
-    (Array.isArray(list) ? list.filter(isObject) : []) as Extract<T, object>[];
-  const add = (location: string, what: string, unit: SiteUnit, ...exprs: string[]): void =>
-    void out.push({ exprs, location, what, unit });
-  const needed = (unit: string | undefined): SiteUnit => ({ kind: 'needed', unit });
-  /** The unit that a param of `of` needs; none where the sheet has no such param to read. */
-  const ofParam = (of: SheetDoc | undefined, name: string): SiteUnit => {
-    const p = entries(of?.params).find((q) => q.name === name);
-    return p ? needed(p.unit) : { kind: 'none' };
-  };
-  const beforeSizing = true;
-  for (const [k, v] of Object.entries(doc.givens ?? {}))
-    if (givenIsExpression(k) && typeof v === 'string') {
-      const unit = needed(namespaceUnit(k));
-      out.push({ exprs: [v], location: 'givens', what: k, unit, beforeSizing });
-    }
-  for (const p of entries(doc.params)) {
-    const relation = `relation of ${p.name}`;
-    if (constrained(p))
-      add(p.name, relation, { kind: 'sides' }, p.designConstraint.lhs, p.designConstraint.rhs);
-    if (torn(p)) add(p.name, relation, needed(p.unit), p.solveFor);
-    if (holds(p)) add(p.name, `hold of ${p.name}`, { kind: 'none' }, p.hold);
-  }
-  for (const equation of entries(doc.equations)) {
-    const { name, unit, expr } = equation;
-    const declared: SiteUnit = { kind: 'declared', unit };
-    out.push({ exprs: [expr], location: name, what: name, unit: declared, equation });
-  }
-  for (const check of entries(doc.checks)) {
-    const { id, label, unit, lhs, rhs } = check;
-    const sides: SiteUnit = { kind: 'sides', unit };
-    out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
-  }
-  for (const u of entries(doc.blocks))
-    for (const [k, v] of Object.entries(u.params ?? {})) {
-      const [what, unit] = [`${k} of ${u.name}`, ofParam(u.doc, k)];
-      out.push({ exprs: [v], location: u.name, what, unit, beforeSizing });
-    }
-  for (const e of entries(doc.operatingRange))
-    for (const [k, v] of Object.entries(e.set ?? {}))
-      add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
-  for (const a of entries(doc.operatingAxes))
-    add(a.param, `range of ${a.param}`, ofParam(doc, a.param), a.lo, a.hi);
-  /** A place that no item of the result is about. */
-  const addUnsaid = (location: string, what: string, unit: string, expr: unknown): void => {
-    if (typeof expr === 'string')
-      out.push({ exprs: [expr], location, what, unit: needed(unit), unsaid: true });
-  };
-  const levels: unknown = doc.levels;
-  if (isObject(levels))
-    for (const [k, v] of Object.entries(levels)) addUnsaid(k, `node ${k}`, 'V', v);
-  for (const e of entries(doc.elements))
-    addUnsaid(e.name, `component ${e.name}`, ELEMENT_UNITS[e.kind], e.value);
-  for (const a of entries(doc.analyses)) addUnsaid(a.name, `frequency of ${a.name}`, 'Hz', a.at);
-  for (const s of [doc, ...entries(doc.blocks)].flatMap((d) => entries(d.simplifications)))
-    addUnsaid('simplifications', 'vds of the simplification', 'V', s.vds);
-  return out;
-}
-
-/** Every authored expression in a doc, in one flat list (see expressionSites). */
-export const docExpressions = (doc: SheetDoc): string[] =>
-  expressionSites(doc).flatMap((s) => s.exprs);
 
 /** A block's evaluated summary, surfaced so the UI can show each child's title,
  *  verdict, and the scalar values it exposed — without re-evaluating the tree.
