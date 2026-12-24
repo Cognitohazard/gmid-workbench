@@ -80,6 +80,8 @@
   let offer = $state.raw<Completions>();
   let chosen = $state(0);
   let wrong = $state.raw<MistakeWords>();
+  /** The text that was read last, so that leaving the field reads only a text that changed since then. */
+  let settled = '';
 
   const readable = $derived(names.filter((n) => n.unavailable === undefined));
   const readableNames = $derived(readable.map((n) => n.name));
@@ -88,7 +90,7 @@
 
   // A value that changes elsewhere replaces what was typed.
   $effect(() => {
-    text = value;
+    text = settled = value;
     wrong = untrack(standing);
     offer = undefined;
   });
@@ -118,6 +120,7 @@
   /** Accepts the text, or says what is wrong with it. An empty field gets its old text back. */
   function accept(byEnter: boolean): void {
     offer = undefined;
+    settled = text;
     const typed = text.trim();
     const old = value.trim();
     if (typed === '' && old !== '' && byEnter && onEmpty) return onEmpty();
@@ -125,7 +128,7 @@
     else wrong = typed === old ? check(typed) : onAccept(typed);
     if (wrong && typed !== '') return;
     // The field shows what stands now.
-    text = value;
+    text = settled = value;
     onLeave?.(byEnter);
   }
 
@@ -170,7 +173,7 @@
   function correct(fix: LineFix): void {
     if (fix.take) {
       wrong = undefined;
-      text = value;
+      text = settled = value;
       fix.take();
       onLeave?.(true);
       return;
@@ -181,6 +184,8 @@
 
   function onKey(e: KeyboardEvent): void {
     const open = offer;
+    // The key can move the focus to a button, which must not take the same key as a click.
+    if (e.key === 'Enter') e.preventDefault();
     if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault();
       const n = open.names.length;
@@ -203,6 +208,7 @@
       if (open) offer = undefined;
       else {
         write(value);
+        settled = value;
         wrong = standing();
         if (!wrong) onLeave?.(false);
       }
@@ -258,8 +264,8 @@
   onDestroy(() => release?.());
   function onBlur(): void {
     release?.();
-    // A field that goes with its row has nothing to accept.
-    if (input?.isConnected) accept(false);
+    if (text !== settled) accept(false);
+    else if (!wrong) onLeave?.(false);
   }
 </script>
 
@@ -391,5 +397,8 @@
     flex-basis: 100%;
     font: var(--t-row);
     color: var(--fail);
+  }
+  .line + .wrong {
+    margin-block: var(--s-1);
   }
 </style>

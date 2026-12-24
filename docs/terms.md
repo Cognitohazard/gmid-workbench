@@ -568,6 +568,9 @@ reads it, for example a length of 0.5 m. The line under the title counts these v
 `to correct`, and the message at each field gives the range of the table. A script reads them from
 `typedOutside`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
 
+In a sheet file, a requirement or an equation with a mistake is also a line to correct. Its message
+stands under the line.
+
 ## Undetermined
 
 Undetermined is a verdict of a sheet and of one point. A point that the engine did not calculate

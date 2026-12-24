@@ -6,12 +6,12 @@
   import FileValue from './FileValue.svelte';
   import {
     idOf,
+    waitingFor,
     type FieldView,
     type FileRows,
     type RequirementResult,
     type RequirementRow,
   } from './filerows';
-  import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type ValueFor } from './sheetnames';
 
@@ -125,9 +125,7 @@
         <span class="value"
           ><FileValue
             what={row.of}
-            value={shown
-              ? { html: shown.point.valueHtml }
-              : { waitsFor: row.waitsFor.map((name) => qLabel(name)) }}
+            value={shown ? { html: shown.point.valueHtml } : waitingFor(row.of, row.waitsFor)}
           /></span
         >
         <span class="margin" class:neg={shown && !shown.point.isMet}

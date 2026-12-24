@@ -2,7 +2,7 @@
 // numbers are only an example for the screen: no calculation gives them.
 import { sheetFile } from '@gmid/mostab-core';
 import { ldoSheet } from '../../../src/sheet/file/fromnetlist.fixtures';
-import type { RequirementResult, RequirementRow, ShownValue } from '../../src/filerows';
+import type { RequirementResult, ShownValue } from '../../src/filerows';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -48,7 +48,11 @@ export function finished(): FileSheet {
   }, ldoSheet());
 }
 
-const NUMBERS: Readonly<Record<string, string>> = {
+const html = (number: string): string => number.replace(' ', '\u00a0');
+const shown = (numbers: Readonly<Record<string, string>>): Record<string, ShownValue> =>
+  Object.fromEntries(Object.entries(numbers).map(([name, n]) => [name, { html: html(n) }]));
+
+export const NUMBERS: Readonly<Record<string, ShownValue>> = shown({
   T0: '339 V/V',
   beta: '0.6',
   A_ea: '82.26 V/V',
@@ -69,18 +73,14 @@ const NUMBERS: Readonly<Record<string, string>> = {
   'M8.gm_id': '9.97 S/A',
   'M8.id': '17.01 µA',
   'M8.cgg': '5.694 fF',
-};
-const html = (number: string): string => number.replace(' ', '&nbsp;');
-
-export const valueFor = (name: string): ShownValue | undefined =>
-  name in NUMBERS ? { html: html(NUMBERS[name]) } : undefined;
+});
 
 const point = (value: string, margin: string, isMet = true) => ({
   valueHtml: html(value),
   marginHtml: html(margin),
   isMet,
 });
-const RESULTS: Readonly<Record<string, RequirementResult>> = {
+export const RESULTS: Readonly<Record<string, RequirementResult>> = {
   T0: {
     atDesign: point('50.61 dB', '+91 %'),
     worst: { ...point('36.72 dB', '−61 %', false), whereHtml: 'supply 1.62 V, load current 10 mA' },
@@ -93,4 +93,3 @@ const RESULTS: Readonly<Record<string, RequirementResult>> = {
   I_q: { atDesign: point('60.84 µA', '+24 %') },
   headroom: { atDesign: point('3.859 mV', '−46 mV', false) },
 };
-export const resultFor = (row: RequirementRow): RequirementResult | undefined => RESULTS[row.of];

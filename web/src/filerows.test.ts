@@ -7,6 +7,7 @@ import {
   fileRows,
   itemLine,
   setByOptions,
+  waitingFor,
   type FieldView,
   type FileRows,
   type Item,
@@ -217,6 +218,59 @@ describe('a five-transistor OTA with its bias block', () => {
   it('lists a value that only equations read', () => {
     const { file: more } = sheetFile.typeEquation(file, 'n = 3') as { file: FileSheet };
     expect(rowsOf(more).values.map((v) => [v.labelHtml, v.text])).toEqual([['n', '3']]);
+  });
+});
+
+describe('the lines of the requirements and the equations', () => {
+  /** The LDO after some lines are typed. A line with `>=` or `<=` is a requirement. */
+  const lined = (...texts: string[]): FileSheet =>
+    texts.reduce((now, line) => {
+      const type = /[<>]=/.test(line) ? sheetFile.typeRequirement : sheetFile.typeEquation;
+      const change = type(now, line);
+      if ('refused' in change) throw new Error(change.refused);
+      return change.file;
+    }, complete);
+  const equations = (rows: FileRows): string[] => rows.equations.map((r) => r.line.trim());
+
+  it('has an empty line for each name that nothing defines, which counts as left to set', () => {
+    const rows = rowsOf(lined('T0 >= 45 dB', 'err <= 15 mV', 'T0 = beta*A_ea', 'beta = R2/R1'));
+    expect(equations(rows)).toEqual(['T0 = beta*A_ea', 'beta = R2/R1', 'A_ea =', 'err =']);
+    expect(rows.left.map((item) => [inWords(item), item.to])).toEqual([
+      ['Aea', 'equations.A_ea'],
+      ['err', 'equations.err'],
+    ]);
+    // T0 waits for what its equation reads, and err for an equation.
+    const [T0, err] = rows.requirements;
+    expect([T0.waitsFor, err.waitsFor]).toEqual([['A_ea'], ['err']]);
+    expect(waitingFor(err.of, err.waitsFor)).toEqual({ waitsFor: ['its equation'] });
+  });
+
+  it('has the text of each requirement, and the row that gives its result', () => {
+    const file = lined(
+      'Rout = MP.ro',
+      'Rout >= 1 kohm',
+      'M9.headroom >= 100 mV',
+      'MP.gm >= 2*M1.gm',
+    );
+    expect(rowsOf(file).requirements.map((r) => [r.of, r.line, r.givenBy])).toEqual([
+      ['Rout', 'Rout >= 1 kohm', 'equations.0'],
+      ['MP.gm', 'MP.gm >= 2*M1.gm', undefined],
+      ['headroom', 'headroom >= 50 mV', undefined],
+      ['M9.headroom', 'M9.headroom >= 100 mV', undefined],
+    ]);
+  });
+
+  it('counts a line with a mistake as to correct, and leaves the others', () => {
+    const rows = rowsOf(lined('A = 2*M1_gm', 'B = 2*M1.gm', 'A >= 40'));
+    expect(rows.equations.map((r) => r.isWrong)).toEqual([true, false]);
+    expect(rows.toCorrect.map((item) => [inWords(item), item.to])).toEqual([['A', 'equations.0']]);
+    expect(rows.left).toEqual([]);
+    expect(rows.requirements[0].waitsFor).toEqual(['A']);
+  });
+
+  it('leaves the equation of a component in the field of that component', () => {
+    const file = typed(lined('Rout = MP.ro'), [R1, '2*Rout']);
+    expect(equations(rowsOf(file))).toEqual(['Rout = MP.ro']);
   });
 });
 

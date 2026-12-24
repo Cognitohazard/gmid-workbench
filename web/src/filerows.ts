@@ -553,6 +553,11 @@ function nodeRows(
   return [...rows.filter((r) => r.outside), ...rows.filter((r) => !r.outside)];
 }
 
+/** What the value of a line waits for. A name that nothing defines yet waits for its own equation. */
+export const waitingFor = (name: string, names: readonly string[]): ShownValue => ({
+  waitsFor: names.map((n) => (n === name ? 'its equation' : qLabel(n))),
+});
+
 const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
 
 /** The equations of the sheet, and an empty line for each name that something reads and nothing

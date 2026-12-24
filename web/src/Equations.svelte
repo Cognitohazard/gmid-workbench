@@ -6,7 +6,7 @@
   import { tick, type Snippet } from 'svelte';
   import Equation from './Equation.svelte';
   import FileValue from './FileValue.svelte';
-  import { idOf, type EquationRow, type FieldView, type FileRows } from './filerows';
+  import { idOf, waitingFor, type EquationRow, type FieldView, type FileRows } from './filerows';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type ValueFor } from './sheetnames';
@@ -122,7 +122,7 @@
         <span class="value"
           ><FileValue
             what={row.name}
-            value={valueFor(row.name) ?? { waitsFor: row.waitsFor.map((name) => qLabel(name)) }}
+            value={valueFor(row.name) ?? waitingFor(row.name, row.waitsFor)}
           /></span
         >
       {/if}
@@ -215,10 +215,12 @@
     flex: 1 1 0;
   }
 
-  /* On a phone a long equation has the whole width, and its value stands below it. */
+  /* On a phone a long equation has the line below its name, and its value stands under it. */
   @container (width < 30rem) {
     .equation:has(:global(.long)) {
       flex-basis: 100%;
+      flex-wrap: wrap;
+      row-gap: 0;
     }
   }
 </style>

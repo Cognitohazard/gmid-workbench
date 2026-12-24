@@ -66,7 +66,12 @@ export function sheetNames(
     ];
     return quantity === 'headroom' && kind === 'requirement'
       ? { ...shown, meaningHtml: headroomHtml(part || 'every transistor in saturation') }
-      : { ...shown, meaning: inList(quantityLabel(quantity)), meaningHtml: qLabel(quantity) };
+      : {
+          ...shown,
+          // A design writes the width that it finds as `W`.
+          meaning: inList(quantityLabel(quantity === 'W' ? 'w' : quantity)),
+          meaningHtml: qLabel(quantity),
+        };
   });
   return [...names, ...FUNCTIONS];
 }
