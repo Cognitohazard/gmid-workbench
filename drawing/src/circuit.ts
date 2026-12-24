@@ -29,6 +29,9 @@ export interface DrawnPart extends SeriesPart {
   readonly body?: string;
   /** Present on a box with two nodes. */
   readonly box?: Box;
+  /** What stands in place of its name, and the letters of a value under it (parts.ts). */
+  readonly label?: string;
+  readonly room?: number;
 }
 
 /** Parts under one another. */
@@ -250,11 +253,16 @@ function markBias(
 /** A part with the way that direct current passes it. A transistor that is a capacitor has both its ends
  *  on one node. */
 const currentPart = (p: Part): DrawnPart => {
-  const { name, kind } = p;
+  const { kind } = p;
+  const own = {
+    name: p.name,
+    ...('label' in p ? { label: p.label } : {}),
+    ...('room' in p ? { room: p.room } : {}),
+  };
   if ('between' in p || 'terminals' in p) {
     const [upper, lower] = terminalsIn(p).map(([, node]) => node);
     return {
-      name,
+      ...own,
       kind,
       upper,
       lower,
@@ -266,11 +274,11 @@ const currentPart = (p: Part): DrawnPart => {
   if ('g' in p) {
     const known = p.kind === 'mos' ? undefined : p.kind;
     const [upper, lower] = currentInto(known, 'd') === -1 ? [p.d, p.s] : [p.s, p.d];
-    return { name, kind, upper, lower, either: !known, gate: p.g, body: p.b };
+    return { ...own, kind, upper, lower, either: !known, gate: p.g, body: p.b };
   }
   const [upper, lower] = kind === 'pnp' ? [p.e, p.c] : [p.c, p.e];
   const body = p.s === undefined ? {} : { body: p.s };
-  return { name, kind, upper, lower, either: kind === 'bipolar', gate: p.b, ...body };
+  return { ...own, kind, upper, lower, either: kind === 'bipolar', gate: p.b, ...body };
 };
 
 /** Whether a part is a box that stands beside the columns. A box with two nodes stands in a column, unless

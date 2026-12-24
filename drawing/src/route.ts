@@ -4,7 +4,7 @@
 
 import { board, crosses, inside, lay, open, search, toll, write, COST, type Edge } from './board';
 import type { KeptPort } from './keep';
-import { LETTER, bodyOf, nameBox, terminalsOf, type Pin, type PlacedPart } from './symbols';
+import { bodyOf, longOf, nameBox, terminalsOf, type Pin, type PlacedPart } from './symbols';
 
 export interface Point {
   readonly x: number;
@@ -70,6 +70,8 @@ export interface ToRoute {
   readonly supplies: ReadonlySet<string>;
   readonly grounds: ReadonlySet<string>;
   readonly ports: ReadonlyMap<string, { readonly input: boolean }>;
+  /** The letters of a value after the name of a port or a supply (parts.ts). */
+  readonly rooms?: Readonly<Record<string, number>>;
   /** The nodes that may be shown by name where a line would be long. */
   readonly byName: ReadonlySet<string>;
   /** The places of ports that the designer has set. */
@@ -112,6 +114,8 @@ export function route(input: ToRoute): Routed | undefined {
   const ids = new Map(nodes.map((w, i) => [w, i]));
   const at = (x: number, y: number): number => y * width + x;
   const isRail = (w: string): boolean => supplies.has(w) || grounds.has(w);
+  /** How many steps the name of a port or a rail takes, with the value after it. */
+  const endLong = (w: string): number => Math.ceil(longOf(w, input.rooms?.[w]));
 
   const pins = new Map<number, Pin[]>();
   const lines: Line[] = [];
@@ -213,7 +217,7 @@ export function route(input: ToRoute): Routed | undefined {
         for (const c of bar) b.blocked[c] = 1;
         if (!inside(b, x - 1, to + step)) continue;
         bars.push({ node, x: x - 1, y: to + step });
-        write(b, x - 1, to + step, Math.ceil(node.length * LETTER), 1);
+        write(b, x - 1, to + step, endLong(node), 1);
       }
     }
     if (!reached.length) return;
@@ -349,7 +353,7 @@ export function route(input: ToRoute): Routed | undefined {
     const end = ends.get(id);
     if (!end) return;
     b.pin[at(end.x, end.y)] = by === 1 ? id : 0;
-    const long = Math.ceil(end.node.length * LETTER);
+    const long = endLong(end.node);
     write(b, end.side === 'left' ? 0 : width - long, end.y - 1, long, by);
   }
 
@@ -460,9 +464,12 @@ export function route(input: ToRoute): Routed | undefined {
     const out = [...ends.values()].map((e) => ({ ...e, x: e.x + left, y: e.y + top }));
     /** Ask for more room where a name that starts at a point has too little of it. */
     const measure = (node: string, x: number, y: number, dir: 1 | -1): void => {
-      const long = Math.ceil(node.length * LETTER);
-      const free = (i: number): boolean =>
-        inside(b, i, y) && !b.blocked[at(i, y)] && b.text[at(i, y)] <= 1;
+      const long = endLong(node);
+      const own = (w: number): boolean => !w || nodes[w] === node;
+      const free = (i: number): boolean => {
+        const c = at(i, y);
+        return inside(b, i, y) && !b.blocked[c] && b.text[c] <= 1 && own(across[c]) && own(down[c]);
+      };
       let n = 0;
       while (n <= long && free(x + dir * n)) n++;
       if (n <= long) tight.push({ x: x + left, by: long + 1 - n });
@@ -481,7 +488,7 @@ export function route(input: ToRoute): Routed | undefined {
   }
   /** Write a name on the grid, or take it away with `by` -1. */
   function writeTag({ node, x, y, at }: NameTag, by: 1 | -1): void {
-    const long = Math.ceil(node.length * LETTER);
+    const long = Math.ceil(longOf(node));
     if (at === 'over') write(b, x, y - 1, long, by);
     else write(b, at === 'right' ? x + 1 : x - long, y, long, by);
   }
@@ -490,7 +497,7 @@ export function route(input: ToRoute): Routed | undefined {
    *  both lines, so it stands beside one. */
   function tag(id: number, group: Group): Tag {
     const node = nodes[id];
-    const long = Math.ceil(node.length * LETTER);
+    const long = Math.ceil(longOf(node));
     const clear = (x: number, y: number): boolean => {
       const c = at(x, y);
       return inside(b, x, y) && !b.blocked[c] && !across[c] && !down[c] && !b.pin[c] && !b.text[c];

@@ -29,6 +29,8 @@ const picture = svgOf(drawing);
 - Any other part has the kind `box`. It has a list of `terminals`, each with its `name` and its `node`, and an optional `text` under the name of the part. A terminal can also have a `side`: `left`, `right`, `top` or `bottom`.
 - The ports are the nodes that something outside connects to.
 - The reference node has the name `gnd`.
+- Any part but a box can have a `label`, such as `load current`. It stands in place of the name. A label of some words stands on two lines.
+- To write values into the drawing, give the most letters that they have: `room` for the value under the name of a part, and `rooms` for the value after the name of a port, such as `rooms: { out: 7 }`. The drawing keeps this room free.
 
 Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
 
@@ -51,7 +53,7 @@ All places are whole steps of the grid, and `y` grows downwards.
 | `cost` | How hard the lines are to read: their length, corners and crossings, and each name in place of a line |
 | `tight` | The points where a name still has too little room |
 
-`svgOf` gives the drawing as SVG text. It takes the colour of the text around it, so it fits a light or a dark page. Each part is a group with the name of the part in `data-part`. To draw the symbols yourself, use `SHAPES`, which has each of them as SVG path data, and `transformOf`, which brings one to its place.
+`svgOf` gives the drawing as SVG text. It takes the colour of the text around it, so it fits a light or a dark page. Each part is a group with the name of the part in `data-part`. The lines of a node are a group with its name in `data-line`, and each place of its name is one with `data-node`. Where a part or a port has room for a value, its group has an empty text with `data-value`, for you to fill. To draw the symbols yourself, use `SHAPES`, which has each of them as SVG path data, and `transformOf`, which brings one to its place.
 
 You can keep parts and ports at places of your own. Give them as the second argument, and the other parts keep their usual places:
 

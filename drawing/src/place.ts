@@ -24,6 +24,7 @@ import {
   REACH,
   BOX,
   boxShape,
+  longOf,
   nameBox,
   shapeBetween,
   type BoxShape,
@@ -75,7 +76,7 @@ interface Lying {
 const pitchOf = (run: readonly DrawnPart[]): number => {
   const half = (p: DrawnPart): number => {
     const shape = shapeBetween(p, 1);
-    return shape ? shape.w + 1 : Math.ceil((p.name.length * LETTER) / 2);
+    return shape ? shape.w + 1 : Math.ceil(longOf(p.label ?? p.name, p.room) / 2);
   };
   return 2 * Math.max(REACH, ...run.map(half));
 };

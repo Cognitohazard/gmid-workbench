@@ -19,6 +19,8 @@ export type { BoxShape, PlacedPart } from './symbols';
 
 export interface Drawing extends Routed {
   readonly parts: readonly PlacedPart[];
+  /** As the circuit has them. */
+  readonly rooms?: Circuit['rooms'];
   /** The left and the upper edge. Both are 0 unless a part lies beyond. */
   readonly left: number;
   readonly top: number;
@@ -50,7 +52,8 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}): Drawing {
   const byName = new Set(
     toDraw.columns.flatMap((c) => (c.bias ? c.parts.flatMap((p) => [p.upper, p.lower]) : [])),
   );
-  const nodes = { supplies, grounds, ports, byName };
+  const { rooms } = circuit;
+  const nodes = { supplies, grounds, ports, byName, rooms };
 
   const layouts = layoutsOf(toDraw);
   const [first, ...others] = layouts.best(TRIES.first);
@@ -91,7 +94,7 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}): Drawing {
   }
   const placed = keepPlaces(best, kept);
   if (kept.parts || kept.ports) lines = finish(placed, kept.ports);
-  return { ...placed, ...lines };
+  return { ...placed, ...lines, ...(rooms ? { rooms } : {}) };
 }
 
 /** Each transistor with the node that is drawn above it. */
