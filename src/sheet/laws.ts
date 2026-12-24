@@ -125,19 +125,27 @@ export function lawIn(tree: SheetTree, path: string, name: string): Law | undefi
 }
 
 /** The line that a value of a sheet file follows from, for a message that says what to change: the one
- *  line of `required` behind the value, and else what the value itself has to meet. */
+ *  line of `required` or the one typed current behind the value, and else what the value itself has to
+ *  meet. */
 export function lawBehind(tree: SheetTree, path: string, name: string): Law | undefined {
-  const by = relationsOf(tree.graph).get(`p:${path}${name}`);
+  const value = `p:${path}${name}`;
+  const by = relationsOf(tree.graph).get(value);
   const behind = by ? restsOn(tree.graph, by) : new Set();
-  const lines = [...tree.levels.values()].flatMap(({ at, path }) =>
-    isLine(at)
-      ? []
-      : Object.entries(at.required ?? {}).flatMap((sides) => {
-          const reads = sides.flatMap((side) => tree.reads(side, path).ids);
-          const isBehind = reads.length > 0 && reads.every((x) => behind.has(x));
-          return isBehind ? [withUnit(tree, lineLaw(...sides, path))] : [];
-        }),
-  );
+  behind.delete(value);
+  const lines = [...tree.levels.values()].flatMap(({ at, path, member, parent }) => {
+    const current = isLine(at) ? at.states.id?.written : undefined;
+    const stated: [string, string][] = isLine(at)
+      ? current === undefined || !member
+        ? []
+        : [[`${member.name}${PROVIDE_SEP}id`, current]]
+      : Object.entries(at.required ?? {});
+    const from = isLine(at) ? (parent?.path ?? '') : path;
+    return stated.flatMap((sides) => {
+      const reads = sides.flatMap((side) => tree.reads(side, from).ids);
+      const isBehind = reads.length > 0 && reads.every((x) => behind.has(x));
+      return isBehind ? [withUnit(tree, lineLaw(...sides, from))] : [];
+    });
+  });
   return lines.length === 1 ? lines[0] : lawIn(tree, path, name);
 }
 

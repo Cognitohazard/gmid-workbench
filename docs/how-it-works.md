@@ -96,10 +96,11 @@ The points on convergence and proof hold for one unknown, or for two that depend
 Each check gives one of three answers. It is satisfied, it fails, or it cannot be evaluated because a value that it reads is missing. At the design point, the checks combine by three-valued logic into one of four [verdicts](terms.md#verdict). These rules apply in order, and the first rule that applies gives the verdict:
 
 1. A script gave a value to a solved parameter, so no search ran for it. The result calls this an [imposed value](terms.md#imposed-value). The verdict is undetermined even when a critical check fails, because the values are not at a solved design.
-2. A search proved that no solution exists, and that search was not a member of a group. The verdict is infeasible.
-3. A critical check fails. The verdict is non-compliant, whatever else is still unknown.
-4. Every device is sized, every search landed and every critical check is satisfied. The verdict is feasible, if each corner passes too.
-5. In any other case, the verdict is undetermined. The result lists each item that failed and why.
+2. A line of the sheet has a mistake, for example an equation reads a name that nothing defines, or the currents at a node do not balance. The verdict is undetermined even when a critical check fails, because the values are not those of the design in the sheet.
+3. A search proved that no solution exists, and that search was not a member of a group. The verdict is infeasible. It is also infeasible where the known currents alone show that a value cannot be in its range. For example, one side of a differential pair needs 20 µA, and the range of the tail current ends at 10 µA.
+4. A critical check fails. The verdict is non-compliant, whatever else is still unknown.
+5. Every device is sized, every search landed in the range that the designer accepts and every critical check is satisfied. The verdict is feasible, if each corner passes too.
+6. In any other case, the verdict is undetermined. The result lists each item that failed and why.
 
 The result names each advisory requirement that fails or that gives no number, beside the verdict.
 

@@ -520,6 +520,23 @@ export interface StatementFalseData {
   readonly balance?: { readonly reads: number; readonly tolerance: number };
 }
 
+/** A value that is found outside the range of its choice, which holds the values that the designer
+ *  accepts (SheetVar.range). The circuit gives the value, so its number stays. */
+export interface OutsideRangeData {
+  /** Absent where no value was found. */
+  readonly value?: number;
+  readonly unit?: string;
+  /** The end of the range that the value misses. */
+  readonly end: 'min' | 'max';
+  readonly limit: number;
+  /** The line or the law of the circuit that gives the value. */
+  readonly law?: Law;
+  /** What the value must be at least, past the high end, or at most, past the low end. The typed values and
+   *  Kirchhoff's current law alone show it (boundsOf), so no design has a value in the range. Absent
+   *  where they don't. */
+  readonly proved?: number;
+}
+
 /** A requirement that does not hold: its two sides, the margin, and whether it is hard. */
 export interface FailsData {
   /** The two sides as the sheet writes them, and how they compare. */
@@ -557,6 +574,7 @@ export type Cause =
   | { readonly kind: 'did-not-settle'; readonly data: DidNotSettleData }
   | { readonly kind: 'limit'; readonly data: LimitData }
   | { readonly kind: 'statement-false'; readonly data: StatementFalseData }
+  | { readonly kind: 'outside-range'; readonly data: OutsideRangeData }
   | { readonly kind: 'fails'; readonly data: FailsData };
 
 export type CauseName = Cause['kind'];
@@ -574,6 +592,7 @@ export const CAUSES: readonly CauseName[] = [
   'did-not-settle',
   'limit',
   'statement-false',
+  'outside-range',
   'fails',
 ];
 
@@ -599,6 +618,7 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   'did-not-settle': ['search'],
   limit: ['search'],
   'statement-false': ['search'],
+  'outside-range': ['value', 'search'],
   fails: ['requirement'],
 };
 
@@ -987,14 +1007,19 @@ export const stopOf = (v: Verdict<DesignVerdict | SizedVerdict> | undefined): Sa
     ? { failed: v.failed }
     : null;
 
-/**
- * The causes a failed item may carry while its number is still in place, so that a reader may take
- * it: a design that rests on a level the sheet marks as assumed was calculated on that value. One
- * table, read by `hasNumber` alone.
- */
-export const NUMBER_IN_PLACE: readonly { readonly kind: CauseName; readonly why?: string }[] = [
-  { kind: 'not-determined', why: 'assumed-level' },
-];
+/** Whether a value misses the range of its choice. */
+export const isOutsideRange = (i: Item): boolean =>
+  i.status === 'failed' && i.cause.kind === 'outside-range';
+
+/** Whether a value was found outside the range of its choice. The circuit has that value, so a reader may
+ *  take its number and the design that rests on it. */
+const isFoundOutside = (c: Cause): boolean =>
+  c.kind === 'outside-range' && c.data.value !== undefined;
+
+/** Whether a failed item has its number still in place, so that a reader may take it. A design that
+ *  rests on a level the sheet marks as assumed was calculated on that value. */
+const keepsNumber = (c: Cause): boolean =>
+  (c.kind === 'not-determined' && c.data.why === 'assumed-level') || isFoundOutside(c);
 
 /** The kinds of item that hold a number another item reads. A requirement holds none: what it
  *  could not say is the verdict's business, and a reader of its margin reads its own status. Nor does
@@ -1002,15 +1027,9 @@ export const NUMBER_IN_PLACE: readonly { readonly kind: CauseName; readonly why?
 const HOLDS_NUMBER: ReadonlySet<ItemKind> = new Set(['value', 'device', 'search', 'sheet']);
 
 /** Whether an item's number is there: it is ok, or failed with a cause that leaves its number in
- *  place (NUMBER_IN_PLACE). A value that reads a name no entry declares has none. */
+ *  place (keepsNumber). A value that reads a name no entry declares has none. */
 export const hasNumber = (i: Item): boolean =>
-  i.status === 'ok' ||
-  (i.status === 'failed' &&
-    NUMBER_IN_PLACE.some(
-      (c) =>
-        c.kind === i.cause.kind &&
-        (c.why === undefined || (i.cause.data as { why?: string }).why === c.why),
-    ));
+  i.status === 'ok' || (i.status === 'failed' && keepsNumber(i.cause));
 
 /** Whether an item is not ok and decides nothing: an advisory requirement, or an equation that has
  *  no number only because of what advisory requirements read (Status.advisory). */
@@ -1047,12 +1066,18 @@ export const isImposed = (i: Item): boolean =>
 const HARDWARE: ReadonlySet<ItemKind> = new Set(['device', 'search', 'sheet']);
 
 /** Whether a run has a design: every device, search and sheet item is ok, at every depth of the
- *  list. A search imposed at a given value instead of solved counts as ok (isImposed). Values and
- *  requirements do not enter: a value that gives no number or a requirement that fails leaves the
- *  hardware in place, so the range ends and checked conditions still run on it. Nor does a part that
- *  is not supported: where it keeps a transistor from its size, that transistor is not ok. */
+ *  list. A search imposed at a given value instead of solved counts as ok (isImposed), and so does a
+ *  value outside the range of its choice (isFoundOutside). Values and requirements do not enter: a value
+ *  that gives no number or a requirement that fails leaves the hardware in place, so the range ends and
+ *  checked conditions still run on it. Nor does a part that is not supported: where it keeps a transistor
+ *  from its size, that transistor is not ok. */
 export const hasDesign = (items: readonly Item[]): boolean =>
-  items.every((i) => !HARDWARE.has(i.kind) || i.status === 'ok');
+  items.every(
+    (i) =>
+      !HARDWARE.has(i.kind) ||
+      i.status === 'ok' ||
+      (i.status === 'failed' && isFoundOutside(i.cause)),
+  );
 
 const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
   rootsFirst(
@@ -1103,9 +1128,10 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * The verdict of one result, by four rules, the first that applies, after two rules ahead of them. Both
  * give undetermined, because the point evaluated is not a solution of the sheet. One is for an item that
  * the run imposed at a given value instead of solving, which the verdict names in `imposed`. The other is
- * for a node whose currents do not balance, and for a sheet file with something that its lines leave out.
+ * for a node whose currents do not balance, and for a line with a mistake (isOtherDesign).
  * The four rules are:
- *  1. a search failed with "no solution (proved)": infeasible (at a checked point, no operating point);
+ *  1. a search failed with "no solution (proved)", or it is proved that a choice cannot be in its range:
+ *     infeasible (at a checked point, no operating point);
  *  2. a critical requirement or a physical limit failed with "fails": non-compliant;
  *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
  *     search reads OPEN_RULINGS.equationOnly;
@@ -1169,22 +1195,39 @@ const imposedRule: VerdictRule = (items, failed) => {
   return held.length ? { verdict: 'undetermined', failed, imposed: held } : undefined;
 };
 
-/** The values are not those of the design, so a requirement that fails on them says nothing about it. This
- *  is so at a node whose currents do not balance, and where the lines leave out a part of the sheet file. */
+/** What the structure check finds where a line has a mistake. A value that is left to set is none. */
+const MISTAKES: ReadonlySet<StructureWhy> = new Set(['file', 'unresolved', 'cycle', 'duplicate']);
+
+/** Whether the values are not those of the design in the sheet: the currents at a node cannot balance or
+ *  do not, or a line has a mistake, such as one that cannot be read or that reads itself. */
+const isOtherDesign = (c: Cause): boolean =>
+  c.kind === 'not-determined'
+    ? (c.data.netlist ?? []).some((n) => n.problem === 'unbalanced' || n.problem === 'one-way') ||
+      (c.data.structure ?? []).some((f) => MISTAKES.has(f.why))
+    : c.kind === 'cannot-evaluate' &&
+      (c.data.why === 'syntax' || !!c.data.notFinite?.includes(c.data.name));
+
+/** The values are not those of the design, so a requirement that fails on them says nothing about it. */
 const otherDesignRule: VerdictRule = (_items, failed) => {
-  const off = failed.filter(
-    ({ cause: c }) =>
-      c.kind === 'not-determined' &&
-      ((c.data.netlist ?? []).some((n) => n.problem === 'unbalanced') ||
-        (c.data.structure ?? []).some((f) => f.why === 'file')),
-  );
+  const off = failed.filter((f) => isOtherDesign(f.cause));
   return off.length ? { verdict: 'undetermined', failed: off } : undefined;
 };
 
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
  *  even proved. */
 const provedRule: VerdictRule = (_items, failed) => {
-  // A proof rests on the sheet as written, its wiring among it: where the sheet itself is not read
+  // Nothing that is still to set or to load can bring a value back into its range. One statement too many
+  // can be the one that keeps it out.
+  const isContradicted = failed.some(
+    ({ cause: c }) =>
+      (c.kind === 'not-read' && !c.data.device) ||
+      (c.kind === 'not-determined' && !!c.data.structure?.some((f) => f.why === 'many')),
+  );
+  const beyond = failed.filter(
+    ({ cause: c }) => c.kind === 'outside-range' && c.data.proved !== undefined,
+  );
+  if (beyond.length && !isContradicted) return { verdict: 'infeasible', failed: beyond };
+  // Another proof rests on the sheet as written, its wiring among it: where the sheet itself is not read
   // or does not determine one design, nothing is proved, and the verdict is undetermined.
   if (failed.some((f) => f.cause.kind === 'not-read' || f.cause.kind === 'not-determined'))
     return undefined;

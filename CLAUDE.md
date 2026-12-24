@@ -99,8 +99,8 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   - Each verdict is one of four, and each verdict has its own label:
     - Feasible means that the engine found a design and that each critical requirement is satisfied at every point that is checked.
     - Non-compliant means that a critical requirement fails at a point, whatever is still unknown. It also means that the engine proved that the sized design has no operating point at a corner.
-    - Infeasible means that the engine proved that no design exists.
-    - Undetermined means that a point has no answer, and that the engine did not prove that no design exists. The result gives the reason.
+    - Infeasible means that the engine proved that no design exists. This includes a circuit that has no operating point at the design point. It also includes a contradiction, for example a required current that needs more tail current than the typed range allows.
+    - Undetermined means that a point has no answer, and that the engine did not prove that no design exists. The result names the node or the line. Where a line has a mistake, or where the currents at a node do not balance, the values are not those of a design. The verdict is then undetermined even when a critical requirement fails.
   - The points that are checked are the design point, each end of the operating range, and each condition that the designer selects. The verdict of a sheet follows the worst of them.
   - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Each point has its own verdict, which is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each critical requirement is satisfied at that point.
   - The designer marks each requirement as critical or advisory. A physical limit is always critical. An advisory requirement never decides a verdict, and the result names each advisory requirement that fails or that the engine cannot evaluate.
@@ -141,7 +141,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
 - **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads non-compliant or infeasible on silicon, that is a valid result. It is not a defect to tune away.
 - **CI finds defects in the engine, not in sheets.** The golden tests pin exact expected numbers. They run on the synthetic device and check the arithmetic of the engine. The project measures if a library sheet is feasible on silicon, but CI does not enforce it.
-- **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also says that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
+- **A typed range for a value that the engine finds holds the values that the designer accepts.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root and the end of the range that it misses. The verdict is infeasible where the known currents alone go past that end by KCL. It is undetermined where the value needs a search or a table. At another condition, the sizes stay and the range says nothing.
 
 ## Writing for a reader with no context
 

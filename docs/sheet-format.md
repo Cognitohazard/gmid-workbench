@@ -72,8 +72,8 @@ rule. The samples of a sweep have their words in `verdicts` (see [Sweeps](#sweep
 The app evaluates a sheet with `runConditions`, so a script that calls it gets the words of the
 screen. That function evaluates nothing for a sheet that validation refuses, so there is no verdict,
 and the screen writes `not calculated`. `runSheet` evaluates what the problem does not touch. Its
-verdict for that sheet is undetermined, unless a critical requirement fails or the design is
-infeasible.
+verdict for that sheet is undetermined where a line has a mistake. With another problem, a critical
+requirement that fails or a proof that no design exists still decides.
 
 **Undetermined marks the point that has the problem, and not calculated marks each point that waits
 for it.** For example, take a sheet with four range ends in which a device rests on a voltage classed
@@ -1170,7 +1170,7 @@ Each item has one of three statuses:
 A range end or a checked condition that the engine did not run reads `not run`, with the reason. It has
 no item status, because the engine asked it nothing (`NOT_ASKED_NAME` in `src/sheet/describe.ts`).
 
-The causes form a closed list of twelve (`CAUSES` in `states.ts`). Each cause has a key in the data
+The causes form a closed list of thirteen (`CAUSES` in `states.ts`). Each cause has a key in the data
 and a short name, which is the heading of the item on the screen (`CAUSE_NAMES` in `describe.ts`).
 A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 
@@ -1187,14 +1187,17 @@ A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
 | `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
 | `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
 | `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
+| `outside-range` | outside its range | value, search | The value of a choice that the engine finds is outside the values that the designer accepts. Its number stays. `proved` in the data is the bound that the known currents alone put on the value. A sheet in format version 2 never has it. |
 | `fails` | fails | requirement | A check does not hold. Only a critical check that fails decides the verdict. |
 
 Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
 data keep the two keys, so a script can also tell them apart.
 
-Only `no-solution` where the design is sized can make a sheet infeasible. A sheet is non-compliant
-where a critical check has `fails` at a point, or where a search has `no-solution` at a checked point
-(`verdictOf` and `sheetVerdictOf` in `states.ts`). A search that fails as one member of a set proves
+Two causes can make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with
+`proved` in its data. A sheet is non-compliant where a critical check has `fails` at a point, or where a
+search has `no-solution` at a checked point (`verdictOf` and `sheetVerdictOf` in `states.ts`). A sheet
+with a mistake in a line is undetermined even where a critical check has `fails`, because the values
+are not those of the design in the sheet. An empty value is not a mistake. A search that fails as one member of a set proves
 nothing, because the engine kept the other members where they stood.
 
 The verdict also names the advisory requirements that did not decide it, those of blocks included:

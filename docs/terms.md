@@ -318,10 +318,10 @@ imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](she
 ## Infeasible
 
 Infeasible is one of the four verdicts of a sheet. It is defined in
-[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only the
-cause `no-solution` where the design is sized makes a sheet infeasible. At a corner, that cause means
-that these sizes have no operating point there, and the sheet is
-[non-compliant](#non-compliant). See
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Two
+causes make a sheet infeasible where the design is sized: `no-solution`, and `outside-range` with a
+proof. At a corner, `no-solution` means that these sizes have no operating point there, and the sheet
+is [non-compliant](#non-compliant). See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
 ## Input range
