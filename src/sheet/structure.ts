@@ -76,6 +76,7 @@ import {
   type FlatElement,
 } from './flat';
 import { formsOf, givenPlace, signsOf } from './forms';
+import { withOneHalf, type Same } from './halves';
 import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
@@ -94,6 +95,7 @@ import {
   STATEMENT_KINDS,
   currentTerm,
   nameFor,
+  namer,
   nodeId,
   plainVoltage,
   statementsOf,
@@ -960,6 +962,8 @@ interface Netlist extends Omit<Stated, 'shares'> {
   readonly ids: Map<string, string>;
   readonly wired: ReadonlyMap<Level, Wired>;
   readonly sources: readonly FlatElement[];
+  /** What each unknown of a half is that is equal to another half. */
+  readonly same?: ReadonlyMap<string, Same>;
 }
 
 /** The statements of the netlist, or undefined for a sheet that states no wiring. */
@@ -1024,7 +1028,7 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
   }
   const laws = b.opts.refused ? [] : currentLaws(flat);
   const all = { voltages, currents, lines, laws, ids, amounts, sym, wired, sources };
-  return shared ? { ...all, ...openOf(b, shared, all) } : all;
+  return shared ? withOneHalf({ ...all, ...openOf(b, shared, all) }, flat) : all;
 }
 
 /** What a sheet from a file leaves to the choice, with what it requires as statements beside the others. */
@@ -1083,8 +1087,10 @@ function openOf(
     ids.set(term, id);
     return [{ id, term }];
   });
-  const missing = [...shared.nodes.keys()].map(nodeId).filter((id) => isMissing(shared, id));
-  return { ...required, open: { finds, equal, searchOf, empty: missing } };
+  const read = new Set(shared.laws.flatMap((law) => law.reads));
+  const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));
+  const empty = nodes.map(nodeId).filter((id) => isMissing(shared, id));
+  return { ...required, open: { finds, equal, searchOf, nodes, empty } };
 }
 
 /** Whether nothing gives a node that is fed from outside, so that it waits for the designer. */
@@ -1268,7 +1274,12 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
 function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation[]): Chosen {
   // A quantity that nothing gives, such as the current of a transistor with no V_DS, is reported where
   // it is read. The choice doesn't wait on it.
-  const relations = [...b.relations, ...tables];
+  const same = [...(netlist.same ?? [])].map(([id, { id: by, sign }]) => {
+    const { binds, nameOf } = namer();
+    return { id, how: { expr: `${sign === 1 ? '' : '-'}${nameOf(by)}`, at: '', binds } };
+  });
+  const copies = same.map(({ id, how }) => relationOf(id, 'node', '', '', id, boundOf(how)));
+  const relations = [...b.relations, ...tables, ...copies];
   const given = new Set(relations.map((x) => x.determines));
   const chosen = new Set([
     ...netlist.currents.map((s) => s.id),
@@ -1289,7 +1300,10 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   const { open } = netlist;
   if (open) {
     const none = new Set<string>();
-    return chooseWithSearches({ ...netlist, shares: [], open }, read, () => knownWith(none));
+    const chosen = chooseWithSearches({ ...netlist, shares: [], open }, read, () =>
+      knownWith(none),
+    );
+    return { ...chosen, plan: withHalves(chosen.plan, same) };
   }
   const conditions = sumsOf(b, netlist);
   const shares = conditions.filter(({ term }) =>
@@ -1311,6 +1325,23 @@ function planOf(b: Builder, netlist: Netlist, tables: readonly StructureRelation
   if (all) return all;
   const alone = shares.length > 1 ? shares.filter((s) => planWith([s])) : [];
   return (alone.length && planWith(alone)) || planWith([])!;
+}
+
+/** A choice with the nodes and the currents of a half that is equal to another one. */
+function withHalves(
+  plan: NodePlan,
+  same: readonly { readonly id: string; readonly how: Written }[],
+): NodePlan {
+  const givers = new Map(plan.givers);
+  const currents = new Map(plan.currents);
+  for (const { id, how } of same) {
+    const wire = id.slice('n:'.length);
+    const from = Object.values(how.binds)[0].slice('n:'.length);
+    const by = givers.get(from);
+    if (!id.startsWith('n:')) currents.set(id, how);
+    else if (by) givers.set(wire, { wire, from, root: by.root, form: by.form, ...how });
+  }
+  return { ...plan, givers, currents };
 }
 
 /** The solved params whose relation is a sum of currents, each with that sum over their unknowns. */

@@ -96,6 +96,24 @@ export function mul(a: Poly, b: Poly, most = MAX_MONOMIALS): Poly | undefined {
   return out.size > most ? undefined : out;
 }
 
+/** `form` with each factor that `by` gives a value for replaced by it. A product with too many terms
+ *  stays as it is. */
+export function replaced(form: Poly, by: (factor: string) => Poly | undefined): Poly {
+  let out: Poly = new Map();
+  for (const [key, c] of form) {
+    const own = new Map([[key, 1]]);
+    const values = factorsOf(key).map(by);
+    const product = values.some((v) => v)
+      ? factorsOf(key).reduce<Poly | undefined>(
+          (p, f, i) => p && mul(p, values[i] ?? atomPoly(f)),
+          constPoly(1),
+        )
+      : own;
+    out = add(out, product ?? own, c);
+  }
+  return out;
+}
+
 /** The constant a polynomial is, or undefined when it carries any other monomial. */
 export function constantOf(p: Poly): number | undefined {
   if (p.size === 0) return 0;

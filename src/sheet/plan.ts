@@ -20,7 +20,7 @@ import {
 } from './currents';
 import { REF } from './flat';
 import type { Forms } from './forms';
-import { add, atomPoly, factorsOf, mul, scale, type Poly } from './linear';
+import { add, atomPoly, replaced, scale, type Poly } from './linear';
 import { productOf, type Product } from './products';
 import type { Level } from './structure';
 import {
@@ -125,6 +125,8 @@ export interface Open {
   readonly equal: readonly EqualStatement[];
   /** The value that a search gives a node. */
   readonly searchOf: (wire: string) => Share;
+  /** The nodes that something in the circuit reads. */
+  readonly nodes: readonly string[];
   /** The nodes that wait for the designer, by their unknowns. */
   readonly empty: readonly string[];
 }
@@ -270,6 +272,9 @@ export function chooseGivers(
   const amounts = new Map(fixed);
   /** A current as a form: what gives it, or itself. */
   const amountOf = (id: string): Poly => amounts.get(id) ?? atomPoly(terms.get(id) ?? id);
+  /** A form with the current of a resistor as what gives it. */
+  const withAmount = (form: Poly, id: string): Poly =>
+    replaced(form, (f) => (f === terms.get(id) ? amountOf(id) : undefined));
   const typed = [...currents]
     .sort((x, y) => cmp(x.id, y.id))
     .map((s) => {
@@ -419,25 +424,39 @@ export function chooseGivers(
     ...equal.map((s) => ({ s, ...s })),
   ];
   const shareBy = new Map<string, Written>();
-  /** What each value that the tool finds is, where one statement reads it beside known values alone. */
-  const valueChoices = (): Choice[] =>
-    finds.flatMap(({ id, term }) =>
-      known.has(id)
-        ? []
-        : equalities.flatMap(({ s, sides, form }): Choice[] => {
-            if (used.has(s)) return [];
-            const [x, y] = sides;
-            const isOwn = (w: Written): boolean => w.binds[w.expr.trim()] === id;
-            const how = isOwn(x) ? y : isOwn(y) ? x : zeroOf(form, term, ids);
-            if (!how || !isRead(how)) return [];
-            const use = (): void => {
-              used.add(s);
-              shareBy.set(id, how);
-              known.add(id);
-            };
-            return [{ how, order: [RANK.share, reads(how)], use }];
-          }),
+  const wires = [...new Set([...all.flatMap((s) => [s.a, s.b]), ...(left?.nodes ?? [])])]
+    .filter((w) => w !== REF)
+    .sort(cmp);
+  /** What each value that the tool finds is, where one statement reads it beside known values alone. A
+   *  statement about several node voltages, as about their mean, gives one of them in the same way. */
+  const valueChoices = (): Choice[] => {
+    const nodes = equal.length ? wires.filter((w) => !givers.has(w)) : [];
+    const ofNodes = nodes.map((wire) => ({
+      id: nodeId(wire),
+      term: terms.get(nodeId(wire)),
+      wire,
+    }));
+    return [...finds.map((x) => ({ ...x, wire: undefined })), ...ofNodes].flatMap(
+      ({ id, term, wire }) =>
+        known.has(id) || term === undefined
+          ? []
+          : equalities.flatMap(({ s, sides, form }): Choice[] => {
+              if (used.has(s)) return [];
+              const [x, y] = sides;
+              const isOwn = (w: Written): boolean => w.binds[w.expr.trim()] === id;
+              const how = isOwn(x) ? y : isOwn(y) ? x : zeroOf(form, term, ids);
+              if (!how || !isRead(how)) return [];
+              const use = (): void => {
+                used.add(s);
+                if (wire !== undefined)
+                  return place({ ...how, wire, from: REF, root: REF, form: atomPoly(term) });
+                shareBy.set(id, how);
+                known.add(id);
+              };
+              return [{ how, order: [RANK.share, reads(how)], use }];
+            }),
     );
+  };
 
   // The voltages ----------------------------------------------------------------------------------
 
@@ -474,10 +493,7 @@ export function chooseGivers(
     const found = choices.get(s);
     if (found && !(found.order[0] === RANK.named && namesUsed.has(paramOf(found.giver)!)))
       return found;
-    const by =
-      s.through === undefined
-        ? s
-        : { ...s, form: put(s.form, terms.get(s.through)!, amountOf(s.through)) };
+    const by = s.through === undefined ? s : { ...s, form: withAmount(s.form, s.through) };
     const giver = giverOf(by, pa ? s.a : s.b);
     const param = paramOf(giver);
     const rank =
@@ -518,7 +534,6 @@ export function chooseGivers(
       (best, c) => (best && !earlier(c.order, best.order) ? best : c),
       undefined,
     );
-  const wires = [...new Set(all.flatMap((s) => [s.a, s.b]))].filter((w) => w !== REF).sort(cmp);
   for (;;) {
     placeSized();
     const flowing = [...currentChoices(), ...valueChoices()];
@@ -669,19 +684,6 @@ const paramOf = ({ expr, binds }: Written): string | undefined => {
   const [id] = Object.values(binds);
   return id === `p:${expr}` ? id : undefined;
 };
-
-/** `form` with `value` in the place of the factor `term`. */
-function put(form: Poly, term: string, value: Poly): Poly {
-  let out: Poly = new Map();
-  for (const [key, c] of form) {
-    const factors = factorsOf(key);
-    const i = factors.indexOf(term);
-    const others = factors.filter((_, k) => k !== i).map(atomPoly);
-    const product = others.reduce<Poly | undefined>((p, f) => p && mul(p, f), value);
-    out = add(out, i < 0 || !product ? new Map([[key, 1]]) : product, c);
-  }
-  return out;
-}
 
 /** What gives a node its voltage, and then what gives each node on the way up to the first one. */
 function giversAbove(givers: NodePlan['givers'], wire: string): NodeGiver[] {

@@ -306,7 +306,7 @@ export function zeroOf(
   const [top, bottom] = [write(rest), write(slope)];
   return top === undefined || bottom === undefined
     ? undefined
-    : { expr: `(${top})/(${bottom})`, at: '', binds };
+    : { expr: bottom === '1' ? top : `(${top})/(${bottom})`, at: '', binds };
 }
 
 /** What a statement says, as an expression: V(a) - V(b), without its sign. */
