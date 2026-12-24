@@ -20,11 +20,12 @@ import { grouped } from '@gmid/circuit-drawing';
 import { widthCopies } from '../device';
 import type { TableLines } from '../netlist/tablelines';
 import { scalarScope } from '../expr';
-import { formatEng, formatQuantity } from '../units';
+import { andList, formatEng, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, type FlatSheet } from './flat';
 import { valueIn } from './forms';
 import { asLines, formatOf, type LinedSheet } from './lines';
 import { unionFind } from './nodes';
+import { LOOP_GAIN, loopsOf } from './spiceloops';
 import { treeOf, type Level } from './structure';
 import type { DesignVerdict } from './states';
 import {
@@ -145,8 +146,9 @@ export interface SizedNetlist {
   open: string[];
   /** Every wire a device, element, level or port names, with the level the check reports. */
   wires: Record<string, { level?: number; imposed: boolean }>;
-  /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
-   *  loop drives (SheetDoc.feedback); only entries naming an imposed wire and a port. */
+  /** The wires the top sheet says a feedback loop outside it holds, each with the port that loop drives
+   *  (SheetDoc.feedback); only entries naming a port, and a wire that is imposed or that a required
+   *  voltage reads. */
   feedback: { wire: string; input: string }[];
   /** Every param of the top sheet at its value in this run. */
   params: Record<string, number>;
@@ -225,7 +227,8 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
     }
   };
   enroll({ ...res, provides: {} }, '');
-  const flat = flatCircuit(treeOf(doc).levels.values());
+  const tree = treeOf(doc);
+  const flat = flatCircuit(tree.levels.values());
   const boundTo = (at: Level | undefined): string | undefined =>
     at && (at.member?.device ?? boundTo(at.parent));
 
@@ -324,8 +327,12 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
 
   const fb: unknown = doc.feedback;
   const portSet = new Set(ports.map((p) => p.wire));
+  const reached = new Set([
+    ...held,
+    ...Object.keys(doc.required ?? {}).flatMap((left) => tree.nodesRead(left)),
+  ]);
   const feedback = Object.entries(isObject(fb) ? fb : {}).flatMap(([wire, input]) =>
-    held.has(wire) && typeof input === 'string' && portSet.has(input) ? [{ wire, input }] : [],
+    reached.has(wire) && typeof input === 'string' && portSet.has(input) ? [{ wire, input }] : [],
   );
 
   return {
@@ -386,7 +393,6 @@ export interface SpiceTextOptions {
  *  thousandth of what the input moves. */
 const LOOP_L = '1T';
 const LOOP_C = '1T';
-const LOOP_GAIN = '1k';
 /** The AC sweep: twenty points a decade from 1 Hz to 10 GHz. */
 const AC_SWEEP = '.ac dec 20 1 10G';
 
@@ -807,12 +813,16 @@ function formsOf(net: SizedNetlist, opts: SpiceTextOptions): Forms {
  *   balance, current reaches it from both directions, as at an output between an n and a p drain).
  *   A source there would fight the circuit, so the level is a comment instead. A port with no level
  *   is a comment.
- * - An imposed node the sheet says feedback outside it holds (`feedback`) is held by a loop that
- *   stands for that feedback: the port it names sits at its own level plus a large gain times the
+ * - A node the sheet says feedback outside it holds (`feedback`) is held by a loop that stands for
+ *   that feedback: the port it names sits at its own level plus or minus a large gain times the
  *   wire's departure from its level, read through an inductor and a capacitor large enough that
- *   the loop is closed at DC and open at any frequency the sweep reaches. A comment says it is the
- *   sheet's assumption. An imposed wire the circuit balances that the sheet names no loop for has a
- *   comment saying the run needs one.
+ *   the loop is closed at DC and open at any frequency the sweep reaches. The sized circuit gives the
+ *   sign (spiceloops.ts), and a comment says which way the port moves and that the loop is the
+ *   sheet's assumption. Several wires that name one port have one loop on their mean. Where the port
+ *   hardly moves the wire, a comment stands for the loop. An imposed wire the circuit balances that
+ *   the sheet names no loop for has a comment saying the run needs one.
+ * - With a loop, a `.nodeset` line for each wire with a level, because a loop with a high gain has other
+ *   solutions with a gate far outside the supplies.
  * - The one port whose source is the input carries `AC 1`; where the ports leave more than one
  *   candidate, or none, a comment says no AC source is written.
  * - `.op`, the AC sweep, and a control block that runs both, prints the operating point (and, with
@@ -928,18 +938,25 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     return r !== undefined ? Math.abs(r) <= 1e-6 * scale : dirs.get(w)!.size > 1;
   };
 
-  // The loops the sheet declares, where both ends have a level to hold.
+  // The loops the sheet declares, where every node of one has a level to hold and its gate moves them.
   const levelOf = (w: string): number | undefined =>
-    net.levels.find((l) => l.wire === w)?.value ?? net.ports.find((p) => p.wire === w)?.level;
-  const loops = net.feedback.filter(
-    (f) => levelOf(f.wire) !== undefined && levelOf(f.input) !== undefined,
-  );
-  for (const f of net.feedback)
-    if (!loops.includes(f))
+    net.levels.find((l) => l.wire === w)?.value ?? net.wires[w]?.level;
+  const fed = new Set(net.feedback.map((f) => f.wire));
+  const still = [...net.levels, ...net.ports]
+    .map(({ wire }) => wire)
+    .filter((w) => levelOf(w) !== undefined && !driven(w) && !fed.has(w));
+  const loops = loopsOf(net, still).filter(({ wires, input, move }) => {
+    const open = [...wires, input].find((w) => levelOf(w) === undefined);
+    const isWeak = typeof move === 'number' && Math.abs(move) * LOOP_GAIN < 1;
+    if (open !== undefined || isWeak)
       note(
-        `the sheet says feedback through ${f.input} holds ${f.wire}, but ${levelOf(f.wire) === undefined ? f.wire : f.input} has no voltage, so no loop is written`,
+        `the sheet says feedback through ${input} holds ${andList(wires)}, but ` +
+          (open !== undefined ? `${open} has no voltage` : `${input} hardly moves it`) +
+          ', so no loop is written',
       );
-  const looped = new Set(loops.flatMap((f) => [f.wire, f.input]));
+    return open === undefined && !isWeak;
+  });
+  const looped = new Set(loops.flatMap(({ wires, input }) => [...wires, input]));
 
   const sourced = new Set<string>();
   const ports = new Set(net.ports.map((p) => p.wire));
@@ -971,27 +988,57 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   }
   for (const p of net.ports) source(p.wire, p.level, 'a port', true);
 
-  for (const { wire: w, input: x } of loops) {
-    const lw = levelOf(w)!;
-    const lx = levelOf(x)!;
+  for (const { wires: held, input: x, move } of loops) {
+    const [w] = held;
+    const what = held.length > 1 ? `the mean of ${andList(held)}` : w;
+    const level = held.reduce((sum, node) => sum + levelOf(node)!, 0) / held.length;
+    // The nodes of a mean, as a chain of sources that adds up a share of each.
+    const chain =
+      held.length > 1 ? held.map((node, i) => freshNode(`${node}_${i ? 'part' : 'mean'}`)) : [w];
     const lp = freshNode(`${w}_loop`);
     const ref = freshNode(`${w}_ref`);
     const base = freshNode(`${x}_dc`);
+    const raises = typeof move === 'number' && move > 0;
     note(
-      `${w} is held at ${formatQuantity(lw, 'V', 6)} by feedback outside the sheet, through ` +
-        `${x}: the sheet's assumption. This loop stands for it: it holds ${w} there at DC and ` +
-        `opens at AC, where ${x} is at ground. A rise at ${w} raises ${x}, so the loop is ` +
-        `negative only where ${x} is the inverting input: if .op leaves ${w} away from its voltage, ` +
-        `check the input the sheet names.`,
+      `${what} is held at ${formatQuantity(level, 'V', 6)} by feedback outside the sheet, through ` +
+        `${x}: the sheet's assumption. This loop stands for it: it holds ${what} there at DC and ` +
+        `opens at AC, where ${x} is at ground. ` +
+        (typeof move === 'number'
+          ? `In the sized circuit, a rise of ${x} ${raises ? 'raises' : 'lowers'} ${what}, so the ` +
+            `loop ${raises ? 'lowers' : 'raises'} ${x} when ${what} is too high.`
+          : `A rise at ${what} raises ${x}. This direction is assumed, because ${move.unknown}: if ` +
+            `.op leaves ${what} away from its voltage, check the input the sheet names.`),
     );
+    if (held.length > 1)
+      held.forEach((node, i) =>
+        body.push([
+          unique(`Emean_${node}`),
+          chain[i],
+          chain[i + 1] ?? '0',
+          spiceNode(node),
+          '0',
+          spiceNumber(1 / held.length),
+        ]),
+      );
     body.push(
-      [unique(`Vloop_${w}`), ref, '0', spiceNumber(lw)],
-      [unique(`Lloop_${w}`), spiceNode(w), lp, LOOP_L],
+      [unique(`Vloop_${w}`), ref, '0', spiceNumber(level)],
+      [unique(`Lloop_${w}`), spiceNode(chain[0]), lp, LOOP_L],
       [unique(`Cloop_${w}`), lp, '0', LOOP_C],
-      [unique(`V${x}`), base, '0', spiceNumber(lx)],
-      [unique(`Eloop_${w}`), spiceNode(x), base, lp, ref, LOOP_GAIN],
+      [unique(`V${x}`), base, '0', spiceNumber(levelOf(x)!)],
+      [
+        unique(`Eloop_${w}`),
+        spiceNode(x),
+        base,
+        ...(raises ? [ref, lp] : [lp, ref]),
+        spiceNumber(LOOP_GAIN),
+      ],
     );
   }
+  if (loops.length > 1)
+    note(
+      'every loop is open at AC, so a gain there is that of the circuit without the help of the ' +
+        'other loops',
+    );
 
   // The AC input: the one port a plain source holds.
   const inputs = [...portSources.keys()];
@@ -1014,8 +1061,19 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       : c,
   );
 
+  // A loop with a high gain has other solutions far away, with a gate hundreds of volts high. So the
+  // operating point starts from the voltages of the sheet.
+  const start = loops.length
+    ? Object.entries(net.wires).flatMap(([w, { level }]) =>
+        w === GROUND || level === undefined
+          ? []
+          : [`.nodeset v(${spiceNode(w)})=${spiceNumber(level)}`],
+      )
+    : [];
+  if (start.length) start.unshift(...comment('the run starts from the voltages of the sheet'));
+
   // The analyses, and a control block that runs them and prints what to compare with the sheet.
-  const out = inputs.length === 1 && loops.length ? spiceNode(loops[0].wire) : undefined;
+  const out = inputs.length === 1 && loops.length ? spiceNode(loops[0].wires[0]) : undefined;
   const analyses = [
     '.op',
     AC_SWEEP,
@@ -1030,5 +1088,5 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     '.endc',
     '.end',
   ];
-  return [...head, ...lines, ...cardLines, ...analyses].join('\n') + '\n';
+  return [...head, ...lines, ...cardLines, ...start, ...analyses].join('\n') + '\n';
 }

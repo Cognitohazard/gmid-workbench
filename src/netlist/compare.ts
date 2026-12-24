@@ -418,7 +418,7 @@ type KeyOf = (key: string) => string;
 // ---------------------------------------------------------------------------------------------
 
 /** A node of the sheet that something outside it can hold: a port, a node whose voltage the sheet imposes
- *  or the tool finds, an open port of a block, or ground. */
+ *  or the tool finds, one that a feedback loop holds, an open port of a block, or ground. */
 interface Port {
   wire: string;
   signal: boolean;
@@ -429,6 +429,7 @@ function portsOf(net: SizedNetlist, devices: readonly Device[]): Port[] {
     ...net.levels.map((l) => l.wire),
     GROUND,
     ...net.ports.map((p) => p.wire),
+    ...net.feedback.map((f) => f.wire),
     ...net.open,
   ]);
   const touched = new Set([
