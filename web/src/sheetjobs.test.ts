@@ -22,7 +22,12 @@ import { readSheet } from '../../src/sheet/file/read';
 import { runJob, type JobKind, type JobResults, type SheetJob } from './sheetjobs';
 
 const nmos = generateEkvDevice();
-const pmos: DeviceTable = { ...nmos, id: { ...nmos.id, device: 'pmos' } };
+/** The same numbers as a PMOS. */
+const pmos: DeviceTable = {
+  ...nmos,
+  id: { ...nmos.id, device: 'pmos' },
+  meta: { ...nmos.meta, polarity: { device: 'p', signedInput: false } },
+};
 const [primary, load] = [nmos, pmos].map((t) => groupDevices([t])[0]);
 const at = conditionKeyOf(nmos.id);
 const deviceOf = Object.assign((name: string) => (name === 'pmos' ? load : undefined), {

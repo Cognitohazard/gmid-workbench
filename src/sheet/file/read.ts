@@ -586,11 +586,9 @@ function linesOfFile(
     const levels = expressions(Object.fromEntries(held));
     const required = requiredOf(sheet);
     const axes = params.flatMap(axisOf);
-    const parts = elements.flatMap((e): SheetElement[] => {
-      if (e.kind !== 'unsupported') return line(e, IN_LINES.element);
-      later(e, 'kind');
-      return [];
-    });
+    const parts = elements.flatMap((e): SheetElement[] =>
+      e.kind === 'unsupported' ? [] : line(e, IN_LINES.element),
+    );
     const unsupported = elements.flatMap((e): UnsupportedPart[] =>
       e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes }] : [],
     );

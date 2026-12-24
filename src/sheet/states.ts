@@ -622,6 +622,9 @@ export type WithheldOn =
   | (ItemRef & {
       readonly frame: 'parent';
       readonly cause?: undefined;
+      /** The item outside the block that it follows from, by its full name in the top sheet. The list of
+       *  the sheet that holds that item resolves the reference by it. */
+      readonly from?: string;
       /** The block's own params whose value from the parent gives no number. */
       readonly inputs?: readonly string[];
     })

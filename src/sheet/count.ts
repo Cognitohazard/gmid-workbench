@@ -8,7 +8,7 @@
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { lineText, placeLine } from './describe';
-import type { Counted, StructureFinding } from './gate';
+import type { Counted, GateOptions, Origin, StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -143,20 +143,26 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   };
 }
 
-/** What the count of a sheet finds, for the gate of its calculation (GateOptions.counted). */
-export function countedIn(sheet: LinedSheet): Counted {
-  const { tooMany, left, found, choices, open } = countStatements(sheet);
+/** What the count of a sheet finds, for the gate of its calculation. */
+export function countedIn(sheet: LinedSheet): Pick<GateOptions, 'counted' | 'without'> {
+  const { tooMany, left, found, choices, open, withheld } = countStatements(sheet);
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
-  return {
-    findings: [
-      ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
-      ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
-      ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
-    ],
-    open,
-  };
+  const findings = [
+    ...(left.length ? [{ why: 'left' as const, ...saidIn(left.map((x) => x.at)) }] : []),
+    ...tooMany.map((x) => ({ why: 'many' as const, ...saidIn(x.statements) })),
+    ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
+  ];
+  // What follows from several parts waits on the first of them.
+  const without = new Map([...withheld].map(([id, [part]]) => [id, originOfPart(part)]));
+  return { counted: { findings, open }, without };
 }
+
+/** A part that is not supported, as what a quantity waits on. */
+const originOfPart = (part: string): Origin => {
+  const at = part.lastIndexOf(PATH_SEP) + 1;
+  return { level: part.slice(0, at), name: part.slice(at), isPart: true };
+};
 
 /** What stops the calculation of a sized design at another condition. A required voltage stays there where
  *  a loop keeps it, and moves where none does. Neither is calculated. */
@@ -248,7 +254,8 @@ function givenByParts(all: Relations, stated: readonly Relation[]): Relation[] {
   return [...matching].flatMap(([u, id]) => (ids.has(id) ? [{ id: `s:${u}`, reads: [u] }] : []));
 }
 
-/** What `relations` don't give, by the parts at the nodes that it follows from (StatementCount.withheld). */
+/** What `relations` don't give, by the parts at the nodes that it follows from (StatementCount.withheld).
+ *  The parts at a node itself come first. */
 function withheldFor(
   { unsupported, unbalanced, nodes }: Relations,
   relations: readonly Relation[],
@@ -267,7 +274,10 @@ function withheldFor(
     ].filter((u) => under.has(u));
     const next = (u: string): string[] =>
       (readers.get(u) ?? []).flatMap(({ reads }) => reads.filter((x) => under.has(x)));
-    for (const u of reach(starts, next)) out.set(u, [...(out.get(u) ?? []), name]);
+    for (const u of reach(starts, next)) {
+      const others = out.get(u) ?? [];
+      out.set(u, starts.includes(u) ? [name, ...others] : [...others, name]);
+    }
   }
   return out;
 }
