@@ -1013,9 +1013,11 @@ current covers each of its decades.
 The second row of the window summarizes the data-quality checks (`.qa.sum` in `App.svelte`). It is
 one line, and it opens only on a click or a key, so the views start right under it. The closed line
 names the table on the screen in `--mono`, with the full name in its tooltip. It also gives the
-counts of the problems. If the line is too short, the device name gets shorter, but the counts never
-do. The finger width, where the device has several, stands after the name and never gets shorter
-either, as in `sky130_fd_pr… · 4 µm finger · tt` (`tableNameParts`).
+counts of the problems. If the line is too short, the device name gets shorter at its start, because
+the names of one process differ at their end. The counts never get shorter. The finger width, where
+the device has several, stands after the name and never gets shorter either. On a phone the line
+leaves out the process, because the header shows it right above. The line then reads
+`…_nfet_01v8 · 1 µm finger · tt — 1 warning` (`tableNameParts`).
 
 A clean table reads ✓ and `no warnings`. The closed line gives only the counts. A problem that
 repeats at several lengths counts once. The tooltip of the line says how the lengths fold, for

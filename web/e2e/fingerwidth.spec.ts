@@ -30,7 +30,7 @@ const NARROW = 'nmos_demo · 1\u00a0µm\u00a0finger';
 const WIDE = 'nmos_demo · 4\u00a0µm\u00a0finger';
 
 /** A device at two corners, characterized with one finger of `W` [m]. */
-const tables = (W: number, device = 'nmos_demo') =>
+const tables = (W: number, device = 'nmos_demo', process = '') =>
   ['tt', 'ss'].map((corner) => {
     const demo = generateDemoDevice({
       W,
@@ -38,20 +38,26 @@ const tables = (W: number, device = 'nmos_demo') =>
       vsb: { min: 0, max: 0.9, step: 0.45 },
     });
     const id = { device, condition: { corner, temp: 27 } };
-    const csv = toMostabCsv({ ...demo, id });
+    const pdk = process ? `# pdk: ${process}\n` : '';
+    const csv = pdk + toMostabCsv({ ...demo, id });
     return { name: `${device}-${W}-${corner}.csv`, mimeType: 'text/csv', buffer: Buffer.from(csv) };
   });
 
 /** The import screen of the tables of one finger width. */
-async function openImport(page: Page, W: number, device?: string): Promise<Locator> {
-  await page.locator('.load input[type=file]').setInputFiles(tables(W, device));
+async function openImport(
+  page: Page,
+  W: number,
+  device?: string,
+  process?: string,
+): Promise<Locator> {
+  await page.locator('.load input[type=file]').setInputFiles(tables(W, device, process));
   const screen = page.locator('[data-import-screen="new"]');
   await expect(screen).toBeVisible();
   return screen;
 }
 
-async function load(page: Page, W: number, device?: string): Promise<void> {
-  await openImport(page, W, device);
+async function load(page: Page, W: number, device?: string, process?: string): Promise<void> {
+  await openImport(page, W, device, process);
   await confirmImport(page);
 }
 
@@ -169,12 +175,23 @@ test('finger widths: a phone shows the finger width of a device with a long name
   const device = 'sky130_fd_pr__nfet_01v8';
   await page.setViewportSize({ width: 400, height: 800 });
   await page.goto('/');
-  await load(page, 1e-6, device);
-  await load(page, 4e-6, device);
+  await load(page, 1e-6, device, 'sky130');
+  await load(page, 4e-6, device, 'sky130');
   await selectTable(page, `${device} · 4\u00a0µm\u00a0finger`);
-  const line = page.locator('.drest').first();
-  await expect(line).toContainText('4\u00a0µm\u00a0finger · ');
+  const line = page.locator('[data-qa] .drest');
+  await expect(line).toHaveText(/·\s4\sµm\sfinger.*·\stt/);
   // Nothing of it is cut.
   expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth || !e.clientWidth)).toBe(true);
+  // The header shows the process, so the line leaves it out and keeps the end of the device name.
+  await expect(line.locator('.process')).toBeHidden();
+  await expect(page.locator('header').first()).toContainText('sky130');
+  const name = page.locator('[data-qa] .dname');
+  expect((await name.boundingBox())!.width).toBeGreaterThan(60);
+  const shown = await name.evaluate((e) => {
+    const box = e.getBoundingClientRect();
+    const text = e.firstElementChild!.getBoundingClientRect();
+    return { endInside: text.right <= box.right + 1, startCut: text.left < box.left };
+  });
+  expect(shown).toEqual({ endInside: true, startCut: true });
   await page.screenshot({ path: `${SCREENS}/finger-widths-long-400.png` });
 });
