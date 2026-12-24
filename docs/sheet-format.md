@@ -741,7 +741,8 @@ table (`sheet-node-capacitance`).
 
 - The sheet has no circuit, or it has no node of that name.
 - The node is ground, which has no capacitance of its own.
-- A part that is not supported is on the node, or a transistor there is not calculated.
+- A part that is not supported, or that has a mistake in its entry, is on the node.
+- A transistor on the node is not calculated.
 - A table lacks `cgg`, `cdd`, `css`, `cgd` or `cgs`, and the sum reads that column. A node with gates alone
   needs `cgg` only.
 
@@ -1981,7 +1982,7 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - a comment for each part that is not supported, with its name and its nodes, because the netlist
-  leaves the part out;
+  leaves the part out. A part with a mistake in its entry has a comment with its name;
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
   AC: the port it names sits at its own voltage plus or minus a gain of 1000 times the node's
   departure from its voltage, read through a 1 TH inductor and a 1 TF capacitor. The sign follows from

@@ -651,6 +651,64 @@ describe('the check of a file', () => {
     expect(lines?.transistors).toHaveLength(1);
   });
 
+  it('keeps the nodes of a part with a wrong entry, because its current is not known', () => {
+    const [R1, C1] = [
+      { name: 'R1', kind: 'R', between: ['out', 'gnd'], value: 1e4 },
+      { name: 'C1', kind: 'C', between: ['out', 'x'], value: '' },
+    ];
+    const M2 = { name: 'M2', type: 'n', d: 'x', g: 'in', s: 'gnd', b: 'gnd' };
+    const { lines } = readSheet(
+      small({
+        transistors: [
+          ...(small().transistors as object[]),
+          { ...M2, type: 'q' },
+          { ...M2, placed: 'M7' },
+        ],
+        elements: [R1, C1, { ...R1, between: ['x', 'gnd'] }],
+        blocks: [{ name: 'a', ports: { i: 'x', o: null } }],
+      }),
+    );
+    expect(lines?.elements).toMatchObject([R1]);
+    expect(lines?.transistors.map((t) => t.name)).toEqual(['M1']);
+    expect(lines?.blocks).toEqual([]);
+    const nodes = { d: 'x', g: 'in', s: 'gnd', b: 'gnd' };
+    expect(lines?.unsupported).toEqual([
+      { name: 'M2', nodes, leftOut: 'transistor' },
+      { name: 'M2', nodes, leftOut: 'transistor' },
+      { name: 'C1', nodes: { 0: 'out', 1: 'x' }, leftOut: 'capacitor' },
+      { name: 'entry 3 of elements', nodes: { 0: 'x', 1: 'gnd' }, leftOut: 'other' },
+      { name: 'a', nodes: { i: 'x' }, leftOut: 'other' },
+    ]);
+  });
+
+  it.each<[string, object, object]>([
+    [
+      'one node',
+      { elements: [{ name: 'R1', kind: 'R', between: ['x', ''], value: 1 }] },
+      { 0: 'x' },
+    ],
+    ['no key for them', { elements: [{ name: 'R1', kind: 'C', value: 1 }] }, {}],
+    ['a text for an entry', { elements: ['R1 out gnd 10k'] }, {}],
+    ['no list', { elements: { R1: 1e4 } }, {}],
+    [
+      'a transistor without its type and its body',
+      { transistors: [{ name: 'M1', d: 'x' }] },
+      { d: 'x' },
+    ],
+  ])(
+    'puts a part on any node where the file does not name all of its own: %s',
+    (_, over, nodes) => {
+      expect(readSheet(small(over)).lines?.unsupported).toMatchObject([{ nodes, anywhere: true }]);
+    },
+  );
+
+  it('is no circuit where a part with a wrong entry names no node either', () => {
+    const M1 = { name: 'M1', type: 'n', L: 5e-7, gm_id: 15, id: 1e-5, vds: 0.6 };
+    const transistors = [M1, { ...M1, name: 'M2', type: 'q' }];
+    const alone = { formatVersion: 3, title: 't', equations: [], checks: [], transistors };
+    expect(readSheet(alone).lines?.nodes).toBe('none');
+  });
+
   it('refuses what is not a sheet of this version', () => {
     for (const raw of [null, 5, 'text', [1]])
       expect(messages(readSheet(raw))).toEqual(['The file is not a sheet. Load a sheet file.']);

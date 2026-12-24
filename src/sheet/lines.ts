@@ -134,17 +134,24 @@ export interface LinedVar extends SheetVar {
   readonly open?: 'empty' | 'find';
 }
 
-/** A part of the circuit that no table and no law here describes. Its nodes are known, and its currents
- *  are not. */
+/** A part of the circuit whose nodes are known, and its currents are not: one that no table and no law here
+ *  describes, or one that the reader leaves out. */
 export interface UnsupportedPart {
   readonly name: string;
   /** Each terminal and its node. */
   readonly nodes: Readonly<Record<string, string>>;
+  /** What the part is, where the reader leaves it out because its entry has a mistake. */
+  readonly leftOut?: 'transistor' | 'capacitor' | 'other';
+  /** Whether such an entry does not name each of its nodes, so that the part can be on any node of the
+   *  sheet. */
+  readonly anywhere?: true;
 }
 
-/** Whether the sheet has a part of that name that is not supported. */
-export const isUnsupported = (sheet: LinedSheet, name: string | undefined): boolean =>
-  !!sheet.unsupported?.some((p) => p.name === name);
+/** The part of that name that is not supported or left out, or undefined. */
+export const unsupportedPart = (
+  sheet: LinedSheet,
+  name: string | undefined,
+): UnsupportedPart | undefined => sheet.unsupported?.find((p) => p.name === name);
 
 /** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`
  *  for that of the block `bias`. */

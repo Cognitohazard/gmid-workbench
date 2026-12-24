@@ -690,7 +690,7 @@ describe('something in a file that its lines leave out', () => {
     const { verdict, items, values } = calculated(ota(over));
     expect(verdict?.verdict).toBe('undetermined');
     expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
-    expect(values.Av).toBeGreaterThan(20);
+    expect(values).toEqual(calculated(ota(gain(20))).values);
   });
 
   it('can be a second key of one name in the text', () => {
@@ -701,19 +701,78 @@ describe('something in a file that its lines leave out', () => {
     expect(errors).toEqual(['The key title is written twice. Keep one of the two.']);
   });
 
+  /** Expects the numbers of the whole sheet where the current of a part at the output changes nothing, and
+   *  none for what follows from that current. */
+  const expectWithheld = (file: FileSheet, message: string): void => {
+    const [whole, res] = [calculated(ota()), calculated(file)];
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(res.verdict!, res.items).map(lineText)).toEqual([message]);
+    for (const v of ['V(tail)', 'V(x)', 'V(vb)'])
+      expect(res.values[v]).toBeCloseTo(whole.values[v], 9);
+    const [sizes, all] = [res, whole].map(sizesOf);
+    expect(sizes.get('M5')!.W / all.get('M5')!.W).toBeCloseTo(1, 9);
+    for (const name of ['M1', 'M2', 'M3', 'M4']) expect(sizes.get(name)?.ok).not.toBe(true);
+    for (const v of ['V(out)', 'Av']) expect(res.values).not.toHaveProperty([v]);
+  };
+
   it.each([
     ['M1', 'Entry 1 of transistors and entry 6 of transistors both have the name M1. Rename one.'],
     ['M 1', "M 1 can't be a name, because a space is not allowed in one. Write M_1, for example."],
-  ])('can be a transistor by the name %s, and the others have their numbers', (name, message) => {
-    const second = { ...wired(name, 'n', 'out inn tail gnd'), L: 5e-7, gm_id: 10 };
+  ])('can be a transistor by the name %s, whose current is not known', (name, message) => {
+    const second = { ...wired(name, 'n', 'out inn gnd gnd'), L: 5e-7, gm_id: 10 };
     const f = ota(gain(20));
-    const { verdict, items, values } = calculated({
-      ...f,
-      transistors: [...f.transistors!, second],
-    });
-    expect(verdict?.verdict).toBe('undetermined');
-    expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
-    expect(values.Av).toBeGreaterThan(20);
+    expectWithheld({ ...f, transistors: [...f.transistors!, second] }, message);
+  });
+
+  it.each<[string, object, string]>([
+    [
+      'a wrong name',
+      { name: 'R-1' },
+      "R-1 can't be a name, because a dash is not allowed in one. Write R_1, for example.",
+    ],
+    ['no value', { value: undefined }, 'component R1 needs the key value.'],
+    [
+      'an empty value',
+      { value: '' },
+      'value of component R1 is empty. It takes a number or an expression.',
+    ],
+    [
+      'one node',
+      { between: ['out'] },
+      'between of component R1 is a list. It takes a list of two nodes.',
+    ],
+    ['no nodes', { between: undefined }, 'component R1 needs the key between.'],
+    [
+      'a wrong kind',
+      { kind: 'Q' },
+      'kind of component R1 is Q. It takes R, C, I, V or unsupported.',
+    ],
+  ])('can be a resistor with %s, whose current is not known', (_what, over, message) => {
+    const elements = [{ ...R1, value: 2e5, ...over }];
+    const file = { ...ota(gain(20)), elements } as unknown as FileSheet;
+    expectWithheld(JSON.parse(JSON.stringify(file)) as FileSheet, message);
+  });
+
+  it('can be a transistor that the sheet reads', () => {
+    const f = ota({ checks: [{ id: 'c', kind: 'critical', lhs: 'M4.gds', op: '<=', rhs: 1 }] });
+    const transistors = f.transistors!.map((t) => (t.name === 'M4' ? { ...t, type: 'q' } : t));
+    const res = calculated({ ...f, transistors } as unknown as FileSheet);
+    const message = 'type of transistor M4 is q. It takes n or p.';
+    expect(res.warnings.map((w) => w.message)).toEqual([message]);
+    expect(res.checks.map((c) => [c.id, c.status])).toEqual([['c', 'na']]);
+    expect(res.values['V(tail)']).toBeCloseTo(calculated(ota()).values['V(tail)'], 9);
+    expect(res.values).not.toHaveProperty(['V(out)']);
+  });
+
+  it('can be a capacitor, which carries no direct current', () => {
+    const Rz = { name: 'Rz', kind: 'R', between: ['out', 'z'], value: 1e3 };
+    const Cz = { name: 'Cz', kind: 'C', between: ['z', 'x'] };
+    const f = { ...ota(gain(20)), elements: [Rz, Cz] } as unknown as FileSheet;
+    const { verdict, items, values } = calculated(f);
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
+      'component Cz needs the key value.',
+    ]);
+    expect(values).toMatchObject(calculated(ota(gain(20))).values);
   });
 });
 
@@ -931,6 +990,36 @@ describe('a sheet with a mistake', () => {
     const { unknowns, relations } = treeOf(readSheet(ota(over)).lines!).graph;
     const ids = new Set(unknowns.map((u) => u.id));
     expect(relations.flatMap((x) => x.reads).filter((id) => !ids.has(id))).toEqual([]);
+  });
+
+  /** Two diode-connected transistors in series, with no source for their current yet. */
+  const stacked = (over: object = {}): SheetResult =>
+    calculated(
+      ota({
+        ...{ params: [], ports: ['x'], imposed: {}, equations: [], checks: [] },
+        transistors: [
+          { ...wired('M1', 'n', 'y y gnd gnd'), L: 1e-6, gm_id: 10 },
+          { ...wired('M2', 'n', 'x x y gnd'), L: 1e-6, gm_id: 10 },
+        ],
+        ...over,
+      }),
+    );
+
+  it('is calculated beside a voltage of a node that no part is on yet', () => {
+    const unused = ota({ imposed: { ...ota().imposed, vcc: 1.2 } });
+    const { 'V(vcc)': vcc, ...values } = calculated(unused).values;
+    expect(vcc).toBe(1.2);
+    expect(values).toEqual(calculated(ota()).values);
+    const [first, second] = [stacked(), stacked({ imposed: { vdd: 1.8 } })].map((r) => r.values);
+    expect(first.M2__vsb).toBeCloseTo(first.M1__vgs, 9);
+    expect(second['V(x)']).toBe(first['V(x)']);
+  });
+
+  it('has no operating point where the wiring that gives the body voltage has a mistake', () => {
+    const wrong = { name: 'R1', kind: 'R', between: ['x', 'gnd'], value: -1 };
+    const res = stacked({ elements: [wrong] });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    for (const v of ['V(x)', 'M2__vgs', 'M2__vsb']) expect(res.values).not.toHaveProperty([v]);
   });
 });
 

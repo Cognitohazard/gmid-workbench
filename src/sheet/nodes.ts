@@ -54,7 +54,7 @@ import {
 } from './lines';
 export { formatOf, placementsOf, wiredDiode } from './lines';
 import { DEFAULT_SETTINGS } from './settings';
-import { flattened, placedDevices, statesWiring, wireOk } from './flat';
+import { flattened, nodesOfPart, placedDevices, statesWiring, wireOk } from './flat';
 
 /** How far apart two statements of one voltage may be before they disagree [V]: the default of
  *  Settings.closureTol, 10 mV, which says why. */
@@ -645,7 +645,9 @@ function feedbackProblems(ctx: LintContext): void {
  *  statements says whether something does (count.ts). What a part that is not supported needs at its
  *  nodes is not known, so neither rule reads a node of one. */
 function incidenceProblems(ctx: LintContext): void {
-  const onPart = new Set(ctx.doc.unsupported?.flatMap(({ nodes }) => Object.values(nodes)));
+  const onPart = new Set(
+    ctx.doc.unsupported?.flatMap((part) => nodesOfPart(ctx.doc, part).map(({ node }) => node)),
+  );
   const open = (w: string): boolean =>
     w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w) && !onPart.has(w);
   for (const [w, by] of ctx.touches)

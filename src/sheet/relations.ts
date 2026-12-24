@@ -168,8 +168,11 @@ export class Relations {
   /** The balance of each node with a part that is not supported. It holds with the current of the part,
    *  which is not known, so it gives no other current either. */
   readonly unbalanced: Relation[] = [];
-  /** The parts that are not supported. */
+  /** The parts that are not supported or that are left out for a mistake. */
   unsupported: FlatCircuit['unsupported'] = [];
+  /** The nodes whose voltage can follow from a part that is left out for a mistake. Such a voltage is not
+   *  missing, because the part can give it once the mistake is corrected. */
+  readonly byMistake = new Set<string>();
   /** The open choices, each with the level of its sheet. */
   readonly open: { readonly id: string; readonly p: LinedVar; readonly lv: Level }[] = [];
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
@@ -308,10 +311,12 @@ export class Relations {
     return { reads, form: add(a.form, b.form, -1), said: [a.said, b.said] };
   }
 
-  /** Notes the names in the expressions of a statement that nothing defines. */
+  /** Notes the names in the expressions of a statement that nothing defines. A part that is left out for a
+   *  mistake defines its own names once it is corrected. */
   private checkNames(id: string, at: StatementPlace, exprs: unknown[], path: string): void {
-    const names = [...new Set(exprs.flatMap((expr) => this.tree.undefinedIn(expr, path)))];
-    if (names.length) this.unread.set(id, { at, names });
+    const all = [...new Set(exprs.flatMap((expr) => this.tree.undefinedIn(expr, path)))];
+    const names = all.filter((name) => !this.tree.leftOutAt(path + name));
+    if (all.length) this.unread.set(id, { at, names });
   }
 
   /** A quantity of a transistor, as an unknown. */
@@ -424,11 +429,13 @@ export class Relations {
       void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
     // No balance holds at a node of a block whose sheet is missing, and the block can give its voltage.
     const loose = new Set(blocksWithoutSheet(levels).flatMap(({ nodes }) => nodes));
-    const onPart = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
+    const onPart = new Set(flat.unsupported.flatMap(({ currentAt }) => currentAt));
     this.unsupported = flat.unsupported;
+    for (const { voltageAt } of flat.unsupported) for (const w of voltageAt) this.byMistake.add(w);
     const transistors = transistorsOf(flat);
     /** Whether something outside gives the voltage of a node with a part: a source holds it, or it is a
-     *  supply of the transistors or a port with no drain on it, and not the output of a source follower. */
+     *  supply of the transistors or a port with no drain on it, and not the output of a source follower. A
+     *  part that is left out can be the supply itself, so only a source gives the voltage there. */
     const isHeld = (w: string): boolean =>
       w === GROUND || flat.levels.some(({ wire }) => wire === w);
     const isFollowed = (w: string): boolean => {
@@ -438,6 +445,7 @@ export class Relations {
     const isGiven = (w: string, currents: readonly NodeCurrent[]): boolean =>
       isHeld(w) ||
       (!isFollowed(w) &&
+        !this.byMistake.has(w) &&
         (isSupply(w, transistors) ||
           (portsOf(flat.sheets[0]).includes(w) &&
             !currents.some((c) => 'device' in c && c.on.d === w))));
@@ -584,8 +592,14 @@ export class Relations {
    *  voltage quiet, so its node still needs a source. */
   private couplings(flat: FlatCircuit): void {
     const transistors = transistorsOf(flat);
-    for (const { element, from, to } of flat.elements) {
-      if (element.kind !== 'C') continue;
+    const capacitors = [
+      ...flat.elements.flatMap(({ element, from, to }) =>
+        element.kind === 'C' ? [[from, to]] : [],
+      ),
+      // A capacitor that is left out for a mistake.
+      ...flat.unsupported.flatMap((x) => (x.leftOut === 'capacitor' ? [x.nodes] : [])),
+    ];
+    for (const [from, to] of capacitors) {
       if (!isSupply(to, transistors)) this.coupled.add(from);
       if (!isSupply(from, transistors)) this.coupled.add(to);
     }

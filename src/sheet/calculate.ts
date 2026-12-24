@@ -712,6 +712,7 @@ export class Calculation {
       states: step.states,
       stated,
       bySimplification,
+      isUnwired: this.circuit.tree.isFromFile && this.circuit.tree.refused,
       ...(names ? { columns: names.columns } : {}),
       ...(perturb?.level === step.level
         ? { perturb: { key: perturb.key, factor: perturb.factor } }

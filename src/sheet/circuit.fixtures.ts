@@ -3,6 +3,11 @@
 
 import type { FlatCircuit, FlatDevice, FlatElement, FlatSheet, FlatUnknown } from './flat';
 
+/** A part that is not supported, on its nodes. */
+export const notSupported = (name: string, nodes: readonly string[]): FlatUnknown => ({
+  ...{ name, nodes, currentAt: nodes, voltageAt: [], leftOut: undefined },
+});
+
 /** A flat circuit from one entry for each part. A transistor is its channel type and its drain, gate,
  *  source and body nodes, such as `n out in gnd gnd`, or a list of such entries for one transistor
  *  placed several times. With its drain on its source node it is a capacitor. A component is its kind
@@ -32,7 +37,7 @@ export function flatOf(
         wires: entries.map(([, d, g, s, b]) => ({ d, g, s, b })),
         inst: '',
       });
-    else if (kind === 'X') unsupported.push({ name, nodes: entries[0].slice(1) });
+    else if (kind === 'X') unsupported.push(notSupported(name, entries[0].slice(1)));
     else
       elements.push({
         sheet,
