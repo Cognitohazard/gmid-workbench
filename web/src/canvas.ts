@@ -3,7 +3,15 @@
 //
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
-import { GROUND, nodeVoltageName, sheetFile, type Circuit, type Part } from '@gmid/mostab-core';
+import {
+  ELEMENT_UNITS,
+  GROUND,
+  nodeVoltageName,
+  sheetFile,
+  type Circuit,
+  type Part,
+  type SheetElement,
+} from '@gmid/mostab-core';
 import {
   idOf,
   nodeRowId,
@@ -248,10 +256,15 @@ export function canvasLooks(
     if ('g' in p) return [p.name, transistorLook(p.name, p.d === p.g)];
     const place = partAt(p.name);
     const outside = place?.outside;
+    // The row of a block has no field for the value of a component inside it.
+    const kind =
+      'between' in p && p.kind in ELEMENT_UNITS ? (p.kind as SheetElement['kind']) : undefined;
     return [
       p.name,
       lookOf(place, outside?.word ?? p.name, {
-        ...numberIn(place?.field),
+        ...(kind && !place?.field
+          ? { value: values.componentFor(p.name, kind) ?? NOT_CALCULATED }
+          : numberIn(place?.field)),
         notes: [
           ...(outside ? [`${p.name} in the netlist`] : []),
           ...(unsupported.has(p.name) ? ['not supported'] : []),
