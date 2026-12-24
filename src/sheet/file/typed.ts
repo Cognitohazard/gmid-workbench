@@ -95,8 +95,13 @@ export interface TypedNumber {
   readonly units?: UnitOf;
 }
 
+/** Why a text or a change is not taken. */
+export interface Refused {
+  readonly refused: string;
+}
+
 /** What a text says: a number, an expression, or why it is neither. */
-export type Typed = TypedNumber | { readonly expression: string } | { readonly refused: string };
+export type Typed = TypedNumber | { readonly expression: string } | Refused;
 
 const NUMBER_AND_REST = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(\S.*)$/s;
 const WORD = /^[\p{L}_°%][\p{L}\d_]*$/u;
@@ -213,7 +218,7 @@ const comparisonsOf = (line: string): RegExpExecArray[] =>
  * Reads a line as a requirement: `T0 >= 45 dB`, `45 dB <= T0`, or `T0` alone, which is at least a
  * value that is still to be typed. The signs `>` and `<` are read as `>=` and `<=`.
  */
-export function readRequirement(line: string): RequirementLine | { readonly refused: string } {
+export function readRequirement(line: string): RequirementLine | Refused {
   const isNumber = (text: string): boolean => 'value' in readTyped(text);
   const [found, second] = comparisonsOf(line);
   if (second) return { refused: 'A requirement has one limit. Write a line for each limit.' };
@@ -229,7 +234,7 @@ export function readRequirement(line: string): RequirementLine | { readonly refu
 }
 
 /** Reads a line as an equation, `T0 = beta*A_ea`. */
-export function readEquation(line: string): EquationLine | { readonly refused: string } {
+export function readEquation(line: string): EquationLine | Refused {
   const [found] = comparisonsOf(line);
   const name = line.slice(0, found?.index ?? 0).trim();
   const expr = line.slice((found?.index ?? 0) + 1).trim();

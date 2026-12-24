@@ -14,201 +14,75 @@
 // Pure; zero DOM.
 
 import { LOGIC_WORDS } from '../../expr';
-import { namespaceUnit } from '../../namespace';
 import { formatDisplay } from '../../units';
-import { GROUND, IDENTIFIER, PROVIDE_SEP, idSepProblem, isObject, splitProvide } from '../types';
+import { GROUND, IDENTIFIER, idSepProblem, PROVIDE_SEP } from '../types';
 import {
-  QUANTITIES,
+  appended,
+  at,
+  count,
+  eachName,
+  entryOf,
+  isWithin,
+  keysOf,
+  listOf,
+  namesIn,
+  nodesOf,
+  readsOf,
+  sheetOf,
+  stated,
+  withEntry,
+  withRenamed,
+  type Entries,
+  type Lists,
+} from './entries';
+import {
+  fieldAt,
+  fieldsOf,
+  ownName,
+  resultsOf,
+  unitsIn,
+  unitsOfNumber,
+  withEquation,
+  withExpression,
+  withLimits,
+  withNamed,
+  withNumber,
+  withoutUnread,
+} from './fields';
+import {
   reservedName,
-  withTexts,
-  type FileBlock,
   type FileCheck,
-  type FileCopy,
   type FileElement,
   type FileEquation,
   type FileParam,
-  type FilePlaced,
-  type FileSpec,
   type FileSheet,
-  type FileSized,
-  type FileTransistor,
-  type FileUnsupported,
 } from './form';
-import { nodeOfVoltage, reads, withJoinedNames, withReads, type NameKind } from './names';
+import { reads, type NameKind } from './names';
 import { readSheet } from './read';
-import { rescaled, scaleOf, scaleOfUnit, type Scale } from './scale';
+import { without } from './remove';
 import type { EntryPath } from './text';
 import {
   componentField,
   freeName,
   limitField,
-  namedValue,
-  nodeField,
-  quantityField,
   readEquation,
   readRequirement,
   readTyped,
-  type Field,
+  type Refused,
   type RequirementLine,
   type Typed,
   type TypedNumber,
-  type UnitOf,
 } from './typed';
-
-/** Why a change is not made. */
-interface Refused {
-  readonly refused: string;
-}
 
 /** The file after a change, with the path of the entry that it is about, or why it is not made. */
 export type Change = { readonly file: FileSheet; readonly path: EntryPath } | Refused;
 
-/** The lists of a sheet, with what each one holds. */
-interface Lists {
-  params: FileParam;
-  blocks: FileBlock;
-  transistors: FileTransistor;
-  elements: FileElement | FileUnsupported;
-  equations: FileEquation;
-  checks: FileCheck;
-  sheets: FileCopy;
-}
-
-// ---------------------------------------------------------------------------------------------
-// The file as data
-// ---------------------------------------------------------------------------------------------
-
-/** The entries of a list, each at its index. A damaged entry has no keys. */
-const listOf = <K extends keyof Lists>(file: FileSheet, key: K): Partial<Lists[K]>[] => {
-  const list: unknown = file[key];
-  return (Array.isArray(list) ? list.map((x: unknown) => (isObject(x) ? x : {})) : []) as Partial<
-    Lists[K]
-  >[];
-};
-
-const keysOf = (value: unknown): string[] => (isObject(value) ? Object.keys(value) : []);
-
-/** An object of the entries that hold something. */
-const stated = (entries: readonly (readonly [string, unknown])[]): Record<string, unknown> =>
-  Object.fromEntries(entries.filter(([, held]) => held !== undefined));
-
-const at = (value: unknown, path: EntryPath): unknown =>
-  path.reduce<unknown>(
-    (v, step) =>
-      (Array.isArray(v) || isObject(v)) && Object.hasOwn(v, step)
-        ? (v as Record<string | number, unknown>)[step]
-        : undefined,
-    value,
-  );
-
-/** Whether the first steps of `path` are those of `start`. */
-const isWithin = (path: EntryPath, start: EntryPath): boolean =>
-  start.every((step, i) => path[i] === step);
-
-/** `value` with `to` at `path`, or without that entry where `to` is undefined. A list or an object that
- *  loses its last entry goes too, unless it is itself an entry of a list. */
-function put(value: unknown, path: EntryPath, to: unknown): unknown {
-  const [step, ...rest] = path;
-  if (step === undefined) return to;
-  const item = put(at(value, [step]), rest, to);
-  if (typeof step === 'number') {
-    const list = Array.isArray(value) ? [...(value as unknown[])] : [];
-    if (item === undefined && !rest.length) list.splice(step, 1);
-    else list[step] = item ?? {};
-    return list.length ? list : undefined;
-  }
-  const entries = isObject(value) ? Object.entries(value) : [];
-  const next = stated(
-    entries.some(([key]) => key === step)
-      ? entries.map(([key, was]) => [key, key === step ? item : was])
-      : [...entries, [step, item]],
-  );
-  return Object.keys(next).length ? next : undefined;
-}
-
-const withEntry = (file: FileSheet, path: EntryPath, to: unknown): FileSheet =>
-  (put(file, path, to) ?? {}) as FileSheet;
-
-const appended = <K extends keyof Lists>(file: FileSheet, key: K, entry: Lists[K]): FileSheet =>
-  withEntry(file, [key, listOf(file, key).length], entry);
-
-// ---------------------------------------------------------------------------------------------
-// The names
-// ---------------------------------------------------------------------------------------------
-
-/** Shows each name in a sheet to `see`. The metadata can name what the sheet no longer has. */
-function eachName(
-  { metadata: _, ...file }: FileSheet,
-  see: (name: string, of: NameKind, quantity: string) => void,
-): void {
-  const seen = (name: string, of: NameKind, quantity = ''): string => {
-    see(name, of, quantity);
-    return name;
-  };
-  withTexts(file, (text, names) =>
-    names === 'expression' ? withReads(text, seen) : seen(text, names),
-  );
-}
-
-function nodesOf(file: FileSheet): Set<string> {
-  const nodes = new Set<string>();
-  eachName(file, (name, of) => void (of === 'node' && nodes.add(name)));
-  return nodes;
-}
-
-/** What has a name of its own in a sheet, and the lists that hold it. */
-const LISTS_OF = {
-  value: ['params', 'equations'],
-  part: ['transistors', 'elements', 'blocks'],
-  requirement: ['checks'],
-} as const satisfies Record<string, readonly (keyof Lists)[]>;
-type Entries = keyof typeof LISTS_OF;
-
-/** The name of an entry. A requirement has it in `id`, which is the drain current of a transistor. */
-const nameOf = (kind: Entries, entry: { name?: unknown; id?: unknown }): unknown =>
-  kind === 'requirement' ? entry.id : entry.name;
-
-const namesIn = (file: FileSheet, kind: Entries): unknown[] =>
-  LISTS_OF[kind].flatMap((list) => listOf(file, list).map((entry) => nameOf(kind, entry)));
-
-/** Where a sheet has the entry with a name. */
-function entryOf(file: FileSheet, kind: Entries, name: unknown): [keyof Lists, number] | undefined {
-  if (typeof name !== 'string') return undefined;
-  for (const list of LISTS_OF[kind]) {
-    const i = listOf(file, list).findIndex((entry) => nameOf(kind, entry) === name);
-    if (i >= 0) return [list, i];
-  }
-  return undefined;
-}
-
-const count = (names: readonly unknown[], name: string): number =>
-  names.filter((x) => x === name).length;
-
-/** The new name for each old one. */
-type NewNames = Partial<Readonly<Record<NameKind, ReadonlyMap<string, string>>>>;
-
-const inNewNames = (expression: string, names: NewNames): string =>
-  withReads(expression, (name, kind) => names[kind]?.get(name) ?? name);
-
-/** The sheet with new names, everywhere that it has the old ones. */
-const withRenamed = <S extends Partial<FileSheet>>(file: S, names: NewNames): S =>
-  withTexts(file, (text, of) =>
-    of === 'expression' ? inNewNames(text, names) : (names[of]?.get(text) ?? text),
-  );
-
-/** How many places of a sheet read a value, without the entry that defines it. */
-function readsOf(file: FileSheet, value: string): number {
-  let found = 0;
-  eachName(file, (name, of) => void (of === 'value' && name === value && found++));
-  return found - count(namesIn(file, 'value'), value);
-}
-
-const isLegal = (name: string): boolean =>
-  IDENTIFIER.test(name) && !name.includes(PROVIDE_SEP) && !LOGIC_WORDS.has(name);
-
 // ---------------------------------------------------------------------------------------------
 // What is refused
 // ---------------------------------------------------------------------------------------------
+
+const isLegal = (name: string): boolean =>
+  IDENTIFIER.test(name) && !name.includes(PROVIDE_SEP) && !LOGIC_WORDS.has(name);
 
 const GONE = { refused: 'This entry is no longer in the sheet.' };
 
@@ -243,13 +117,6 @@ function nameProblem(before: FileSheet, after: FileSheet): string | undefined {
   const nodes = nodesOf(before);
   const wrong = [...nodesOf(after)].find((node) => !nodes.has(node) && !isLegal(node));
   return wrong === undefined ? undefined : illegal(wrong);
-}
-
-/** The sheet that a block is. A second copy of a block is the sheet of the first one. */
-function sheetOf(file: FileSheet, { ref, placed }: Partial<FileBlock>): FileSheet | undefined {
-  const name = ref ?? listOf(file, 'blocks').find((b) => b.name === placed)?.ref;
-  const sheet = listOf(file, 'sheets').find((copy) => copy.name === name)?.sheet;
-  return isObject(sheet) ? sheet : undefined;
 }
 
 /** What the sheet around a block can name in it. */
@@ -293,251 +160,10 @@ function accepted(before: FileSheet, after: FileSheet, path: EntryPath): Change 
   return refused === undefined ? { file: after, path } : { refused };
 }
 
-// ---------------------------------------------------------------------------------------------
-// The fields
-// ---------------------------------------------------------------------------------------------
-
-/** The units that an entry states. */
-function unitsIn(entry: unknown): UnitOf {
-  const [unit, displayUnit] = ['unit', 'displayUnit'].map((key) => at(entry, [key]));
-  return {
-    unit: typeof unit === 'string' ? unit : undefined,
-    displayUnit: typeof displayUnit === 'string' ? displayUnit : undefined,
-  };
-}
-
-/** What is known of the result of an expression: the units that the sheet states for it, and its scale.
- *  The scale is undefined while the expression reads a name that nothing defines. */
-interface Result {
-  readonly units: UnitOf;
-  readonly scale?: Scale;
-}
-
-/** What is known of the result of each expression in the names of a sheet. A name leads to the equation
- *  that defines it, also in the sheet of a block. */
-function resultsOf(file: FileSheet): (expr: unknown) => Result {
-  const known = new Map<string, Result>();
-
-  const ofPart = (part: string, rest: string): Result => {
-    const block = listOf(file, 'blocks').find((b) => b.name === part);
-    const sheet = block && sheetOf(file, block);
-    if (sheet) return resultsOf(sheet)(rest);
-    const unit = namespaceUnit(rest);
-    return unit === undefined ? { units: {} } : { units: { unit }, scale: scaleOfUnit(unit) };
-  };
-  const ofExpression = (expr: string): Result => {
-    if (nodeOfVoltage(expr)) return { units: { unit: 'V' }, scale: 'plain' };
-    const scale = scaleOf(expr, (name) => ofName(name).scale);
-    return { units: scale === undefined || scale === 'plain' ? {} : { unit: scale }, scale };
-  };
-  const ofEntry = (entry: unknown): Result => {
-    const units = unitsIn(entry);
-    const by = at(entry, ['expr']) ?? at(entry, ['value']);
-    const found: Result = typeof by === 'string' ? ofExpression(by) : { units, scale: 'plain' };
-    // An expression such as `dB(x)` says more of its result than a unit beside it.
-    return units.unit === undefined || scaleOfUnit(found.units.unit) !== 'plain'
-      ? found
-      : { units, scale: scaleOfUnit(units.unit) };
-  };
-  const ofName = (name: string): Result => {
-    const inPart = splitProvide(name);
-    if (inPart) return ofPart(...inPart);
-    const definition = entryOf(file, 'value', name);
-    if (!definition) return { units: {} };
-    const found = known.get(name);
-    if (found) return found;
-    // A value that depends on itself has no scale that is known.
-    known.set(name, { units: {} });
-    const result = ofEntry(at(file, definition));
-    known.set(name, result);
-    return result;
-  };
-  return (expr) => {
-    if (typeof expr !== 'string') return { units: {}, scale: 'plain' };
-    const name = withJoinedNames(expr.trim());
-    return IDENTIFIER.test(name) ? ofName(name) : ofExpression(expr);
-  };
-}
-
-/** The field for a number that gets a name, or undefined where `path` leads to another key. */
-function fieldAt(file: FileSheet, path: EntryPath): Field | undefined {
-  const [list, i, key, name] = path;
-  if (path.length === 2 && list === 'imposed') return nodeField(String(i));
-  if (path.length === 2 && list === 'required')
-    return nodeField(nodeOfVoltage(String(i)) ?? 'required');
-  const entry = at(file, path.slice(0, 2));
-  if (!isObject(entry) || typeof i !== 'number') return undefined;
-  if (list === 'blocks' && key === 'params' && path.length === 4) {
-    const sheet = sheetOf(file, entry as Partial<FileBlock>);
-    const param = sheet && listOf(sheet, 'params').find((p) => p.name === name);
-    return { ...quantityField(String(entry.name), String(name)), ...unitsIn(param) };
-  }
-  if (path.length !== 3) return undefined;
-  if (list === 'transistors' && QUANTITIES.includes(String(key)))
-    return quantityField(String(entry.name), String(key));
-  if (list === 'elements' && key === 'value')
-    return componentField(entry as unknown as FileElement);
-  if (list === 'checks' && key === 'rhs') {
-    const { lhs, op } = entry as unknown as FileCheck;
-    return limitField(String(lhs), op, resultsOf(file)(lhs).units);
-  }
-  return undefined;
-}
-
-/** Each field of a sheet that states something, with its path. */
-function fieldsOf(file: FileSheet): { path: EntryPath; field: Field }[] {
-  const paths = [
-    ...(['transistors', 'elements', 'checks'] as const).flatMap((list) =>
-      listOf(file, list).flatMap((entry, i) => keysOf(entry).map((key) => [list, i, key])),
-    ),
-    ...(['imposed', 'required'] as const).flatMap((map) =>
-      keysOf(file[map]).map((node) => [map, node]),
-    ),
-    ...listOf(file, 'blocks').flatMap((block, i) =>
-      keysOf(block.params).map((name) => ['blocks', i, 'params', name]),
-    ),
-  ];
-  return paths.flatMap((path) => {
-    const field = fieldAt(file, path);
-    return field ? [{ path, field }] : [];
-  });
-}
-
-/**
- * The name in the field at `path`, if it is the one that a number typed there gets. A name that the
- * designer chose is none, and neither is that of another field, to which this one is tied.
- */
-function ownName(file: FileSheet, path: EntryPath, field: Field): string | undefined {
-  const name = at(file, path);
-  if (typeof name !== 'string') return undefined;
-  if (name === field.name) return name;
-  const isNumbered = name.startsWith(field.name) && /^_\d+$/.test(name.slice(field.name.length));
-  return isNumbered && !fieldsOf(file).some((f) => f.field.name === name) ? name : undefined;
-}
-
-/** The sheet without the typed number `name`, if nothing reads it any more. */
-function withoutUnread(file: FileSheet, name: string | undefined): FileSheet {
-  const definition = entryOf(file, 'value', name);
-  return definition && readsOf(file, name!) === 0 ? withEntry(file, definition, undefined) : file;
-}
-
-/** The sheet with a value of its own in the field at `path`. Without `value` it is open. */
-function withNamed(
-  file: FileSheet,
-  path: EntryPath,
-  field: Field,
-  { value, units }: Partial<TypedNumber> = {},
-): FileSheet {
-  const definition = entryOf(file, 'value', ownName(file, path, field));
-  const { label, note } = (definition ? at(file, definition) : {}) as Partial<FileParam>;
-  const rest = definition ? withEntry(file, definition, undefined) : file;
-  const taken = new Set(namesIn(rest, 'value').map(String));
-  const named = namedValue({ ...field, ...units }, value, taken);
-  const entry = stated(Object.entries({ ...named, label, note })) as unknown as FileParam;
-  return withEntry(appended(rest, 'params', entry), path, named.name);
-}
-
-/** The value with another number, or open. What the tool found for it no longer counts. */
-const withNumber = (param: FileParam, { value, units }: Partial<TypedNumber>): FileParam =>
-  stated(Object.entries({ ...param, ...units, value, found: undefined })) as unknown as FileParam;
-
-/** The sheet with the equation `name = expr` in place of the value or the equation `name`. */
-function withEquation(file: FileSheet, name: string, expr: string): FileSheet {
-  const definition = entryOf(file, 'value', name);
-  if (definition?.[0] === 'equations') return withEntry(file, [...definition, 'expr'], expr);
-  const { label, unit, note } = (definition ? at(file, definition) : {}) as Partial<FileParam>;
-  const equation = stated(Object.entries({ name, label, expr, unit, note }));
-  return appended(
-    definition ? withEntry(file, definition, undefined) : file,
-    'equations',
-    equation as unknown as FileEquation,
-  );
-}
-
-/** The keys of a value that say no more than what was typed in its field. */
-const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displayUnit', 'found'];
-
-/** The unit of a number that has no name of its own, or undefined for a key that holds no number. */
-function unitsOfNumber(file: FileSheet, path: EntryPath): UnitOf | undefined {
-  const key = path[path.length - 1];
-  if (path[path.length - 2] === 'headroom' && key === 'min') return { unit: 'V' };
-  if (path[0] === 'checks' && key === 'tolPct') return {};
-  const isEnd = path.length === 4 && ['range', 'operatingRange'].includes(String(path[2]));
-  if (path[0] !== 'params' || !(isEnd || path[2] === 'value')) return undefined;
-  return unitsIn(at(file, path.slice(0, 2)));
-}
-
-/** The numbers of a value on another scale, or undefined where one of them has no number there. */
-function onScale(param: FileParam, from: string, to: string): FileParam | undefined {
-  const { value, operatingRange, ...rest } = param as Partial<FileSpec>;
-  const numbers = [value, operatingRange?.min, operatingRange?.max].map((x) =>
-    typeof x === 'number' ? rescaled(x, from, to) : x,
-  );
-  if (numbers.some((x) => x !== undefined && !Number.isFinite(x))) return undefined;
-  const [is, min, max] = numbers;
-  const units: UnitOf =
-    from === 'dB' ? { unit: to, displayUnit: 'dB' } : { unit: to, displayUnit: undefined };
-  return stated(
-    Object.entries({
-      ...rest,
-      ...units,
-      value: is,
-      operatingRange: operatingRange && stated(Object.entries({ min, max })),
-    }),
-  ) as unknown as FileParam;
-}
-
-/**
- * The sheet after a change, with each typed limit on the scale of its result, or why a limit has no
- * number there. A designer can type `T0 >= 45 dB` before `T0 = dB(x)`, or make a ratio of T0 later. The
- * limit is 45 dB each time. A limit that the designer named stays, and so do an expression and a limit
- * that something else reads, because its number would change there too.
- */
-function withLimits(before: FileSheet, after: FileSheet): FileSheet | Refused {
-  const was = resultsOf(before);
-  const is = resultsOf(after);
-  let next = after;
-  for (const [i, { lhs }] of listOf(after, 'checks').entries()) {
-    const old = was(lhs);
-    const { units, scale } = is(lhs);
-    if (scale === undefined || scale === old.scale) continue;
-    const path = ['checks', i, 'rhs'];
-    const field = fieldAt(after, path);
-    const name = field && ownName(after, path, field);
-    const place = entryOf(after, 'value', name);
-    if (place?.[0] !== 'params' || readsOf(after, name!) > 1) continue;
-    const limit = at(next, place) as FileParam;
-    if (typeof limit.value === 'string') continue;
-    // A limit without a unit was typed for the result as it was.
-    const from = unitsIn(limit).unit ?? (old.scale && (old.units.unit ?? '1'));
-    const to = scale === 'plain' ? (units.unit ?? 'V/V') : scale;
-    if (from === undefined || rescaled(1, from, to) === undefined) continue;
-    const other = onScale(limit, from, to);
-    if (!other)
-      return { refused: `The limit of ${String(lhs)} has no value in ${to}. Change it first.` };
-    next = withEntry(next, place, other);
-  }
-  return next;
-}
-
 /** The change from `before` to `after`, with the limits that follow it, or why it is not made. */
 function changed(before: FileSheet, after: FileSheet | Refused, path: EntryPath): Change {
   const next = 'refused' in after ? after : withLimits(before, after);
   return 'refused' in next ? next : accepted(before, next, path);
-}
-
-/** The equation with another expression. A unit that says the scale of the old one goes with it. */
-function withExpression(file: FileSheet, path: EntryPath, expr: string): FileSheet {
-  const present = at(file, path) as FileEquation;
-  const next = withEntry(file, [...path, 'expr'], expr);
-  const { unit } = unitsIn(present);
-  if (scaleOfUnit(unit) === 'plain') return next;
-  const results = resultsOf(file);
-  const scale = (x: unknown): Scale | undefined =>
-    scaleOf(String(x), (name) => results(name).scale);
-  return scale(present.expr) === unit && scale(expr) !== unit
-    ? withEntry(next, [...path, 'unit'], undefined)
-    : next;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -563,6 +189,9 @@ export const setKey = (file: FileSheet, path: EntryPath, value: unknown): Change
  */
 export const typeValue = (file: FileSheet, path: EntryPath, text: string): Change =>
   isGone(file, path) ? GONE : changed(file, withTyped(file, path, text), path);
+
+/** The keys of a value that say no more than what was typed in its field. */
+const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displayUnit', 'found'];
 
 /** The sheet with a typed text in the field at `path`, or why it can't be there. */
 function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
@@ -645,124 +274,6 @@ export function add<K extends keyof Lists>(
       next = withNamed(next, way, field, { value });
   }
   return changed(file, next, path);
-}
-
-/** What a transistor states about its place in the circuit and not about its size. */
-const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
-
-/**
- * The sheet without a transistor. Another one that has its size takes over what sizes it: the length, the
- * gm/ID and any other quantity that the removed one states. That is the first second placement of it, or
- * else the first one that is tied to its width and length. The other transistors that take a width or a
- * length from the removed one then take it from that one.
- *
- * With no such partner, a quantity that is the same as one of the removed transistor keeps what that one
- * states for it, such as the length. Any other statement that reads the removed one goes, so it is open.
- * A width of 4 times that of M0 is open without M0.
- */
-function withoutTransistor(file: FileSheet, index: number): FileSheet {
-  const gone = at(file, ['transistors', index]) as Partial<FileSized>;
-  const { name, type, device, region, headroom, simplifications } = gone;
-  let next = withEntry(file, ['transistors', index], undefined);
-  if (typeof name !== 'string' || namesIn(next, 'part').includes(name)) return next;
-
-  const sizes = Object.fromEntries(
-    Object.entries(gone).filter(([key]) => QUANTITIES.includes(key) && !OF_ITS_PLACE.has(key)),
-  );
-  const isSame = (said: unknown, quantity: string): boolean =>
-    typeof said === 'string' && said.trim() === `${name}.${quantity}`;
-  /** The quantities of the removed transistor that a text reads. */
-  const readOf = (text: string): string[] => {
-    const found: string[] = [];
-    withReads(text, (part, of, quantity) => {
-      if (of === 'part' && part === name) found.push(quantity.slice(1));
-      return part;
-    });
-    return found;
-  };
-
-  const all = listOf(next, 'transistors') as Partial<FileSized & FilePlaced>[];
-  // A second placement comes first, because it has the region and the headroom of the removed one. If it
-  // followed a tied transistor, it would get those of that one.
-  const second = all.findIndex((t) => t.placed === name);
-  const tied = all.findIndex(
-    (t) =>
-      isSame(t.W, 'W') &&
-      (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
-      t.type === type &&
-      t.device === device,
-  );
-  const partner = second >= 0 ? second : tied;
-  const heir = String(all[partner]?.name);
-  const names: NewNames = { part: new Map([[name, heir]]) };
-  if (partner >= 0) {
-    const { placed, ...own } = all[partner];
-    // A second placement can't state a table, a region or a headroom, so it has those of the first one.
-    const rest = placed === undefined ? {} : { device, region, headroom, simplifications };
-    const taken = withRenamed({ transistors: [{ ...rest, ...sizes } as FileTransistor] }, names)
-      .transistors[0];
-    const kept = Object.entries(own).filter(([key, said]) => !isSame(said, key));
-    const states = stated(Object.entries({ ...taken, ...Object.fromEntries(kept) }));
-    next = withEntry(next, ['transistors', partner], states);
-    for (const [i, t] of all.entries())
-      if (i !== partner && t.placed === name)
-        next = withEntry(next, ['transistors', i, 'placed'], heir);
-  }
-
-  const shared = ['W', 'L', ...Object.keys(sizes)];
-  for (const { path } of fieldsOf(next)) {
-    const [list, i, key] = path;
-    const text = at(next, path);
-    if (!['transistors', 'blocks'].includes(String(list)) || typeof text !== 'string') continue;
-    const read = readOf(text);
-    if (!read.length) continue;
-    const follows = partner >= 0 && !(list === 'transistors' && i === partner);
-    const same = isSame(text, read[0]) ? sizes[read[0]] : undefined;
-    if (follows && read.every((quantity) => shared.includes(quantity)))
-      next = withEntry(next, path, inNewNames(text, names));
-    else if (same !== undefined && !readOf(String(same)).length) next = withEntry(next, path, same);
-    else if (list === 'transistors') next = withEntry(next, ['transistors', i, key], undefined);
-  }
-  return next;
-}
-
-/** The sheet without an entry, and without what only that entry needs (`remove`). */
-function without(file: FileSheet, path: EntryPath): FileSheet {
-  const isTransistor = path[0] === 'transistors' && path.length === 2;
-  let next = isTransistor
-    ? withoutTransistor(file, path[1] as number)
-    : withEntry(file, path, undefined);
-  const owned = fieldsOf(file)
-    .filter((f) => isWithin(f.path, path))
-    .map(({ path: way, field }) => ownName(file, way, field));
-  for (const own of owned) {
-    const value = path[0] === 'elements' ? entryOf(next, 'value', own) : undefined;
-    next = value ? withEntry(next, value, undefined) : withoutUnread(next, own);
-  }
-  next = withFieldNames(next, owned);
-  if (path[0] !== 'blocks') return next;
-  const uses = (sheet: FileSheet, name: unknown): boolean =>
-    listOf(sheet, 'blocks').some((block) => block.ref === name);
-  const copies = listOf(next, 'sheets');
-  const kept = copies.filter(({ name }) => !uses(file, name) || uses(next, name));
-  return kept.length < copies.length
-    ? withEntry(next, ['sheets'], kept.length ? kept : undefined)
-    : next;
-}
-
-/** The sheet with each typed number in `names` under the name of the first field that still reads it, so
- *  `L_M1` is `L_M2` once M1 is gone. */
-function withFieldNames(file: FileSheet, names: readonly (string | undefined)[]): FileSheet {
-  const taken = new Set(namesIn(file, 'value').map(String));
-  const to = new Map<string, string>();
-  const fields = fieldsOf(file);
-  for (const name of names) {
-    const reader = fields.find(({ path }) => name !== undefined && at(file, path) === name);
-    if (!reader || reader.field.name === name || !entryOf(file, 'value', name)) continue;
-    to.set(name!, freeName(reader.field.name, taken));
-    taken.add(to.get(name!)!);
-  }
-  return withRenamed(file, { value: to });
 }
 
 /**
