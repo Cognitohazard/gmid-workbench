@@ -20,10 +20,12 @@ export {
   type StatementPlace,
   type TooMany,
 } from '../count';
-export { at, entryOf, listOf, nodesOf, readsOf } from './entries';
-export { fieldAt, fieldsOf, ownName, unitsIn } from './fields';
+export type { LinedSheet } from '../lines';
+export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
+export { fieldAt, ownName, unitsIn, unitsOfNumber } from './fields';
 export {
   FILE_VERSION,
+  QUANTITIES,
   type FileBlock,
   type FileCheck,
   type FileElement,
@@ -35,7 +37,7 @@ export {
   type FileTransistor,
   type FileUnsupported,
 } from './form';
-export { nodeOfVoltage, nodeVoltage } from './names';
+export { nodeOfVoltage, withJoinedNames } from './names';
 export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
 export type { EntryPath } from './text';

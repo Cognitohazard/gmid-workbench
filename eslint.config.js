@@ -40,9 +40,9 @@ const READS_NAMES = {
 };
 
 /** The parts of the sheet file. Every other file takes what it needs from the index of the folder, so the
- *  screen and a script have the same functions. */
+ *  screen and a script have the same functions. A test can read the example sheets. */
 const VERSION_3 = {
-  group: ['**/sheet/file/*', './file/*'],
+  group: ['**/sheet/file/*', './file/*', '!**/*.fixtures'],
   message: 'Take this from src/sheet/file/index.ts, which is sheetFile outside the core.',
 };
 
