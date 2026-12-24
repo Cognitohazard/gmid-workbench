@@ -553,6 +553,22 @@
   </div>
 {/snippet}
 
+<!-- The sheet is then sized on tables of another transistor than the netlist has. -->
+{#snippet fingers()}
+  {#if others.length}
+    <details class="fingers" data-other-fingers>
+      <summary
+        ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
+          others.map((o) => o.model),
+        )}</summary
+      >
+      {#each others as o (o.model)}
+        <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
+      {/each}
+    </details>
+  {/if}
+{/snippet}
+
 <div class="design" data-file-design bind:this={design}>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
@@ -606,6 +622,7 @@
       >
     </div>
     {#if isOnCanvas}
+      {@render fingers()}
       <div class="drawing">
         <Canvas
           bind:show={host.canvas.show}
@@ -640,19 +657,7 @@
           >
         </span>
       </h3>
-      <!-- The sheet is then sized on tables of another transistor than the netlist has. -->
-      {#if others.length}
-        <details class="fingers" data-other-fingers>
-          <summary
-            ><span class="g near" aria-hidden="true">!</span> Fingers differ from the netlist: {andList(
-              others.map((o) => o.model),
-            )}</summary
-          >
-          {#each others as o (o.model)}
-            <p>{others.length > 1 ? `${o.model}: ` : ''}{sheetFile.otherFingersText(o)}</p>
-          {/each}
-        </details>
-      {/if}
+      {#if !isOnCanvas}{@render fingers()}{/if}
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
           <span></span><span>L m</span><span>set by</span>

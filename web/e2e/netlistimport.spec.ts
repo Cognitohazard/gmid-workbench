@@ -443,6 +443,12 @@ test('a netlist with other fingers than the tables says so over the transistors'
   await line.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SCREENS}/netlist-import-fingers-400.png` });
   await page.setViewportSize({ width: 1280, height: 720 });
+  // The canvas hides the rows, and its numbers come from the same tables.
+  await sheet(page).getByRole('button', { name: 'Canvas' }).click();
+  await expect(sheet(page).locator('[data-part="M1"]')).toBeVisible();
+  await expect(line).toBeVisible();
+  await page.screenshot({ path: `${SCREENS}/netlist-import-fingers-canvas.png` });
+  await sheet(page).getByRole('button', { name: 'Rows' }).click();
 
   await openNetlist(page, 'same.sp', amplifier(40));
   await expect(sheet(page).locator('.shead')).toContainText('amp');
