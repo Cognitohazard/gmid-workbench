@@ -16,6 +16,7 @@ import {
   EARLIER_BLOCK_KEYS,
   ELEMENT_KEYS,
   ELEMENT_KINDS,
+  FILE_VERSION,
   FORMAT_VERSION,
   GROUND,
   IDENTIFIER,
@@ -75,11 +76,18 @@ const wiresOwnDevice = (doc: LinedSheet): boolean =>
 // The format contract
 // ---------------------------------------------------------------------------------------------
 
+/** The format versions that this app reads, for a refusal of another one. A block of an earlier sheet
+ *  can't be a sheet file, and neither can a sheet that is read as an earlier one. */
+export const versionsRead = (declared: unknown, isBlock = false): string =>
+  isBlock || declared === FILE_VERSION
+    ? String(FORMAT_VERSION)
+    : `${FORMAT_VERSION} or ${FILE_VERSION}`;
+
 /** That a format version is not one this app reads, and which ones it does: the one sentence every
  *  refusal of a format is written in. */
 export const unreadFormat = (v: unknown): string =>
   `format version ${JSON.stringify(v)} is not one this app reads (it reads documents with no ` +
-  `format version, and format version ${FORMAT_VERSION})`;
+  `format version, and format version ${versionsRead(v)})`;
 
 /** What becomes of a document in a format this app does not read, wherever it is met. */
 const KEPT_AS_STORED =

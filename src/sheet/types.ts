@@ -793,6 +793,9 @@ export { GROUND } from '@gmid/circuit-drawing';
  *  earlier format; one that states another number is not read (see SheetDoc.formatVersion). */
 export const FORMAT_VERSION = 2;
 
+/** The format version of the sheet file, which `src/sheet/file` reads and writes. */
+export const FILE_VERSION = 3;
+
 /**
  * A passive or ideal source between two wires. `I` drives `value` amperes from `between[0]` to
  * `between[1]`; `V` holds V(between[0]) - V(between[1]) = value; `R` and `C` are symmetric. The

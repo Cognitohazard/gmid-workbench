@@ -270,6 +270,9 @@ describe('a choice that the tool finds', () => {
     expect(open('I_tail', bandwidth)).toEqual({ ...RIGHT, noRange: ['params/I_tail/value'] });
     const range = { min: 1e-6, max: 1e-4 };
     expect(open('I_tail', bandwidth, { range })).toEqual(RIGHT);
+    // A search needs both ends.
+    for (const half of [{ min: 1e-6 }, { max: 1e-4 }])
+      expect(open('I_tail', bandwidth, { range: half }).noRange).toEqual(['params/I_tail/value']);
     expect(open('L_in', bandwidth)).toEqual(RIGHT);
     expect(open('I_tail', { 'not in.gm': 0 }).noRange).toEqual(['params/I_tail/value']);
   });

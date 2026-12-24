@@ -69,6 +69,7 @@ import type {
 } from './states';
 import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
+import { versionsRead } from './nodes';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
@@ -1266,7 +1267,9 @@ function notReadText(d: NotReadData): Line[] {
     return (d.field && fieldLines(d.entry, where, d.field)) || [entryLine(d.entry, where)];
   const reads =
     d.why === 'format'
-      ? [t`This app reads format version ${String(FORMAT_VERSION)} and sheets with no version.`]
+      ? [
+          t`This app reads format version ${versionsRead(d.declared, !!where)} and sheets with no version.`,
+        ]
       : [];
   return [t`The engine cannot read the sheet.`, reason, ...reads];
 }
