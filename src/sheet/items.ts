@@ -1258,7 +1258,12 @@ function deviceCause(
         why: 'field',
         where: 'givens',
         message: s.error ?? '',
-        device: { binding: '', ...s.unresolved },
+        device: {
+          binding: '',
+          ...s.unresolved,
+          // The circuit of a sheet file is made of transistors, and each one is a level of its own.
+          ...(place.tree.isFromFile && place.path ? { isTransistor: true as const } : {}),
+        },
       },
     };
   if (s?.outside?.length) {
