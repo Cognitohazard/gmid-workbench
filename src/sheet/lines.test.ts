@@ -279,7 +279,10 @@ describe('a line that has no small sheet', () => {
   });
 
   it('gives the same input range', () => {
-    const [small, own] = [ota, inNames].map((s) => inputRanges(s, device, key, () => undefined));
+    // One table sizes the NMOS and the PMOS transistors here, so it states no channel type.
+    const { polarity: _, ...meta } = table.meta;
+    const [both] = groupDevices([{ ...table, meta }]);
+    const [small, own] = [ota, inNames].map((s) => inputRanges(s, both, key, () => undefined));
     expect(small[0].status).toBe('pass');
     expect(own).toEqual(small);
   });
