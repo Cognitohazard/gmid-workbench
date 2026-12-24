@@ -270,6 +270,45 @@ describe('a second placement', () => {
       expectSame([r, isBlock ? 'b.M1' : 'b'], [r, isBlock ? 'a.M1' : 'a']);
     },
   );
+
+  it('of a block with two equal halves is calculated in the same way in both orders of the file', () => {
+    const M = { ...NMOS, g: 'i', s: 't' };
+    const pair = sheet('pair', {
+      ports: ['vdd', 'i'],
+      transistors: [
+        { name: 'M1', ...M, d: 'o1', L: 5e-7, gm_id: 12 },
+        { name: 'M2', placed: 'M1', type: 'n', g: 'i', s: 't', b: 'gnd', d: 'o2' },
+      ],
+      elements: [
+        { ...load, name: 'R1', between: ['vdd', 'o1'] },
+        { ...load, name: 'R2', between: ['vdd', 'o2'] },
+        { name: 'I1', kind: 'I', between: ['t', 'gnd'], value: 4e-5 },
+      ],
+    });
+    const blocks = [
+      { name: 'a', ref: 'pair', ports: { vdd: 'vdd', i: 'i1' } },
+      { name: 'b', placed: 'a', ports: { vdd: 'vdd', i: 'i2' } },
+    ];
+    const [one, other] = [blocks, [...blocks].reverse()].map((blocks) =>
+      calculated({
+        ports: ['vdd'],
+        imposed: { vdd: 1.8, i1: 0.9, i2: 1 },
+        blocks,
+        sheets: [pair],
+      }),
+    );
+    for (const r of [one, other]) {
+      expect(verdictOf(r)).toEqual([]);
+      // The tail of each pair is the one voltage to find.
+      const searches = r.items!.filter((i) => i.kind === 'search');
+      expect(searches.map((i) => [...i.path, i.name].join('.')).sort()).toEqual([
+        'a.V(t)',
+        'b.V(t)',
+      ]);
+    }
+    for (const path of ['a.M1', 'a.M2', 'b.M1', 'b.M2'])
+      expect(sizeOf(other, path)).toEqual(sizeOf(one, path));
+  });
 });
 
 describe('a second placement of a block without its input voltage', () => {

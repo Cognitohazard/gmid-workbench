@@ -360,15 +360,21 @@ function read(all: readonly Level[]): FlatCircuit {
   return { sheets, devices, unwired, halfWired, levels, toFind, elements, unsupported };
 }
 
+/** Whether a level is a second placement of another member of its sheet. A line in the second copy of a
+ *  block names the sheet of the first copy, and stands there as in that one. */
+const isSecondPlacement = ({ member }: Level): boolean =>
+  member?.placed !== undefined && !(isLine(member) && member.states.L?.at !== undefined);
+
 /** The circuit with each transistor and each component after the one that it takes its sizes or its value
- *  from. The order of the file decides between the others. */
+ *  from, as in a file that lists the second placements of each sheet last. */
 export function firstPlacementsFirst(flat: FlatCircuit): FlatCircuit {
-  const stepsTo = (lv: Level): number => {
-    const first = firstOf(lv);
-    return first ? 1 + stepsTo(first) : 0;
-  };
-  const inOrder = <T>(parts: readonly T[], levelOfPart: (part: T) => Level): T[] =>
-    [...parts].sort((x, y) => stepsTo(levelOfPart(x)) - stepsTo(levelOfPart(y)));
+  const rankOf = (lv: Level): string =>
+    `${lv.parent ? rankOf(lv.parent) : ''}${Number(isSecondPlacement(lv))}`;
+  const inOrder = <T>(parts: readonly T[], levelIn: (part: T) => Level): T[] =>
+    parts
+      .map((part) => ({ part, rank: rankOf(levelIn(part)) }))
+      .sort((x, y) => (x.rank < y.rank ? -1 : Number(x.rank > y.rank)))
+      .map(({ part }) => part);
   return {
     ...flat,
     devices: inOrder(flat.devices, ({ at }) => at),
