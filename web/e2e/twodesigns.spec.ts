@@ -122,7 +122,8 @@ test('another open sheet is compared by its requirements, without its choices', 
   const change = { IB: { value: 5e-6 }, V_vinp: { operatingRange: { min: '1', max: 1.3 } } };
   const params = sheet.params.map((p) => ({ ...p, ...change[p.name as keyof typeof change] }));
   await loadSheetFile(page, { ...sheet, title: 'half the current', params });
-  const { bar, panel, row, pick } = comparison(page);
+  const { sheet: shown, bar, panel, row, pick } = comparison(page);
+  await expect(shown.locator('[data-sheets-open]')).toHaveText('2 open');
   await bar('Compare').click();
   await pick('OTA with a circuit');
   await expect(panel).toContainText('each sheet has its own equations');
