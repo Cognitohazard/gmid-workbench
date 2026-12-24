@@ -1190,13 +1190,18 @@ function nodes(
     const density = `d:${path}id_w`;
     const isOwn = isByOwnSize(x, chosen);
     const rule = tables[i].find((r) => r.determines === density);
-    // Other transistors give its current density, so its width gives its current.
-    const own = b.relations.findIndex((r) => r.id === `t:${path}id`);
-    if (x.placed === 'open' && plan.currents.has(density) && own >= 0) {
+    // Other transistors give its current density, so its width gives its current, or its current its width.
+    const nameOf = (q: string): string => `${prefixAt(x.lv)}${q}`;
+    for (const [q, from, sign] of [
+      ['id', 'W', '*'],
+      ['W', 'id', '/'],
+    ]) {
+      const own = b.relations.findIndex((r) => r.id === `t:${path}${q}`);
+      if (x.placed !== 'open' || !plan.currents.has(density) || own < 0) continue;
       b.relations.splice(own, 1);
-      const binds = { [`${prefixAt(x.lv)}W`]: `d:${path}W`, [`${prefixAt(x.lv)}id_w`]: density };
-      const how = { expr: Object.keys(binds).join('*'), at: '', binds };
-      b.relation(`g:${path}id`, 'given', path, `${path}id`, `d:${path}id`, boundOf(how));
+      const binds = { [nameOf(from)]: `d:${path}${from}`, [nameOf('id_w')]: density };
+      const how = { expr: Object.keys(binds).join(sign), at: '', binds };
+      b.relation(`g:${path}${q}`, 'given', path, `${path}${q}`, `d:${path}${q}`, boundOf(how));
     }
     if (!x.wired || plan.currents.has(density) || !(read.has(density) || isOwn)) return;
     b.device(x.lv, 'id_w');
@@ -1229,13 +1234,16 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
   );
   const open = values.filter((_, i) => !empty.includes(searched[i]));
   const said = new Map(unmet.map((x, i) => [`${i}`, x]));
-  const { matching } = decomposeGraph({
+  const { matching, over } = decomposeGraph({
     unknowns: open,
     relations: [...said].map(([id, { binds }]) => ({
       id,
       reads: [...reach(Object.values(binds), (v) => reads.get(v)?.filter((u) => u !== v))],
     })),
   });
+  // Where there are more statements than values to find, no search would meet one of them. None of these
+  // values then has a number, because it could be one that the statement rules out.
+  for (const id of over) said.delete(id);
   for (const id of values) {
     const { path, name } = partsOf(id);
     const how = said.get(matching.get(id) ?? '');

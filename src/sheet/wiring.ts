@@ -385,6 +385,11 @@ interface StatedCurrent {
   readonly current: number;
 }
 
+/** The transistors whose currents reach a node, by name. */
+const devicesOn = (currents: readonly NodeCurrent[]): string[] => [
+  ...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : []))),
+];
+
 /** The error of a node whose currents all flow one way. No statement can balance it. */
 function oneWayError(
   w: string,
@@ -406,22 +411,38 @@ function oneWayError(
       kind: 'netlist',
       problem: 'one-way',
       wires: [w],
-      devices: [...new Set(currents.flatMap((c) => ('device' in c ? [c.device.name] : [])))],
+      devices: devicesOn(currents),
       way: into ? 'in' : 'out',
     },
   };
 }
 
+/** The error of a node whose currents do not balance at the solution. */
+const unbalancedError = (
+  w: string,
+  message: string,
+  currents: readonly NodeCurrent[],
+): QAWarning => ({
+  rule: 'sheet-nodes',
+  severity: 'error',
+  message,
+  location: 'nodes',
+  about: { kind: 'netlist', problem: 'unbalanced', wires: [w], devices: devicesOn(currents) },
+});
+
 /** The current balance at every node that a drain or a source sits on: the sums, the warnings for
- *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors
- *  for nodes whose current has nowhere to go, and the notes for nodes left unbalanced. */
+ *  those raised (a residual past `tolRel` of the largest current there, Settings.kclTolRel), the errors,
+ *  and the notes for nodes left unbalanced. A node whose current has nowhere to go is an error. In a
+ *  sheet from a file, so is each node that no source holds and that does not balance, because the
+ *  calculation of such a sheet follows from the balance of its nodes. */
 function currentBalance(
   { flat, devices, currentOf, flowing, stated }: Checked,
   tolRel: number,
-): { balance: NodesReport['balance']; messages: string[]; stuck: QAWarning[]; notes: string[] } {
+): { balance: NodesReport['balance']; messages: string[]; errors: QAWarning[]; notes: string[] } {
+  const isMet = flat.sheets[0].doc.fromFile === true;
   const balance: NodesReport['balance'] = [];
   const messages: string[] = [];
-  const stuck: QAWarning[] = [];
+  const errors: QAWarning[] = [];
   const notes: string[] = [];
   // A device whose document declares no channel type has its current run the n way; the balance
   // below rests on that, so it says so.
@@ -507,18 +528,20 @@ function currentBalance(
         compare(w, said, currentOf(c.device) as number);
       }
     if (rule === 'stuck') {
-      stuck.push(oneWayError(w, currents, branches));
+      errors.push(oneWayError(w, currents, branches));
       continue;
     }
     if (!isOff) continue;
     const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
     const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
-    if (!isImposed)
-      messages.push(
+    if (!isImposed) {
+      const message =
         `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
-          `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
-          `two devices`,
-      );
+        `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
+        `two devices`;
+      if (isMet) errors.push(unbalancedError(w, message, currents));
+      else messages.push(message);
+    }
     // An imposed wire where currents arrive and leave — an output the application holds — hides an
     // imbalance in the source that imposes it. A rail, where every current flows the same way, is the
     // supply current, and a wire a voltage element sets is that element's current: both are
@@ -530,7 +553,7 @@ function currentBalance(
           `the node makes up a current the devices do not agree on`,
       );
   }
-  return { balance, messages, stuck, notes };
+  return { balance, messages, errors, notes };
 }
 
 /** Placements of one sizing share one operating point only where the node voltages show it, every
@@ -767,7 +790,7 @@ function nodesCheck(
       pass,
       devices.map(({ name, at }) => ({ name, path: at.path })),
     ),
-    ...currents.stuck,
+    ...currents.errors,
     ...[
       ...open.map((b) => misfitText(b, closureTol, shareOf)),
       ...floating,

@@ -19,6 +19,7 @@ import {
   unitOfSides,
   SIMPLIFICATION_NAMES,
   firstSimplification,
+  structureOrigin,
   type StartRefusal,
   type SimplificationName,
   type SolveFailure,
@@ -139,8 +140,10 @@ export function separatedBy(doc: LinedSheet, names: readonly string[]): Simplifi
   // without one.
   if (names.length < 2) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
+  // A sheet from a file has its searches written into it here, and its own graph makes them.
+  const origin = structureOrigin(doc);
   return SIMPLIFICATION_NAMES.filter((s) => {
-    const sets = searchSets(circuitGraph(doc, { assume: [s] })).map(own);
+    const sets = searchSets(circuitGraph(origin, { assume: [s] })).map(own);
     // One that its relation gives directly is in no set.
     return names.every((n) => !sets.some((set) => set.length > 1 && set.includes(n)));
   });

@@ -1748,10 +1748,11 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
       // sheet's general sentence; its fix follows separately.
       if (d.netlist?.length === 1 && d.netlist[0].problem === 'selector')
         return selectorLead(d.netlist[0], ref?.path ?? []);
-      // Each finding of the netlist check gives its own lines, in the order raised.
+      // Each finding of the netlist check gives its own lines, in the order raised. The statements of
+      // the sheet are not at fault where currents do not balance at the solution.
       if (d.netlist?.length)
         return [
-          head,
+          ...(d.netlist.every((n) => n.problem === 'unbalanced') ? [] : [head]),
           ...distinctLines(
             d.netlist.flatMap((n) => {
               const lines = netlistLines(n, ref?.path ?? []);
@@ -1979,6 +1980,10 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
       return [
         t`The current of ${andLines(parts)} ${n.way === 'in' ? 'arrives at' : 'leaves'} node ${wire}, but nothing ${n.way === 'in' ? 'takes it from there' : 'brings it there'}.`,
       ];
+    case 'unbalanced':
+      return [
+        t`The currents of ${andLines(parts)} do not balance at node ${wire}, so these values are not a solution of the circuit.`,
+      ];
     case 'other':
       // Its clauses, each as a sentence.
       if (n.said)
@@ -2018,6 +2023,18 @@ function selectorClause(c: Cause): Line | undefined {
   return n.tables && new Set(n.tables.map((x) => x.sign)).size > 1
     ? t`the devices that read the axis-sign selector ${s} are sized on tables of opposite sign`
     : t`the axis-sign selector ${s} cannot be read from its table`;
+}
+
+/** A verdict's clause for nodes whose currents do not balance at the solution. Undefined for any other
+ *  cause. */
+function balanceClause(c: Cause): Line | undefined {
+  if (c.kind !== 'not-determined' || c.data.why !== 'netlist') return undefined;
+  const off = (c.data.netlist ?? []).flatMap((n) =>
+    n.problem === 'unbalanced' ? (n.wires ?? []).map((w) => [nm(w)]) : [],
+  );
+  return off.length
+    ? t`the currents at ${off.length > 1 ? 'nodes' : 'node'} ${andLines(off)} do not balance`
+    : undefined;
 }
 
 /** A selector its tables contradict, as the one problem of an item: what is wrong, in one line. */
@@ -3450,7 +3467,7 @@ const failedClause = (f: FailedAt): Line => {
 const ownClause = (f: FailedAt): Line =>
   f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
     ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-    : (selectorClause(f.cause) ?? withheldClause(pointerTo(f)));
+    : (selectorClause(f.cause) ?? balanceClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
  *  a hold that waits on another of them says nothing of its own. */

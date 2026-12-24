@@ -6,12 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
+import { lineText, verdictReason, verdictText } from '../describe';
 import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
 import { libraryEntries, REFS, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { DEFAULT_SETTINGS } from '../settings';
+import { isImposed, verdictOf } from '../states';
 import { treeOf } from '../structure';
 import type { SheetBlockReport, SheetDoc, SheetResult, SizingReport } from '../types';
 import { convertSheet } from './convert';
@@ -201,6 +203,174 @@ describe('a circuit with the choices of its designer and nothing more', () => {
     const back = calculated(sized);
     for (const v of ['V(tail)', 'V(x)', 'V(out)'])
       expect(back.values[v]).toBeCloseTo(res.values[v], 8);
+  });
+});
+
+describe('a second circuit with the widths of the first', () => {
+  const first = ota().transistors as FileSized[];
+  const names = first.map((t) => t.name);
+  const again = (n: string): string => (n === 'gnd' || n === 'vdd' || n === 'vb' ? n : `${n}_2`);
+  /** Two five-transistor OTAs, where each transistor of the second one has the width of its twin. */
+  const twice = (inn: number): SheetResult =>
+    calculated(
+      ota({
+        ports: ['vdd', 'inp', 'inn', 'inp_2', 'inn_2', 'vb'],
+        imposed: { vdd: 1.8, inp: 0.9, inn: 0.9, inp_2: 0.9, inn_2: inn, vb: 'find' },
+        transistors: [
+          ...first,
+          ...first.map(({ name, type, d, g, s, b, L }) => ({
+            ...wired(again(name), type, [d, g, s, b].map((n) => again(n!)).join(' ')),
+            L,
+            W: `${name}.W`,
+          })),
+        ],
+      }),
+    );
+
+  it('has the voltages of the first', () => {
+    const { verdict, values } = twice(0.9);
+    expect(verdict!.verdict).toBe('feasible');
+    for (const n of ['tail', 'x', 'out'])
+      expect(apart(values[`V(${n}_2)`], values[`V(${n})`])).toBeLessThan(1e-9);
+  });
+
+  it('keeps each width where its inputs differ, and its output moves', () => {
+    const res = twice(0.901);
+    const sizes = sizesOf(res);
+    for (const n of names)
+      expect(apart(sizes.get(`${n}_2`)!.W, sizes.get(n)!.W)).toBeLessThan(1e-9);
+    expect(sizes.get('M1_2')!.id).toBeLessThan(sizes.get('M2_2')!.id);
+    expect(res.values['V(out_2)']).toBeLessThan(res.values['V(out)'] - 0.02);
+  });
+});
+
+describe('the statement that sizes a transistor', () => {
+  it.each([
+    ['otas/five-transistor-ota', 'in', 'gm'],
+    ['otas/five-transistor-ota', 'ldr', 'W'],
+    ['otas/differential-pair-tail', 'in', 'W'],
+    ['otas/degenerated-differential-pair', 'in', 'gm'],
+    ['otas/current-mirror-ota', 'in', 'W'],
+    ['otas/current-mirror-ota', 'nmir', 'gm'],
+    ['multistage/two-stage-miller-ota', 's2', 'gm'],
+  ])('of %s can be another one: %s states its %s in place of its gm/ID', (path, name, quantity) => {
+    const { doc } = libraryEntries().find((e) => e.path === path)!;
+    const file = converted(path, doc);
+    const was = calculated(file).values;
+    const transistors = file.transistors!.map((t) => {
+      const { gm_id: _, ...rest } = t as FileSized;
+      return t.name === name ? { ...rest, [quantity]: was[`${name}__${quantity}`] } : t;
+    });
+    const is = calculated({ ...file, transistors } as FileSheet).values;
+    // The table is read along one curve for gm and along another one for gm/ID.
+    for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
+      expect(apart(was[n], is[n]), n).toBeLessThan(5e-4);
+  });
+});
+
+describe('a circuit whose currents follow from one another', () => {
+  const L = 5e-7;
+  /** The current of each transistor and the voltage of each node, for a circuit that has them all. */
+  const solved = (file: Partial<FileSheet>) => {
+    const { verdict, values } = calculated(ota({ params: [], ...file }));
+    expect(verdict!.verdict).toBe('feasible');
+    return { V: (n: string) => values[`V(${n})`], I: (n: string) => values[`${n}__id`] };
+  };
+
+  it('finds the free output of a folded cascode OTA with typed currents', () => {
+    const { V, I } = solved({
+      ports: ['vdd', 'inp', 'inn', 'vbp', 'vcn', 'vbn'],
+      imposed: { vdd: 1.8, inp: 0.5, inn: 0.5, vbp: 'find', vcn: 1, vbn: 'find' },
+      transistors: [
+        { ...wired('M0', 'p', 'tail vbp vdd vdd'), L, gm_id: 12, id: 2e-5 },
+        { ...wired('M1', 'p', 'a inp tail vdd'), L, gm_id: 16 },
+        { ...wired('M2', 'p', 'b inn tail vdd'), L, W: 'M1.W' },
+        { ...wired('M3', 'n', 'a vbn gnd gnd'), L, gm_id: 10, id: 2.4e-5 },
+        { ...wired('M4', 'n', 'b vbn gnd gnd'), L, W: 'M3.W' },
+        { ...wired('M5', 'n', 'm vcn a gnd'), L, gm_id: 14 },
+        { ...wired('M6', 'n', 'out vcn b gnd'), L, W: 'M5.W' },
+        { ...wired('M7', 'p', 'm m vdd vdd'), L, gm_id: 10 },
+        { ...wired('M8', 'p', 'out m vdd vdd'), L, W: 'M7.W' },
+      ] as FileTransistor[],
+    });
+    expect(V('out')).toBeCloseTo(V('m'), 4);
+    expect(I('M5')).toBeCloseTo(I('M3') - I('M1'), 10);
+    expect(I('M8')).toBeCloseTo(1.4e-5, 9);
+  });
+
+  const telescopic: Partial<FileSheet> = {
+    ports: ['vdd', 'inp', 'inn', 'vcn', 'vcp', 'vb'],
+    imposed: { vdd: 1.8, inp: 0.8, inn: 'find', vcn: 1.25, vcp: 0.75, vb: 'find' },
+    required: { 'V(out)': 0.9 },
+    transistors: [
+      { ...wired('M0', 'n', 'tail vb gnd gnd'), L, gm_id: 12, id: 2e-5 },
+      { ...wired('M1', 'n', 'a inp tail gnd'), L, gm_id: 15 },
+      { ...wired('M2', 'n', 'b inn tail gnd'), L, W: 'M1.W' },
+      { ...wired('M3', 'n', 'm vcn a gnd'), L, gm_id: 15 },
+      { ...wired('M4', 'n', 'out vcn b gnd'), L, W: 'M3.W' },
+      { ...wired('M5', 'p', 'm vcp c vdd'), L, gm_id: 15 },
+      { ...wired('M6', 'p', 'out vcp d vdd'), L, W: 'M5.W' },
+      { ...wired('M7', 'p', 'c m vdd vdd'), L, gm_id: 10 },
+      { ...wired('M8', 'p', 'd m vdd vdd'), L, W: 'M7.W' },
+    ] as FileTransistor[],
+  };
+
+  it('finds the input and the bias of a telescopic OTA with a required output', () => {
+    const { V, I } = solved(telescopic);
+    expect(V('out')).toBeCloseTo(0.9, 9);
+    for (const [below, above] of [
+      ['M2', 'M4'],
+      ['M4', 'M6'],
+      ['M6', 'M8'],
+    ])
+      expect(apart(I(below), I(above))).toBeLessThan(1e-6);
+    expect(I('M1') + I('M2')).toBeCloseTo(2e-5, 10);
+  });
+
+  it('names a node whose currents do not balance, before any requirement that fails there', () => {
+    const { lines } = readSheet(ota({ params: [], ...telescopic }));
+    // A value that a script gives to a node voltage takes the node off its balance.
+    const { items } = evaluateLines(lines!, table, undefined, {
+      settings,
+      rangePoint: 'none',
+      imposed: { 'V(d)': 1.5 },
+    });
+    const solution = items!.filter((i) => !isImposed(i));
+    expect(solution.filter((i) => i.status === 'failed' && i.cause.kind === 'fails')).not.toEqual(
+      [],
+    );
+    const verdict = verdictOf(solution);
+    expect(verdict.verdict).toBe('undetermined');
+    expect(verdictReason(verdict, items).map(lineText)).toEqual([
+      'The currents of transistor M6 and transistor M8 do not balance at node d, so these values are ' +
+        'not a solution of the circuit.',
+    ]);
+    expect(verdictText(verdict).map(lineText)).toEqual([
+      'The verdict is undetermined, because the currents at node d do not balance.',
+    ]);
+  });
+
+  it('balances a pair with resistors at its sources and its drains', () => {
+    const { V, I } = solved({
+      ports: ['vdd', 'inp', 'inn'],
+      imposed: { vdd: 1.8, inp: 1, inn: 1 },
+      transistors: [
+        { ...wired('M1', 'n', 'o1 inp s1 gnd'), L, gm_id: 14 },
+        { ...wired('M2', 'n', 'o2 inn s2 gnd'), L, W: 'M1.W' },
+      ] as FileTransistor[],
+      elements: [
+        { name: 'I1', kind: 'I', between: ['t', 'gnd'], value: 4e-5 },
+        { name: 'R1', kind: 'R', between: ['s1', 't'], value: 2e3 },
+        { name: 'R2', kind: 'R', between: ['s2', 't'], value: 2e3 },
+        { name: 'R3', kind: 'R', between: ['vdd', 'o1'], value: 2e4 },
+        { name: 'R4', kind: 'R', between: ['vdd', 'o2'], value: 2e4 },
+      ],
+    });
+    for (const n of ['1', '2']) {
+      expect(V(`o${n}`)).toBeCloseTo(1.4, 6);
+      expect(V(`s${n}`) - V('t')).toBeCloseTo(0.04, 6);
+    }
+    expect(I('M1') + I('M2')).toBeCloseTo(4e-5, 10);
   });
 });
 
