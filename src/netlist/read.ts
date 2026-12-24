@@ -32,15 +32,18 @@ export const definition = (name: string, outer?: Definition): Definition => ({
 });
 
 /** Whether the first line of a file reads as a part and not as a title: it has a parameter, a value
- *  that no title is likely to end with, or the name of a subcircuit or a model of the file. */
+ *  that no title is likely to end with, the name of a subcircuit or a model of the file, or a node that
+ *  the other parts use too. */
 function looksLikePart(st: Statement, root: Definition): boolean {
   const p = partOf(st, root);
   if ('reason' in p) return false;
   const value = /[VIRCL]/.test(p.letter) && p.value !== undefined && /\d/.test(p.value);
+  const joined = new Set(['0', ...root.parts.flatMap((o) => o.nodes.map((w) => w.toLowerCase()))]);
   return (
     p.given.size > 0 ||
     (value && (/\d/.test(p.name) || !/^\d+$/.test(p.value!))) ||
-    (p.model !== undefined && !!(definitionOf(p.model, root) ?? modelOf(p.model, root)))
+    (p.model !== undefined && !!(definitionOf(p.model, root) ?? modelOf(p.model, root))) ||
+    (/\d/.test(p.name) && p.nodes.some((w) => joined.has(w.toLowerCase())))
   );
 }
 
@@ -274,17 +277,17 @@ export function readSpice(text: string): SpiceFile {
       ...st,
       reason: `The subcircuit ${def.name} has no .ends line. Add it after its last part.`,
     });
-  if (title && looksLikePart(title, root))
-    root.unread.push({
-      ...title,
-      reason: 'SPICE takes the first line as the title. If it is a component, put a line above it.',
-    });
   for (const [def, sts] of lines)
     for (const st of sts) {
       const p = partOf(st, def);
       if ('reason' in p) def.unread.push({ ...st, reason: p.reason });
       else def.parts.push(p);
     }
+  if (title && looksLikePart(title, root))
+    root.unread.push({
+      ...title,
+      reason: 'SPICE takes the first line as the title. If it is a component, put a line above it.',
+    });
   for (const p of root.parts)
     if (/[VI]/.test(p.letter) && moved.has(p.name.toLowerCase())) p.varies = true;
   file.unread = [...lines.keys()].flatMap((d) => d.unread).sort((a, b) => a.line - b.line);
