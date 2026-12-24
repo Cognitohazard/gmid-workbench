@@ -36,8 +36,6 @@ describe('a transistor or a block of a sheet', () => {
     const missing: PartPath[] = [[], ['out'], ['in', 'ref'], ['load', 'ref']];
     for (const path of missing) expect(partAt(amp, path)).toBeUndefined();
     expect(partsIn(amp)).toEqual(['in', 'bias', 'load']);
-    expect(partsIn(amp, ['bias'])).toEqual(['ref', 'out']);
-    expect(partsIn(amp, ['load'])).toEqual([]);
   });
 
   it('has its result under the same names, whatever the order is', () => {
@@ -77,6 +75,12 @@ describe('the device of a transistor or a block', () => {
     const next = withDevice(amp, ['bias', 'ref'], 'nfet');
     expect(deviceAt(next, ['bias', 'ref'])).toBe('nfet');
     expect(partAt(withDevice(next, ['bias', 'ref'], ''), ['bias', 'ref'])).toEqual({ name: 'ref' });
+  });
+
+  it('keeps its place in the file when it changes', () => {
+    const next = withDevice(amp, ['bias'], 'nfet');
+    expect(Object.keys(partAt(next, ['bias'])!)).toEqual(['name', 'device', 'doc']);
+    expect(JSON.stringify(withDevice(next, ['bias'], 'lvt'))).toBe(JSON.stringify(amp));
   });
 
   it('is listed with its path where the sheet names one, outside the sheets of the library', () => {

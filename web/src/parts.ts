@@ -38,9 +38,8 @@ export function reportAt(
   return report;
 }
 
-/** The names of the transistors and the blocks in the sheet at a path, in the order of the file. */
-export const partsIn = (doc: SheetDoc, path: PartPath = []): string[] =>
-  partsOf(path.length ? partAt(doc, path)?.doc : doc).map((b) => b.name);
+/** The names of the transistors and the blocks in a sheet, in the order of the file. */
+export const partsIn = (doc: SheetDoc): string[] => partsOf(doc).map((b) => b.name);
 
 /** The sheet with what it writes at a path changed by `change`. Everything else stays the same object,
  *  and so does the whole sheet where it writes nothing there. */
@@ -56,10 +55,14 @@ export function withPart(
   return { ...doc, blocks: doc.blocks?.map((b) => (b === part ? next : b)) };
 }
 
-/** The sheet with the transistor or the block at a path on another device. Without a device, it follows
- *  the sheet around it. */
+/** The sheet with the transistor or the block at a path on another device, in the same place of its entry.
+ *  Without a device, it follows the sheet around it. */
 export const withDevice = (doc: SheetDoc, path: PartPath, device: string | undefined): SheetDoc =>
-  withPart(doc, path, ({ device: _, ...part }) => (device ? { ...part, device } : part));
+  withPart(doc, path, (part) => {
+    if (device) return { ...part, device };
+    const { device: _, ...rest } = part;
+    return rest;
+  });
 
 /** The device that a transistor or a block reads: the one that it names, or that of the nearest block
  *  around it that names one. Undefined for the active device. */
