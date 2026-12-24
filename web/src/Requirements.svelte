@@ -1,7 +1,7 @@
 <script lang="ts">
   // The requirements of a sheet file. Each one has a row with its limit, its result and its margin, and
   // the empty line at the end takes a new one. The sign of a requirement opens its text.
-  import { sheetFile } from '@gmid/mostab-core';
+  import { sheetFile, VERDICT_WORDS } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import FileValue from './FileValue.svelte';
   import {
@@ -106,7 +106,8 @@
             role="img"
             aria-label={shown.point.isMet ? 'met' : 'not met'}>{shown.point.isMet ? '✓' : '✗'}</span
           >
-        {:else}<span class="g und" role="img" aria-label="not calculated">?</span>{/if}
+        {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
+          >{/if}
         <span class="name"
           >{#if row.givenBy}<button
               type="button"
