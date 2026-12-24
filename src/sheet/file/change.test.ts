@@ -754,14 +754,12 @@ describe('removing a block', () => {
     });
   });
 
-  it('leaves what a copy states itself', () => {
+  it('has a second copy that states no values and no tables of its own', () => {
     const own = { ...b, device: 'rf', params: { I_ref: 2e-6 } };
-    const two = sheet({ blocks: [a, own], sheets: file.sheets });
-    expect(made(remove(two, ['blocks', 0])).blocks).toEqual([
-      {
-        ...{ name: 'b', ref: 'x', device: 'rf', devices: a.devices, ports: b.ports },
-        params: { I_ref: 2e-6, L_ref: 'L_a' },
-      },
+    const { findings } = readSheet(sheet({ blocks: [a, own], sheets: file.sheets }));
+    expect(findings.map((f) => f.message)).toEqual([
+      'device is not a key of second copy b.',
+      'params is not a key of second copy b.',
     ]);
   });
 

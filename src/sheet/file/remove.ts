@@ -126,9 +126,9 @@ function withoutTransistor(file: FileSheet, index: number): FileSheet {
   return next;
 }
 
-/** The sheet without a block. The first second copy of it takes over its sheet, its values and its tables,
- *  and the other copies follow that one. Both have the same sizes, so a width or a length that is taken
- *  from a transistor in the removed one then comes from the copy. */
+/** The sheet without a block. The first second copy of it states what the removed one stated, at its own
+ *  nodes, and the other copies follow that one. Both have the same sizes, so a width or a length that is
+ *  taken from a transistor in the removed one then comes from the copy. */
 function withoutBlock(file: FileSheet, index: number): FileSheet {
   const gone = listOf(file, 'blocks')[index];
   const { name, ref, placed, device, params, devices, simplifications } = gone;
@@ -138,11 +138,7 @@ function withoutBlock(file: FileSheet, index: number): FileSheet {
   if (copy < 0 || namesIn(next, 'part').includes(name)) return next;
   const { placed: _, ...own } = copies[copy];
   const heir = ['blocks', copy];
-  const taken = {
-    ...{ ref, placed, device, simplifications, ...own },
-    params: (params ?? own.params) && { ...params, ...own.params },
-    devices: (devices ?? own.devices) && { ...devices, ...own.devices },
-  };
+  const taken = { ...own, ref, placed, device, params, devices, simplifications };
   return withHeir(withEntry(next, heir, stated(Object.entries(taken))), name!, heir, (quantity) =>
     /\.[WL]$/.test(quantity),
   );
