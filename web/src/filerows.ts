@@ -426,12 +426,17 @@ export interface FileRows {
   readonly values: readonly FieldView[];
   readonly left: readonly Item[];
   readonly toCorrect: readonly Item[];
+  /** The values that the tool should find though nothing sets them, and how many of them the designer
+   *  has to choose. */
+  readonly choices: { readonly count: number; readonly items: readonly Item[] };
   /** The message at each field or row, by its id. */
   readonly messages: ReadonlyMap<string, Message>;
   /** Units that don't fit in the expression of a field or a row, by its id. The value stays. */
   readonly unitNotes: ReadonlyMap<string, string>;
   /** The name of a place that the count names, as the line under the title has it. */
   readonly nameOf: (place: Place) => string;
+  /** The item for a value or a voltage by its name, such as V(tail). */
+  readonly itemFor: (name: string) => Item;
   /** What stands in grey under a field, by its id. */
   readonly notes: ReadonlyMap<string, Note>;
   /** What can be done about an empty field. */
@@ -665,7 +670,19 @@ export function fileRows(
         return clash === undefined ? [] : [[id, `${clash}.`]];
       }),
     ),
+    choices: {
+      count: count.choices,
+      items: distinct(
+        count.found.filter(({ setBy }) => !setBy).map((x) => itemOf(file, fields, x.at)),
+      ),
+    },
     nameOf: (place) => inWords(itemOf(file, fields, place)),
+    itemFor(name) {
+      const node = sheetFile.nodeOfVoltage(name);
+      return node === undefined
+        ? itemOf(file, fields, { sheet: '', list: 'params', name, key: 'value' })
+        : { nameHtml: voltageHtml(node), to: idOf(['node', node]) };
+    },
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
       return at && offersFor(file, lines, fields, view, at);

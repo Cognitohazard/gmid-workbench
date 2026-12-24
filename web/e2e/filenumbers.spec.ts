@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { inPanel, OTA, type Opened } from './circuit';
 import { confirmImport, loadSheetFile, sheetTab } from './helpers';
 
@@ -194,6 +194,40 @@ test('a value that the tool finds shows its number in its field', async ({ page 
   await expect(line).toContainText('Feasible at tt');
   await expect(field('gm/ID of M3')).toHaveValue('7.162');
   await expect(row('node.net1')).toContainText('1.1 V');
+});
+
+test('a value to find that nothing sets is an open choice', async ({ page }) => {
+  const params = whole().params.map((p) => (p.name === 'gm_id_M3' ? { ...p, value: 'find' } : p));
+  const { line, panel, design } = await open(page, whole({ params }));
+  await expect(line).toContainText('Undetermined at tt · 1 choice open: gm/ID of M3');
+  await panel.getByText('why', { exact: true }).first().click();
+  await expect(panel).toContainText('No statement gives gm/ID of M3');
+  await expect(design.locator('[data-range-end]')).toHaveCount(0);
+  await line.getByRole('button', { name: 'M3' }).click();
+  await expect(design.locator('[data-field="transistors.2.gm_id"]')).toBeFocused();
+});
+
+test('a search without a result names the voltage that has no value', async ({ page }) => {
+  const { line, row, type } = await open(page, whole());
+  await type('V(vdd)', '0.9');
+  await expect(line).toContainText('Undetermined at tt · no value found for V(tail)');
+  await line.getByRole('button', { name: 'V(tail)' }).click();
+  await expect(row('node.tail')).toBeInViewport();
+});
+
+test('the corners of a range stand below the equations, with the voltages found there', async ({
+  page,
+}) => {
+  const params = whole().params.map((p) =>
+    p.name === 'V_vinp' ? { ...p, operatingRange: { min: 1, max: 1.2 } } : p,
+  );
+  const { line, design } = await open(page, whole({ params }));
+  await expect(line).toContainText('Feasible at tt');
+  const low = design.locator('[data-range-end]').filter({ hasText: 'V_vinp = 1 V' });
+  await expect(low).toContainText(/V\(tail\) \d+(\.\d+)?\smV/);
+  const top = async (at: Locator) => (await at.boundingBox())!.y;
+  const equations = design.getByRole('heading', { name: 'Equations' });
+  expect(await top(low)).toBeGreaterThan(await top(equations));
 });
 
 test('a requirement that fails at another condition shows its value there', async ({ page }) => {

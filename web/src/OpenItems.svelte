@@ -1,21 +1,30 @@
 <script lang="ts">
-  // The part of the line under the title that names what is left to set or to correct, or which parts
-  // are not supported. Each name leads to its field or its row.
+  // The part of the line under the title that names what stops the numbers: what is left to set or to
+  // correct, a choice that is open, a value that no search found, or a part that is not supported. Each
+  // name leads to its field or its row.
   import { itemLine, type Item } from './filerows';
 
   let {
     items,
     kind,
+    count = items.length,
     onGo,
   }: {
     items: readonly Item[];
-    kind: 'left to set' | 'to correct' | 'not supported';
+    kind: 'left to set' | 'to correct' | 'choice open' | 'not found' | 'not supported';
+    /** How many there are, where that is another number than that of the names. */
+    count?: number;
     /** Brings the field or the row of an item into view. */
     onGo: (to: string) => void;
   } = $props();
 
   let isOpen = $state(false);
   const line = $derived(itemLine(items, isOpen));
+  const lead = $derived.by((): string => {
+    if (kind === 'not found') return 'no value found for';
+    if (kind === 'not supported') return `${kind}:`;
+    return `${count} ${kind === 'choice open' && count > 1 ? 'choices open' : kind}:`;
+  });
 </script>
 
 {#snippet link({ to, nameHtml }: Item)}<button
@@ -28,8 +37,10 @@
 <span
   data-to-correct={kind === 'to correct' ? '' : undefined}
   data-left-to-set={kind === 'left to set' ? '' : undefined}
+  data-choice-open={kind === 'choice open' ? '' : undefined}
+  data-not-found={kind === 'not found' ? '' : undefined}
   data-not-supported={kind === 'not supported' ? '' : undefined}
-  >{` · ${kind === 'not supported' ? '' : `${items.length} `}${kind}: `}{#each line.groups as group, k (k)}{k
+  >{` · ${lead} `}{#each line.groups as group, k (k)}{k
       ? ' · '
       : ''}{#if group.quantityHtml}{@html `${group.quantityHtml} of `}{/if}{#each group.items as item, i (i)}{i
         ? ', '
