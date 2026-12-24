@@ -837,7 +837,11 @@
     importing = undefined;
     netlist.close();
   }
-  function openImported(sheet: NewSheet): void {
+  function cancelImport(): void {
+    endImport();
+    addMenu?.focusButton();
+  }
+  async function openImported(sheet: NewSheet): Promise<void> {
     if (!dashboard) return;
     const before = dashboard.sheets[dashboard.activeSheet]?.id;
     openSheet({ file: sheet.file });
@@ -846,8 +850,11 @@
       removeSheet(id);
       const at = dashboard?.sheets.findIndex((p) => p.id === before) ?? -1;
       if (at >= 0) dashboard!.activeSheet = at;
+      addMenu?.focusButton();
     };
     imported.set(id, { ...sheet, undo });
+    await tick();
+    document.querySelector<HTMLElement>('.sheetslot:not([hidden]) .filetitle')?.focus();
   }
 
   function removeSheet(id: string): void {
@@ -3011,7 +3018,7 @@
       {#if importing}
         <div class="importpane">
           {#key importing}
-            <NetlistScreen {netlist} {bench} onMake={openImported} onCancel={endImport} />
+            <NetlistScreen {netlist} {bench} onMake={openImported} onCancel={cancelImport} />
           {/key}
         </div>
       {/if}

@@ -34,11 +34,19 @@
   const summary = $derived(netlist.summary);
   const lit = $derived(netlist.models.find((m) => m.key === pointed)?.parts.map((p) => p.line));
 
+  let screen = $state<HTMLElement>();
   function take(name: string, text: string): void {
     netlist.open(name, text);
-    asking = undefined;
     // A netlist that leaves nothing open is a sheet at once.
-    if (!netlist.isOpen) make();
+    if (netlist.isOpen) void show();
+    else make();
+  }
+  /** Shows the questions, with the focus on the first one that is open. */
+  async function show(): Promise<void> {
+    asking = undefined;
+    await tick();
+    const open = screen?.querySelector<HTMLElement>('[data-is-open] :is(select, button)');
+    (open ?? screen?.querySelector<HTMLElement>('[data-netlist-make]'))?.focus();
   }
   function make(): void {
     const sheet = netlist.make();
@@ -81,7 +89,12 @@
   const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 </script>
 
-<section class="screen" aria-labelledby="{id}-title" data-netlist-screen={asking ?? 'questions'}>
+<section
+  class="screen"
+  aria-labelledby="{id}-title"
+  data-netlist-screen={asking ?? 'questions'}
+  bind:this={screen}
+>
   <header>
     <h2 id="{id}-title">New sheet from a netlist</h2>
     {#if !asking && netlist.source}
@@ -103,7 +116,7 @@
         {#snippet back()}
           <button
             class="btn quiet"
-            onclick={() => (netlist.source ? (asking = undefined) : onCancel())}
+            onclick={() => (netlist.source ? show() : onCancel())}
             data-netlist-cancel
             >{netlist.source ? `Back to ${netlist.source.name}` : 'Cancel'}</button
           >
@@ -130,7 +143,12 @@
         {:else}
           <section>
             <h3>Circuit</h3>
-            <p class="circuit">
+            <p
+              class="circuit"
+              data-is-open={(netlist.source.spice.candidates.length > 1 &&
+                netlist.circuits.length > 1) ||
+                undefined}
+            >
               {#if netlist.circuits.length > 1}
                 <select
                   class="sel"
@@ -164,6 +182,7 @@
                   onfocusin={() => (pointed = m.key)}
                   onfocusout={() => (pointed = undefined)}
                   data-netlist-model={m.model}
+                  data-is-open={(!m.device && !m.isOther) || undefined}
                 >
                   <div>
                     <code>{m.model}</code>
@@ -210,6 +229,7 @@
                   value={netlist.answerTo(q)}
                   onPick={(value) => netlist.answer(q, value)}
                   data-netlist-question={q.key}
+                  data-is-open={netlist.answerTo(q) === undefined ? '' : undefined}
                 >
                   {#snippet question()}{q.text}{/snippet}
                 </AnswerRow>

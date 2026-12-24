@@ -87,8 +87,9 @@ export interface ModelRow {
 /** A new sheet, and what goes with it as long as it is open. */
 export interface NewSheet {
   readonly file: sheetFile.FileSheet;
-  /** The name of the netlist, and the notes on its lines. */
+  /** The name of the netlist, its lines that were not read, and the notes on the other lines. */
   readonly netlist: string;
+  readonly unread: sheetFile.FromNetlist['unread'];
   readonly notes: sheetFile.FromNetlist['notes'];
   /** The width of each transistor in the netlist [m], by its name in the sheet. */
   readonly widths: Readonly<Record<string, number>>;
@@ -287,6 +288,7 @@ export class NetlistImport {
     return {
       file: read.file,
       netlist: source.name,
+      unread: read.unread,
       notes: read.notes,
       widths: Object.fromEntries(widths),
     };

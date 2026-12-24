@@ -279,8 +279,19 @@ XM4 a a 0 0 ${NFET} L=4k7 W={max(1,2)}`);
     const c = opened('XM1 a a 0 0 nfet_03v3 L=0.28 W=10u');
     expect(c.transistors[0].L).toEqual({ text: '0.28' });
     near(c.transistors[0].W, 10e-6);
+    expect(notes(c)).toEqual(['L=0.28 is no size of this process. Check the units of XM1.']);
+  });
+
+  it('give one note for each model whose sizes have the wrong unit', () => {
+    const c = opened(
+      [1, 2, 3, 4, 5, 6, 7, 8]
+        .map((i) => `XM${i} a a 0 0 ${NFET} L=1u W=4u`)
+        .concat('XM9 a a 0 0 sky130_fd_pr__pfet_01v8 L=1u W=4')
+        .join('\n'),
+    );
     expect(notes(c)).toEqual([
-      'L of XM1 is 0.28, and this process has no such size. Check its unit.',
+      'L=1u is no size of this process. Check the units of XM1, XM2, XM3, XM4, XM5, XM6 and 2 others.',
+      'L=1u is no size of this process. Check the units of XM9.',
     ]);
   });
 
@@ -288,7 +299,11 @@ XM4 a a 0 0 ${NFET} L=4k7 W={max(1,2)}`);
     const c = opened(`XM1 a a 0 0 ${NFET} L=1 W=1 mult=4\nXM2 a a 0 0 ${NFET} L=1 W=1 mult=4 m=4`);
     expect(c.transistors.map((t) => t.copies.value)).toEqual([1, 4]);
     expect(notes(c)).toEqual([
-      'XM1 has mult and no m, so it counts as one transistor. Write m for parallel copies.',
+      'XM1 has mult and no m, so it is one transistor. Write m for parallel copies.',
+    ]);
+    const two = opened(`XM1 a a 0 0 ${NFET} L=1 W=1 mult=4\nXM2 a a 0 0 ${NFET} L=1 W=1 mult=2`);
+    expect(notes(two)).toEqual([
+      'XM1 and XM2 have mult and no m, so each is one transistor. Write m for parallel copies.',
     ]);
   });
 });

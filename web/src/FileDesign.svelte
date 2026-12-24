@@ -1,14 +1,20 @@
 <script lang="ts">
   // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
-  import { GROUND, nodeVoltageName, quantityLabel, sheetFile } from '@gmid/mostab-core';
+  import {
+    GROUND,
+    nodeVoltageName,
+    quantityLabel,
+    sheetFile,
+    type DeviceLookup,
+  } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
   import Equation from './Equation.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
   import { GM_ID } from './dashboard';
-  import { describeBinding, type DeviceOption } from './families';
+  import { describeBinding, listedBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import {
     idOf,
@@ -31,6 +37,7 @@
     rows,
     widths,
     devices,
+    deviceOf,
     onGo,
     before,
     after,
@@ -41,6 +48,8 @@
     widths?: Readonly<Record<string, number>>;
     /** The devices that have a table. */
     devices: readonly DeviceOption[];
+    /** The device that a transistor names. */
+    deviceOf: DeviceLookup;
     /** Brings a field into view and puts the cursor in it. */
     onGo: (id: string) => void;
     /** What stands above the requirements, and below the equations. */
@@ -85,7 +94,8 @@
 
   /** The devices that a transistor can have. Without one, the calculation takes the active device or the
    *  one device of its type. */
-  function deviceField(type: unknown, binding: string): PartField {
+  function deviceField(type: unknown, stored: string): PartField {
+    const binding = listedBinding(stored, deviceOf);
     const loaded = devices.filter((d) => d.type === undefined || d.type === type);
     const isLoaded = !binding || loaded.some((d) => d.binding === binding);
     return {

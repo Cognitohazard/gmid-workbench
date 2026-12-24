@@ -47,9 +47,12 @@
   /** Opens the menu at its examples. */
   export const openExamples = (): void => open('[data-group="Examples"]');
 
+  /** Puts the focus on the button of the menu. */
+  export const focusButton = (): void => trigger?.focus();
+
   function close(): void {
     isOpen = false;
-    trigger?.focus();
+    focusButton();
   }
   function take(act: () => void): void {
     close();

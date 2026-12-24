@@ -9,6 +9,7 @@ export {
   channelInName,
   processOfModel,
   spiceModelFacts,
+  spiceProcessOf,
   type SpiceModelFacts,
 } from '../sheet/spiceprocess';
 export type {

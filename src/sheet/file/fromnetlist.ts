@@ -11,6 +11,7 @@
 // Pure; zero DOM.
 
 import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
+import { CONSTANT_LABELS } from '../../constants';
 import { amount, over, same, times } from '../../netlist/amount';
 import { isGlobalNode, keyOf, spiceCircuit } from '../../netlist/circuit';
 import { definitionOf } from '../../netlist/parts';
@@ -30,7 +31,7 @@ import type {
 } from '../../netlist/types';
 import { unionFind } from '../nodes';
 import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
-import { GROUND, TERMINALS } from '../types';
+import { GROUND, isConstantName, TERMINALS } from '../types';
 import {
   FILE_VERSION,
   type Expression,
@@ -87,8 +88,9 @@ const inOrder = (remarks: readonly CircuitRemark[]): CircuitRemark[] =>
     (a, b) => a.line - b.line,
   );
 
-/** A component on the nodes of the sheet, and whether it belongs to the test bench. */
-interface Component {
+/** A component on the nodes of the sheet, and whether it belongs to the test bench. It has a line where
+ *  the netlist has one for it. */
+interface Component extends Partial<Statement> {
   /** As the netlist names it. */
   name: string;
   kind: FileElement['kind'];
@@ -102,7 +104,7 @@ interface Component {
 }
 
 /** A part that the sheet has no law for. */
-interface Unknown extends Pick<CircuitOther, 'name' | 'kind' | 'nodes' | 'model'> {
+interface Unknown extends Omit<CircuitOther, 'copies'> {
   testbench: boolean;
 }
 
@@ -162,7 +164,7 @@ function partsOf(
   note: Note,
 ): Pick<Drawing, 'components' | 'unknown'> {
   const components = circuit.elements.flatMap((e): Component[] => {
-    const { name, kind } = e;
+    const { name, kind, line, text } = e;
     const between: Component['between'] = [to(e.between[0]), to(e.between[1])];
     if (isProbe(e) || isAbsent(e, note)) return [];
     if (between[0] === between[1]) {
@@ -171,14 +173,14 @@ function partsOf(
     }
     if (kind === 'L' || (kind === 'R' && e.value?.value === 0)) {
       note(e, `${name} is a wire at DC, so the sheet has a source of 0 V in its place.`);
-      return [{ name, kind: 'V', between, value: 0, wire: true, testbench }];
+      return [{ name, kind: 'V', between, value: 0, wire: true, testbench, line, text }];
     }
     const [one, copies] = [e.value?.value, kind === 'V' ? 1 : e.copies.value];
     const value =
       one === undefined || copies === undefined
         ? {}
         : { value: rounded(kind === 'R' ? one / copies : one * copies) };
-    return [{ name, kind, between, ...value, testbench }];
+    return [{ name, kind, between, ...value, testbench, line, text }];
   });
   const unknown = circuit.others
     .filter((o) => !isAbsent(o, note))
@@ -455,32 +457,55 @@ interface Names {
   params: () => FileParam[];
 }
 
-/** The circuit chooses its names before the test bench, so it keeps those of the netlist. */
-function namesOf({
-  circuit,
-  transistors,
-  ports,
-  components,
-  unknown,
-  outside,
-  names,
-}: Drawing): Names {
-  const nameFor = (wanted: string, testbench: boolean, taken: Set<string>): string => {
-    const name = freeName(testbench && taken.has(wanted) ? `${wanted}_tb` : wanted, taken);
+/** The circuit chooses its names before the test bench, so it keeps those of the netlist. A name that is
+ *  not free gets a number, and a note says so. */
+function namesOf(
+  { circuit, transistors, ports, components, unknown, outside, names }: Drawing,
+  note: Note,
+): Names {
+  /** The name for something that the netlist calls `written`, first at the line `at`. */
+  const nameFor = (
+    what: 'node' | 'part',
+    written: string,
+    at: Partial<Statement> | undefined,
+    wanted: string,
+    testbench: boolean,
+    taken: Set<string>,
+  ): string => {
+    const own = testbench && taken.has(wanted) ? `${wanted}_tb` : wanted;
+    const name = freeName(own, taken);
     taken.add(name);
+    const { line, text } = at ?? {};
+    if (name !== own && line !== undefined && text !== undefined) {
+      const it = what === 'node' ? `Node ${written}` : written;
+      const why = isConstantName(own)
+        ? `${own} means ${CONSTANT_LABELS[own]} in an equation`
+        : `another ${what} has the name ${own}`;
+      note({ line, text }, `${it} is ${name} in the sheet, because ${why}.`);
+    }
     return name;
   };
   const taken = new Set<string>();
   const parts = new Map<object, string>();
-  for (const t of transistors) parts.set(t, nameFor(partName(t.name, 'M'), false, taken));
+  const addPart = (p: Transistor | Component | Unknown, letter: string, testbench: boolean): void =>
+    void parts.set(p, nameFor('part', p.name, p, partName(p.name, letter), testbench, taken));
+  for (const t of transistors) addPart(t, 'M', false);
   for (const testbench of [false, true])
-    for (const p of [...components, ...unknown].filter((p) => p.testbench === testbench))
-      parts.set(p, nameFor(partName(p.name, p.kind), testbench, taken));
+    for (const p of [...components, ...unknown])
+      if (p.testbench === testbench) addPart(p, p.kind, testbench);
   const takenNodes = new Set([GROUND]);
   const nodes = new Map([['0', GROUND]]);
-  for (const key of new Set([...ports, ...circuit.nodes.map((n) => n.key), ...outside]))
-    if (key !== '0')
-      nodes.set(key, nameFor(legal(names.get(key)!, 'n'), outside.has(key), takenNodes));
+  /** The first part on a node. */
+  const partAt = (key: string): Partial<Statement> | undefined =>
+    [...transistors, ...components, ...unknown].find((p) =>
+      ('between' in p ? p.between : Object.values(p.nodes)).includes(key),
+    );
+  for (const key of new Set([...ports, ...circuit.nodes.map((n) => n.key), ...outside])) {
+    if (key === '0') continue;
+    const written = names.get(key)!;
+    const wanted = legal(written, 'n');
+    nodes.set(key, nameFor('node', written, partAt(key), wanted, outside.has(key), takenNodes));
+  }
 
   const params = new Map<string, FileParam>();
   return {
@@ -621,7 +646,7 @@ function sheetOf(
   device: FromNetlistOptions['device'],
 ): Required<Pick<FromNetlist, 'file' | 'stated'>> {
   const { circuit, transistors, ports, components, unknown } = drawing;
-  const names = namesOf(drawing);
+  const names = namesOf(drawing, note);
 
   // Where nothing is at ground, the reference is the node of the n-channel wells.
   const references = ['0'];

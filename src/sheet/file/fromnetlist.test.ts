@@ -324,6 +324,33 @@ ${MODELS}`);
     expect(sized(file)[0].L).toBe('L_M1_2');
   });
 
+  it('tells each new name that the netlist does not suggest', () => {
+    const result = sheetFromNetlist(`V1 vdd 0 1.8
+V2 in 0 1
+X1 in q vdd b
+R9 vdd k 1k
+.subckt b in out vdd
+XM1 out in 0 0 nch W=1u L=1u
+M1 out in 0 0 nch W=1u L=1u
+R1 q out 1k
+R2 q a-b 1k
+R3 a_b 0 1k
+.ends
+${MODELS}`);
+    expect(reasons(result)).toEqual([
+      'Node k is k_2 in the sheet, because k means Boltzmann constant in an equation.',
+      'M1 is M1_2 in the sheet, because another part has the name M1.',
+      'Node q is q_2 in the sheet, because q means elementary charge in an equation.',
+      'Node a_b is a_b_2 in the sheet, because another node has the name a_b.',
+    ]);
+    expect(result.notes.map((n) => n.text)).toEqual([
+      'R9 vdd k 1k',
+      'M1 out in 0 0 nch W=1u L=1u',
+      'R1 q out 1k',
+      'R3 a_b 0 1k',
+    ]);
+  });
+
   it('names the model of each transistor only where a type has several', () => {
     const file = sheet(`.subckt a x y vdd
 M1 x y 0 0 nch W=1u L=1u

@@ -165,6 +165,7 @@
     describeBinding,
     deviceLabel,
     deviceOfModel,
+    listedBinding,
     devicePdk,
     modelFactsOf,
     type Bench,
@@ -3580,7 +3581,8 @@
    *  sticky result column. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
-  /** The notes on the lines of the netlist that the sheet is from. */
+  /** The lines that were not read in the netlist that the sheet is from, and the notes on the others. */
+  const unreadLines = $derived(imported?.unread ?? []);
   const netlistNotes = $derived(imported?.notes ?? []);
   const noteCount = $derived(
     rangeNotes.length +
@@ -3604,7 +3606,10 @@
             ? activeLabel
             : '',
       sensitivity: choices.finding ? 'running' : '',
-      details: notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : '',
+      details: [
+        ...(unreadLines.length ? [`${unreadLines.length} not read`] : []),
+        ...(notes ? [`${notes} ${notes === 1 ? 'note' : 'notes'}`] : []),
+      ].join(', '),
     };
   });
   /** Opens the choice of the conditions, which the map follows. */
@@ -4420,12 +4425,13 @@
              into the doc that holds it. A block inside a live reference has none (authored is
              undefined there) — its entry belongs to the library sheet. -->
         {#if authored && (bench.options.length > 0 || authored.device)}
+          {@const bound = authored.device && listedBinding(authored.device, bench.deviceOf)}
           <span class="dsl" title={CONTROL_HELP.blockDevice}>device</span>
           <select
             class="dsel sel"
             aria-label="device of block {c?.name ?? block?.name}"
-            title={`${blockDeviceLabel(authored.device, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
-            value={authored.device ?? ''}
+            title={`${blockDeviceLabel(bound, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
+            value={bound ?? ''}
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
             <option value=""
@@ -4439,8 +4445,8 @@
                     ? `↳ ${primary?.device ?? 'active device'}`
                     : '↳ parent block’s device'}</option
             >
-            {#if authored.device && !bench.options.some((o) => o.binding === authored.device)}
-              <option value={authored.device}>{bindingOption(authored.device)}</option>
+            {#if bound && !bench.options.some((o) => o.binding === bound)}
+              <option value={bound}>{bindingOption(bound)}</option>
             {/if}
             {#each bench.options as o}<option value={o.binding}>{o.label}</option>{/each}
           </select>
@@ -5077,6 +5083,7 @@
           {rows}
           widths={imported?.widths}
           devices={bench.options}
+          deviceOf={bench.deviceOf}
           onGo={goToField}
           before={cornerControl}
         />{:else}
@@ -6218,6 +6225,17 @@
             {#each blockPoints as b (b.key)}{@render opPoint(b.point, b.name)}{/each}
           </div>
         {/if}
+      {/if}
+      {#if imported && unreadLines.length}
+        <div data-netlist-unread>
+          <div class="gh">
+            <span class="glabel">Not read</span><span class="x"
+              >· {unreadLines.length}
+              {unreadLines.length === 1 ? 'line' : 'lines'} of {imported.netlist}</span
+            >
+          </div>
+          <Remarks remarks={unreadLines} />
+        </div>
       {/if}
       {#if imported && netlistNotes.length}
         <div data-netlist-notes>
