@@ -10,6 +10,7 @@ import {
   rename,
   setKey,
   typeEquation,
+  typeFactor,
   typeRequirement,
   typeValue,
   untie,
@@ -151,11 +152,14 @@ describe('typing a value', () => {
     const longer = made(typeValue(tied, ['transistors', 1, 'L'], '2u'));
     expect(longer.params).toEqual([{ name: 'L_M1', owner: 'choice', value: 2e-6, unit: 'm' }]);
     expect(longer.transistors).toEqual(tied.transistors);
-    // An expression in the field of M1 is one for both.
+    // An expression in the field of M1 is one for both, and so is an empty field.
     const both = made(typeValue(tied, ['transistors', 0, 'L'], '2*Lmin'));
     expect(both.params).toBeUndefined();
-    expect(both.equations).toEqual([{ name: 'L_M1', expr: '2*Lmin', unit: 'm' }]);
-    expect(both.transistors).toEqual(tied.transistors);
+    expect(both.transistors).toMatchObject([{ L: '2*Lmin' }, { L: 'M1.L' }]);
+    const open = made(typeValue(tied, ['transistors', 0, 'L'], ''));
+    expect(open.params).toEqual([{ name: 'L_M1', owner: 'choice', unit: 'm' }]);
+    expect(open.transistors).toEqual(tied.transistors);
+    expect(made(typeValue(open, ['transistors', 0, 'L'], '1u'))).toEqual(tied);
     // One in the field of M2 is only for M2.
     const apart = made(typeValue(tied, ['transistors', 1, 'L'], '2*L_M1'));
     expect(apart.params).toEqual(tied.params);
@@ -184,7 +188,10 @@ describe('typing a value', () => {
     const next = made(typeValue(named, ['transistors', 0, 'L'], '2*Lmin'));
     expect(next).toEqual({
       ...named,
-      transistors: [{ ...M1, L: '2*Lmin' }, named.transistors![1]],
+      transistors: [
+        { ...M1, L: '2*Lmin' },
+        { ...M2, L: 'M1.L' },
+      ],
     });
     expect(made(typeValue(named, ['transistors', 0, 'L'], 'L_M2')).params).toEqual(named.params);
   });
@@ -197,11 +204,11 @@ describe('typing a value', () => {
     const { gm_id: _, ...rest } = file.transistors![1] as FileSized;
     expect(cleared.transistors![1]).toEqual(rest);
     // A number that another transistor reads stays, under the name of that field.
-    const one = made(typeValue(two, ['transistors', 0, 'L'], '1u'));
-    const tied = made(typeValue(one, ['transistors', 1, 'L'], 'L_M1'));
-    const other = made(typeValue(tied, ['transistors', 0, 'L'], ''));
-    expect(other.transistors).toEqual([M1, { ...two.transistors![1], L: 'L_M2' }]);
-    expect(other.params).toEqual([{ name: 'L_M2', owner: 'choice', value: 1e-6, unit: 'm' }]);
+    const one = made(typeValue(two, gmId, '12'));
+    const tied = made(typeValue(one, ['transistors', 1, 'gm_id'], 'gm_id_M1'));
+    const other = made(typeValue(tied, gmId, ''));
+    expect(other.transistors).toEqual([M1, { ...two.transistors![1], gm_id: 'gm_id_M2' }]);
+    expect(other.params).toEqual([{ name: 'gm_id_M2', owner: 'choice', value: 12, unit: '1/V' }]);
     const noted = sheet({
       params: [{ name: 'V_out', owner: 'spec', value: 0.9, unit: 'V', note: 'mid' }],
       required: { 'V(out)': 'V_out' },
@@ -1135,6 +1142,19 @@ describe('a transistor that is untied', () => {
     ]);
   });
 
+  it('has a length of its own where it takes only that from another one', () => {
+    const file = sheet({
+      params: [{ name: 'L_M1', owner: 'choice', value: 1e-6, unit: 'm' }],
+      transistors: [
+        { ...M1, L: 'L_M1' },
+        { ...M2, L: 'M1.L', gm_id: 12 },
+      ],
+    });
+    const next = made(untie(file, [1]));
+    expect(next.transistors![1]).toEqual({ ...M2, L: 'L_M2', gm_id: 12 });
+    expect(next.params![1]).toEqual({ ...file.params![0], name: 'L_M2' });
+  });
+
   it('keeps the gm/ID that sets its width, also beside a fault from before', () => {
     const twice = made(setKey(byOutput, ['imposed', 'vinn'], 1.1));
     expect(countOf(twice).tooMany).toBe(1);
@@ -1144,6 +1164,73 @@ describe('a transistor that is untied', () => {
         W: undefined,
         gm_id: 'gm_id_inr',
       });
+  });
+});
+
+describe('the factor of a width that is taken from another transistor', () => {
+  const mirror = sheet({
+    params: [{ name: 'W_M1', owner: 'choice', value: 2e-6, unit: 'm' }],
+    transistors: [
+      { ...M1, d: 'in', L: 1e-6, W: 'W_M1' },
+      { ...M2, g: 'in', L: 'M1.L', W: '2*M1.W' },
+    ],
+  });
+  const widthOf = (file: FileSheet): unknown => (file.transistors!.at(-1) as FileSized).W;
+  const typedFactor = (file: FileSheet, text: string): FileSheet =>
+    made(typeFactor(file, file.transistors!.length - 1, text));
+  const found = typedFactor(mirror, 'find');
+  const factor = { name: 'm_M2', owner: 'choice', value: 'find', unit: '1' };
+
+  it('is a number or an expression in the width itself', () => {
+    expect(widthOf(typedFactor(mirror, '4'))).toBe('4*M1.W');
+    expect(widthOf(typedFactor(mirror, '1'))).toBe('M1.W');
+    expect(widthOf(typedFactor(mirror, ' '))).toBe('M1.W');
+    expect(widthOf(typedFactor(mirror, 'k + 1'))).toBe('(k + 1)*M1.W');
+    expect(refused(typeFactor(mirror, 1, '2 V'))).not.toBe('');
+    expect(refused(typeFactor(mirror, 0, '2'))).not.toBe('');
+  });
+
+  it('has a name where the tool finds it, because its range belongs to it', () => {
+    expect(widthOf(found)).toBe('m_M2*M1.W');
+    expect(found.params).toEqual([mirror.params![0], factor]);
+    const ranged = made(typeValue(found, ['params', 1, 'range', 'min'], '1'));
+    expect(ranged.params![1]).toEqual({ ...factor, range: { min: 1 } });
+    // A number then takes the place of the word, and an empty field makes the two widths equal.
+    expect(typedFactor(ranged, '3').params![1]).toMatchObject({ name: 'm_M2', value: 3 });
+    expect(typedFactor(ranged, '')).toMatchObject({ params: mirror.params });
+    expect(widthOf(typedFactor(ranged, ''))).toBe('M1.W');
+  });
+
+  it('goes with the width, and follows the name of the transistor', () => {
+    const typed = made(typeValue(found, ['transistors', 1, 'W'], '3u'));
+    expect(typed.params!.map((p) => p.name)).toEqual(['W_M1', 'W_M2']);
+    expect(made(remove(found, ['transistors', 1])).params).toEqual(mirror.params);
+    expect(made(remove(found, ['transistors', 0])).params ?? []).not.toContainEqual(factor);
+    const renamed = made(rename(found, 'part', 'M2', 'M8'));
+    expect(renamed.params![1]).toEqual({ ...factor, name: 'm_M8' });
+    expect(widthOf(renamed)).toBe('m_M8*M1.W');
+  });
+
+  it('goes into a width of its own when the transistor is untied', () => {
+    const widthAfter = (file: FileSheet): unknown => {
+      const { params, transistors } = made(untie(file, [1]));
+      expect(params!.map((p) => p.name)).toEqual(['W_M1', 'L_M2', 'W_M2']);
+      expect(transistors![1]).toMatchObject({ L: 'L_M2', W: 'W_M2' });
+      return params![2].value;
+    };
+    expect(widthAfter(mirror)).toBe(4e-6);
+    expect(widthAfter(found)).toBe('find');
+    expect(widthAfter(typedFactor(found, '3'))).toBe(6e-6);
+    const open = made(typeValue(mirror, ['transistors', 0, 'W'], 'find'));
+    expect(widthAfter(open)).toBe('find');
+  });
+
+  it('keeps a value that the designer named', () => {
+    const named = made(add(mirror, 'params', { name: 'k', owner: 'choice', value: 3, unit: '1' }));
+    const scaled = typedFactor(named, 'k');
+    expect(widthOf(scaled)).toBe('k*M1.W');
+    expect(typedFactor(scaled, 'find').params![1]).toMatchObject({ name: 'k', value: 'find' });
+    expect(made(typeValue(scaled, ['transistors', 1, 'W'], '')).params![1].name).toBe('k');
   });
 });
 
@@ -1224,6 +1311,9 @@ describe('renaming', () => {
     expect(refused(rename(file, 'node', 'mir', 'out'))).toMatch(/would join the two/);
     expect(refused(rename(file, 'node', 'gnd', 'vss'))).toMatch(/0 V/);
     expect(refused(rename(file, 'node', 'mir', 'gnd'))).toMatch(/0 V/);
+    // A netlist reads both spellings as one node.
+    expect(refused(rename(file, 'node', 'mir', 'GND'))).toMatch(/0 V/);
+    expect(refused(add(file, 'transistors', { ...M1, s: 'Gnd' }))).toMatch(/0 V/);
     expect(refused(rename(file, 'part', 'M9', 'M8'))).toBe('This sheet has no M9.');
     expect(refused(rename(file, 'value', 'Av', 'A.v'))).toMatch(/can't be a name/);
   });
