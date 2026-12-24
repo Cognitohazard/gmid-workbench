@@ -7,6 +7,7 @@ import { OP_SELECTORS } from '../device';
 import { nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
+import { versionsRead } from './nodes';
 import { apartText, checkMarginText, meantLength, quantityText, sideText } from './quantity';
 
 export {
@@ -1235,7 +1236,9 @@ function notReadText(d: NotReadData): Line[] {
     return (d.field && fieldLines(d.entry, where, d.field)) || [entryLine(d.entry, where)];
   const reads =
     d.why === 'format'
-      ? [t`This app reads format version ${String(FORMAT_VERSION)} and sheets with no version.`]
+      ? [
+          t`This app reads format version ${versionsRead(d.declared, !!where)} and sheets with no version.`,
+        ]
       : [];
   return [t`The engine cannot read the sheet.`, reason, ...reads];
 }

@@ -1261,6 +1261,9 @@ describe('the factor of a width that is taken from another transistor', () => {
     expect(widthAfter(mirror)).toBe(4e-6);
     expect(widthAfter(found)).toBe('find');
     expect(widthAfter(typedFactor(found, '3'))).toBe(6e-6);
+    // An expression stays one, and it keeps its parentheses.
+    const { transistors } = made(untie(typedFactor(mirror, 'k + 1'), [1]));
+    expect(transistors![1]).toMatchObject({ W: '(k + 1)*0.000002' });
     const open = made(typeValue(mirror, ['transistors', 0, 'W'], 'find'));
     expect(widthAfter(open)).toBe('find');
   });

@@ -10,6 +10,7 @@ import { isOfPoint } from '../relations';
 import { TERMINALS } from '../types';
 import { at, entryOf, listOf, stated, withEntry } from './entries';
 import {
+  factorText,
   fieldAt,
   ownName,
   unitsIn,
@@ -33,7 +34,7 @@ import { quantityField } from './typed';
 /** A width that is taken from another transistor, `times` as wide. */
 export interface WidthTie {
   readonly of: string;
-  /** The factor as the file writes it. Absent where the two widths are equal. */
+  /** The factor, which can be an expression such as `3/2`. Absent where the two widths are equal. */
   readonly times?: string;
 }
 
@@ -188,10 +189,7 @@ function saidBy(file: FileSheet, said: unknown): TypedValue | string | undefined
 
 /** The product of some factors and an expression. */
 const product = (factors: readonly string[], expression: string): string =>
-  [
-    ...factors,
-    factors.length && !/^[\w.]+$/.test(expression) ? `(${expression})` : expression,
-  ].join('*');
+  [...factors.map(factorText), factors.length ? factorText(expression) : expression].join('*');
 
 /** The transistor at the start of the ties of another one, and the factors on the way there. A factor in
  *  the field of a transistor is its number or `find`. */

@@ -38,6 +38,7 @@ import {
   type Lists,
 } from './entries';
 import {
+  factorText,
   fieldAt,
   fieldsOf,
   ownName,
@@ -417,8 +418,8 @@ export function typeFactor(file: FileSheet, index: number, text: string): Change
     );
   }
   const isOne = factor === '' || Number(factor) === 1;
-  const whole = /^[\w.]+$/.test(factor) ? factor : `(${factor})`;
-  return changed(file, withTyped(file, path, isOne ? `${of}.W` : `${whole}*${of}.W`), path);
+  const width = isOne ? `${of}.W` : `${factorText(factor)}*${of}.W`;
+  return changed(file, withTyped(file, path, width), path);
 }
 
 /** The statements of each conflict in the sheet. */

@@ -837,8 +837,13 @@ function offersFor(
   const bias = own.list === 'imposed' ? biasOffers(file, lines, own.name) : [];
   if (givers) {
     const by = distinct(givers.map((place) => itemOf(file, fields, place))).map(inWords);
+    const missing =
+      by.length || path[0] !== 'imposed' ? undefined : blockWithoutSheet(file, String(path[1]));
     return {
-      headingHtml: `${by.length ? andList(by) : 'The circuit'} ${by.length > 1 ? 'set' : 'sets'} ${labelHtml}.`,
+      headingHtml:
+        missing === undefined
+          ? `${by.length ? andList(by) : 'The circuit'} ${by.length > 1 ? 'set' : 'sets'} ${labelHtml}.`
+          : `${escapeHtml(missing)} can set ${labelHtml}, but its sheet is not in this file.`,
       offers: [...bias, { nameHtml: 'find' }],
     };
   }
@@ -862,6 +867,15 @@ function offersFor(
     ],
   };
 }
+
+/** The block on a node whose sheet the file doesn't have, so what it does at the node is not known. */
+const blockWithoutSheet = (file: FileSheet, node: string): string | undefined =>
+  (listOf(file, 'blocks') as Partial<sheetFile.FileBlock>[]).find(
+    ({ ref, ports }) =>
+      ref !== undefined &&
+      Object.values(ports ?? {}).includes(node) &&
+      !listOf(file, 'sheets').some(({ name }) => name === ref),
+  )?.name;
 
 /** The entry for a port that waits for a bias current. A designer brings a current to it, and the voltage
  *  follows. */
