@@ -7,19 +7,28 @@
 // second definition of a device — only of how this app addresses one.
 
 import {
+  byFinger,
+  conditionKeyId,
+  conditionKeyOf,
   dimensionName,
   extraScalar,
+  fingerName,
+  fingersOf,
   deviceIdentityOf,
   spiceModelName,
   deviceUidOf,
   spiceProcessOf,
   namedBindings,
   groupDevices,
+  sameCondition,
+  sanitizeConditionKey,
+  tableAt,
   tableLines,
   tableModelFacts,
   pdkOf,
   type CharacterizedDevice,
   type ConditionDimension,
+  type ConditionKey,
   type AnyTable,
   type DeviceLookup,
   type CornerSelection,
@@ -51,7 +60,7 @@ export interface Bench {
   readonly primary: CharacterizedDevice | undefined;
   readonly options: readonly DeviceOption[];
   readonly revision: string;
-  readonly designate: (deviceUid: string, uid: string) => void;
+  readonly designate: (deviceUid: string, key: ConditionKey) => void;
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
   readonly corners: CornerSelection;
   readonly setCorners: (selection: CornerSelection) => void;
@@ -80,13 +89,12 @@ const deviceBinding = (f: CharacterizedDevice): string => bindingOfDevice(f.devi
  */
 export function benchDevices(
   tables: readonly AnyTable[],
-  nominalByFamily: Readonly<Record<string, string>>,
+  nominalByFamily: Readonly<Record<string, ConditionKey>>,
   previous: readonly CharacterizedDevice[] = [],
   dimensions?: readonly ConditionDimension[],
 ): readonly CharacterizedDevice[] {
   const next = groupDevices(tables, {
     nominalByDevice: new Map(Object.entries(nominalByFamily)),
-    uidOf: tableUid,
     dimensions,
   });
   const kept = new Map(previous.map((f) => [deviceSignature(f), f]));
@@ -144,14 +152,18 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
   return Object.assign(lookup, { nameOf: describeBinding, byPolarity });
 }
 
-/** `device` as a calculation reads it: without its tables in `unread`, whose values cannot be read. A
- *  run then finds no table at their conditions and says so, and never reads another in their place. */
+/** `device` as a calculation reads it: its tables in `unread`, whose values cannot be read, are at no
+ *  condition. A run then finds no table at theirs and says so, and never reads another in their place.
+ *  Their finger widths are still loaded, so none is read for a transistor that states none. */
 export function readable(
   device: CharacterizedDevice | undefined,
   unread: ReadonlySet<string>,
 ): CharacterizedDevice | undefined {
   if (!device || !device.conditions.some((t) => unread.has(tableUid(t)))) return device;
-  return { ...device, conditions: device.conditions.filter((t) => !unread.has(tableUid(t))) };
+  const conditions = device.conditions.map((t): AnyTable =>
+    unread.has(tableUid(t)) ? { ...t, id: { device: t.id.device, condition: {} } } : t,
+  );
+  return { ...device, conditions };
 }
 
 /** What a sheet reads of the bench. */
@@ -232,12 +244,18 @@ export const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
 export const devicePdk = (f: CharacterizedDevice): string =>
   f.conditions[0] ? pdkOf(f.conditions[0]) : '';
 
-/** What the tables of a device say of a model of a netlist whose transistors read them. The nominal
- *  table wins over the others. */
+/** Whether a table of a device is at its nominal condition. */
+export const isNominal = (f: CharacterizedDevice, t: AnyTable): boolean =>
+  f.nominal !== undefined && sameCondition(conditionKeyOf(t.id), f.nominal);
+
+/** What the tables of a device say of a model of a netlist whose transistors read them. The tables at the
+ *  nominal condition win over the others. */
 export const modelFactsOf = (f: CharacterizedDevice, model: string): SpiceModelFacts =>
   Object.assign(
     {},
-    ...[...f.conditions, ...(f.nominal ? [f.nominal] : [])].map((t) => tableModelFacts(t, model)),
+    ...[...f.conditions, ...f.conditions.filter((t) => isNominal(f, t))].map((t) =>
+      tableModelFacts(t, model),
+    ),
   );
 
 /** The devices with this SPICE model name: the one that a table of the device states for a netlist, or
@@ -266,10 +284,11 @@ export function deviceOfModel(
 
 /** A device in a menu: the device name, its namespace when it has one, and how many
  *  conditions it holds — the fact that decides whether a corner mode has anything to choose. */
-export function deviceLabel(f: CharacterizedDevice): string {
+export const deviceLabel = (f: CharacterizedDevice): string => labelOf(f, f.device, f.keys.length);
+
+function labelOf(f: CharacterizedDevice, name: string, conditions: number): string {
   const pdk = devicePdk(f);
-  const n = f.conditions.length;
-  return `${f.device}${pdk ? ` · ${pdk}` : ''}${n > 1 ? ` · ${n} conditions` : ''}`;
+  return `${name}${pdk ? ` · ${pdk}` : ''}${conditions > 1 ? ` · ${conditions} conditions` : ''}`;
 }
 
 /** The composed-child device menu: one entry per loaded device, bound by device identity, with
@@ -277,18 +296,76 @@ export function deviceLabel(f: CharacterizedDevice): string {
  *  processes shipping one device name. Built where the labels are, so a menu can never show a
  *  duplicate the labelling knew how to tell apart. */
 export function deviceOptions(devices: readonly CharacterizedDevice[]): DeviceOption[] {
+  const labels = numbered(devices.map(deviceLabel));
+  return devices.map((f, i) => ({
+    binding: deviceBinding(f),
+    label: labels[i],
+    type: channelOf(f),
+  }));
+}
+
+/** The labels of one menu, where each one that repeats says which it is. */
+function numbered(labels: readonly string[]): string[] {
   const seen = new Map<string, number>();
-  return devices.map((f) => {
-    const label = deviceLabel(f);
+  return labels.map((label) => {
     const n = (seen.get(label) ?? 0) + 1;
     seen.set(label, n);
-    return {
-      binding: deviceBinding(f),
-      label: n > 1 ? `${label} #${n}` : label,
-      type: channelOf(f),
-    };
+    return n > 1 ? `${label} #${n}` : label;
   });
 }
+
+/** The tables of one finger width of a device: what the Viewer shows, one condition at a time. */
+export interface DeviceEntry {
+  readonly uid: string;
+  readonly device: CharacterizedDevice;
+  /** The finger width [m]. Absent where its tables state none. */
+  readonly finger?: number;
+  /** The name of the device, with the finger width where the device has tables of several. */
+  readonly name: string;
+  /** The name as a menu lists it. */
+  readonly label: string;
+  /** Its tables in load order. */
+  readonly tables: readonly AnyTable[];
+}
+
+/** An entry for each finger width of each device, the narrowest first. */
+export function deviceEntries(devices: readonly CharacterizedDevice[]): DeviceEntry[] {
+  const entries = devices.flatMap((device) =>
+    byFinger(device.conditions).map(({ width, tables }) => {
+      const name = fingerName(device.device, width, fingersOf(device));
+      return {
+        uid: JSON.stringify([device.deviceUid, width ?? null]),
+        device,
+        ...(width === undefined ? {} : { finger: width }),
+        name,
+        label: labelOf(device, name, distinctConditions(tables)),
+        tables,
+      };
+    }),
+  );
+  const labels = numbered(entries.map((e) => e.label));
+  return entries.map((e, i) => ({ ...e, label: labels[i] }));
+}
+
+/** The table that the bench shows of a device at one condition. Of several finger widths, it is the one
+ *  nearest to `finger`, which the bench shows now. */
+export function shownAt(
+  device: CharacterizedDevice,
+  key: ConditionKey | undefined,
+  finger: number | undefined,
+): AnyTable | undefined {
+  if (!key) return undefined;
+  const far = (e: DeviceEntry): number => Math.abs((e.finger ?? 0) - (finger ?? 0));
+  const near = deviceEntries([device]).sort((a, b) => far(a) - far(b));
+  return near.flatMap((e) => entryTableAt(e, key) ?? [])[0];
+}
+
+const distinctConditions = (tables: readonly AnyTable[]): number =>
+  new Set(tables.map((t) => conditionKeyId(conditionKeyOf(t.id)))).size;
+
+/** The table of an entry at one condition. Undefined where it has none or several there. */
+export const entryTableAt = (e: DeviceEntry, key: ConditionKey): AnyTable | undefined =>
+  tableAt({ ...e.device, conditions: e.tables }, key, undefined);
 
 /** What one condition records about where it came from, for its condition chip and the QA list:
  *  the fact that makes a grouping by name alone an informed one rather than an invisible guess.
@@ -326,7 +403,7 @@ export function describeBinding(binding: string): string {
  *  chose this", which is exactly what the condition chips report. Every other field is a function of
  *  the members. */
 function deviceSignature(f: CharacterizedDevice): string {
-  const nominal = f.nominal ? tableUid(f.nominal) : '';
+  const nominal = f.nominal ? conditionKeyId(f.nominal) : '';
   const source = `${f.nominalSource}:${f.unresolvedNominal ?? ''}`;
   return `${f.deviceUid}@${f.conditions.map(tableUid).join('~')}#${source}#${nominal}`;
 }
@@ -346,17 +423,20 @@ export function deviceRevision(devices: readonly CharacterizedDevice[]): string 
 
 /**
  * What localStorage keeps about the bench: load order, which table is active, and which
- * member each device designates as its nominal condition. Version 1 stored `{order, active}`
- * only; it parses here as a v2 with no designations, which IS the migration — a bench that
- * never designated anything has nothing to carry over.
+ * condition each device designates as nominal. Version 1 stored `{order, active}` only: a bench that
+ * never designated anything has nothing to carry over. Version 2 stored the uid of a table at the
+ * designated condition (nominalTables).
  */
 export interface Registry {
   order: string[];
   active: number;
-  /** deviceUid → the designated member's table uid. A uid that is no longer in its device is
-   *  NOT dropped: it reads as an unresolved designation, so a bench that lost the table it
-   *  named says so instead of quietly designating a different corner. */
-  nominalByFamily: Record<string, string>;
+  /** deviceUid → the condition designated nominal. One that no table of the device has any more is
+   *  NOT dropped: it reads as an unresolved designation, so a bench that lost its tables there
+   *  says so instead of quietly designating a different corner. */
+  nominalByFamily: Record<string, ConditionKey>;
+  /** deviceUid → the uid of a table whose condition is designated nominal, as an earlier build
+   *  stored it (nominalsOf). */
+  nominalTables: Record<string, string>;
   /** The bench's condition dimensions, as the import screen last left them; absent until the
    *  designer changes them, when the defaults (corner and temperature) apply. */
   dimensions?: ConditionDimension[];
@@ -365,17 +445,22 @@ export interface Registry {
   names?: Record<string, string>;
 }
 
-export const REGISTRY_VERSION = 2;
+export const REGISTRY_VERSION = 3;
 
 export function parseRegistry(raw: unknown): Registry | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   const order = o.order;
   if (!Array.isArray(order) || order.some((u) => typeof u !== 'string')) return null;
-  const nominalByFamily: Record<string, string> = {};
+  const nominalByFamily: Record<string, ConditionKey> = {};
+  const nominalTables: Record<string, string> = {};
   const nom = o.nominalByFamily;
   if (nom && typeof nom === 'object' && !Array.isArray(nom))
-    for (const [k, v] of Object.entries(nom)) if (typeof v === 'string') nominalByFamily[k] = v;
+    for (const [k, v] of Object.entries(nom)) {
+      const key = sanitizeConditionKey(v);
+      if (key) nominalByFamily[k] = key;
+      else if (typeof v === 'string') nominalTables[k] = v;
+    }
   const names: Record<string, string> = {};
   const nm = o.names;
   if (nm && typeof nm === 'object' && !Array.isArray(nm))
@@ -386,6 +471,7 @@ export function parseRegistry(raw: unknown): Registry | null {
     order: order as string[],
     active: typeof active === 'number' && Number.isFinite(active) ? Math.trunc(active) : 0,
     nominalByFamily,
+    nominalTables,
     names,
     ...(dimensions ? { dimensions } : {}),
   };
@@ -424,22 +510,53 @@ function parseDimensions(raw: unknown): ConditionDimension[] | undefined {
 }
 
 /**
- * Rewrite the designations through the boot restore's `storedKey → effectiveUid` map.
+ * The designations that an earlier build stored by the uid of a table, as the condition of that table.
+ * `restored` holds each restored table by every uid that the store has or had for it.
  *
- * The restore re-keys any record whose uid the current algorithm computes differently — a
- * changed hash, or a metadata key promoted out of `extra` — and the registry names tables by
- * uid, so a rewrite that missed this would turn a valid designation into stale state naming a
- * key nothing holds. The stored ORDER needs no equivalent pass: it is recomputed from the live
- * bench on every save, and the restore already ranks a record by either spelling of its key.
- *
- * A uid that is not in the map is left alone, including one whose table never came back: that
- * is an unresolved designation, which the device reports as such.
+ * A designation whose table did not come back is kept as the uid, which is the condition of no table. So
+ * the device reports it as unresolved, and does not take another corner in its place.
  */
-export function migrateNominals(
-  nominalByFamily: Readonly<Record<string, string>>,
-  rekey: ReadonlyMap<string, string>,
-): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(nominalByFamily).map(([f, u]) => [f, rekey.get(u) ?? u]),
+export const nominalsOf = (
+  nominalTables: Readonly<Record<string, string>>,
+  restored: ReadonlyMap<string, AnyTable>,
+): Record<string, ConditionKey> =>
+  Object.fromEntries(
+    Object.entries(nominalTables).map(([device, uid]) => {
+      const t = restored.get(uid);
+      return [device, t ? conditionKeyOf(t.id) : { table: uid }];
+    }),
   );
+
+/** A table that got another condition, or another device. */
+export interface TableMove {
+  /** The devices that it was and is of, by uid. */
+  readonly was: string;
+  readonly now: string;
+  readonly from: ConditionKey;
+  readonly to: ConditionKey;
+}
+
+/**
+ * The designations after `moves`, on the bench as it is then. A designated condition at which its device
+ * has no table any more follows the table that had it, also to another device that designates none. So
+ * two tables that trade their devices trade their designations. `left` are the devices whose designation
+ * went to another one: they keep the condition, which reads as unresolved.
+ */
+export function nominalsAfter(
+  nominals: Readonly<Record<string, ConditionKey>>,
+  moves: readonly TableMove[],
+  devices: readonly CharacterizedDevice[],
+): { nominals: Record<string, ConditionKey>; left: string[] } {
+  const after = (uid: string): CharacterizedDevice | undefined =>
+    devices.find((f) => f.deviceUid === uid);
+  const carried = moves.filter(({ was, from }) => {
+    const at = nominals[was];
+    return at && sameCondition(at, from) && !after(was)?.keys.some((k) => sameCondition(k, at));
+  });
+  const out = { ...nominals };
+  for (const m of carried) delete out[m.was];
+  for (const m of carried) out[m.now] ??= m.to;
+  const left = [...new Set(carried.map((m) => m.was))].filter((uid) => !out[uid] && after(uid));
+  for (const uid of left) out[uid] = nominals[uid];
+  return { nominals: out, left };
 }

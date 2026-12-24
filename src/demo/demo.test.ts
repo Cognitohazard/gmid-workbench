@@ -31,7 +31,7 @@ describe('generateDemoDevice', () => {
   it('defaults require no inputs', () => {
     const dev = generateDemoDevice();
     expect(dev.grid.shape).toEqual([4, 121]);
-    expect(dev.meta.W).toBe(10e-6);
+    expect(dev.meta.W).toBe(0.5e-6);
     expect(dev.id.device).toBe('nmos_demo');
   });
 

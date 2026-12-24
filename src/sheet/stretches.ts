@@ -7,12 +7,12 @@
 // region is outside it over the whole stretch, because no design that satisfies the sheet lies there.
 // Pure; zero DOM.
 
-import { AXIS_DEFAULT_BIAS } from '../namespace';
+import { AXIS_DEFAULT_BIAS, FINGERS } from '../namespace';
 import { isSignedByCgs } from '../smallsignal/terms';
 import { valueOf, type Pass, type Reading, type Step, type Term } from './calculate';
 import { isOutsideRegion } from './checks';
 import { axisDirection } from './forms';
-import type { TransistorLine } from './lines';
+import { FINGER, fingerOn, type TransistorLine } from './lines';
 import {
   NoSpan,
   hasOneSign,
@@ -316,6 +316,8 @@ export class SpanPass {
           return product(wider(), W0);
         case 'w0':
           return W0;
+        case FINGERS:
+          return over(read('W'), pointSpan(fingerOn(line, table) ?? NaN), FINGER);
         // With no stated width, the current is stated, or it follows from the stated gm.
         case 'id':
           return isStated('W')

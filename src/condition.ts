@@ -280,3 +280,16 @@ function conditionKeyNames(cond: ConditionKey): Record<string, ConditionValue> {
   for (const [n, v] of Object.entries(cond)) out[dimensionName(n)] = v;
   return out;
 }
+
+/**
+ * An `extra` metadata scalar by case-insensitive key. Two reasons it is not a plain property
+ * read: `extra` preserves the header's original case verbatim (the strict-superset rule), and
+ * a table stored before a header became first-class still carries it here.
+ */
+export function extraScalar(t: Pick<AnyTable, 'meta'>, key: string): string | number | undefined {
+  const extra = t.meta.extra;
+  if (!extra) return undefined;
+  const want = key.toLowerCase();
+  for (const [k, v] of Object.entries(extra)) if (k.toLowerCase() === want) return v;
+  return undefined;
+}

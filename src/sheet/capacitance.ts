@@ -80,8 +80,8 @@ const NONE: ReadonlyMap<string, string> = new Map();
 const READ = new WeakMap<SheetTree, Map<string, ReadonlyMap<string, string>>>();
 
 /** The capacitances of nodes that the wiring leaves open, by their unknowns, each with what it waits on: a
- *  part on the node that is not supported, a block there without a sheet, or a transistor that does not
- *  name its four nodes, which can stand on any of them. */
+ *  part on the node that is not supported or that is left out for a mistake, a block there without a sheet,
+ *  or a transistor that does not name its four nodes, which can stand on any of them. */
 export function openCapacitances({ graph, levels }: SheetTree): Map<string, Origin> {
   const nodes = graph.unknowns.filter(({ kind }) => kind === 'capacitance');
   if (!nodes.length) return new Map();
@@ -90,7 +90,10 @@ export function openCapacitances({ graph, levels }: SheetTree): Map<string, Orig
     return { level: name + PATH_SEP, name: OWN_DEVICE };
   });
   const placed = [
-    ...unsupported.map(({ name, nodes }) => ({ from: originOfPart(name), nodes })),
+    ...unsupported.map(({ name, nodes, leftOut }) => ({
+      from: leftOut ? { level: '', name: STRUCTURE } : originOfPart(name),
+      nodes,
+    })),
     ...blocksWithoutSheet(levels.values()).map(({ path, nodes }) => ({
       from: { level: path, name: STRUCTURE },
       nodes,

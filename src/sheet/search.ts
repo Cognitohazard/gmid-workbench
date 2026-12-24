@@ -6,7 +6,6 @@
 
 import { isTyped } from './depends';
 import type { OutsideTable } from '../types';
-import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { additiveCoefficient, scalarScope, namesOf } from '../expr';
 import {
   GROUND,
@@ -17,11 +16,8 @@ import {
   constraintIssue,
   failedParams,
   declarationWhy,
-  PROVIDE_SEP,
-  unitOfSides,
   SIMPLIFICATION_NAMES,
   firstSimplification,
-  structureOrigin,
   type StartRefusal,
   type SimplificationName,
   type SolveFailure,
@@ -81,9 +77,10 @@ import {
 import { causeMessage, stepsOf } from './describe';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
-import { problemAt } from './units';
+import { problemAt, unitOfRelation } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
+import { lawIn, namesAt } from './laws';
 import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
 import { rangeOf, type Range, type Span } from './span';
@@ -153,13 +150,11 @@ function declaredOn(doc: LinedSheet): SimplificationName[] {
  *  None applied; named only. */
 export function separatedBy(doc: LinedSheet, names: readonly string[]): SimplificationName[] {
   // Whatever the sheet declares: the full circuit's result reads the same with a declaration as
-  // without one.
-  if (names.length < 2) return [];
+  // without one. A sheet file can declare none.
+  if (names.length < 2 || doc.fromFile) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
-  // A sheet from a file has its searches written into it here, and its own graph makes them.
-  const origin = structureOrigin(doc);
   return SIMPLIFICATION_NAMES.filter((s) => {
-    const sets = searchSets(circuitGraph(origin, { assume: [s] })).map(own);
+    const sets = searchSets(circuitGraph(doc, { assume: [s] })).map(own);
     // One that its relation gives directly is in no set.
     return names.every((n) => !sets.some((set) => set.length > 1 && set.includes(n)));
   });
@@ -526,7 +521,8 @@ function freeNodeOf(
 ): ProofReason | undefined {
   if (!wiring) return undefined;
   const pass = anyPass(ctx);
-  const flat = flatCircuit(ctx.run.circuit.tree.levels.values());
+  const { levels, top } = ctx.run.circuit.tree;
+  const flat = flatCircuit(levels.values());
   const currentOf = (e: FlatElement): number | undefined => stillValue(pass, componentId(e));
   const [lo, hi] = wiring.range;
   for (const side of ['below', 'above'] as const) {
@@ -543,7 +539,7 @@ function freeNodeOf(
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
     };
     const what = { ...(by ? { source: by } : {}), ...(part === undefined ? {} : { part }) };
-    return { kind: 'free-node', name: p.name, wire, side, ...what };
+    return { kind: 'free-node', name: p.name, wire: namesAt(top).node(wire), side, ...what };
   }
   return undefined;
 }
@@ -874,21 +870,6 @@ const deviceRef = (device: string): ItemRef =>
     ? { kind: 'device', path: [], name: OWN_DEVICE }
     : { kind: 'device', path: device.split(PATH_SEP), name: OWN_DEVICE };
 
-/** The unit both sides of a relation are in, where its right side is a param with one. */
-export const sidesUnit = (doc: LinedSheet, lhs: string, rhs: string): string | undefined =>
-  unitOfSides(doc, lhs, rhs) ?? providedUnit(lhs) ?? providedUnit(rhs);
-
-/** The unit of a side that is a quantity a block provides (`in__id` → the namespace unit of `id`,
- *  A), where the sheet itself names no unit for it. */
-function providedUnit(side: string): string | undefined {
-  const n = side.trim();
-  const at = n.lastIndexOf(PROVIDE_SEP);
-  if (at <= 0) return undefined;
-  const key = n.slice(at + PROVIDE_SEP.length);
-  const q = [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].find((x) => x.key === key);
-  return q && q.unit !== '1' ? q.unit : undefined;
-}
-
 /** Which range a search's stretch is (SearchData.stage). */
 function stageOf(u: Unknown): SearchData['stage'] {
   if (u.range.from === 'table') return 'table';
@@ -899,21 +880,27 @@ function stageOf(u: Unknown): SearchData['stage'] {
 /** One unknown as a failed search reports it (SearchData): its relation, its range, the stretch
  *  searched, and where each other member of its set stood (`also`, at `ctx.at`). */
 function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): SearchData {
-  const unit = sidesUnit(u.doc, u.lhs, u.rhs);
+  const unit = unitOfRelation(u.doc, u.lhs, u.rhs);
+  const { tree } = ctx.run.circuit;
+  const law = lawIn(tree, u.path, u.p.name);
+  const { wires } = u.range;
+  const level = tree.levels.get(u.path);
   return {
     path: [],
     unknown: u.p.name,
     fromHold: u.fromHold,
     ...(u.p.unit !== undefined ? { unit: u.p.unit } : {}),
     relation: {
+      ...(law ? { law } : {}),
       lhs: u.lhs,
       rhs: u.rhs,
       field: u.field,
       reads: { lhs: [...namesOf(u.lhs)], rhs: [...namesOf(u.rhs)] },
       ...(unit !== undefined ? { unit } : {}),
-      ...(fixedIn(ctx.run.circuit.tree, u, u.rhs) ? { rhsFixed: true as const } : {}),
+      ...(fixedIn(tree, u, u.rhs) ? { rhsFixed: true as const } : {}),
     },
-    range: u.range,
+    range:
+      wires && level ? { ...u.range, wires: wires.map((w) => namesAt(level).node(w)) } : u.range,
     searched: [u.lo, u.hi],
     stage: stageOf(u),
     ...(ctx.run.asked.circuit ? { circuit: ctx.run.asked.circuit } : {}),

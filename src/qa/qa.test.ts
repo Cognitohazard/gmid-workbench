@@ -197,6 +197,7 @@ describe('validate: gm/ID dent', () => {
   const LENGTHS = [0.18e-6, 0.5e-6, 1e-6, 2e-6];
   // The sweep of vds has 0.8 V and 1 V at equal distances from half of its end.
   const small = {
+    W: 10e-6,
     lengths: LENGTHS,
     vds: { min: 0, max: 1.8, step: 0.2 },
     vsb: { min: -0.2, max: 0.2, step: 0.2 },
@@ -429,7 +430,7 @@ describe('validate: the smallest width of the device', () => {
     const [w] = of({ W: 1e-6, minWidth: 1.2e-6 });
     expect([w.rule, w.severity]).toEqual(['min-width', 'warning']);
     expect(w.message).toMatch(
-      /1\.2\u00a0µm, which is above the width of the simulated device, 1\u00a0µm/,
+      /1\.2\u00a0µm, which is above the finger width of the simulated device, 1\u00a0µm/,
     );
     for (const minWidth of [undefined, 4.2e-7, 1e-6]) expect(of({ W: 1e-6, minWidth })).toEqual([]);
     expect(of({ minWidth: 4.2e-7 })).toEqual([]);

@@ -40,6 +40,7 @@ import {
   PER_WIDTH_KEYS,
   SIZING_SCALARS,
   TABLE_AFFIX,
+  FINGERS,
 } from '../namespace';
 import { CONSTANTS } from '../constants';
 import {
@@ -67,12 +68,15 @@ import {
   readsScalar,
   restated,
   solvedRelation,
+  unsupportedPart,
   type SolvedStatement,
   type LinedSheet,
   type LinedVar,
   type Place,
   type Member,
   type TransistorLine,
+  FINGER,
+  isBeforeSizing,
 } from './lines';
 import { capacitanceOn, type TerminalCapacitance } from '../smallsignal/terms';
 import type { NodePart } from './capacitance';
@@ -93,6 +97,7 @@ import {
 } from './flat';
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
+import { balanceLaws, lineLaw, quantityLaw } from './laws';
 import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
@@ -112,6 +117,7 @@ import { ranksOf } from './place';
 import { productOf } from './products';
 import { finest } from './ratios';
 import { hasRange, Relations } from './relations';
+import type { Law } from './states';
 import {
   STATEMENT_KINDS,
   capacitanceId,
@@ -500,6 +506,8 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   }
   if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
     return meaningOf(sheet, name, from);
+  // A transistor of a file has a finger width before it is sized.
+  if (name === FINGER && lv.line && inNamesOfSheet(lv.line)) return is('value');
   const quantity = !!lv.line && isQuantity(lv.line, name) && !META_PUBLISHED.has(name);
   const own = quantity && lv.line?.states[name]?.expr.trim() !== name;
   const given = !!lv.line && post && (from.gives?.(lv.path, name) ?? own);
@@ -527,7 +535,7 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
       if (!affix || affix === TABLE_AFFIX) return { ...m, kind: 'device' };
     }
     // A sheet provides what it has a value for, and a constant is no value of a sheet.
-    if (m?.kind === 'value' && !META_PUBLISHED.has(m.name)) return { ...m, kind: 'nothing' };
+    if (m?.kind === 'value' && !isBeforeSizing(m.name)) return { ...m, kind: 'nothing' };
     return m ?? is('nothing');
   }
   if (lv.line && post && SIZED_META.has(name)) return is('device');
@@ -556,6 +564,8 @@ class Builder {
   readonly unmet: Equality[] = [];
   /** The values that the choice searches for, by the path of the sheet that each belongs to. */
   readonly searches = new Map<string, LinedVar[]>();
+  /** What each value that the choice finds has to meet, by its unknown. */
+  readonly laws = new Map<string, Law>();
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -695,7 +705,7 @@ function boundAt(
     const m = meaningOf(lv, n, from);
     if (m.kind === 'nothing') unplaced.push(`${m.at.path}${m.name}`);
     else if (m.kind !== 'value') binds[n] = unknown(m);
-    else if (m.at !== lv) scalars[n] = { level: m.at.path, name: m.name };
+    else if (m.at !== lv || m.name !== n) scalars[n] = { level: m.at.path, name: m.name };
   }
   return { ids: Object.values(binds), expr: String(expr), at: lv.path, binds, scalars, unplaced };
 }
@@ -907,8 +917,10 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
     say('vgs', [...bias, ...(placed === 'open' ? ['id_w'] : placers).map(d)]);
   if (byCircuit && selector === undefined)
     out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
-  // A line that states its gm and no width is also placed by that gm over its current.
-  if (byCircuit && selector === undefined && placed === 'point' && placers.length === 1)
+  // A line that states its gm and no width is also placed by that gm over its current. A current alone
+  // places nothing.
+  const isByGm = placed === 'point' && placers.length === 1 && placers[0] !== 'id';
+  if (byCircuit && selector === undefined && isByGm)
     say('vgs', [...bias, ...[...placers, 'id'].map(d)]);
   const extensive =
     bound.find((k) => k !== 'W' && EXTENSIVES.has(k)) ?? (byCircuit ? 'id' : undefined);
@@ -943,8 +955,9 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
     if (mirrored && q === 'id')
       say(q, [`${reference}id`, ...widthOf.filter((u) => u !== `${reference}W`)]);
     else if (mirrored && q === 'id_w') say(q, [`${reference}${q}`]);
-    // The sized device's own scalar: its width, after the sizing.
-    else if (SIZED_META.has(q)) say(q, [d('W')]);
+    // The sized device's own scalar: its width, after the sizing. The number of its fingers follows
+    // from the width too.
+    else if (SIZED_META.has(q) || q === FINGERS) say(q, [d('W')]);
     // Its current over its width gives this one (planOf).
     else if (q === 'id_w' && placed === 'size') continue;
     else say(q, [d('vgs'), ...bias, ...(widthInvariant(q) ? [] : [d('W')])]);
@@ -1022,8 +1035,9 @@ function table(
     if (stated >= 0) {
       const [{ expr = '', at = '', binds = {}, scalars }] = b.relations.splice(stated, 1);
       const own = nameFor(id, new Set([...Object.keys(binds), ...Object.keys(scalars ?? {})]));
+      const law = quantityLaw(id, expr, at);
       if (!widths.has(id))
-        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars });
+        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars, law });
     }
     const reads =
       chosen && isByOwnSize(x, chosen)
@@ -1087,7 +1101,13 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
         label: name,
         expr: { src: current, at: idAt, place: givenPlace(at, 'id') },
       });
-    const form = width === undefined ? {} : { width: sym.srcIn(width, widthAt, undefined, false) };
+    const form =
+      width === undefined
+        ? {}
+        : {
+            width: sym.srcIn(width, widthAt, undefined, false),
+            typed: quantityLaw(W, width, widthAt.path),
+          };
     lines.push({
       id,
       W,
@@ -1161,6 +1181,7 @@ function openOf(
         b: low,
         sign: 1,
         said: said_,
+        sides: [left.expr, right.expr],
         form,
         kind,
         inst: x.at,
@@ -1175,7 +1196,7 @@ function openOf(
         label,
         expr: { src, at, place: id },
       });
-    } else equal.push({ sides: [left, right], form });
+    } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
   }
   const searchOf = (wire: string): Share => {
     const { sheet, name } = shared.nodes.get(wire) ?? { sheet: '', name: wire };
@@ -1195,7 +1216,7 @@ function openOf(
   const rankOf = placesIn(shared, flat, values);
   return {
     ...required,
-    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf },
+    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf, flat },
   };
 }
 
@@ -1494,6 +1515,12 @@ function largestGroup(
  */
 function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   const { plan } = chosen;
+  const lawOf = balanceLaws(netlist.open!.flat, netlist.same);
+  const noteLaw = (id: string, how: Omit<Equality, 'lhs' | 'rhs'>): void => {
+    const { law, currents, over, binds } = how;
+    b.laws.set(id, law ?? lawOf(currents ?? Object.values(binds), over));
+  };
+  for (const [id, how] of plan.shares) noteLaw(id, how);
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
@@ -1537,6 +1564,7 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
       if (isNode) b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, []);
       continue;
     }
+    noteLaw(id, how);
     const expr = `(${lhs}) - (${rhs})`;
     const { at, binds, scalars } = how;
     b.relation(
@@ -2103,6 +2131,7 @@ interface Read {
   readonly nodes?: NodePlan;
   readonly ends: ReadonlyMap<string, readonly [string, string]>;
   readonly searches: ReadonlyMap<string, readonly LinedVar[]>;
+  readonly laws: ReadonlyMap<string, Law>;
 }
 
 /**
@@ -2146,6 +2175,11 @@ export class SheetTree {
     return this.read().searches;
   }
 
+  /** What a value of a sheet file that the tool finds has to meet, by the unknown of the value. */
+  lawOf(id: string): Law | undefined {
+    return this.read().laws.get(id);
+  }
+
   /** Whether validation refuses the netlist, so that what it says is a finding already. */
   get refused(): boolean {
     return this.opts.refused === true;
@@ -2160,8 +2194,8 @@ export class SheetTree {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    const { nodes, fromNodes: ends, searches } = b;
-    return (this.known = { graph: analysed(b).graph, nodes, ends, searches });
+    const { nodes, fromNodes: ends, searches, laws } = b;
+    return (this.known = { graph: analysed(b).graph, nodes, ends, searches, laws });
   }
 
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's
@@ -2206,6 +2240,14 @@ export class SheetTree {
       const of = splitProvide(name)?.[0];
       return members.some((m) => m.name === of && !belowOf(m)) ? [] : [name];
     });
+  }
+
+  /** Whether a name with its path, such as `ota.M4__gds`, is of a part that is left out for a mistake. */
+  leftOutAt(full: string): boolean {
+    const start = full.lastIndexOf(PATH_SEP) + 1;
+    const { at } = this.at(full.slice(0, start));
+    const of = splitProvide(full.slice(start))?.[0];
+    return !isLine(at) && unsupportedPart(at, of)?.leftOut !== undefined;
   }
 
   /** What the expression that a parent sets for a param reads, or undefined for an unknown that no

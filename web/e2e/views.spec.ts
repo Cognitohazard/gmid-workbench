@@ -221,13 +221,14 @@ test('between a phone and a desktop the QA strip stays one line, and a long devi
     expect(await whole('[data-device] .drest'), `${width} px`).toBe(true);
   }
   // Narrower, down to a phone, the line still holds: the device name gives way, never the
-  // process and the condition, nor the count.
+  // condition, nor the count. The process stays down to a phone, where the header shows it.
   for (const width of [700, 601, 400]) {
     await page.setViewportSize({ width, height: 800 });
     expect((await qa.locator('.qarow').boundingBox())!.height, `${width} px`).toBeLessThanOrEqual(
       30,
     );
     await expect(qa.locator('[data-device] .drest')).toHaveText(/sky130A\s·\sss\s·\s/);
+    await expect(qa.locator('[data-device] .process')).toBeVisible({ visible: width > 600 });
     expect(await whole('[data-device] .drest'), `${width} px`).toBe(true);
     expect(await whole('[data-qa-count]'), `${width} px`).toBe(true);
     // And the name never runs into the count.
@@ -235,13 +236,13 @@ test('between a phone and a desktop the QA strip stays one line, and a long devi
     const count = (await qa.locator('[data-qa-count]').boundingBox())!;
     expect(rest.x + rest.width, `${width} px`).toBeLessThanOrEqual(count.x + 0.5);
   }
-  // The cut name is whole in its title and in the line's accessible name.
+  // The cut name is whole in its title, and in the line's accessible name too.
   await expect(qa.locator('[data-device]')).toHaveAttribute(
     'title',
     /^sky130_fd_pr__nfet_01v8_lvt\s·\ssky130A\s·\sss\s·\s/,
   );
   await expect(qa.locator('[data-qa-toggle]')).toHaveAccessibleName(
-    /sky130_fd_pr__nfet_01v8_lvt\s*·\ssky130A\s·\sss\s·\s/,
+    /sky130_fd_pr__nfet_01v8_lvt\s*·\sss\s·\s/,
   );
   await qa.screenshot({ path: 'e2e/__screens__/qa-strip-400-long-name.png' });
 });

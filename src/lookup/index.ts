@@ -14,12 +14,13 @@ import {
   LookupRangeError,
 } from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
-import { orient, orientFrom, interp1, offHull, type Fold, type Oriented } from '../grid';
+import { orient, orientFrom, interp1, offHull, strides, type Fold, type Oriented } from '../grid';
 import { dropBesideGaps, fineGrid, interpolate, quantitiesOf, sliceGrid } from '../read';
 import { formatQuantity, andList } from '../units';
 import {
   DERIVED_FORMS,
   cannotBindText,
+  derive,
   derivedForm,
   metaScalars,
   evalColumn,
@@ -444,6 +445,58 @@ function lengthSlice(table: DeviceTable, L: number): LengthSlice {
 export function gmIdRange(table: DeviceTable, L: number): readonly [number, number] {
   const { xmin, xmax } = sliceCurve(table, lengthSlice(table, L), 'gm_id');
   return [xmin, xmax];
+}
+
+/** The derived quantities that a transistor can be placed by and whose range follows from gm/ID. */
+export type Inversion = 'gm_id' | 'vstar';
+
+/** For each table, the lowest and the highest value of a quantity at each of its lengths, over every
+ *  stored voltage. */
+const HELD = new WeakMap<DeviceTable, Map<Inversion, readonly (readonly [number, number])[]>>();
+
+function heldByLength(table: DeviceTable, key: Inversion): readonly (readonly [number, number])[] {
+  let byKey = HELD.get(table);
+  if (!byKey) HELD.set(table, (byKey = new Map()));
+  const known = byKey.get(key);
+  if (known) return known;
+  const { axes } = table.grid;
+  const at = axes.findIndex((a) => a.name === 'l');
+  const lengths = axes[at]?.values.length ?? 1;
+  const step = strides(axes.map((a) => a.values.length))[at] ?? 1;
+  const held = Array.from({ length: lengths }, (): [number, number] => [Infinity, -Infinity]);
+  derive(table, key).forEach((x, i) => {
+    if (!Number.isFinite(x)) return;
+    const ends = held[Math.floor(i / step) % lengths];
+    if (x < ends[0]) ends[0] = x;
+    if (x > ends[1]) ends[1] = x;
+  });
+  byKey.set(key, held);
+  return held;
+}
+
+/** How far beyond the stored values a value can lie and still be reached, because the smooth curve
+ *  between the points can pass them a little. */
+const PASSES = 0.02;
+
+/**
+ * The lowest and the highest gm/ID or V* that the table holds at length `L` over all its voltages,
+ * where `value` lies outside them: no voltage gives it. Undefined where it lies inside. Between two
+ * stored lengths, the ends of both count.
+ */
+export function beyondHeld(
+  table: DeviceTable,
+  key: Inversion,
+  L: number,
+  value: number,
+): readonly [number, number] | undefined {
+  const lengths = table.grid.axes.find((a) => a.name === 'l')?.values ?? [L];
+  const near = heldByLength(table, key).filter(
+    (_, k) => !(lengths[k - 1] >= L || lengths[k + 1] <= L),
+  );
+  const lo = Math.min(...near.map(([x]) => x));
+  const hi = Math.max(...near.map(([, x]) => x));
+  const isBeyond = value < lo * (1 - PASSES) || value > hi * (1 + PASSES);
+  return lo <= hi && isBeyond ? [lo, hi] : undefined;
 }
 
 /** A curve over vgs oriented for inversion, and its turns where it is read from strong inversion. */
