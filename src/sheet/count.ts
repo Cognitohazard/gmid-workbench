@@ -273,8 +273,8 @@ function leftToSet(all: Relations, places: readonly Relation[], settled: Settled
           at,
           instead: missing.filter((r) => swaps[i].includes(r)).map((r) => r.at!),
         };
-      const giver = giverOf(id, all, settled);
-      return { at, instead: [], givenBy: giver ? [giver.at!] : [] };
+      const [giver] = giversOf(id, all, settled);
+      return { at, instead: [], givenBy: giver ? [giver.r.at!] : [] };
     }),
   ];
 }
@@ -354,46 +354,70 @@ function placesToSet(all: Relations, under: ReadonlySet<string>): Relation[] {
 // The values that the tool finds
 // ---------------------------------------------------------------------------------------------
 
-/** What sets each value that the tool finds. `finds` are the relations that count such a value as set. */
+/** What sets each value that the tool finds. `finds` are the relations that count such a value as set. One
+ *  statement sets one value, so the best pairs of the two go first. */
 function foundIn(
   all: Relations,
   finds: readonly Relation[],
   settled: Settled,
 ): Pick<StatementCount, 'found' | 'choices'> {
   const picked = finds.filter((r) => !settled.isOver(r));
-  const setBy = (id: string): StatementPlace | undefined => {
-    const giver = giverOf(id, all, settled);
-    if (!giver || giver.at!.list === 'required') return giver?.at;
-    const isPicked = settled.wayFrom(giver).some((r) => picked.includes(r));
-    return isPicked ? undefined : giver.at;
-  };
-  const found = [
+  const marks = [
     ...all.open.flatMap(({ id, p, lv }) =>
-      p.open === 'empty' ? [] : [{ at: placeOfValue(lv, p), setBy: setBy(id) }],
+      p.open === 'empty' ? [] : [{ id, at: placeOfValue(lv, p) }],
     ),
-    ...[...all.toFind].map(([w, at]) => ({ at, setBy: setBy(nodeId(w)) })),
+    ...[...all.toFind].map(([w, at]) => ({ id: nodeId(w), at })),
   ];
-  return { found, choices: picked.length };
+  /** Whether a statement of a transistor leads to a value that is still to pick, so it sets nothing alone. */
+  const isOpen = (r: Relation): boolean =>
+    r.at!.list !== 'required' && settled.wayFrom(r).some((other) => picked.includes(other));
+  const setBy = new Map<string, Relation>();
+  const pairs = marks.flatMap(({ id }) =>
+    giversOf(id, all, settled).map((giver) => ({ id, ...giver })),
+  );
+  for (const { id, r } of pairs.sort(bestFirst))
+    if (!setBy.has(id) && ![...setBy.values()].includes(r) && !isOpen(r)) setBy.set(id, r);
+  return {
+    found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
+    choices: picked.length,
+  };
 }
 
-/** The statement that gives a value which no field states: what the design must reach, or else what a
- *  transistor states about itself. A length and a tie to another transistor come last, and so does a
- *  voltage that a feedback loop holds. */
-function giverOf(
-  id: string,
-  all: Relations,
-  { settledBy, wayFrom }: Settled,
-): Relation | undefined {
+/** A statement that can give a value which no field states. */
+interface Giver {
+  readonly r: Relation;
+  /** The lower, the sooner a designer calls it the one that sets the value. */
+  readonly rank: number;
+  /** How many relations are on the shortest way from the value to the statement. */
+  readonly far: number;
+}
+
+const bestFirst = (a: Giver, b: Giver): number => a.rank - b.rank || a.far - b.far;
+
+/** The statements that can give a value, the best one first: what the design must reach, and then what a
+ *  transistor states about itself. A length and a tie to another transistor come later, and a voltage
+ *  that a feedback loop holds comes last. */
+function giversOf(id: string, all: Relations, { settledBy, wayFrom }: Settled): Giver[] {
+  const rankFor = (r: Relation): number => {
+    const { list, key } = r.at!;
+    if (list === 'required') return isHeld(r.at!, all) ? 3 : 0;
+    return list === 'transistors' && key !== 'L' && !isTie(r) ? 1 : 2;
+  };
   const by = settledBy(id);
-  // A transistor that has the value in one of its fields takes it from there.
-  const isGiving = (r: Relation): boolean =>
-    all.statements.includes(r) && (r.at!.list === 'required' || !r.reads.includes(id));
-  const way = by ? wayFrom(by).filter(isGiving) : [];
-  return (
-    way.find((r) => r.at!.list === 'required' && !isHeld(r.at!, all)) ??
-    way.find((r) => r.at!.list === 'transistors' && r.at!.key !== 'L' && !isTie(r)) ??
-    way[0]
-  );
+  const out: Giver[] = [];
+  let left = by ? wayFrom(by) : [];
+  let ends = new Set([id]);
+  for (let far = 1; left.length && ends.size; far++) {
+    const next = left.filter(({ reads }) => reads.some((u) => ends.has(u)));
+    left = left.filter((r) => !next.includes(r));
+    // A transistor that has the value in one of its fields takes it from there.
+    const giving = next.filter(
+      (r) => all.statements.includes(r) && (r.at!.list === 'required' || !r.reads.includes(id)),
+    );
+    out.push(...giving.map((r) => ({ r, rank: rankFor(r), far })));
+    ends = new Set(next.flatMap(({ reads }) => reads));
+  }
+  return out.sort(bestFirst);
 }
 
 // ---------------------------------------------------------------------------------------------

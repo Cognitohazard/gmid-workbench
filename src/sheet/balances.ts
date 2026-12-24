@@ -94,7 +94,8 @@ function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, rea
 /**
  * The node that feeds each group of one-way nodes which resistors join, by each node of the group. That is
  * the node with resistors and nothing else on it, such as the supply over the load resistors of a pair.
- * A port comes first, and then the end of a chain of resistors.
+ * A port comes first, and then the end of a chain of resistors. The end of a resistor that joins nothing
+ * else feeds itself, such as the rail over a divider, because no current flows there otherwise.
  */
 export function feedsThroughResistors(
   flat: FlatCircuit,
@@ -113,6 +114,16 @@ export function feedsThroughResistors(
       .sort((a, b) => rank(a) - rank(b));
     if (feed !== undefined) out.set(w, feed);
   }
+  const apart = new Set([
+    ...taken,
+    GROUND,
+    ...flat.levels.map(({ wire }) => wire),
+    // A resistor into a capacitor is a filter, and both of its ends are at one voltage.
+    ...flat.elements.flatMap((e) => (e.element.kind === 'C' ? [e.from, e.to] : [])),
+  ]);
+  for (const [w, [c, ...others]] of currents)
+    if (!others.length && !apart.has(w) && 'element' in c && c.element.element.kind === 'R')
+      out.set(w, w);
   return out;
 }
 
