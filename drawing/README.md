@@ -59,6 +59,8 @@ You can keep parts and ports at places of your own. Give them as the second argu
 drawCircuit(circuit, { parts: new Map([['M1', { x: 12, y: 8, side: 1 }]]) });
 ```
 
+`drawAgain(circuit, drawing)` draws a circuit whose parts changed, for example after you learned the type of a transistor. Every part stays where the earlier drawing has it. If current now passes a transistor the other way, the old places no longer suit the circuit, and the drawing is a new one.
+
 ## Method
 
 1. Parts that one current passes from the supply down to ground form a column.
