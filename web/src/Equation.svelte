@@ -5,7 +5,14 @@
   import { flushSync } from 'svelte';
   import { equationHtml } from './mathml';
 
-  let { expr }: { expr: string } = $props();
+  let {
+    expr,
+    title = expr,
+  }: {
+    expr: string;
+    /** What stands in the tooltip: the expression as a sheet writes it. */
+    title?: string;
+  } = $props();
 
   let box = $state<HTMLElement>();
   let stack = $state(0);
@@ -65,7 +72,7 @@
 <span
   class="eqbox"
   class:long
-  title={expr}
+  {title}
   bind:this={box}
   role={scrolls ? 'group' : undefined}
   aria-label={scrolls ? 'equation' : undefined}

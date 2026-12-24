@@ -7,7 +7,13 @@
 export { readSpice } from './read';
 export { spiceCircuit } from './circuit';
 export { circuitFromNetlist, type PlainNetlist, type PlainNetlistOptions } from './plain';
-export { channelInName, spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
+export {
+  channelInName,
+  processOfModel,
+  spiceModelFacts,
+  spiceProcessOf,
+  type SpiceModelFacts,
+} from '../sheet/spiceprocess';
 export type {
   CircuitElement,
   CircuitNode,
@@ -60,3 +66,4 @@ export {
 } from './describe';
 export type { DifferenceRow, DifferenceText } from './describe';
 export { equationsAt } from './readers';
+export { tableLines, tableModelFacts, type TableLines } from './tablelines';

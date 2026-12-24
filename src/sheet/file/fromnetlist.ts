@@ -11,6 +11,7 @@
 // Pure; zero DOM.
 
 import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
+import { CONSTANT_LABELS } from '../../constants';
 import { amount, over, same, times } from '../../netlist/amount';
 import { keyOf, spiceCircuit } from '../../netlist/circuit';
 import {
@@ -35,10 +36,13 @@ import type {
   SpiceCircuit,
   SpiceCircuitSummary,
   SpiceFile,
+  Statement,
 } from '../../netlist/types';
 import { unionFind } from '../nodes';
 import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
-import { GROUND, TERMINALS } from '../types';
+import { GROUND, isConstantName, TERMINALS } from '../types';
+import { biasSources } from './bias';
+import { add } from './change';
 import {
   FILE_VERSION,
   type Expression,
@@ -48,6 +52,7 @@ import {
   type FileSized,
   type FileUnsupported,
 } from './form';
+import { readSheet } from './read';
 import { componentField, freeName, namedValue, quantityField, type Field } from './typed';
 
 export interface FromNetlistOptions {
@@ -56,6 +61,9 @@ export interface FromNetlistOptions {
   /** What is known of a model that the file does not define, as in `spiceCircuit`. The answer to a
    *  question comes back through it. */
   facts?: (model: string) => SpiceModelFacts | undefined;
+  /** The table of a model, as the `device` of a transistor names it. Each transistor then has one. Without
+   *  it, a transistor names its model, and only where its channel type has several. */
+  device?: (model: string, type: 'n' | 'p') => string;
 }
 
 export interface FromNetlist {
@@ -82,8 +90,9 @@ const inOrder = (remarks: readonly CircuitRemark[]): CircuitRemark[] =>
     (a, b) => a.line - b.line,
   );
 
-/** A component on the nodes of the sheet, and whether it belongs to the test bench. */
-interface Component {
+/** A component on the nodes of the sheet, and whether it belongs to the test bench. It has a line where
+ *  the netlist has one for it. */
+interface Component extends Partial<Statement> {
   /** As the netlist names it. */
   name: string;
   kind: FileElement['kind'];
@@ -97,7 +106,7 @@ interface Component {
 }
 
 /** A part that the sheet has no law for. */
-interface Unknown extends Pick<CircuitOther, 'name' | 'kind' | 'nodes' | 'model'> {
+interface Unknown extends Omit<CircuitOther, 'copies'> {
   testbench: boolean;
 }
 
@@ -148,17 +157,17 @@ function partsOf(
   note: Note,
 ): Pick<Drawing, 'components' | 'unknown'> {
   const components = elements.map((e): Component => {
-    const { name, kind, between } = e;
+    const { name, kind, between, line, text } = e;
     if (kind === 'L' || (kind === 'R' && e.value?.value === 0)) {
       note(e, `${name} is a wire at DC, so the sheet has a source of 0 V in its place.`);
-      return { name, kind: 'V', between, value: 0, wire: true, testbench };
+      return { name, kind: 'V', between, value: 0, wire: true, testbench, line, text };
     }
     const [one, copies] = [e.value?.value, kind === 'V' ? 1 : e.copies.value];
     const value =
       one === undefined || copies === undefined
         ? {}
         : { value: rounded(kind === 'R' ? one / copies : one * copies) };
-    return { name, kind, between, ...value, testbench };
+    return { name, kind, between, ...value, testbench, line, text };
   });
   return { components, unknown: others.map((o) => ({ ...o, testbench })) };
 }
@@ -377,32 +386,56 @@ interface Names {
   params: () => FileParam[];
 }
 
-/** The circuit chooses its names before the test bench, so it keeps those of the netlist. */
-function namesOf({
-  circuit,
-  transistors,
-  ports,
-  components,
-  unknown,
-  outside,
-  names,
-}: Drawing): Names {
-  const nameFor = (wanted: string, testbench: boolean, taken: Set<string>): string => {
-    const name = freeName(testbench && taken.has(wanted) ? `${wanted}_tb` : wanted, taken);
+/** The circuit chooses its names before the test bench, so it keeps those of the netlist. A name that is
+ *  not free gets a number, and a note says so. */
+function namesOf(
+  { circuit, transistors, ports, components, unknown, outside, names }: Drawing,
+  note: Note,
+): Names {
+  /** The name for something that the netlist calls `written`, first at the line `at`. */
+  const nameFor = (
+    what: 'node' | 'part',
+    written: string,
+    at: Partial<Statement> | undefined,
+    wanted: string,
+    testbench: boolean,
+    taken: Set<string>,
+  ): string => {
+    const own = testbench && taken.has(wanted) ? `${wanted}_tb` : wanted;
+    const name = freeName(own, taken);
     taken.add(name);
+    const { line, text } = at ?? {};
+    if (name !== own && line !== undefined && text !== undefined) {
+      const it = what === 'node' ? `Node ${written}` : written;
+      const constant = CONSTANT_LABELS[own]?.replace(/^(?=\w)/, 'the ');
+      const why = isConstantName(own)
+        ? `${own} means ${constant} in an equation`
+        : `another ${what} has the name ${own}`;
+      note({ line, text }, `${it} is ${name} in the sheet, because ${why}.`);
+    }
     return name;
   };
   const taken = new Set<string>();
   const parts = new Map<object, string>();
-  for (const t of transistors) parts.set(t, nameFor(partName(t.name, 'M'), false, taken));
+  const addPart = (p: Transistor | Component | Unknown, letter: string, testbench: boolean): void =>
+    void parts.set(p, nameFor('part', p.name, p, partName(p.name, letter), testbench, taken));
+  for (const t of transistors) addPart(t, 'M', false);
   for (const testbench of [false, true])
-    for (const p of [...components, ...unknown].filter((p) => p.testbench === testbench))
-      parts.set(p, nameFor(partName(p.name, p.kind), testbench, taken));
+    for (const p of [...components, ...unknown])
+      if (p.testbench === testbench) addPart(p, p.kind, testbench);
   const takenNodes = new Set([GROUND]);
   const nodes = new Map([['0', GROUND]]);
-  for (const key of new Set([...ports, ...circuit.nodes.map((n) => n.key), ...outside]))
-    if (key !== '0')
-      nodes.set(key, nameFor(legal(names.get(key)!, 'n'), outside.has(key), takenNodes));
+  /** The first part on a node. */
+  const partAt = (key: string): Partial<Statement> | undefined =>
+    [...transistors, ...components, ...unknown].find((p) =>
+      ('between' in p ? p.between : Object.values(p.nodes)).includes(key),
+    );
+  for (const key of new Set([...ports, ...circuit.nodes.map((n) => n.key), ...outside])) {
+    if (key === '0') continue;
+    const written = names.get(key)!;
+    const wanted = legal(written, 'n');
+    nodes.set(key, nameFor('node', written, partAt(key), wanted, outside.has(key), takenNodes));
+  }
 
   const params = new Map<string, FileParam>();
   return {
@@ -489,6 +522,7 @@ function transistorsIn(
   { transistors, ports, components }: Drawing,
   { nameOf, node, keep }: Names,
   references: readonly string[],
+  device: FromNetlistOptions['device'],
 ): { sized: FileSized[]; stated: FromNetlist['stated'] } {
   const active = transistors.filter((t) => !isOff(t));
   const supplies = [...references, ...ports.filter((key) => isSupply(key, active))];
@@ -504,8 +538,11 @@ function transistorsIn(
     return L;
   };
   const models = new Map(transistors.map((t) => [t.model.toLowerCase(), t.polarity]));
-  const isOnly = (t: Transistor): boolean =>
-    [...models.values()].filter((type) => type === t.polarity).length === 1;
+  const deviceOf = (t: Transistor): string | undefined => {
+    if (device) return device(t.model, t.polarity);
+    const isOnly = [...models.values()].filter((type) => type === t.polarity).length === 1;
+    return isOnly ? undefined : t.model;
+  };
 
   const stated: FromNetlist['stated'] = {};
   const sized = transistors.map((t): FileSized => {
@@ -513,13 +550,13 @@ function transistorsIn(
     const [one, copies, L] = [t.W?.value, t.copies.value, lengthOf(lead(t))];
     const W = one === undefined || copies === undefined ? undefined : rounded(one * copies);
     stated[name] = { model: t.model, ...(W !== undefined ? { W } : {}) };
-    const tie = ties.get(t);
+    const [tie, table] = [ties.get(t), deviceOf(t)];
     const times = tie && tie.times !== 1 ? `${tie.times}*` : '';
     return {
       name,
       type: t.polarity,
       ...Object.fromEntries(TERMINALS.map((k) => [k, node(t.nodes[k])])),
-      ...(isOnly(t) ? {} : { device: t.model }),
+      ...(table === undefined ? {} : { device: table }),
       L,
       ...(tie ? { W: `${times}${nameOf(tie.of)}.W` } : {}),
       // No gm/ID can size a transistor without a current, so it takes the width of the netlist.
@@ -529,10 +566,26 @@ function transistorsIn(
   return { sized, stated };
 }
 
+/** The sheet with a current source of the test bench at each port that waits for a bias current. A
+ *  designer has a current there, and its value is left to set. */
+function withBiasSources(file: FileSheet): FileSheet {
+  const { lines } = readSheet(file);
+  let next = file;
+  for (const source of lines ? biasSources(file, lines) : []) {
+    const change = add(next, 'elements', source);
+    if ('file' in change) next = change.file;
+  }
+  return next;
+}
+
 /** The new sheet of a circuit without open questions. */
-function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file' | 'stated'>> {
+function sheetOf(
+  drawing: Drawing,
+  note: Note,
+  device: FromNetlistOptions['device'],
+): Required<Pick<FromNetlist, 'file' | 'stated'>> {
   const { circuit, transistors, ports, components, unknown } = drawing;
-  const names = namesOf(drawing);
+  const names = namesOf(drawing, note);
 
   // Where nothing is at ground, the reference is the node of the n-channel wells.
   const references = ['0'];
@@ -548,7 +601,7 @@ function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file
     note(nTypes[0], `No node is at ground, so the sheet takes ${names.node(well)} as 0 V.`);
   }
   const { imposed, elements } = componentsOf(drawing, names, references);
-  const { sized, stated } = transistorsIn(drawing, names, references);
+  const { sized, stated } = transistorsIn(drawing, names, references, device);
 
   const params = names.params();
   const file: FileSheet = {
@@ -562,7 +615,7 @@ function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file
     headroom: HEADROOM,
     checks: [],
   };
-  return { file, stated };
+  return { file: withBiasSources(file), stated };
 }
 
 /** A new sheet from the text of a SPICE netlist, with everything that the designer has to know of it. */
@@ -585,6 +638,6 @@ export function sheetFromNetlist(text: string, options: FromNetlistOptions = {})
     questions: circuit.questions,
     unread: circuit.unread,
   };
-  const made = circuit.questions.length ? { stated: {} } : sheetOf(drawing, note);
+  const made = circuit.questions.length ? { stated: {} } : sheetOf(drawing, note, options.device);
   return { ...opened, ...made, notes: inOrder([...circuit.notes, ...notes]) };
 }

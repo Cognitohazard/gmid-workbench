@@ -31,6 +31,8 @@
   import { CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
+  import { describeBinding } from './families';
+  import { forgetTable, keptTables } from './netlistimport.svelte';
   import { KEY_LABELS, storedKeys } from './storage';
   import {
     droppedUserSheets,
@@ -383,6 +385,31 @@
               <p class="none">No device pick is remembered.</p>
             {/each}
           </div>
+
+          <h4 class="sh">
+            Tables of netlist models <span class="x"
+              >· picked for one netlist and used for the next</span
+            >
+          </h4>
+          {#each Object.entries(keptTables()) as [model, binding] (model)}
+            <div class="row" data-kept-table={model}>
+              <span class="k v">{model}</span>
+              <span class="note">{describeBinding(binding)}</span>
+              <span class="sp"></span>
+              <button
+                class="btn"
+                onclick={() => {
+                  forgetTable(model);
+                  afterDelete();
+                }}
+                title="Forget this table: the next netlist with {model} asks again"
+                aria-label="Forget the table of {model}"
+                data-forget-table>Delete</button
+              >
+            </div>
+          {:else}
+            <p class="none">No table is remembered for a model.</p>
+          {/each}
 
           <h4 class="sh">
             Every key this app keeps <span class="x"

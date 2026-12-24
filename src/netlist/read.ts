@@ -7,9 +7,12 @@ import { definitionOf, modelOf, partOf } from './parts';
 import { openedAt, statements, wordsOf, type Word } from './text';
 import type { Definition, PartLine, SpiceCircuitSummary, SpiceFile, Statement } from './types';
 
-/** The statements that describe no circuit: analyses, outputs, starting values and options. */
-const UNUSED =
-  /^\.(ac|dc|tran|op|noise|tf|sens|disto|pz|sp|hb|pss|save|print|plot|probe|four|fourier|meas|measure|ic|nodeset|temp|width|step|data|enddata|title|end|csparam|func|option|options|opt|include|inc|incl|lib|backanno)$/;
+/** The statements that describe no circuit: analyses, outputs, starting values and options. The second
+ *  line has those that only other simulators know, such as the `.backanno` that LTspice writes. */
+const UNUSED = new RegExp(
+  '^\\.(ac|dc|tran|op|noise|tf|sens|disto|pz|sp|hb|pss|save|print|plot|probe|four|fourier|meas|measure|ic|nodeset|temp|width|step|data|enddata|title|end|csparam|func|option|options|opt|include|inc|incl|lib' +
+    '|acmatch|dcmatch|fft|lin|stim|graph|wave|net|backanno|savebias|loadbias|ferret|mc|wcase|watch|protect|prot|unprotect|unprot)$',
+);
 
 /** The directories in which an installed open process keeps its models and its standard cells. */
 const PROCESS_FILES = /\/libs\.(tech|ref)\//;
@@ -17,7 +20,7 @@ const PROCESS_FILES = /\/libs\.(tech|ref)\//;
 /** The analyses that name the source they move, as a statement or as a command of ngspice. */
 const MOVES = /^\.?(dc|tf|noise|alter)\s/i;
 
-const definition = (name: string, outer?: Definition): Definition => ({
+export const definition = (name: string, outer?: Definition): Definition => ({
   name,
   ports: [],
   params: new Map(),
@@ -90,23 +93,28 @@ function summaries(root: Definition): SpiceCircuitSummary[] {
     });
 }
 
-/** The circuit to open first (SpiceFile.proposed). */
-function proposedOf(circuits: SpiceCircuitSummary[], root: Definition): string | undefined {
+/** The circuits that the file can be about, and the one to open first (SpiceFile). */
+function candidatesOf(
+  circuits: SpiceCircuitSummary[],
+  root: Definition,
+): Pick<SpiceFile, 'proposed' | 'candidates'> {
+  const withTransistors = circuits.filter((c) => c.transistors);
   const called = new Set(circuits.flatMap((c) => c.calls.filter((n) => n !== c.name)));
-  const most = (cs: SpiceCircuitSummary[]): SpiceCircuitSummary | undefined =>
-    cs.reduce<SpiceCircuitSummary | undefined>(
-      (a, c) => (c.transistors > (a?.transistors ?? 0) ? c : a),
-      undefined,
-    );
-  let pick = most(circuits.filter((c) => !called.has(c.name)));
-  if (!pick) return most(circuits)?.name;
+  const uncalled = withTransistors.filter((c) => !called.has(c.name));
+  const [pick] = [...(uncalled.length ? uncalled : withTransistors)].sort(
+    (a, b) => b.transistors - a.transistors,
+  );
+  if (!pick) return { candidates: [] };
   // A testbench holds sources and calls, and no transistor of its own.
-  const inside = pick.calls.filter((n) => circuits.find((c) => c.name === n)?.transistors);
-  const testbench =
+  const isBench =
     root.parts.some((p) => /[VI]/.test(p.letter)) && !root.parts.some((p) => known(p, root));
-  if (pick.top && inside.length === 1 && testbench)
-    pick = circuits.find((c) => c.name === inside[0]);
-  return pick?.name;
+  /** The circuits that `c` stands for: those in a testbench, with the testbench where it has several. */
+  const meant = (c: SpiceCircuitSummary): SpiceCircuitSummary[] => {
+    const inside = withTransistors.filter((i) => c.top && isBench && c.calls.includes(i.name));
+    return inside.length === 1 ? inside : [c, ...inside];
+  };
+  const candidates = new Set((uncalled.length ? uncalled : [pick]).flatMap(meant));
+  return { proposed: meant(pick)[0].name, candidates: [...candidates].map((c) => c.name) };
 }
 
 /**
@@ -118,7 +126,9 @@ export function readSpice(text: string): SpiceFile {
   const root = definition('');
   const file: SpiceFile = {
     circuits: [],
+    candidates: [],
     unused: 0,
+    unusedLines: [],
     files: [],
     unread: [],
     root,
@@ -149,8 +159,12 @@ export function readSpice(text: string): SpiceFile {
     const unread = (reason: string): void => void def.unread.push({ ...st, reason });
     const word = /^\S*/.exec(st.text)![0].toLowerCase();
     if (MOVES.test(st.text)) for (const w of st.text.toLowerCase().split(/[\s,()]+/)) moved.add(w);
-    if (control || word === '.control') {
+    const unused = (): void => {
       file.unused++;
+      file.unusedLines.push(st.line);
+    };
+    if (control || word === '.control') {
+      unused();
       control = word !== '.endc';
       continue;
     }
@@ -163,7 +177,7 @@ export function readSpice(text: string): SpiceFile {
     if (word === '.if') conditions++;
     if (word === '.endif') conditions = Math.max(0, conditions - 1);
     if (/^\.(if|elseif|else|endif)$/.test(word) || UNUSED.test(word)) {
-      file.unused++;
+      unused();
       if (/^\.(include|inc|incl|lib)$/.test(word)) {
         const [, name, section] = wordsOf(st.text) ?? [];
         const path = (name?.text ?? '').replace(/^["']|["']$/g, '');
@@ -275,8 +289,7 @@ export function readSpice(text: string): SpiceFile {
     if (/[VI]/.test(p.letter) && moved.has(p.name.toLowerCase())) p.varies = true;
   file.unread = [...lines.keys()].flatMap((d) => d.unread).sort((a, b) => a.line - b.line);
   file.circuits = summaries(root);
-  file.proposed = proposedOf(file.circuits, root);
-  return file;
+  return { ...file, ...candidatesOf(file.circuits, root) };
 }
 
 /** The words that stand alone, `params:` left out. */

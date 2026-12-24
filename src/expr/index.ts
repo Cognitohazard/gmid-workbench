@@ -585,6 +585,17 @@ export function scalarOperator(op: string): ((x: number, y: number) => number) |
   return op in ARITH ? ARITH[op] : undefined;
 }
 
+/** Why the function `fn` refuses `count` arguments. Undefined for a count that it takes, and for a name
+ *  that is no function. */
+export function countRefusal(fn: string, count: number): string | undefined {
+  if (UNARY_FNS.has(fn))
+    return count === 1 ? undefined : `${fn}() takes exactly 1 argument, got ${count}`;
+  if (VARIADIC_FNS.has(fn)) return count ? undefined : `${fn}() requires at least 1 argument`;
+  if (fn === 'par') return count < 2 ? 'par() requires at least 2 arguments' : undefined;
+  const arity = Object.hasOwn(REGISTERED, fn) ? REGISTERED[fn].arity : count;
+  return count === arity ? undefined : `${fn}() takes exactly ${arity} arguments, got ${count}`;
+}
+
 /**
  * The scalar implementation of a function the engine evaluates — a built-in or a registered one —
  * for a reader that folds constant calls (the normal form of linear.ts). Called with an argument
@@ -674,24 +685,18 @@ function evalNode(node: Node, scope: Scope, constants: Record<string, number>): 
       }
       const fn = callee.name;
       const args = node.arguments.map((a) => evalNode(a, scope, constants));
-
-      if (UNARY_FNS.has(fn)) {
-        if (args.length !== 1) {
-          throw new ExprError(`${fn}() takes exactly 1 argument, got ${args.length}`);
-        }
-        return map1(args[0], UNARY_IMPL[fn]);
+      const wrong = countRefusal(fn, args.length);
+      if (wrong) {
+        const help = REGISTERED[fn]?.arityHelp;
+        throw new ExprError(help ? `${wrong}. ${help}` : wrong);
       }
+
+      if (UNARY_FNS.has(fn)) return map1(args[0], UNARY_IMPL[fn]);
       if (VARIADIC_FNS.has(fn)) {
-        if (args.length === 0) {
-          throw new ExprError(`${fn}() requires at least 1 argument`);
-        }
         const pick = fn === 'min' ? Math.min : Math.max;
         return args.reduce((acc, cur) => broadcast2(acc, cur, pick));
       }
       if (fn === 'par') {
-        if (args.length < 2) {
-          throw new ExprError('par() requires at least 2 arguments');
-        }
         // par(a,b,...) = 1 / sum(1/ai), elementwise.
         const recipSum = args
           .map((a) => map1(a, (x) => 1 / x))
@@ -700,12 +705,6 @@ function evalNode(node: Node, scope: Scope, constants: Record<string, number>): 
       }
       const reg = REGISTERED[fn];
       if (reg) {
-        if (args.length !== reg.arity) {
-          const help = reg.arityHelp ? `. ${reg.arityHelp}` : '';
-          throw new ExprError(
-            `${fn}() takes exactly ${reg.arity} arguments, got ${args.length}${help}`,
-          );
-        }
         const nums = args.map((a, i) => asScalar(a, `${fn}() argument ${i + 1}`));
         try {
           return reg.impl(...nums);

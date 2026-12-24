@@ -12,13 +12,17 @@ import {
   deviceIdentityOf,
   spiceModelName,
   deviceUidOf,
+  spiceProcessOf,
   groupDevices,
+  tableLines,
+  tableModelFacts,
   pdkOf,
   type CharacterizedDevice,
   type ConditionDimension,
   type DeviceTable,
   type DeviceLookup,
   type CornerSelection,
+  type SpiceModelFacts,
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
 import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
@@ -104,8 +108,11 @@ export function bindingModelName(binding: string): string {
  * An exact loaded table uid wins FIRST, before the `family:` form is parsed at all: a table
  * whose device name happens to begin `family:` produces a raw uid that begins with the
  * discriminator, and a prefix test taken first would stop resolving it. Only then is the
- * remainder read as a device identity, and only when that device is actually loaded — so an
- * unrecognized string stays unresolved rather than half-matching.
+ * remainder read as a device identity.
+ *
+ * A sheet from a netlist can name a device before its table is loaded, and a netlist does not say
+ * the process as a table does. So an identity that no loaded device has goes to the one device with
+ * its name whose type and process agree with it. With several, it stays unresolved.
  */
 export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLookup {
   const byTable = new Map<string, CharacterizedDevice>();
@@ -124,7 +131,7 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
   const lookup = (binding: string): CharacterizedDevice | undefined =>
     byTable.get(binding) ??
     (binding.startsWith(FAMILY_PREFIX)
-      ? byDevice.get(binding.slice(FAMILY_PREFIX.length))
+      ? (byDevice.get(binding.slice(FAMILY_PREFIX.length)) ?? deviceNamed(devices, binding))
       : undefined);
   // The devices of one channel type in one process, by the binding this app writes for each: what
   // the core binds a block that declares its type and names no device by (bindDeclaredPolarity).
@@ -133,13 +140,69 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
   return Object.assign(lookup, { nameOf: describeBinding, byPolarity });
 }
 
+/** The one device that can be the one that a binding names, where the binding or the tables leave the
+ *  process or the type open. The variants of a process, such as sky130A, have the same transistors. */
+function deviceNamed(
+  devices: readonly CharacterizedDevice[],
+  binding: string,
+): CharacterizedDevice | undefined {
+  const id = deviceIdentityOf(binding.slice(FAMILY_PREFIX.length));
+  if (!id?.device) return undefined;
+  const processOf = (pdk: string): string => spiceProcessOf(pdk)?.name ?? pdk.toLowerCase();
+  const agree = (a: string | undefined, b: string | undefined): boolean => !a || !b || a === b;
+  const type = id.polarity === 'unknown' ? undefined : id.polarity;
+  const able = devicesNamed(devices, spiceModelName(id.device)).filter(
+    (f) => agree(type, channelOf(f)) && agree(processOf(id.pdk), processOf(devicePdk(f))),
+  );
+  return able.length === 1 ? able[0] : undefined;
+}
+
+/** The binding by which a menu lists the device of a stored binding. A stored table uid stays, because
+ *  the menu says that it names a table. */
+export function listedBinding(binding: string, deviceOf: DeviceLookup): string {
+  const device = binding.startsWith(FAMILY_PREFIX) ? deviceOf(binding) : undefined;
+  return device ? deviceBinding(device) : binding;
+}
+
 /** The channel type a device's tables declare (the first that declares one). */
-const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
+export const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
   f.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
 
 /** The device's process namespace as declared, or '' when its tables declare none. */
-const devicePdk = (f: CharacterizedDevice): string =>
+export const devicePdk = (f: CharacterizedDevice): string =>
   f.conditions[0] ? pdkOf(f.conditions[0]) : '';
+
+/** What the tables of a device say of a model of a netlist whose transistors read them. The nominal
+ *  table wins over the others. */
+export const modelFactsOf = (f: CharacterizedDevice, model: string): SpiceModelFacts =>
+  Object.assign(
+    {},
+    ...[...f.conditions, ...(f.nominal ? [f.nominal] : [])].map((t) => tableModelFacts(t, model)),
+  );
+
+/** The devices with this SPICE model name: the one that a table of the device states for a netlist, or
+ *  the name of the device. */
+const devicesNamed = (
+  devices: readonly CharacterizedDevice[],
+  model: string,
+): readonly CharacterizedDevice[] =>
+  devices.filter((f) =>
+    [spiceModelName(f.device), ...f.conditions.map((t) => tableLines(t).transistor?.model)].some(
+      (name) => name?.toLowerCase() === model.toLowerCase(),
+    ),
+  );
+
+/** The loaded device with the name of a model, as this app writes that name into a netlist too. Of
+ *  several with one name, it is the one of `process`, and otherwise none is chosen. */
+export function deviceOfModel(
+  devices: readonly CharacterizedDevice[],
+  model: string,
+  process?: string,
+): CharacterizedDevice | undefined {
+  const named = devicesNamed(devices, model);
+  const near = named.length > 1 ? named.filter((f) => devicePdk(f) === process) : named;
+  return near.length === 1 ? near[0] : undefined;
+}
 
 /** A device in a menu: the device name, its namespace when it has one, and how many
  *  conditions it holds — the fact that decides whether a corner mode has anything to choose. */
