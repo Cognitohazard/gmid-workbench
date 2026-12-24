@@ -639,22 +639,19 @@ export function placedBy(
   const free = bound.find(widthInvariant);
   if (free !== undefined) return { quantity: free };
   if (isGiven('id_w')) return { quantity: 'id_w' };
-  const [scaled, other] = bound.filter((k) => k !== 'W');
+  const [scaled, other] = bound.filter((k) => k !== 'W' && isGiven(k));
   if (other !== undefined) return { quantity: 'gm_id', ratio: ['gm', 'id'] };
   return scaled === undefined ? undefined : { quantity: `${scaled}_w`, ratio: [scaled, 'W'] };
 }
 
-/** What places the operating point of a transistor, apart from its width (placedBy). One with no width
- *  has none. */
+/** What places the operating point of a transistor, apart from its width (placedBy). */
 export function placement(input: Pick<TransistorInput, 'states' | 'stated'>): Placement {
   const { stated } = input;
   const by = placedBy(input, (k) => stated(k) !== undefined);
   if (!by) return undefined;
-  const { quantity, ratio = [quantity] } = by;
-  const [v, W] = ratio.map(stated);
-  if (v === undefined) return undefined;
-  if (ratio.length === 1) return { [quantity]: v };
-  return ratio[1] !== 'W' || W === undefined ? undefined : { [quantity]: v / W };
+  const { quantity, ratio } = by;
+  const [v, over] = ratio ? ratio.map(stated) : [stated(quantity), 1];
+  return v === undefined || over === undefined ? undefined : { [quantity]: v / over };
 }
 
 /**

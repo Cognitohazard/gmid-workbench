@@ -68,6 +68,8 @@ export interface SizedLine {
   readonly placed: 'size' | 'point' | 'open';
   /** Whether the circuit gives its current, because its line leaves that out. */
   readonly isAsked?: boolean;
+  /** Whether its line states its width, or another quantity that scales with it, and no current. */
+  readonly isScaled?: boolean;
 }
 
 /** A sum: the coefficient of each current and of each width, and under `''` what has none. */
@@ -224,13 +226,24 @@ export class FlowSystem {
     const isMet = (l: SizedLine): boolean =>
       !isTied(l) || !amounts.has(l.id) || this.bySize.get(l.density) === null;
     const isPlain = (row: Row): boolean => [...row.values()].every((c) => !c.of.size);
+    // A current that is a difference of others can be zero. A balance of two currents reads those others in
+    // its place, because it is a ratio.
+    const differences = new Map(
+      [...amounts].flatMap(([id, form]) => {
+        const sum = this.rowOf(form, all);
+        return sum && [...sum.values()].some((c) => c.k < 0) ? [[id, sum] as const] : [];
+      }),
+    );
     const says: { readonly row?: Row; readonly own: Balance }[] = [
       ...[...tabled].map(([id, sum]) => {
         const row = givenAs(id, sum);
         const ratio = times(this.valueOf(sum), productOf([id]), -1);
         return { row, own: isPlain(row) ? { currents: plainRow(row) } : { ratio } };
       }),
-      ...this.laws.map((row) => ({ row, own: { currents: plainRow(row) } })),
+      ...this.laws.map((row) => {
+        const whole = row.size === 2 ? this.put(row, differences) : row;
+        return { row, own: { currents: plainRow(isPlain(whole) ? whole : row) } };
+      }),
       ...this.lines.flatMap((l) =>
         l.width && !isTied(l)
           ? [{ row: this.equal(l.W, l.width, all)[0], own: { width: { W: l.W, form: l.width } } }]

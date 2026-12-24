@@ -4,7 +4,9 @@
   // without a question.
   import type { CharacterizedDevice } from '@gmid/mostab-core';
   import { tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import AnswerRow from './AnswerRow.svelte';
+  import CircuitDrawing from './CircuitDrawing.svelte';
   import { disabledWhy } from './disabled';
   import { bindingOfDevice, channelOf, type Bench } from './families';
   import type { ModelRow, NetlistImport, NewSheet } from './netlistimport.svelte';
@@ -32,11 +34,27 @@
 
   const read = $derived(netlist.read);
   const summary = $derived(netlist.summary);
-  const lit = $derived(netlist.models.find((m) => m.key === pointed)?.parts.map((p) => p.line));
+  const lit = $derived(netlist.models.find((m) => m.key === pointed)?.parts ?? []);
+
+  /** The most transistors that are drawn before the designer asks for the drawing. More take seconds. */
+  const MOST_DRAWN = 100;
+  const VIEWS = [
+    ['drawing', 'Drawing'],
+    ['text', 'Netlist'],
+  ] as const;
+  let picked = $state<'drawing' | 'text'>();
+  const isNarrow = new MediaQuery('width < 760px');
+  const canDraw = $derived(!isNarrow.current && netlist.drawn.parts.length > 0);
+  /** A circuit that the designer opened in the drawing is drawn, whatever its size. */
+  const isLarge = $derived(
+    !netlist.opened.length && netlist.drawn.parts.filter((p) => 'g' in p).length > MOST_DRAWN,
+  );
+  const view = $derived(canDraw ? (picked ?? (isLarge ? 'text' : 'drawing')) : 'text');
 
   let screen = $state<HTMLElement>();
   function take(name: string, text: string): void {
     netlist.open(name, text);
+    picked = undefined;
     // A netlist that leaves nothing open is a sheet at once.
     if (netlist.isOpen) void show();
     else make();
@@ -126,16 +144,33 @@
   {:else if netlist.source}
     <div class="cols">
       <div class="text">
-        <NetlistText text={netlist.source.text} unused={netlist.source.spice.unusedLines} {lit}>
-          {#snippet heading(hasGrey: boolean)}
-            <h3>
-              Netlist
-              {#if hasGrey}<span class="hint"
-                  >grey text is not used: simulation commands and layout parameters</span
-                >{/if}
-            </h3>
-          {/snippet}
-        </NetlistText>
+        {#if canDraw}
+          <div class="seg views" role="group" aria-label="Show">
+            {#each VIEWS as [key, label] (key)}<button
+                type="button"
+                aria-pressed={view === key}
+                onclick={() => (picked = key)}
+                data-netlist-view={key}>{label}</button
+              >{/each}
+          </div>
+        {/if}
+        {#if view === 'drawing'}
+          <CircuitDrawing {netlist} lit={lit.map((p) => p.name)} />
+        {:else}
+          <NetlistText
+            text={netlist.source.text}
+            unused={netlist.source.spice.unusedLines}
+            lit={lit.map((p) => p.line)}
+          >
+            {#snippet heading(hasGrey: boolean)}
+              {@const grey = 'grey text is not used: simulation commands and layout parameters'}
+              {#if !canDraw}<h3>
+                  Netlist
+                  {#if hasGrey}<span class="hint">{grey}</span>{/if}
+                </h3>{:else if hasGrey}<p class="muted">{grey}</p>{/if}
+            {/snippet}
+          </NetlistText>
+        {/if}
       </div>
       <div class="asked">
         {#if netlist.refused}
@@ -297,6 +332,9 @@
     border-bottom: 1px solid var(--muted);
     font: var(--t-head);
     font-size: 0.8125rem;
+  }
+  .views {
+    margin-bottom: var(--s-2);
   }
   .hint {
     margin-left: var(--s-1);
