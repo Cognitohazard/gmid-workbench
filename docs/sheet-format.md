@@ -694,6 +694,63 @@ equation that takes a constant's name (`k`, `T`, `eps`, …) is what every expre
 reads under that name, and what the engine follows when it works out what reads what; validation
 warns about it too, naming the constant it shadows.
 
+### The capacitance of a node (`C(mir)`)
+
+A sheet in format version 3 can read the capacitance of a node. `C(mir)` is a number in farads, beside
+`V(mir)` for the voltage of the same node:
+
+```json
+{ "name": "p_mir", "expr": "M3.gm/(2*pi*C(mir))", "unit": "Hz" }
+```
+
+It is the capacitance of the node with every other node at AC ground. The engine adds up what the
+circuit has on the node:
+
+- **Each transistor.** A gate adds `cgg`, a drain adds `cdd` and a source adds `css`, at the size and the
+  operating point of that transistor. Where two terminals of one transistor are on the node, the engine
+  takes off what lies between them. A diode-connected transistor adds `cgg + cdd - cgd - cdg`.
+- **Each capacitor** with one end on the node, such as the load. A capacitor with both ends there adds
+  nothing.
+
+The designer writes the Miller effect. `C(in)` holds `cgd` of the input transistor one time, so the input
+of a common-source stage has `C(in) + Av*M1.cgd`. To leave out a compensation capacitor that is on the
+node, write `C(o1) - Cc`.
+
+A node inside a block has everything that the whole circuit puts there, such as the gates of the next
+stage. Where the block is open alone, its test bench is on the node.
+
+An equation, a requirement and a statement of a transistor can read `C(mir)`. The voltage of an imposed
+node can't, because it reads typed values only. If `gm` of a transistor reads a node that its own drain is
+on, the transistor depends on its own operating point. The engine refuses this in the same way as a sum
+that you write by hand.
+
+**Lesser forms.** A table can lack a capacitance between two terminals. The engine then uses another form:
+
+| The table lacks | The engine reads | `C(mir)` then |
+| --- | --- | --- |
+| `cdg` | `cgd` | is too high where the gate and the drain of one transistor are on the node |
+| `csg` | `cgs` | is too low where the gate and the source of one transistor are on the node |
+| `cds`, `csd` | zero | leaves them out where the drain and the source of one transistor are on the node |
+
+No table holds the capacitance of a well. So where the body of a transistor is on the node, `C(mir)` leaves
+out its well. The item of each equation that reads such a node names the lesser form in `fallbacks`. What
+follows from that equation has no mark of its own. The result has one warning for each lesser form of each
+table (`sheet-node-capacitance`).
+
+**No number.** The result says why `C(mir)` has no number:
+
+- The sheet has no circuit, or it has no node of that name.
+- The node is ground, which has no capacitance of its own.
+- A part that is not supported is on the node, or a transistor there is not calculated.
+- A table lacks `cgg`, `cdd`, `css`, `cgd` or `cgs`, and the sum reads that column. A node with gates alone
+  needs `cgg` only.
+
+**In a script.** `calculated` in the result lists each value that the engine calculates by itself. Each
+entry has its name, its unit, its value and its equation in the names of the whole circuit, such as
+`M4.cgg + M3.cgg + M3.cdd - 2*M3.cgd + CL`. `parts` lists what each transistor and each capacitor adds: its
+term, its value, its terminals on the node, its table and the lesser forms. If a table lacks a column that
+the term reads, `lacks` names it. Each block has a list of its own.
+
 ### Body effect and noise-model defaults
 
 Two quantities a sheet reaches for constantly are handled in deliberately different ways, and
