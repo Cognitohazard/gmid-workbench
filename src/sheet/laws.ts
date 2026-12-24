@@ -2,7 +2,6 @@
 // Kirchhoff's current law at a node, or a line of the sheet file. The reason for a value that was not found
 // names it, because the expressions of the calculation have names that no designer wrote. Pure; zero DOM.
 
-import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { currentsAt } from './balances';
 import { componentId } from './currents';
 import { REF, type FlatCircuit } from './flat';
@@ -11,6 +10,7 @@ import { isLine, type LinedSheet } from './lines';
 import type { Law } from './states';
 import { relationsOf, restsOn, type SheetTree } from './structure';
 import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
+import { unitOfRelation } from './units';
 import type { VoltageStatement } from './voltages';
 
 type LineLaw = Extract<Law, { kind: 'line' }>;
@@ -95,35 +95,11 @@ export function lawBehind(tree: SheetTree, doc: LinedSheet, id: string): Law | u
 }
 
 function withUnit(doc: LinedSheet, law: LineLaw): LineLaw {
-  const unit = [law.left, law.right].map((side) => unitOfSum(doc, side)).find(Boolean);
+  const inLines = (side: string): string =>
+    side.replace(NAMES, (name) => name.replaceAll(PATH_SEP, PROVIDE_SEP));
+  const unit = unitOfRelation(doc, inLines(law.left), inLines(law.right));
   return unit === undefined ? law : { ...law, unit };
 }
 
-/** A name, or the voltage of a node. */
-const NAMES = /V\(\w+\)|(?<![\w.])[A-Za-z_][\w.]*/g;
-const TERM = String.raw`(?:[\d.]+\*)*N(?:[*/][\d.]+)*`;
-const SUM = new RegExp(`^-?${TERM}(?:[-+]${TERM})*$`);
-
-/** The unit of a sum of quantities, each alone or times a number, where all have the same unit. */
-function unitOfSum(doc: LinedSheet, side: string): string | undefined {
-  const names = side.match(NAMES) ?? [];
-  if (!SUM.test(side.replace(NAMES, 'N').replace(/\s/g, ''))) return undefined;
-  const units = names.map((name) => {
-    if (name.startsWith('V(')) return 'V';
-    const key = name.slice(name.lastIndexOf(PATH_SEP) + 1);
-    if (key === name) return doc.params.find((p) => p.name === name)?.unit;
-    return key === 'W' || key === 'L' ? 'm' : providedUnit(name.replaceAll(PATH_SEP, PROVIDE_SEP));
-  });
-  return units.every((u) => u === units[0]) ? units[0] : undefined;
-}
-
-/** The unit of a side that is a quantity a block provides (`in__id` → the namespace unit of `id`,
- *  A), where the sheet itself names no unit for it. */
-export function providedUnit(side: string): string | undefined {
-  const n = side.trim();
-  const at = n.lastIndexOf(PROVIDE_SEP);
-  if (at <= 0) return undefined;
-  const key = n.slice(at + PROVIDE_SEP.length);
-  const q = [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].find((x) => x.key === key);
-  return q && q.unit !== '1' ? q.unit : undefined;
-}
+/** A name of a sheet file, such as `M1.gm`. */
+const NAMES = /(?<![\w.])[A-Za-z_][\w.]*/g;

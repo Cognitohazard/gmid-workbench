@@ -16,7 +16,6 @@ import {
   constraintIssue,
   failedParams,
   declarationWhy,
-  unitOfSides,
   SIMPLIFICATION_NAMES,
   firstSimplification,
   type StartRefusal,
@@ -78,10 +77,10 @@ import {
 import { causeMessage, stepsOf } from './describe';
 import { sideText } from './quantity';
 import { evalFinite } from './scalar';
-import { problemAt } from './units';
+import { problemAt, unitOfRelation } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
-import { lawIn, providedUnit } from './laws';
+import { lawIn } from './laws';
 import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
 import { rangeOf, type Range, type Span } from './span';
@@ -870,10 +869,6 @@ const deviceRef = (device: string): ItemRef =>
     ? { kind: 'device', path: [], name: OWN_DEVICE }
     : { kind: 'device', path: device.split(PATH_SEP), name: OWN_DEVICE };
 
-/** The unit both sides of a relation are in, where its right side is a param with one. */
-export const sidesUnit = (doc: LinedSheet, lhs: string, rhs: string): string | undefined =>
-  unitOfSides(doc, lhs, rhs) ?? providedUnit(lhs) ?? providedUnit(rhs);
-
 /** Which range a search's stretch is (SearchData.stage). */
 function stageOf(u: Unknown): SearchData['stage'] {
   if (u.range.from === 'table') return 'table';
@@ -884,7 +879,7 @@ function stageOf(u: Unknown): SearchData['stage'] {
 /** One unknown as a failed search reports it (SearchData): its relation, its range, the stretch
  *  searched, and where each other member of its set stood (`also`, at `ctx.at`). */
 function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): SearchData {
-  const unit = sidesUnit(u.doc, u.lhs, u.rhs);
+  const unit = unitOfRelation(u.doc, u.lhs, u.rhs);
   const law = lawIn(ctx.run.circuit.tree, u.doc, u.id);
   return {
     path: [],

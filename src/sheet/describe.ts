@@ -621,21 +621,6 @@ function noRootLines(
   ];
 }
 
-/** The unit the two sides of a relation are quoted in: the relation's own, or, until the relation
- *  carries one, the unknown's where the unknown is a level. */
-const relationUnit = (d: SearchData): string | undefined =>
-  d.relation.unit ??
-  (d.unit === 'V' ? 'V' : (quantityUnitOf(d.relation.lhs) ?? quantityUnitOf(d.relation.rhs)));
-
-/** The unit a side is in where the side is one quantity of a part whose unit is known, such as a
- *  drain current, which is in A, or a width, which is in m. */
-const quantityUnitOf = (side: string): string | undefined => {
-  const parts = side.trim().split('__');
-  if (parts.length < 2 || !isName(side)) return undefined;
-  const last = parts[parts.length - 1];
-  return last === 'W' || last === 'L' ? 'm' : QUANTITY_WORDS[last]?.unit;
-};
-
 /** A search's relation as the subject of a sentence: "the constraint of k_x". */
 const relationName = (d: SearchData): Line =>
   d.relation.field === 'hold'
@@ -765,7 +750,7 @@ function searchLines(
 ): Line[] {
   const d = c.data;
   const { lhs, rhs } = sidesOf(d.relation);
-  const unit = relationUnit(d);
+  const { unit } = d.relation;
   const [lo, hi] = d.ends;
   const U = unknownName(d);
   const lines: Line[] = [];
@@ -1286,7 +1271,7 @@ function noSolutionText(
   const span = spanText(d.ends[0].x, d.ends[1].x, d.unit);
   if (e.kind === 'flat') {
     const [lo, hi] = d.ends;
-    const unit = relationUnit(d);
+    const { unit } = d.relation;
     // Each side can move with the unknown while the two keep the same distance, as in x = x + 1.
     const apart = quantityText(Math.abs(lo.lhs - lo.rhs), unit);
     return [
@@ -1429,7 +1414,7 @@ function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
           ? t`When the engine checked the solution for ${member(o.name)}, ${none} gave no number.`
           : t`When the engine checked the solution for ${member(o.name)}, a side gave no number.`;
       }
-      const gap = quantityText(Math.abs(o.lhs - o.rhs), m ? relationUnit(m) : undefined);
+      const gap = quantityText(Math.abs(o.lhs - o.rhs), m?.relation.unit);
       return t`When the engine checked the solution, the two sides for ${member(o.name)} differed by ${gap}.`;
     });
     return [
@@ -4488,9 +4473,8 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     for (const c of opts.tables ? [] : cost) {
       const off = c.lhs - c.rhs;
       if (!(Math.abs(off) > c.tolerance)) continue;
-      const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);
       lines.push(
-        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name)} on this sheet is off by ${quantityText(off, unit)}.`,
+        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name)} on this sheet is off by ${quantityText(off, c.unit)}.`,
       );
     }
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));

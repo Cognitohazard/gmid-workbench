@@ -455,12 +455,32 @@ group('the text module builds today’s messages from the data', () => {
       ),
       dev,
     );
-    const c = noSolutionCause(
-      { ...search({ unit: 'V' }), ...read([0, 1, 50], [10, 21, 50]) },
-      true,
-    );
+    const inVolts = search({ unit: 'V', relation: { ...search().relation, unit: 'V' } });
+    const c = noSolutionCause({ ...inVolts, ...read([0, 1, 50], [10, 21, 50]) }, true);
     expect(c.kind).toBe('none-in-range');
     expect(causeMessage(c)).toBe(res.solve?.kind === 'no-solution' ? res.solve.message : '');
+  });
+
+  it('a ratio of two voltages, which has no unit', () => {
+    const res = evaluateSheet(
+      doc(
+        [
+          {
+            name: 'x',
+            value: 0,
+            min: 0,
+            max: 10,
+            unit: 'V',
+            designConstraint: { lhs: '(y)/(x + 1)', rhs: '50' },
+          },
+        ],
+        [{ name: 'y', expr: '2*x + 1', unit: 'V' }],
+      ),
+      dev,
+    );
+    expect(res.solve?.kind === 'no-solution' && res.solve.message).toMatch(
+      /The left side is 1 at the low end and 1\.91 at the high end\. The right side is 50\./,
+    );
   });
 
   it('a relation that does not move with its param', () => {
