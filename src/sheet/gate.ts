@@ -4,8 +4,11 @@
 // name resolves. What a problem touches, and everything that reads it, is withheld from the
 // evaluation; the rest is evaluated as usual. Pure and table-free: it reads one report.
 
+import { nodeOfName } from '../expr';
+import type { StatementPlace } from './relations';
 import {
   givenBy,
+  partsOf,
   reach,
   readersIn,
   relationsOf,
@@ -26,8 +29,22 @@ export const STRUCTURE = '';
  *  - `wiring`: a loop of the wiring whose statements are all fixed before any search, so that two
  *    of them set one wire (repeatedStatements in wiring.ts);
  *  - `duplicate`: a name that more than one param or equation of the level has, so no one value is
- *    the value of that name. */
-export type StructureWhy = 'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate';
+ *    the value of that name;
+ *  - `left`: statements that a sheet file still needs (countStatements);
+ *  - `many`: statements of a sheet file of which one is too many (countStatements);
+ *  - `pick`: values to find that the requirements and the goal of a sheet file have to pick;
+ *  - `condition`: a requirement of a sheet file that a sized design meets by a voltage that moves with
+ *    the condition. Which one moves is not worked out, so only the design point has a result. */
+export type StructureWhy =
+  | 'under'
+  | 'cycle'
+  | 'unresolved'
+  | 'wiring'
+  | 'duplicate'
+  | 'left'
+  | 'many'
+  | 'pick'
+  | 'condition';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
@@ -47,6 +64,9 @@ export interface StructureFinding {
    *  params list, and in its equations list. */
   readonly places?: readonly number[];
   readonly equationPlaces?: readonly number[];
+  /** For a sheet file, the places of the statements in it: those that are missing, or those of which one
+   *  has to go, with the one to clear first at the start. */
+  readonly statements?: readonly StatementPlace[];
 }
 
 /** The finding that nothing determines the solved param `name`: its relation does not move with it. */
@@ -62,6 +82,16 @@ export interface StructureProblem extends StructureFinding {
   readonly fix: string;
 }
 
+/** What the count of the statements of a sheet file finds, and the unknowns that have no one value because
+ *  of it, by their ids. */
+export interface Counted {
+  readonly findings: readonly StructureFinding[];
+  readonly open: Iterable<string>;
+}
+
+/** The quantities that a table is read at. */
+const PLACED_BY: ReadonlySet<string> = new Set(['L', 'vgs', 'vds', 'vsb']);
+
 /** What the gate is told of the run it reads for. A level is named by its path, as a prefix. */
 export interface GateOptions {
   /** The params the run imposes at given values, by path: values, not unknowns. */
@@ -72,6 +102,12 @@ export interface GateOptions {
    *  does not hold, because its sheet is not known or it is nested too deep.
    *  The block's own item says why it is not evaluated, and what reads it waits on that block. */
   readonly waits?: (level: string, name: string) => boolean;
+  /** What the count of the statements of a sheet file finds. */
+  readonly counted?: Counted;
+  /** The unknowns that something outside the graph leaves without a value, by their ids, each with what
+   *  it waits on. An example is the current of a part that is not supported, by the path of its sheet and
+   *  its name. What reads one of them waits on the same. */
+  readonly without?: ReadonlyMap<string, Origin>;
 }
 
 /** What the gate withholds at one level, and why. */
@@ -89,8 +125,8 @@ export interface StructureGate {
 
 /**
  * What a quantity with no number follows from: a param of the sheet at `level` that was not found, the
- * transistor of that level, which failed itself (OWN_DEVICE), or that sheet itself, where `name` is
- * empty (STRUCTURE). The sheet itself stands for a block that is not evaluated or that its parent
+ * transistor of that level, which failed itself (OWN_DEVICE), a part of that sheet that is not
+ * supported, or that sheet itself, where `name` is empty (STRUCTURE). The sheet itself stands for a block that is not evaluated or that its parent
  * gives no number, and for the problems of the structure gate.
  */
 export interface Origin {
@@ -143,6 +179,7 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
   const imposed = new Set([...(opts.imposed ?? [])].map((n) => `p:${n}`));
   const levels = new Map<string, StructureGate>();
   const withheld = new Map<string, Origin>();
+  const { counted } = opts;
 
   /** Those of `from` and everything that reads one of them, directly or through others. An imposed
    *  param is a value: nothing is reached through it. */
@@ -152,6 +189,22 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
         .get(u)
         ?.filter((v) => !imposed.has(v)),
     );
+
+  /** What the count leaves open. A transistor with an open quantity is not sized, so it has no width. One
+   *  with an open length or voltage has no operating point, so it has no gate voltage. A node with a
+   *  search has its voltage from the value that the search finds. */
+  const openIn = ({ open }: Counted): string[] => {
+    const ids = [...open].filter((u) => unknowns.has(u) && !imposed.has(u));
+    const more = ids.flatMap((u) => {
+      const { kind, name } = partsOf(u);
+      const at = `d:${levelOf(u)}`;
+      if (kind === 'device') return PLACED_BY.has(name) ? [`${at}W`, `${at}vgs`] : [`${at}W`];
+      if (kind !== 'node') return [];
+      const reads = relationsOf(r).get(u)?.reads ?? [];
+      return reads.filter((v) => nodeOfName(partsOf(v).name) !== undefined);
+    });
+    return [...new Set([...ids, ...more])];
+  };
 
   for (const level of new Set(['', ...r.relations.map((x) => x.level)])) {
     const own = (l: string): boolean => l === level;
@@ -217,6 +270,11 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
         if (cycle.some(ofDevice)) continue;
         add({ why: 'cycle', names: cycle.map(nameOf), relations: cycle.map(nameOf) }, cycle);
       }
+    // The count is of the whole file, so its findings stand at the top sheet.
+    if (!level && counted) {
+      const open = openIn(counted);
+      counted.findings.forEach((finding, i) => found.push({ finding, touches: i ? [] : open }));
+    }
     if (!found.length) continue;
 
     // What reads what was touched, through the whole tree.
@@ -241,13 +299,22 @@ export function structureGates(r: CircuitGraph, opts: GateOptions = {}): Structu
       equations,
       device,
       design:
-        params.size > 0 || device || found.some((f) => !f.touches.some((u) => own(levelOf(u)))),
+        params.size > 0 ||
+        device ||
+        (!level && counted !== undefined && counted.findings.length > 0) ||
+        found.some((f) => !f.touches.some((u) => own(levelOf(u)))),
     });
   }
 
+  for (const [id, from] of opts.without ?? [])
+    for (const u of reachedFrom([id])) if (!withheld.has(u)) withheld.set(u, from);
+
   // A loop through transistors is the failure of each of them, and what reads it waits on the first.
   const loops = new Map<string, readonly string[]>();
+  const open = new Set(counted && openIn(counted));
   for (const cycle of r.cycles) {
+    // With a statement missing, a loop is no fault of its own.
+    if (cycle.some((u) => open.has(u))) continue;
     const devices = [...new Set(cycle.filter(ofDevice).map(levelOf))];
     for (const level of devices)
       loops.set(

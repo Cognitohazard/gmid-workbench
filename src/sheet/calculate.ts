@@ -348,7 +348,7 @@ export interface Held {
    *  path prefix. */
   readonly perturb?: Readonly<{ level: string; key: string; factor: number }>;
   /** Quantities that are not calculated, by their ids: the check before the calculation withholds
-   *  them. A transistor is withheld with any quantity of it. */
+   *  them. A transistor is withheld with its width, and its operating point with its gate voltage. */
   readonly withheld?: ReadonlySet<string>;
   /** Each withheld transistor that waits on itself, by its level, with the quantities on the loop. */
   readonly loops?: ReadonlyMap<string, readonly string[]>;
@@ -669,7 +669,7 @@ export class Calculation {
     // The point needs neither the width nor the current, so it is read also where one of the two is
     // missing and the transistor has no size.
     if (step.part === 'point' || (step.part === 'whole' && (!size || size.report.given))) {
-      const at = placement(input);
+      const at = withheld?.has(`d:${step.level}vgs`) ? undefined : placement(input);
       if (at) points.set(step.level, operatingPoint(line, at, input));
       else points.delete(step.level);
     } else if (step.part === 'whole') points.delete(step.level);

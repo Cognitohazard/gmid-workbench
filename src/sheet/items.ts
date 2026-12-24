@@ -256,9 +256,13 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
         : { kind: 'sheet', path: [], name: '', status: 'ok' }),
   ];
+  // The count of a sheet file is a finding of the top sheet, so what it withholds below waits on that one.
+  const isBelow = place.path !== '' && !sheetWritten && !twice.length;
   const withheldOn = (name: string): WithheldOn[] | undefined => {
     const c = res.withheld?.[name];
-    return c === undefined ? undefined : [onOf(written, refOfCause(at, res, c))];
+    if (c === undefined) return undefined;
+    const ref = refOfCause(at, res, c);
+    return [isBelow && c === STRUCTURE ? { ...ref, frame: 'parent' } : onOf(written, ref)];
   };
   // One item for each name, so a name declared twice, which the structure gate withholds, is one
   // item.
@@ -454,9 +458,10 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     // about, and withheld on what it reads otherwise.
     const about = res.structure?.find((q) => q.relations.includes(e.name));
     calculated.set(e.name, () =>
-      sheetWritten?.status === 'failed' &&
-      sheetWritten.cause.kind === 'not-determined' &&
-      sheetWritten.cause.data.structure
+      isBelow ||
+      (sheetWritten?.status === 'failed' &&
+        sheetWritten.cause.kind === 'not-determined' &&
+        sheetWritten.cause.data.structure)
         ? { ...ref, status: 'withheld', on: withheldOn(e.name) as WithheldOn[] }
         : about
           ? { ...ref, status: 'failed', cause: structureCause([about]) }
@@ -906,7 +911,7 @@ function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn
   }
   // A block whose own sheet item is not failed: the first failed item inside it, other than a
   // requirement that fails, which withholds nothing.
-  if (hit.kind === 'sheet') {
+  if (hit.kind === 'sheet' && o.frame !== 'parent') {
     const inside = items.find(
       (i) =>
         i.status === 'failed' &&

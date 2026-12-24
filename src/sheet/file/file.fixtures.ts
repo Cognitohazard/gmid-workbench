@@ -16,8 +16,8 @@ export const EXAMPLES = {
 export const example = (name: keyof typeof EXAMPLES): FileSheet =>
   JSON.parse(EXAMPLES[name]) as FileSheet;
 
-/** A common-source stage with a current source as its load. Each transistor states two quantities, its
- *  length and its drain voltage, so the calculation has all that it needs. */
+/** A common-source stage with a current source as its load and an imposed output voltage. Each transistor
+ *  states its length, its current and its gm/ID, so the tool finds the voltage of its gate. */
 export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}): FileSheet =>
   ({
     formatVersion: 3,
@@ -36,15 +36,15 @@ export const amplifier = (over: Partial<Record<keyof FileSheet, unknown>> = {}):
       { name: 'L_in', owner: 'choice', value: 5e-7, unit: 'm', range: { min: 1.8e-7, max: 2e-6 } },
     ],
     ports: ['vdd', 'in', 'vb', 'out'],
-    imposed: { vdd: 'VDD', out: 'V_out' },
+    imposed: { vdd: 'VDD', out: 'V_out', in: 'find', vb: 'find' },
     transistors: [
       {
         ...{ name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-        ...{ L: 'L_in', id: 'I1', gm_id: 'gm_id_in', vds: 'V_out' },
+        ...{ L: 'L_in', id: 'I1', gm_id: 'gm_id_in' },
       },
       {
         ...{ name: 'M2', type: 'p', d: 'out', g: 'vb', s: 'vdd', b: 'vdd' },
-        ...{ L: 5e-7, id: 'I1', gm_id: 9, vds: 'VDD - V_out' },
+        ...{ L: 5e-7, id: 'I1', gm_id: 9 },
       },
     ],
     equations: [{ name: 'A0', expr: 'M1.gm/(M1.gds + M2.gds)', unit: 'V/V' }],

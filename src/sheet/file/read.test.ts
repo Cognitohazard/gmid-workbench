@@ -47,13 +47,13 @@ const linesOfSheet = (raw: unknown) => {
 };
 
 describe('the examples', () => {
-  it('reads both without a finding, and names what is not calculated yet', () => {
+  it('reads both without a finding, and leaves nothing out of the calculation', () => {
     const ota = readText(EXAMPLES['five-transistor-ota']);
     expect(ota.findings).toEqual([]);
-    expect(ways(ota.notYet)).toEqual(['required/V(out)']);
+    expect(ota.notYet).toEqual([]);
     const twoStage = readText(EXAMPLES['two-stage-ota']);
     expect(twoStage.findings).toEqual([]);
-    expect(ways(twoStage.notYet).sort()).toEqual(['required/V(out)']);
+    expect(twoStage.notYet).toEqual([]);
   });
 
   it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
@@ -243,8 +243,10 @@ describe('the lines of a file', () => {
     expect(doc!.required).toBeUndefined();
     expect(doc!.equations.map((e) => e.name)).toEqual(['A0']);
     expect(doc!.checks.map((c) => c.id)).toEqual(['b']);
-    expect(ways(read({}).notYet)).toEqual(['blocks/0/params/W1']);
-    expect(ways(read({ W1: 1e-6 }).notYet)).toEqual([]);
+    const left = (params: object) =>
+      countStatements(read(params).lines!).left.map(({ at }) => [at.list, at.name, at.key]);
+    expect(left({})).toContainEqual(['blocks', 'a', 'W1']);
+    expect(left({ W1: 1e-6 })).not.toContainEqual(['blocks', 'a', 'W1']);
   });
 
   it('says of a sheet without a node that it is not a circuit', () => {
@@ -322,12 +324,6 @@ describe('the names in a file', () => {
 describe('what the calculation does not read yet', () => {
   const M1 = { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
   it.each<[string, Partial<Record<keyof FileSheet, unknown>>, string[]]>([
-    [
-      'a value that the tool finds',
-      { params: [{ name: 'L1', owner: 'choice', value: 'find' }] },
-      ['params/0/value'],
-    ],
-    ['a voltage that the tool finds', { imposed: { vdd: 'VDD', in: 'find' } }, ['imposed/in']],
     ['a goal', { goal: { min: 'M1.W' } }, ['goal']],
     ['a number of sigmas', { sigmas: 3 }, ['sigmas']],
     [
@@ -340,8 +336,6 @@ describe('what the calculation does not read yet', () => {
       { transistors: [{ ...M1, [BOTH_WAYS]: true }] },
       [`transistors/0/${BOTH_WAYS}`],
     ],
-    ['a voltage of a node', { equations: [{ name: 'a', expr: 'V(out)/2' }] }, ['equations/0/expr']],
-    ['a required current', { required: { 'M1.id': 1e-5 } }, ['required/M1.id']],
     [
       'a quantity that no search starts from',
       { transistors: [{ ...M1, vnth_m: 1e-8 }] },
@@ -379,11 +373,6 @@ describe('what the calculation does not read yet', () => {
     expect(notYet[0].message).toMatch(/ yet\.$/);
     expect(file).toBe(raw);
     expect(lines).toBeDefined();
-  });
-
-  it('says of an empty value that it has none', () => {
-    const { notYet } = readSheet(small({ params: [{ name: 'L1', owner: 'choice' }] }));
-    expect(notYet.map((f) => f.message)).toEqual(['choice L1 has no value.']);
   });
 });
 

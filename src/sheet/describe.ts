@@ -4,7 +4,7 @@
 
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { OP_SELECTORS } from '../device';
-import { nodeVoltageName } from '../expr';
+import { nodeOfName, nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
 import { headroomLabel, leastHeadroomFor } from './lines';
@@ -71,6 +71,7 @@ import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
+import type { StatementPlace } from './relations';
 import type { TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
@@ -1736,7 +1737,12 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'unresolved':
     case 'wiring':
     case 'duplicate':
+    case 'left':
+    case 'many':
+    case 'pick':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
+    case 'condition':
+      return (d.structure ?? []).flatMap(structureLines);
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
       // sheet's general sentence; its fix follows separately.
@@ -1820,13 +1826,52 @@ function structureFix(f: StructureFinding): Line {
       return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
+    case 'left':
+      return f.names.length > 1 ? t`Give each of them a value.` : t`Give it a value.`;
+    case 'many': {
+      const [first] = f.statements ?? [];
+      const it = first ? placeLine(first) : names(f.names.slice(0, 1), 'and');
+      return f.names.length > 1 ? t`Remove ${it}, or another one of them.` : t`Remove ${it}.`;
+    }
+    case 'pick':
+      return f.names.length > 1
+        ? t`Give each of them a value, or a statement that sets it.`
+        : t`Give it a value, or a statement that sets it.`;
+    case 'condition':
+      return t`Use the result at the design point.`;
   }
+}
+
+/** Statements in a sentence: all of them, or where there are more than seven, the first five and how
+ *  many more. */
+const someOf = (places: readonly StatementPlace[]): Line =>
+  andLines([
+    ...places.slice(0, places.length > 7 ? 5 : 7).map(placeLine),
+    ...(places.length > 7 ? [t`${String(places.length - 5)} more`] : []),
+  ]);
+
+/** A statement of a sheet file as a sentence names it, such as "gm/ID of M1" or "V(out)". */
+export function placeLine({ sheet, list, name, key }: StatementPlace): Line {
+  const inside = sheet.split(PATH_SEP).filter(Boolean);
+  const of = (what: Line, whose: readonly string[]): Line =>
+    whose.length ? t`${what} of ${nm(whose.join('.'))}` : what;
+  const quantity = (q: string): Line => (q === 'gm_id' ? t`gm/ID` : deviceQuantity(q));
+  if (list === 'params') return of([nm(name)], inside);
+  if (key !== undefined) return of(quantity(key), [...inside, name]);
+  if (list === 'imposed' && nodeOfName(name) === undefined)
+    return of([nm(nodeVoltageName(name))], inside);
+  // A current that the sheet requires is named after its transistor, such as `M1__id`.
+  const parts = name.split('__');
+  const last = parts.pop() as string;
+  return of(parts.length ? quantity(last) : [nm(last)], [...inside, ...parts]);
 }
 
 /** One problem the structure gate found: what it is, then its fix. */
 function structureLines(p: StructureFinding): Line[] {
   const names = andLines(p.names.map((n) => [nm(n)]));
   const read = andLines(p.relations.map((n) => [nm(n)]));
+  const places = someOf(p.statements ?? []);
+  const several = p.names.length > 1;
   const what = ((): Line => {
     switch (p.why) {
       case 'unresolved':
@@ -1854,6 +1899,16 @@ function structureLines(p: StructureFinding): Line[] {
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
         return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
+      case 'left':
+        return upperFirst(t`${places} ${several ? 'are' : 'is'} left to set.`);
+      case 'many':
+        return several
+          ? t`One of ${places} is one too many, because the others already give it.`
+          : upperFirst(t`${places} is one too many, because the circuit already gives it.`);
+      case 'pick':
+        return t`No statement gives ${places}, and the tool does not pick ${several ? 'values' : 'a value'} from the requirements yet.`;
+      case 'condition':
+        return t`The sheet requires ${places}, and the tool does not calculate yet what keeps ${several ? 'them' : 'it'} there at another condition.`;
     }
   })();
   // The loop's statements, on a line of their own: what closes it, and why no search can help.
@@ -2920,6 +2975,10 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'unresolved':
     case 'wiring':
     case 'duplicate':
+    case 'left':
+    case 'many':
+    case 'pick':
+    case 'condition':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }

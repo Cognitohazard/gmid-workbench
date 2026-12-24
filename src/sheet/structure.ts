@@ -716,11 +716,7 @@ function algebraOf(b: Builder, { algebra, open }: Relations): void {
       b.relation(`o:${about}`, 'override', path, about, b.param(lv, name), reads);
     else b.relation(`v:${about}`, 'value', path, about, b.param(lv, name), reads);
   }
-  for (const { id, p, lv } of open) {
-    b.param(lv, p.name);
-    if (p.open !== 'find')
-      b.relation(`v:${partsOf(id).path}${p.name}`, 'value', lv.path, `${lv.path}${p.name}`, id, []);
-  }
+  for (const { p, lv } of open) b.param(lv, p.name);
 }
 
 /** What a transistor is calculated from. */
@@ -1081,21 +1077,16 @@ function openOf(
     ids.set(share.term, share.id);
     return share;
   };
-  const finds = shared.open.flatMap(({ id, p, lv }) => {
-    if (p.open !== 'find') return [];
+  const finds = shared.open.map(({ id, p, lv }) => {
     const term = `${prefixAt(lv)}${p.name}`;
     ids.set(term, id);
-    return [{ id, term }];
+    return { id, term };
   });
   const read = new Set(shared.laws.flatMap((law) => law.reads));
   const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));
-  const empty = nodes.map(nodeId).filter((id) => isMissing(shared, id));
+  const empty = nodes.filter((w) => shared.absent.has(`s:${w}`)).map(nodeId);
   return { ...required, open: { finds, equal, searchOf, nodes, empty } };
 }
-
-/** Whether nothing gives a node that is fed from outside, so that it waits for the designer. */
-const isMissing = ({ laws }: Relations, id: string): boolean =>
-  laws.some((law) => law.id === `s:${id.slice('n:'.length)}`);
 
 /** The voltage that a form with one node, or with the difference of two, says: V(a) - V(b). */
 function voltageIn(

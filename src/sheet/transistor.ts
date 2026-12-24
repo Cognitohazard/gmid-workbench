@@ -21,7 +21,7 @@ import { offHull } from '../grid';
 import { lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
-import { isQuantity, type TransistorLine } from './lines';
+import { inNamesOfSheet, isQuantity, type TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
 import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
@@ -400,11 +400,12 @@ interface OnTable {
 
 /** Reads one transistor on its table from the quantities `bound` gives, or says why it is not read.
  *  A device that a statement puts beyond its table is not sized, and nothing is read on the table's
- *  edge in its place. */
+ *  edge in its place. `isSizeOpen` is for a point of a transistor whose line does not give a size. */
 function readOn(
   line: TransistorLine,
   { table, perturb, unresolved, ...bias }: TransistorInput,
   bound: () => Partial<SizeQuery> | Refusal,
+  isSizeOpen = false,
 ): OnTable | Sized {
   if (!table)
     return refuse(
@@ -412,7 +413,7 @@ function readOn(
         ? { error: noTableMessage(undefined, unresolved), unresolved }
         : { error: 'no device to size against' },
     );
-  const problem = bindProblem(boundBy(bias));
+  const problem = !isSizeOpen && bindProblem(boundBy(bias));
   if (problem) return refuse({ error: `givens ${problem}` });
 
   const at = placed(line, table, bias);
@@ -657,10 +658,16 @@ export function operatingPoint(
   // Any width gives the same point: the width that the table was taken at reads its columns as they
   // stand.
   const W = input.table?.meta.W ?? 1e-6;
-  const read = readOn(line, input, () =>
-    quantity.endsWith('_w')
-      ? { W, [quantity.slice(0, -'_w'.length)]: value * W }
-      : { W, [quantity]: value },
+  // In a sheet file, the statement that sets the size of a transistor can still be missing.
+  const isSizeOpen = inNamesOfSheet(line) && boundBy(input).length < 2;
+  const read = readOn(
+    line,
+    input,
+    () =>
+      quantity.endsWith('_w')
+        ? { W, [quantity.slice(0, -'_w'.length)]: value * W }
+        : { W, [quantity]: value },
+    isSizeOpen,
   );
   if (!('res' in read)) return read;
   const { quantities, ceiling, feasible } = read.res;

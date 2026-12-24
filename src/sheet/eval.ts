@@ -40,6 +40,7 @@ import {
   cornerCheckDoc,
   type SizedHardware,
 } from './coverage';
+import { countedAtCondition, countedIn } from './count';
 import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
@@ -284,15 +285,19 @@ function imposedWarnings(res: SheetResult): QAWarning[] {
  * imposed params, except the wiring, which the tables can change.
  */
 function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): StructureGates {
-  const { graph, levels } = circuit;
+  const { graph, levels, tree } = circuit;
+  // The tree holds the sheet as the file states it, without the searches that its wiring needs.
+  const { at: sheet } = tree.top;
+  const file = !isLine(sheet) && sheet.fromFile ? sheet : undefined;
   const imposed = Object.keys(options.imposed ?? {});
   let byImposed = GATES.get(graph);
   if (!byImposed) GATES.set(graph, (byImposed = new Map()));
-  const key = imposed.join();
+  const key = `${options.cornerCheck === true}:${imposed.join()}`;
   let gates = byImposed.get(key);
   if (!gates) {
     gates = structureGates(graph, {
       imposed,
+      ...(file && { counted: options.cornerCheck ? countedAtCondition(file) : countedIn(file) }),
       duplicates: (path) => {
         const at = levels.get(path)?.at;
         return at && !isLine(at) ? duplicateNames(at) : [];
@@ -310,7 +315,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   // A sized design's lines are rewritten by the hold (its width fixed, its gate voltage read from
   // the table), which can turn a loop the author wrote as an identity into one of two statements:
   // the count reads the design as written, at the design point.
-  const wiring = options.cornerCheck ? [] : wiringFindings(asked, circuit);
+  const wiring = options.cornerCheck || file ? [] : wiringFindings(asked, circuit);
   if (!wiring.length) return gates;
   const top = gates.levels.get('') ?? NOTHING_WITHHELD;
   const problems = [...top.problems, ...wiring];
