@@ -44,6 +44,7 @@ import {
   asLines,
   assignments,
   belowOf,
+  inNamesOfSheet,
   isLine,
   leastHeadroomsOf,
   membersOf,
@@ -55,7 +56,7 @@ import {
   type TransistorLine,
 } from './lines';
 import { expressionSites } from './sites';
-import { partsOf, reach, treeOf, type NameMeaning, type SheetTree } from './structure';
+import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
 import { expressionProblem, problemAt, unitsNotChecked } from './units';
 import { widthsNotChecked } from './widths';
 import { noNumberIn } from './nonumber';
@@ -674,7 +675,12 @@ function readerOf(
       : i.status === 'withheld' && i.on[0]
         ? i.on[0]
         : { kind: i.kind, path: i.path, name: i.name, cause: 'cannot-evaluate' };
-  const undeclared = (expr: string): string | undefined => namesOf(expr).find((n) => !declared(n));
+  // The line of a transistor in a sheet file is in the names of that sheet, not in those of its table.
+  const around = isLine(sheet) && inNamesOfSheet(sheet) ? sheetOf(path.slice(0, -1)) : undefined;
+  const undeclared = (expr: string): string | undefined =>
+    around === undefined
+      ? namesOf(expr).find((n) => !declared(n))
+      : tree.undefinedIn(expr, around)[0];
   const has = (n: string): boolean => Number.isFinite(res.values[n]);
   /** The column a sized device's table lacks for the quantity `n` names, and for a block's device
    *  that device. */

@@ -969,6 +969,14 @@ describe('a value without a number, or a name that nothing defines', () => {
       ['a'],
     ],
     [
+      'the width of the table in a transistor',
+      sheet(stated({ gm_id: '1.2e6*w' })),
+      'Transistor M1 cannot be sized, because gm_id gives no number. ' +
+        'gm_id reads w, and the sheet does not define w. ' +
+        'Define w, or change gm_id of transistor M1.',
+      ['a'],
+    ],
+    [
       'a value that a transistor reads',
       sheet({
         ...stated({ gm_id: 'g' }),

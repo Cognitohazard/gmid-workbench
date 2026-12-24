@@ -764,8 +764,8 @@ export class Report {
 
   /** The values that the parent of a level sets for it and that give no number, but where one waits on
    *  the level itself: the level then has a failure of its own. So has a transistor whose own statement
-   *  is wrong, where the sheet states it in its own names, and not only a value that it reads. A transistor that is sized needs none of
-   *  them, and one read beyond its table fails without them. */
+   *  is wrong, where the sheet states it in its own names, and not only a value that it reads. A
+   *  transistor that is sized needs none of them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
     // The count of a sheet file already says why a transistor that it withholds has no size.
