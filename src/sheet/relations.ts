@@ -138,8 +138,8 @@ export class Relations {
   readonly empty = new Map<string, StatementPlace>();
   /** The nodes whose voltage the tool finds. */
   readonly toFind = new Map<string, StatementPlace>();
-  /** The values that are those of components of this sheet, such as `RS` of a resistor. */
-  readonly ofComponents = new Set<string>();
+  /** The choices that are the values of resistors of this sheet. */
+  readonly ofResistors = new Set<string>();
   /** The values that have an operating range. */
   readonly ranged: ReadonlySet<string>;
   /** The values with a number. */
@@ -404,10 +404,9 @@ export class Relations {
       typeof element.value === 'number'
         ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
         : undefined;
-    if (path === '' && Object.hasOwn(said.binds, value)) this.ofComponents.add(said.binds[value]);
     const across = add(voltage(from), voltage(to), -1);
     if (idle) this.laws.push({ id, reads: ends(from, to), form: across });
-    else if (element.kind === 'R')
+    else if (element.kind === 'R') {
       this.laws.push({
         id,
         reads: [id, ...ends(from, to), ...reads],
@@ -416,7 +415,9 @@ export class Relations {
         gives: [id],
         at,
       });
-    else if (element.kind === 'V') {
+      const isChoice = sheet.at.params.some((p) => p.name === value && p.role !== 'spec');
+      if (path === '' && isChoice) this.ofResistors.add(said.binds[value]);
+    } else if (element.kind === 'V') {
       const sum = add(across, form, -1);
       this.laws.push({ id, reads: [...ends(from, to), ...reads], form: sum, said: [said], at });
     } else if (element.kind === 'I') this.laws.push({ id, ...this.is(id, value, path), at });

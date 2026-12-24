@@ -476,24 +476,39 @@ describe('a value that the tool finds', () => {
     expect(counted(file).tooMany[0].balances).toEqual(['mir']);
   });
 
-  it('can take the place of an input in a conflict, or else of a component', () => {
+  it('can take the place of a resistor in a conflict, or else of an input', () => {
     const findIn = (file: unknown) =>
       counted(file).tooMany.map(({ find }) => find && wayIn(file)(find));
+    const V_cm = { name: 'V_cm', owner: 'spec', value: 0.9 } as const;
     const { feedback: _, ...conflict } = { ...ota, imposed: { ...ota.imposed, vinn: 'V_cm' } };
-    const params = [...ota.params!, { name: 'V_cm', owner: 'spec', value: 0.9 } as const];
-    expect(findIn({ ...conflict, params })).toEqual(['imposed/vinn']);
+    expect(findIn({ ...conflict, params: [...ota.params!, V_cm] })).toEqual(['imposed/vinn']);
     // Each end of an operating range is the choice of the designer.
-    const operatingRange = { min: 0.8, max: 1 };
-    const swept = params.map((p) => (p.name === 'V_cm' ? { ...p, operatingRange } : p));
-    const names = findIn({ ...conflict, params: swept });
-    expect(names).not.toContain('imposed/vinn');
-    const follower = circuit({ g1: 0.8 }, [['m1', 'vdd', 'g1', 'x', POINT]], [['x', 'gnd', 1e4]]);
-    expect(findIn(follower)).toEqual(['imposed/g1']);
-    expect(findIn({ ...follower, params, imposed: { vdd: 1.8, g1: 'V_cm' } })).toEqual([
-      'imposed/g1',
-    ]);
-    const inRange = { ...follower, params: swept, imposed: { vdd: 1.8, g1: 'V_cm' } };
-    expect(findIn(inRange)).toEqual(['elements/R1/value']);
+    const swept = [...ota.params!, { ...V_cm, operatingRange: { min: 0.8, max: 1 } }];
+    expect(findIn({ ...conflict, params: swept })).not.toContain('imposed/vinn');
+
+    const follower = (value: string | number, owner = 'choice') => ({
+      ...circuit({ g1: 0.8 }, [['m1', 'vdd', 'g1', 'x', POINT]], [['x', 'gnd', value]]),
+      params: [{ name: 'RS', owner, value: 1e4 }],
+    });
+    expect(findIn(follower(1e4))).toEqual(['elements/R1/value']);
+    expect(findIn(follower('RS'))).toEqual(['params/RS/value']);
+    // A load that is given stays, and so does the current of a source.
+    expect(findIn(follower('RS', 'spec'))).toEqual(['imposed/g1']);
+    const pair = circuit({}, [['m1', 'ref', 'ref', 'gnd', POINT]]);
+    const elements = [{ name: 'I1', kind: 'I', between: ['vdd', 'ref'], value: 1e-5 }];
+    expect(findIn({ ...pair, imposed: { vdd: 1.8 }, elements })).toEqual([undefined]);
+  });
+
+  it('is a resistor of the divider and not the reference of an LDO', () => {
+    const netlist = sheetFromNetlist(LDO).file!;
+    const file = {
+      ...netlist,
+      params: netlist.params!.map((p) => ({ value: 1e5, ...p })),
+      transistors: netlist.transistors!.map((t) => ('W' in t ? t : { ...t, gm_id: 12 })),
+      required: { 'V(VOUT)': 1.5 },
+    } as FileSheet;
+    const [{ find }] = counted(file).tooMany;
+    expect(find?.name).toBe('R1');
   });
 });
 
