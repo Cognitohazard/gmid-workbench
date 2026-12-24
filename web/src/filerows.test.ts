@@ -8,7 +8,7 @@ import {
   idOf,
   itemLine,
   setByOptions,
-  waitingFor,
+  lineValue,
   type FieldView,
   type FileRows,
   type Item,
@@ -249,6 +249,14 @@ describe('a five-transistor OTA with its bias block', () => {
     expect(rows.values).toEqual([]);
   });
 
+  it('names a value and a voltage as their rows do', () => {
+    const named = ['gm_id_in', 'V(tail)'].map((name) => rows.itemFor(name));
+    expect(named.map((item) => [inWords(item), item.to])).toEqual([
+      ['gm/ID of in', 'transistors.1.gm_id'],
+      ['V(tail)', 'node.tail'],
+    ]);
+  });
+
   it('lists a value that only equations read', () => {
     const { file: more } = sheetFile.typeEquation(file, 'n = 3') as { file: FileSheet };
     expect(rowsOf(more).values.map((v) => [v.labelHtml, v.text])).toEqual([['n', '3']]);
@@ -270,7 +278,7 @@ describe('the lines of the requirements and the equations', () => {
     // T0 waits for what its equation reads, and err for an equation.
     const [T0, err] = rows.requirements;
     expect([T0.waitsFor, err.waitsFor]).toEqual([['A_ea'], ['err']]);
-    expect(waitingFor(err.of, err.waitsFor)).toEqual({ waitsFor: ['its equation'] });
+    expect(lineValue(err.of, err.waitsFor, undefined)).toEqual({ waitsFor: ['its equation'] });
   });
 
   it('has the text of each requirement, and the row that gives its result', () => {
@@ -470,6 +478,21 @@ describe('an empty field that nothing sets', () => {
     const { by, says } = rows.notes.get(vinnOf(rows).id)!;
     expect(`${inWords(by!)} ${says}`).toBe('V(out) sets it');
   });
+
+  it('counts a value to find that nothing sets as an open choice', () => {
+    const toFind = [0, 2].map((i): [sheetFile.EntryPath, string] => [
+      ['transistors', i, 'gm_id'],
+      'find',
+    ]);
+    const { left, choices } = rowsOf(typed(complete, ...toFind));
+    expect(left).toEqual([]);
+    expect([choices.count, ...choices.items.map(inWords)]).toEqual([
+      2,
+      'gm/ID of M0',
+      'gm/ID of M1',
+    ]);
+    expect(rowsOf(complete).choices).toEqual({ count: 0, items: [] });
+  });
 });
 
 describe('what stands outside the circuit', () => {
@@ -603,6 +626,31 @@ it('says each quantity once in the line, and counts what it leaves out', () => {
   const eight = [...left, { nameHtml: 'C1', to: 'x' }];
   expect(itemLine(eight)).toMatchObject({ more: 3 });
   expect(itemLine(eight, true).more).toBe(0);
+});
+
+it('names each part that is not supported, with its row where the sheet has one', () => {
+  const part = (name: string) => ({
+    ...{ name, kind: 'unsupported' as const, nodes: { a: 'out', b: 'gnd' } },
+  });
+  const copy = { ...complete, title: 'inner', elements: [...complete.elements!, part('Q1')] };
+  const { unsupported } = rowsOf({
+    ...complete,
+    elements: [...complete.elements!, part('XA')],
+    blocks: [{ name: 'X1', ref: 'inner', ports: {} }],
+    sheets: [{ name: 'inner', sheet: copy }],
+  });
+  expect(unsupported.map((item) => [inWords(item), item.to])).toMatchInlineSnapshot(`
+    [
+      [
+        "XA",
+        "elements.6",
+      ],
+      [
+        "X1.Q1",
+        "blocks.0",
+      ],
+    ]
+  `);
 });
 
 describe('a file that is wrong in one place', () => {

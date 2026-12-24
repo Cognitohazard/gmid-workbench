@@ -9,6 +9,7 @@
     simplifiedText,
     type RelationField,
     type SheetBlockReport,
+    type LinedSheet,
     type SheetDoc,
     solvedValuesIn,
     type SheetResult,
@@ -16,8 +17,11 @@
   } from '@gmid/mostab-core';
   import { declaredWords } from './labels';
 
-  let { report, result, doc }: { report: SimplifiedReport; result: SheetResult; doc: SheetDoc } =
-    $props();
+  let {
+    report,
+    result,
+    doc,
+  }: { report: SimplifiedReport; result: SheetResult; doc: SheetDoc | LinedSheet } = $props();
 
   const text = $derived(simplifiedText(report, { tables: true }));
 

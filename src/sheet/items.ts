@@ -38,7 +38,13 @@ import {
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
 import { namesOf, type SyntaxProblem } from '../expr';
-import { STRUCTURE, undeterminedBy, type Origin, type StructureFinding } from './gate';
+import {
+  STRUCTURE,
+  undeterminedBy,
+  type Blocker,
+  type Origin,
+  type StructureFinding,
+} from './gate';
 import { chainOf, setterOf } from './depends';
 import {
   asLines,
@@ -69,8 +75,10 @@ import {
   rowReason,
   structureMessage,
   structureProblems,
+  t,
   validationText,
   waitingLines,
+  withheldClause,
 } from './describe';
 import {
   failsCause,
@@ -317,7 +325,19 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
 
   // The blocks' items, under their names: what an entry of this sheet reads of a block is found
   // among them.
-  const blockItems = (res.blocks ?? []).flatMap((b) => under(b.name, b.items ?? []));
+  const blockItems = (res.blocks ?? []).flatMap((b) => {
+    const items = under(b.name, b.items ?? []);
+    // A transistor says only that this sheet gives it no value. Where the count of the sheet is right,
+    // the value waits on what leaves the transistor without numbers here, such as a node voltage.
+    const [name] = Object.keys(res.withheld ?? {}).filter((n) => splitProvide(n)?.[0] === b.name);
+    const on = out[0].status === 'ok' && !isBelow && name ? withheldOn(name) : undefined;
+    const isOnSheet = (o: WithheldOn): boolean => o.frame === 'parent' && ownSheet(o) && !o.inputs;
+    return items.map((i) =>
+      on && i.status === 'withheld' && i.on.some(isOnSheet)
+        ? { ...i, on: distinct(i.on.flatMap((o) => (isOnSheet(o) ? on : [o]))) }
+        : i,
+    );
+  });
   /** The device, and each value that an expression gives, by name. Each is listed when something that
    *  reads it asks for it, wherever the file has it, so what an item waits on is in the list. */
   const calculated = new Map<string, () => Item>();
@@ -629,8 +649,36 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     );
   }
 
-  return [...markAdvisory(at, out), ...blockItems];
+  /** What the item waits for in the count of the statements, from each name that it reads. */
+  const blockersOf = ({ kind, name }: Item): readonly Blocker[] => {
+    const check = kind === 'requirement' ? checks.find((c) => c.id === name) : undefined;
+    const read =
+      kind === 'device' || engineCheck(name, line)
+        ? ['W']
+        : check
+          ? [check.lhs, check.rhs].flatMap(namesOf)
+          : [name];
+    return [...new Set(read.flatMap((n) => res.waitsFor?.[n] ?? []))];
+  };
+  const counted = res.waitsFor
+    ? out.map((i) =>
+        i.status === 'withheld' ? { ...i, on: withBlockers(i.on, blockersOf(i)) } : i,
+      )
+    : out;
+  return [...markAdvisory(at, counted), ...blockItems];
 }
+
+/** Dependencies with what the item waits for on the one that is the sheet whose statements do not
+ *  determine it. */
+const withBlockers = (on: readonly WithheldOn[], blockers: readonly Blocker[]): WithheldOn[] =>
+  on.map((o) =>
+    blockers.length &&
+    o.frame !== 'design' &&
+    ownSheet(o) &&
+    (o.frame || o.cause === 'not-determined')
+      ? { ...o, blockers }
+      : o,
+  );
 
 /** Why an expression of a sheet or of a transistor is not read (expressionProblem). What a transistor
  *  states in the names of the sheet that holds it is read at its `place`. */
@@ -892,6 +940,15 @@ export function noValueOn(items: readonly Item[], name: string): WithheldOn | un
   return item?.status === 'failed' ? pointerTo(item) : undefined;
 }
 
+/** Why a result has no number for one of its names, in one sentence, such as "Not calculated, because
+ *  gm/ID of M1 is left to set." Undefined where no item of the list says why. */
+export function noValueText(items: readonly Item[], name: string): string | undefined {
+  const own = items.find((i) => !i.path.length && i.name === name && i.kind === 'value');
+  if (own?.status === 'failed') return rowReason(own, items);
+  const on = noValueOn(items, name);
+  return on && lineText(t`Not calculated, because ${withheldClause(on)}.`);
+}
+
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,
  *  pointing at the item its withheld name traces back to, once every item and finding is in the
  *  list: a search, the device, or an item of a block. A block's other items were pointed when its
@@ -967,7 +1024,12 @@ const resolveIn = (items: readonly Item[], path: string): Item[] =>
     (i.path.length === 0 ||
       (i.kind === 'sheet' && i.path.length === 1) ||
       i.on.some((o) => o.frame === 'parent'))
-      ? { ...i, on: distinct(i.on.map((o) => resolveOn(items, o, path))) }
+      ? {
+          ...i,
+          on: distinct(
+            i.on.flatMap((o) => withBlockers([resolveOn(items, o, path)], o.blockers ?? [])),
+          ),
+        }
       : i,
   );
 

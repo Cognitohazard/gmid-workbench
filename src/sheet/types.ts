@@ -17,7 +17,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import type { StructureFinding } from './gate';
+import type { Blocker, StructureFinding } from './gate';
 import type { Place } from './lines';
 import {
   compileExpr,
@@ -2003,6 +2003,9 @@ export interface SheetResult {
    *  read one is not sized, a block whose override reads one is not evaluated, and a check that reads
    *  one is `na`. Absent where nothing was. */
   withheld?: Record<string, string>;
+  /** Of a sheet file, what each name in `withheld` waits for in the count of its statements, such as
+   *  gm/ID of M1 that is left to set. A name that the count does not withhold has no entry. */
+  waitsFor?: Record<string, readonly Blocker[]>;
   /** The solved params of this sheet that its solve did not search, each with why (Unsearched).
    *  What follows from one says why it was not searched, never that a search did not find it.
    *  Absent where every solved param was searched. */

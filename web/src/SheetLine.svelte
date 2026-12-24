@@ -43,22 +43,17 @@
 
   let typed: string | undefined;
 
-  const check = (line: string): MistakeWords | undefined => {
-    const mistake = reader.mistakeIn(line, kind);
-    return mistake && mistakeWords(mistake, true);
-  };
+  const changeTo = (line: string): sheetFile.Change =>
+    kind === 'equation'
+      ? sheetFile.typeEquation(file, line, row)
+      : sheetFile.typeRequirement(file, line, row);
 
-  function accept(line: string): MistakeWords | undefined {
-    const change =
-      kind === 'equation'
-        ? sheetFile.typeEquation(file, line, row)
-        : sheetFile.typeRequirement(file, line, row);
-    const refused = 'refused' in change ? change.refused : onChange(change);
-    typed = line;
-    if (refused === undefined) return undefined;
-    const fixes = ('fixes' in change && change.fixes) || [];
+  /** Why the file can't have a line, with what it can have in its place. */
+  function refusal(change: sheetFile.Change): MistakeWords | undefined {
+    if (!('refused' in change)) return undefined;
+    const fixes = change.fixes ?? [];
     return refusedWords(
-      refused,
+      change.refused,
       fixes.map((fix) => ({
         say: `use ${fix.use}`,
         line: fix.line,
@@ -68,6 +63,18 @@
         },
       })),
     );
+  }
+
+  function check(line: string): MistakeWords | undefined {
+    const mistake = reader.mistakeIn(line, kind);
+    return refusal(changeTo(line)) ?? (mistake && mistakeWords(mistake, true));
+  }
+
+  function accept(line: string): MistakeWords | undefined {
+    const change = changeTo(line);
+    typed = line;
+    onChange(change);
+    return refusal(change);
   }
 
   function remove(): void {

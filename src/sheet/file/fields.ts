@@ -5,7 +5,9 @@
 //
 // Pure; zero DOM.
 
+import { nodeVoltageName } from '../../expr';
 import { namespaceUnit } from '../../namespace';
+import { lineText, placeLine } from '../describe';
 import { IDENTIFIER, isObject, splitProvide } from '../types';
 import {
   appended,
@@ -202,6 +204,30 @@ export function ownName(file: FileSheet, path: EntryPath, field: Field): string 
   if (name === field.name) return name;
   const isNumbered = name.startsWith(field.name) && /^_\d+$/.test(name.slice(field.name.length));
   return isNumbered && !fieldsOf(file).some((f) => f.field.name === name) ? name : undefined;
+}
+
+/** The words for each value whose name comes from its field, such as "gm/ID of M1" for `gm_id_M1`. The
+ *  designer typed only its number, so the screen shows these words in place of the name. */
+export function fieldWords(file: FileSheet): Map<string, string> {
+  const words = new Map<string, string>();
+  for (const { path, field } of fieldsOf(file)) {
+    const [list, i, key, param] = path;
+    const name = ownName(file, path, field);
+    if (name === undefined || words.has(name)) continue;
+    if (list === 'imposed' || list === 'required') {
+      words.set(name, list === 'imposed' ? nodeVoltageName(String(i)) : String(i));
+    } else if (list === 'transistors' || list === 'blocks') {
+      const of = String(at(file, [list, i, 'name']));
+      const width = key === 'W' ? widthFrom(at(file, path)) : undefined;
+      words.set(
+        name,
+        width
+          ? `width ratio of ${of} to ${width.of}`
+          : lineText(placeLine({ sheet: '', list, name: of, key: String(param ?? key) })),
+      );
+    }
+  }
+  return words;
 }
 
 /** The sheet without the typed number `name`, if nothing reads it any more. */

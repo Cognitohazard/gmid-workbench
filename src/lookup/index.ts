@@ -4,7 +4,15 @@
 // recovers vgs from a target value of any stored or derived quantity (gm/ID, fT,
 // intrinsic gain, …) along a fixed-L slice. Pure, deterministic, zero DOM imports.
 
-import { type Axis, type DeviceTable, type Grid, LookupError, LookupRangeError } from '../types';
+import {
+  type AnyTable,
+  type Axis,
+  type DeviceTable,
+  type Grid,
+  type GridHeader,
+  LookupError,
+  LookupRangeError,
+} from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
 import { orient, orientFrom, interp1, offHull, type Fold, type Oriented } from '../grid';
 import { dropBesideGaps, fineGrid, interpolate, quantitiesOf, sliceGrid } from '../read';
@@ -23,7 +31,7 @@ import {
 const DERIVED_KEYS = [...DERIVED_FORMS.keys()];
 
 /** The base quantities that a read of this grid gives (axes included). */
-const baseKeysPresent = (grid: Grid): string[] =>
+const baseKeysPresent = (grid: GridHeader): string[] =>
   quantitiesOf(grid).filter((key) => BASE_KEYS.has(key));
 
 /**
@@ -53,7 +61,7 @@ export const reportsDerived = (key: string, has: (name: string) => boolean): boo
  * it is read by (passthroughName) — its default keys less the derived quantities. For a caller that
  * re-derives at another width (the sizer), which would discard every derived value lookup computed.
  */
-export function storedKeys(table: DeviceTable): string[] {
+export function storedKeys(table: AnyTable): string[] {
   const base = baseKeysPresent(table.grid);
   const meta = metaScalars(table.meta);
   const axes = table.grid.axes

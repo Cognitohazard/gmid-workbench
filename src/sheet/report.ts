@@ -4,9 +4,10 @@
 // quantity again. A trial of a search asks for it only where the trial gives no number and the
 // search has to say why. Pure; zero DOM.
 
-import { namesOf, nodeOfName } from '../expr';
+import { namesOf, nodeOfName, nodeVoltageName } from '../expr';
 import { idOf, partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
+import { nodesIn } from './flat';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
@@ -17,7 +18,13 @@ import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from '.
 import { structureMessage } from './describe';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
-import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
+import {
+  STRUCTURE,
+  type Blocker,
+  type Origin,
+  type StructureFinding,
+  type StructureGates,
+} from './gate';
 import {
   advisoryValues,
   runVerdict,
@@ -397,7 +404,7 @@ export class Report {
     if (!place) return unreadAt(levels, at.path);
     const cell = this.pass.of.order.cell.get(idOf(meaning));
     const from =
-      kind === 'param' || kind === 'equation' || kind === 'capacitance'
+      kind === 'param' || kind === 'equation' || kind === 'node' || kind === 'capacitance'
         ? cell !== undefined && this.originOf(cell)
         : place.line &&
           (kind === 'device' || META_PUBLISHED.has(own)) &&
@@ -496,6 +503,13 @@ export class Report {
       put(name, from);
     };
     for (const p of place.params) missing(p.name, `p:${path}${p.name}`);
+    // A node with no param of its own takes its voltage from a transistor.
+    if (!isLine(at) && at.fromFile)
+      for (const node of nodesIn(at)) {
+        const name = nodeVoltageName(node);
+        if (!Object.hasOwn(values, name) && !out.has(name))
+          put(name, this.originOfName(level, name));
+      }
     for (const m of place.members) {
       const unread = level.unread.get(m);
       const keys = !unread
@@ -514,6 +528,24 @@ export class Report {
     for (const [name, node] of capacitancesIn(this.pass.of.circuit.tree, level))
       missing(name, capacitanceId(node));
     return out;
+  }
+
+  /** What the names that the count of a sheet file withholds at a level wait for
+   *  (SheetResult.waitsFor). */
+  private waitsAt({ path }: CircuitLevel, withheld: ReadonlyMap<string, Origin>) {
+    const { blockers } = this.on.gates;
+    const { tree } = this.pass.of.circuit;
+    if (!blockers.size) return {};
+    const out: Record<string, readonly Blocker[]> = {};
+    for (const [name, from] of withheld) {
+      if (from.isPart || seenFrom(from, path) !== STRUCTURE) continue;
+      // The table gives a transistor its gate voltage, and then every other quantity with its size.
+      const { at, name: own } = tree.meaning(name, path);
+      const ids = at.line && own !== 'vgs' ? [`d:${at.path}W`] : tree.reads(name, path).ids;
+      const on = new Set(ids.flatMap((id) => blockers.get(id) ?? []));
+      if (on.size) out[name] = [...on];
+    }
+    return Object.keys(out).length ? { waitsFor: out } : {};
   }
 
   /** A transistor as its table gives it: with its size, or else, in a sheet file, at its operating
@@ -891,6 +923,7 @@ export class Report {
       ...(withheld.size
         ? { withheld: Object.fromEntries([...withheld].map(([n, o]) => [n, seenFrom(o, path)])) }
         : {}),
+      ...this.waitsAt(level, withheld),
       ...(selectors.length ? { selectors: [...selectors] } : {}),
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
