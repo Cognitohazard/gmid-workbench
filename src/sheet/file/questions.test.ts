@@ -1,11 +1,12 @@
 // What the calculation answers about the lines that a sheet file gives: a transistor on a table of its
-// own, and the ends of a sweep.
+// own, the ends of a sweep, and a node whose voltage the tool finds.
 
 import { describe, expect, it } from 'vitest';
 import { conditionKeyOf } from '../../condition';
 import { groupDevices, runConditions } from '../../corners';
 import { generateEkvDevice } from '../../demo/ekv';
-import { namedBindings, sweepSheet } from '../index';
+import { compareNetlist, readSpice, spiceCircuit } from '../../netlist';
+import { namedBindings, runSheet, sizedNetlist, spiceText, sweepSheet } from '../index';
 import type { DeviceTable } from '../../types';
 import { amplifier } from './file.fixtures';
 import type { FileSheet } from './form';
@@ -72,5 +73,46 @@ describe('a choice with a range', () => {
     const sweep = sweepSheet(sheet, 'gm_id_in', nmos, 3, resolve);
     expect(sweep.x).toEqual([6, 12, 18]);
     expect(sweep.verdicts).toEqual(['non-compliant', 'compliant', 'compliant']);
+  });
+});
+
+describe('a node whose voltage the tool finds', () => {
+  // The gate of M2 is no port here.
+  const ports = ['vdd', 'in', 'out'];
+  const imposed = { ...amplifier().imposed, in: 'find', vb: 'find' };
+  const lines = linesOf(amplifier({ ports, imposed }));
+  const netOf = (loaded: readonly string[]) => {
+    const deviceOf = Object.assign((n: string) => (n === 'pmos' ? pmos : undefined), {
+      byPolarity: () => loaded,
+    });
+    return sizedNetlist(lines, runSheet(lines, nmos, deviceOf));
+  };
+
+  it('is held at the calculated voltage in the netlist', () => {
+    const net = netOf(['pmos']);
+    const { vgs } = net.devices[1].point;
+    const [vb] = net.levels.filter((l) => l.wire === 'vb');
+    expect(vb.value).toBeCloseTo(1.8 - Math.abs(vgs!), 9);
+    expect(net.wires.vb.imposed).toBe(true);
+    expect(spiceText(net)).toMatch(/^Vvb +vb +0 +1\.17047$/m);
+  });
+
+  it('is named in a comment of the netlist while it has no voltage', () => {
+    const text = spiceText(netOf([]));
+    expect(text).toContain(
+      '* vb is a node whose voltage the tool finds, with no voltage to hold it at\n',
+    );
+    expect(text).not.toMatch(/^Vvb/m);
+  });
+
+  it('is a port in the comparison with a netlist', () => {
+    const file = readSpice(`
+      .subckt amp vdd in bias out
+      M1 out in 0 0 nmos W=1.8u L=0.5u
+      M2 out bias vdd vdd pmos W=0.9u L=0.5u
+      .ends`);
+    const circuit = spiceCircuit(file, 'amp', (m) => ({ polarity: m === 'pmos' ? 'p' : 'n' }))!;
+    const { ports } = compareNetlist(lines, netOf(['pmos']), circuit);
+    expect(ports.find((p) => p.port === 'vb')).toMatchObject({ node: 'bias', by: 'circuit' });
   });
 });

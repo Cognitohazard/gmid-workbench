@@ -103,8 +103,10 @@
   const unleveled = $derived(
     text && net
       ? [
-          ...net.levels.filter((l) => l.value === undefined).map((l) => l.wire),
-          ...net.ports.filter((p) => p.level === undefined).map((p) => p.wire),
+          ...new Set([
+            ...net.levels.filter((l) => l.value === undefined).map((l) => l.wire),
+            ...net.ports.filter((p) => p.level === undefined).map((p) => p.wire),
+          ]),
         ]
       : [],
   );

@@ -363,6 +363,11 @@ importer's QA pass warns (it never edits data) when:
 - the slope of the flicker noise, from `ef` or `# EF:`, is outside 0.5 to 2 (rule `ef-range`);
 - `cgg`, `cgs` and `cgd` hold only the channel part of the gate capacitance (rule
   `channel-capacitance`, see [Capacitances](#capacitances));
+- gm/ID has a dent of more than 3 % (rule `gm-id-dent`). Against the drain current, both on log
+  scales, gm/ID of a real transistor only bends downward, so the device model may be wrong at the
+  dent. The check reads the stored points at each length, at the middle `vds` and at the `vsb`
+  nearest 0. It covers gm/ID above 4 S/A and `id`·L/W above 1 nA. The depth of the dent does not
+  tell how wrong the model is, and noise in measured data can also cause a dent;
 - `gds` does not fall at any step of `vds` at a length (rule `gds-never-falls`, as information).
   In a real transistor it falls, so the column is probably wrong, or it comes from a simple model
   with a constant `gds`;

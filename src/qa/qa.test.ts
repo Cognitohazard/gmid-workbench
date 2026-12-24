@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { validate, canonicalizeTable } from './index';
 import { generateDemoDevice, scaleQuantities, signedMirrorDemo } from '../demo';
+import { generateEkvDevice } from '../demo/ekv';
 import { makeGrid } from '../grid';
 import type { Axis, DeviceTable, Grid, TableMeta } from '../types';
 
@@ -187,6 +188,134 @@ describe('validate: gm/ID ceiling', () => {
     const c = validate(t).find((x) => x.rule === 'gm-id-ceiling');
     expect(c?.severity).toBe('error');
     expect(c?.message).not.toContain('or a characterization');
+  });
+});
+
+// --- a dent in gm/ID ------------------------------------------------------------
+
+describe('validate: gm/ID dent', () => {
+  const LENGTHS = [0.18e-6, 0.5e-6, 1e-6, 2e-6];
+  // The sweep of vds has 0.8 V and 1 V at equal distances from half of its end.
+  const small = {
+    lengths: LENGTHS,
+    vds: { min: 0, max: 1.8, step: 0.2 },
+    vsb: { min: -0.2, max: 0.2, step: 0.2 },
+  };
+  const ekv = generateEkvDevice(small);
+
+  /** One point of a table: the value on each axis, the drain current and gm. */
+  type Point = Record<'l' | 'vds' | 'vsb' | 'vgs' | 'id' | 'gm', number>;
+  /** `t` with the id and gm that `change` gives at each point. */
+  const changed = (t: DeviceTable, change: (p: Point) => { id?: number; gm?: number }) => {
+    const col = (k: string) => t.grid.quantities.get(k) ?? new Float64Array(0);
+    const [l, vds, vsb, vgs, id, gm] = ['l', 'vds', 'vsb', 'vgs', 'id', 'gm'].map(col);
+    const nextId = id.slice();
+    const nextGm = gm.slice();
+    for (let i = 0; i < id.length; i++) {
+      const p = { l: l[i], vds: vds[i], vsb: vsb[i], vgs: vgs[i], id: id[i], gm: gm[i] };
+      const to = change(p);
+      nextId[i] = to.id ?? p.id;
+      nextGm[i] = to.gm ?? p.gm;
+    }
+    const quantities = new Map(t.grid.quantities).set('id', nextId).set('gm', nextGm);
+    return { ...t, grid: { ...t.grid, quantities } };
+  };
+  /** `t` with gm/ID lowered by `depth` over a third of a decade of current, near gm/ID 20, at the
+   *  points that `where` picks. */
+  const dented = (depth: number, where: (p: Point) => boolean = () => true, t = ekv) =>
+    changed(t, (p) => {
+      const current = (p.id * p.l) / 10e-6;
+      const inside = current > 4e-7 && current < 4e-7 * 10 ** (1 / 3);
+      return inside && where(p) ? { gm: p.gm * (1 - depth) } : {};
+    });
+  const dent = (t: DeviceTable) => validate(t).filter((x) => x.rule === 'gm-id-dent');
+  const skipped = (t: DeviceTable) =>
+    validate(t).flatMap((x) =>
+      x.rule === 'not-checked' && x.message.includes('dent') ? [x.message] : [],
+    );
+
+  it('finds none on either synthetic device, at any temperature', () => {
+    const tables = [
+      generateDemoDevice(),
+      generateDemoDevice({ vds: small.vds, vsb: small.vsb }),
+      ...[-40, 27, 125].map((tempC) => generateEkvDevice({ ...small, tempC })),
+    ];
+    for (const t of tables) {
+      expect(dent(t)).toEqual([]);
+      expect(skipped(t)).toEqual([]);
+    }
+  });
+
+  it('warns once for the table, with the lengths, the depth and the range of gm/ID', () => {
+    const w = dent(dented(0.05, (p) => p.l !== 0.5e-6));
+    expect(w).toHaveLength(1);
+    expect(w[0].severity).toBe('warning');
+    // gm/ID was 23.1 to 19.7 S/A there before it was lowered. The curve bends, so the envelope that
+    // spans the dent lies a little below it, and the dent is a little less than 5 %.
+    expect(w[0].message).toBe(
+      'gm/ID has a dent at L 180\u00a0nm and 1\u00a0µm to 2\u00a0µm, up to 4.6\u00a0% deep, ' +
+        'at gm/ID 18.7 to 21.9\u00a0S/A. A real transistor does not have one, so the model may be ' +
+        'wrong there. The tool uses the table as it is.',
+    );
+  });
+
+  it('stays silent on a dent of 2 %', () => {
+    expect(dent(dented(0.02))).toEqual([]);
+  });
+
+  it('changes no value of the table', () => {
+    const t = dented(0.05);
+    const before = ['id', 'gm'].map((k) => t.grid.quantities.get(k)?.slice());
+    validate(t);
+    expect(['id', 'gm'].map((k) => t.grid.quantities.get(k))).toEqual(before);
+  });
+
+  it('reads the middle drain voltage with the source at the body', () => {
+    expect(dent(dented(0.05, (p) => p.vsb === 0 && Math.abs(p.vds - 1) < 0.01))).toHaveLength(1);
+    expect(dent(dented(0.05, (p) => p.vsb !== 0 || Math.abs(p.vds - 1) > 0.01))).toEqual([]);
+  });
+
+  it('gives a signed p-channel export the same finding, before and after its signs are folded', () => {
+    // Only the drain voltage that the check reads has the dent, so reading another one shows.
+    const t = dented(0.05, (p) => Math.abs(p.vds - 1) < 0.01);
+    const signed = scaleQuantities(signedMirrorDemo(t), { id: -1, gm: -1 });
+    expect(dent(t)).toHaveLength(1);
+    expect(dent(signed)).toEqual(dent(t));
+    expect(dent(canonicalizeTable(signed))).toEqual(dent(t));
+  });
+
+  it('finds none where leakage sets the current at a low gate voltage', () => {
+    // ID·L/W of 10 nA, above the smallest current that the check reads.
+    const floor = (p: Point) => (10e-9 * 10e-6) / p.l;
+    expect(dent(changed(ekv, (p) => ({ id: p.id + floor(p) })))).toEqual([]);
+    // Leakage that falls as the gate voltage rises, with gm stored as a magnitude.
+    const falling = changed(ekv, (p) => {
+      const leak = 100 * floor(p) * Math.exp(-p.vgs / 0.05);
+      return { id: p.id + leak, gm: Math.abs(p.gm - leak / 0.05) };
+    });
+    expect(dent(falling)).toEqual([]);
+    expect(dent(dented(0.05, undefined, falling))).toHaveLength(1);
+  });
+
+  it('says that it did not run where the table lacks what it reads', () => {
+    const NOT_CHECKED =
+      'not checked: whether gm/ID has a dent that a real transistor does not have';
+    const { W: _W, ...noWidth } = ekv.meta;
+    expect(skipped({ ...ekv, meta: noWidth })).toEqual([
+      `${NOT_CHECKED} — the table does not give the width of the simulated device`,
+    ]);
+    const column = { gm: [1e-3, 1e-3], id: [1e-4, 1e-4] };
+    expect(skipped(makeTable([axis('vgs', [0.2, 0.4])], column, { W: 1e-6 }))).toEqual([
+      `${NOT_CHECKED} — the table has no length column`,
+    ]);
+    const across = generateEkvDevice({ ...small, vds: { min: -0.6, max: 1.8, step: 0.6 } });
+    const { polarity: _polarity, ...undeclared } = across.meta;
+    expect(skipped({ ...across, meta: undeclared })[0]).toMatch(/through zero.* no polarity/);
+    // At one length the current stays below the smallest one that the check reads.
+    const off = changed(ekv, (p) => (p.l === 1e-6 ? { id: p.id * 1e-9, gm: p.gm * 1e-9 } : {}));
+    expect(skipped(off)).toEqual([
+      `${NOT_CHECKED}, at L 1\u00a0µm — fewer than three points have ID·L/W above 1\u00a0nA and gm/ID above 4\u00a0S/A`,
+    ]);
   });
 });
 
@@ -400,7 +529,7 @@ describe('validate: gds along vds', () => {
       gm: [1, 1, 1],
       id: [1, 1, 1],
     });
-    const skipped = validate(t).filter((x) => x.rule === 'not-checked');
+    const skipped = validate(t).filter((x) => x.rule === 'not-checked' && x.location === 'gds');
     expect(skipped).toEqual([
       {
         rule: 'not-checked',
@@ -419,7 +548,7 @@ describe('validate: gds along vds', () => {
       gm: [1, 2, 3],
       id: [1, 2, 3],
     });
-    const skipped = validate(t).filter((x) => x.rule === 'not-checked');
+    const skipped = validate(t).filter((x) => x.rule === 'not-checked' && x.location === 'vds');
     expect(skipped.map((x) => [x.location, x.message])).toEqual([
       [
         'vds',
