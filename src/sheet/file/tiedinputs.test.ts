@@ -2,7 +2,7 @@
 // moves both gates, `untieInputs` gives each input a value of its own, and `tieInputs` makes them one.
 
 import { describe, expect, it } from 'vitest';
-import { compareNetlist, comparisonOutcome } from '../../netlist';
+import { compareNetlist, comparisonOutcome, spiceModelFacts } from '../../netlist';
 import { circuitOf } from '../../netlist/compare.fixtures';
 import { countStatements } from '../count';
 import { runSheet } from '../index';
@@ -15,8 +15,10 @@ import { otaNetlist } from './fromnetlist.fixtures';
 import { tiedInputs, untiedInputs } from './outside';
 import { readSheet } from './read';
 
+/** The tables that are loaded have no finger as wide as those of the netlist, so the sheet states none. */
+const facts = (model: string) => ({ ...spiceModelFacts(model), fingers: [5e-7] });
 const imported = (vinp?: string, vinn?: string): FileSheet =>
-  sheetFromNetlist(otaNetlist(vinp, vinn)).file!;
+  sheetFromNetlist(otaNetlist(vinp, vinn), { facts }).file!;
 
 const made = (change: Change): FileSheet => {
   if ('refused' in change) throw new Error(change.refused);
