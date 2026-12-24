@@ -576,6 +576,15 @@ const CMP: Readonly<Record<string, (x: number, y: number) => boolean>> = {
   '!=': (x, y) => x !== y,
 };
 
+/** The scalar implementation of an operator between two values, for a reader that folds constants.
+ *  Undefined for an operator that the engine does not know. */
+export function scalarOperator(op: string): ((x: number, y: number) => number) | undefined {
+  if (op === 'and') return (x, y) => (x && y ? 1 : 0);
+  if (op === 'or') return (x, y) => (x || y ? 1 : 0);
+  if (op in CMP) return (x, y) => (CMP[op](x, y) ? 1 : 0);
+  return op in ARITH ? ARITH[op] : undefined;
+}
+
 /**
  * The scalar implementation of a function the engine evaluates — a built-in or a registered one —
  * for a reader that folds constant calls (the normal form of linear.ts). Called with an argument

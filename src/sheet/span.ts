@@ -6,7 +6,7 @@
 // in the stretch. A stretch with no width gives the values and the slopes at one point.
 
 import { CONSTANTS } from '../constants';
-import { parse, scalarFunction, type ExprNode } from '../expr';
+import { parse, scalarFunction, scalarOperator, type ExprNode } from '../expr';
 import { printExpr } from '../expr/print';
 
 export type Range = readonly [number, number];
@@ -195,8 +195,10 @@ function atPoint(n: ExprNode, args: readonly Span[]): Span | undefined {
   switch (n.type) {
     case 'UnaryExpression':
       return pointSpan(n.operator === '-' ? -x : n.operator === '+' ? x : Number(!x));
-    case 'BinaryExpression':
-      return pointSpan(BINARY[n.operator](x, y));
+    case 'BinaryExpression': {
+      const f = scalarOperator(n.operator);
+      return f && pointSpan(f(x, y));
+    }
     case 'CallExpression': {
       const f = scalarFunction(calledIn(n));
       return f && pointSpan(f(...args.map((a) => a.value[0])));
@@ -205,22 +207,6 @@ function atPoint(n: ExprNode, args: readonly Span[]): Span | undefined {
       return undefined;
   }
 }
-
-const BINARY: Readonly<Record<string, (x: number, y: number) => number>> = {
-  '+': (x, y) => x + y,
-  '-': (x, y) => x - y,
-  '*': (x, y) => x * y,
-  '/': (x, y) => x / y,
-  '^': (x, y) => x ** y,
-  '>': (x, y) => Number(x > y),
-  '<': (x, y) => Number(x < y),
-  '>=': (x, y) => Number(x >= y),
-  '<=': (x, y) => Number(x <= y),
-  '==': (x, y) => Number(x === y),
-  '!=': (x, y) => Number(x !== y),
-  and: (x, y) => Number(!!x && !!y),
-  or: (x, y) => Number(!!x || !!y),
-};
 
 /** The span of an expression, with each name it reads given by `read`. A name that `read` does not give
  *  is a constant of the engine. Throws NoSpan where there is none. */

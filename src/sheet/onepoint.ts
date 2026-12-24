@@ -306,7 +306,7 @@ function movesIn(
   rises: Readonly<Record<string, boolean>>,
 ): Moves {
   if (!vgs) return { why: { kind: 'wrong-way', device, axis: 'vgs' } };
-  const found = idAcrossBox({ device, table, L, diode: false, bias, vgs, offAtZeroVds: true });
+  const found = idAcrossBox({ device, table, L, bias, vgs });
   if (!found.shown) return { why: found.reason };
   for (const [axis, { way, strict }] of Object.entries(found.ways))
     if (!strict || way !== (rises[axis] ? 'rising' : 'falling'))

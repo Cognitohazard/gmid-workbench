@@ -7,9 +7,9 @@
 // region is outside it over the whole stretch, because no design that satisfies the sheet lies there.
 // Pure; zero DOM.
 
-import { MARGIN_SNAP_REL } from '../constants';
 import { AXIS_DEFAULT_BIAS } from '../namespace';
 import { valueOf, type Pass, type Reading, type Step } from './calculate';
+import { isOutsideRegion } from './checks';
 import { axisDirection } from './forms';
 import type { TransistorLine } from './lines';
 import {
@@ -293,10 +293,6 @@ export class SpanPass {
           return product(wider(), W0);
         case 'w0':
           return W0;
-        case 'gm_id':
-          return over(placed.at('gm'), placed.at('id'), 'id');
-        case 'id_w':
-          return over(placed.at('id'), W0, 'W0');
         // With no stated width, the current is stated, or it follows from the stated gm.
         case 'id':
           return isStated('W')
@@ -335,14 +331,14 @@ export class SpanPass {
     if (!vds) return false;
     // The voltage from drain to source in the direction of the current.
     const [lo, hi] = way > 0 ? vds.value : [-vds.value[1], -vds.value[0]];
-    // Turned round, a transistor is in neither region of its table.
-    if (hi < 0) return true;
     const vdsat = spanOrNone(() => this.quantitiesOf(step)('vdsat'))?.value;
-    if (region === 'triode') return !!vdsat && lo > vdsat[1] * (1 + MARGIN_SNAP_REL);
+    // Turned round, a transistor is outside its region whatever its VDSAT is.
+    if (hi < 0) return isOutsideRegion(region, hi, 0);
+    if (region === 'triode') return !!vdsat && isOutsideRegion(region, lo, vdsat[1]);
     const least = vdsat
       ? vdsat[0]
       : this.leastVdsat(line, { device: deviceAt(step.level), table }, stated);
-    return least !== undefined && hi < least * (1 - MARGIN_SNAP_REL);
+    return least !== undefined && isOutsideRegion(region, hi, least);
   }
 
   /** The least VDSAT that the table holds at the voltages of a transistor, whatever its gate voltage

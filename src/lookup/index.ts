@@ -448,7 +448,7 @@ export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
 
 /** Whether the first point of a vgs sweep carries more current than the last: the end of the sweep
  *  in strong inversion, on a table of either sign. */
-function strongFirst(grid: Grid): boolean {
+export function strongFirst(grid: Grid): boolean {
   const id = grid.quantities.get('id')!;
   return Math.abs(id[0]) > Math.abs(id[id.length - 1]);
 }

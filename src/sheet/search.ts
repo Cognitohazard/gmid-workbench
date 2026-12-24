@@ -548,7 +548,7 @@ const notLanded = (
 });
 
 /** The most params read where they landed whose brackets a proof reads the corners of: each one
- *  more doubles the diagonals it may try. */
+ *  more doubles the corners. */
 const LANDED_MAX = 3;
 
 /**

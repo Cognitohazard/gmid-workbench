@@ -73,6 +73,31 @@ describe('the parts of a range', () => {
     expect(parts.at(-1)).toMatchObject({ roots: 0, outside: '', at: [expect.any(Number), 0.9] });
   });
 
+  it.each(DEVICES)('leave a transistor out where its region check fails, on %s', (_, make) => {
+    const on = make();
+    const doc = follower(0.6);
+    const { pass } = landed(doc, on);
+    /** The sheet with its source voltage typed, so that nothing is searched. */
+    const typed = (value: number): SheetDoc => ({
+      ...doc,
+      params: doc.params.map((p) =>
+        p.name === 'V_s' ? { name: 'V_s', value, unit: 'V', class: 'independent' } : p,
+      ),
+    });
+    const failing: number[] = [];
+    for (let v = 0.01; v < 0.9; v += 0.01) {
+      const isFailing = (runSheet(typed(v), on).items ?? []).some(
+        (i) => i.kind === 'requirement' && i.name === 'region' && i.status === 'failed',
+      );
+      if (isFailing) failing.push(v);
+      expect(outsideAt(pass, new Map([['V_s', v]])) !== undefined, `${v}`).toBe(isFailing);
+    }
+    // The current sink fails at the low end and the follower at the high end.
+    expect(Math.min(...failing)).toBeLessThan(0.02);
+    expect(Math.max(...failing)).toBeGreaterThan(0.88);
+    expect(failing.length).toBeLessThan(70);
+  });
+
   it('name the quantity whose slope takes both signs, where nothing else decides', () => {
     // (V_s - 0.45)^2 turns at 0.45 V, where it is zero.
     const doc = follower(0.6);

@@ -46,6 +46,29 @@ export function evalCheck(
   return classify(said, lhs, rhs, nearMiss, check.tolPct);
 }
 
+/** How far inside its limit a comparison is, and negative where it fails. A margin so small that
+ *  rounding could decide it counts as zero (MARGIN_SNAP_REL), because a spec set by its own givens must not
+ *  coin-flip on it. The verdict wants that margin, and a derivative wants `rawMargin`, the one before it. */
+function marginOf(
+  op: CheckOp,
+  lhs: number,
+  rhs: number,
+  tolPct?: number,
+): { margin: number; rawMargin: number; snapped: boolean } {
+  let margin: number;
+  if (op === '>=') margin = lhs - rhs;
+  else if (op === '<=') margin = rhs - lhs;
+  else {
+    // '==' : the SIGNED distance INSIDE the tolerance band (≥ 0 ⟺ within tolerance ⟺ pass), so
+    // the zero line is the real pass/fail boundary on the chart and in the margin column, exactly
+    // like '>='/'<='. tolPct is relative to |rhs|, so it is inert when rhs is 0 (exact match only).
+    margin = ((tolPct ?? 0) / 100) * Math.abs(rhs) - Math.abs(lhs - rhs);
+  }
+  const snapped =
+    margin !== 0 && Math.abs(margin) <= MARGIN_SNAP_REL * Math.max(Math.abs(lhs), Math.abs(rhs));
+  return { margin: snapped ? 0 : margin, rawMargin: margin, snapped };
+}
+
 /** A check's two sides, already evaluated, as a signed-margin CheckResult — the one reading of a
  *  comparison that authored checks and the engine's own checks share. A pass by a relative margin
  *  under `nearMiss` reads amber. */
@@ -74,15 +97,7 @@ function classify(
     };
   }
 
-  let margin: number;
-  if (check.op === '>=') margin = lhs - rhs;
-  else if (check.op === '<=') margin = rhs - lhs;
-  else {
-    // '==' : the SIGNED distance INSIDE the tolerance band (≥ 0 ⟺ within tolerance ⟺ pass), so
-    // the zero line is the real pass/fail boundary on the chart and in the margin column, exactly
-    // like '>='/'<='. tolPct is relative to |rhs|, so it is inert when rhs is 0 (exact match only).
-    margin = ((tolPct ?? 0) / 100) * Math.abs(rhs) - Math.abs(lhs - rhs);
-  }
+  const { margin, rawMargin, snapped } = marginOf(check.op, lhs, rhs, tolPct);
   // The operands are finite (guarded above) but the margin itself may not be — a
   // non-finite tolPct poisons the '==' arithmetic, and NaN compares false against 0,
   // which would read as a silent pass. A margin that did not compute is `na`, never pass.
@@ -96,13 +111,6 @@ function classify(
       detail: 'margin did not compute to a finite number (check tolPct)',
     };
   }
-  // Kept before the snap: the verdict wants the snapped value, a DERIVATIVE wants the honest
-  // one (see CheckResult.rawMargin).
-  const rawMargin = margin;
-  // see MARGIN_SNAP_REL — a spec set by its own givens must not coin-flip on FP noise
-  const snapped =
-    margin !== 0 && Math.abs(margin) <= MARGIN_SNAP_REL * Math.max(Math.abs(lhs), Math.abs(rhs));
-  if (snapped) margin = 0;
   const marginPct = margin / Math.max(Math.abs(rhs), TINY);
 
   let status: CheckStatus;
@@ -118,6 +126,21 @@ function classify(
   return { ...base, margin, marginPct, rawMargin, status };
 }
 
+/** How the magnitude of the drain-source voltage compares with VDSAT in each region. */
+const REGION_OPS = { saturation: '>=', triode: '<=' } as const;
+
+/**
+ * Whether a transistor is outside a region, at a drain-source voltage in the direction of its current. The
+ * region check and the proof that a stretch of voltages holds no design (stretches.ts) both read this. A
+ * transistor turned round, with its drain and its source exchanged, is outside each region: its line says
+ * which terminal is the drain, and its table has no such point.
+ */
+export const isOutsideRegion = (
+  region: keyof typeof REGION_OPS,
+  vds: number,
+  vdsat: number,
+): boolean => vds < 0 || marginOf(REGION_OPS[region], vds, vdsat).margin < 0;
+
 /**
  * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
  * saturation, `abs(vds) <= vdsat` in triode, with the stated drain voltage and the sizing's vdsat.
@@ -125,11 +148,9 @@ function classify(
  * way. Everything that leaves it without two numbers — no vdsat column, a device that did not
  * size, a region the validator refuses — reads `na`, which a hard check fails closed on.
  *
- * The magnitude is compared only where the stated voltage points the way the table's own vds axis
- * does. One of the other sign is a device with its drain and source the other way round: the
- * table characterizes no such point (the sizing reads it at the axis's edge, with a warning), and
- * its magnitude clearing vdsat says nothing about saturation, so the check fails, in either
- * region, with the reason.
+ * A stated voltage that points against the table's own vds axis is a device with its drain and source the
+ * other way round (isOutsideRegion). Neither it nor a voltage beyond the sweep gets here, because the
+ * device is not sized on it (SizingReport.outside).
  */
 function regionCheck(
   line: TransistorLine,
@@ -138,7 +159,7 @@ function regionCheck(
 ): CheckResult {
   const required = regionRequirement(line);
   const region = required?.region;
-  const op: CheckOp = region === 'triode' ? '<=' : '>=';
+  const op = region === 'triode' ? REGION_OPS.triode : REGION_OPS.saturation;
   const check = {
     id: REGION_CHECK_ID,
     kind: 'physical' as const,
@@ -162,9 +183,6 @@ function regionCheck(
     return na('the drain-source voltage the givens state is not known');
   if (point.vdsat === undefined || !Number.isFinite(point.vdsat))
     return na('the table has no vdsat column', Math.abs(point.vds));
-  // A stated drain voltage the table does not hold — beyond its sweep, or pointing against its vds
-  // axis (a reversed device, drain and source the other way round) — never gets here: the device
-  // is not sized on it (SizingReport.outside).
   return classify(check, Math.abs(point.vds), point.vdsat, nearMiss);
 }
 

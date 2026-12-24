@@ -12,6 +12,7 @@
 
 import { derivedForm, metaScalars, tableHolds } from '../derive';
 import { strides } from '../grid';
+import { strongFirst } from '../lookup';
 import { BASE_KEYS, PER_WIDTH_KEYS } from '../namespace';
 import { diodeGrid, dropBesideGaps, fineGrid, sliceGrid } from '../read';
 import type { DeviceTable, Grid } from '../types';
@@ -266,10 +267,8 @@ function gateVoltage(t: Transistor, grid: Grid, bias: readonly Side[]): Span {
     for (let r = 0; r < rowCount; r++)
       curve.set(dropBesideGaps(grid, curve.slice(r * n, (r + 1) * n)), r * n);
 
-  const id = grid.quantities.get('id')!;
-  const strongFirst = Math.abs(id[0]) > Math.abs(id[(n - 1) * all.step]);
   /** The points of V_GS from the end of the sweep where the curve is lowest. */
-  const walk = Array.from({ length: n }, (_, i) => (strongFirst === way > 0 ? i : n - 1 - i));
+  const walk = Array.from({ length: n }, (_, i) => (strongFirst(grid) === way > 0 ? i : n - 1 - i));
   const [least, greatest] = [walk, walk].map(() => new Float64Array(n));
   walk.forEach((k, i) => {
     let [lo, hi] = [Infinity, -Infinity];
