@@ -231,6 +231,29 @@ describe('an equation that reads a typed value of a sized design', () => {
   });
 });
 
+describe('a node that only an ideal source holds', () => {
+  it('is not shown to have no operating point where the source can take it below ground', () => {
+    // The follower is at 3 mV, and it needs more V_GS at the condition with less current.
+    const [tt, ss] = file({
+      formatVersion: 3,
+      title: 'source follower',
+      params: [],
+      imposed: { vdd: 0.5, in: 0.52 },
+      transistors: [{ ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, gm_id: 15 }],
+      elements: [{ name: 'I0', kind: 'I', between: ['out', 'gnd'], value: 1e-5 }],
+      equations: [],
+      checks: [],
+    } as unknown as FileSheet);
+    expect(tt.values['V(out)']).toBeCloseTo(0.003, 3);
+    expect(ss.verdict?.verdict).toBe('undetermined');
+    expect(ss.items!.find((i) => i.kind === 'search')).toMatchObject({
+      cause: {
+        data: { direction: { reason: { kind: 'free-node', wire: 'out', side: 'below' } } },
+      },
+    });
+  });
+});
+
 describe('a block that is placed twice', () => {
   const VDD = { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' };
   const params = [{ ...VDD, operatingRange: { min: 1.6, max: 1.9 } }];

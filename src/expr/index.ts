@@ -576,6 +576,15 @@ const CMP: Readonly<Record<string, (x: number, y: number) => boolean>> = {
   '!=': (x, y) => x !== y,
 };
 
+/** The scalar implementation of an operator between two values, for a reader that folds constants.
+ *  Undefined for an operator that the engine does not know. */
+export function scalarOperator(op: string): ((x: number, y: number) => number) | undefined {
+  if (op === 'and') return (x, y) => (x && y ? 1 : 0);
+  if (op === 'or') return (x, y) => (x || y ? 1 : 0);
+  if (op in CMP) return (x, y) => (CMP[op](x, y) ? 1 : 0);
+  return op in ARITH ? ARITH[op] : undefined;
+}
+
 /** Why the function `fn` refuses `count` arguments. Undefined for a count that it takes, and for a name
  *  that is no function. */
 export function countRefusal(fn: string, count: number): string | undefined {

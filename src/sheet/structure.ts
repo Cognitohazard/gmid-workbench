@@ -2219,6 +2219,10 @@ function searchReads(r: CircuitGraph): SearchRelation[] {
     });
 }
 
+/** The solved params that the relation of the solved param `id` reads, itself among them, by path. */
+export const solvedReadBy = (graph: CircuitGraph, id: string): readonly string[] =>
+  searchReads(graph).find((x) => x.own === id)?.reads ?? [];
+
 /** A solved param's path in the tree, from its unknown's id. */
 const pathOf = (id: string): string => id.slice('p:'.length);
 
