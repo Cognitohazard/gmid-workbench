@@ -1642,7 +1642,10 @@
     // A field that was opened just now is not on the page yet.
     await tick();
     const field = inSheet('data-field', id);
-    await showRow(field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id));
+    const row = field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id);
+    // On the canvas, only the row that was opened last is on the screen.
+    if (row?.closest('[data-parts]')) host.canvas.row = row.dataset.row;
+    await showRow(row);
     field?.focus({ preventScroll: true });
   }
   /** The same as a click in the field, which also opens the list of an empty one. */

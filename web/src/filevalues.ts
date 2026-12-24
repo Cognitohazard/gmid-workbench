@@ -4,9 +4,12 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  PATH_SEP,
   checkMarginText,
+  coveredBy,
   createEngine,
   formatDisplay,
+  headroomOfRuns,
   leastHeadroomsOf,
   millivoltText,
   noValueText,
@@ -56,6 +59,17 @@ export interface FileValues {
   readonly valueFor: ValueFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
+  /** The number of a field that holds an expression or is left to the tool. */
+  readonly numberFor: (view: FieldView) => ShownValue | undefined;
+  /** The headroom of a transistor, by its path, such as `bias.M3`. Absent for one that need not be in
+   *  saturation. */
+  readonly headroomFor: (transistor: string) => TransistorHeadroom | undefined;
+}
+
+export interface TransistorHeadroom {
+  readonly value?: ShownValue;
+  /** The least headroom that it must have, where it has less. It is 0 V where the sheet asks for none. */
+  readonly shortOfHtml?: string;
 }
 
 /** The value of a field that is left to the tool. */
@@ -71,6 +85,8 @@ export const NO_VALUES: FileValues = {
   valueFor: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
+  numberFor: () => undefined,
+  headroomFor: () => ({}),
 };
 
 /** What the calculation gives for a requirement. Without a limit it is only the value, and without a
@@ -163,6 +179,32 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  function numberFor({ found, text, units }: FieldView): ShownValue | undefined {
+    if (found !== undefined) return valueFor(found);
+    const v = evaluated(text);
+    if (v === undefined) return undefined;
+    return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
+  }
+
+  const headrooms = new Map(headroomOfRuns(runs, key).map((h) => [h.device, h.here?.headroom]));
+  const least = leastByTransistor(counted.lines, treeCheckResults(result));
+
+  function headroomFor(transistor: string): TransistorHeadroom | undefined {
+    if (!headrooms.has(transistor)) return undefined;
+    const headroom = headrooms.get(transistor);
+    if (headroom === undefined) {
+      const [vds, vdsat] = ['vds', 'vdsat'].map((q) => valueFor(`${transistor}.${q}`));
+      return {
+        value: vds && 'html' in vds ? (vdsat && !('html' in vdsat) ? vdsat : undefined) : vds,
+      };
+    }
+    const asked = least.get(transistor) ?? 0;
+    return {
+      value: { html: escapeHtml(millivoltText(headroom)) },
+      ...(headroom < asked ? { shortOfHtml: escapeHtml(millivoltText(asked)) } : {}),
+    };
+  }
+
   /** What a value waits for. */
   function waitsOf(name: string): ShownValue | undefined {
     const joined = sheetFile.withJoinedNames(name);
@@ -251,7 +293,28 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  return { valueFor, resultFor, foundFor };
+  return { valueFor, resultFor, foundFor, numberFor, headroomFor };
+}
+
+/** The least headroom that a sheet and its blocks ask of each transistor, by its path [V]. */
+function leastByTransistor(
+  sheet: CountedFile['lines'],
+  checks: ReadonlyMap<string, CheckResult>,
+  path = '',
+): Map<string, number> {
+  const least = new Map<string, number>();
+  const ask = (transistor: string, v: number): void =>
+    void least.set(transistor, Math.max(v, least.get(transistor) ?? v));
+  for (const h of leastHeadroomsOf(sheet)) {
+    const limit = checks.get(path + h.id)?.rhsValue;
+    if (Number.isFinite(limit))
+      for (const { device } of coveredBy(sheet, h, path)) ask(device, limit!);
+  }
+  for (const { name, doc } of sheet.blocks)
+    if (doc)
+      for (const [transistor, v] of leastByTransistor(doc, checks, path + name + PATH_SEP))
+        ask(transistor, v);
+  return least;
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

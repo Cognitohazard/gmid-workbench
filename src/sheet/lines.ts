@@ -128,6 +128,7 @@ export interface UnsupportedPart {
   readonly name: string;
   /** Each terminal and its node. */
   readonly nodes: Readonly<Record<string, string>>;
+  readonly model?: string;
 }
 
 /** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`

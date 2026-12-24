@@ -17,6 +17,7 @@ export {
   untie,
   type Change,
 } from './change';
+export { circuitOf } from './circuit';
 export {
   countStatements,
   voltagePlaces,

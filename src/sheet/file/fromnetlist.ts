@@ -20,10 +20,10 @@ import {
   globalNodes,
   outerNodes,
   setsVoltage,
-  terminalName,
   type Note,
   type Terms,
 } from '../../netlist/connected';
+import { terminalName } from '../../netlist/otherpart';
 import { definitionOf } from '../../netlist/parts';
 import { probesJoined } from '../../netlist/probes';
 import { readSpice } from '../../netlist/read';

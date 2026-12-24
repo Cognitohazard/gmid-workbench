@@ -8,6 +8,7 @@
 import {
   GROUND,
   andList,
+  formatDisplay,
   formatTick,
   nodeVoltageName,
   placeWords,
@@ -19,7 +20,7 @@ import {
   type TypedOutside,
 } from '@gmid/mostab-core';
 import { outsideText } from './correct';
-import { fieldText, unitText, valueText } from './eng';
+import { fieldText, unitText } from './eng';
 import type { CheckMarks, ErrorMark } from './errorHost.svelte';
 import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { mistakeWords } from './typingwords';
@@ -52,6 +53,8 @@ export const ELEMENT_WORDS = [
 
 /** The name of a node as the screen writes it. The file has the reference node in lower case. */
 export const nodeName = (node: string): string => (node === GROUND ? 'GND' : node);
+/** The id of the row that a node has in `Nodes`. */
+export const nodeRowId = (node: string): string => `node.${node}`;
 const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
 
@@ -105,6 +108,10 @@ export const numberText = (
     ? formatTick(v, 4).replace(/\u00a0/g, ' ')
     : show(v, unit, displayUnit);
 };
+
+/** A number with its unit as it is read, and not typed: "120 kΩ". */
+const readText = (v: number, unit?: string, display?: string): string =>
+  formatDisplay(v, unit, display, true, true);
 
 /** Where the file keeps the number that the field at `path` reads by its name. */
 function valueOf(file: FileSheet, path: Path): Path | undefined {
@@ -182,7 +189,7 @@ class Fields {
       text,
       unit: shownUnit(units.unit, units.displayUnit),
       units,
-      number: typeof held === 'number' ? numberText(held, units, valueText) : undefined,
+      number: typeof held === 'number' ? numberText(held, units, readText) : undefined,
       isLeft: isMissing && state === 'empty',
       found: state === 'find' ? this.nameAt(path, definition) : undefined,
       range: undefined as FieldView['range'],
@@ -277,6 +284,8 @@ export interface OutsideRow {
   readonly path: Path;
   /** What it is, such as "supply". */
   readonly word: string;
+  /** What its connections say that it is, also where the designer calls it something else. */
+  readonly use: sheetFile.OutsideWord;
   /** Where the file keeps a word that the designer types. Absent while the value has no name. */
   readonly wordPath?: Path;
   /** Its name, where something else in the sheet reads it. */
@@ -754,14 +763,19 @@ function outsideRows(
   places: Opened['places'],
 ): OutsideRow[] {
   const words = sheetFile.outsideWords(file, lines);
-  const row = (path: Path, word: string, ends: readonly string[], part?: string): OutsideRow => {
+  const row = (
+    path: Path,
+    use: sheetFile.OutsideWord,
+    ends: readonly string[],
+    part?: string,
+  ): OutsideRow => {
     const said = at(file, path);
     const definition = entryOf(file, 'value', said);
     const entry = definition && at(file, definition);
     const label = at(entry, ['label']);
     const nameHtml =
       definition && readsOf(file, String(said)) > 1 ? qLabel(String(said)) : undefined;
-    const says = typeof label === 'string' && label.trim() ? label : word;
+    const says = typeof label === 'string' && label.trim() ? label : use;
     const labelHtml = part === undefined ? voltageHtml(ends[0]) : escapeHtml(says);
     const field = fields.add(path, nameHtml ? `${labelHtml} ${nameHtml}` : labelHtml);
     // Only a number that is given from outside can have a range that the design must work over. A bias
@@ -774,6 +788,7 @@ function outsideRows(
     return {
       path,
       word: says,
+      use,
       wordPath: definition && [...definition, 'label'],
       nameHtml,
       part,

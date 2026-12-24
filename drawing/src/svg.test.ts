@@ -64,6 +64,23 @@ describe('the picture', () => {
     );
   });
 
+  it('gives each part and each name of a node an area to click on, as wide as its text', () => {
+    const [parts, ports] = [{ M1: 'n out in gnd gnd' }, ['in', 'out']];
+    const areas = (label: string): number[] => {
+      const circuit = circuitOf(parts, ports);
+      const long = circuit.parts.map((p) => ({ ...p, label }));
+      const svg = svgOf(drawCircuit({ ...circuit, parts: long }));
+      const all = svg.matchAll(
+        /<g data-(?:part|node)="\w+"><rect data-area="" [^>]*width="([^"]+)"/g,
+      );
+      return [...all].map(([, width]) => Number(width));
+    };
+    const [short, long] = [areas('M1'), areas('MINPUTPAIR')];
+    expect(short.length).toBe(4);
+    expect(long[0]).toBeGreaterThan(short[0]);
+    expect(long.slice(1)).toEqual(short.slice(1));
+  });
+
   it('writes a name that has a character of the markup', () => {
     const c = circuitOf({ 'R<0>': 'R d<0> a&b' }, ['d<0>', 'a&b']);
     const svg = svgOf(drawCircuit(c));

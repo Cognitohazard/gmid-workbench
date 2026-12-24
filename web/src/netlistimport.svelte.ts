@@ -13,12 +13,12 @@ import {
   spiceModelFacts,
   type CharacterizedDevice,
   type CircuitTransistor,
-  type Drawing,
   type PlainNetlist,
   type SpiceCircuitSummary,
   type SpiceFile,
   type SpiceModelFacts,
 } from '@gmid/mostab-core';
+import type { Drawings } from './drawaside';
 import {
   bindingOfDevice,
   channelOf,
@@ -123,9 +123,8 @@ export class NetlistImport {
   #picks = $state.raw<Readonly<Record<string, ModelPick>>>({});
   #sizes = $state.raw<Readonly<Partial<Record<SizeQuestion['key'], string>>>>({});
   #opened = $state.raw<{ readonly in: string; readonly calls: readonly OpenedCall[] }>();
-  /** The last drawing of each circuit, by the name of the circuit, and what it was made from. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
-  readonly drawings = new Map<string, { readonly from: string; readonly drawing: Drawing }>();
+  readonly drawings: Drawings = new Map();
   readonly #bench: () => Bench;
 
   constructor(bench: () => Bench) {

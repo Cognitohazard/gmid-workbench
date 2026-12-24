@@ -4,12 +4,12 @@
   // without a question.
   import type { CharacterizedDevice } from '@gmid/mostab-core';
   import { tick } from 'svelte';
-  import { MediaQuery } from 'svelte/reactivity';
   import AnswerRow from './AnswerRow.svelte';
   import CircuitDrawing from './CircuitDrawing.svelte';
   import { disabledWhy } from './disabled';
   import { bindingOfDevice, channelOf, type Bench } from './families';
   import type { ModelRow, NetlistImport, NewSheet } from './netlistimport.svelte';
+  import { isNarrow } from './narrow';
   import NetlistSource from './NetlistSource.svelte';
   import NetlistText from './NetlistText.svelte';
   import Remarks from './Remarks.svelte';
@@ -43,7 +43,6 @@
     ['text', 'Netlist'],
   ] as const;
   let picked = $state<'drawing' | 'text'>();
-  const isNarrow = new MediaQuery('width < 760px');
   const canDraw = $derived(!isNarrow.current && netlist.drawn.parts.length > 0);
   /** A circuit that the designer opened in the drawing is drawn, whatever its size. */
   const isLarge = $derived(

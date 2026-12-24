@@ -9,6 +9,7 @@
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
@@ -24,6 +25,7 @@
     inWords,
     markOf,
     nodeName,
+    nodeRowId,
     setByOptions,
     type FieldOffer,
     type FieldView,
@@ -33,6 +35,7 @@
   } from './filerows';
   import { NO_VALUES, type FileValues } from './filevalues';
   import { escapeHtml, htmlPlain, qLabel } from './labels';
+  import { isNarrow } from './narrow';
   import PartForm, { type PartField } from './PartForm.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
   import Requirements from './Requirements.svelte';
@@ -97,8 +100,9 @@
   async function focusField(id: string): Promise<void> {
     await tick();
     const field = element('data-field', id);
-    if (field) field.focus();
-    else onGo(id);
+    field?.focus();
+    // A field that is not there leads to its row, and the row of a field can be off the canvas.
+    if (!field || document.activeElement !== field) onGo(id);
   }
   /** Goes back to the button that opened what is closed now, or to `Undo` where the button is gone. */
   async function focusOpener(id: string): Promise<void> {
@@ -115,6 +119,27 @@
     if (refused === undefined && sheetFile.at(host.counted!.file, path.slice(0, 3)) === undefined)
       void focusOpener(idOf(path.slice(0, 3)));
     return refused;
+  }
+
+  // ── The canvas
+  const VIEWS = [
+    ['rows', 'Rows'],
+    ['canvas', 'Canvas'],
+  ] as const;
+  const isOnCanvas = $derived(host.canvas.view === 'canvas' && !isNarrow.current);
+  const isPicked = (id: string): boolean => isOnCanvas && host.canvas.row === id;
+  /** Shows a row under the canvas. After a key, the cursor goes to its first field, one that is left to
+   *  set before the others. */
+  async function openRow(id: string, byKey: boolean): Promise<void> {
+    host.canvas.row = id;
+    await tick();
+    const row = element('data-row', id);
+    row?.scrollIntoView({ block: 'nearest' });
+    if (!byKey || !row) return;
+    const fields = [...row.querySelectorAll<HTMLElement>('[data-field]')];
+    const left = new Set(rows.left.map(({ to }) => to));
+    const first = fields.find((f) => left.has(f.dataset.field!)) ?? fields[0];
+    (first ?? row.querySelector('button'))?.focus();
   }
 
   /** Puts a name into the line that has the cursor, or opens the form of what has this name. */
@@ -242,16 +267,18 @@
 
   function removePart(path: Path): void {
     close();
+    host.canvas.row = undefined;
     make(sheetFile.remove(file, path));
   }
 
-  const nodeId = (name: string): string => `node.${name}`;
   const renameNode =
     (from: string) =>
     (_key: string, to: string): string | undefined => {
       const refused = make(sheetFile.rename(file, 'node', from, nodeOf(to)));
-      if (refused === undefined) editing = nodeId(to);
-      return refused;
+      if (refused !== undefined) return refused;
+      if (isPicked(nodeRowId(from))) host.canvas.row = nodeRowId(to);
+      editing = nodeRowId(to);
+      return undefined;
     };
 
   /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
@@ -352,7 +379,7 @@
 
 {#snippet transistor(row: TransistorRow)}
   {@const id = idOf(row.path)}
-  <div class="row trow" data-row={id}>
+  <div class="row trow" data-row={id} data-is-picked={isPicked(id) || undefined}>
     {@render nameButton(id, escapeHtml(row.name), row.circuit, `${row.name}.`)}
     <span class="length"
       ><span class="narrow">L</span>
@@ -463,7 +490,8 @@
 
 {#snippet outsideRow(row: OutsideRow)}
   {@const id = `outside.${idOf(row.path)}`}
-  <div class="row orow" data-row={idOf(row.path.slice(0, 2))}>
+  {@const rowId = idOf(row.path.slice(0, 2))}
+  <div class="row orow" data-row={rowId} data-is-picked={isPicked(rowId) || undefined}>
     <span class="what">
       {#if row.wordPath || row.part}
         {@render nameButton(
@@ -535,8 +563,17 @@
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
 
-  <div class="right">
+  <div class="right" class:canvas={isOnCanvas} data-parts>
     <div class="tools">
+      {#if !isNarrow.current}
+        <div class="seg" role="group" aria-label="Show">
+          {#each VIEWS as [view, label] (view)}<button
+              type="button"
+              aria-pressed={host.canvas.view === view}
+              onclick={() => (host.canvas.view = view)}>{label}</button
+            >{/each}
+        </div>
+      {/if}
       <button
         type="button"
         class="btn"
@@ -545,6 +582,19 @@
         onclick={() => host.undo()}>Undo</button
       >
     </div>
+    {#if isOnCanvas}
+      <div class="drawing">
+        <Canvas
+          bind:show={host.canvas.show}
+          openRow={host.canvas.row}
+          drawings={host.canvas.drawings}
+          counted={host.counted!}
+          {rows}
+          {values}
+          onOpen={openRow}
+        />
+      </div>
+    {/if}
     <section aria-label="Transistors">
       <h3>
         <span>Transistors {@render tableError?.('transistors')}</span>
@@ -614,10 +664,10 @@
       <section aria-label="Nodes">
         <h3><span>Nodes {@render tableError?.('nodes')}</span></h3>
         {#each rows.nodes as row (row.name)}
-          {@const id = nodeId(row.name)}
+          {@const id = nodeRowId(row.name)}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
           {@const value = valueFor(nodeVoltageName(row.name))}
-          <div class="row nrow" data-row={id}>
+          <div class="row nrow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
@@ -665,7 +715,7 @@
         </h3>
         {#each rows.components as row (idOf(row.path))}
           {@const id = idOf(row.path)}
-          <div class="row crow" data-row={id}>
+          <div class="row crow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove', row.name)}
             {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
               >{/if}
@@ -718,7 +768,8 @@
       <section aria-label="Blocks">
         <h3>Blocks</h3>
         {#each rows.blocks as row (idOf(row.path))}
-          <div class="row brow" data-row={idOf(row.path)}>
+          {@const id = idOf(row.path)}
+          <div class="row brow" data-row={id} data-is-picked={isPicked(id) || undefined}>
             <span class="what"
               ><span class="name plain">{row.name}</span>
               <span class="ends">{[row.sheet, row.ports].filter(Boolean).join(', ')}</span></span
@@ -794,9 +845,26 @@
   }
   .tools {
     display: flex;
-    justify-content: flex-end;
     gap: var(--s-2);
     margin-bottom: var(--s-3);
+  }
+  .tools > .btn {
+    margin-left: auto;
+  }
+  .drawing {
+    min-width: 0;
+    margin-bottom: var(--s-3);
+  }
+  /* Under the canvas stands only the row of the part that was clicked. A transistor comes with those that
+     it shares its sizes with. */
+  .canvas h3,
+  .canvas section:not(:has([data-is-picked])),
+  .canvas .group:not(:has([data-is-picked])),
+  .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+    display: none;
+  }
+  .canvas [data-is-picked] {
+    background: var(--accent-tint);
   }
   .link {
     padding: 0;

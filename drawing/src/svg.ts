@@ -4,12 +4,12 @@
 import type { Drawing } from '.';
 import type { Line } from './route';
 import { SHAPES, transformOf } from './shapes';
-import { SPACE, isTied, longOf, textsOf, type PlacedPart } from './symbols';
+import { SPACE, areaOf, isTied, longOf, textsOf, type Area, type PlacedPart } from './symbols';
 
 /** The height of the letters, and of the smaller ones for the model and the nodes of a box and for the body
  *  of a transistor, in steps of the grid. */
 const TEXT = 1.35;
-const SMALL = 1.2;
+const SMALL = 1.25;
 /** How wide the jump of one line over another is, to each side. */
 const JUMP = 0.5;
 
@@ -47,11 +47,17 @@ function text(
 const round = (x: number): number => Math.round(x * 100) / 100;
 const disc = (x: number, y: number): string => `<circle cx="${x}" cy="${y}" r=".28" ${FILLED}/>`;
 
+/** The area of a part or of the name of a node, which shows nothing. A page can point at it, or fill it. */
+const area = ({ x1, x2, y1, y2 }: Area): string =>
+  `<rect data-area="" x="${round(x1)}" y="${round(y1)}" width="${round(x2 - x1)}" ` +
+  `height="${round(y2 - y1)}" rx=".5" stroke="none"/>`;
+
 /** A part with its name, in a group that names it, so that a page can find it. */
 function partOf(p: PlacedPart): string {
   const { part, x, y, side, turned, shape } = p;
   const name = ('label' in part && part.label) || part.name;
-  const group = (inside: string): string => `<g data-part="${escaped(part.name)}">${inside}</g>`;
+  const group = (inside: string): string =>
+    `<g data-part="${escaped(part.name)}">${area(areaOf(p))}${inside}</g>`;
   if (shape) {
     const { w, h, pins } = shape;
     const line = ('terminals' in part ? part : part.box)?.text;
@@ -116,8 +122,13 @@ export function svgOf(d: Drawing, step = 10): string {
   };
   const nodes = new Set([...d.lines, ...d.rails].map(({ node }) => node));
   /** The name of a node, in a group that names it. */
-  const label = (node: string, x: number, y: number, anchor: Anchor, room = 0): string =>
-    `<g data-node="${escaped(node)}">${text(x, y, node, anchor, undefined, room > 0)}</g>`;
+  const label = (node: string, x: number, y: number, anchor: Anchor, room = 0): string => {
+    const x1 = anchor === 'start' ? x : x - longOf(node, room);
+    const x2 = x1 + longOf(node, room);
+    const around = area({ x1: x1 - 0.4, x2: x2 + 0.4, y1: y - 0.8, y2: y + 0.8 });
+    const name = text(x, y, node, anchor, undefined, room > 0);
+    return `<g data-node="${escaped(node)}">${around}${name}</g>`;
+  };
   const roomOf = (node: string): number | undefined => d.rooms?.[node];
   const labels = [
     ...d.rails.map(({ node, side, x1, y }) =>

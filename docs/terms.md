@@ -54,6 +54,13 @@ A block is a child sheet that a sheet composes. The child is embedded or is a re
 library sheet. The sheet file writes it as one entry of `blocks`, and a parent reads its values as
 `name__key`. See [Composition](sheet-format.md#composition).
 
+## Canvas
+
+The canvas is the drawing of the circuit of a sheet in its Design tab. The app makes it from the
+connections, and a click on a part opens the row of that part. The switch `Rows | Canvas` shows it
+in place of the rows. See
+[The canvas of a sheet with a circuit](ui.md#the-canvas-of-a-sheet-with-a-circuit).
+
 ## Cause
 
 A cause is the reason that an item failed. The causes form a closed list of eleven, and each has a
