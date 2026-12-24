@@ -46,6 +46,8 @@ import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
+  asStated,
+  withPointsRead,
   withSearches,
   withTableSelectors,
   type Asked,
@@ -292,7 +294,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
-  const file = !isLine(sheet) && sheet.fromFile ? sheet : undefined;
+  const file = !isLine(sheet) && sheet.fromFile ? asStated(sheet) : undefined;
   const imposed = Object.keys(options.imposed ?? {});
   let byImposed = GATES.get(graph);
   if (!byImposed) GATES.set(graph, (byImposed = new Map()));
@@ -300,10 +302,12 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   let gates = byImposed.get(key);
   if (!gates) {
     const count = file && countedIn(file);
+    // What the lines leave out goes first, because it can be the reason for what the count finds.
+    const findings = [...leftOutOf(file), ...(count?.counted.findings ?? [])];
     gates = structureGates(graph, {
       imposed,
       ...(count && {
-        counted: { ...count.counted, refused: tree.refused },
+        counted: { ...count.counted, findings, refused: tree.refused },
         without: new Map([...(count.without ?? []), ...openCapacitances(tree)]),
       }),
       duplicates: (path) => {
@@ -331,6 +335,16 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const problems = [...top.problems, ...wiring];
   return { ...gates, levels: new Map(gates.levels).set('', { ...top, problems }) };
 }
+
+/** What the lines of a sheet file leave out, as findings. The values of the result are those of the lines and
+ *  not of the design, so they give no verdict. */
+const leftOutOf = (file?: LinedSheet): StructureFinding[] =>
+  (file?.leftOut ?? []).map(({ location, message }) => ({
+    why: 'file',
+    names: location ? [location] : [],
+    relations: [],
+    message,
+  }));
 
 const GATES = new WeakMap<CircuitGraph, Map<string, StructureGates>>();
 
@@ -461,7 +475,11 @@ export function evaluateLines(
   // the sign of the table it is bound to.
   const own = withTableSelectors(polar.doc, table, resolveDevice);
   // The wiring of a sheet from a file says what is searched for (withSearches).
-  const doc = withSearches({ doc: own, table, resolveDevice });
+  const doc = withSearches({
+    doc: withPointsRead(own, Object.keys(opts.imposed ?? {})),
+    table,
+    resolveDevice,
+  });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and
@@ -1104,8 +1122,24 @@ function runRangeEnd(
           rangeEndCause(held.doc, rangeEnd.name, param, other, values),
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
+      const unit = held.doc.params.find((p) => p.name === param)?.unit;
+      // A sheet file claims the design point as a point of its range. An end that it leaves out is at the
+      // design point, so there the other end is the wrong one, whatever the order of the two.
+      const value = base.values[param];
+      const reversed = lo > hi && value !== lo && value !== hi;
+      if (held.doc.fromFile && !reversed && (value < lo || value > hi)) {
+        const message = `the operating range of ${param} does not hold its value, ${quantityText(value, unit)}`;
+        return unanswered(`range end "${rangeEnd.name}": ${message}`, {
+          kind: 'not-determined',
+          data: {
+            why: 'operating-range',
+            names: [rangeEnd.name],
+            message,
+            outside: { param, ...(unit ? { unit } : {}), value },
+          },
+        });
+      }
       if (lo > hi) {
-        const unit = held.doc.params.find((p) => p.name === param)?.unit;
         const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',

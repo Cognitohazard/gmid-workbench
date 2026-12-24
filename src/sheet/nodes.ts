@@ -527,8 +527,6 @@ function elementProblems(ctx: LintContext): void {
 function unsupportedProblems(ctx: LintContext): void {
   for (const { name, nodes } of ctx.doc.unsupported ?? []) {
     const where = `part "${name}"`;
-    if (ctx.elementNames.has(name)) ctx.err(`${where}: the name is used twice`, 'elements');
-    ctx.elementNames.add(name);
     for (const w of Object.values(nodes))
       if (!ctx.badWire(w, where, 'elements')) ctx.touch(w, where);
   }

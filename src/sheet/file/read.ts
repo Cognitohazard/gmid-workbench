@@ -13,6 +13,7 @@ import type { QAWarning } from '../../types';
 import {
   isDrainOnSource,
   wiredDiode,
+  type LeftOut,
   type LineEntry,
   type LinedBlock,
   type LinedSheet,
@@ -688,8 +689,15 @@ export function readSheet(raw: unknown): FileRead {
     return refused(`The sheet is not in format version ${FILE_VERSION}.`, ['formatVersion']);
   const checked = check(raw);
   const { findings } = checked;
-  return { file: raw as unknown as FileSheet, ...linesOfFile(checked), findings };
+  const { lines, notYet, notInFile } = linesOfFile(checked);
+  const file = raw as unknown as FileSheet;
+  return { file, lines: withLeftOut(lines, [...findings, ...notYet]), findings, notYet, notInFile };
 }
+
+const withLeftOut = (lines: LinedSheet, said: readonly LeftOut[]): LinedSheet => {
+  const leftOut = said.map(({ location, message }) => ({ location, message }));
+  return leftOut.length ? { ...lines, leftOut } : lines;
+};
 
 /** The lines of a sheet as a part of the sheet that uses it as a block. The second copies in it have no
  *  sheet yet (withCopies), because only the whole circuit says where the first ones stand. */
@@ -701,12 +709,17 @@ export function readText(source: string): FileRead {
   const parsed = parseText(source);
   if ('problem' in parsed)
     return refused(`${parsed.problem} See line ${parsed.at.line} of the file.`);
-  const { findings, ...sheet } = readSheet(parsed.value);
+  const { findings, lines, ...sheet } = readSheet(parsed.value);
   const twice = parsed.twice.flatMap((path) => {
     const key = String(path.at(-1));
     return refused(`The key ${key} is written twice. Keep one of the two.`, path).findings;
   });
-  return { ...sheet, findings: [...findings, ...twice] };
+  const all = [...findings, ...twice];
+  return {
+    ...sheet,
+    ...(lines ? { lines: withLeftOut(lines, [...all, ...sheet.notYet]) } : {}),
+    findings: all,
+  };
 }
 
 /** The index of the entry with a name in a list of a file, or -1. */

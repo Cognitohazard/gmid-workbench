@@ -44,6 +44,7 @@ import {
   asLines,
   assignments,
   belowOf,
+  inNamesOfSheet,
   isLine,
   isUnsupported,
   leastHeadroomsOf,
@@ -56,7 +57,7 @@ import {
   type TransistorLine,
 } from './lines';
 import { expressionSites } from './sites';
-import { partsOf, reach, treeOf, type NameMeaning, type SheetTree } from './structure';
+import { partsOf, reach, sheetOf, treeOf, type NameMeaning, type SheetTree } from './structure';
 import { expressionProblem, problemAt, unitsNotChecked } from './units';
 import { widthsNotChecked } from './widths';
 import { fallbacksBehind } from './calculated';
@@ -493,7 +494,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     // about, and withheld on what it reads otherwise.
     const about = res.structure?.find((q) => q.relations.includes(e.name));
     calculated.set(e.name, () =>
-      isBelow ||
+      (isBelow && !res.structure?.length) ||
       (sheetWritten?.status === 'failed' &&
         sheetWritten.cause.kind === 'not-determined' &&
         sheetWritten.cause.data.structure)
@@ -741,7 +742,12 @@ function readerOf(
       : i.status === 'withheld' && i.on[0]
         ? i.on[0]
         : { kind: i.kind, path: i.path, name: i.name, cause: 'cannot-evaluate' };
-  const undeclared = (expr: string): string | undefined => namesOf(expr).find((n) => !declared(n));
+  // The line of a transistor in a sheet file is in the names of that sheet, not in those of its table.
+  const around = isLine(sheet) && inNamesOfSheet(sheet) ? sheetOf(path.slice(0, -1)) : undefined;
+  const undeclared = (expr: string): string | undefined =>
+    around === undefined
+      ? namesOf(expr).find((n) => !declared(n))
+      : tree.undefinedIn(expr, around)[0];
   const has = (n: string): boolean => Number.isFinite(res.values[n]);
   /** The column that the table of a transistor lacks for the capacitance of a node, and the
    *  transistor. */
@@ -1000,10 +1006,10 @@ function resolveOn(items: readonly Item[], o: WithheldOn, path: string, depth = 
   // A withheld item: what it waits on, resolved in turn, as the parent names it. A chain is
   // followed as far as the list goes, never round a loop.
   if (hit.status === 'withheld' && hit.on[0] && fullName(hit.on[0]) !== name) {
-    // This sheet waits on its own parent, whose items are not in this list.
+    // An item of this sheet waits on the sheet around it, whose items are not in this list.
     const [on] = hit.on;
     const isNamed = fromOf(on) !== undefined;
-    if (ownSheet(hit) && on.frame === 'parent' && !isNamed) return on;
+    if (!hit.path.length && on.frame === 'parent' && !isNamed) return on;
     const { frame: _frame, inputs: _inputs, ...next } = on as WithheldOn & { inputs?: unknown };
     if (depth >= items.length) return on;
     return resolveOn(items, isNamed ? on : (next as WithheldOn), path, depth + 1);
@@ -1226,6 +1232,11 @@ function deviceCause(
           ? { reason, given, ...reading.notDefined(undeclared) }
           : { name: s.given, reason, ...reading.evidence([expression]), given },
     };
+  }
+  if (s?.given !== undefined && s.unread) {
+    const given = { quantity: s.given, expression: '' };
+    const data = { why: 'not-finite', name: s.given, reason, given, notFinite: s.unread } as const;
+    return { kind: 'cannot-evaluate', data };
   }
   return { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'givens', reason } };
 }

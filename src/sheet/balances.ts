@@ -56,7 +56,8 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
 export type SourceValue = (source: FlatElement) => number | undefined;
 
 /** Whether a component carries a current either way, as the rest of the circuit asks. */
-const eitherWay = (c: NodeCurrent): boolean => 'element' in c && c.element.element.kind !== 'I';
+export const eitherWay = (c: NodeCurrent): boolean =>
+  'element' in c && c.element.element.kind !== 'I';
 
 /** Whether the currents of a node can only bring current there, or only take it, or give none. A current
  *  source flows the way that the sign of its value gives. */
@@ -70,8 +71,11 @@ export function flowsOneWay(currents: readonly NodeCurrent[], currentOf: SourceV
 /** The nodes that no source holds and where the transistors and current sources can only bring current,
  *  or only take it, or give none. Nodes that a resistor or a voltage source joins count as one node,
  *  because these carry a current either way. Each comes with all nodes that are joined to it. */
-function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, readonly string[]> {
-  const currents = currentsAt(flat);
+function oneWayNodes(
+  flat: FlatCircuit,
+  currents: ReadonlyMap<string, readonly NodeCurrent[]>,
+  currentOf: SourceValue,
+): Map<string, readonly string[]> {
   const joined = new Map(
     [...currents.keys(), ...portsOf(flat.sheets[0])].map((w) => [w, new Set([w])]),
   );
@@ -95,18 +99,18 @@ function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, rea
  * A port comes first, and then the end of a chain of resistors. The end of a resistor that joins nothing
  * else feeds itself, such as the rail over a divider, because no current flows there otherwise.
  */
-export function feedsThroughResistors(
+function feedsThroughResistors(
   flat: FlatCircuit,
-  currentOf: SourceValue,
+  currents: ReadonlyMap<string, readonly NodeCurrent[]>,
+  oneWay: ReadonlyMap<string, readonly string[]>,
 ): Map<string, string> {
-  const currents = currentsAt(flat);
   const ports = new Set(portsOf(flat.sheets[0]));
   const taken = new Set(
     flat.devices.flatMap(({ wires }) => wires.flatMap(({ d, g, s }) => [d, g, s])),
   );
   const rank = (w: string): number => (ports.has(w) ? 0 : (currents.get(w)?.length ?? 0));
   const out = new Map<string, string>();
-  for (const [w, nodes] of oneWayNodes(flat, currentOf)) {
+  for (const [w, nodes] of oneWay) {
     const [feed] = nodes
       .filter((x) => nodes.length > 1 && !taken.has(x) && currents.get(x)?.every(eitherWay))
       .sort((a, b) => rank(a) - rank(b));
@@ -136,6 +140,9 @@ export function feedsThroughResistors(
  * can both arrive and leave. Such a port carries no current of its own, because nothing is connected to
  * it. The ports of a block are nodes of the sheet that places it, so none of them is `fed`.
  *
+ * In a sheet file, the node that feeds others through resistors is `fed` too, and the others are
+ * `balanced` (feedsThroughResistors).
+ *
  * `part` is any node with a part that is not supported. The current of the part is not known, so the
  * balance gives no other current, and a source there delivers one that is not known either.
  */
@@ -146,22 +153,28 @@ export function nodeRules(
   flat: FlatCircuit,
   currentOf: SourceValue,
 ): Map<string, { readonly currents: readonly NodeCurrent[]; readonly rule: NodeRule }> {
+  const at = currentsAt(flat);
   const held = new Set([GROUND, ...flat.levels.map(({ wire }) => wire)]);
-  const oneWay = oneWayNodes(flat, currentOf);
+  const oneWay = oneWayNodes(flat, at, currentOf);
   const ports = new Set(portsOf(flat.sheets[0]));
+  // An earlier sheet states each supply as the voltage of a node, so a resistor that leads nowhere in it is
+  // a mistake. A sheet file can leave a supply to find, and then the resistors tell which node it is.
+  const feeds = flat.sheets[0].doc.fromFile
+    ? feedsThroughResistors(flat, at, oneWay)
+    : new Map<string, string>();
   const parts = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
   const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
     if (parts.has(w)) return 'part';
     if (held.has(w)) return 'held';
+    const feed = feeds.get(w);
+    if (feed !== undefined) return feed === w ? 'fed' : 'balanced';
     const nodes = oneWay.get(w);
     // The part can carry on what the other currents bring.
     if (!nodes || nodes.some((x) => parts.has(x))) return 'balanced';
     if (ports.has(w)) return 'fed';
     return currents.every(eitherWay) || nodes.some((x) => ports.has(x)) ? 'balanced' : 'stuck';
   };
-  return new Map(
-    [...currentsAt(flat)].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]),
-  );
+  return new Map([...at].map(([w, currents]) => [w, { currents, rule: ruleOf(w, currents) }]));
 }
 
 /** A node that the circuit does not keep on one side of its known voltages. `source` can take it past
