@@ -100,7 +100,7 @@ const inOrder = (nodes: readonly ReadNode[]): ReadNode[] =>
     .sort((a, b) => (a.terminals.join() < b.terminals.join() ? -1 : 1));
 
 /** The nodes of a circuit in the same form, each with its name. */
-export function nodesOf({ parts }: Circuit): ReadNode[] {
+function nodesOf({ parts }: Circuit): ReadNode[] {
   const at = new Map<string, string[]>();
   const put = (node: string, terminal: string): void => {
     at.set(node, [...(at.get(node) ?? []), terminal]);
@@ -114,7 +114,7 @@ export function nodesOf({ parts }: Circuit): ReadNode[] {
 }
 
 /** What a reader could take wrongly or not see, one line for each place. */
-export function unclear(d: Drawing): string[] {
+function unclear(d: Drawing): string[] {
   const out: string[] = [];
   const segments = segmentsOf(d);
   const [right, bottom] = [d.left + d.width - 1, d.top + d.height - 1];
@@ -210,7 +210,7 @@ export function touching(d: Drawing): string[] {
 
 /** The body node of each transistor: what the drawing says, or ground and the supply where it says
  *  nothing. */
-export function bodiesOf(d: Drawing): Map<string, string> {
+function bodiesOf(d: Drawing): Map<string, string> {
   const supply = d.rails.map((r) => r.node).find((w) => w !== GROUND);
   return new Map(
     d.parts.flatMap(({ part }) =>

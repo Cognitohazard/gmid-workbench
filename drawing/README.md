@@ -1,8 +1,8 @@
 # Circuit drawing
 
-This package draws the schematic of an analog circuit from its connections alone. You give it the parts and the ports. It gives you the place of each part, the line of each node, and the ports and names, on one grid. The same circuit always gives the same drawing.
+This package draws the schematic of an analog circuit from its connections alone. You give it the parts and the ports. It gives you the place of each part, the line of each node, and the ports and names, on one grid. The same list of parts and ports always gives the same drawing.
 
-It is pure TypeScript with no dependency, so it runs in a browser and in Node.
+It is pure TypeScript with no dependency. Bundle it with your program, for example with esbuild or Vite, because its files import each other without an extension. The bundle runs in a browser and in Node.
 
 ## Input
 

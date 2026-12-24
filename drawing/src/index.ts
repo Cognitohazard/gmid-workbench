@@ -1,5 +1,5 @@
 // A circuit drawn from its connections: the place of each part, the lines of each node, and the dots,
-// ports, rails and names, on one grid. The same circuit always gives the same drawing. Pure; zero DOM.
+// ports, rails and names, on one grid. The same list of parts always gives the same drawing. Pure; zero DOM.
 
 import { circuitToDraw } from './circuit';
 import { keepPlaces, type Kept, type Placed } from './keep';
