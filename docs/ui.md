@@ -1355,13 +1355,15 @@ in force. The reason stays under the field until your next entry (`markInvalid` 
 
 A typed value that lies outside the table of a transistor has the same red field, and it stays as
 typed. The message under it gives the value and the range of the table, for example `L is 0.5 m. The
-table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). It takes the width of the column of its
+table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). A unit that both ends have is written once,
+as in `1 to 4 µm`. The message takes the width of the column of its
 field, and at 400 px the full width of the row. A length that only lacks its prefix also has a button
 with the correction, `use 0.5 µm`. The tool never applies a correction by itself. The message at the
 field is the one place that gives this reason. The banner, `why` and the corner of the design point
 leave it out, and a check that waits only on such a value reads `not calculated` with no sentence. The lengths and the voltages of a table are fixed. The range of
-gm/ID follows from the length and the voltages of the transistor, so its message says `At this bias
-the table has`.
+gm/ID or V\* follows from the length, and the voltages can narrow it. So its message says `At this L the
+table has`, or `At this bias the table has` where the voltages are known. Where the length itself is
+outside the table, only the length has a message.
 
 A control that you cannot use stays in its place, with its label, and stays in the tab order
 (`disabled.ts`). Its reason shows in one line under it (`.why-disabled`). In a dense row, the reason

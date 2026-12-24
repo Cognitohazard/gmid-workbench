@@ -246,7 +246,7 @@
   import Equation from './Equation.svelte';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { inWords, openEntries, type Known } from './filerows';
+  import { inWords, isTypedStill, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -1227,7 +1227,11 @@
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(
     (homeRun?.result ? typedOutside(rr.doc, homeRun.result) : []).filter(
-      (o) => o.path.length || cfg.params.some((p) => p.name === o.param && p.value === o.value),
+      (o) =>
+        o.path.length ||
+        (file
+          ? isTypedStill(file, o)
+          : cfg.params.some((p) => p.name === o.param && p.value === o.value)),
     ),
   );
   /** The table of a transistor of a sheet file at the condition on the screen. One that names no device

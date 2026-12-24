@@ -5,6 +5,7 @@ import type { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
+import { inWords } from './filerows';
 import { ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
 import { htmlPlain } from './labels';
 
@@ -455,5 +456,39 @@ describe('a sheet file with something missing', () => {
       'L is 0.5 m. The table has 180 nm to 2 µm.',
       'use 0.5 µm',
     ]);
+  });
+
+  it('names a number typed in a transistor that its table does not reach', () => {
+    const typed = (sizes: object) => {
+      const M1 = { ...wired('M1', 'n', 'x inp tail gnd'), ...sizes };
+      const { rows } = shown(ota({ transistors: [M1, ...ota().transistors!.slice(1)] }));
+      return rows.toCorrect.map((item) => {
+        const { html, fixes } = rows.messages.get(item.to)!;
+        const said = [inWords(item), html, ...fixes.map((f) => f.html)];
+        return said.map((x) => withSpaces(htmlPlain(x)));
+      });
+    };
+    const outside = [
+      { L: 5e-7, gm_id: 45 },
+      { L: 5e-7, vstar: 0.02 },
+      { L: 0.5, gm_id: 45 },
+    ];
+    expect(outside.flatMap(typed)).toMatchInlineSnapshot(`
+      [
+        [
+          "gm/ID of M1",
+          "gm/ID is 45 1/V. At this L the table has 2.586 to 29.74 1/V.",
+        ],
+        [
+          "V* of M1",
+          "V* is 20 mV. At this L the table has 67.25 to 773.4 mV.",
+        ],
+        [
+          "L of M1",
+          "L is 0.5 m. The table has 180 nm to 2 µm.",
+          "use 0.5 µm",
+        ],
+      ]
+    `);
   });
 });

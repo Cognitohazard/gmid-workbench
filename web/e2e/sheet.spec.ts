@@ -2694,7 +2694,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await expect(sp.locator('.sbindrow .bind')).toHaveCount(0);
   // The field says what was typed and what the table holds.
   const reason = sp.locator('[data-outside="V_ds"]');
-  await expect(reason).toHaveText('VDS is 1.5\u00a0V. The table has 0\u00a0V to 1.2\u00a0V.');
+  await expect(reason).toHaveText('VDS is 1.5\u00a0V. The table has 0 to 1.2\u00a0V.');
   // What reads the device is shown as withheld, not as a number from another bias.
   // The values sit behind their own disclosure.
   await sheetTab(sp, 'details');

@@ -221,7 +221,7 @@ test('a value outside the new tables is one to correct; a missing polarity leave
     await expect(row.locator('input.num')).toHaveAttribute('aria-invalid', 'true');
     await expect(row.locator('input.num')).toHaveValue('500 n');
     await expect(sp.locator(`[data-outside="${p}"]`)).toHaveText(
-      'L is 500\u00a0nm. The table has 1\u00a0µm to 4\u00a0µm.',
+      'L is 500\u00a0nm. The table has 1 to 4\u00a0µm.',
     );
   }
   // The two blocks name the counterpart that is not loaded, and the sheet cannot be decided.
