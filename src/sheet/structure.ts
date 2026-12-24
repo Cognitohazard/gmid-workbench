@@ -1624,9 +1624,9 @@ function analyse(b: Builder): Analysed {
 /**
  * Turns solved relations that are assignments into relations that determine their params: the param
  * stands alone on one side, and nothing on the other side depends on it without a search. Such a value
- * is calculated, and nothing searches for it. Of assignments that read each other, the ones that leave
- * the fewest params to search are turned. A relation that a corner check holds stays a search. Whether
- * it turned any.
+ * is calculated, and nothing searches for it. Assignments that read each other stay searches, because
+ * a choice of one of them could miss the solution that a search of the other finds. A relation that a
+ * corner check holds stays a search too. Whether it turned any.
  */
 function calculate(b: Builder, { sets }: Analysed): boolean {
   const { reads } = forward(b.relations);
@@ -1644,21 +1644,15 @@ function calculate(b: Builder, { sets }: Analysed): boolean {
         .find((v) => !v.unplaced.length && !reach(v.ids, (x) => reads.get(x)).has(id));
       if (value) found.set(id, value);
     }
-  // Each value that is still in a ring of such values, in document order.
+  // Values that read one another are found together, each by its own search.
   const edges = new Map(
-    [...found].map(([id, { ids }]) => [id, [...reach(ids, (v) => reads.get(v))]]),
+    [...found].map(([id, { ids }]) => [
+      id,
+      [...reach(ids, (v) => reads.get(v))].filter((v) => found.has(v)),
+    ]),
   );
-  const ringed = (ids: readonly string[]): string[] => {
-    const own = new Set(ids);
-    const within = new Map(ids.map((id) => [id, edges.get(id)!.filter((v) => own.has(v))]));
-    const rings = new Set(tarjan(ids, within).flatMap((ring) => (ring.length > 1 ? ring : [])));
-    return ids.filter((id) => rings.has(id));
-  };
-  for (let left = ringed([...found.keys()]); left.length; left = ringed([...found.keys()])) {
-    const without = (id: string): number => ringed(left.filter((v) => v !== id)).length;
-    const searched = left.reduce((best, id) => (without(id) < without(best) ? id : best));
-    found.delete(searched);
-  }
+  for (const ring of tarjan([...found.keys()], edges))
+    if (ring.length > 1) for (const id of ring) found.delete(id);
   for (const [id, value] of found) {
     const at = relations.get(`c:${id.slice('p:'.length)}`) as number;
     b.relations[at] = {
