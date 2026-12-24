@@ -95,6 +95,20 @@ describe('a statement that is missing', () => {
     expect(countOf({ ...ota, imposed }).left).toEqual(['imposed/vinp']);
   });
 
+  it('is the voltage of the supply, whatever else could set it', () => {
+    const { vdd: _, ...imposed } = ota.imposed!;
+    const open = { value: undefined, range: { min: 1e-6, max: 1e-4 } };
+    for (const required of [ota.required!, { ...ota.required, 'in.gm': 1e-3 }]) {
+      const file = withKeys({ ...ota, imposed, required }, 'params', 'I_tail', open);
+      expect(countOf(file)).toEqual({ ...RIGHT, left: ['imposed/vdd'] });
+    }
+    // Two statements on one diode don't give it.
+    const { tooMany, left } = countOf(
+      withKeys({ ...ota, imposed }, 'transistors', 'ldr', { W: 1e-5 }),
+    );
+    expect([tooMany.length, left]).toEqual([1, ['imposed/vdd']]);
+  });
+
   it('is each empty field of a circuit from a netlist', () => {
     const { file } = sheetFromNetlist(LDO);
     const gmIds = ['M0', 'M1', 'M3', 'M7', 'MP'].map((name) => `transistors/${name}/gm_id`);
@@ -143,6 +157,11 @@ describe('a statement that is one too many', () => {
     expect(countOf(file, { last }).tooMany[0][0]).toBe('transistors/in/gm_id');
   });
 
+  it('is a required gm before the voltage that the feedback loop holds', () => {
+    const file = { ...ota, required: { ...ota.required, 'in.gm': 1e-3 } } as FileSheet;
+    expect(countOf(file).tooMany.map(([first]) => first)).toEqual(['required/in.gm']);
+  });
+
   it('is a current that the others add up to, without the rest of the circuit', () => {
     const typed = ota.transistors!.map((t) => {
       const { W: _, gm_id: __, ...rest } = t as unknown as Record<string, unknown>;
@@ -154,6 +173,49 @@ describe('a statement that is one too many', () => {
       'transistors/inr/id',
       'transistors/tail/id',
     ]);
+  });
+});
+
+describe('ideal sources', () => {
+  /** A pair between three current sources. The last two feed the drains. */
+  const fed = (tail: number | string, half: number | string) => {
+    const between = (name: string, value: number | string, from: string, to: string) => ({
+      name,
+      kind: 'I',
+      between: [from, to],
+      value,
+    });
+    const at = { type: 'n', s: 'tail', b: 'gnd' };
+    return {
+      formatVersion: 3,
+      title: 'pair',
+      ports: ['a', 'b', 'vdd'],
+      imposed: { a: 0.9, b: 0.9, vdd: 1.8 },
+      required: { 'V(x)': 1 },
+      params: [{ name: 'I_half', owner: 'spec', value: 1e-5 }],
+      transistors: [
+        { name: 'M1', ...at, d: 'x', g: 'a', L: 5e-7, gm_id: 12 },
+        { name: 'M2', ...at, d: 'y', g: 'b', placed: 'M1' },
+      ],
+      elements: [
+        between('it', tail, 'tail', 'gnd'),
+        between('i1', half, 'vdd', 'x'),
+        between('i2', half, 'vdd', 'y'),
+      ],
+      equations: [],
+      checks: [],
+    };
+  };
+
+  it('are named where their numbers have to add up', () => {
+    const { tooMany } = countOf(fed(2e-5, 1.2e-5));
+    expect(tooMany.map((conflict) => conflict.sort())).toContainEqual([
+      'elements/i1/value',
+      'elements/i2/value',
+      'elements/it/value',
+    ]);
+    // An expression adds them up by itself.
+    expect(countOf(fed('2*I_half', 'I_half')).tooMany).toEqual([]);
   });
 });
 

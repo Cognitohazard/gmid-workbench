@@ -270,12 +270,16 @@ interface Copy {
   readonly libraryVersion?: string;
   readonly file: FileSheet;
   readonly as: BlockSheet;
+  readonly gatePorts?: readonly string[];
 }
 
 class Conversion {
   readonly file: FileSheet;
   /** The name of the sheet's own transistor. */
   readonly own: string;
+  /** The ports that the old sheet doesn't have. It types the voltage of each one, which the circuit
+   *  gives. Only gates connect to such a node, so something outside the sheet drives it. */
+  readonly gatePorts: string[] = [];
 
   /** The old sheet, with the names that its blocks have in the new format, and without their sheets. */
   private readonly doc: SheetDoc;
@@ -693,6 +697,8 @@ class Conversion {
     const isByGate = (node: string, expr: string): boolean => {
       if (!gates.has(formOf(String(expr)))) return false;
       this.removed({ what: nodeVoltage(node), is: this.say(expr), why: 'circuit' });
+      if (!currentCount(this.tree, node) && !this.lines.ports?.includes(node))
+        this.gatePorts.push(node);
       return true;
     };
     for (const [node, expr] of imposed)
@@ -893,13 +899,14 @@ class Conversion {
       const inReport = this.copy === undefined ? name : `${this.copy}, ${name}`;
       let file: FileSheet;
       let own = ownName(path);
+      let gatePorts: readonly string[] | undefined;
       if (isNew(doc)) file = doc;
       else {
         const stored = embedded ?? (hit && 'doc' in hit ? hit.doc : doc);
-        ({ file, own } = new Conversion(doc, stored, this.run, path, inReport));
+        ({ file, own, gatePorts } = new Conversion(doc, stored, this.run, path, inReport));
       }
       const libraryVersion = embedded || path === undefined ? undefined : versionOf?.(path);
-      copy = { name, text, libraryVersion, file, as: asBlock(file, own) };
+      copy = { name, text, libraryVersion, file, as: asBlock(file, own), gatePorts };
       this.copies.set(name, copy);
     }
     this.blocks.set(block, copy);
@@ -921,11 +928,12 @@ class Conversion {
       else if (!copy || copy.as.params.has(key)) params.push([key, is]);
       else this.removed({ what: `${name}.${key}`, is, why: 'unread' });
     }
+    const open = this.wired ? (copy?.gatePorts ?? []).map((port) => [port, null] as const) : [];
     return only({
       name,
       ref: copy?.name ?? ref,
       device,
-      ports,
+      ports: open.length ? { ...Object.fromEntries(open), ...ports } : ports,
       params: params.length ? Object.fromEntries(params) : undefined,
       simplifications: this.simplifications(block.simplifications),
     });
@@ -1012,7 +1020,7 @@ class Conversion {
       title: doc.title,
       description: doc.description,
       params: some(params),
-      ports: doc.ports,
+      ports: this.gatePorts.length ? [...(doc.ports ?? []), ...this.gatePorts] : doc.ports,
       imposed: names(this.imposed),
       required: names(this.required),
       feedback: this.feedback(),

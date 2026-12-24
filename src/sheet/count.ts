@@ -108,7 +108,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   });
   return {
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left: [...all.specs.map((at) => ({ at, instead: [] })), ...missing],
+    left: [...all.missing.map((at) => ({ at, instead: [] })), ...missing],
     noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
   };
 }
@@ -146,7 +146,7 @@ const keepFirst = ({ list, key }: StatementPlace): number =>
 /** A conflict as the designer sees it, or undefined where no statement can go. */
 function tooManyOf(
   relations: readonly Relation[],
-  { tree, nodes }: Relations,
+  { tree, nodes, regulated }: Relations,
   last: StatementPlace | undefined,
 ): TooMany | undefined {
   const statements = relations.flatMap((r) => r.at ?? []);
@@ -156,11 +156,12 @@ function tooManyOf(
     const line = tree.levels.get(name ? `${sheet}${name}${PATH_SEP}` : sheet)?.line;
     return Object.values(line?.states ?? {}).filter(Boolean).length > 2;
   };
+  const isHeld = ({ sheet, name }: StatementPlace): boolean => !sheet && regulated.has(name);
   // The sheet of a block comes after the one around it.
   const rank = (at: StatementPlace): number =>
     last && isSame(at, last)
       ? -1
-      : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at));
+      : 10 * (at.sheet.split(PATH_SEP).length - 1) + clearFirst(at, isFull(at), isHeld(at));
   return {
     statements: statements.sort((a, b) => rank(a) - rank(b)),
     extra: relations[0].at,
@@ -175,12 +176,13 @@ const isSame = (a: StatementPlace, b: StatementPlace): boolean =>
   a.sheet === b.sheet && a.list === b.list && a.name === b.name && a.key === b.key;
 
 /** Which statement to clear first: a typed current, one of a transistor that states more than two
- *  quantities, and then what the design must reach. A length and the voltage of a source come late,
- *  because a designer seldom gives these up. A value can stay open instead. */
-const clearFirst = ({ list, key }: StatementPlace, isFull: boolean): number => {
-  if (list === 'required') return 2;
+ *  quantities, and then what the design must reach. A length comes late, and so does a voltage that a
+ *  source or a feedback loop holds, because a designer seldom gives these up. A value can stay open
+ *  instead. */
+const clearFirst = ({ list, key }: StatementPlace, isFull: boolean, isHeld: boolean): number => {
+  if (list === 'required') return isHeld ? 5 : 2;
   if (list === 'transistors') return key === 'id' ? 0 : key === 'L' ? 4 : isFull ? 1 : 3;
-  return list === 'imposed' ? 5 : 6;
+  return list === 'imposed' || list === 'elements' ? 5 : 6;
 };
 
 // ---------------------------------------------------------------------------------------------

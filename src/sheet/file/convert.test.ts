@@ -133,6 +133,13 @@ describe('the sheets of the library', () => {
     expect(converted('otas/inverter-based-ota').file!.required).toEqual({ 'V(out)': 'V_out_dc' });
   });
 
+  it('has a port for each gate whose typed voltage the circuit gives', () => {
+    const portsOf = (path: string) => converted(path).file!.ports;
+    expect(portsOf('multistage/flipped-voltage-follower')).toEqual(['vin']);
+    expect(portsOf('multistage/super-source-follower')).toEqual(['vin']);
+    expect(portsOf('multistage/two-stage-cascode-comp-ota')).toEqual(['vinp', 'vinn', 'vcas']);
+  });
+
   it('puts the second placement of a pair on a line of its own', () => {
     const { transistors } = converted('applications/strongarm-comparator').file!;
     expect(transistors).toContainEqual({
@@ -460,6 +467,13 @@ describe('the sheets of the blocks', () => {
       ['a.ref.W', undefined],
       ['a.ref.W', 'a.ref.W'],
     ]);
+  });
+
+  it('leave a port open that the old sheet of the block does not have', () => {
+    const cascode = { name: 'ota', ref: 'multistage/two-stage-cascode-comp-ota' };
+    const ports = { vinp: 'vdd', vinn: 'vdd' };
+    const { file } = convert(old({ blocks: [{ ...cascode, ports }] }), { library: REFS });
+    expect(file!.blocks![0].ports).toEqual({ ...ports, vcas: null });
   });
 
   it('are still to find where neither the block nor the library has one', () => {

@@ -3,7 +3,7 @@
 // them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
-import { nodeOfName } from '../expr';
+import { nodeOfName, nodeVoltageName } from '../expr';
 import { nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
 import {
@@ -38,7 +38,7 @@ import { nodeId } from './voltages';
 
 /** A place in a sheet where a statement stands, or where one can stand. */
 export interface StatementPlace extends LineEntry {
-  readonly list: 'params' | 'transistors' | 'blocks' | 'imposed' | 'required';
+  readonly list: 'params' | 'transistors' | 'elements' | 'blocks' | 'imposed' | 'required';
 }
 
 /** An expression, with the unknown that each name in it stands for. */
@@ -129,8 +129,9 @@ export class Relations {
   readonly known: Relation[] = [];
   /** The open choices, each with the level of its sheet. */
   readonly open: { readonly id: string; readonly p: LinedVar; readonly lv: Level }[] = [];
-  /** Where each spec without a value gets one. */
-  readonly specs: StatementPlace[] = [];
+  /** What is still to set in any case: each spec without a value, and each node that is fed from outside
+   *  and that no statement names. */
+  readonly missing: StatementPlace[] = [];
   /** The values with a number. */
   readonly fixed = new Set<string>();
   /** The values that are an operating point: a length, a gm/ID or a voltage. */
@@ -139,6 +140,8 @@ export class Relations {
   readonly nodes = new Map<string, CircuitNode>();
   /** The nodes that a loop outside the sheet drives. */
   readonly driven: ReadonlySet<string>;
+  /** The left sides of `required` that give the voltage which such a loop holds. */
+  readonly regulated: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
   readonly placed = new Map<Level, DeviceNodes>();
   readonly tree: SheetTree;
@@ -147,6 +150,9 @@ export class Relations {
   constructor(sheet: LinedSheet) {
     this.tree = treeOf(sheet);
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
+    this.regulated = new Set(
+      Object.keys(sheet.feedback ?? {}).map((node) => nodeVoltageName(node)),
+    );
     const levels = [...this.tree.levels.values()];
     for (const lv of levels) this.values(lv);
     for (const lv of levels) if (!isLine(lv.at)) this.required(lv, lv.at);
@@ -242,7 +248,7 @@ export class Relations {
       else if (p.open && p.role !== 'spec') this.open.push({ id, p, lv });
       else {
         // The tool looks for no spec, so one without a value is still to set in any case.
-        if (p.open) this.specs.push(placeOfValue(lv, p));
+        if (p.open) this.missing.push(placeOfValue(lv, p));
         else this.fixed.add(id);
         // A choice can stay open in place of its number, and a spec can't.
         const at = p.role === 'spec' ? undefined : own;
@@ -319,6 +325,19 @@ export class Relations {
         if (i) this.current(device.at, device.line, of);
       });
     }
+    // No law gives the voltage of a node that is fed from outside, so a statement has to name it.
+    const read = new Set(this.laws.flatMap(({ reads }) => reads));
+    const named = new Set([...this.statements, ...this.known].flatMap(({ reads }) => reads));
+    // An older sheet can state it as the voltage of a transistor.
+    for (const { line, wires } of flat.devices)
+      if (line.states.vds || line.states.vsb)
+        for (const { d, s, b } of wires) for (const w of [d, s, b]) named.add(nodeId(w));
+    for (const [w, { kind, sheet, name }] of this.nodes) {
+      const id = nodeId(w);
+      if (kind !== 'fed' || !read.has(id) || named.has(id)) continue;
+      this.missing.push({ sheet, list: 'imposed', name });
+      this.laws.push({ id: `s:${w}`, reads: [id] });
+    }
   }
 
   /** The law of a component. A capacitor has none here, because it carries no direct current. */
@@ -327,14 +346,25 @@ export class Relations {
     const id = componentId(e);
     const value = String(element.value);
     const { reads, form, said } = this.read(value, sheet.at.path);
+    const { path } = sheet.at;
+    const at: StatementPlace | undefined =
+      typeof element.value === 'number'
+        ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
+        : undefined;
     const across = add(voltage(from), voltage(to), -1);
     if (idle) this.laws.push({ id, reads: ends(from, to), form: across });
     else if (element.kind === 'R')
-      this.laws.push({ id, reads: [id, ...ends(from, to), ...reads], said: [said], gives: [id] });
+      this.laws.push({
+        id,
+        reads: [id, ...ends(from, to), ...reads],
+        said: [said],
+        gives: [id],
+        at,
+      });
     else if (element.kind === 'V') {
       const sum = add(across, form, -1);
-      this.laws.push({ id, reads: [...ends(from, to), ...reads], form: sum, said: [said] });
-    } else if (element.kind === 'I') this.laws.push({ id, ...this.is(id, value, sheet.at.path) });
+      this.laws.push({ id, reads: [...ends(from, to), ...reads], form: sum, said: [said], at });
+    } else if (element.kind === 'I') this.laws.push({ id, ...this.is(id, value, path), at });
   }
 
   /** The table of a transistor, which gives its current at its size and its voltages. */
