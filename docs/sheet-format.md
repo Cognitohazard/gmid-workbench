@@ -315,6 +315,13 @@ The device carries a warning in two cases:
 A fall of 0.5 % or less gives no warning. A `gm/ID` that falls toward the end of the sweep and never
 passes its peak again gives none either, because leakage does that in a valid table.
 
+Near the largest `gm/ID` of a table, a small change of `gm/ID` is a large change of the width. A device
+sized by `gm_id`, by `vstar`, or by `gm` and `id` carries a warning where 1 % more `gm/ID` makes the
+width more than 15 % larger. For example, `At gm/ID 28, 1 % more gm/ID makes W 33 % larger. Set W and
+ID instead.` In strong and moderate inversion, 1 % more `gm/ID` makes the width 2 to 7 % larger. The
+warning never changes a verdict. A device that carries one of the two warnings about several gate
+voltages does not carry this one.
+
 So legal givens are:
 
 - one operating-point quantity + one size quantity — e.g. `ft` + `id`, the classic
@@ -340,6 +347,41 @@ PSDs `svth`/`svfl`, the flicker corner `fco`, the slope `ef` of the flicker nois
 warning, where the table gives none), the gm/ID `ceiling`,
 and so on — every base and derived quantity the table supports, reported at the **sized
 width** (see [The width contract](#the-width-contract)). Equations and checks read these by name.
+
+### The slopes of gm (`dgm`, `d2gm`)
+
+Two quantities of a transistor tell how its `gm` changes with the gate voltage. A distortion equation
+reads them.
+
+| Name | Meaning | Unit |
+|-|-|-|
+| `dgm` | the slope of `gm` along V_GS, at a fixed length, V_DS and V_SB | S/V |
+| `d2gm` | the slope of `dgm` along V_GS | S/V² |
+
+For a small signal with the peak `A` at the gate, or between the two gates of a pair, the harmonics
+are:
+
+```text
+HD2 = A/4 * M1__dgm/M1__gm                                        one transistor
+HD3 = A^2/24 * abs(M1__d2gm)/M1__gm                               one transistor
+HD3 = A^2/96 * abs(M1__d2gm/M1__gm - 3*(M1__dgm/M1__gm)^2)        a pair with an ideal tail current
+```
+
+These equations hold only the curve of `gm` along V_GS. They leave out the distortion that the body
+effect, `gds` and a large output swing add.
+
+A table needs no column for the slopes. At each stored gate voltage, the tool takes gm/ID there and at
+the stored gate voltages nearest to 25 mV on each side. A parabola through the three points gives the
+slopes. Between the stored points, `dgm/gm` and `d2gm/gm` are read on the same smooth curve as gm/ID.
+If a table has a column named `dgm` or `d2gm`, the tool reads that column.
+
+- Too close to an end of the V_GS sweep, there is no stored point on one side. The slopes then have no
+  number, and what reads one says which table ends where.
+- A V_GS step above 50 mV is too wide for the slopes. The run then gives one warning for that table. It
+  names the step and what reads a slope.
+
+The name `gm2` is free for a value or an equation of the sheet, such as the `gm` of a second
+transistor. If an expression reads `M1__gm2`, the message names `dgm`.
 
 ### The operating point (`vds`, `vsb`)
 

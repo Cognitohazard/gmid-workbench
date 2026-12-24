@@ -26,8 +26,11 @@ const reversed = (doc: SheetDoc): SheetDoc => ({
     : {}),
 });
 
+/** How far two values are apart, as a share of the larger one. Two values without a number agree. */
 const shift = (a: number, b: number): number =>
-  a === b ? 0 : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
+  a === b || (Number.isNaN(a) && Number.isNaN(b))
+    ? 0
+    : Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b));
 
 const itemOf = (res: SheetResult, name: string, path: readonly string[] = []) =>
   res.items?.find((i) => i.name === name && i.path.join('.') === path.join('.'));

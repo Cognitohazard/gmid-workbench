@@ -22,7 +22,8 @@ import {
   storedKeys,
 } from '../lookup';
 import { offHull } from '../grid';
-import { formatQuantity } from '../units';
+import { slopeEndAt, type SlopeEnd } from '../read';
+import { UNIT_SPACE, formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
 import { CONSTANTS, MARGIN_SNAP_REL, thermalScalars } from '../constants';
 import {
@@ -39,7 +40,7 @@ import {
   unavailableText,
   type FallbackNote,
 } from '../derive';
-import { AXIS_KEYS, BASE_KEYS, PER_WIDTH_KEYS, isPassthroughKey } from '../namespace';
+import { AXIS_KEYS, BASE_KEYS, PER_WIDTH_KEYS, SLOPES_OF_GM, isPassthroughKey } from '../namespace';
 import { unreadHeader } from '../parse';
 
 /**
@@ -138,6 +139,9 @@ export interface SizeResult {
    * answer reads this field: the sheet engine does not size such a device at all.
    */
   outside: OutsideTable[];
+  /** The end of the table's vgs sweep that the device is too close to for `dgm` and `d2gm`, which are
+   *  NaN there. Present only on a device without one of them. */
+  slopeEnd?: SlopeEnd;
   /** The property SizeQuery.perturb moved, as asked: present only where it was applied, so a
    *  caller can tell a property the device does not hold from one that moved nothing. */
   perturbed?: { key: string; factor: number };
@@ -348,6 +352,25 @@ export function widthCopies(widths: readonly number[], W0: number, smallest?: nu
 /** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
 export const SIZER_READOUT = ['ft', 'gm_gds'] as const;
 
+/** The most that W may change [%] for 1 % in gm/ID before a device sized from gm/ID says so. */
+const STEEPEST_WIDTH = 15;
+
+/** What a device sized from its gm/ID says where gm/ID hardly sets W, as deep in weak inversion.
+ *  `point` is its operating point at any width: the slope of the current density against gm/ID, on
+ *  logarithms, follows from the slope of gm along vgs. */
+function steepNote(gmId: number, { gm, id, dgm }: Record<string, number>): string | undefined {
+  const inverse = 1 - (dgm * id) / gm ** 2;
+  const at = `At gm/ID ${Number(gmId.toPrecision(3))}`;
+  const fix = 'Set W and ID instead.';
+  // gm/ID turns back here, so there is no slope to tell.
+  if (inverse <= 0) return `${at}, several widths fit. ${fix}`;
+  const percent = 1 / inverse;
+  return percent > STEEPEST_WIDTH
+    ? `${at}, 1${UNIT_SPACE}% more gm/ID makes W ` +
+        `${Number(percent.toPrecision(2))}${UNIT_SPACE}% larger. ${fix}`
+    : undefined;
+}
+
 /**
  * Size a device by binding any two of {gm, gm/ID, ID, W, fT, gm/gds, A_v0, V*} at a
  * chosen length L (see SizeQuery for which pairs are legal).
@@ -481,8 +504,10 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // A device where the table gives one gm/ID at several gate voltages is said to be there, however
   // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.
   const byGmId = selector === 'gm_id' || selector === 'vstar' || (!selector && q.W === undefined);
-  const fold = foldNote(q.table, L, vgs, gm_id, byGmId);
-  if (fold) warnings.push(fold);
+  const note =
+    foldNote(q.table, L, vgs, gm_id, byGmId) ??
+    (byGmId && q.W === undefined ? steepNote(gm_id, point) : undefined);
+  if (note) warnings.push(note);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant
 
   // Rescale the operating point from the characterization width to the sized width
@@ -604,6 +629,9 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     quantities[key] *= factor;
   }
   const perturbed = q.perturb && has(q.perturb.key) ? { ...q.perturb } : undefined;
+  const slopeEnd = [...SLOPES_OF_GM.keys()].some((key) => Number.isNaN(point[key]))
+    ? slopeEndAt(q.table.grid, vgs)
+    : undefined;
 
   return {
     gm,
@@ -622,6 +650,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     fallbacks,
     readerNotes: notes,
     outside,
+    ...(slopeEnd ? { slopeEnd } : {}),
     ...(perturbed ? { perturbed } : {}),
   };
 }

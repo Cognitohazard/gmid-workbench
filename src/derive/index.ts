@@ -20,7 +20,7 @@ import {
 } from '../namespace';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
 import { unreadHeader } from '../parse';
-import { storedReads } from '../read';
+import { columnOf, givesQuantity, storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
 import { createEngine, namesOf, parse, nameRefusal, refusal } from '../expr';
 import { quantityUnit, readUnit } from '../expr/units';
@@ -71,11 +71,12 @@ export function derivedForm(key: string, has: (name: string) => boolean): Derive
 /** Number of grid samples (= length of every materialized column). */
 const gridSize = (grid: Grid): number => grid.shape.reduce((a, b) => a * b, 1);
 
-/** What a grid holds for the derived layer: its stored columns, then the scalars passed in. */
+/** What a grid holds for the derived layer: what a read of it gives (quantitiesOf), then the scalars
+ *  passed in. */
 export const tableHolds =
   (grid: Grid, scalars: Readonly<Record<string, number>>) =>
   (name: string): boolean =>
-    grid.quantities.has(name) || Object.prototype.hasOwnProperty.call(scalars, name);
+    givesQuantity(grid, name) || Object.prototype.hasOwnProperty.call(scalars, name);
 
 /**
  * A Scope over a grid: resolve a name to its full-length flat column.
@@ -103,7 +104,7 @@ export function tableScope(grid: Grid, scalars: Record<string, number> = {}): Sc
   const has = tableHolds(grid, scalars);
   const scope: Scope = {
     resolve(name: string): Value | undefined {
-      const stored = grid.quantities.get(name);
+      const stored = columnOf(grid, name);
       if (stored && (!isPassthroughKey(name) || passthroughName(name) === name)) return stored;
       const forms = DERIVED_FORMS.get(name);
       if (forms) {

@@ -115,6 +115,7 @@ Alias map (source header → canonical key):
 | `cjd`, `capbd` | `cjd` | drain junction capacitance |
 | `cjs`, `capbs` | `cjs` | source junction capacitance |
 | `qg`, `qd`, `qs`, `qb` | themselves | |
+| `dgm`, `d2gm` | themselves | |
 | `vt`, `vt0`, `vth` | `vth` | |
 | `vdssat`, `vdsat` | `vdsat` | |
 | `vgs`, `vds`, `vsb` | themselves | |
@@ -175,6 +176,7 @@ the drain current bends into saturation, and by their coarser step above that.
 | `qg`, `qd`, `qs`, `qb` | C | optional: terminal charges |
 | `vth`, `vdsat` | V | optional |
 | `gmb` | S | optional: body transconductance; the body effect, and the second half of the channel's noise conductance `gm + gmb` |
+| `dgm`, `d2gm` | S/V, S/V² | optional: the slope of `gm` along the magnitude of `vgs`, and the slope of that slope. A table without them gives both from `id` and `gm`, see [The slopes of gm](sheet-format.md#the-slopes-of-gm-dgm-d2gm) |
 | `sth` | A²/Hz | optional: drain thermal-noise current PSD; where present, the thermal-noise figures are read from it |
 | `sfl` | A²/Hz | optional: drain flicker-noise current PSD at 1 Hz |
 | `gamma` | 1 | optional: thermal-noise factor γ against `gm + gmb`; read as stored, ahead of the γ that `sth` gives |

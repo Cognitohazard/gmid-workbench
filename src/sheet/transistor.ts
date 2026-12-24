@@ -504,6 +504,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     noise: noiseSource(table.grid),
     ...(res.fallbacks.length ? { fallbacks: res.fallbacks } : {}),
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
+    ...(res.slopeEnd ? { slopeEnd: { table: table.id.device, ...res.slopeEnd } } : {}),
     ...(passthrough.length ? { passthrough } : {}),
     ...reportOn(table, at, res.readerNotes.length > 0),
   };
