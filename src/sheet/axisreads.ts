@@ -8,7 +8,7 @@
 // table itself (SizingReport.outside), and nothing here guesses at it. Those reports also say which
 // typed values a run found outside their tables (typedOutside).
 
-import type { DeviceTable, OutsideTable } from '../types';
+import type { OutsideTable, AnyTable } from '../types';
 import { chainOf, setterOf, statedBy } from './depends';
 import { asLines, type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
@@ -115,7 +115,7 @@ export function typedOutside(
 }
 
 /** The span an axis of `table` holds, or `undefined` when the table has no such axis. */
-export function axisSpan(table: DeviceTable, axis: string): [number, number] | undefined {
+export function axisSpan(table: AnyTable, axis: string): [number, number] | undefined {
   const a = table.grid.axes.find((x) => x.name === axis);
   if (!a || a.values.length === 0) return undefined;
   return [a.values[0], a.values[a.values.length - 1]];

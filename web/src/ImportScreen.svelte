@@ -10,7 +10,7 @@
     dimensionName,
     missingInputNotes,
     type ConditionDimension,
-    type DeviceTable,
+    type AnyTable,
   } from '@gmid/mostab-core';
   import {
     addDimension,
@@ -24,6 +24,7 @@
     qaSummary,
     removeDimension,
     typed,
+    type Identity,
     type ImportRow,
   } from './importscreen';
   import { markNames, unavailableNames } from './labels';
@@ -46,16 +47,17 @@
     failed?: readonly { name: string; error: string }[];
     /** The tables on the bench: their devices are offered when a row's device is changed, and
      *  a row named as one of them says whether it joins it. */
-    bench?: readonly DeviceTable[];
+    bench?: readonly AnyTable[];
     /** Whether a new batch is kept in this browser after import or for this session only. */
     stored?: boolean;
-    /** Apply the screen. Returns, per row, why the bench refuses that row's new table (or
-     *  undefined); when none is refused the bench has applied every row. */
+    /** Apply the screen, with the identity that each row gives its table. Resolves to why the bench
+     *  refuses that identity, per row (or undefined); when none is refused the bench has applied every
+     *  row. */
     onconfirm: (
       dimensions: ConditionDimension[],
       rows: ImportRow[],
-      tables: DeviceTable[],
-    ) => (string | undefined)[];
+      identities: Identity[],
+    ) => Promise<(string | undefined)[]>;
     oncancel: () => void;
   } = $props();
 
@@ -144,15 +146,18 @@
     if (!removed.includes(name)) removed = [...removed, name];
   }
 
-  function confirm(): void {
+  /** While the bench applies the screen, which reads the values of each table that changes. */
+  let applying = $state(false);
+  async function confirm(): Promise<void> {
     const applied = applyRows(rows, dimensions, removed);
     rows = applied.rows;
-    if (applied.tables.some((t) => t === undefined)) return;
-    const refused = onconfirm(
+    if (applying || applied.identities.some((t) => t === undefined)) return;
+    applying = true;
+    const refused = await onconfirm(
       $state.snapshot(dimensions) as ConditionDimension[],
       rows,
-      applied.tables as DeviceTable[],
-    );
+      $state.snapshot(applied.identities) as Identity[],
+    ).finally(() => (applying = false));
     if (refused.some((e) => e)) rows = rows.map((r, i) => ({ ...r, error: refused[i] }));
   }
 
@@ -372,7 +377,7 @@
     {#if addError}<span class="rng bad" data-add-error>{addError}</span>{/if}
   </div>
   <div class="actions">
-    <button class="btn primary" onclick={confirm} data-import-confirm
+    <button class="btn primary" onclick={confirm} aria-busy={applying} data-import-confirm
       >{mode === 'new' ? `Import ${plural(rows.length, 'table', 'tables')}` : 'Apply'}</button
     >
     <button class="btn" onclick={oncancel} data-import-cancel>Cancel</button>

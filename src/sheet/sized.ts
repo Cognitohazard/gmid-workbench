@@ -24,7 +24,7 @@ import { nodeVoltageName, scalarScope } from '../expr';
 import type { QAWarning } from '../types';
 import { countStatements } from './count';
 import type { SizedHardware } from './coverage';
-import { flatCircuit } from './flat';
+import { flatCircuit, statedAt } from './flat';
 import {
   isLine,
   mapMembers,
@@ -168,13 +168,15 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
       if (isCurrent(id) && [...all.behind([id])].some((x) => targets.has(x))) plan.fixed.add(id);
     return true;
   };
-  for (const { at, path } of levels) {
+  for (const lv of levels) {
+    const { at, path } = lv;
     if (isLine(at)) continue;
     for (const { name, kind, value } of at.elements ?? []) {
-      const said = { expr: String(value), binds: tree.reads(String(value), path).binds };
-      const reads = Object.values(said.binds);
-      for (const id of all.behind(reads)) hardware.add(id);
-      let isKept = readsResult(reads);
+      const expr = String(value);
+      const { ids, binds } = tree.reads(expr, statedAt(lv).path);
+      const said = { expr, binds };
+      for (const id of all.behind(ids)) hardware.add(id);
+      let isKept = readsResult(ids);
       if (kind === 'I') isKept = keepsCurrent(said) || isKept;
       else if (follows(said)) isKept = kind !== 'V' && !at.testbench?.includes(name);
       if (!isKept) continue;
@@ -188,7 +190,8 @@ function planOf(sheet: LinedSheet, base: DesignPoint, moves?: string): Plan {
   // --- what each statement sets at the design point ---
   const imposed = new Set(flatCircuit(levels).levels.map(({ wire }) => wire));
   const free = [...nodes].filter(
-    ([w, { kind }]) => !imposed.has(w) && (kind === 'gates' || all.toFind.has(w)),
+    ([w, { kind }]) =>
+      !imposed.has(w) && !all.ofCopies.has(w) && (kind === 'gates' || all.toFind.has(w)),
   );
   for (const [w, node] of free) if (!driven.has(w)) plan.moving.add(placeKey(node));
   const ids = new Map([
@@ -369,6 +372,13 @@ const withFound = (sheet: LinedSheet, { moving }: Pick<Plan, 'moving'>): LinedSh
     toFind: [...new Set([...(s.toFind ?? []), ...nodesAt(moving, path)])],
   }));
 
+/** What a design point reports for the block at a path. */
+const reportAt = (base: DesignPoint, path: string): DesignPoint | undefined =>
+  path
+    .split(PATH_SEP)
+    .slice(0, -1)
+    .reduce<DesignPoint | undefined>((at, name) => at?.blocks?.find((b) => b.name === name), base);
+
 const numbered = (v: number): Statement => ({ expr: String(v), written: String(v) });
 
 function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardware {
@@ -383,7 +393,10 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
     numberOf: (expr: string) => number | undefined,
   ): TransistorLine => {
     if (!sizing?.ok) return line;
-    const size = { W: numbered(sizing.W), L: numbered(sizing.L) };
+    // A second placement still says which sheet has the first one.
+    const at = line.placed === undefined ? undefined : line.states.L?.at;
+    const of = (v: number): Statement => ({ ...numbered(v), ...(at === undefined ? {} : { at }) });
+    const size = { W: of(sizing.W), L: of(sizing.L) };
     const now = plan.numbered.has(path) ? numberOf(line.states.id!.expr) : undefined;
     const typed = now === undefined ? line.states.id : numbered(now);
     // The nodes give the voltages of a transistor that has any. Another one keeps those of its line.
@@ -401,9 +414,11 @@ function withSizes(sheet: LinedSheet, base: DesignPoint, plan: Plan): SizedHardw
 
   const sheetOf = (s: LinedSheet, at: DesignPoint, path: string): LinedSheet => {
     const values = { ...at.values };
-    const scope = scalarScope(values);
+    // A second copy of a block reads the values of the first one.
+    const stated = s.from === undefined ? values : { ...reportAt(base, s.from)?.values };
+    const scope = scalarScope(stated);
     const numberOf = (expr: string): number | undefined =>
-      evalFinite(expr, values, scope, NO_WARN, expr);
+      evalFinite(expr, stated, scope, NO_WARN, expr);
     const below = mapMembers(s, (m, i) => {
       const under = `${path}${m.name}${PATH_SEP}`;
       const report = at.blocks?.[i];

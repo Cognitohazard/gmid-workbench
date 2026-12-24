@@ -4,7 +4,7 @@
 // lattice. Pure, deterministic, zero DOM imports. Reuses sliceGrid (fix the
 // family + any other axes) + deriveColumn (evaluate the expression).
 
-import type { DeviceTable, Grid } from '../types';
+import type { AnyTable, DeviceTable, GridHeader } from '../types';
 import { conditionOf } from '../condition';
 import { orient, interp1, offHull } from '../grid';
 import { type BiasCurve, isFold, orientBias } from '../lookup';
@@ -632,7 +632,7 @@ function empty(
  * would fan into. Reads axis values only (no curve building), so a caller can decide cheaply
  * whether an overlay's family is too dense to draw before paying for overlayCurvesXY.
  */
-export function familyUnionCount(tables: readonly DeviceTable[], family: string): number {
+export function familyUnionCount(tables: readonly AnyTable[], family: string): number {
   if (!family) return 0;
   const set = new Set<number>();
   for (const t of tables) {
@@ -728,7 +728,7 @@ export function subsample(
  * not device data.
  */
 export function plottableQuantities(
-  grid: Grid,
+  grid: GridHeader,
   xName = 'vgs',
   scalarNames: string[] = [],
 ): { base: string[]; derived: string[] } {

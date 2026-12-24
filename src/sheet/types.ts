@@ -1957,9 +1957,10 @@ export interface SheetResult {
    *  to. At the top of a tree, a solve of the sheet's own that failed adds
    *  each solved param it did not find, and everything that reads one, directly or through other
    *  values: each with the name of the solved param it traces back to (a param the failure names
-   *  is its own cause). Such a name holds no number in `values`; a device whose givens read one is
-   *  not sized, a block whose override reads one is not evaluated, and a check that reads one is
-   *  `na`. Absent where nothing was. */
+   *  is its own cause). In a sheet file, a name can trace back to a part that is not supported, by the
+   *  path and the name of the part. Such a name holds no number in `values`; a device whose givens
+   *  read one is not sized, a block whose override reads one is not evaluated, and a check that reads
+   *  one is `na`. Absent where nothing was. */
   withheld?: Record<string, string>;
   /** Of a sheet file, what each name in `withheld` waits for in the count of its statements, such as
    *  gm/ID of M1 that is left to set. A name that the count does not withhold has no entry. */

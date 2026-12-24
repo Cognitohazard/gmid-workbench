@@ -1,7 +1,7 @@
-// The sheet panel's evaluations, as data: what to run, and the one function that runs it. The
-// worker (sheet.worker.ts) calls `runJob` off the page's thread; the evaluator falls back to
-// calling it on the page when no worker can be started. Either way the calculations are the
-// core's; this file only maps each job to one core call, so the two paths give the same results.
+// The sheet panel's evaluations, as data: what to run, the function that runs it (runJob), and what
+// answers the page's messages (jobRunner). The worker (sheet.worker.ts) answers them off the page's
+// thread, and where no worker can be started the page answers them itself. The calculations are the
+// core's; this file only maps each job to one core call.
 //
 // No DOM and no Svelte: the worker bundle imports this file.
 
@@ -22,7 +22,11 @@ import {
   tableAt,
   tableErrorDevice,
   tableErrors,
+  headerOf,
+  validate,
+  valuesOf,
   worksOver,
+  type AnyTable,
   type CharacterizedDevice,
   type ChoiceMap,
   type ConditionKey,
@@ -46,8 +50,11 @@ import {
   type SearchedRange,
   type PropertySensitivities,
   type TableErrorOf,
+  type TableHeader,
   type WorksOver,
 } from '@gmid/mostab-core';
+import type { TableEntry } from './devstore';
+import { describeBinding } from './families';
 
 /** A job at every condition of a run. */
 interface RunJob<K> {
@@ -215,7 +222,7 @@ export function runJob(
   { primary, deviceOf, refs, runs }: JobBench,
   onStep?: (step: JobStep) => void,
 ): JobResults[JobKind] {
-  const at = (key: ConditionKey): DeviceTable | undefined => tableAt(primary, key);
+  const at = (key: ConditionKey): DeviceTable | undefined => valuesOf(tableAt(primary, key));
   const { settings } = job;
   switch (job.kind) {
     case 'run':
@@ -315,7 +322,16 @@ export function runJob(
   }
 }
 
-// ── The wire format between the page and the worker ──────────────────────────────────────────
+// ── Between the page and the worker ───────────────────────────────────────────────────────────
+
+/** What the page sends. Before a job come the tables that the worker is to `keep`, which drops every
+ *  other one, and then each table that the job evaluates and the worker does not hold, one to a
+ *  message. `check` asks for what an entry says of a stored table (TableEntry). */
+export type ToWorker =
+  | { keep: string[] }
+  | { table: [uid: string, table: DeviceTable] }
+  | { check: DeviceTable }
+  | JobRequest;
 
 /** A device with its tables replaced by their ids: the worker holds the tables themselves, sent
  *  once each, so a request carries only this outline. */
@@ -330,15 +346,10 @@ export interface DeviceOutline extends Omit<
 export interface JobRequest {
   id: number;
   job: SheetJob;
-  /** Tables the job evaluates (jobConditions) that the worker does not hold yet, by id. */
-  tables: [string, DeviceTable][];
-  /** The ids of the tables that the worker keeps. It drops any other. */
-  keep: string[];
-  /** Every other table of the request's devices that the worker does not hold, as an outline: its
-   *  identity and axes, with no columns. Projection reads that much of every condition of a
-   *  device (`tableAt` matches identities, `canProjectAt` compares axes); the job evaluates only
-   *  conditions whose tables it was sent in full, so nothing is ever evaluated on an outline. */
-  outlines: [string, DeviceTable][];
+  /** Every table of the request's devices at a condition that the job does not evaluate
+   *  (jobConditions), without its values. Projection reads that much of every condition of a device:
+   *  `tableAt` matches identities, and `canProjectAt` compares axes. */
+  headers: [string, TableHeader][];
   /** The sheet library, when it changed since the worker last received it. */
   refs?: [string, SheetRefHit][];
   /** The runs that the job is about, at the conditions it evaluates (JobBench.runs). */
@@ -376,4 +387,78 @@ export function jobReply(id: number, run: () => JobResults[JobKind]): JobReply {
 /** What the worker says once, as soon as it has loaded: from then on it can run jobs here. */
 export interface WorkerReady {
   ready: true;
+}
+
+/** The answer to `check`. */
+export interface Checked {
+  checked: Pick<TableEntry, 'table' | 'warnings'>;
+}
+
+/** What answers the messages of the page. It holds the tables it was sent, by id, so a request carries
+ *  only the sheet and an outline of the bench. */
+export function jobRunner(
+  post: (m: JobReply | JobProgress | Checked) => void,
+): (m: ToWorker) => void {
+  const tables = new Map<string, DeviceTable>();
+  let refs: SheetRefIndex = new Map();
+  return (m) => {
+    if ('keep' in m) {
+      const keep = new Set(m.keep);
+      for (const uid of [...tables.keys()]) if (!keep.has(uid)) tables.delete(uid);
+    } else if ('table' in m) tables.set(...m.table);
+    else if ('check' in m)
+      post({ checked: { table: headerOf(m.check), warnings: validate(m.check) } });
+    else {
+      if (m.refs) refs = new Map(m.refs);
+      post(
+        jobReply(m.id, () =>
+          runJob(m.job, benchOf(m, tables, refs), (progress) => post({ id: m.id, progress })),
+        ),
+      );
+    }
+  };
+}
+
+/** The bench that a request describes, on the tables that were sent. */
+function benchOf(
+  m: JobRequest,
+  tables: ReadonlyMap<string, DeviceTable>,
+  refs: SheetRefIndex,
+): JobBench {
+  const headers = new Map(m.headers);
+  const table = (uid: string): AnyTable => {
+    const t = tables.get(uid) ?? headers.get(uid);
+    if (!t) throw new Error(`sheet worker: table ${uid} was never sent`);
+    return t;
+  };
+  const devices = new Map(
+    m.devices.map((o): [string, CharacterizedDevice] => [
+      o.deviceUid,
+      {
+        ...o,
+        conditions: o.conditions.map(table),
+        nominal: o.nominal === undefined ? undefined : table(o.nominal),
+      },
+    ]),
+  );
+  const primary = devices.get(m.primary);
+  if (!primary) throw new Error('sheet worker: the primary device was not sent');
+  const bound = new Map(m.bindings);
+  // Named the way the page's own lookup names a binding, so a message written here reads the same.
+  const deviceOf = Object.assign(
+    (binding: string): CharacterizedDevice | undefined => {
+      const uid = bound.get(binding);
+      return uid === undefined ? undefined : devices.get(uid);
+    },
+    {
+      nameOf: describeBinding,
+      ...(m.byPolarity
+        ? {
+            byPolarity: (t: 'n' | 'p'): readonly string[] =>
+              m.byPolarity!.find(([k]) => k === t)?.[1] ?? [],
+          }
+        : {}),
+    },
+  );
+  return { primary, deviceOf, refs, runs: m.runs };
 }

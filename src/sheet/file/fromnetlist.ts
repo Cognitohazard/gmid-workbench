@@ -54,6 +54,7 @@ import {
   type FileSized,
   type FileUnsupported,
 } from './form';
+import { legalName } from './names';
 import { inputPairs } from './outside';
 import { readSheet } from './read';
 import { componentField, freeName, namedValue, quantityField, type Field } from './typed';
@@ -357,23 +358,12 @@ function tiesOf(
 // The sheet
 // ---------------------------------------------------------------------------------------------
 
-/** A name of a netlist in the letters that a name of the sheet can have. `lead` goes before a name
- *  that starts with a digit. */
-function legal(name: string, lead: string): string {
-  const plain = name
-    .replace(/\+$/, '_p')
-    .replace(/-$/, '_n')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_|_$/g, '');
-  return /^[A-Za-z]/.test(plain) ? plain : lead + plain;
-}
-
 /** The name of a part without the X that calls its model, so `X1.XM3` is `X1_M3`. */
 function partName(name: string, letter: string): string {
   const path = name.split('.');
   const own = path.pop()!;
   const bare = own.toUpperCase().startsWith(`X${letter}`) ? own.slice(1) : own;
-  return legal([...path, bare].join('.'), letter);
+  return legalName([...path, bare].join('.'), letter);
 }
 
 /** A number without the last digits, which the arithmetic of the units leaves behind. */
@@ -436,7 +426,7 @@ function namesOf(
   for (const key of new Set([...ports, ...circuit.nodes.map((n) => n.key), ...outside])) {
     if (key === '0') continue;
     const written = names.get(key)!;
-    const wanted = legal(written, 'n');
+    const wanted = legalName(written, 'n');
     nodes.set(key, nameFor('node', written, partAt(key), wanted, outside.has(key), takenNodes));
   }
 

@@ -95,6 +95,10 @@ export interface TransistorLine extends Pick<
   readonly diode?: boolean;
   /** Whether the transistor is a capacitor (isCapacitor). */
   readonly capacitor?: true;
+  /** The transistor whose width and length this one has, with a current of its own: the one that it is a
+   *  second placement of or, in a second copy of a block, the one of the first. `states` then says only
+   *  that. */
+  readonly placed?: string;
   /** Each statement, by the quantity it is about: `L`, `id`, `gm_id`, `vds` and the others that
    *  `givens` may carry. */
   readonly states: Readonly<Record<string, Statement | undefined>>;
@@ -110,7 +114,7 @@ export interface LinedBlock extends Omit<SheetBlock, 'doc'> {
   /** Its index in the file's `blocks` (see TransistorLine.at). */
   readonly at: number;
   readonly doc?: LinedSheet;
-  /** The block that this one is a second copy of, with no sheet of its own here. */
+  /** The block that this one is a second copy of (LinedSheet.from). */
   readonly placed?: string;
 }
 
@@ -129,6 +133,10 @@ export interface UnsupportedPart {
   /** Each terminal and its node. */
   readonly nodes: Readonly<Record<string, string>>;
 }
+
+/** Whether the sheet has a part of that name that is not supported. */
+export const isUnsupported = (sheet: LinedSheet, name: string | undefined): boolean =>
+  !!sheet.unsupported?.some((p) => p.name === name);
 
 /** A name of a sheet, such as a node or a value, with the path of the sheet: `''` for the top one, `bias.`
  *  for that of the block `bias`. */
@@ -180,6 +188,9 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   readonly testbench?: readonly string[];
   /** For every transistor in the sheet and in its blocks (coveredBy). */
   readonly headroom?: LeastHeadroom;
+  /** For a second copy of a block, the path of the first one. What the sheet states is read there: its
+   *  values, those of its components and the voltages that it imposes. */
+  readonly from?: string;
   /** On a sheet from a file whose transistors have the sizes of a design point. */
   readonly sized?: SizedFrom;
 }
@@ -397,7 +408,6 @@ export function inSaturation(sheet: LinedSheet, path = ''): InSaturation[] {
     ...membersOf(sheet).flatMap((m): InSaturation[] => {
       const device = path + m.name;
       if (isLine(m)) return isInSaturation(m) ? [{ device, line: m }] : [];
-      if (m.placed !== undefined) return [];
       return m.doc ? inSaturation(m.doc, device + PATH_SEP) : [{ device }];
     }),
   ];

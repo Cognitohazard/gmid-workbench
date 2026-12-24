@@ -538,6 +538,46 @@ describe('the values of a sheet', () => {
     expect(convertedWith('V_s', '0.3')).toEqual([undefined, { 'V(s)': 0.3 }]);
   });
 
+  it('gives each result the bias of the circuit, and not the one that is typed for the design', () => {
+    const saidIn = (path: string, name: string) => {
+      const { equations = [], checks = [], transistors = [] } = converted(path).file!;
+      const equation = equations.find((e) => e.name === name)?.expr;
+      const check = checks.find((c) => c.id === name);
+      return [equation ?? [check?.lhs, check?.rhs], transistors] as const;
+    };
+    // The current of the inverter changes with the conditions, and the statement of it stays typed.
+    const [slew, inverter] = saidIn('otas/inverter-based-ota', 'SR');
+    expect(slew).toBe('n.id/CL');
+    expect(inverter[0]).toMatchObject({ name: 'n', id: 'I_bias' });
+    const [headroom] = saidIn('multistage/flipped-voltage-follower', 'branch-headroom');
+    expect(headroom).toContain('headroom + V(out)');
+    const [inversion, [follower]] = saidIn('stages/source-follower', 'feasible-inversion');
+    expect(inversion).toContain('in.gm_id');
+    expect(follower).toMatchObject({ name: 'in', gm_id: 'gm_id' });
+  });
+
+  it('gives a result the bias of a transistor whose small sheet has a value of that name', () => {
+    const doc = {
+      ...small({ L: 'L', gm_id: 'gm_id', id: 'I_d' }),
+      params: ['L', 'gm_id', 'I_d', 'V_ds'].map((name) => ({ name, value: 1, role: 'spec' })),
+      provides: ['gm_id', 'L', 'I_d'],
+    };
+    const block = { ...part(doc), params: { L: '1e-6', gm_id: '12', I_d: 'I1', V_ds: 'V_out' } };
+    const read = ['m__gm_id', 'm__L', 'm__I_d'];
+    const equations = read.map((expr, i) => ({ name: `x${i}`, expr: `${expr}*2` }));
+    const { file } = convert(old({ blocks: [block], equations }));
+    // The current that is typed stays at each condition, and so does the length.
+    expect(file!.equations!.map((e) => e.expr)).toEqual(['m.gm_id*2', '0.000001*2', 'I1*2']);
+  });
+
+  it('names a held value that a parent reads, because its name stands for the typed one', () => {
+    const { doc } = entries.find((e) => e.path === 'multistage/flipped-voltage-follower')!;
+    const provides = [...(doc.provides ?? []), 'V_out'];
+    const { file, report } = convertSheet({ ...doc, provides }, { library: REFS });
+    expect(file!.provides).toContain('V_out');
+    expect(report.toSet).toContainEqual({ what: 'V_out', is: 'V(out)', why: 'no form' });
+  });
+
   it('writes logic and the natural logarithm in words, and keeps resistances in parallel', () => {
     const said = (expr: string) =>
       convert(old({ equations: [{ name: 'x', expr }] })).file!.equations![0].expr;
@@ -720,7 +760,8 @@ describe('a library that is in the new format', () => {
 describe('what comes in', () => {
   it('gives a file of this format back as it is', () => {
     const sheet = example('five-transistor-ota');
-    expect(convert(sheet)).toEqual({ file: sheet, report: { removed: [], toSet: [], sweeps: [] } });
+    const report = { removed: [], toSet: [], sweeps: [], renamed: [] };
+    expect(convert(sheet)).toEqual({ file: sheet, report });
   });
 
   it('refuses what is not a sheet, with the reason', () => {

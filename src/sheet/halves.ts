@@ -3,10 +3,10 @@
 // currents. Pure; zero DOM.
 
 import { componentId } from './currents';
-import type { FlatCircuit } from './flat';
+import { sizedAt, type FlatCircuit } from './flat';
 import { add, atomPoly, canon, replaced, scale, type Poly } from './linear';
 import type { Stated } from './plan';
-import { GROUND, type DeviceNodes } from './types';
+import { GROUND, PATH_SEP, type DeviceNodes } from './types';
 import { nodeId } from './voltages';
 
 /** A transistor or a component, as an exchange of two halves reads it. */
@@ -41,6 +41,15 @@ interface Exchange {
 
 const endsOf = ({ d, g, s, b }: DeviceNodes): string[] => [d, g, s, b];
 
+/** The unknown that `same` gives for `id`. It gives the current of a transistor, and each other quantity
+ *  of the transistor belongs with its current. */
+function insteadOf(same: ReadonlyMap<string, Same>, id: string): Same | undefined {
+  const at = Math.max(id.lastIndexOf(PATH_SEP), id.indexOf(':')) + 1;
+  const quantity = id.slice(at);
+  const is = same.get(id.startsWith('d:') ? `${id.slice(0, at)}id` : id);
+  return is && id.startsWith('d:') ? { ...is, id: is.id.slice(0, -'id'.length) + quantity } : is;
+}
+
 /** Where each node goes when `x` takes the place of `y` and the circuit stays the same, or undefined. */
 function exchangeOf(parts: readonly Part[], x: Part, y: Part): Map<string, string> | undefined {
   const to = new Map([[GROUND, GROUND]]);
@@ -74,14 +83,19 @@ function exchangeOf(parts: readonly Part[], x: Part, y: Part): Map<string, strin
 /** The exchanges of two halves of a circuit, each found from two placements of one transistor. No two of
  *  them move the same node. */
 function exchangesOf({ devices, elements }: FlatCircuit): Exchange[] {
-  const placed: Part[] = devices.flatMap(({ at: { path }, wires }) =>
-    wires.map((on) => ({ is: `M ${path}`, ends: endsOf(on), turns: false, id: `d:${path}id` })),
+  const placed: Part[] = devices.flatMap(({ at, wires }) =>
+    wires.map((on) => ({
+      is: `M ${sizedAt(at).path}`,
+      ends: endsOf(on),
+      turns: false,
+      id: `d:${at.path}id`,
+    })),
   );
   const parts = [
     ...placed,
     ...elements.map((e): Part => {
       const { kind, value } = e.element;
-      const is = `${kind} ${e.sheet.at.path} ${String(value)}`;
+      const is = `${kind} ${e.sheet.statedAt.path} ${String(value)}`;
       return { is, ends: [e.from, e.to], turns: kind === 'R' || kind === 'C', id: componentId(e) };
     }),
   ];
@@ -151,8 +165,11 @@ export function withOneHalf<T extends Circuit>(
   const { voltages, open } = stated;
   const same = new Map<string, Same>();
   for (const { nodes, same: own } of exchangesOf(flat)) {
+    const both = new Map(own);
+    for (const [id, is] of own) both.set(is.id, { ...is, id });
     const to = (id: string): Same | undefined => {
       const w = nodes.get(id.slice('n:'.length));
+      if (id.startsWith('d:')) return insteadOf(both, id);
       return id.startsWith('n:') && w !== undefined ? { id: nodeId(w), sign: 1 } : undefined;
     };
     const at = (w: string): string => nodes.get(w) ?? w;
@@ -168,7 +185,7 @@ export function withOneHalf<T extends Circuit>(
     if (isSame) for (const [id, is] of own) same.set(id, is);
   }
   if (!same.size) return { ...stated, same };
-  const by = (id: string): Same | undefined => same.get(id);
+  const by = (id: string): Same | undefined => insteadOf(same, id);
   const on = (w: string): string => (same.get(nodeId(w))?.id ?? nodeId(w)).slice('n:'.length);
   const once = new Set<string>();
   return {
