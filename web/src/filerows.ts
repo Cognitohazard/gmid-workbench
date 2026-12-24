@@ -302,7 +302,10 @@ export interface FieldOffer {
   readonly meaningHtml?: string;
   /** The field where the designer types instead, while the tool finds the empty one. */
   readonly instead?: Path;
+  /** The current source that the test bench gets, whose current the designer types instead. */
+  readonly source?: BiasSource;
 }
+type BiasSource = ReturnType<typeof sheetFile.biasSources>[number];
 
 export interface FieldOffers {
   readonly headingHtml: string;
@@ -457,7 +460,7 @@ export function fileRows(
     ...corrections(file, fields, findings, count),
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
-      return at && offersFor(file, fields, view, at);
+      return at && offersFor(file, lines, fields, view, at);
     },
     nextLeft(id) {
       const place = fields.placeOf(id);
@@ -820,6 +823,7 @@ function notesOf(
  *  value, as with the limit of a requirement, but one that must work over a range says so. */
 function offersFor(
   file: FileSheet,
+  lines: sheetFile.LinedSheet,
   fields: Fields,
   { path, labelHtml }: FieldView,
   { at: own, instead, givenBy: givers }: LeftToSet,
@@ -830,11 +834,12 @@ function offersFor(
     const isRanged = definition && at(file, [...definition, 'operatingRange']) !== undefined;
     return isRanged ? { headingHtml: escapeHtml(found.refused), offers: [] } : undefined;
   }
+  const bias = own.list === 'imposed' ? biasOffers(file, lines, own.name) : [];
   if (givers) {
     const by = distinct(givers.map((place) => itemOf(file, fields, place))).map(inWords);
     return {
       headingHtml: `${by.length ? andList(by) : 'The circuit'} ${by.length > 1 ? 'set' : 'sets'} ${labelHtml}.`,
-      offers: [{ nameHtml: 'find' }],
+      offers: [...bias, { nameHtml: 'find' }],
     };
   }
   const others = instead.filter((place) => !place.sheet && place.list !== 'blocks');
@@ -846,16 +851,27 @@ function offersFor(
   const size = others.find(({ list, name }) => list === 'transistors' && name !== own.name);
   const shown = nearest.length || !size ? nearest : [size];
   return {
-    headingHtml: `Nothing sets ${labelHtml}. Type it, or ${shown.length ? 'one of these' : 'let the tool find it'}:`,
+    headingHtml: `Nothing sets ${labelHtml}. Type it, or ${shown.length + bias.length ? 'one of these' : 'let the tool find it'}:`,
     offers: [
       ...shown.map((place) => ({
         nameHtml: inWords(itemOf(file, fields, place)),
         instead: pathOf(file, place),
       })),
+      ...bias,
       { nameHtml: 'find', meaningHtml: 'let the requirements set it' },
     ],
   };
 }
+
+/** The entry for a port that waits for a bias current. A designer brings a current to it, and the voltage
+ *  follows. */
+const biasOffers = (file: FileSheet, lines: sheetFile.LinedSheet, node: string): FieldOffer[] =>
+  sheetFile.biasSources(file, lines).flatMap((source) => {
+    const [from, to] = source.between;
+    if (from !== node && to !== node) return [];
+    const way = to === node ? 'into' : 'out of';
+    return [{ nameHtml: `a current ${way} ${escapeHtml(node)}`, source }];
+  });
 
 // ---------------------------------------------------------------------------------------------
 // The line under the title
