@@ -728,8 +728,9 @@ export class Calculation {
             ? undefined
             : sizeTransistor(line, input);
     // The point needs neither the width nor the current, so it is read also where one of the two is
-    // missing and the transistor has no size.
-    if (step.part === 'point' || (step.part === 'whole' && (!size || size.report.given))) {
+    // missing or not positive and the transistor has no size.
+    const isUnscaled = !size || size.report.given || size.report.notPositive;
+    if (step.part === 'point' || (step.part === 'whole' && isUnscaled)) {
       const at = withheld?.has(`d:${step.level}vgs`) ? undefined : placement(input);
       if (at) points.set(step.level, operatingPoint(line, at, input));
       else points.delete(step.level);

@@ -69,7 +69,7 @@ export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
 export interface TypedOutside {
   /** The blocks from the top sheet down to the one that holds the value: `[]` for the top sheet. */
   readonly path: readonly string[];
-  /** Its name there. */
+  /** Its name there: a param, or a number that a sheet file types in a transistor (`M1.L`). */
   readonly param: string;
   /** What it is, under the name that the table has for it (`l`, `vds`, `gm_id`). */
   readonly quantity: string;

@@ -1750,6 +1750,14 @@ The text of an item with a problem has a heading, detail lines and a fix (`descr
 table`, `no solution (proved)` or `did not settle`. An item that depends on a failed item has the
 heading `not calculated`. The fix comes last.
 
+In a sheet with a circuit, the reason for a value that was not found names the circuit, and never an
+expression that only the calculation has. The first line says what the value has to meet, for example
+`V(tail) = V(inp) − V_GS of transistor M1` or KCL at a node. The next line gives the one trial value
+that came closest, with what the circuit needs there and what it gets. The designer then sees how much
+is missing, and in which direction. If no trial value gives a number, the line names what stopped the
+trial that came furthest. The advice to load a larger table stands only where the search came closest
+at the end of a table and little is missing there.
+
 A list of findings holds only the findings that stand on their own. A value that is not calculated
 because another item failed is not a finding. One line for each failed item says how many values,
 requirements and transistors wait on it, and each of these says what it waits on. The verdict

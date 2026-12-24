@@ -18,7 +18,7 @@ import {
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { offHull } from '../grid';
-import { lookup, reportsDerived, storedKeys } from '../lookup';
+import { beyondHeld, lookup, reportsDerived, storedKeys } from '../lookup';
 import { diodeGrid } from '../read';
 import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import { inNamesOfSheet, type TransistorLine } from './lines';
@@ -302,6 +302,19 @@ function pastTable(table: DeviceTable, axis: string, v: number | undefined): Out
   ];
 }
 
+/** The read beyond the table that a transistor makes where no voltage gives its gm/ID or its V* at its
+ *  length, or none. */
+function pastInversion(
+  table: DeviceTable,
+  L: number,
+  { states, stated }: Pick<TransistorInput, 'states' | 'stated'>,
+): OutsideTable[] {
+  const quantity = (['gm_id', 'vstar'] as const).find((k) => states.has(k));
+  const asked = quantity && stated(quantity);
+  const held = asked === undefined ? undefined : beyondHeld(table, quantity!, L, asked);
+  return held ? [{ device: OWN_DEVICE, quantity: quantity!, asked: asked!, held, L }] : [];
+}
+
 const unreadGiven = (given: string): Refusal => ({
   error: `given ${given} did not resolve to a finite number`,
   given,
@@ -446,7 +459,13 @@ function readOn(
     return refuse({
       error: `sizing failed: ${m}`,
       ...(e instanceof SizingQuantityError
-        ? { notPositive: { quantity: e.quantity, value: e.value } }
+        ? {
+            notPositive: {
+              quantity: e.quantity,
+              value: e.value,
+              ...(e.isGiven ? { isGiven: true as const } : {}),
+            },
+          }
         : {}),
     });
   }
@@ -631,6 +650,7 @@ function placed(
   const outside = [
     ...pastTable(table, 'l', L),
     ...pastTable(table, 'vgs', input.states.has('vgs') ? input.stated('vgs') : undefined),
+    ...(inNamesOfSheet(line) ? pastInversion(table, L, input) : []),
   ];
   const at = biased(line, table, input, lacking, outside);
   return 'error' in at ? at : { ...at, L };

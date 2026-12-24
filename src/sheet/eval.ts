@@ -96,7 +96,7 @@ import {
 import { formatProblems } from './nodes';
 import { openedSheet } from './resolve';
 import { rangesOfTree } from './ranges';
-import { expressionProblem } from './units';
+import { expressionProblem, unitOfRelation } from './units';
 import { repeatedStatements, unwalkedReport } from './wiring';
 import type {
   SheetBlockReport,
@@ -114,7 +114,6 @@ import {
   unknownOf,
   tolAt,
   relationSides,
-  sidesUnit,
   tolOf,
   type Solution,
   calculationOf,
@@ -832,7 +831,7 @@ function withFullCircuit(
     const u = unknownOf(doc, '', p, ranges);
     const { lhs, rhs } = relationSides(at, u);
     if (lhs === undefined || rhs === undefined) continue;
-    const unit = sidesUnit(doc, u.lhs, u.rhs);
+    const unit = unitOfRelation(doc, u.lhs, u.rhs);
     cost.push({
       name: p.name,
       field: u.field,

@@ -11,6 +11,7 @@ import {
   type NameMeaning,
   type SheetTree,
 } from './structure';
+import { capacitancesIn } from './capacitance';
 import { fallbackMessage, readsNoted, type NotedFigures, type ReaderNote } from '../derive';
 import type { QAWarning } from '../types';
 import { isLine, membersOf, solvedRelation, type LinedSheet } from './lines';
@@ -72,8 +73,7 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
   const found = new Map<string, Owed>();
   const tree = treeOf(sheet);
   const levels = [...tree.levels.values()];
-  const given = relationsOf(tree.graph);
-  const hasSums = tree.graph.relations.some((x) => x.sum);
+  const hasSums = levels.some((lv) => capacitancesIn(tree, lv).size > 0);
   const sizings = ({ parent, member }: Level): TreeSizings | undefined =>
     parent ? sizings(parent)?.blocks?.find((b) => b.name === member?.name) : res;
   const say = (
@@ -94,7 +94,7 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
       const { about } = said;
       const isNoted = (m: NameMeaning): boolean =>
         m.kind === 'capacitance'
-          ? !!given.get(idOf(m))?.reads.map(partsOf).some(isNotedHere)
+          ? !!relationsOf(tree.graph).get(idOf(m))?.reads.map(partsOf).some(isNotedHere)
           : isNotedHere({ kind: m.kind, path: m.at.path, name: m.name });
       const isNotedHere = (m: { kind: string; path: string; name: string }): boolean =>
         m.kind === 'device' && m.path === lv.path && readsNoted(about, m.name);

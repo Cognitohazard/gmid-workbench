@@ -129,8 +129,8 @@ describe('a circuit with the choices of its designer and nothing more', () => {
     );
     expect(ideal.verdict?.verdict).toBe('undetermined');
     expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
-      'This is not a proof. Current source I0 can take node tail below the other nodes. A solution ' +
-        'can then have V(tail) outside the range that was searched.',
+      'Current source I0 can take node tail below the other nodes. A solution can then have V(tail) ' +
+        'outside the range that was searched.',
     );
   });
 
@@ -302,6 +302,30 @@ describe('the statement that sizes a transistor', () => {
     // The table is read along one curve for gm and along another one for gm/ID.
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
       expect(apart(was[n], is[n]), n).toBeLessThan(5e-4);
+  });
+});
+
+describe('a transistor that states only its length and its current', () => {
+  const follower = (reader: object): SheetResult =>
+    calculated({
+      formatVersion: 3,
+      title: 'source follower',
+      ports: ['vdd', 'in', 'vb', 'y'],
+      imposed: { vdd: 0.9, in: 0.9, vb: 0.7, y: 0.5 },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, W: 1e-5, id: 2e-5 },
+        { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7 },
+        { ...wired('M3', 'n', 'y out gnd gnd'), L: 5e-7, ...reader },
+      ],
+    } as FileSheet);
+
+  it('gets its width from its gate node, also where a search finds that node', () => {
+    const res = follower({ id: 1e-6 });
+    const { vgs, W, id } = sizesOf(res).get('M3')!;
+    expect(id).toBe(1e-6);
+    expect(vgs).toBeCloseTo(res.values['V(out)'], 9);
+    // With that width in place of the current, it has the same current.
+    expect(sizesOf(follower({ W })).get('M3')!.id! / 1e-6).toBeCloseTo(1, 6);
   });
 });
 
@@ -763,6 +787,40 @@ describe('a gm/ID that the tool finds', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.values.g).toBe(9);
     expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
+  });
+});
+
+describe('a value that is found outside the range of its choice', () => {
+  /** What the result says about a choice to find, with a required value that gives it. */
+  const said = (choice: object, over: Parameters<typeof ota>[0]) => {
+    const find = { owner: 'choice', value: 'find', ...choice } as FileParam;
+    const params = [...ota().params!.filter((p) => p.name !== find.name), find];
+    const res = calculated(ota({ ...over, params }));
+    expect(Number.isFinite(res.values[find.name])).toBe(true);
+    return res.warnings.filter((w) => w.rule === 'sheet-range' && w.severity === 'warning');
+  };
+  const tail = (range: object) =>
+    said({ name: 'I_tail', unit: 'A', range }, { required: { 'M1.id': 2e-5 } });
+
+  it('is named with the line that gives it and the end of the range', () => {
+    const needs = 'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA. The range of I_tail';
+    const above = { location: 'I_tail', message: `${needs} ends at 10\u00a0µA.` };
+    expect(tail({ min: 1e-6, max: 1e-5 })).toEqual([expect.objectContaining(above)]);
+    expect(tail({ min: 5e-5 }).map((w) => w.message)).toEqual([`${needs} starts at 50\u00a0µA.`]);
+    expect(tail({ max: 3e-5 }).map((w) => w.message)).toEqual([`${needs} ends at 30\u00a0µA.`]);
+  });
+
+  it('is inside at an end of the range', () => {
+    expect(tail({ min: 4e-5, max: 1e-4 })).toEqual([]);
+    expect(tail({ min: 1e-6, max: 4e-5 })).toEqual([]);
+  });
+
+  it('is named where it is the voltage of a node', () => {
+    const gate = (range: object) =>
+      said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } });
+    const [{ message }] = gate({ min: 0.05, max: 0.15 });
+    expect(message).toMatch(/^V_b = 0\.5\d+\u00a0V\. The range of V_b ends at 0\.15\u00a0V\.$/);
+    expect(gate({ min: 0.05, max: 1.5 })).toEqual([]);
   });
 });
 

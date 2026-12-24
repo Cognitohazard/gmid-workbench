@@ -233,9 +233,9 @@ export interface CannotEvaluateData {
   /** For a block that is not evaluated because a value its parent sets for it gives no number:
    *  the block's own params that value is for. */
   readonly inputs?: readonly string[];
-  /** For a device whose sizing derives a quantity that is not a positive finite number: which
-   *  quantity, and the value it came to. */
-  readonly sizing?: { readonly quantity: 'gm' | 'gm_id' | 'id' | 'W'; readonly value: number };
+  /** For a device whose sizing is given or derives a quantity that is not a positive finite number:
+   *  which quantity, and its value. */
+  readonly sizing?: NonNullable<SizingReport['notPositive']>;
   /** For a syntax error, or an expression that the engine refuses: the expression as the sheet writes
    *  it, and why it is not read. */
   readonly syntax?: { readonly expression: string } & SyntaxProblem;
@@ -251,8 +251,43 @@ export interface CannotEvaluateData {
 /** Which field of a param holds the relation a search solves. */
 export type RelationField = 'designConstraint' | 'solveFor' | 'hold';
 
+/** What a value that the tool finds has to meet in a sheet file: a law of the circuit or a line of the
+ *  file. A result has the names that the sheet of the value uses, such as `out` and `bias.M1`. */
+export type Law =
+  /** The voltage from the first node to the second is the V_GS of a transistor, or what a resistor drops. A
+   *  node is empty for ground. `sign` is -1 where the relation has the two the other way round. */
+  | {
+      readonly kind: 'gate' | 'drop';
+      readonly part: string;
+      readonly nodes: readonly [string, string];
+      readonly sign: 1 | -1;
+    }
+  /** Kirchhoff's current law for these parts, as a ratio that is one or as a sum that is zero. `node` is the
+   *  node where they meet, and it is absent where the balances of several nodes are read together. For a
+   *  ratio, `into` says whether it has the current that arrives over the one that leaves, or the reverse. It
+   *  is absent where the ratio is neither. */
+  | {
+      readonly kind: 'currents';
+      readonly parts: readonly string[];
+      readonly node?: string;
+      readonly into?: boolean;
+    }
+  /** Two expressions that a line of the file makes equal, as the file writes them, the path of the sheet
+   *  with that line, and their unit where the names in them have one. `isRatio` says that the relation has
+   *  the first one over the second. */
+  | {
+      readonly kind: 'line';
+      readonly path: string;
+      readonly left: string;
+      readonly right: string;
+      readonly unit?: string;
+      readonly isRatio?: true;
+    };
+
 /** The relation a search drives to zero, `lhs - (rhs)`, and the names each side reads directly. */
 export interface RelationData {
+  /** What the relation says of the circuit. Absent for a sheet that writes the relation itself. */
+  readonly law?: Law;
   readonly lhs: string;
   readonly rhs: string;
   readonly field: RelationField;
@@ -618,8 +653,8 @@ export type Status =
 export type Item = ItemRef & Status;
 
 /** A failed item a withheld one depends on, with the kind of its cause, and with why its device
- *  gives no table where that is the cause (NotReadData.device). `unfound` where it is a choice with
- *  no value found for it. */
+ *  gives no table where that is the cause (NotReadData.device). `unfound` where it is a value of a sheet
+ *  file, and no value was found for it. */
 export type WithheldOn =
   | (ItemRef & {
       readonly cause: CauseName;
@@ -664,10 +699,22 @@ export const pointerTo = (
     name: f.name,
     cause: f.cause.kind,
     ...(device ? { device } : {}),
-    ...(f.cause.kind === 'not-determined' && f.cause.data.why === 'not-found'
-      ? { unfound: true as const }
-      : {}),
+    ...(isUnfound(f.cause) ? { unfound: true as const } : {}),
   };
+};
+
+/** Whether a value of a sheet file was not found: nothing says what it is, or its search failed. */
+const isUnfound = (c: Cause): boolean => {
+  if (c.kind === 'not-determined') return c.data.why === 'not-found';
+  const searches =
+    c.kind === 'no-solution' || c.kind === 'no-crossing' || c.kind === 'none-in-range'
+      ? [c.data]
+      : c.kind === 'did-not-settle' || c.kind === 'limit'
+        ? c.data.members
+        : c.kind === 'cannot-evaluate' && c.data.unevaluable
+          ? [c.data.unevaluable.member]
+          : [];
+  return searches.some((s) => s.relation.law !== undefined);
 };
 
 // ── Mapping today's search outcomes to causes, in one place ───────────────────────────────────

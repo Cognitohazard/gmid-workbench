@@ -4798,7 +4798,7 @@ describe('givens region — the region a device must operate in', () => {
     const omitted = shown(runSheet(device(undefined, '0.1'), dev));
     expect(omitted.lines[0]).toBe('The region check of the device of this sheet fails.');
     expect(omitted.lines.at(-1)).toBe(
-      'The sheet states no region for the device of this sheet, so the engine requires saturation.',
+      'The sheet states no region for the device of this sheet, so the tool requires saturation.',
     );
     expect(omitted.fix).toBe(
       'Set region of the device of this sheet to triode or none if the design does not need saturation.',
@@ -4817,7 +4817,7 @@ describe('givens region — the region a device must operate in', () => {
       lines: [
         'The engine cannot test the region of the device of this sheet.',
         'vdsat of the device of this sheet gives no number.',
-        'The sheet states no region for the device of this sheet, so the engine requires saturation.',
+        'The sheet states no region for the device of this sheet, so the tool requires saturation.',
       ],
       fix: 'Load a table that holds a column for vdsat, or set region of the device of this sheet to none.',
     });
@@ -4875,7 +4875,7 @@ describe('givens region — the region a device must operate in', () => {
     const { lines, fix } = shown(res, 'm1');
     expect(lines[0]).toBe('The region check of transistor m1 fails.');
     expect(lines.at(-1)).toBe(
-      'The sheet states no region for transistor m1, so the engine requires saturation.',
+      'The sheet states no region for transistor m1, so the tool requires saturation.',
     );
     expect(fix).toBe(
       'Set region of transistor m1 to triode or none if the design does not need saturation.',

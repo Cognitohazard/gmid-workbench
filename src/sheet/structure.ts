@@ -93,6 +93,7 @@ import {
 } from './flat';
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
+import { balanceLaws, lineLaw, quantityLaw } from './laws';
 import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
@@ -112,6 +113,7 @@ import { ranksOf } from './place';
 import { productOf } from './products';
 import { finest } from './ratios';
 import { hasRange, Relations } from './relations';
+import type { Law } from './states';
 import {
   STATEMENT_KINDS,
   capacitanceId,
@@ -554,6 +556,8 @@ class Builder {
   readonly unmet: Equality[] = [];
   /** The values that the choice searches for, by the path of the sheet that each belongs to. */
   readonly searches = new Map<string, LinedVar[]>();
+  /** What each value that the choice finds has to meet, by its unknown. */
+  readonly laws = new Map<string, Law>();
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -905,8 +909,10 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
     say('vgs', [...bias, ...(placed === 'open' ? ['id_w'] : placers).map(d)]);
   if (byCircuit && selector === undefined)
     out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
-  // A line that states its gm and no width is also placed by that gm over its current.
-  if (byCircuit && selector === undefined && placed === 'point' && placers.length === 1)
+  // A line that states its gm and no width is also placed by that gm over its current. A current alone
+  // places nothing.
+  const isByGm = placed === 'point' && placers.length === 1 && placers[0] !== 'id';
+  if (byCircuit && selector === undefined && isByGm)
     say('vgs', [...bias, ...[...placers, 'id'].map(d)]);
   const extensive =
     bound.find((k) => k !== 'W' && EXTENSIVES.has(k)) ?? (byCircuit ? 'id' : undefined);
@@ -1020,8 +1026,9 @@ function table(
     if (stated >= 0) {
       const [{ expr = '', at = '', binds = {}, scalars }] = b.relations.splice(stated, 1);
       const own = nameFor(id, new Set([...Object.keys(binds), ...Object.keys(scalars ?? {})]));
+      const law = quantityLaw(id, expr, at);
       if (!widths.has(id))
-        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars });
+        b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars, law });
     }
     const reads =
       chosen && isByOwnSize(x, chosen)
@@ -1085,7 +1092,13 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
         label: name,
         expr: { src: current, at: idAt, place: givenPlace(at, 'id') },
       });
-    const form = width === undefined ? {} : { width: sym.srcIn(width, widthAt, undefined, false) };
+    const form =
+      width === undefined
+        ? {}
+        : {
+            width: sym.srcIn(width, widthAt, undefined, false),
+            typed: quantityLaw(W, width, widthAt.path),
+          };
     lines.push({
       id,
       W,
@@ -1159,6 +1172,7 @@ function openOf(
         b: low,
         sign: 1,
         said: said_,
+        sides: [left.expr, right.expr],
         form,
         kind,
         inst: x.at,
@@ -1173,7 +1187,7 @@ function openOf(
         label,
         expr: { src, at, place: id },
       });
-    } else equal.push({ sides: [left, right], form });
+    } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
   }
   const searchOf = (wire: string): Share => {
     const { sheet, name } = shared.nodes.get(wire) ?? { sheet: '', name: wire };
@@ -1193,7 +1207,7 @@ function openOf(
   const rankOf = placesIn(shared, flat, values);
   return {
     ...required,
-    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf },
+    open: { finds, equal, searchOf, nodes, waiting: shared.waiting(), rankOf, flat },
   };
 }
 
@@ -1492,6 +1506,12 @@ function largestGroup(
  */
 function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
   const { plan } = chosen;
+  const lawOf = balanceLaws(netlist.open!.flat, netlist.same);
+  const noteLaw = (id: string, how: Omit<Equality, 'lhs' | 'rhs'>): void => {
+    const { law, currents, over, binds } = how;
+    b.laws.set(id, law ?? lawOf(currents ?? Object.values(binds), over));
+  };
+  for (const [id, how] of plan.shares) noteLaw(id, how);
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
   );
@@ -1535,6 +1555,7 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
       if (isNode) b.relation(`v:${path}${name}`, 'value', path, `${path}${name}`, id, []);
       continue;
     }
+    noteLaw(id, how);
     const expr = `(${lhs}) - (${rhs})`;
     const { at, binds, scalars } = how;
     b.relation(
@@ -2101,6 +2122,7 @@ interface Read {
   readonly nodes?: NodePlan;
   readonly ends: ReadonlyMap<string, readonly [string, string]>;
   readonly searches: ReadonlyMap<string, readonly LinedVar[]>;
+  readonly laws: ReadonlyMap<string, Law>;
 }
 
 /**
@@ -2144,6 +2166,11 @@ export class SheetTree {
     return this.read().searches;
   }
 
+  /** What a value of a sheet file that the tool finds has to meet, by the unknown of the value. */
+  lawOf(id: string): Law | undefined {
+    return this.read().laws.get(id);
+  }
+
   /** Whether validation refuses the netlist, so that what it says is a finding already. */
   get refused(): boolean {
     return this.opts.refused === true;
@@ -2158,8 +2185,8 @@ export class SheetTree {
     if (this.known) return this.known;
     if (this.origin) return (this.known = this.origin.read());
     const b = build([...this.levels.values()], this.opts);
-    const { nodes, fromNodes: ends, searches } = b;
-    return (this.known = { graph: analysed(b).graph, nodes, ends, searches });
+    const { nodes, fromNodes: ends, searches, laws } = b;
+    return (this.known = { graph: analysed(b).graph, nodes, ends, searches, laws });
   }
 
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's

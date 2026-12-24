@@ -1881,10 +1881,10 @@ export interface SizingReport {
    *  sizing that failed at the operating point — a given that did not resolve, or givens that
    *  do not size at all, is reported alone — so the UI can offer an in-place fix. */
   needs?: string[];
-  /** A sizing that failed because a quantity it derives — gm, gm/ID, the drain current or the
-   *  width — is not a positive finite number at the operating point the table gives: which, and
-   *  the value it came to. */
-  notPositive?: { quantity: 'gm' | 'gm_id' | 'id' | 'W'; value: number };
+  /** A sizing that failed because a quantity is not a positive finite number: which, and its value.
+   *  It is one that the sizing derives at the operating point the table gives, or one of the two that
+   *  it was given (`isGiven`). */
+  notPositive?: { quantity: string; value: number; isGiven?: true };
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
   unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
