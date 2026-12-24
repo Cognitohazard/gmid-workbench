@@ -26,7 +26,15 @@ import { axesOf, axisDirection } from './forms';
 import { statesWiring } from './flat';
 import { formatProblems, selectorReads } from './nodes';
 import { docExpressions } from './sites';
-import { type CircuitGraph, treeOf, type Level, SheetTree } from './structure';
+import { hasRange } from './relations';
+import {
+  type CircuitGraph,
+  treeOf,
+  type Level,
+  SheetTree,
+  reach,
+  widthInvariant,
+} from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
 import { netlistRefused } from './validate';
@@ -477,6 +485,82 @@ export function openCircuit(asked: Asked): Circuit {
     byNames.set(key, tree);
   }
   return { ...levels, tree, graph: tree.graph };
+}
+
+/**
+ * A sheet from a file where each operating point that the tool finds without a range is what the circuit
+ * gives. A file states `gm_id: g` with `g` to find. The line is then calculated as one that leaves out its
+ * gm/ID, and `g` is the gm/ID that the transistor has. A second line that states `g` follows the first one.
+ * A value that a requirement reads follows from that requirement, so it stays as it is. So does one of
+ * `imposed`, the values that the run sets, by their paths.
+ */
+export function withPointsRead(doc: LinedSheet, imposed: readonly string[] = []): LinedSheet {
+  if (!doc.fromFile) return doc;
+  let made = POINTS_READ.get(doc);
+  if (!made) POINTS_READ.set(doc, (made = new Map()));
+  const key = imposed.join();
+  const known = made.get(key);
+  if (known) return known;
+  const within = (block: string): string[] =>
+    imposed.flatMap((path) => {
+      const start = `${block}${PATH_SEP}`;
+      return path.startsWith(start) ? [path.slice(start.length)] : [];
+    });
+  const below = mapMembers(doc, (b) =>
+    isLine(b) || !b.doc || b.params ? b : { ...b, doc: withPointsRead(b.doc, within(b.name)) },
+  );
+  const set = new Set(imposed);
+  const required = namesBehind(doc, Object.entries(doc.required ?? {}).flat());
+  const from = new Map<string, { line: string; quantity: string }>();
+  for (const { name, open, range } of doc.params) {
+    if (open !== 'find' || hasRange({ range }) || required.has(name) || set.has(name)) continue;
+    for (const line of doc.transistors) {
+      const quantity = Object.keys(line.states).find(
+        (q) => q !== 'L' && widthInvariant(q) && line.states[q]?.written.trim() === name,
+      );
+      if (quantity && !from.has(name)) from.set(name, { line: line.name, quantity });
+    }
+  }
+  const leavesOut = (line: TransistorLine): TransistorLine => {
+    const own = [...from.values()].filter((x) => x.line === line.name);
+    if (!own.length) return line;
+    const states = Object.entries(line.states).filter(([q]) => !own.some((x) => x.quantity === q));
+    return { ...line, states: Object.fromEntries(states) };
+  };
+  const out: LinedSheet = !from.size
+    ? below
+    : {
+        ...below,
+        transistors: below.transistors.map(leavesOut),
+        params: below.params.map((p) => {
+          const at = from.get(p.name);
+          if (!at) return p;
+          const { open: _, ...rest } = p;
+          return { ...rest, expr: joinProvide(at.line, at.quantity) };
+        }),
+      };
+  made.set(key, out);
+  if (out !== doc) {
+    STATED.set(out, asStated(doc));
+    const origin = structureOrigin(doc);
+    if (origin !== doc) sameStructure(out, withPointsRead(origin, imposed));
+  }
+  return out;
+}
+
+const POINTS_READ = new WeakMap<LinedSheet, Map<string, LinedSheet>>();
+const STATED = new WeakMap<LinedSheet, LinedSheet>();
+
+/** A sheet as its file states it, before withPointsRead. */
+export const asStated = (doc: LinedSheet): LinedSheet => STATED.get(doc) ?? doc;
+
+/** The names that some expressions of a sheet read, with those that its values and equations read on the
+ *  way. */
+function namesBehind(doc: LinedSheet, expressions: readonly string[]): Set<string> {
+  const said = new Map(
+    [...doc.params, ...doc.equations].map(({ name, expr }) => [name, expr] as const),
+  );
+  return reach(expressions.flatMap(namesOf), (n) => namesOf(said.get(n)));
 }
 
 /** A sheet from a file with the values that its wiring needs a search for (SheetTree.searches) beside its

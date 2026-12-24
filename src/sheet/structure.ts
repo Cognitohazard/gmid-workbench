@@ -1169,13 +1169,14 @@ function nodes(
     component(componentId(e), b.bound(e.sheet.at, String(e.element.value), true));
   for (const giver of plan.givers.values())
     b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));
-  // A typed current that the choice leaves without a value waits on itself, or on something with no value.
-  // It stays the current, so the report can say what it waits on.
-  const waiting = netlist.currents.flatMap(({ id, expr: { src, at } }): [string, Written][] =>
-    netlist.open && !plan.currents.has(id) && !chosen.known.by(id)
-      ? [[id, b.bound(at, src, false)]]
-      : [],
-  );
+  // A current that a line states and that the choice leaves without a value waits on itself, or on
+  // something with no value. It stays the current, so the report can say what it waits on.
+  const waiting = sizings.flatMap(({ lv, line }): [string, Written][] => {
+    const id = `d:${lv.path}id`;
+    return netlist.open && line.states.id && !plan.currents.has(id) && !chosen.known.by(id)
+      ? [[id, typedIn(b, lv, line, 'id')]]
+      : [];
+  });
   for (const [id, how] of [...plan.currents, ...waiting]) {
     const { kind, path, name } = partsOf(id);
     if (kind === 'component') component(id, boundOf(how));

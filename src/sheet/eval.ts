@@ -45,6 +45,8 @@ import { searchSets, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
+  asStated,
+  withPointsRead,
   withSearches,
   withTableSelectors,
   type Asked,
@@ -290,7 +292,7 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
   const { graph, levels, tree } = circuit;
   // The tree holds the sheet as the file states it, without the searches that its wiring needs.
   const { at: sheet } = tree.top;
-  const file = !isLine(sheet) && sheet.fromFile ? sheet : undefined;
+  const file = !isLine(sheet) && sheet.fromFile ? asStated(sheet) : undefined;
   const imposed = Object.keys(options.imposed ?? {});
   let byImposed = GATES.get(graph);
   if (!byImposed) GATES.set(graph, (byImposed = new Map()));
@@ -454,7 +456,11 @@ export function evaluateLines(
   // the sign of the table it is bound to.
   const own = withTableSelectors(polar.doc, table, resolveDevice);
   // The wiring of a sheet from a file says what is searched for (withSearches).
-  const doc = withSearches({ doc: own, table, resolveDevice });
+  const doc = withSearches({
+    doc: withPointsRead(own, Object.keys(opts.imposed ?? {})),
+    table,
+    resolveDevice,
+  });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and

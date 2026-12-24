@@ -257,6 +257,7 @@ describe('the statement that sizes a transistor', () => {
     ['otas/five-transistor-ota', 'in', 'W'],
     ['otas/differential-pair-tail', 'in', 'W'],
     ['otas/degenerated-differential-pair', 'in', 'gm'],
+    ['otas/current-mirror-ota', 'mload', 'W'],
     ['otas/current-mirror-ota', 'in', 'W'],
     ['otas/current-mirror-ota', 'nmir', 'gm'],
     ['multistage/two-stage-miller-ota', 's2', 'gm'],
@@ -541,6 +542,79 @@ describe('a resistor or a source whose value is to find', () => {
       equations: [{ name: 'gain', expr: 'M1.gm*(V(vdd) - V(x))/M1.id' }],
     });
     expect(values.gain).toBeCloseTo(8, 9);
+  });
+});
+
+describe('a gm/ID that the tool finds', () => {
+  const gm_id = (name: string, more: Partial<FileChoice> = {}): FileParam => ({
+    ...{ name, owner: 'choice', value: 'find', ...more },
+  });
+  const { params = [], transistors = [] } = ota();
+  const withKeys = (keys: Readonly<Record<string, object>>): FileTransistor[] =>
+    transistors.map((t) => ({ ...t, ...keys[t.name] }) as FileTransistor);
+  /** The OTA whose mirror states `g` as its gm/ID, with a required output voltage. */
+  const loaded = (g: FileParam, over: Partial<FileSheet> = {}): FileSheet =>
+    ota({
+      params: [...params, g],
+      transistors: withKeys({ M3: { gm_id: 'g' } }),
+      required: { 'V(out)': 1.1 },
+      ...over,
+    });
+
+  it('is that of the transistor, and needs no range', () => {
+    const file = loaded(gm_id('g'), { equations: [{ name: 'twice', expr: '2*g' }] });
+    const res = calculated(file);
+    expect(res.verdict?.verdict).toBe('feasible');
+    const { g, twice, 'V(x)': x } = res.values;
+    expect(x).toBeCloseTo(1.1, 5);
+    expect(g).toBe(res.values.M3__gm_id);
+    expect(twice).toBe(2 * g);
+    const searched = calculated(loaded(gm_id('g', { range: { min: 4, max: 25 } })));
+    expect(searched.values.g / g).toBeCloseTo(1, 4);
+  });
+
+  it('follows the current of the transistor that it biases', () => {
+    const M6 = { ...wired('M6', 'n', 'vb vb gnd gnd'), L: 1e-6, gm_id: 'g' };
+    const { imposed, ports } = ota();
+    const { vb: _, ...held } = imposed!;
+    const file = ota({
+      ports: ports!.filter((p) => p !== 'vb'),
+      imposed: held,
+      params: [gm_id('g')],
+      transistors: [...withKeys({ M5: { gm_id: undefined, id: undefined, W: 2e-5 } }), M6].map(
+        (t) => JSON.parse(JSON.stringify(t)) as FileTransistor,
+      ),
+      elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'vb'], value: 1e-5 }],
+      required: { 'M5.id': 2e-5 },
+    });
+    const { verdict, values, blocks } = calculated(file);
+    expect(verdict?.verdict).toBe('feasible');
+    const [m5, m6] = ['M5', 'M6'].map((name) => blocks!.find((b) => b.name === name)!.sizing!);
+    expect(m5.id / 2e-5).toBeCloseTo(1, 6);
+    expect(values.g).toBe(values.M6__gm_id);
+    expect(m6.vgs).toBeCloseTo(m5.vgs, 12);
+  });
+
+  it('is what a requirement on it says', () => {
+    const { verdict, values } = calculated(loaded(gm_id('g'), { required: { g: '2*4' } }));
+    expect([verdict?.verdict, values.g]).toEqual(['feasible', 8]);
+  });
+
+  it('stays to pick where nothing gives it', () => {
+    expect(said(loaded(gm_id('g'), { required: {} }))).toEqual([
+      'undetermined',
+      'No statement gives g, and the tool does not pick a value from the requirements yet. ' +
+        'Give it a value, or a statement that sets it.',
+    ]);
+  });
+
+  it('is the value that a script imposes on it', () => {
+    const { lines } = readSheet(loaded(gm_id('g')));
+    const imposed = { g: 9 };
+    const res = evaluateLines(lines!, table, undefined, { imposed, rangePoint: 'none' });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.g).toBe(9);
+    expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
   });
 });
 
