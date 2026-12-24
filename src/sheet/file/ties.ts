@@ -4,8 +4,7 @@
 // A tie is what the file states: a width such as `4*M0.W`, a length that another transistor states, or a
 // second placement. Pure; zero DOM.
 
-import { grouped, matchesOf, type PlacedTransistor } from '../matched';
-import { isSupply } from '../flat';
+import { grouped, isSupply, matchesOf, type PlacedTransistor } from '@gmid/circuit-drawing';
 import { unionFind } from '../nodes';
 import { isOfPoint } from '../relations';
 import { TERMINALS } from '../types';
