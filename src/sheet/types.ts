@@ -1517,6 +1517,8 @@ export interface SheetBlockReport {
   /** The block's own solved params imposed at given values instead of solved (see
    *  SheetResult.imposed). */
   imposed?: string[];
+  /** What the block's own requirements come to (see SheetResult.required). */
+  required?: readonly RequiredValue[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
   /** The block's verdict where it is designed (the design point of a run that sizes it), read from
@@ -1888,6 +1890,9 @@ export interface SizingReport {
   unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
   /** A sizing that failed because the expression of a given gives no number: which given. */
   given?: string;
+  /** Where the circuit gives that quantity, and not the line of the transistor: the values without a number
+   *  that it follows from, such as a source or the voltage of a node. */
+  unread?: readonly string[];
   /** A device that is not sized because a value its givens read follows from the device itself, and no
    *  search closes the loop: the quantities on it, by their paths. */
   loop?: readonly string[];
@@ -2007,6 +2012,9 @@ export interface SheetResult {
    *  What follows from one says why it was not searched, never that a search did not find it.
    *  Absent where every solved param was searched. */
   unsearched?: Record<string, Unsearched>;
+  /** What each entry in `required` of a sheet file comes to in this design. An entry that has no number yet
+   *  is absent. */
+  required?: readonly RequiredValue[];
   /** Each axis-sign selector this sheet declares, with where its value comes from: the axis
    *  direction of the tables its devices read, the typed value where none records one, or a
    *  conflict between tables of opposite sign (SelectorSource). Absent where it declares none. */
@@ -2041,6 +2049,17 @@ export interface SheetResult {
    *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
    *  solves something; absent on corner checks, range ends and runs that hold solved values. */
   simplified?: SimplifiedReport;
+}
+
+/** An entry in `required` of a sheet file at a solution. The design is calculated so that the two sides are
+ *  equal, and the difference is what the tolerance of a search leaves. */
+export interface RequiredValue {
+  /** The left side as the sheet reads it, such as `V(out)`. */
+  readonly name: string;
+  readonly value: number;
+  readonly required: number;
+  /** `value` less `required`. */
+  readonly difference: number;
 }
 
 /** A designer's simplification with an exact graph meaning: each deletes couplings, so the

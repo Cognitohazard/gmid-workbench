@@ -161,6 +161,8 @@ export interface NotDeterminedData {
     readonly lo: { readonly expression: string; readonly value: number };
     readonly hi: { readonly expression: string; readonly value: number };
   };
+  /** For an operating range that does not hold the design point: the value, and what it is there. */
+  readonly outside?: { readonly param: string; readonly unit?: string; readonly value: number };
   /** As NotReadData.stage. */
   readonly stage?: 'validation';
 }
@@ -1027,7 +1029,8 @@ export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[
  * The verdict of one result, by four rules, the first that applies, after two rules ahead of them. Both
  * give undetermined, because the point evaluated is not a solution of the sheet. One is for an item that
  * the run imposed at a given value instead of solving, which the verdict names in `imposed`. The other is
- * for a node whose currents do not balance. The four rules are:
+ * for a node whose currents do not balance, and for a sheet file with something that its lines leave out.
+ * The four rules are:
  *  1. a search failed with "no solution (proved)": infeasible (at a checked point, no operating point);
  *  2. a critical requirement or a physical limit failed with "fails": non-compliant;
  *  3. every item is ok: feasible (at a checked point, compliant); a sheet with no device and no
@@ -1092,14 +1095,14 @@ const imposedRule: VerdictRule = (items, failed) => {
   return held.length ? { verdict: 'undetermined', failed, imposed: held } : undefined;
 };
 
-/** A node whose currents do not balance: the values are not a solution of the circuit, so a requirement
- *  that fails on them says nothing about the design. */
-const unbalancedRule: VerdictRule = (_items, failed) => {
+/** The values are not those of the design, so a requirement that fails on them says nothing about it. This
+ *  is so at a node whose currents do not balance, and where the lines leave out a part of the sheet file. */
+const otherDesignRule: VerdictRule = (_items, failed) => {
   const off = failed.filter(
     ({ cause: c }) =>
       c.kind === 'not-determined' &&
-      c.data.why === 'netlist' &&
-      (c.data.netlist ?? []).some((n) => n.problem === 'unbalanced'),
+      ((c.data.netlist ?? []).some((n) => n.problem === 'unbalanced') ||
+        (c.data.structure ?? []).some((f) => f.why === 'file')),
   );
   return off.length ? { verdict: 'undetermined', failed: off } : undefined;
 };
@@ -1137,7 +1140,7 @@ const okRule: VerdictRule = (items, failed) =>
  *  open ruling, and this order is the one line that holds it. */
 const VERDICT_RULES: readonly VerdictRule[] = [
   imposedRule,
-  unbalancedRule,
+  otherDesignRule,
   provedRule,
   failsRule,
   okRule,
