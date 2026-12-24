@@ -122,7 +122,7 @@ export function nodesOf(file: FileSheet): Set<string> {
 }
 
 /** What has a name of its own in a sheet, and the lists that hold it. */
-const LISTS_OF = {
+export const LISTS_OF = {
   value: ['params', 'equations'],
   part: ['transistors', 'elements', 'blocks'],
   requirement: ['checks'],

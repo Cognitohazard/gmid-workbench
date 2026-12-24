@@ -586,6 +586,30 @@ describe('the check of a file', () => {
       'sheets/1',
     ],
     [
+      'a component with the name of a transistor',
+      { ...at({}), elements: [{ name: 'M1', kind: 'R', between: ['x', 'gnd'], value: 1 }] },
+      'Entry 1 of transistors and entry 1 of elements both have the name M1. Rename one.',
+      'elements/0',
+    ],
+    [
+      'two components with one name in a sheet that a block uses',
+      {
+        blocks: [{ name: 'a', ref: 'x' }],
+        sheets: [
+          copy('x', {
+            elements: ['R1', 'R2', 'R1'].map((name) => ({
+              name,
+              kind: 'R',
+              between: ['x', 'gnd'],
+              value: 1,
+            })),
+          }),
+        ],
+      },
+      'Entry 1 of elements and entry 3 of elements in sheet x both have the name R1. Rename one.',
+      'sheets/0/sheet/elements/2',
+    ],
+    [
       'a mistake inside a sheet that a block uses',
       { blocks: [{ name: 'a', ref: 'x' }], sheets: [copy('x', { ports: [1] })] },
       'entry 1 of ports of sheet x is 1. It takes a name.',

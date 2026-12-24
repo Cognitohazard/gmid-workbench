@@ -60,7 +60,7 @@ import {
   type Named,
   type Shape,
 } from './form';
-import { listOf, type Lists } from './entries';
+import { LISTS_OF, listOf, type Lists } from './entries';
 import { withJoinedNames, withReads } from './names';
 import { parseText, type EntryPath, type TextPlace } from './text';
 
@@ -211,8 +211,31 @@ function check(raw: Readonly<Record<string, unknown>>): Checked {
       if (!Object.hasOwn(value, key))
         report(where, `${where.says || 'The sheet'} needs the key ${key}.`);
     entries.set(out, { ...where, kind, written: value });
+    if (isSheet(kind)) leaveOutSecond(out, where);
     // The rest of a sheet can be shown without a title. Any other entry says nothing any more.
     return missing.length && !isSheet(kind) ? WRONG : out;
+  };
+
+  /** Leaves out each part of a sheet that has the name of an earlier one, because an expression can't
+   *  tell the two apart. */
+  const leaveOutSecond = (sheet: Record<string, unknown>, { says }: Where): void => {
+    const first = new Map<string, string>();
+    for (const list of LISTS_OF.part) {
+      const parts = sheet[list] as readonly { readonly name: string }[] | undefined;
+      if (!parts) continue;
+      sheet[list] = parts.filter((part) => {
+        const at = entries.get(part) as Entry;
+        const place = `${Number(at.path.at(-1)) + 1} of ${list}`;
+        const earlier = first.get(part.name);
+        if (earlier === undefined) {
+          first.set(part.name, place);
+          return true;
+        }
+        const both = `Entry ${earlier} and entry ${place}${says && ` in ${says}`}`;
+        report(at, `${both} both have the name ${part.name}. Rename one.`);
+        return false;
+      });
+    }
   };
 
   const top: Where = { path: [], location: '', says: '' };

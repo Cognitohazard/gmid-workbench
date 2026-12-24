@@ -181,7 +181,7 @@ function accepted(before: FileSheet, after: FileSheet, path: EntryPath): Change 
   const wrong = found.find(
     (f) => !messages.has(f.message) && (found.length > known.length || isWithin(f.path, path)),
   );
-  const refused = wrong?.message ?? nameProblem(before, after) ?? lostInBlock(before, after);
+  const refused = nameProblem(before, after) ?? wrong?.message ?? lostInBlock(before, after);
   return refused === undefined ? { file: after, path } : { refused };
 }
 
