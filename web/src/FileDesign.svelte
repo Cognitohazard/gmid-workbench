@@ -226,7 +226,8 @@
             type="button"
             class="link"
             onclick={() => onGo(by.to)}>{@html inWords(by)}</button
-          >&#32;{/if}{note.says}</span
+          >
+        {/if}{note.says}</span
       >{/if}</span
   >
 {/snippet}
@@ -341,7 +342,7 @@
     </span>
     {@render field(row.field)}
     <span class="range">
-      <span class="narrow">must work over</span>
+      {#if row.rangePath}<span class="narrow">must work over</span>{/if}
       {#if row.range}
         {@render field(row.range.min, { hint: row.field.text, hasUnit: false })} to
         {@render field(row.range.max, { hint: row.field.text })}

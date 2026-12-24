@@ -37,7 +37,7 @@
   } = $props();
 
   /** The room between the list and the edge of the window, in px. */
-  const EDGE = 8;
+  const EDGE = 16;
 
   let list = $state<HTMLUListElement>();
 
@@ -50,8 +50,12 @@
     list.style.left = `${Math.max(EDGE, Math.min(field.left + start, room)) - field.left}px`;
   });
 
+  // Keeps the chosen entry in view, and scrolls only the list.
   $effect(() => {
-    list?.querySelector(`[id="${id}-${chosen}"]`)?.scrollIntoView({ block: 'nearest' });
+    const entry = list?.querySelector<HTMLElement>(`[id="${id}-${chosen}"]`);
+    if (!list || !entry) return;
+    const { offsetTop: top, offsetHeight: height } = entry;
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + height - list.clientHeight));
   });
 </script>
 
@@ -92,7 +96,7 @@
     grid-template-columns: max-content auto max-content;
     box-sizing: border-box;
     width: max-content;
-    max-width: calc(100vw - 1rem);
+    max-width: calc(100vw - 2rem);
     max-height: 16rem;
     margin: 0;
     padding: var(--s-1) 0;
