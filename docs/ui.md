@@ -1652,7 +1652,7 @@ These things go with the new sheet until the page loads again:
   that none of its tables has, such as `! Fingers differ from the netlist: nch`. The loaded tables then
   describe another transistor, so the numbers of the sheet are not those of the netlist. A click opens
   both widths and what to do. The line goes when a table with that width is loaded. A finger width that
-  a table has is taken into the sheet without a word.
+  a table has is taken into the sheet as a value, and it stands under `Other values`.
 - Details lists the lines that were not read under `Not read`. What the reader says about the other lines
   follows under the name of the file, and the label of the tab counts both. These notes never open the
   screen of the import, because no answer to them is needed.
