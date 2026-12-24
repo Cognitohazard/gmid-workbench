@@ -207,6 +207,19 @@ const known = (model) => (model === 'nch' ? { polarity: 'n', unit: 1, width: 'on
 spiceCircuit(file, file.proposed, known);
 ```
 
+**Draw a SPICE netlist.** `circuitFromNetlist` reads one circuit of a netlist as a plain list of parts and ports. `drawCircuit` finds the places of the parts and the lines between them, and `svgOf` gives the schematic as an SVG picture.
+
+```js
+import { circuitFromNetlist, drawCircuit, svgOf } from './dist/index.js';
+import { writeFileSync } from 'node:fs';
+
+const circuit = circuitFromNetlist(readFileSync('amp.spice', 'utf8'));
+writeFileSync('amp.svg', svgOf(drawCircuit(circuit)));
+console.log(circuit.untyped, circuit.notes, circuit.unread);
+```
+
+The drawing needs no sizes and no process. Where no `.model` line and no known process states the channel type of a model, `untyped` lists the model. A clear name, such as `nch_lvt`, gives a guess, and the drawing uses it. A transistor of any other model has no arrow until you pass the type, `{ facts: known }` as the second argument. A call of a subcircuit that the file does not define is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the file, and the second argument `{ circuit: 'ota' }` gives the drawing of that circuit. The [README of the drawing](drawing/README.md) describes the parts, the places and the lines.
+
 **Compare a sheet with a netlist.** `compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and connections. It takes the sheet, the circuit of the evaluated sheet and the circuit of the netlist. This example uses `sheet` and `table` of the first example, `sizedNetlist` of the library example and `amp` of the reader example:
 
 ```js

@@ -376,6 +376,7 @@ export function unusual({ stacks, matched }: Prepared, x: Float64Array, end: num
     const s = stacks[i];
     inputs += s.inputs;
     outputs += s.outputs;
+    if (!s.bias && !s.inputs && !s.load) continue;
     let left = 0;
     let right = 0;
     for (let j = 0; j < stacks.length; j++) {
@@ -456,18 +457,24 @@ export function estimate(p: Prepared, order: Order): number {
       else hi = right;
     }
     cost += hi - lo + w.height;
-    for (let c = 0; c < stacks.length; c++) {
+    const pass = (c: number): void => {
       const cx = x[c] * COLUMN;
-      if (cx <= lo || cx >= hi || x[c] >= end) continue;
-      if (w.y < stacks[c].top || w.y > stacks[c].end) continue;
+      if (cx <= lo || cx >= hi || x[c] >= end) return;
+      if (w.y < stacks[c].top || w.y > stacks[c].end) return;
       if (!w.terminals.some((t) => at(t) === cx)) cost += PASS;
-    }
+    };
+    // Most lines are short, so only the columns between their ends are looked at.
+    for (let i = Math.max(0, Math.floor(lo / COLUMN)); i < end && i * COLUMN < hi; i++)
+      pass(order[i]);
+    for (let c = free; c < stacks.length; c++) pass(c);
   }
   return cost;
 }
 
-/** How many orders the search keeps at each step, each of other columns. */
+/** How many orders the search keeps at each step, each of other columns. A circuit with many columns keeps
+ *  fewer, so that its search calculates about `EFFORT` estimates. */
 const KEPT = 30;
+const EFFORT = 15000;
 
 /** An order and its estimate. */
 interface Priced {
@@ -476,12 +483,15 @@ interface Priced {
 }
 const cheapest = (all: Iterable<Priced>): Priced[] => [...all].sort((a, b) => a.cost - b.cost);
 
-/** The neighbours of an order: one column stands at another place, or two columns change places. */
+/** The neighbours of an order: one column stands at another place, or two columns change places. With many
+ *  columns, only places that are near each other count. */
 function neighbours(order: Order): Order[] {
+  const far = Math.max(2, EFFORT / 4 / order.length);
   return order.flatMap((c, i) => {
     const others = order.filter((o) => o !== c);
     return others.flatMap((d, j) => {
       const at = j < i ? j : j + 1;
+      if (Math.abs(at - i) > far) return [];
       const moved = [...others.slice(0, at), c, ...others.slice(at)];
       const swapped = order.map((o) => (o === c ? d : o === d ? c : o));
       return [moved, swapped];
@@ -505,6 +515,7 @@ export interface Orders {
  */
 export function ordersOf(p: Prepared): Orders {
   let kept: Priced[] = [{ order: [], cost: 0 }];
+  const width = Math.max(1, Math.min(KEPT, Math.floor((2 * EFFORT) / p.free ** 2)));
   for (let n = 1; n <= p.free; n++) {
     const best = new Map<string, Priced>();
     for (const { order } of kept)
@@ -515,7 +526,7 @@ export function ordersOf(p: Prepared): Orders {
         const set = (n < p.free ? [...next].sort((a, b) => a - b) : next).join();
         if (cost < (best.get(set)?.cost ?? Infinity)) best.set(set, { order: next, cost });
       }
-    kept = cheapest(best.values()).slice(0, KEPT);
+    kept = cheapest(best.values()).slice(0, width);
   }
 
   const known = new Map(kept.map((o) => [o.order.join(), o]));
@@ -525,7 +536,7 @@ export function ordersOf(p: Prepared): Orders {
     if (!o) known.set(key, (o = { order, cost: estimate(p, order) }));
     return o;
   };
-  for (let [at] = kept, better = true; better;) {
+  for (let [at] = kept, better = true; better && known.size < EFFORT;) {
     const [next] = cheapest(neighbours(at.order).map(priced));
     better = next !== undefined && next.cost < at.cost;
     if (better) at = next;
