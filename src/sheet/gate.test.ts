@@ -7,7 +7,9 @@ import type { DeviceTable } from '../types';
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
-import { analyzeStructure } from './structure';
+import { structureGates } from './gate';
+import { linesOf } from './lines';
+import { analyzeStructure, treeOf } from './structure';
 import { heldDocument, heldShape } from './lines.fixtures';
 import { resolvedSheet } from './resolve';
 import type { Item } from './states';
@@ -518,6 +520,26 @@ describe('the structure gate', () => {
       under: shape.under,
     });
     expect(held.under).toEqual(['p:G']);
+  });
+
+  it('withholds what reads an unknown that something outside the graph leaves without a value', () => {
+    const { graph } = treeOf(
+      linesOf(
+        algebra([
+          { name: 'x', expr: 'a + 1' },
+          { name: 'y', expr: 'x*2' },
+          { name: 'z', expr: 'a*3' },
+        ]),
+      ),
+    );
+    const from = { level: 'bias.', name: 'Q1' };
+    const { levels, withheld } = structureGates(graph, { without: new Map([['e:x', from]]) });
+    // The part has a finding of its own, so the sheet has none.
+    expect(levels.size).toBe(0);
+    expect([...withheld]).toEqual([
+      ['e:x', from],
+      ['e:y', from],
+    ]);
   });
 
   it('gives a script the result the app gets', () => {

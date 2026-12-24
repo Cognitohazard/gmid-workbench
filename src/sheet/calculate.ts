@@ -12,7 +12,7 @@ import { BINDABLE } from '../device';
 import type { CompiledExpr } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
 import { nodesIn } from './flat';
-import { isLine, namesProvided, solvedRelation, type Member } from './lines';
+import { inNamesOfSheet, isLine, namesProvided, solvedRelation, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import {
   tarjan,
@@ -504,14 +504,24 @@ function meant({ of, values, sized, points }: Pass, m: NameMeaning): number | un
   return (
     own(size, name) ??
     own(points.get(path)?.quantities, name) ??
-    (level && (size ? own(level.scalars, name) : unsized(name, level, (k) => at(`s:${path}${k}`))))
+    (level &&
+      (size ? own(level.scalars, name) : unsized(name, level, (k) => at(`s:${path}${k}`), of.held)))
   );
 }
 
 /** What a name of a transistor that is not sized still stands for: the param of that name that its
- *  line states the quantity by, or the scalar of the table. */
-function unsized(name: string, level: CircuitLevel, stated: Stated): number | undefined {
-  const from = level.line?.states[name]?.written.trim();
+ *  line states the quantity by, or the scalar of the table. A transistor of a sheet file that waits on a
+ *  missing statement still has each quantity that its line states. */
+function unsized(
+  name: string,
+  level: CircuitLevel,
+  stated: Stated,
+  { withheld }: Held,
+): number | undefined {
+  const { line, path } = level;
+  if (line && inNamesOfSheet(line) && line.states[name] && withheld?.has(`d:${path}W`))
+    return withheld.has(`d:${path}${name}`) ? undefined : stated(name);
+  const from = line?.states[name]?.written.trim();
   return from === name && level.place.params.some((p) => p.name === name)
     ? stated(name)
     : own(level.scalars, name);
@@ -680,7 +690,11 @@ export class Calculation {
     const read = step.part === 'point' ? point : size;
     const given = read?.quantities ?? (step.part === 'whole' ? point?.quantities : undefined);
     for (const [name, cell] of step.gives)
-      put(cell, own(given, name) ?? (read?.quantities ? undefined : unsized(name, level, stated)));
+      put(
+        cell,
+        own(given, name) ??
+          (read?.quantities ? undefined : unsized(name, level, stated, this.held)),
+      );
   }
 }
 
