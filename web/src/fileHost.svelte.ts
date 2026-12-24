@@ -102,7 +102,16 @@ export function fileHost({ file: opened, store, made }: FileHostOpts): FileHost 
       return rows;
     },
     make,
-    type: (path, text) => (file ? make(sheetFile.typeValue(file, path, text)) : undefined),
+    type(path, text) {
+      if (!file) return undefined;
+      const change = sheetFile.typeValue(file, path, text);
+      const refused = make(change);
+      // A range without its two ends is no range any more.
+      const range = path.slice(0, 3);
+      if ('file' in change && sheetFile.at(change.file, range) === undefined)
+        places.delete(idOf(range));
+      return refused;
+    },
     pick(transistor, from, to) {
       if (!file) return;
       const path = ['transistors', transistor];

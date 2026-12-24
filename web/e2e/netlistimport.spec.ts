@@ -85,6 +85,7 @@ test('a netlist that says everything opens as a sheet, and Undo takes it back', 
   // The widths of the netlist are one click away, and that click is one step of Undo.
   await widthsLink(page).click();
   await expect(widthsLink(page)).toHaveCount(0);
+  await expect(undo(page)).toBeFocused();
   await undo(page).click();
   await expect(widthsLink(page)).toBeVisible();
   await undo(page).click();

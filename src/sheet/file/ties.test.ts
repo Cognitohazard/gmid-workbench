@@ -5,8 +5,8 @@ import type { FileSheet, FileTransistor } from './form';
 import { example } from './file.fixtures';
 import { sheetFromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
-import { takeWidths, typeValue, untie } from './change';
-import { lengthTie, tiedGroups, unsizedTransistors, widthTie } from './ties';
+import { takeWidths, typeValue } from './change';
+import { lengthTie, tiedGroups, unsizedTransistors, untied, widthTie } from './ties';
 
 /** Each group with the names of its transistors, and what each one takes from another. */
 function groupsOf(file: FileSheet): (readonly [string | undefined, ...string[]])[] {
@@ -99,11 +99,7 @@ describe('a transistor that is untied', () => {
         .map(([key, x]) => [key, value(x)]),
     );
   };
-  const after = (file: FileSheet, ...indices: number[]): FileSheet => {
-    const change = untie(file, indices);
-    if ('refused' in change) throw new Error(change.refused);
-    return change.file;
-  };
+  const after = (file: FileSheet, ...indices: number[]): FileSheet => untied(file, indices);
 
   it('starts with the sizes that it had, in fields of its own', () => {
     const file = sheet(

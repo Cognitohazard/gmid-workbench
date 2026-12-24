@@ -65,7 +65,8 @@ export interface StatementCount {
   readonly found: readonly Found[];
   /** How many values the requirements and the goal pick. */
   readonly choices: number;
-  /** The values to find that only a search can give, and that have no range to search. */
+  /** The values to find that only a search can give, and that have no range to search. A range has both of
+   *  its ends. */
   readonly noRange: readonly StatementPlace[];
 }
 
@@ -101,7 +102,7 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
   // The tool finds each of these values, so one counts as set where no statement gives it.
   const marked = all.open.filter(({ p }) => p.open !== 'empty');
   const finds = [
-    ...marked.filter(({ id, p }) => p.range || all.points.has(id)).map(({ id }) => id),
+    ...marked.filter(({ id, p }) => hasRange(p) || all.points.has(id)).map(({ id }) => id),
     ...[...all.toFind.keys()].filter((w) => all.nodes.get(w)!.kind !== 'balanced').map(nodeId),
   ].map((id): Relation => ({ id: `f:${id}`, reads: [id] }));
   const given = [...said.filter((r) => !out.has(r)), ...all.known, ...finds];
@@ -122,9 +123,15 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
     left: leftToSet(all, places, settled),
     ...foundIn(all, finds, settled),
-    noRange: noRange.filter(({ p }) => !p.range).map(({ p, lv }) => placeOfValue(lv, p)),
+    noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
   };
 }
+
+const hasRange = ({
+  range,
+}: {
+  readonly range?: { readonly min?: unknown; readonly max?: unknown };
+}) => range?.min !== undefined && range.max !== undefined;
 
 const graphOf = (relations: readonly Relation[]): StructureGraph => ({
   unknowns: [...new Set(relations.flatMap((r) => r.reads))],
@@ -384,12 +391,13 @@ function foundIn(
   /** Whether a statement of a transistor leads to a value that is still to pick, so it sets nothing alone. */
   const isOpen = (r: Relation): boolean =>
     r.at!.list !== 'required' && settled.wayFrom(r).some((other) => picked.includes(other));
-  const setBy = new Map<string, Relation>();
+  const setBy = new Map<string, Relation | undefined>();
   const pairs = marks.flatMap(({ id }) =>
     giversOf(id, all, settled).map((giver) => ({ id, ...giver })),
   );
   for (const { id, r } of pairs.sort(bestFirst))
-    if (!setBy.has(id) && ![...setBy.values()].includes(r) && !isOpen(r)) setBy.set(id, r);
+    if (!setBy.has(id) && ![...setBy.values()].includes(r))
+      setBy.set(id, isOpen(r) ? undefined : r);
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
     choices: picked.length,

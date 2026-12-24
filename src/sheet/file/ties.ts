@@ -9,8 +9,17 @@ import { unionFind } from '../nodes';
 import { isOfPoint } from '../relations';
 import { TERMINALS } from '../types';
 import { at, entryOf, listOf, stated, withEntry } from './entries';
-import { fieldAt, ownName, unitsIn, withNamed } from './fields';
 import {
+  fieldAt,
+  ownName,
+  unitsIn,
+  widthFrom,
+  withNamed,
+  withoutUnread,
+  type TypedValue,
+} from './fields';
+import {
+  FIND,
   QUANTITIES,
   type FileParam,
   type FilePlaced,
@@ -19,7 +28,7 @@ import {
 } from './form';
 import { OF_ITS_PLACE } from './remove';
 import { rounded } from './scale';
-import { quantityField, type TypedNumber } from './typed';
+import { quantityField } from './typed';
 
 /** A width that is taken from another transistor, `times` as wide. */
 export interface WidthTie {
@@ -28,21 +37,17 @@ export interface WidthTie {
   readonly times?: string;
 }
 
-const WIDTH = /^\s*(?:([A-Za-z_]\w*|\d+\.?\d*|\.\d+)\s*\*\s*)?([A-Za-z_]\w*)\.W\s*$/;
-
 type AnyTransistor = Partial<FileSized & FilePlaced>;
 const transistorsOf = (file: FileSheet): AnyTransistor[] => listOf(file, 'transistors');
 
 /** The transistor from which the one at `index` takes its width, or undefined where it takes it from
- *  none. An expression that reads more than one factor and one width is no tie. */
+ *  none. */
 export function widthTie(file: FileSheet, index: number): WidthTie | undefined {
   const { name, placed, W } = transistorsOf(file)[index] ?? {};
-  const [, times, of] = typeof placed === 'string' ? [, , placed] : (WIDTH.exec(String(W)) ?? []);
-  const isOther =
-    of !== undefined && of !== name && entryOf(file, 'part', of)?.[0] === 'transistors';
-  return isOther
-    ? { of, ...(times === undefined || Number(times) === 1 ? {} : { times }) }
-    : undefined;
+  const tie = typeof placed === 'string' ? { of: placed } : widthFrom(W);
+  if (!tie || tie.of === name || entryOf(file, 'part', tie.of)?.[0] !== 'transistors')
+    return undefined;
+  return Number(tie.times) === 1 ? { of: tie.of } : tie;
 }
 
 /** Whether the transistor at `index` takes its width from the one at `from`, also through others. */
@@ -87,6 +92,21 @@ export function lengthTie(file: FileSheet, index: number): string | undefined {
     peers.find((i) => all[i].name === width) ??
     (isOwn(index) ? undefined : (peers.find(isOwn) ?? peers.find((i) => i < index)));
   return first === undefined ? undefined : all[first].name;
+}
+
+/**
+ * The sheet in which each transistor that shares the named length of the one at `index`, and takes its
+ * length from another one, reads that one instead of the name. The length at `index` can then say something
+ * else, and the others still follow.
+ */
+export function withLengthsTied(file: FileSheet, index: number): FileSheet {
+  const all = transistorsOf(file);
+  let next = file;
+  for (const [i, { L }] of all.entries()) {
+    const of = i !== index && L === all[index].L ? lengthTie(file, i) : undefined;
+    if (of !== undefined) next = withEntry(next, ['transistors', i, 'L'], `${of}.L`);
+  }
+  return next;
 }
 
 /** Why some transistors have one size. */
@@ -172,12 +192,18 @@ export function withWidths(file: FileSheet, widths: Readonly<Record<string, numb
   return next;
 }
 
-/** What a statement says without the name that the file gives its number: the number, an expression, or
- *  undefined where the value is open. */
-function saidBy(file: FileSheet, said: unknown): TypedNumber | string | undefined {
-  const definition = entryOf(file, 'value', said);
-  const param = definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
+/** The value that a name stands for, or undefined where it is another name. */
+const paramOf = (file: FileSheet, name: unknown): FileParam | undefined => {
+  const definition = entryOf(file, 'value', name);
+  return definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
+};
+
+/** What a statement says without the name that the file gives its number: the number, `find`, an
+ *  expression, or undefined where the value is open. */
+function saidBy(file: FileSheet, said: unknown): TypedValue | string | undefined {
+  const param = paramOf(file, said);
   const value = param ? param.value : said;
+  if (value === FIND) return { value };
   if (typeof value !== 'number') return value === undefined ? undefined : String(value);
   return { value, ...(param ? { units: unitsIn(param) } : {}) };
 }
@@ -189,7 +215,8 @@ const product = (factors: readonly string[], expression: string): string =>
     factors.length && !/^[\w.]+$/.test(expression) ? `(${expression})` : expression,
   ].join('*');
 
-/** The transistor at the start of the ties of another one, and the factors on the way there. */
+/** The transistor at the start of the ties of another one, and the factors on the way there. A factor in
+ *  the field of a transistor is its number or `find`. */
 function rootOf(file: FileSheet, index: number): { first: number; factors: string[] } {
   const all = transistorsOf(file);
   const factors: string[] = [];
@@ -197,43 +224,71 @@ function rootOf(file: FileSheet, index: number): { first: number; factors: strin
   let first = index;
   for (let tie = widthTie(file, index); tie && !seen.has(first); tie = widthTie(file, first)) {
     seen.add(first);
+    const own = ownFactor(file, first);
+    const times = (own === tie.times && paramOf(file, own)?.value) || tie.times;
+    if (times !== undefined) factors.push(String(times));
     first = all.findIndex((t) => t.name === tie!.of);
-    if (tie.times !== undefined) factors.push(tie.times);
   }
   return { first, factors };
 }
 
+/** The name of the factor that has its field at the width of the transistor at `index`. */
+function ownFactor(file: FileSheet, index: number): string | undefined {
+  const path = ['transistors', index, 'W'];
+  const field = fieldAt(file, path);
+  return field && ownName(file, path, field);
+}
+
+/** The transistor at the start of the lengths that the one at `index` follows. */
+function lengthRootOf(file: FileSheet, index: number): AnyTransistor {
+  const all = transistorsOf(file);
+  const seen = new Set<number>();
+  let first = index;
+  for (let of = lengthTie(file, index); of !== undefined; of = lengthTie(file, first)) {
+    if (seen.has(first)) break;
+    seen.add(first);
+    first = all.findIndex((t) => t.name === of);
+  }
+  return all[first];
+}
+
 /**
- * The sheet in which each transistor of `indices` states its own sizes. They start as those of the
- * transistor that it was tied to, so the design stays near the one before. A quantity that grows with the
- * width gets the factor of the tie.
+ * The sheet in which each transistor of `indices` states its own sizes, or its own length where it takes
+ * only that from another one. They start as those of the transistor that it was tied to, so the design
+ * stays near the one before. A quantity that grows with the width gets the factor of the tie.
  */
 export function untied(file: FileSheet, indices: readonly number[]): FileSheet {
   let next = file;
-  for (const i of indices.filter((i) => widthTie(file, i))) {
+  const isTied = (i: number): boolean => !!widthTie(file, i) || lengthTie(file, i) !== undefined;
+  for (const i of indices.filter(isTied)) {
     const { placed, ...own } = transistorsOf(file)[i];
     const { first, factors } = rootOf(file, i);
     const from = transistorsOf(file)[first];
     const { device, region, headroom, simplifications } = from;
     const shared = placed === undefined ? {} : { device, region, headroom, simplifications };
-    const { W: _, L, ...rest } = own;
-    const kept = lengthTie(file, i) === undefined ? { L } : {};
+    const { W, L, ...rest } = own;
+    const kept = {
+      ...(lengthTie(file, i) === undefined ? { L } : {}),
+      ...(widthTie(file, i) ? {} : { W }),
+    };
+    const sizes: AnyTransistor & Record<string, unknown> = { ...from, L: lengthRootOf(file, i).L };
     const path = ['transistors', i];
     next = withEntry(next, path, stated(Object.entries({ ...rest, ...kept, ...shared })));
     const states = (q: string): boolean => at(next, [...path, q]) !== undefined;
     for (const q of QUANTITIES) {
-      const said = saidBy(file, OF_ITS_PLACE.has(q) || states(q) ? undefined : from[q]);
+      const said = saidBy(file, OF_ITS_PLACE.has(q) || states(q) ? undefined : sizes[q]);
       if (said === undefined) continue;
       const by = isOfPoint(q) ? [] : factors;
       const times = by.reduce((x, factor) => x * Number(factor), 1);
       const way = [...path, q];
-      if (typeof said === 'string') next = withEntry(next, way, product(by, said));
-      else if (Number.isNaN(times)) next = withEntry(next, way, product(by, String(said.value)));
-      else {
-        const number = { ...said, value: rounded(said.value * times) };
-        next = withNamed(next, way, quantityField(String(own.name), q), number);
-      }
+      const field = quantityField(String(own.name), q);
+      const { value, units = undefined } = typeof said === 'string' ? { value: said } : said;
+      if (value === FIND || by.includes(FIND)) next = withNamed(next, way, field, { value: FIND });
+      else if (typeof value === 'number' && !Number.isNaN(times))
+        next = withNamed(next, way, field, { value: rounded(value * times), units });
+      else next = withEntry(next, way, product(by, String(value)));
     }
+    next = withoutUnread(next, ownFactor(file, i));
   }
   return next;
 }
