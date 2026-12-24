@@ -6,7 +6,7 @@
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './types';
 import type { ProofDirection } from './proof';
-import type { StructureProblem, StructureWhy } from './gate';
+import type { Blocker, StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
 import type { SyntaxProblem } from '../expr';
 
@@ -612,6 +612,8 @@ export type WithheldOn =
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
       readonly unfound?: true;
+      /** Where a sheet file does not determine the item: what it waits for (SheetResult.waitsFor). */
+      readonly blockers?: readonly Blocker[];
       readonly frame?: undefined;
     })
   /** An item of the parent sheet, named as the parent names it: a block that is not evaluated
@@ -620,6 +622,7 @@ export type WithheldOn =
   | (ItemRef & {
       readonly frame: 'parent';
       readonly cause?: undefined;
+      readonly blockers?: readonly Blocker[];
       /** The block's own params whose value from the parent gives no number. */
       readonly inputs?: readonly string[];
     })
@@ -631,6 +634,7 @@ export type WithheldOn =
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
       readonly unfound?: true;
+      readonly blockers?: undefined;
     });
 
 /** The pointer that an item waiting on a failed one keeps. */

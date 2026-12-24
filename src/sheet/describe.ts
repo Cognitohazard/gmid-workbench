@@ -70,7 +70,7 @@ import type {
 import { endEntryNotWellFormed, holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import { versionsRead } from './nodes';
-import type { StructureFinding, StructureProblem } from './gate';
+import type { Blocker, StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
 import type { ProofReason } from './proof';
 import type { StatementPlace } from './relations';
@@ -3155,9 +3155,32 @@ const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
   }
 };
 
+/** What a value of a sheet file waits for, as the findings of the count that say it. */
+const findingsOn = (blockers: readonly Blocker[]): StructureFinding[] =>
+  (['left', 'many', 'pick'] as const).flatMap((why) => {
+    const statements = blockers.flatMap((b) => (b.why === why ? [b.at] : []));
+    const names = statements.map((at) => lineText(placeLine(at)));
+    return statements.length ? [{ why, names, relations: [], statements }] : [];
+  });
+
+/** The clause of an item that a sheet file does not determine: what is left to set or to take away
+ *  before it has a value. */
+const blockersClause = (blockers: readonly Blocker[]): Line =>
+  andLines(
+    findingsOn(blockers).map(({ why, statements }) => {
+      const places = someOf(statements ?? []);
+      const [is, it] = statements?.length === 1 ? ['is', 'a value'] : ['are', 'values'];
+      if (why === 'left') return t`${places} ${is} left to set`;
+      return why === 'many'
+        ? t`${places} ${is} one too many`
+        : t`no statement gives ${places} ${it}`;
+    }),
+  );
+
 /** The clause a withheld item's sentence gives for the failed item it depends on: one for each
  *  cause, so the not-proved cause never reads as a proof. */
 export function withheldClause(r: WithheldOn): Line {
+  if (r.blockers?.length) return blockersClause(r.blockers);
   if (r.frame === 'parent') return parentGivesNo(r.inputs);
   if (r.frame === 'design') return withheldClause({ ...r, frame: undefined });
   const n = itemName(r);
@@ -3315,7 +3338,8 @@ const COUNTED: Readonly<Record<Item['kind'], readonly [one: string, many: string
 export function waitingLines(items: readonly Item[]): Line[] {
   // A block waits on its parent in the parent's words; counted here, it waits on the same item
   // as everything else that does, where the pointer says which.
-  const reasonOf = ([on]: readonly WithheldOn[]): Line =>
+  // What each one waits for in the count is the text of its own item.
+  const reasonOf = ([{ blockers: _, ...on }]: readonly WithheldOn[]): Line =>
     withheldClause(on.cause ? { ...on, frame: undefined } : on);
   const pathOf = (i: Item): string => i.path.map((n) => n + PATH_SEP).join('');
   const blocks = items.flatMap((i): [Item, string, string][] =>
@@ -3364,6 +3388,8 @@ function rootFix(
   rooted: (r: Item) => Item = (r) => r,
 ): Line | undefined {
   for (const r of on) {
+    const [first] = findingsOn(r.blockers ?? []);
+    if (first) return upperFirst(structureFix(first));
     if (r.frame === 'parent') continue;
     const among = r.frame === 'design' ? design : list;
     const root = among && pointedAt(r, among);

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
-import { lineText, verdictReason, verdictText } from '../describe';
+import { lineText, placeLine, rowReason, verdictReason, verdictText } from '../describe';
 import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
@@ -549,7 +549,59 @@ describe('a sheet with a statement too few or too many', () => {
         );
       });
       expect([what, numbers]).toEqual([what, []]);
+      const { withheld = {}, waitsFor = {} } = res;
+      const unsaid = Object.keys(withheld).filter((n) => withheld[n] === '' && !waitsFor[n]);
+      expect([what, unsaid]).toEqual([what, []]);
     }
+  });
+
+  /** The OTA with two equations that wait on different things. */
+  const waiting = (over: Parameters<typeof ota>[0]): FileSheet =>
+    ota({
+      equations: [
+        { name: 'x', expr: 'V(x)*2' },
+        { name: 'y', expr: 'x + M5.gm' },
+      ],
+      checks: [{ id: 'gate', kind: 'critical', lhs: 'V(vb)', op: '>=', rhs: '0.1' }],
+      ...over,
+    });
+
+  /** Why a row of the sheet has no number, as the result says it. */
+  const rowsOf = (file: FileSheet): Record<string, string> => {
+    const { items = [] } = calculated(file);
+    return Object.fromEntries(
+      items
+        .filter((i) => i.status !== 'ok' && ['x', 'y', 'gate'].includes(i.name))
+        .map((i) => [i.name, rowReason(i, items)]),
+    );
+  };
+
+  it('tells of each value what it waits for, and not all that the sheet lacks', () => {
+    const params = [{ name: 'I_tail', owner: 'choice', unit: 'A' }];
+    expect(rowsOf(waiting({ params }))).toEqual({
+      y: 'Not calculated, because I_tail is left to set.',
+    });
+    const both = waiting({ params, transistors: changed('M5', 'gm_id').transistors });
+    expect(rowsOf(both)).toEqual({
+      y: 'Not calculated, because W of M5 is left to set and no statement gives V(vb) a value.',
+      gate: 'Not calculated, because no statement gives V(vb) a value.',
+    });
+    // The result has it for each name, those of a transistor included.
+    const { waitsFor = {} } = calculated(both);
+    const names = (of: string) =>
+      waitsFor[of]?.map(({ why, at }) => [why, lineText(placeLine(at))]);
+    expect(names('M5__vgs')).toEqual([['pick', 'V(vb)']]);
+    expect(names('M1__gm')).toEqual([
+      ['left', 'W of M5'],
+      ['pick', 'V(vb)'],
+    ]);
+    expect(waitsFor['V(x)']).toBeUndefined();
+  });
+
+  it('tells of a value that waits on a statement too many', () => {
+    expect(rowsOf(waiting({ transistors: changed('M5', 'W', 1e-6).transistors })).gate).toMatch(
+      /^Not calculated, because .+ is one too many\.$/,
+    );
   });
 });
 

@@ -14,7 +14,7 @@ import { example } from './file.fixtures';
 import type { FileSheet } from './form';
 import type { EntryPath } from './text';
 import { ldoSheet } from './fromnetlist.fixtures';
-import { lineReader, type LineKind } from './reads';
+import { lineReader, type ColumnsOf, type LineKind } from './reads';
 
 const fileOf = (change: Change): FileSheet => {
   if ('refused' in change) throw new Error(change.refused);
@@ -117,7 +117,8 @@ describe('the first mistake of a line', () => {
     ['A = M1.gm*M5.ro || M8.ro', 'mixed', '||', ['A = M1.gm*(M5.ro || M8.ro)']],
     ['A = log(R1/R2)', 'log', 'log', ['A = log10(R1/R2)', 'A = ln(R1/R2)']],
     ['A = 2*10 pF', 'unit', '10 pF', ['A = 2*10p']],
-    ['A = V(VOUT) + M1.id', 'units', 'V plus A', []],
+    // Units that don't fit change no value, so they are no mistake.
+    ['A = V(VOUT) + M1.id', undefined, undefined, undefined],
     // The node has exactly this name, and the source Vin is only near it.
     ['A = VIN/2', 'unknown-name', 'VIN', ['A = V(VIN)/2']],
     ['A = bias.gm*R1', 'unknown-name', 'bias', []],
@@ -204,9 +205,6 @@ describe('the first mistake in a field', () => {
   it.each([
     [L, 'bias.L', 'unknown-name', 'bias'],
     [L, '2*M9.L', 'loop', 'M9.L reads itself'],
-    [L, '2*R1', 'units', 'This gives Ω, not m'],
-    [L, 'R1', 'units', 'This gives Ω, not m'],
-    [gm_id, 'M9.gm/2', 'units', 'This gives S, not 1/V'],
     [gm_id, '2,5', 'decimal-comma', ',', '2.5'],
     [VIN, 'M9.gm*', 'syntax', 'Expected expression after *'],
     [VIN, 'VOUT', 'unknown-name', 'VOUT', 'V(VOUT)'],
@@ -228,9 +226,9 @@ describe('the first mistake in a field', () => {
       return found && [found.word, ...found.fixes.map((f) => [f.use, f.line])];
     };
     expect(inRatio('rout')).toEqual(['rout', ['Rout', 'Rout*M3.W']]);
-    expect(inRatio('Rout')).toEqual(['This gives Ω, not a pure number']);
     expect(inRatio('rout/R1')).toEqual(['rout', ['Rout', '(Rout/R1)*M3.W']]);
-    for (const text of ['4', 'find', 'k', '2*k', 'k9']) expect(inRatio(text)).toBeUndefined();
+    for (const text of ['4', 'find', 'k', '2*k', 'k9', 'Rout'])
+      expect(inRatio(text)).toBeUndefined();
   });
 
   it('offers no field its own name', () => {
@@ -239,7 +237,7 @@ describe('the first mistake in a field', () => {
   });
 
   it('is none for a number, a name that a line gives, and an expression that can be read', () => {
-    for (const text of ['12', '6*sqrt(4)', 'x', '1.2*M8.gm_id', 'find'])
+    for (const text of ['12', '6*sqrt(4)', 'x', '1.2*M8.gm_id', 'M9.gm/2', 'find'])
       expect(inField(gm_id, text, typed('x = 2*M1_gm'))).toBeUndefined();
   });
 
@@ -249,6 +247,81 @@ describe('the first mistake in a field', () => {
     const { mistakeAt, mistakeIn } = lineReader(next);
     expect(mistakeAt(['elements', 0, 'value'])?.word).toBe('R1 and x read each other');
     expect(mistakeIn('x = R1 + 1', 'equation')?.word).toBe('');
+  });
+});
+
+describe('units that do not fit', () => {
+  const file = typed('a = V(VOUT) + M1.id', 'k = M9.gm/M0.gm', 'Rout = 1/M9.gds', 'b = 2*a');
+  const M9 = file.transistors!.findIndex((t) => t.name === 'M9');
+  const inField = (path: EntryPath, text: string): string | undefined => {
+    const change = typeValue(file, path, text) as Exclude<Change, { refused: string }>;
+    return lineReader(change.file).unitClashAt(change.path ?? path);
+  };
+
+  it('are told at the line that has them, and not at one that reads it', () => {
+    const { unitClashAt } = lineReader(file);
+    expect(file.equations!.map((_, i) => unitClashAt(['equations', i]))).toEqual([
+      ...['V plus A', undefined, undefined, undefined],
+    ]);
+  });
+
+  it.each([
+    ['M1.gm >= 10 mS', undefined],
+    ['M1.gm >= M1.id', 'S compared with A'],
+    ['V(VOUT) + M1.id >= 1 V', 'V plus A'],
+    ['dB(k) >= Rout/R1', 'dB compared with a ratio'],
+    ['k >= dB(Rout/R1)', 'A ratio compared with dB'],
+    ['foo >= 1 V', undefined],
+  ])('are told in the requirement %s', (line, words) => {
+    const next = fileOf(typeRequirement(file, line));
+    const place = ['checks', next.checks!.length - 1];
+    expect(lineReader(next).unitClashAt(place)).toBe(words);
+  });
+
+  it('are told in a field that needs another unit', () => {
+    const [L, gm_id] = [
+      ['transistors', M9, 'L'],
+      ['transistors', M9, 'gm_id'],
+    ];
+    expect(inField(L, '2*R1')).toBe('This gives Ω, not m');
+    expect(inField(L, 'Rout')).toBe('This gives Ω, not m');
+    expect(inField(L, '2*M0.L')).toBeUndefined();
+    expect(inField(L, '1u')).toBeUndefined();
+    expect(inField(gm_id, 'M9.gm/2')).toBe('This gives S, not 1/V');
+    expect(inField(['imposed', 'VIN'], '1 + M1.id')).toBe('This gives A, not V');
+  });
+
+  it('are told in the ratio, where the field of a width holds one', () => {
+    const at = file.transistors!.findIndex((t) => t.name === 'M5');
+    const inRatio = (text: string): string | undefined =>
+      lineReader(fileOf(typeFactor(file, at, text))).unitClashAt(['transistors', at, 'W']);
+    expect(inRatio('Rout')).toBe('This gives Ω, not a pure number');
+    for (const text of ['4', 'find', 'k', '2*k']) expect(inRatio(text)).toBeUndefined();
+  });
+});
+
+describe('a column that only the table of a transistor has', () => {
+  const file = typed('x = 2*M1.rg', 'y = 2*x', 'z = 2*M1.gmm');
+  const kinds = (columnsOf?: ColumnsOf): unknown[] => {
+    const { mistakeIn } = lineReader(file, undefined, columnsOf);
+    return file.equations!.map((e) => mistakeIn(`${e.name} = ${e.expr}`, 'equation')?.kind);
+  };
+
+  it('can be read, and stands in the list of names', () => {
+    const columnsOf: ColumnsOf = (t) => (t === 'M1' ? ['vgs', 'id', 'gm', 'rg'] : ['vgs']);
+    expect(kinds(columnsOf)).toEqual([undefined, undefined, 'unknown-quantity']);
+    const { names, waitsFor } = lineReader(file, undefined, columnsOf);
+    const all = names('equation').map((n) => n.name);
+    expect(all).toContain('M1.rg');
+    expect(all).not.toContain('M2.rg');
+    expect(all.filter((name) => name === 'M1.gm')).toHaveLength(1);
+    expect(waitsFor('y')).toEqual([]);
+  });
+
+  it('is no mistake while the transistor has no table', () => {
+    expect(kinds(() => undefined)).toEqual([undefined, undefined, undefined]);
+    expect(kinds(() => ['vgs'])).toEqual(['unknown-quantity', undefined, 'unknown-quantity']);
+    expect(kinds()).toEqual(['unknown-quantity', undefined, 'unknown-quantity']);
   });
 });
 

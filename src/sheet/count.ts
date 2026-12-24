@@ -8,7 +8,7 @@
 
 import { nodeVoltageName, type ExprNode } from '../expr';
 import { lineText, placeLine } from './describe';
-import type { Counted, StructureFinding } from './gate';
+import type { Counted, OpenBlocker, StructureFinding } from './gate';
 import { factorsOf, parseExpr, rankOf, type Poly } from './linear';
 import { type LinedSheet } from './lines';
 import { repeatsOf } from './repeats';
@@ -83,8 +83,14 @@ export interface CountOptions {
 }
 
 /** Counts the statements of a sheet with those of its blocks. */
-export function countStatements(sheet: LinedSheet, options: CountOptions = {}): StatementCount {
-  const { order = keepFirst, last } = options;
+export const countStatements = (sheet: LinedSheet, options?: CountOptions): StatementCount =>
+  countOf(sheet, options).count;
+
+/** The count, and what waits for each thing in it that the designer still has to do. */
+function countOf(
+  sheet: LinedSheet,
+  { order = keepFirst, last }: CountOptions = {},
+): { count: StatementCount; blockers: () => OpenBlocker[] } {
   const all = new Relations(sheet);
   const statements = [...all.statements].sort((a, b) => order(a.at!) - order(b.at!));
   // A statement that only repeats the laws of the circuit sets nothing, so it goes before any other.
@@ -130,18 +136,55 @@ export function countStatements(sheet: LinedSheet, options: CountOptions = {}): 
     (r) => !unsure.has(r) && !finds.includes(r) && !all.absent.has(r.id),
   );
   const { unknowns } = graphOf([...all.laws, ...all.algebra, ...all.statements, ...finds]);
+  const openWith = (known: readonly Relation[]): readonly string[] =>
+    decomposeGraph({ unknowns, relations: known }).under;
+  const left = leftToSet(all, places, settled);
+  const { found, choices, unpicked } = foundIn(all, finds, settled);
+  const tooMany = conflicts.flatMap((conflict) => {
+    const one = tooManyOf(conflict, all, last);
+    return one ? [{ one, conflict }] : [];
+  });
   return {
-    tooMany: conflicts.flatMap((conflict) => tooManyOf(conflict, all, last) ?? []),
-    left: leftToSet(all, places, settled),
-    ...foundIn(all, finds, settled),
-    noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
-    open: new Set(decomposeGraph({ unknowns, relations: certain }).under),
+    count: {
+      tooMany: tooMany.map(({ one }) => one),
+      left,
+      found,
+      choices,
+      noRange: noRange.filter(({ p }) => !hasRange(p)).map(({ p, lv }) => placeOfValue(lv, p)),
+      open: new Set(openWith(certain)),
+    },
+    blockers: () => {
+      // The sheet with every statement that is missing, and without each one that is too many.
+      const complete = relations.filter((r) => !settled.isOver(r));
+      const openWithout = (isGone: (r: Relation) => boolean): readonly string[] =>
+        openWith(complete.filter((r) => !isGone(r)));
+      return [
+        ...left.map(({ at }) => ({
+          why: 'left' as const,
+          at,
+          open: openWithout((r) =>
+            places.includes(r) ? isSame(r.at!, at) : all.absent.get(r.id) === at,
+          ),
+        })),
+        ...tooMany.map(({ one, conflict }) => ({
+          why: 'many' as const,
+          at: one.statements[0],
+          open: openWithout((r) => unsure.has(r) && conflict.includes(r)),
+        })),
+        ...unpicked.map(({ id, at }) => ({
+          why: 'pick' as const,
+          at,
+          open: openWithout((r) => r.id === `f:${id}`),
+        })),
+      ];
+    },
   };
 }
 
 /** What the count of a sheet finds, for the gate of its calculation (GateOptions.counted). */
 export function countedIn(sheet: LinedSheet): Counted {
-  const { tooMany, left, found, choices, open } = countStatements(sheet);
+  const { count, blockers } = countOf(sheet);
+  const { tooMany, left, found, choices, open } = count;
   // A value that is still to set can be what gives one of these, so they come after it.
   const picked = choices && !left.length ? found.filter((x) => !x.setBy) : [];
   return {
@@ -151,6 +194,7 @@ export function countedIn(sheet: LinedSheet): Counted {
       ...(picked.length ? [{ why: 'pick' as const, ...saidIn(picked.map((x) => x.at)) }] : []),
     ],
     open,
+    blockers: blockers(),
   };
 }
 
@@ -333,7 +377,7 @@ function leftToSet(all: Relations, places: readonly Relation[], settled: Settled
     ...[...all.empty].map(([w, at]) => ({ id: nodeId(w), at })),
   ].filter(({ at }) => !missing.some((r) => isSame(r.at!, at)));
   return [
-    ...all.missing.map((at) => ({ at, instead: [] })),
+    ...[...all.absent.values()].map((at) => ({ at, instead: [] })),
     ...missing.map((r) => {
       const others = spare.filter((_, i) => swaps[i].includes(r));
       return { at: r.at!, instead: others.map((other) => other.at!) };
@@ -426,7 +470,10 @@ function foundIn(
   all: Relations,
   finds: readonly Relation[],
   settled: Settled,
-): Pick<StatementCount, 'found' | 'choices'> {
+): Pick<StatementCount, 'found' | 'choices'> & {
+  /** The values that no statement sets, by their ids. */
+  readonly unpicked: readonly { readonly id: string; readonly at: StatementPlace }[];
+} {
   const picked = finds.filter((r) => !settled.isOver(r));
   const marks = [
     ...all.open.flatMap(({ id, p, lv }) =>
@@ -447,6 +494,7 @@ function foundIn(
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
     choices: picked.length,
+    unpicked: marks.filter(({ id }) => !setBy.get(id)),
   };
 }
 
