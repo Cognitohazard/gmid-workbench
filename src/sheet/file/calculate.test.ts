@@ -1119,6 +1119,31 @@ describe('a sheet with a statement too few or too many', () => {
     expect([...new Set(Object.values(res.withheld!))]).toEqual(['D1']);
   });
 
+  it.each(['out', 'gnd'])(
+    'has the output voltage of a source follower with an unsupported part there, with its body on %s',
+    (body) => {
+      const IB = { name: 'IB', kind: 'I', between: ['out', 'gnd'], value: 1e-5 };
+      const L1 = { name: 'L1', kind: 'unsupported', nodes: { a: 'out', b: 'load' } };
+      const follower = (elements: unknown[]): FileSheet =>
+        ota({
+          params: [],
+          ports: ['vdd', 'in', 'out'],
+          imposed: { vdd: 1.8, in: 1.4 },
+          transistors: [{ ...wired('M1', 'n', `vdd in out ${body}`), L: 5e-7, gm_id: 15 }],
+          elements,
+          equations: [],
+          checks: [],
+        } as Partial<FileSheet>);
+      const [whole, res] = [[IB], [IB, L1]].map((elements) => calculated(follower(elements)));
+      expect(verdictText(res.verdict!).map(lineText)).toEqual([
+        'The verdict is undetermined, because L1 is not supported.',
+      ]);
+      // The gm/ID sets the output below the input, whatever current the transistor carries.
+      expect(res.values['V(out)']).toBeCloseTo(whole.values['V(out)'], 9);
+      expect(sizesOf(res).get('M1')?.ok).not.toBe(true);
+    },
+  );
+
   it('keeps the stated current of a transistor whose bias is left to set', () => {
     const file = changed('M5', 'gm_id');
     expect(said(file)).toEqual([

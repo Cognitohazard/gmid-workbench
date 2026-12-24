@@ -426,12 +426,20 @@ export class Relations {
     const onPart = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
     this.unsupported = flat.unsupported;
     const transistors = transistorsOf(flat);
-    /** Whether something outside gives the voltage of a node with a part: a source holds it, it is a
-     *  supply of the transistors, or it is a port with no drain on it. */
+    /** Whether something outside gives the voltage of a node with a part: a source holds it, or it is a
+     *  supply of the transistors or a port with no drain on it, and not the output of a source follower. */
+    const isHeld = (w: string): boolean =>
+      w === GROUND || flat.levels.some(({ wire }) => wire === w);
+    const isFollowed = (w: string): boolean => {
+      const on = transistors.filter(({ nodes }) => nodes.s === w && nodes.d !== w);
+      return on.length > 0 && on.every(({ nodes }) => isHeld(nodes.d));
+    };
     const isGiven = (w: string, currents: readonly NodeCurrent[]): boolean =>
-      flat.levels.some(({ wire }) => wire === w) ||
-      isSupply(w, transistors) ||
-      (portsOf(flat.sheets[0]).includes(w) && !currents.some((c) => 'device' in c && c.on.d === w));
+      isHeld(w) ||
+      (!isFollowed(w) &&
+        (isSupply(w, transistors) ||
+          (portsOf(flat.sheets[0]).includes(w) &&
+            !currents.some((c) => 'device' in c && c.on.d === w))));
     for (const [w, { currents, rule }] of nodeRules(flat, () => 1)) {
       if (w === GROUND) continue;
       const isFed = rule === 'part' ? isGiven(w, currents) : rule !== 'balanced';
