@@ -176,7 +176,7 @@ test('size: fT sets the operating point, and an unreachable one names the length
   await expect(none).toContainText('both set the operating point');
 });
 
-test('size: a gm/gds curve that turns back at a length says so, and names the lengths that work', async ({
+test('size: a gm/gds curve that rises and falls at a length says so, and names the lengths that work', async ({
   page,
 }) => {
   await page.goto('/');
@@ -198,7 +198,7 @@ test('size: a gm/gds curve that turns back at a length says so, and names the le
   await typeSizing(page, { gm_gds: '20', id: '10u' });
   await expect(field(page, 'gm_gds')).toHaveAttribute('data-state', 'bad');
   await expect(col.locator('[data-outside]')).toHaveText(
-    'At this L, gm/gds turns back along VGS, so it does not set one operating point.',
+    'At this L, gm/gds rises and falls along VGS, so it does not set the operating point.',
   );
   await expect(col.locator('[data-fix]')).toContainText('works at L = 500\u00a0nm');
   // A gain above the whole curve is out of reach, whatever the shape of the curve.

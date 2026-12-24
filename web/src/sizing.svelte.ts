@@ -325,10 +325,10 @@ export function createSizing(o: {
       e instanceof LookupRangeError ? ([e.min, e.max] as const) : rangeAt(t, key, L, s.W);
     const name = qLabel(key);
     const at = key === 'id' || key === 'gm' ? 'this L and W' : 'this L';
-    // A curve that turns back passes one value at several gate voltages, and the core reads none of
+    // A curve that rises and falls passes one value at several gate voltages, and the core reads none of
     // them. The lengths that hold the value there are named, so the reader does not take it for a
     // value that the device never has.
-    const turns = `turns back along V<sub>GS</sub>`;
+    const folds = `rises and falls along V<sub>GS</sub>`;
     const folded = works.length
       ? []
       : [...(lengths ?? [])].filter((l) => {
@@ -343,7 +343,7 @@ export function createSizing(o: {
             outside: {
               key,
               html: holds(held)
-                ? `At this L, ${name} ${turns}, so it does not set one operating point.`
+                ? `At this L, ${name} ${folds}, so it does not set the operating point.`
                 : outsideText(
                     { quantity: key, value, held, reads: [] },
                     { unit: writtenUnit(key), at },
@@ -354,7 +354,7 @@ export function createSizing(o: {
       fix: works.length
         ? `works at L = ${list(works)}`
         : folded.length
-          ? `The table has it at L = ${list(folded)}, but ${name} ${turns} there. Type another quantity.`
+          ? `The table has it at L = ${list(folded)}, but ${name} ${folds} there. Type another quantity.`
           : 'no characterized length on this device supports it',
     };
   }

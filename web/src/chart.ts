@@ -1477,7 +1477,7 @@ export class ChartAdapter {
         ctx.lineWidth = dpr;
         ctx.beginPath();
         ctx.moveTo(lead[0], lead[1]);
-        ctx.lineTo(lead[2], lead[3]);
+        ctx.lineTo(lead[2], Math.min(box.y1, Math.max(box.y0, lead[1]))); // the edge of the name
         ctx.stroke();
       }
       // A halo of the ground colour, legible over the grid beneath.

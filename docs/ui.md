@@ -915,8 +915,11 @@ of the table, 420 nm.` A typed value that this length does not reach turns its f
 under it gives the range, for example `gm/ID is 40. At this L the table has 1.088 to 29.54.` (`outsideText`
 in `correct.ts`), and the next line gives the lengths that work. On many tables gm/g_ds falls again
 toward weak inversion, so one value can stand at several gate voltages. The reason then says `At this L,
-gm/gds turns back along VGS, so it does not set one operating point.` A note
-about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
+gm/gds rises and falls along VGS, so it does not set the operating point.` Where only such a curve
+holds the value, the next line says `The table has it at L = 1 µm, but gm/gds rises and falls along VGS
+there. Type another quantity.`
+
+A note about the noise is in the fold, and the closed line then has a !, so the fold hides no warning.
 
 Where the sized width is at least 1.5 table widths, a line gives it as copies in parallel, in the
 layout that the SPICE export writes for a transistor that no other one has to match: m copies of
