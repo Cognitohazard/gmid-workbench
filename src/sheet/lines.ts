@@ -63,7 +63,7 @@ export interface TransistorLine extends Pick<
   /** The name of the block that writes it, or `''` for the sheet's own transistor. The sheet's own
    *  is placed by the sheet's `nodes`. */
   readonly name: string;
-  /** Its index in the file's `blocks`: its place in the order of evaluation, and its report's.
+  /** Its index among the members of the sheet: its place in the order of evaluation, and its report's.
    *  Absent for the sheet's own transistor, which is evaluated after every block. */
   readonly at?: number;
   readonly polarity?: 'n' | 'p';
@@ -152,6 +152,8 @@ export interface Place {
   readonly members: readonly Member[];
 }
 
+const EVERY_QUANTITY: readonly string[] = [...DEVICE_NAMES];
+
 const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
 
 export function placeOf(at: LinedSheet | TransistorLine): Place {
@@ -162,7 +164,8 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
           title: at.block?.doc.title ?? '',
           params: at.entries,
           equations: [],
-          provides: at.block?.doc.provides ?? [],
+          // A line that comes from no sheet of its own gives everything that a transistor has.
+          provides: at.block ? (at.block.doc.provides ?? []) : EVERY_QUANTITY,
           line: at,
           members: [],
         }

@@ -5,7 +5,7 @@
 // These functions change names inside the text of an expression and leave the rest of it as the
 // designer wrote it. Pure; zero DOM.
 
-import { LOGIC_WORDS } from '../../expr';
+import { LOGIC_WORDS, nodeVoltageName } from '../../expr';
 import { PROVIDE_SEP, splitProvide } from '../types';
 
 /** A name in an expression, and not the exponent of a number. */
@@ -75,7 +75,7 @@ export function reads(expr: string, name: string): boolean {
 
 /** The voltage of a node, or of `node` above the node `below`. */
 export const nodeVoltage = (node: string, below?: string): string =>
-  below === undefined ? `V(${node})` : `V(${node}) - V(${below})`;
+  nodeVoltageName(node) + (below === undefined ? '' : ` - ${nodeVoltageName(below)}`);
 
 /** Whether an expression reads the voltage of a node. */
 export const readsNodeVoltage = (expr: string): boolean => NODE_VOLTAGE.test(expr);

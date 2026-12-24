@@ -24,7 +24,7 @@
 // which names each table gives; without them the graph reads the sheet alone. Deterministic: every
 // order is the document's. Pure; zero DOM.
 
-import { parse, type ExprNode, namesOf } from '../expr';
+import { parse, type ExprNode, namesOf, nodeOfName } from '../expr';
 import { BINDABLE, EXTENSIVE, OP_SELECTORS } from '../device';
 import {
   BASE_KEYS,
@@ -36,6 +36,7 @@ import {
 import { CONSTANTS } from '../constants';
 import {
   DEVICE_NAMES,
+  GROUND,
   MAX_BLOCK_DEPTH,
   META_PUBLISHED,
   PATH_SEP,
@@ -49,6 +50,7 @@ import {
 import {
   assignments,
   belowOf,
+  isLine,
   linesOf,
   passedTo,
   placeOf,
@@ -62,7 +64,7 @@ import {
 } from './lines';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement } from './currents';
-import { flatCircuit, prefixAt, statesWiring, type FlatElement } from './flat';
+import { flatCircuit, nodesIn, prefixAt, statesWiring, wireAt, type FlatElement } from './flat';
 import { formsOf, givenPlace, signsOf } from './forms';
 import { add, atomPoly, rankOf, scale, type Poly } from './linear';
 import { chooseGivers, isVoltage, type NodePlan, type Stated } from './plan';
@@ -380,8 +382,9 @@ export const COORDINATES: readonly string[] = ['L', 'vgs', 'vds', 'vsb', 'W', 'i
 
 /** What a name in an expression stands for. */
 export interface NameMeaning {
-  /** `value` is a constant or a scalar of the table. `nothing` is a name that nothing provides. */
-  readonly kind: 'param' | 'equation' | 'device' | 'value' | 'nothing';
+  /** `node` is the voltage of a node, by its name in the flat circuit. `value` is a constant or a scalar
+   *  of the table. `nothing` is a name that nothing provides. */
+  readonly kind: 'param' | 'equation' | 'device' | 'node' | 'value' | 'nothing';
   /** Its name at the place that has it, or that does not provide it. */
   readonly name: string;
   readonly at: Level;
@@ -402,10 +405,21 @@ interface ReadAt extends Pick<StructureOptions, 'columns' | 'gives'> {
  * constant. A quantity that the sizing gives comes before a param of its name in what is read after
  * the sizing (`gives`). An equation named like a quantity of the device or a scalar of its table
  * takes its place for every other reader, and reads the device's own under that name.
+ *
+ * What a line states for its transistor is written in the names of the sheet that holds the line, unless
+ * the line comes from a sheet of its own.
  */
 function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   const is = (kind: NameMeaning['kind']): NameMeaning => ({ kind, name, at: lv });
   const { post } = from;
+  const node = nodeOfName(name);
+  const sheet = isLine(lv.at) ? lv.parent : lv;
+  if (node !== undefined && sheet)
+    return node === GROUND || nodesIn(sheet.at as LinedSheet).has(node)
+      ? { kind: 'node', name: wireAt(sheet, node), at: topOf(sheet) }
+      : is('nothing');
+  if (!post && sheet && sheet !== lv && isLine(lv.at) && !lv.at.block)
+    return meaningOf(sheet, name, from);
   const quantity = !!lv.line && DEVICE_NAMES.has(name) && !META_PUBLISHED.has(name);
   const own = quantity && lv.line?.states[name]?.expr.trim() !== name;
   const given = !!lv.line && post && (from.gives?.(lv.path, name) ?? own);
@@ -419,9 +433,11 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   if (split) {
     const kid = lv.kids.get(split[0]);
     const { columns, gives } = from;
-    const m = kid?.provides.includes(split[1])
-      ? meaningOf(kid, split[1], { post: true, columns, gives })
-      : undefined;
+    const isColumn = kid && isLine(kid.at) && columns?.(kid.path)?.has(split[1]);
+    const m =
+      kid && (isColumn || kid.provides.includes(split[1]))
+        ? meaningOf(kid, split[1], { post: true, columns, gives })
+        : undefined;
     // A name that a sheet with a transistor provides and does not define can only be a column of its
     // table. Where that table is not known, it counts as one.
     if (m?.kind === 'nothing' && m.at.line && !columns?.(m.at.path)) {
@@ -439,6 +455,9 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
   if (quantity && !(constant && from.gives?.(lv.path, name) === false)) return is('device');
   return is(constant ? 'value' : 'nothing');
 }
+
+/** The level at the top of the tree. */
+const topOf = (lv: Level): Level => (lv.parent ? topOf(lv.parent) : lv);
 
 class Builder {
   readonly unknowns = new Map<string, StructureUnknown>();
@@ -525,7 +544,9 @@ class Builder {
   bound(lv: Level, expr: unknown, post: boolean, equation?: string): Bound {
     const { columns, gives } = this.opts;
     const read = boundAt(lv, expr, { post, equation, columns, gives }, (m) =>
-      this[m.kind as 'param' | 'equation' | 'device'](m.at, m.name),
+      m.kind === 'node'
+        ? this.node(m.name)
+        : this[m.kind as 'param' | 'equation' | 'device'](m.at, m.name),
     );
     for (const n of read.unplaced) this.unresolved.add(n);
     return read;

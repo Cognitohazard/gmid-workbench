@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { standardProblems } from '../describe';
+import { SheetTree, treeOf } from '../structure';
 import { MAX_BLOCK_DEPTH } from '../types';
 import { EXAMPLES, example, numbersFrom } from './file.fixtures';
 import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
@@ -179,6 +180,59 @@ describe('the lines of a file', () => {
     });
     expect(linesOfSheet(JSON.parse(JSON.stringify(raw))).nodes).toBe('none');
     expect(linesOfSheet(small())).not.toHaveProperty('nodes');
+  });
+});
+
+describe('the names in a file', () => {
+  const lines = linesOfSheet(
+    small({
+      transistors: [
+        { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, id: 'I1' },
+        { name: 'M2', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 'M1.L', W: '2*M1.W' },
+      ],
+      blocks: [{ name: 'bias', ref: 'bias', ports: { out: 'in' } }],
+      sheets: [
+        copy('bias', {
+          ports: ['out'],
+          transistors: [
+            { name: 'ref', type: 'n', d: 'out', g: 'out', s: 'x', b: 'gnd', L: 5e-7, id: 'I1' },
+          ],
+          provides: ['ref.W'],
+        }),
+      ],
+    }),
+  );
+  const tree = treeOf(lines);
+  const ids = (expr: string, path: string, post = true) => {
+    const { ids, unplaced } = tree.reads(expr, path, post);
+    return [...ids, ...unplaced.map((name) => `? ${name}`)];
+  };
+
+  it('a line states its quantities in the names of the sheet', () => {
+    const { written } = lines.transistors[1].states.W!;
+    expect(ids(written, 'M2.', false)).toEqual(['d:M1.W']);
+    expect(ids('2*I1', 'M2.', false)).toEqual(['p:I1']);
+    expect(ids('2*I1', 'bias.ref.', false)).toEqual(['p:bias.I1']);
+    expect(ids('I1', 'M2.')).toEqual(['? M2.I1']);
+  });
+
+  it('a sheet reads each quantity of its transistors, and none that no transistor has', () => {
+    expect(ids('M1__gm/M1__gds + M1__noname', '')).toEqual(['d:M1.gm', 'd:M1.gds', '? M1__noname']);
+    expect(ids('bias__ref__W + bias__ref__L', '')).toEqual(['d:bias.ref.W', '? bias__ref__L']);
+  });
+
+  it('reads a column of the table under its own name, where the table is known', () => {
+    const columns = (path: string) => new Set(path === 'M1.' ? ['cwell'] : []);
+    const known = new SheetTree(lines, { columns });
+    expect(known.reads('M1__cwell', '').ids).toEqual(['d:M1.cwell']);
+    expect(known.reads('M2__cwell', '').unplaced).toEqual(['M2__cwell']);
+  });
+
+  it('reads V(x) as the voltage of a node of its own sheet, and a port as the node outside', () => {
+    expect(ids('V( out ) - V(in)', '')).toEqual(['n:out', 'n:in']);
+    expect(ids('V(out) - V(x)', 'bias.')).toEqual(['n:in', 'n:bias__x']);
+    expect(ids('V(out)', 'bias.ref.', false)).toEqual(['n:in']);
+    expect(ids('V(x)', '')).toEqual(['? V(x)']);
   });
 });
 
