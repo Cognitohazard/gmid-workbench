@@ -11,6 +11,8 @@
     pickTopology,
     preflightCondition,
     projectingResolver,
+    tableAt,
+    valuesOf,
     rankCandidates,
     conditionIssueText,
     conditionKeyOf,
@@ -56,7 +58,8 @@
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
   import { pickerBudget, solverSettings } from './solver.svelte';
-  import type { Bench } from './families';
+  import { devicesOf, type Bench } from './families';
+  import { readValues } from './tablevalues.svelte';
 
   // The picker reads the bench's devices and the curated library; `onOpen` hands a chosen
   // candidate to the dashboard. The open/close toggle stays in App, which renders this only
@@ -234,14 +237,34 @@
     const index = refs;
     const key = nominalKey;
     const device = primary;
-    const table = nominalTable;
     const deviceOf = bench.deviceOf;
-    const projected = projectingResolver(deviceOf, key);
+    // The search runs on the page, so the page holds the tables that it sizes on until it ends: each
+    // device with the values of its table at that condition, read when the first sheet needs it.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one search
+    const read = new Map<string, CharacterizedDevice>();
+    const readFor = async (doc: SheetDoc): Promise<void> => {
+      for (const d of devicesOf(doc, { primary: device, deviceOf, refs: index }).devices.values()) {
+        const at = read.has(d.deviceUid) ? undefined : tableAt(d, key);
+        if (!at) continue;
+        const { table: full } = await readValues(at);
+        read.set(d.deviceUid, { ...d, conditions: d.conditions.map((t) => (t === at ? full : t)) });
+      }
+    };
+    const projected = projectingResolver(
+      Object.assign(
+        (binding: string) => {
+          const d = deviceOf(binding);
+          return d && (read.get(d.deviceUid) ?? d);
+        },
+        { nameOf: deviceOf.nameOf, byPolarity: deviceOf.byPolarity },
+      ),
+      key,
+    );
     const budget = { msBudget, evalBudget };
     const settings = solverSettings();
     ranSpec = frozen;
     ranMarks = critical;
-    ranTable = tableUid(table);
+    ranTable = tableUid(nominalTable);
     ranRevision = bench.revision;
     ranSettings = JSON.stringify(settings);
     results = [];
@@ -257,7 +280,7 @@
     // bounds how long a single slice can hold the thread. Unlike the sheet panel's evaluations,
     // the search does not run in a worker: the budget already limits each slice, so moving it
     // would make the page smoother during a search but would not fix a freeze.
-    const step = (): void => {
+    const step = async (): Promise<void> => {
       if (mine !== token) return;
       const s = SEARCHABLE_SHEETS[i];
       if (!s) {
@@ -268,7 +291,13 @@
       // A design type that needs a device this bench cannot supply AT the searched condition is
       // not searched at all: entering the repair loop with a child that fails to resolve would
       // spend the budget improving a number whose failure has nothing to do with the design.
-      const missing = unavailableDevice(s, device, key, index, deviceOf);
+      let missing = unavailableDevice(s, device, key, index, deviceOf);
+      try {
+        if (!missing) await readFor(s.doc);
+      } catch (e) {
+        missing = (e as Error).message;
+      }
+      if (mine !== token) return;
       if (missing) {
         unsearched = [...unsearched, { path: s.path, why: missing }];
         i += 1;
@@ -278,13 +307,19 @@
       }
       let c: PickerCandidate | undefined;
       try {
-        c = pickTopology(frozen, s, table, projected, {
-          refs: index,
-          settings,
-          critical,
-          ...budget,
-          now: () => performance.now(),
-        });
+        c = pickTopology(
+          frozen,
+          s,
+          valuesOf(tableAt(read.get(device.deviceUid)!, key)),
+          projected,
+          {
+            refs: index,
+            settings,
+            critical,
+            ...budget,
+            now: () => performance.now(),
+          },
+        );
       } catch (e) {
         // The core's contract is that it never throws. If that ever stops holding, ONE bad
         // sheet must not cost the designer the other 24: the failure is recorded against the

@@ -13,16 +13,20 @@ import {
   spiceModelName,
   deviceUidOf,
   spiceProcessOf,
+  namedBindings,
   groupDevices,
   tableLines,
   tableModelFacts,
   pdkOf,
   type CharacterizedDevice,
   type ConditionDimension,
-  type DeviceTable,
+  type AnyTable,
   type DeviceLookup,
   type CornerSelection,
   type SpiceModelFacts,
+  type LinedSheet,
+  type SheetDoc,
+  type SheetRefIndex,
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
 import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
@@ -75,7 +79,7 @@ const deviceBinding = (f: CharacterizedDevice): string => bindingOfDevice(f.devi
  * would re-derive all of it to reach the same answer.
  */
 export function benchDevices(
-  tables: readonly DeviceTable[],
+  tables: readonly AnyTable[],
   nominalByFamily: Readonly<Record<string, string>>,
   previous: readonly CharacterizedDevice[] = [],
   dimensions?: readonly ConditionDimension[],
@@ -138,6 +142,62 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
   const byPolarity = (polarity: 'n' | 'p', process: string): string[] =>
     devices.filter((f) => channelOf(f) === polarity && devicePdk(f) === process).map(deviceBinding);
   return Object.assign(lookup, { nameOf: describeBinding, byPolarity });
+}
+
+/** `device` as a calculation reads it: without its tables in `unread`, whose values cannot be read. A
+ *  run then finds no table at their conditions and says so, and never reads another in their place. */
+export function readable(
+  device: CharacterizedDevice | undefined,
+  unread: ReadonlySet<string>,
+): CharacterizedDevice | undefined {
+  if (!device || !device.conditions.some((t) => unread.has(tableUid(t)))) return device;
+  return { ...device, conditions: device.conditions.filter((t) => !unread.has(tableUid(t))) };
+}
+
+/** What a sheet reads of the bench. */
+export interface SheetDevices {
+  /** The primary device and every device that a binding names, by its uid. */
+  readonly devices: ReadonlyMap<string, CharacterizedDevice>;
+  /** Each binding with the uid of its device. */
+  readonly bindings: readonly [string, string][];
+  /** DeviceLookup.byPolarity in the process of the primary device. */
+  readonly byPolarity?: ['n' | 'p', string[]][];
+}
+
+/** The devices that a sheet reads: the primary one, each that a block names, and each that a block of
+ *  a declared channel type is bound to. */
+export function devicesOf(
+  doc: SheetDoc | LinedSheet,
+  {
+    primary,
+    deviceOf,
+    refs,
+  }: {
+    primary: CharacterizedDevice;
+    deviceOf: DeviceLookup;
+    refs: SheetRefIndex;
+  },
+): SheetDevices {
+  const devices = new Map([[primary.deviceUid, primary]]);
+  const bindings: [string, string][] = [];
+  const add = (binding: string): void => {
+    const d = deviceOf(binding);
+    if (!d) return;
+    bindings.push([binding, d.deviceUid]);
+    devices.set(d.deviceUid, d);
+  };
+  for (const { binding } of namedBindings(doc, refs).bindings) add(binding);
+  // The devices of each channel type in the primary's process, for a block bound by its declared
+  // type (bindDeclaredPolarity). Only one that answers alone can be bound, so only it is added.
+  const byType = deviceOf.byPolarity;
+  const byPolarity =
+    byType &&
+    (['n', 'p'] as const).map((t): ['n' | 'p', string[]] => [
+      t,
+      [...byType(t, devicePdk(primary))],
+    ]);
+  for (const [, list] of byPolarity ?? []) if (list.length === 1) add(list[0]);
+  return { devices, bindings, byPolarity };
 }
 
 /** The one device that can be the one that a binding names, where the binding or the tables leave the
@@ -234,7 +294,7 @@ export function deviceOptions(devices: readonly CharacterizedDevice[]): DeviceOp
  *  the fact that makes a grouping by name alone an informed one rather than an invisible guess.
  *  Reads `source` through core's `extraScalar`, so the bench and device QA's provenance check can
  *  never disagree about what a table declares. */
-export function provenanceOf(t: DeviceTable): string {
+export function provenanceOf(t: AnyTable): string {
   const source = extraScalar(t, 'source');
   return [
     pdkOf(t),

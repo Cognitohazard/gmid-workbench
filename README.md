@@ -246,7 +246,7 @@ In a script, a block's `device` is any key that your resolver knows. The app rea
 
 The app makes no network request after the page loads, and it collects no telemetry. The tables never leave the browser.
 
-**The app keeps the bench in the browser.** It stores loaded tables in IndexedDB, so a reload restores them. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you choose if new tables are kept after a reload or held for this session only. You can also change this for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
+**The app keeps the bench in the browser.** It stores loaded tables in IndexedDB, so a reload restores them. It reads the values of a table only when a sheet or a chart uses them, so it starts fast with many tables. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you choose if new tables are kept after a reload or held for this session only. You can also change this for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
 
 ## Development
 

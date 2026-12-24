@@ -1084,6 +1084,10 @@ describe('adding and removing', () => {
         `${name} can't be a name`,
       );
     expect(refused(add(file, 'transistors', { ...M2, d: 'a b' }))).toContain("can't be a name");
+    const check = { id: 'a.b', kind: 'critical', lhs: 'M1.gm', op: '>=', rhs: 1e-3 } as const;
+    expect(refused(add(file, 'checks', check))).toBe(
+      "a.b can't be a name, because a dot is not allowed in one. Write a-b, for example.",
+    );
     const operator = "or is a logical operator, so it can't be a name.";
     expect(refused(add(file, 'transistors', { ...M2, name: 'or' }))).toBe(operator);
     expect(refused(typeEquation(file, 'or = 2'))).toBe(operator);

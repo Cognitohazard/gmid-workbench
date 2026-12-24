@@ -7,7 +7,7 @@
     conditionOf,
     cloneDoc,
     aggregateConditionRuns,
-    projectingResolver,
+    canProjectAt,
     sameCondition,
     conditionKeyId,
     conditionKeyOf,
@@ -116,6 +116,7 @@
     unloadedDevice,
     PATH_SEP,
     unresolvedDevice,
+    type AnyTable,
     type CharacterizedDevice,
     bindDeclaredPolarity,
     pdkOf,
@@ -604,6 +605,10 @@
       : [],
   );
 
+  /** The one table of a device at the condition that the panel shows. */
+  const tableOf = (device: CharacterizedDevice | undefined): AnyTable | undefined =>
+    device && refKey && !canProjectAt(device, refKey) ? tableAt(device, refKey) : undefined;
+
   // Onboarding guard: a child bound to a signed-PMOS table while its companion
   // `<child>_sign` param still reads +1 is the most common dead-on-arrival state for
   // the mirror-load sheets — every dependent equation goes n/a at once. Name the root
@@ -611,8 +616,7 @@
   const signHints = $derived.by(() => {
     const out: string[] = [];
     for (const u of rr.doc.blocks ?? []) {
-      if (!u.device || !resolveDevice) continue;
-      const t = resolveDevice(u.device);
+      const t = u.device && tableOf(bench.deviceOf(u.device));
       if (!t) continue;
       // The parser's RECORDED polarity is authoritative and never overridden; the
       // axis shape is only a fallback for tables that declared none — and then only
@@ -1178,10 +1182,6 @@
       '\n\n',
     ),
   );
-  /** The projection at the reference condition, for what the panel itself reads off a child's
-   *  bound table (the sign hints). The evaluations project in the worker through the same core
-   *  function, so nothing on the panel can mix conditions the verdict above it did not. */
-  const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
   /** The typed values that the run found outside a table where the design is sized, for the designer
    *  to correct. One that was typed again since that run waits for the next one. */
   const toCorrect = $derived(
@@ -1199,13 +1199,9 @@
     return {
       columnsOf: (transistor) => {
         const binding = bindings.get(transistor);
-        const table =
-          binding !== undefined
-            ? resolveDevice?.(binding)
-            : // A transistor that names no device reads the active one, if that has its type.
-              primary && refKey && !openAt(transistor)
-              ? tableAt(primary, refKey)
-              : undefined;
+        // A transistor that names no device reads the active one, if that has its type.
+        const own = openAt(transistor) ? undefined : primary;
+        const table = tableOf(binding === undefined ? own : bench.deviceOf(binding));
         return table && namesOnTable(table);
       },
       outside: file ? toCorrect : [],

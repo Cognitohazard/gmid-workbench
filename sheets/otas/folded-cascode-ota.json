@@ -1033,7 +1033,7 @@
     },
     {
       "name": "vos",
-      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, nmir_r__W, L_cs, gm_id_cs)*k_c*nmir_r__gm/Gm_out)^2 + (pelgrom_vos(avt, abeta, pcs__W, L_cs, pcs__gm/pcs__id)*pcs__gm/gm_pair)^2)",
+      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, nmir_r__W, L_cs, nmir_r__gm/nmir_r__id)*k_c*nmir_r__gm/Gm_out)^2 + (pelgrom_vos(avt, abeta, pcs__W, L_cs, pcs__gm/pcs__id)*pcs__gm/gm_pair)^2)",
       "unit": "V",
       "note": "random offset, 1 sigma: the input pair's offset plus the offsets of the output mirror and of the two folding sources, each referred to the input along the path that its noise takes in vn_in. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at its diode side, whose width the output side copies"
     },
