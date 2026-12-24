@@ -128,11 +128,12 @@ export function orderOf(circuit: Circuit): Order {
 const partOf = (name: string): 'point' | 'size' => (widthInvariant(name) ? 'point' : 'size');
 
 /** The statements of a transistor's line that a part of it reads, of the quantities that `stated`
- *  names. The point reads none about its scale, except on a line that binds no quantity free of the
- *  width: the ratio of the two that it does bind places the point. */
+ *  names. The point reads none about its scale, except on a line that states nothing else to place it:
+ *  the ratio of the two that it does bind then does. */
 function statedFor(part: 'whole' | 'point' | 'size', stated: readonly string[]): readonly string[] {
   const binds = (n: string): boolean => (BINDABLE as readonly string[]).includes(n);
-  return part === 'point' && stated.some((n) => binds(n) && widthInvariant(n))
+  const places = (n: string): boolean => n === 'id_w' || (binds(n) && widthInvariant(n));
+  return part === 'point' && stated.some(places)
     ? stated.filter((n) => !binds(n) || widthInvariant(n))
     : stated;
 }

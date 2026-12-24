@@ -613,13 +613,16 @@ function placed(
 export type Placement = { readonly [quantity: string]: number } | undefined;
 
 /** What places the operating point that a line states: the one quantity it binds that does not scale
- *  with the width, or the ratio of the two that do. */
+ *  with the width, or the ratio of the two that do. The circuit can give the current density of a
+ *  transistor whose line states its current and its width. */
 export function placement(line: TransistorLine, stated: Stated): Placement {
   const free = boundBy(line).find(widthInvariant);
   if (free !== undefined) {
     const v = stated(free);
     return v === undefined ? undefined : { [free]: v };
   }
+  const density = stated('id_w');
+  if (density !== undefined) return { id_w: density };
   const W = stated('W');
   const scaled = boundBy(line).find((k) => k !== 'W');
   const v = scaled === undefined ? undefined : stated(scaled);

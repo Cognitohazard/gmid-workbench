@@ -5,7 +5,8 @@
 
 import { nodeRules, type NodeCurrent } from './balances';
 import type { FlatCircuit, FlatElement } from './flat';
-import { add, scale, type Poly } from './linear';
+import { add, constantOf, factorsOf, type Poly } from './linear';
+import { ONE, Sums, productOf, times, type Product } from './products';
 import type { Level } from './structure';
 import { childPath } from './types';
 
@@ -54,30 +55,221 @@ const without = (row: Poly, id: string, by: Poly): Poly => {
   return c === undefined ? row : add(row, by, -c / (by.get(id) as number));
 };
 
-/** What rounding leaves of a coefficient that cancels. */
-const ZERO = 1e-12;
+/** A transistor whose current, width and current density belong together, by their unknowns. */
+export interface SizedLine {
+  readonly id: string;
+  readonly W: string;
+  readonly density: string;
+  /** Its width as its line states it, as a form. */
+  readonly width?: Poly;
+  /** Whether its line states nothing else, so that its current over its width places it. */
+  readonly isPlaced: boolean;
+}
 
-/** Each current that `rows` give from the ones that are `known`, as a sum of these. Most follow from
- *  one node. Two resistors from the two halves of a pair to its tail need the balances of three nodes
- *  together. */
-export function currentsFrom(
-  rows: readonly Poly[],
-  known: (id: string) => boolean,
-): Map<string, Poly> {
-  const solved = new Map<string, Poly>();
-  for (const given of rows) {
-    let row = new Map(given);
-    for (const [id, by] of solved) row = without(row, id, by);
-    for (const [id, c] of row) if (Math.abs(c) < ZERO) row.delete(id);
-    const own = [...row.keys()].filter((id) => !known(id)).sort()[0];
-    if (own === undefined) continue;
-    row = scale(row, 1 / (row.get(own) as number));
-    for (const [id, by] of solved) solved.set(id, without(by, own, row));
-    solved.set(own, row);
+/** A sum: the coefficient of each current and of each width, and under `''` what has none. */
+export type Row = ReadonlyMap<string, Product>;
+
+/** The unknowns that have a value so far. */
+interface Known {
+  has(id: string): boolean;
+}
+
+/** What a circuit gives from the values that are known so far. */
+export interface Flows {
+  /** Each current that is not known, as a sum of known ones. */
+  readonly currents: ReadonlyMap<string, Row>;
+  /** The current density of each transistor that its current over its width places, where that follows
+   *  from other current densities and from no current. It is a sum too, with one part. */
+  readonly densities: ReadonlyMap<string, Row>;
+}
+
+/**
+ * The currents and the widths of a circuit as the unknowns of one linear system. Its rows are Kirchhoff's
+ * current law, each width that the sheet ties to another one, and for each transistor its current as its
+ * current density times its width. The system is solved with names in the place of numbers, so a scale
+ * that all currents share drops out. The current of one half of a matched pair with a mirror is then the
+ * tail current times a ratio of current densities, and nothing searches for it.
+ */
+export class FlowSystem {
+  readonly sums = new Sums();
+  /** The currents and the widths. */
+  readonly columns: ReadonlySet<string>;
+  private readonly laws: readonly Row[];
+  private readonly widths: ReadonlySet<string>;
+  /** The last result of sumsFrom, by the currents that it is from. */
+  private last?: { readonly from: string; readonly sums: ReadonlyMap<string, Poly> };
+
+  constructor(
+    laws: readonly Poly[],
+    private readonly lines: readonly SizedLine[],
+    private readonly ids: ReadonlyMap<string, string>,
+  ) {
+    this.laws = laws.map((row) => new Map([...row].map(([id, c]) => [id, productOf([], c)])));
+    this.widths = new Set(lines.map((l) => l.W));
+    const currents = [...laws.flatMap((row) => [...row.keys()]), ...lines.map((l) => l.id)];
+    this.columns = new Set([...currents, ...this.widths]);
   }
-  const out = new Map<string, Poly>();
-  for (const [id, row] of solved)
-    if ([...row.keys()].every((x) => x === id || known(x)))
-      out.set(id, scale(new Map([...row].filter(([x]) => x !== id)), -1));
-  return out;
+
+  /** The currents that Kirchhoff's current law alone gives from the `known` ones, each as their sum.
+   *  Most follow from one node. Two resistors from the two halves of a pair to its tail need the balances
+   *  of three nodes together. */
+  sumsFrom(known: Known): ReadonlyMap<string, Poly> {
+    const flowing = [...this.columns].filter((x) => !this.widths.has(x) && known.has(x));
+    const from = flowing.join();
+    if (this.last?.from !== from) {
+      const sums = new Map<string, Poly>();
+      for (const [id, row] of this.solve(this.laws, (x) => (known.has(x) ? undefined : x)))
+        if ([...row.keys()].every((x) => known.has(x)))
+          sums.set(id, new Map([...row].map(([x, { k }]) => [x, k])));
+      this.last = { from, sums };
+    }
+    return this.last.sums;
+  }
+
+  /** What the whole system gives from the `known` values. `amounts` and `ratios` have each current that
+   *  something gives already, as that says it. */
+  given(
+    known: Known,
+    amounts: ReadonlyMap<string, Poly>,
+    ratios: Flows['currents'],
+  ): Flows {
+    const rows = [...this.laws, ...this.rows(known, amounts, ratios)];
+    const isOpen = (row: Row): boolean => [...row.keys()].some((x) => x !== '' && !known.has(x));
+    const rank = (x: string): string => this.rank(x, known);
+    const found = this.solve(rows.filter(isOpen), rank);
+    const currents = new Map(
+      [...found].filter(([id, row]) => !known.has(id) && !this.widths.has(id) && !isOpen(row)),
+    );
+    // What the known currents and widths have in common drops out of a ratio of the two.
+    const all = this.solve(
+      rows.filter((row) => !isOpen(row)),
+      rank,
+      found,
+    );
+    const densities = new Map<string, Row>();
+    for (const { id, W, density, isPlaced } of this.lines) {
+      if (!isPlaced || known.has(density)) continue;
+      const [a, b] = [id, W].map((x) => [...(all.get(x) ?? new Map([[x, ONE]]))]);
+      if (a.length !== 1 || b.length !== 1 || a[0][0] !== b[0][0]) continue;
+      const ratio = times(a[0][1], b[0][1], -1);
+      const reads = [...this.sums.termsOf(ratio)];
+      const isShare = this.lines.some((l) => reads.includes(l.density));
+      if (isShare && !reads.some((x) => this.columns.has(x))) densities.set(density, new Map([['', ratio]]));
+    }
+    return { currents, densities };
+  }
+
+  /** Whether each balance holds at any value of what its currents depend on, by what gives them
+   *  (`amounts` and `ratios`). One that holds only at the solution of a search does not. */
+  isBalanced(amounts: ReadonlyMap<string, Poly>, ratios: Flows['currents']): boolean {
+    const all: Known = { has: () => true };
+    const found = this.solve(this.rows(all, amounts, ratios), (x) => this.rank(x, all));
+    return this.laws.every((row) => this.valueOf(this.put(row, found)).k === 0);
+  }
+
+  /** The order in which a row gives one of its values: one that is not known, then a width, so that what
+   *  stays is a known current. */
+  private rank(x: string, known: Known): string {
+    return `${known.has(x) ? 1 : 0}${this.widths.has(x) ? 0 : 1}${x}`;
+  }
+
+  /** The rows of the transistors, and those of the currents that something gives already. */
+  private rows(
+    known: Known,
+    amounts: ReadonlyMap<string, Poly>,
+    ratios: Flows['currents'],
+  ): Row[] {
+    /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
+     *  number is a known value like any other. */
+    const equal = (x: string, form: Poly | undefined): Row[] => {
+      const row = form && constantOf(form) === undefined && this.rowOf(form, known);
+      return row && !row.has(x) ? [new Map([...row, [x, productOf([], -1)]])] : [];
+    };
+    return [
+      ...this.lines.flatMap(({ W, width }) => equal(W, width)),
+      // The current density of a transistor that its current and its width place says nothing more.
+      ...this.lines.flatMap(({ id, W, density, isPlaced }) =>
+        !isPlaced && known.has(density)
+          ? [
+              new Map([
+                [id, ONE],
+                [W, productOf([density], -1)],
+              ]),
+            ]
+          : [],
+      ),
+      ...[...amounts].flatMap(([id, amount]) => (ratios.has(id) ? [] : equal(id, amount))),
+      ...[...ratios].map(([id, row]) => new Map([...row, [id, productOf([], -1)]])),
+    ];
+  }
+
+  /** A form as a row, or undefined where it reads something that is not known, or a product of two
+   *  currents or widths. */
+  private rowOf(form: Poly, known: Known): Row | undefined {
+    const row = new Map<string, Product[]>();
+    for (const [key, k] of form) {
+      const terms = factorsOf(key).map((f) => this.ids.get(f));
+      const columns = terms.filter((x) => x !== undefined && this.columns.has(x));
+      const others = terms.filter((x) => x !== undefined && !this.columns.has(x)) as string[];
+      if (columns.length + others.length < terms.length || columns.length > 1) return undefined;
+      if (!others.every((x) => known.has(x))) return undefined;
+      const x = columns[0] ?? '';
+      row.set(x, [...(row.get(x) ?? []), productOf(others, k)]);
+    }
+    return new Map([...row].map(([x, of]) => [x, this.sums.of(of)]));
+  }
+
+  /** Solves some rows one after the other, after the ones that gave `before`. Each gives one of its
+   *  values, the first by `rank`, from the ones that no row gives. One without a rank is never given. */
+  private solve(
+    rows: readonly Row[],
+    rank: (x: string) => string | undefined,
+    before?: ReadonlyMap<string, Row>,
+  ): Map<string, Row> {
+    const found = new Map(before);
+    for (const given of rows) {
+      const row = this.put(given, found);
+      // One value alone would be zero, so the row says something about its coefficient instead.
+      if (row.size < 2) continue;
+      const [own] = [...row.keys()]
+        .flatMap((x) => (x === '' ? [] : [[x, rank(x)] as const]))
+        .filter(([, at]) => at !== undefined)
+        .sort(([, x], [, y]) => (x! < y! ? -1 : 1));
+      if (!own) continue;
+      const by = row.get(own[0])!;
+      const how = new Map(
+        [...row].flatMap(([x, c]) => {
+          const { k, of } = times(c, by, -1);
+          return x === own[0] ? [] : [[x, { k: -k, of }] as const];
+        }),
+      );
+      for (const [x, was] of found)
+        if (was.has(own[0])) found.set(x, this.put(was, new Map([[own[0], how]])));
+      found.set(own[0], how);
+    }
+    return found;
+  }
+
+  /** A row with each value that `found` gives replaced by what gives it. */
+  private put(row: Row, found: ReadonlyMap<string, Row>): Row {
+    if (![...row.keys()].some((x) => found.has(x))) return row;
+    const out = new Map<string, Product[]>();
+    const add = (x: string, c: Product): void => void out.set(x, [...(out.get(x) ?? []), c]);
+    for (const [x, c] of row) {
+      const by = found.get(x);
+      if (by) for (const [y, d] of by) add(y, times(c, d));
+      else add(x, c);
+    }
+    return new Map(
+      [...out].flatMap(([x, of]) => {
+        const c = this.sums.of(of);
+        return c.k ? [[x, c] as const] : [];
+      }),
+    );
+  }
+
+  /** A sum of currents and widths as one product. */
+  valueOf(row: Row): Product {
+    return this.sums.of([...row].map(([x, c]) => (x === '' ? c : times(c, productOf([x])))));
+  }
 }
