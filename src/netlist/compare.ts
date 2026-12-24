@@ -17,10 +17,9 @@
 //
 // Where the transistors fit in more than one way, only what holds in each of them is reported.
 
+import { grouped, isMirror, isSupply } from '@gmid/circuit-drawing';
 import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
-import { isSupply } from '../sheet/flat';
-import { grouped, isMirror } from '../sheet/matched';
 import { unwiredDevices } from '../sheet/nodes';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
 import { amount, known, over, parallel, same, sum, times, type Amount } from './amount';

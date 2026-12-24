@@ -3,7 +3,7 @@
 // the search calculates the estimate thousands of times. Pure; zero DOM.
 
 import { isTransistor, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
-import { isPair, matchesOf, type Match, type PlacedTransistor } from '../sheet/matched';
+import { isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
 import { REACH } from './symbols';
 
 /** The distance of two columns, and of two rows. */
