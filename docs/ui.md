@@ -675,6 +675,47 @@ looks in.
 Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
 then the equations. In a narrow group, the numbers of a transistor stand under its fields.
 
+### The canvas of a sheet with a circuit
+
+The switch `Rows | Canvas` stands above the right column of the
+[Design tab](#the-design-tab-of-a-sheet-with-a-circuit). `Canvas` draws the circuit from its
+connections, in place of the groups (`Canvas.svelte`). A sheet opens in `Rows`, and the switch keeps its place while
+the sheet is open. Below 760 px there is no switch, because the letters of a drawing are too small
+there.
+
+**A click on a part or on the name of a node opens its row under the drawing.** There you type its
+values. Only this one row stands there, and a transistor brings those that take their sizes from one
+another. A part inside a block opens the row of the block. Tab goes from part to part, and Enter
+opens the row with the cursor in its first field, or in the first one that is left to set. A link in
+the line under the title also opens the row of its field.
+
+**Each transistor shows one number,** and `show` picks it: the headroom, gm/ID, I_D, W, or `off`.
+Every choice has the same room, so no part moves when you change it. A diode-connected transistor
+shows no headroom, because it is always in saturation. A component shows its value, and a node with
+a name shows its voltage, as in `VOUT 1.503 V`. The canvas calculates nothing, so each number is one
+of the result. `/////` stands for a number that is not calculated.
+
+**The colours have the same meaning as in the rows:**
+
+- A blue part has something that is left to set.
+- A red part has a value to correct. The pointer on it shows the message of its row.
+- A grey part stands outside the circuit, for example a load. It has the word of its row, such as
+  `output capacitor`.
+- A red number alone tells that the transistor has less headroom than the sheet requires. Without
+  that requirement, it has to be at least 0 V. With `off`, the headroom stands there in red.
+
+A bias current is no symbol. It stands as the value of its port, for example `IB 5 µA`, and the port
+opens the row of the current. The pointer on a part shows what is left to set, what the number waits
+for, or what the headroom has to be.
+
+A bipolar transistor and a diode have their symbols, though the tool does not calculate them. Any
+other part is a box with its terminals. Such a part shows no number, and the row that it opens says
+`not supported`. A block whose sheet is missing is a box too. A part that names too few nodes can't
+be drawn, so a line under the drawing names it and leads to its row.
+
+One component draws every schematic of the app (`Schematic.svelte`), so the canvas and the
+[drawing of a netlist](#a-new-sheet) look and scroll alike.
+
 ### A length found from the requirements
 
 You can give a channel length to a search. It finds the length nearest the end that you prefer at
@@ -1661,7 +1702,7 @@ focus is on the row of a model, its transistors light up in the drawing and its 
   such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
   blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
 - **Blue in the drawing** means left to answer, and nothing else. The names inside a blue box have the
-  full blue. A box under the pointer is filled with `--tint`, and a box with the focus has the ring of
+  full blue. A box under the pointer has a pale fill, and a box with the focus has the ring of
   every field around it.
 - **A wide drawing** scrolls sideways in its pane, so that its smallest letters are at least 9 px high.
   Above 100 transistors in one drawing the text comes first, because the drawing then takes seconds. It

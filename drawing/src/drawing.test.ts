@@ -14,7 +14,7 @@ import {
 import { CIRCUITS, circuitOf } from './circuits.fixtures';
 import { terminalsIn, type Transistor } from './parts';
 import { faultsOf, readBack, touching } from './readback';
-import type { PlacedPart } from './symbols';
+import { nameBox, type PlacedPart } from './symbols';
 
 const circuits = Object.entries(CIRCUITS).map(([name, { parts, ports }]) => ({
   name,
@@ -62,6 +62,23 @@ it.each(Object.entries(roomy))('%s has room for long names', (_, { parts, ports 
   const d = drawCircuit(circuit);
   expect(touching(d)).toEqual([]);
   expectShows(d, circuit);
+});
+
+it.each(Object.entries(roomy))('%s has room for values', (_, { parts, ports }) => {
+  const circuit: Circuit = {
+    parts: circuitOf(parts).parts.map((p): Part =>
+      p.kind === 'box' ? p : { ...p, room: 9, ...('between' in p ? { label: 'a load' } : {}) },
+    ),
+    ports,
+    rooms: Object.fromEntries(ports.map((w) => [w, 8])),
+  };
+  const d = drawCircuit(circuit);
+  expect(touching(d)).toEqual([]);
+  expectShows(d, circuit);
+  for (const p of d.parts) {
+    expect(nameBox(p).x1).toBeGreaterThanOrEqual(d.left);
+    expect(nameBox(p).x2).toBeLessThanOrEqual(d.left + d.width - 1);
+  }
 });
 
 describe('the places', () => {

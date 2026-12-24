@@ -161,21 +161,73 @@ export function bodyText(p: DrawnPart): string | undefined {
   return `${/^(n|p|mos)$/.test(p.kind) ? 'b' : 's'}: ${p.body}`;
 }
 
-/** Where the name of a part stands: away from the gate of a transistor, over a part that lies down, inside
- *  a box, and on the right of any other. There is room for a second line of text under it. */
-export function nameBox({ part, x, y, side, turned, shape }: PlacedPart): {
+/** How far a value stands from the name before it, on one line. */
+export const SPACE = 0.5;
+/** How long a name is, with room for a value of `room` letters after it. */
+export const longOf = (name: string, room = 0): number =>
+  name.length * LETTER + (room && SPACE + room * SMALL);
+
+/** A line of text at a part. Without a text it is the room for a value. */
+interface TextLine {
+  readonly as: 'name' | 'small' | 'value';
+  readonly text?: string;
+  readonly long: number;
+}
+/** A name of some words stands on two lines, so that it takes less room between two columns. */
+function inTwo(name: string): string[] {
+  const spaces = [...name.matchAll(/ /g)].map((m) => m.index);
+  if (!spaces.length) return [name];
+  const middle = (name.length - 1) / 2;
+  const at = spaces.reduce((a, b) => (Math.abs(b - middle) < Math.abs(a - middle) ? b : a));
+  return [name.slice(0, at), name.slice(at + 1)];
+}
+/** The lines of text at a part that does not lie down: its name, its body or its model, and its value. */
+export function textsOf(p: DrawnPart): TextLine[] {
+  const small = bodyText(p);
+  return [
+    ...inTwo(p.label ?? p.name).map((text) => ({ as: 'name', text, long: longOf(text) }) as const),
+    ...(small === undefined
+      ? []
+      : [{ as: 'small', text: small, long: small.length * SMALL } as const]),
+    ...(p.room ? [{ as: 'value', long: p.room * SMALL } as const] : []),
+  ];
+}
+
+export interface Area {
   readonly x1: number;
   readonly x2: number;
   readonly y1: number;
   readonly y2: number;
-} {
-  const under = shape ? undefined : bodyText(part);
-  const long = Math.max(part.name.length * LETTER, (under?.length ?? 0) * SMALL);
-  const [y1, y2] = [y - 1, y + 1];
-  if (shape) return { x1: x - long / 2, x2: x + long / 2, y1, y2 };
-  if (turned) return { x1: x - long / 2, x2: x + long / 2, y1: y - 2, y2: y - 2 };
+}
+/** Where the lines of text of a part stand: away from the gate of a transistor, over a part that lies down, inside
+ *  a box, and on the right of any other. There is always room for a second line under the name. */
+export function nameBox({ part, x, y, side, turned, shape }: PlacedPart): Area {
+  if (shape) {
+    const half = (part.name.length * LETTER) / 2;
+    return { x1: x - half, x2: x + half, y1: y - 1, y2: y + 1 };
+  }
+  if (turned) {
+    const half = longOf(part.label ?? part.name, part.room) / 2;
+    return { x1: x - half, x2: x + half, y1: y - 2, y2: y - 2 };
+  }
+  const lines = textsOf(part);
+  const long = Math.max(...lines.map((line) => line.long));
+  const high = Math.max(1, lines.length - 1);
+  const [y1, y2] = [y - high, y + high];
   if (part.gate === undefined) return { x1: x + 2, x2: x + 2 + long, y1, y2 };
   return side === 1
     ? { x1: x - 1 - long, x2: x - 1, y1, y2 }
     : { x1: x + 1, x2: x + 1 + long, y1, y2 };
+}
+
+/** A part with its terminals and its name. */
+export function areaOf(p: PlacedPart): Area {
+  const [w, h] = extentOf(p);
+  const name = nameBox(p);
+  return {
+    x1: Math.min(p.x - w, name.x1),
+    x2: Math.max(p.x + w, name.x2),
+    y1: Math.min(p.y - h, name.y1 - (p.turned ? 1 : 0)),
+    y2: Math.max(p.y + h, name.y2),
+  };
 }

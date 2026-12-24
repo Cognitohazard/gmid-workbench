@@ -4,11 +4,14 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
+  ELEMENT_UNITS,
+  askedHeadrooms,
   checkMarginText,
   createEngine,
   formatDisplay,
   leastHeadroomsOf,
   millivoltText,
+  namespaceUnit,
   noValueText,
   sameCondition,
   scalarScope,
@@ -20,6 +23,8 @@ import {
   type CheckResult,
   type ConditionKey,
   type ConditionRun,
+  type SheetBlockReport,
+  type SheetElement,
   type SheetResult,
 } from '@gmid/mostab-core';
 import { fieldText } from './eng';
@@ -59,6 +64,19 @@ export interface FileValues {
   readonly numberFor: NumberFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
+  /** The number of a field that holds an expression or is left to the tool. */
+  readonly valueIn: (view: FieldView) => ShownValue | undefined;
+  /** The value of a component inside a block, by its path, such as `bias.R1`. */
+  readonly componentFor: (component: string, kind: SheetElement['kind']) => ShownValue | undefined;
+  /** The headroom of a transistor, by its path, such as `bias.M3`. Absent for one that need not be in
+   *  saturation. */
+  readonly headroomFor: (transistor: string) => TransistorHeadroom | undefined;
+}
+
+export interface TransistorHeadroom {
+  readonly value?: ShownValue;
+  /** The least headroom that it must have, where it has less. It is 0 V where the sheet asks for none. */
+  readonly shortOfHtml?: string;
 }
 
 /** The value of a field that is left to the tool. */
@@ -75,6 +93,9 @@ export const NO_VALUES: FileValues = {
   numberFor: () => undefined,
   resultFor: () => undefined,
   foundFor: () => undefined,
+  valueIn: () => undefined,
+  componentFor: () => undefined,
+  headroomFor: () => ({}),
 };
 
 /** What the calculation gives for a requirement. Without a limit it is only the value, and without a
@@ -111,13 +132,25 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   const items = result.items ?? [];
   const worst = worstPointByCheck(runs);
 
-  /** The number that an expression reads by this name. The voltages of a transistor that no equation
-   *  can have stand only in its report. */
+  /** The report of a block or of a transistor, by its path. */
+  const reportAt = (path: readonly string[]) =>
+    path.reduce<
+      Pick<SheetBlockReport, 'blocks' | 'values' | 'sizing' | 'wiringValues'> | undefined
+    >((at, name) => at?.blocks?.find((b) => b.name === name), result);
+
+  /** The number that an expression reads by this name, also one of a transistor inside a block, which
+   *  only the report of the block has. The voltages of a transistor that no equation can have stand only
+   *  in its report. */
   function numberOf(name: string): number | undefined {
-    const [, part, quantity] = /^(\w+)\.(\w+)$/.exec(name) ?? [];
-    const sizing = part && result.blocks?.find((b) => b.name === part)?.sizing;
+    const path = name.split('.');
+    const quantity = path.pop()!;
+    const joined = sheetFile.withJoinedNames([...path.slice(-1), quantity].join('.'));
     const v =
-      values[sheetFile.withJoinedNames(name)] ?? (sizing ? sizing.bias?.[quantity] : undefined);
+      values[sheetFile.withJoinedNames(name)] ??
+      (path.length
+        ? (reportAt(path.slice(0, -1))?.values?.[joined] ??
+          reportAt(path)?.sizing?.bias?.[quantity])
+        : undefined);
     return Number.isFinite(v) ? v : undefined;
   }
 
@@ -127,7 +160,10 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const { unit, displayUnit } = sheetFile.unitsIn(
       sheetFile.at(file, sheetFile.entryOf(file, 'value', name) ?? []),
     );
-    return { unit: unit ?? rows.reader.unitOf(name), displayUnit };
+    // No expression of this sheet can read each quantity of a transistor inside a block.
+    const [block, , quantity] = name.split('.').slice(-3);
+    const inBlock = block && quantity ? namespaceUnit(quantity) : undefined;
+    return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
   }
 
   /** The number of an expression of the file. */
@@ -170,6 +206,40 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       text: numberText(v, units, fieldText),
       title: 'The tool finds this value. Type a number to set it.',
       mark: markOf(value),
+    };
+  }
+
+  function valueIn({ found, text, units }: FieldView): ShownValue | undefined {
+    if (found !== undefined) return valueFor(found);
+    const v = evaluated(text);
+    if (v === undefined) return undefined;
+    return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
+  }
+
+  function componentFor(component: string, kind: SheetElement['kind']): ShownValue | undefined {
+    const path = component.split('.');
+    const name = path.pop()!;
+    const v = reportAt(path)?.wiringValues?.elements[name];
+    return v === undefined
+      ? undefined
+      : { html: escapeHtml(formatDisplay(v, ELEMENT_UNITS[kind], undefined, false, true)) };
+  }
+
+  const headrooms = new Map(askedHeadrooms(counted.lines, result).map((h) => [h.device, h]));
+
+  function headroomFor(transistor: string): TransistorHeadroom | undefined {
+    const asked = headrooms.get(transistor);
+    if (!asked) return undefined;
+    const { here, least, isShort } = asked;
+    if (!here) {
+      const [vds, vdsat] = ['vds', 'vdsat'].map((q) => valueFor(`${transistor}.${q}`));
+      return {
+        value: vds && 'html' in vds ? (vdsat && !('html' in vdsat) ? vdsat : undefined) : vds,
+      };
+    }
+    return {
+      value: { html: escapeHtml(millivoltText(here.headroom)) },
+      ...(isShort ? { shortOfHtml: escapeHtml(millivoltText(least)) } : {}),
     };
   }
 
@@ -267,7 +337,15 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
-  return { valueFor, numberFor, resultFor, foundFor };
+  return {
+    valueFor,
+    numberFor,
+    resultFor,
+    foundFor,
+    valueIn,
+    componentFor,
+    headroomFor,
+  };
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

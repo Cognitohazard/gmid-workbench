@@ -2,7 +2,7 @@
 // set. Pure; zero DOM.
 
 import type { Edge } from './board';
-import { REACH, extentOf, terminalsOf, type PlacedPart } from './symbols';
+import { REACH, extentOf, nameBox, terminalsOf, type PlacedPart } from './symbols';
 
 /** The room beside the outer columns for the ports, and over the first and under the last row. */
 export const MARGIN = 8;
@@ -30,8 +30,12 @@ export function framed(
   rows: readonly number[] = [],
 ): Placed {
   const over = (p: PlacedPart): number => extentOf(p)[1] + (p.turned ? 0 : EDGE - REACH);
-  const beside = (p: PlacedPart): number => extentOf(p)[0] + MARGIN - REACH;
-  const left = Math.min(0, ...parts.map((p) => p.x - beside(p)));
+  /** How far to each side there is room for the lines around a part, and for its name. */
+  const beside = (p: PlacedPart): readonly [number, number] => {
+    const [out, { x1, x2 }] = [extentOf(p)[0] + MARGIN - REACH, nameBox(p)];
+    return [Math.min(p.x - out, Math.floor(x1)), Math.max(p.x + out, Math.ceil(x2))];
+  };
+  const left = Math.min(0, ...parts.map((p) => beside(p)[0]));
   const top = Math.min(0, ...parts.map((p) => p.y - over(p)), ...rows.map((y) => y - PORT_ROOM));
   const bottom = Math.max(
     lower - 1,
@@ -42,7 +46,7 @@ export function framed(
     parts,
     left,
     top,
-    width: Math.max(right, ...parts.map((p) => p.x + beside(p) + 1)) - left,
+    width: Math.max(right, ...parts.map((p) => beside(p)[1] + 1)) - left,
     height: bottom + 1 - top,
   };
 }

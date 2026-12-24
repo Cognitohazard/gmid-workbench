@@ -140,6 +140,7 @@ export interface UnsupportedPart {
   readonly name: string;
   /** Each terminal and its node. */
   readonly nodes: Readonly<Record<string, string>>;
+  readonly model?: string;
   /** What the part is, where the reader leaves it out because its entry has a mistake. */
   readonly leftOut?: 'transistor' | 'capacitor' | 'other';
   /** Whether such an entry does not name each of its nodes, so that the part can be on any node of the
@@ -475,6 +476,33 @@ export function coveredBy(
   return inSaturation(sheet, path).filter(({ line }) =>
     of ? line === of : line === undefined || !own.has(line),
   );
+}
+
+/** A least headroom of a sheet or of a block in it, as the result of the whole sheet has it. */
+export interface PlacedHeadroom extends HeadroomRequirement {
+  /** The blocks down to the sheet that states it. Its limit is in the names of that sheet. */
+  readonly path: readonly string[];
+  /** Its key in the tree of check results (treeCheckResults). */
+  readonly key: string;
+  /** The transistors that it covers, by block path. */
+  readonly devices: readonly string[];
+}
+
+/** The least headrooms of a sheet and of its blocks. */
+export function leastHeadroomsIn(
+  sheet: LinedSheet,
+  path: readonly string[] = [],
+): PlacedHeadroom[] {
+  const prefix = path.map((name) => name + PATH_SEP).join('');
+  return [
+    ...leastHeadroomsOf(sheet).map((h) => ({
+      ...h,
+      path,
+      key: prefix + h.id,
+      devices: coveredBy(sheet, h, prefix).map(({ device }) => device),
+    })),
+    ...sheet.blocks.flatMap((b) => (b.doc ? leastHeadroomsIn(b.doc, [...path, b.name]) : [])),
+  ];
 }
 
 /** Whether a line states its quantities in the names of the sheet that holds it. The line of a small

@@ -705,7 +705,7 @@ function linesOfFile(
     };
     const unsupported = [
       ...elements.flatMap((e): UnsupportedPart[] =>
-        e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes }] : [],
+        e.kind === 'unsupported' ? [{ name: e.name, nodes: e.nodes, model: e.model }] : [],
       ),
       ...partsLeftOut(whole, inLines, isBlock),
     ];

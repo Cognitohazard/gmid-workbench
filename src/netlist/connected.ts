@@ -16,17 +16,6 @@ import type {
 /** What the designer has to know about a part. */
 export type Note = (part: Statement, reason: string) => void;
 
-/** The names of the terminals of a part that is no transistor and no element, in the order of a SPICE line.
- *  A terminal without a name has its place in the line, from 1. */
-const TERMINALS_OF: Readonly<Record<string, readonly string[]>> = {
-  D: ['anode', 'cathode'],
-  Q: ['c', 'b', 'e', 's'],
-  J: ['d', 'g', 's'],
-  Z: ['d', 'g', 's'],
-};
-export const terminalName = (kind: string, i: number): string =>
-  TERMINALS_OF[kind]?.[i] ?? String(i + 1);
-
 /** The keys of the global nodes that a circuit has. */
 export const globalNodes = (circuit: SpiceCircuit, file: SpiceFile): string[] =>
   circuit.nodes.map((n) => n.key).filter((k) => isGlobalNode(k, file));

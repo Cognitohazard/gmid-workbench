@@ -7,7 +7,7 @@ import type { Drawing } from '.';
 import { grouped } from './matched';
 import { GROUND, terminalsIn, type Circuit, type Part } from './parts';
 import type { Rail } from './route';
-import { LETTER, bodyText, extentOf, nameBox, terminalsOf, type PlacedPart } from './symbols';
+import { extentOf, longOf, nameBox, terminalsOf, textsOf, type PlacedPart } from './symbols';
 
 /** The terminals that one node joins, such as `M1.d`, and the names that the drawing shows on it. The two
  *  ends of a resistor or a capacitor have one name, because its symbol does not tell them apart. */
@@ -194,12 +194,14 @@ interface Area {
  *  high. */
 export function touching(d: Drawing): string[] {
   const nodes = [
-    ...d.names,
-    // The name of a port reads inwards from its edge, over its line.
-    ...d.ports.map((p) => ({ ...p, at: p.side === 'left' ? 'over' : 'before' })),
-    ...d.rails.map((r) => ({ ...r, x: r.x1, at: r.side === 'top' ? 'over' : 'under' })),
-  ].map(({ node, x, y, at }): Area => {
-    const long = node.length * LETTER;
+    ...d.names.map((n) => ({ ...n, room: 0 })),
+    ...[
+      // The name of a port reads inwards from its edge, over its line.
+      ...d.ports.map((p) => ({ ...p, at: p.side === 'left' ? 'over' : 'before' })),
+      ...d.rails.map((r) => ({ ...r, x: r.x1, at: r.side === 'top' ? 'over' : 'under' })),
+    ].map((end) => ({ ...end, room: d.rooms?.[end.node] })),
+  ].map(({ node, x, y, at, room }): Area => {
+    const long = longOf(node, room);
     if (at === 'over') return { name: node, x1: x, x2: x + long, y1: y - 1.5, y2: y - 0.5 };
     if (at === 'under') return { name: node, x1: x, x2: x + long, y1: y + 0.5, y2: y + 1.5 };
     if (at === 'before') return { name: node, x1: x - long, x2: x, y1: y - 1.5, y2: y - 0.5 };
@@ -211,7 +213,7 @@ export function touching(d: Drawing): string[] {
     if (p.shape) return [];
     const { x1, x2 } = nameBox(p);
     const y = p.turned ? p.y - 2 : p.y;
-    const half = bodyText(p.part) ? 1.2 : 0.5;
+    const half = p.turned ? 0.5 : [0.5, 1.2, 1.9][textsOf(p.part).length - 1];
     return [{ name: p.part.name, x1, x2, y1: y - half, y2: y + half }];
   });
   const bodies = d.parts.map(({ part, x, y, side, turned, shape }): Area => {
