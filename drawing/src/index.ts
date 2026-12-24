@@ -9,7 +9,7 @@ import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
 export type { Kept, KeptPlace, KeptPort } from './keep';
-export { grouped, isMirror, matchesOf, type Match, type PlacedTransistor } from './matched';
+export { grouped, isMirror, isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
 export type { Circuit, Component, Part, Transistor } from './parts';
 

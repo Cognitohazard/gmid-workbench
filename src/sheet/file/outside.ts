@@ -4,9 +4,9 @@
 //
 // Pure; zero DOM.
 
-import { flatCircuit, isSupply } from '../flat';
+import { isPair, isSupply, type PlacedTransistor } from '@gmid/circuit-drawing';
+import { flatCircuit } from '../flat';
 import type { LinedSheet } from '../lines';
-import { isPair, type PlacedTransistor } from '../matched';
 import { unionFind } from '../nodes';
 import { treeOf } from '../structure';
 import { GROUND, type SheetElement } from '../types';
