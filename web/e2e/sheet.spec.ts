@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import {
+  chartMenu,
   loadDemo,
   loadDemoPair,
   loadDemoNoVsb,
@@ -205,11 +206,8 @@ test('device swap keeps an EDITED canonical panel (editing clears its auto marke
   await expect(page.locator('.grid .panel')).toHaveCount(4);
 
   // Edit a canonical panel — flip the first one to a table. That makes it the user's own.
-  await page
-    .locator('.grid .panel')
-    .first()
-    .getByRole('button', { name: 'table', exact: true })
-    .click();
+  const menu = await chartMenu(page.locator('.grid .panel').first());
+  await menu.getByRole('button', { name: 'table', exact: true }).click();
   await expect(page.locator('.grid .ptable')).toHaveCount(1);
 
   // Swap the device (load a DIFFERENT one): the canonical charts regenerate, but the edited (now
