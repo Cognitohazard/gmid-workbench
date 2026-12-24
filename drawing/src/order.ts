@@ -3,7 +3,8 @@
 // the search calculates the estimate thousands of times. Pure; zero DOM.
 
 import { isTransistor, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
-import { isPair, matchesOf, type Match, type PlacedTransistor } from '../sheet/matched';
+import { isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
+import type { Box, Side } from './parts';
 import { REACH } from './symbols';
 
 /** The distance of two columns, and of two rows. */
@@ -12,10 +13,13 @@ export const ROW = 8;
 
 export const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
-/** A drawn transistor as the rule for matched transistors reads it. */
-function placedOf(p: DrawnPart): PlacedTransistor {
-  const [d, s] = p.kind === 'n' ? [p.upper, p.lower] : [p.lower, p.upper];
-  return { polarity: p.kind === 'n' ? 'n' : 'p', nodes: { d, g: p.gate!, s, b: p.body ?? '' } };
+/** A drawn transistor as the rule for matched transistors reads it. One of an unknown type matches none,
+ *  because nothing tells which end is its source. */
+function placedOf(p: DrawnPart): PlacedTransistor | undefined {
+  if (!isTransistor(p) || p.kind === 'mos' || p.kind === 'bipolar') return undefined;
+  const polarity = p.kind === 'n' || p.kind === 'npn' ? 'n' : 'p';
+  const [d, s] = polarity === 'n' ? [p.upper, p.lower] : [p.lower, p.upper];
+  return { polarity, nodes: { d, g: p.gate!, s, b: p.body ?? '' } };
 }
 const isRail = ({ supplies, grounds }: CircuitToDraw, w: string): boolean =>
   supplies.has(w) || grounds.has(w);
@@ -24,6 +28,7 @@ const isRail = ({ supplies, grounds }: CircuitToDraw, w: string): boolean =>
  *  they look at each other. */
 export function outward(circuit: CircuitToDraw, a: DrawnPart, b: DrawnPart): boolean {
   const [x, y] = [placedOf(a), placedOf(b)];
+  if (!x || !y || a.kind !== b.kind) return false;
   return isPair(x, y, (w) => isRail(circuit, w)) && !isRail(circuit, x.nodes.s);
 }
 
@@ -37,15 +42,18 @@ function matchedColumns(
   parts: readonly DrawnPart[],
   home: readonly number[],
 ): [number, number][][] {
-  const on = parts.flatMap((p, i) => (isTransistor(p) ? [i] : []));
-  const placed = on.map((i) => placedOf(parts[i]));
+  const read = parts.map(placedOf);
+  const on = parts.flatMap((_, i) => (read[i] ? [i] : []));
+  const placed = on.map((i) => read[i]!);
+  const alike = (a: number, b: number): number | undefined =>
+    parts[on[a]].kind === parts[on[b]].kind ? 1 : undefined;
   const held = (w: string): boolean => isRail(circuit, w);
   const sides = (m: Match): [string, string][] =>
     (['d', 'g', 's'] as const)
       .map((t): [string, string] => [placed[m.a].nodes[t], placed[m.b].nodes[t]])
       .filter(([x]) => !held(x));
   let groups: Match[][] = [];
-  for (const m of matchesOf(placed, held, () => 1)) {
+  for (const m of matchesOf(placed, held, alike)) {
     if (m.kind !== 'pair') continue;
     const nodes = new Set(sides(m).flat());
     const joined = groups.filter((g) =>
@@ -74,7 +82,8 @@ export type Order = readonly number[];
 interface Terminal {
   readonly part: number;
   readonly column: number;
-  readonly gate: boolean;
+  /** Whether it stands at one side of its part. */
+  readonly level: boolean;
 }
 /** What the estimate reads of a node. */
 interface Wire {
@@ -110,12 +119,18 @@ export interface Prepared {
   /** For each column that stands in the middle of others, those others. */
   readonly between: ReadonlyArray<readonly [column: number, others: readonly number[]]>;
   readonly parts: readonly DrawnPart[];
-  /** The column and the row of each part. The first row is 1. */
+  /** The boxes beside the columns. Each has a column of its own. A terminal of a box takes a side as a gate
+   *  does, so it has a number too, from `first` on. These numbers follow those of the parts. */
+  readonly boxes: readonly BesideColumn[];
+  /** The column of each part and of each terminal of a box, and the row of each part. The first row is 1. */
   readonly home: readonly number[];
   readonly row: readonly number[];
-  /** For each part, the ones that its gate faces, and the one in its row that can pair with it. */
+  /** For each part, the ones that its gate faces, and the one in its row that can pair with it. A gate on a
+   *  rail faces none. A terminal of a box faces everything on its node. */
   readonly faces: readonly (readonly number[])[];
   readonly twin: readonly (number | undefined)[];
+  /** The side of a terminal of a box where it has no choice. */
+  readonly set: readonly (Side | undefined)[];
   readonly matched: readonly (readonly (readonly [number, number])[])[];
   readonly stacks: readonly Stack[];
   /** The columns that would lie over each other at one place. Free ones never share a place. */
@@ -123,6 +138,12 @@ export interface Prepared {
   readonly wires: readonly Wire[];
   /** The nodes at the two ends of each bridge, where other parts are on both. */
   readonly bridges: readonly (readonly [Wire, Wire])[];
+}
+
+interface BesideColumn {
+  readonly box: Box;
+  readonly column: number;
+  readonly first: number;
 }
 
 export function prepare(circuit: CircuitToDraw): Prepared {
@@ -140,21 +161,46 @@ export function prepare(circuit: CircuitToDraw): Prepared {
   };
   for (const c of circuit.columns) centre(c, new Set([c]));
 
-  const own = [...free, ...centred];
+  // A box has a column without parts, and an order places it as it places the others.
+  const beside = circuit.boxes.map((): Column => ({ parts: [], between: [], bias: false }));
+  const placed = free.length + beside.length;
+  const own = [...free, ...beside, ...centred];
   const number = new Map(own.map((c, i) => [c, i]));
   const parts = own.flatMap((c) => c.parts);
-  const home = own.flatMap((c, i) => c.parts.map(() => i));
+  let first = parts.length;
+  const boxes = circuit.boxes.map((box, i): BesideColumn => {
+    first += box.terminals.length;
+    return { box, column: free.length + i, first: first - box.terminals.length };
+  });
+  const terminals = boxes.flatMap(({ box, column }) =>
+    box.terminals.map((t) => ({ ...t, column })),
+  );
+  const home = [...own.flatMap((c, i) => c.parts.map(() => i)), ...terminals.map((t) => t.column)];
   const { rows, row } = rowsOf(circuit, parts);
   const index = new Map(parts.map((p, i) => [p, i]));
 
   const transistors = parts.filter(isTransistor);
   const numbers = (ps: readonly DrawnPart[]): number[] => ps.map((p) => index.get(p)!);
+  const boxed = (w: string | undefined): number[] =>
+    terminals.flatMap((t, i) => (t.node === w ? [parts.length + i] : []));
+  const ending = (w: string | undefined): DrawnPart[] =>
+    parts.filter((q) => q.upper === w || q.lower === w);
   const faces = parts.map((p) => {
-    if (!isTransistor(p)) return [];
+    if (p.gate === undefined || isRail(circuit, p.gate)) return [];
     const gates = transistors.filter((q) => q !== p && q.gate === p.gate);
-    const drives = parts.filter((q) => q !== p && (q.upper === p.gate || q.lower === p.gate));
-    return numbers(gates.length ? gates : drives);
+    if (gates.length) return numbers(gates);
+    return [...numbers(ending(p.gate).filter((q) => q !== p)), ...boxed(p.gate)];
   });
+  const met = terminals.map(({ node }, i) => [
+    ...numbers([...ending(node), ...transistors.filter((q) => q.gate === node)]),
+    ...boxed(node).filter((k) => k !== parts.length + i),
+  ]);
+  const usual = (w: string): Side | undefined =>
+    supplies.has(w) ? 'top' : grounds.has(w) ? 'bottom' : undefined;
+  const set = [
+    ...parts.map(() => undefined),
+    ...terminals.map(({ node, side }) => side ?? usual(node)),
+  ];
   const twin = parts.map((p, i) => {
     if (!isTransistor(p)) return undefined;
     const pair = transistors.find(
@@ -164,15 +210,20 @@ export function prepare(circuit: CircuitToDraw): Prepared {
   });
 
   const on = new Map<string, (Terminal & { readonly y: number })[]>();
+  const put = (part: number, w: string, level: boolean, y: number): void => {
+    if (isRail(circuit, w)) return;
+    on.set(w, [...(on.get(w) ?? []), { part, column: home[part], level, y }]);
+  };
   parts.forEach((p, part) => {
     const y = row[part] * ROW;
-    const put = (w: string, gate: boolean, at: number): void => {
-      if (isRail(circuit, w)) return;
-      on.set(w, [...(on.get(w) ?? []), { part, column: home[part], gate, y: at }]);
-    };
-    put(p.upper, false, y - REACH);
-    put(p.lower, false, y + REACH);
-    if (p.gate !== undefined) put(p.gate, true, y);
+    put(part, p.upper, false, y - REACH);
+    put(part, p.lower, false, y + REACH);
+    if (p.gate !== undefined) put(part, p.gate, true, y);
+  });
+  const middle = ((rows + 1) * ROW) / 2;
+  terminals.forEach(({ node }, i) => {
+    const part = parts.length + i;
+    put(part, node, set[part] !== 'top' && set[part] !== 'bottom', middle);
   });
   const wires = new Map(
     [...on].map(([w, terminals]): [string, Wire] => {
@@ -182,7 +233,7 @@ export function prepare(circuit: CircuitToDraw): Prepared {
         w,
         {
           terminals,
-          joins: [...new Set(terminals.map((t) => t.column))].filter((c) => c < free.length),
+          joins: [...new Set(terminals.map((t) => t.column))].filter((c) => c < placed),
           height: last(ys) - ys[0],
           y: ys[ys.length >> 1],
           port: port && (port.input ? 'input' : 'output'),
@@ -190,7 +241,14 @@ export function prepare(circuit: CircuitToDraw): Prepared {
       ];
     }),
   );
-  const stacks = own.map((c): Stack => {
+  const stacks = own.map((c, i): Stack => {
+    const box = boxes.find((b) => b.column === i);
+    if (box) {
+      // Its height is not known before its terminals have their sides, so about half of them count.
+      const half = Math.max(ROW / 2, box.box.terminals.length / 2);
+      const [top, end] = [middle - half, middle + half];
+      return { top, end, bias: false, load: false, inputs: 0, outputs: 0 };
+    }
     const ys = c.parts.map((p) => row[index.get(p)!] * ROW);
     const ends = c.parts.flatMap((p) => [p.upper, p.lower]);
     return {
@@ -204,20 +262,22 @@ export function prepare(circuit: CircuitToDraw): Prepared {
   });
   const clashes = stacks.flatMap((a, i) =>
     stacks.flatMap((b, j): [number, number][] =>
-      j > i && j >= free.length && a.top < b.end && b.top < a.end ? [[i, j]] : [],
+      j > i && j >= placed && a.top < b.end && b.top < a.end ? [[i, j]] : [],
     ),
   );
   return {
     circuit,
     rows,
     columns: own.map((c) => numbers(c.parts)),
-    free: free.length,
+    free: placed,
     between: centred.map((c) => [number.get(c)!, around.get(c)!.map((o) => number.get(o)!)]),
     parts,
+    boxes,
     home,
     row,
-    faces,
+    faces: [...faces, ...met],
     twin,
+    set,
     matched: matchedColumns(circuit, parts, home),
     stacks,
     clashes,
@@ -288,10 +348,11 @@ export function placesOf(p: Prepared, order: Order): Float64Array {
   return x;
 }
 
-/** The side of the gate of each part: towards what drives it or shares it, and outwards in a differential
- *  pair. */
-export function sidesOf({ home, faces, twin }: Prepared, x: Float64Array): (1 | -1)[] {
+/** The side of the gate of each part, and of each terminal of a box: towards what drives it or shares it,
+ *  and outwards in a differential pair. */
+export function sidesOf({ home, faces, twin, set }: Prepared, x: Float64Array): (1 | -1)[] {
   return faces.map((near, i) => {
+    if (set[i]) return set[i] === 'right' ? 1 : -1;
     const at = x[home[i]];
     const pair = twin[i];
     const away = pair === undefined ? 0 : at - x[home[pair]];
@@ -367,8 +428,8 @@ export function estimate(p: Prepared, order: Order): number {
   let cost = unusual(p, x, end);
   for (const [a, b] of p.clashes)
     if (x[a] < end && x[b] < end && Math.abs(x[a] - x[b]) < 1) cost += OVERLAP;
-  const at = ({ part, column, gate }: Terminal): number =>
-    x[column] * COLUMN + (gate && x[column] < end ? REACH * side[part] : 0);
+  const at = ({ part, column, level }: Terminal): number =>
+    x[column] * COLUMN + (level && x[column] < end ? REACH * side[part] : 0);
   for (const [a, z] of p.bridges) {
     let least = Infinity;
     for (const s of a.terminals)

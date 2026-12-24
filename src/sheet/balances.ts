@@ -3,7 +3,8 @@
 // currents, and the check for a single operating point (onepoint.ts) reads the changes. It holds
 // names and no values. Pure; zero DOM.
 
-import { portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
+import { currentInto } from '@gmid/circuit-drawing';
+import { placedName, portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
 import { add, atomPoly, constPoly, scale, type Poly } from './linear';
 import { GROUND, childPath, type DeviceNodes } from './types';
 
@@ -25,26 +26,18 @@ export type NodeCurrent = {
   | { readonly element: FlatElement }
 );
 
-/** Into a wire, the sign of a device's current at one terminal: an n device draws its current in at
- *  the drain and returns it at the source, a p device the other way. */
-const currentInto = (polarity: 'n' | 'p' | undefined, t: 'd' | 's'): 1 | -1 =>
-  (polarity === 'p') === (t === 'd') ? 1 : -1;
-
 /** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
- *  with one, or a transistor that is a capacitor. `isIn` picks the transistors for another reader. */
-export function currentsAt(
-  { devices, elements }: FlatCircuit,
-  isIn = (device: FlatDevice): boolean => !device.line.capacitor,
-): Map<string, NodeCurrent[]> {
+ *  with one, or a transistor that is a capacitor. */
+export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
   const out = new Map<string, NodeCurrent[]>();
   const put = (w: string, c: NodeCurrent): void => {
     const list = out.get(w);
     if (list) list.push(c);
     else out.set(w, [c]);
   };
-  for (const device of devices.filter(isIn))
+  for (const device of devices.filter((d) => !d.line.capacitor))
     device.wires.forEach((on, i) => {
-      const placed = `${device.name}${device.wires.length > 1 ? `[${i}]` : ''}`;
+      const placed = placedName(device, i);
       for (const end of ['d', 's'] as const) {
         const into = currentInto(device.line.polarity, end);
         put(on[end], { terminal: `${placed}.${end}`, into, device, on, end, placed });
@@ -88,6 +81,42 @@ function oneWayNodes(flat: FlatCircuit, currentOf: SourceValue): Map<string, rea
     if (![...nodes].some((x) => held.has(x)) && !(ways.includes(1) && ways.includes(-1)))
       out.set(w, [...nodes]);
   }
+  return out;
+}
+
+/**
+ * The node that feeds each group of one-way nodes which resistors join, by each node of the group. That is
+ * the node with resistors and nothing else on it, such as the supply over the load resistors of a pair.
+ * A port comes first, and then the end of a chain of resistors. The end of a resistor that joins nothing
+ * else feeds itself, such as the rail over a divider, because no current flows there otherwise.
+ */
+export function feedsThroughResistors(
+  flat: FlatCircuit,
+  currentOf: SourceValue,
+): Map<string, string> {
+  const currents = currentsAt(flat);
+  const ports = new Set(portsOf(flat.sheets[0]));
+  const taken = new Set(
+    flat.devices.flatMap(({ wires }) => wires.flatMap(({ d, g, s }) => [d, g, s])),
+  );
+  const rank = (w: string): number => (ports.has(w) ? 0 : (currents.get(w)?.length ?? 0));
+  const out = new Map<string, string>();
+  for (const [w, nodes] of oneWayNodes(flat, currentOf)) {
+    const [feed] = nodes
+      .filter((x) => nodes.length > 1 && !taken.has(x) && currents.get(x)?.every(eitherWay))
+      .sort((a, b) => rank(a) - rank(b));
+    if (feed !== undefined) out.set(w, feed);
+  }
+  const apart = new Set([
+    ...taken,
+    GROUND,
+    ...flat.levels.map(({ wire }) => wire),
+    // A resistor into a capacitor is a filter, and both of its ends are at one voltage.
+    ...flat.elements.flatMap((e) => (e.element.kind === 'C' ? [e.from, e.to] : [])),
+  ]);
+  for (const [w, [c, ...others]] of currents)
+    if (!others.length && !apart.has(w) && 'element' in c && c.element.element.kind === 'R')
+      out.set(w, w);
   return out;
 }
 

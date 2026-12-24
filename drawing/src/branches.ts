@@ -1,10 +1,6 @@
 // The branches of a circuit: the parts that direct current passes one after another, from the node
 // where a branch starts to the node where it ends. Kirchhoff's current law gives the parts of one branch
-// the same current. It reads the flat circuit and no value. Pure; zero DOM.
-
-import { currentsAt } from './balances';
-import type { FlatCircuit, FlatDevice, FlatElement } from './flat';
-import type { DeviceNodes } from './types';
+// the same current. It reads no value. Pure; zero DOM.
 
 /** A part between two nodes. Current passes it from `upper` to `lower`. */
 export interface SeriesPart {
@@ -23,35 +19,6 @@ export interface Branch<P extends SeriesPart = SeriesPart> {
   /** Whether a part of it states the direction. Without one, the branch may as well be read the other
    *  way round. */
   readonly directed: boolean;
-}
-
-/** A part of a branch that carries direct current: one placement of a transistor, or a component. */
-export type CurrentPart = SeriesPart &
-  ({ readonly device: FlatDevice; readonly on: DeviceNodes } | { readonly element: FlatElement });
-
-/** Every part of a flat circuit that carries direct current. A transistor that is a capacitor is among
- *  them, with both its ends on one node. */
-export function currentParts(flat: FlatCircuit): CurrentPart[] {
-  const ends = new Map<DeviceNodes | FlatElement, { upper?: string; lower?: string }>();
-  const out: CurrentPart[] = [];
-  for (const [node, currents] of currentsAt(flat, () => true))
-    for (const c of currents) {
-      const own = 'device' in c ? c.on : c.element;
-      const at = ends.get(own) ?? {};
-      ends.set(own, at);
-      // A current that leaves the node enters the part there.
-      if (c.into === -1) at.upper = node;
-      else at.lower = node;
-      if (at.upper === undefined || at.lower === undefined) continue;
-      const { upper, lower } = at;
-      if ('device' in c)
-        out.push({ name: c.placed, upper, lower, either: false, device: c.device, on: c.on });
-      else {
-        const either = c.element.element.kind === 'R' || c.element.element.kind === 'V';
-        out.push({ name: c.terminal, upper, lower, either, element: c.element });
-      }
-    }
-  return out;
 }
 
 /**
