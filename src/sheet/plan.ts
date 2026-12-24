@@ -124,8 +124,9 @@ export interface Stated {
 
 /** What a sheet leaves to the choice. */
 export interface Open {
-  /** The values that the tool finds, each as a share. */
-  readonly finds: readonly Share[];
+  /** The values that the tool finds, each as a share, and whether it can search for one: a search needs
+   *  a range. */
+  readonly finds: readonly (Share & { readonly hasRange: boolean })[];
   readonly equal: readonly EqualStatement[];
   /** The value that a search gives a node. */
   readonly searchOf: (wire: string) => Share;
@@ -177,6 +178,15 @@ interface Choice {
   /** Its rank, how many quantities it reads, and how many statements lead to a node. */
   readonly order: readonly number[];
   readonly use: () => void;
+}
+
+/** What is zero and can give a value that the tool finds, with the statement that says it. */
+interface ValueLaw {
+  readonly form: Poly;
+  readonly s?: Statement;
+  readonly sides?: EqualStatement['sides'];
+  /** Notes that the choice meets a law that is no statement. */
+  readonly meet?: () => void;
 }
 
 /** What one choice gives, and the nodes and values that still wait for one. */
@@ -456,33 +466,54 @@ export function chooseGivers(
   /** What each value that the tool finds is, where one statement reads it beside known values alone. A
    *  statement about several node voltages, as about their mean, gives one of them in the same way. */
   const valueChoices = (): Choice[] => {
+    const isOpen = ({ id }: { readonly id: string }): boolean => !known.has(id);
     const nodes = equal.length ? wires.filter((w) => !givers.has(w)) : [];
     const ofNodes = nodes.map((wire) => ({
       id: nodeId(wire),
-      term: terms.get(nodeId(wire)),
+      term: terms.get(nodeId(wire))!,
       wire,
     }));
-    return [...finds.map((x) => ({ ...x, wire: undefined })), ...ofNodes].flatMap(
-      ({ id, term, wire }) =>
-        known.has(id) || term === undefined
-          ? []
-          : equalities.flatMap(({ s, sides, form }): Choice[] => {
-              if (used.has(s)) return [];
-              const [x, y] = sides;
-              const isOwn = (w: Written): boolean => w.binds[w.expr.trim()] === id;
-              const how = isOwn(x) ? y : isOwn(y) ? x : zeroOf(form, term, ids);
-              if (!how || !isRead(how)) return [];
-              const use = (): void => {
-                used.add(s);
-                if (wire !== undefined)
-                  return place({ ...how, wire, from: REF, root: REF, form: atomPoly(term) });
-                shareBy.set(id, how);
-                known.add(id);
-              };
-              return [{ how, order: [RANK.share, reads(how)], use }];
-            }),
+    const laws = finds.some((x) => !x.hasRange && isOpen(x)) ? componentLaws() : [];
+    return [
+      ...[...finds, ...ofNodes].filter(isOpen).map((x) => ({ ...x, by: equalities })),
+      ...finds.filter((x) => !x.hasRange && isOpen(x)).map((x) => ({ ...x, by: laws })),
+    ].flatMap(({ id, term, by, ...of }) =>
+      by.flatMap(({ s, sides, form, meet }: ValueLaw): Choice[] => {
+        if (s && used.has(s)) return [];
+        const how =
+          sides?.find((_, i) => sides[1 - i].binds[sides[1 - i].expr.trim()] === id) ??
+          zeroOf(form, term, ids);
+        if (!how || !isRead(how)) return [];
+        const use = (): void => {
+          if (s) used.add(s);
+          meet?.();
+          if ('wire' in of)
+            return place({ ...how, wire: of.wire, from: REF, root: REF, form: atomPoly(term) });
+          shareBy.set(id, how);
+          known.add(id);
+        };
+        return [{ how, order: [RANK.share, reads(how)], use }];
+      }),
     );
   };
+  /** What Ohm's law says of each resistor whose voltage and current are known, and Kirchhoff's current law
+   *  of each source whose current follows from others. */
+  const componentLaws = (): ValueLaw[] => [
+    ...resistors.flatMap((s): ValueLaw[] => {
+      const [x, y] = [at(s.a), at(s.b)];
+      if (!x || !y || x.root !== y.root || !known.has(s.through!)) return [];
+      const drop = withAmount(s.form, s.through!);
+      return [{ s, form: add(add(x.form, y.form, -1), drop, -1) }];
+    }),
+    ...[...flows.sumsFrom(known)].flatMap(([id, sum]): ValueLaw[] => {
+      const amount = fixed.get(id);
+      if (!amount || said.has(id)) return [];
+      const form = [...sum].reduce<Poly>((f, [by, c]) => add(f, amountOf(by), -c), amount);
+      const meet = (): void =>
+        void said.set(id, new Map([...sum].map(([by, c]) => [by, productOf([], c)])));
+      return [{ form, meet }];
+    }),
+  ];
 
   // The voltages ----------------------------------------------------------------------------------
 

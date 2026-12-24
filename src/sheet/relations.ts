@@ -592,3 +592,10 @@ const nodesOfUnsupported = (levels: readonly Level[]): Set<string> =>
  *  voltage. The missing sheet is a finding of its own. */
 const nodesOfUnreadBlocks = (levels: readonly Level[]): Set<string> =>
   nodesOfParts(levels, ({ blocks }) => blocks.flatMap((b) => (b.doc ? [] : [b.ports ?? {}])));
+
+/** Whether a value to find has a range to search. A range has both of its ends. */
+export const hasRange = ({
+  range,
+}: {
+  readonly range?: { readonly min?: unknown; readonly max?: unknown };
+}): boolean => range?.min !== undefined && range.max !== undefined;

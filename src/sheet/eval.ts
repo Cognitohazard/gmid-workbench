@@ -1097,8 +1097,24 @@ function runRangeEnd(
           rangeEndCause(held.doc, rangeEnd.name, param, other, values),
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
+      const unit = held.doc.params.find((p) => p.name === param)?.unit;
+      // A sheet file claims the design point as a point of its range. An end that it leaves out is at the
+      // design point, so there the other end is the wrong one, whatever the order of the two.
+      const value = base.values[param];
+      const reversed = lo > hi && value !== lo && value !== hi;
+      if (held.doc.fromFile && !reversed && (value < lo || value > hi)) {
+        const message = `the operating range of ${param} does not hold its value, ${quantityText(value, unit)}`;
+        return unanswered(`range end "${rangeEnd.name}": ${message}`, {
+          kind: 'not-determined',
+          data: {
+            why: 'operating-range',
+            names: [rangeEnd.name],
+            message,
+            outside: { param, ...(unit ? { unit } : {}), value },
+          },
+        });
+      }
       if (lo > hi) {
-        const unit = held.doc.params.find((p) => p.name === param)?.unit;
         const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',

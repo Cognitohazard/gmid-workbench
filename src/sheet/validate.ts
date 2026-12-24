@@ -747,7 +747,8 @@ function treeNodesProblems(doc: LinedSheet): QAWarning[] {
       config(
         e?.value,
         `component "${String(e?.name)}" value`,
-        e?.kind === 'C' || idle.has(e?.name),
+        // The search for a value of a sheet file finds each component beside the transistors.
+        sheet.fromFile || e?.kind === 'C' || idle.has(e?.name),
       );
     for (const a of Array.isArray(sheet.analyses) ? sheet.analyses : [])
       config(a?.at, `analysis "${String(a?.name)}" at`);
@@ -1953,7 +1954,8 @@ function axisProblems(doc: LinedSheet): QAWarning[] {
     );
     return out;
   }
-  if (!readable || out.length) return out;
+  // Of a sheet file, the calculation says it (runRangeEnd), and does not calculate the corners.
+  if (!readable || out.length || doc.fromFile) return out;
   // The design point should lie inside its own range: read each axis's ends at the design values.
   const design: Record<string, number> = Object.fromEntries(
     doc.params.filter((p) => Number.isFinite(p.value)).map((p) => [p.name, p.value]),

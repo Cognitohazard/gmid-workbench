@@ -95,7 +95,7 @@ import {
 } from './plan';
 import { productOf } from './products';
 import { finest } from './ratios';
-import { Relations } from './relations';
+import { hasRange, Relations } from './relations';
 import {
   STATEMENT_KINDS,
   currentTerm,
@@ -1106,7 +1106,7 @@ function openOf(
   const finds = shared.open.map(({ id, p, lv }) => {
     const term = `${prefixAt(lv)}${p.name}`;
     ids.set(term, id);
-    return { id, term };
+    return { id, term, hasRange: hasRange(p) };
   });
   const read = new Set(shared.laws.flatMap((law) => law.reads));
   const nodes = [...shared.nodes.keys()].filter((w) => read.has(nodeId(w)));

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../../demo';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
-import { lineText, verdictReason, verdictText } from '../describe';
+import { findingMessage, lineText, textOf, verdictReason, verdictText } from '../describe';
 import { evaluateLines } from '../eval';
 import { runSheet } from '../index';
 import { ldo } from '../ldo.fixtures';
@@ -23,7 +23,7 @@ import {
   wired,
   withoutMirrorBias,
 } from './circuits.fixtures';
-import type { FileParam, FileSheet, FileSized, FileTransistor } from './form';
+import type { FileChoice, FileParam, FileSheet, FileSized, FileSpec, FileTransistor } from './form';
 import { readSheet } from './read';
 
 const calculated = (file: FileSheet, t: DeviceTable = table): SheetResult =>
@@ -476,6 +476,119 @@ describe('what a sheet requires', () => {
     expect(beta.name).toBe('beta');
     expect(beta.difference).toBe(beta.value - beta.required);
     expect(Math.abs(beta.difference / beta.required)).toBeLessThan(1e-9);
+  });
+});
+
+describe('a resistor or a source whose value is to find', () => {
+  const stage = (kind: 'R' | 'I', value: string | number, rest: Partial<FileSheet>) =>
+    calculated({
+      formatVersion: 3,
+      title: 'one stage',
+      ports: ['vdd', 'in'],
+      imposed: { vdd: 1.5, in: 'find' },
+      transistors: [{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, gm_id: 12 }],
+      elements: [{ name: 'load', kind, between: ['vdd', 'x'], value }],
+      ...rest,
+    });
+  const find = (name: string, range?: FileChoice['range']): FileParam[] => [
+    { name, owner: 'choice', value: 'find', ...(range ? { range } : {}) },
+  ];
+  const required = { 'V(x)': 0.8, 'M1.id': 1e-5 };
+
+  it.each([
+    ['its voltage and its current', undefined, 'r', 7e4],
+    ['a search of its range', { min: 1e3, max: 1e6 }, 'r', 7e4],
+    ['the part of it that is to find', undefined, '2*r', 3.5e4],
+  ])('is a resistor that follows from %s', (_, range, value, r) => {
+    const { values, verdict } = stage('R', value, { params: find('r', range), required });
+    expect(verdict?.verdict).toBe('feasible');
+    expect(values.r / r).toBeCloseTo(1, 6);
+    expect(values['V(x)']).toBeCloseTo(0.8, 9);
+  });
+
+  it('is a source that follows from a required current, or from a required gm', () => {
+    const byCurrent = stage('I', 'i', { params: find('i'), required });
+    expect(byCurrent.values.i / 1e-5).toBeCloseTo(1, 9);
+    const byGm = stage('I', 'i', {
+      params: find('i', { min: 1e-6, max: 1e-4 }),
+      required: { 'V(x)': 0.8, 'M1.gm': 1.2e-4 },
+    });
+    expect(byGm.values.i / 1e-5).toBeCloseTo(1, 6);
+  });
+
+  it('is undetermined where its range holds no solution', () => {
+    const res = stage('R', 'r', { params: find('r', { min: 1e3, max: 1e4 }), required });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.r).toBeUndefined();
+  });
+
+  it('can stand beside a resistor that reads its transistor', () => {
+    const { values } = stage('R', '8/M1.gm', {
+      required: { 'M1.id': 1e-5 },
+      equations: [{ name: 'gain', expr: 'M1.gm*(V(vdd) - V(x))/M1.id' }],
+    });
+    expect(values.gain).toBeCloseTo(8, 9);
+  });
+});
+
+describe('an operating range that cannot be right', () => {
+  const across = (operatingRange: FileSpec['operatingRange'], rest: FileParam[] = []) => {
+    const { values, designPoint, verdict, rangeEnds, warnings } = runSheet(
+      readSheet({
+        formatVersion: 3,
+        title: 'one stage',
+        ports: ['vdd', 'in'],
+        imposed: { vdd: 1.5, in: 'vin' },
+        params: [{ name: 'vin', owner: 'spec', value: 0.5, unit: 'V', operatingRange }, ...rest],
+        transistors: [{ ...wired('M1', 'n', 'x in gnd gnd'), L: 5e-7, W: 1e-5 }],
+        elements: [{ name: 'load', kind: 'R', between: ['vdd', 'x'], value: 5e3 }],
+      }).lines!,
+      table,
+    );
+    expect(designPoint?.verdict).toBe('compliant');
+    expect(values['V(x)']).toBeGreaterThan(0);
+    return {
+      verdict: verdict?.verdict,
+      ends: rangeEnds?.map((e) => e.verdict?.verdict),
+      says: rangeEnds!.map((e) =>
+        e.items!.flatMap((i) =>
+          i.status === 'failed' ? [findingMessage(textOf(i.cause, i)).replace(/\u00a0/g, ' ')] : [],
+        ),
+      ),
+      warnings,
+    };
+  };
+  const outside =
+    'The operating range of vin does not hold its value, 0.5 V. ' +
+    'Change the operating range of vin, or its value.';
+
+  it.each<[string, FileSpec['operatingRange'], string]>([
+    ['its two ends above the design point', { min: 0.52, max: 0.55 }, outside],
+    ['its one end above the design point', { min: 0.52 }, outside],
+    ['its one end below the design point', { max: 0.48 }, outside],
+    ['an end that is an expression', { min: 'low', max: 0.55 }, outside],
+    [
+      'its two ends in the wrong order',
+      { min: 0.55, max: 0.45 },
+      'The high end of vin is below its low end. ' +
+        'At this corner, vin would run from 0.55 V down to 0.45 V. ' +
+        'Set the high end of vin above its low end.',
+    ],
+  ])('leaves the design point its numbers: %s', (_, range, says) => {
+    const low: FileParam = { name: 'low', owner: 'spec', value: 0.52, unit: 'V' };
+    expect(across(range, [low])).toEqual({
+      verdict: 'undetermined',
+      ends: ['undetermined', 'undetermined'],
+      says: [[says], [says]],
+      warnings: [],
+    });
+  });
+
+  it('is right with the design point at one of its ends', () => {
+    expect(across({ min: 0.5, max: 0.55 })).toMatchObject({
+      verdict: 'feasible',
+      ends: ['compliant', 'compliant'],
+    });
   });
 });
 

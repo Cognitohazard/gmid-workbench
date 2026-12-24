@@ -157,6 +157,8 @@ export interface NotDeterminedData {
     readonly lo: { readonly expression: string; readonly value: number };
     readonly hi: { readonly expression: string; readonly value: number };
   };
+  /** For an operating range that does not hold the design point: the value, and what it is there. */
+  readonly outside?: { readonly param: string; readonly unit?: string; readonly value: number };
   /** As NotReadData.stage. */
   readonly stage?: 'validation';
 }

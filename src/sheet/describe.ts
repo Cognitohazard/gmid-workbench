@@ -1735,6 +1735,10 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           t`Range end ${nm(d.names[0])} holds ${andLines(d.unrecorded.map((n) => [nm(n)]))} at the value of the design run.`,
           t`The design run recorded no value for ${d.unrecorded.length > 1 ? 'them' : 'it'}.`,
         ];
+      if (d.outside)
+        return [
+          t`The operating range of ${nm(d.outside.param)} does not hold its value, ${quantityText(d.outside.value, d.outside.unit)}.`,
+        ];
       return d.reversed ? reversedLines(d.reversed) : [head];
     case 'under':
     case 'cycle':
@@ -3015,6 +3019,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'loop':
       return undefined;
     case 'operating-range':
+      if (d.outside) return t`Change the operating range of ${nm(d.outside.param)}, or its value.`;
       return d.reversed && t`Set ${axisEnds(d.reversed, 'above')}.`;
     // The structure gate: one problem names its own change; several name no single one.
     case 'under':

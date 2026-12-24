@@ -17,6 +17,7 @@ import {
   isOfPoint,
   placeOfValue,
   sheetPath,
+  hasRange,
   type CircuitNode,
   type NodeKind,
   type Relation,
@@ -176,12 +177,6 @@ const saidIn = (
   relations: [],
   statements,
 });
-
-const hasRange = ({
-  range,
-}: {
-  readonly range?: { readonly min?: unknown; readonly max?: unknown };
-}) => range?.min !== undefined && range.max !== undefined;
 
 const graphOf = (relations: readonly Relation[]): StructureGraph => ({
   unknowns: [...new Set(relations.flatMap((r) => r.reads))],
