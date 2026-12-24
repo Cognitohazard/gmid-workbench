@@ -1,0 +1,17 @@
+{
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.mjs", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "drawing": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts"]
+    },
+    "web": {
+      "entry": ["src/main.ts", "src/**/*.worker.ts", "src/**/*.test.ts", "e2e/**/*.ts"],
+      "project": ["src/**/*.{ts,svelte}"]
+    }
+  }
+}

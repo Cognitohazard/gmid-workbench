@@ -3,7 +3,7 @@
 // `netlist-models` has the line that loads the models at the corner of the table. The export writes a
 // netlist by them, and the import reads one by the same facts.
 
-import { extraScalar } from '../corners';
+import { extraScalar } from '../condition';
 import { axisSpan } from '../sheet/axisreads';
 import type { SpiceCard, SpiceModelFacts } from '../sheet/spiceprocess';
 import type { AnyTable } from '../types';
