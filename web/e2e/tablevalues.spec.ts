@@ -13,6 +13,7 @@ import {
   conditionChips,
   confirmImport,
   designateNominal,
+  deviceOptions,
   loadDemo,
   openAddMenu,
   openConditions,
@@ -273,6 +274,34 @@ test('table values: a store that an earlier build wrote opens with every table, 
   expect((await seen()).reads).toEqual([]);
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-row] [data-stored-date]').first()).toContainText('2026');
+});
+
+test('table values: the list that an earlier build writes deletes no stored table', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles(eighteenTables().slice(0, 3));
+  await confirmImport(page);
+  await storedBoth(page, 3);
+  // An earlier build cannot open the store. It shows no table, and after an import there it writes a
+  // list with no stored table in its own slot.
+  const empty = { v: 2, order: [], active: 0, nominalByFamily: {} };
+  await page.evaluate((list) => localStorage.setItem('gmid.devreg', JSON.stringify(list)), empty);
+  await page.reload();
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await storedBoth(page, 3);
+
+  // Nor where this build has no list of its own.
+  await page.evaluate(() => localStorage.removeItem('gmid.tables'));
+  await page.reload();
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await storedBoth(page, 3);
+
+  // The slot of the earlier build goes with the tables.
+  const settings = await openSettings(page, 'stored');
+  await settings.locator('[data-clear-tables]').click();
+  await storedBoth(page, 0);
+  expect(await page.evaluate(() => localStorage.getItem('gmid.devreg'))).toBeNull();
 });
 
 test('table values: a table that another tab deleted is named, and a sheet that needs it is undetermined', async ({

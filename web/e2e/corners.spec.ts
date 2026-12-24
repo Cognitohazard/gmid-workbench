@@ -852,7 +852,7 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
   // `device` — and that uid begins with the same word the `family:` form uses, which is exactly
   // the string a prefix test would swallow. Patch the persisted layout to that older shape.
   const patched = await page.evaluate(() => {
-    const reg = JSON.parse(localStorage.getItem('gmid.devreg') ?? '{}') as { order?: string[] };
+    const reg = JSON.parse(localStorage.getItem('gmid.tables') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('family:demo'));
     if (!uid) return null;
     const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as {
@@ -946,7 +946,7 @@ test('registry: a version-1 bench with a legacy pdk key restores, re-keys, and k
 
   // The registry is now the versioned shape, naming the re-keyed tables.
   const saved = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('gmid.devreg') ?? 'null'),
+    JSON.parse(localStorage.getItem('gmid.tables') ?? 'null'),
   );
   expect(saved.v).toBe(2); // the stamp a later migration reads to know what it is looking at
   expect(saved.order.some((u: string) => u.startsWith('stale-key'))).toBe(false);

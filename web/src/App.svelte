@@ -254,9 +254,12 @@
   // session-only table is kept, like one naming a removed table: after a reload it reads as
   // unresolved rather than letting the device quietly designate another condition.
   const REG_KEY = storedKey(
-    'gmid.devreg',
+    'gmid.tables',
     'which stored tables load, in what order, and each device’s nominal',
   );
+  /** The slot of an earlier build. That build cannot open the present store (devstore.ts), so it shows
+   *  no table and can write an empty list here. */
+  const REG_KEY_BEFORE = storedKey('gmid.devreg', 'which stored tables load, in an earlier format');
   $effect(() => {
     if (tables.length) {
       const kept = tables.filter((d) => d.stored);
@@ -286,11 +289,14 @@
   // transaction was aborted by an immediate reload) and is deleted. A MISSING or
   // unreadable or malformed registry (blocked localStorage, selectively cleared or
   // corrupted site data) must not read as an intentionally empty bench — then
-  // everything sound is restored and nothing is deleted.
+  // everything sound is restored and nothing is deleted. The registry of an earlier
+  // build gives the order and the designations while this build has none of its own,
+  // and nothing is deleted by it either.
   // Version 1 stored `{order, active}`; it parses here as a version-2 registry with no
   // designations, which is the whole migration — a bench that designated nothing has nothing
   // to carry over, and the first save writes the versioned shape.
-  const bootReg = loadJSON(REG_KEY, parseRegistry, () => null);
+  const ownReg = loadJSON(REG_KEY, parseRegistry, () => null);
+  const bootReg = ownReg ?? loadJSON(REG_KEY_BEFORE, parseRegistry, () => null);
   // deviceUid → the table uid the bench designates as that device's nominal condition. Seeded
   // from the registry before the first save effect can run, so a restore never writes an empty
   // set over the stored designations.
@@ -439,7 +445,7 @@
       // by that key, never only by the recomputed uid — when the uid algorithm
       // changes, matching on the recomputation would silently drop the whole bench
       // and deleting by it would strand every record under its old key.
-      if (bootReg && !pos.has(key) && !pos.has(uid)) {
+      if (ownReg && !pos.has(key) && !pos.has(uid)) {
         void deleteTable(key);
         continue;
       }
@@ -1506,6 +1512,7 @@
     clearValues();
     void clearTables();
     saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily: {} });
+    removeJSON(REG_KEY_BEFORE);
     // The sizer's persisted problem is design data too: "forget everything" must
     // leave no retained record the UI can no longer show or delete.
     removeJSON(SIZER_KEY);

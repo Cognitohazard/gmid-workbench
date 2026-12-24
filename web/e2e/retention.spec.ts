@@ -104,7 +104,7 @@ test('retention: a session-only import is never stored and is gone after a reloa
   // IndexedDB holds exactly that table, and the registry names nothing of the session-only one.
   await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
   expect((await storedKeys(page))[0]).toContain('nmos_demo');
-  expect(await page.evaluate(() => localStorage.getItem('gmid.devreg'))).not.toContain('nch_lvt');
+  expect(await page.evaluate(() => localStorage.getItem('gmid.tables'))).not.toContain('nch_lvt');
 
   await page.reload();
   await expect(deviceOptions(page)).toHaveCount(1);
