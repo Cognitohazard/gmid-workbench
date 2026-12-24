@@ -233,6 +233,10 @@ const TERMINAL_VOLTAGES: Readonly<Record<string, readonly ['g' | 'd' | 's', 's' 
   vsb: ['s', 'b'],
 };
 
+/** Whether a quantity of a sized transistor can change with the conditions. Its length and its width stay. */
+const isBias = (quantity: string): boolean =>
+  DEVICE_NAMES.has(quantity) && !['L', 'W'].includes(withSizes(quantity));
+
 /** The units of a value that the designer has to give a range for, because no table limits it, are all
  *  but these: a length, a voltage and gm/ID. */
 const LIMITED_BY_TABLE: ReadonlySet<string | undefined> = new Set(['m', 'V', '1/V', 'S/A']);
@@ -308,6 +312,8 @@ class Conversion {
   /** The node voltage that each held param is. The old sheet types its value and holds the gate, and
    *  the new one requires the node to have that value. */
   private readonly held = new Map<string, string>();
+  /** What the circuit has for each held param: the voltage of its node, or the current that it types. */
+  private readonly results = new Map<string, string>();
   /** The searched params that the circuit gives and that an equation can say. */
   private readonly equations: FileEquation[] = [];
   /** The currents that find an open choice, which the new file requires. */
@@ -410,9 +416,9 @@ class Conversion {
 
   /**
    * An expression of the old sheet in the names of the new one. `post` says whether it reads the
-   * sheet's own transistor after its sizing. `equation` is the equation that it belongs to.
+   * sheet's own transistor after its sizing. The other two are as in `result`.
    */
-  private say(expr: Expression, post = true, equation?: string): Expression {
+  private say(expr: Expression, post = true, isResult = false, equation?: string): Expression {
     // A component of a damaged sheet can lack its value, and the reader names it.
     if (typeof expr !== 'string') return expr;
     const signs = this.lines.params.flatMap((p) =>
@@ -421,29 +427,45 @@ class Conversion {
     const plain = signs.length
       ? expr.replace(new RegExp(`(^|[(,])(\\s*)(?:${signs.join('|')})\\s*\\*\\s*`, 'g'), '$1$2')
       : expr;
-    return numeric(withNames(inWords(plain), (name) => this.nameOf(name, post, equation)));
+    const to = (name: string): string => this.nameOf(name, post, isResult, equation);
+    return numeric(withNames(inWords(plain), to));
   }
 
-  private nameOf(name: string, post: boolean, equation?: string): string {
+  /**
+   * The expression of an equation or a requirement. It reads the bias that the circuit has, and not the
+   * one that the designer typed for the design point. At another condition the two differ, and the old
+   * sheet has the bias of the circuit under the name of the typed one. `equation` is the equation that
+   * the expression belongs to.
+   */
+  private result(expr: Expression, equation?: string): Expression {
+    return this.say(expr, true, true, equation);
+  }
+
+  private nameOf(name: string, post: boolean, isResult: boolean, equation?: string): string {
     const { kind, at } = this.tree.meaning(name, '', post);
     const split = at.path === '' ? undefined : splitProvide(name);
-    if (split) return this.memberName(split[0], split[1]);
+    if (split) return this.memberName(split[0], split[1], isResult);
     const ownQuantity =
-      kind === 'device' || (name === equation && !!ownLine(this.lines) && DEVICE_NAMES.has(name));
+      kind === 'device' ||
+      (!!ownLine(this.lines) &&
+        (kind === 'param'
+          ? isResult && isBias(name)
+          : name === equation && DEVICE_NAMES.has(name)));
     if (ownQuantity) return `${this.own}.${withSizes(name)}`;
-    if (kind === 'param') return this.values.get(name) ?? name;
-    return kind === 'nothing' ? withDots(name) : name;
+    if (kind !== 'param') return kind === 'nothing' ? withDots(name) : name;
+    return (isResult ? this.results.get(name) : undefined) ?? this.values.get(name) ?? name;
   }
 
   /** What the new sheet calls the scalar `name` of one of its transistors or blocks. */
-  private memberName(member: string, name: string): string {
+  private memberName(member: string, name: string, isResult: boolean): string {
     const { kind } = this.tree.meaning(name, `${member}${PATH_SEP}`);
     const plain = `${member}.${kind === 'device' ? withSizes(withDots(name)) : withDots(name)}`;
     const small = this.smallSheet(this.lines.transistors.find((t) => t.name === member));
     const value = small?.doc.params.find((p) => p.name === name)?.value;
-    if (value === undefined || kind !== 'param' || this.reading.has(plain)) return plain;
+    const isValue = kind === 'param' && !isBias(name);
+    if (value === undefined || !isValue || this.reading.has(plain)) return plain;
     this.reading.add(plain);
-    const said = this.say(heldIn(small?.params, name) ?? value, false);
+    const said = this.say(heldIn(small?.params, name) ?? value, false, isResult);
     this.reading.delete(plain);
     return String(said);
   }
@@ -568,7 +590,12 @@ class Conversion {
       } else if (solvedRelation(p)) {
         if (node) this.values.set(p.name, node);
         this.gone.set(p.name, 'circuit');
-      } else if (holds(p) && node) this.held.set(p.name, node);
+      } else if (holds(p)) {
+        if (node) this.held.set(p.name, node);
+        const current = this.statements().find((s) => s.quantity === 'id' && s.expr === p.name);
+        const result = node ?? current?.what;
+        if (result) this.results.set(p.name, result);
+      }
     }
   }
 
@@ -626,7 +653,7 @@ class Conversion {
     if (!this.readByKept(name)) {
       const is = assignments(p).find((x) => !this.reads(x, name));
       if (is !== undefined) {
-        this.equations.push(only({ name, label: p.label, expr: this.say(is), unit, note }));
+        this.equations.push(only({ name, label: p.label, expr: this.result(is), unit, note }));
         this.removed({ what: name, range, why: 'circuit' });
         return undefined;
       }
@@ -657,7 +684,7 @@ class Conversion {
   private hold(p: SheetVar & { hold: string }): void {
     const said = this.say(p.hold);
     const node = this.held.get(p.name);
-    if (this.wired && balancedBy(this.lines, p).length)
+    if (this.wired && this.results.has(p.name) && balancedBy(this.lines, p).length)
       this.removed({ what: String(said), is: 0, why: 'current' });
     else if (node) this.require(node, p.name);
     else this.toSet({ what: p.name, is: said, why: 'no form' });
@@ -968,7 +995,7 @@ class Conversion {
   private check(c: SheetCheck): FileCheck {
     const { id, label, op, tolPct, displayUnit, justification, note } = c;
     const kind = c.kind === 'advisory' ? 'advisory' : 'critical';
-    const [lhs, rhs] = [this.say(c.lhs), this.say(c.rhs)];
+    const [lhs, rhs] = [this.result(c.lhs), this.result(c.rhs)];
     return only({ id, label, kind, lhs, op, rhs, tolPct, displayUnit, justification, note });
   }
 
@@ -976,9 +1003,14 @@ class Conversion {
    *  equation of its old name, so that a parent can read it. */
   private provides(): string[] | undefined {
     return this.old.provides?.map((name) => {
-      const said = String(this.say(this.newNames(name)));
+      const said = String(this.result(this.newNames(name)));
       const own = `${this.own}.${name}`;
       if ([withDots(name), own].some((x) => said === x || said === withSizes(x))) return said;
+      // The typed value has the name already, so what the circuit has can't be read under it.
+      if (this.results.has(name)) {
+        this.toSet({ what: name, is: said, why: 'no form' });
+        return name;
+      }
       const as = name.replaceAll(PROVIDE_SEP, '_');
       this.equations.push({ name: as, expr: numeric(said) });
       return as;
@@ -1026,7 +1058,7 @@ class Conversion {
     ];
     const provides = this.provides();
     const equations = [
-      ...doc.equations.map((e) => only({ ...e, expr: this.say(e.expr, true, e.name) })),
+      ...doc.equations.map((e) => only({ ...e, expr: this.result(e.expr, e.name) })),
       ...this.equations,
     ];
     const checks = doc.checks.map((c) => this.check(c));
