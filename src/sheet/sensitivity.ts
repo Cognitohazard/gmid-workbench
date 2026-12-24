@@ -8,6 +8,7 @@
 // analytic model of the sheet: the derivative is finite differences over the same evaluation
 // the badge shows. Pure, deterministic, never throws.
 
+import { fingerChoices } from './fingers';
 import type { DeviceTable, OutsideTable } from '../types';
 import {
   choiceKnobs,
@@ -87,11 +88,13 @@ interface Selected {
  * knobs a designer re-balances, as opposed to 'spec' params, which state the requirement and
  * are not free to move. Engine-solved params are excluded from BOTH the default set and an
  * explicit request: a solved param's authored value is never read — the engine searches its
- * range — so perturbing it measures nothing about the design.
+ * range — so perturbing it measures nothing about the design. So is a choice that is a finger width:
+ * it selects a table, and there is none between two of them.
  */
 function select(doc: LinedSheet, names?: readonly string[]): Selected[] {
-  if (!names) return choiceKnobs(doc).map((p) => ({ name: p.name, param: p }));
-  return names.map((name) => {
+  const fingers = fingerChoices(doc);
+  const all = choiceKnobs(doc).flatMap((p) => (fingers.has(p.name) ? [] : p.name));
+  return (names ?? all).map((name) => {
     const p = doc.params.find((q) => q.name === name);
     if (!p) return { name, error: `The sheet has no value named ${name}.` };
     if (engineSolved(p))
@@ -100,6 +103,14 @@ function select(doc: LinedSheet, names?: readonly string[]): Selected[] {
         error:
           `The engine solves ${name}, so the value stored for it has no effect. Probe a choice ` +
           `that its constraint reads.`,
+      };
+    if (fingers.has(name))
+      return {
+        name,
+        param: p,
+        error:
+          `${name} is a finger width, and there are no tables between two finger widths. So it has ` +
+          `no slope.`,
       };
     return { name, param: p };
   });
@@ -217,7 +228,8 @@ export function sheetSensitivities(
 
   return picked.map((s) => {
     const p = s.param;
-    if (!p) return none(s.name, NaN, s.error ?? `The sheet has no value named ${s.name}.`);
+    if (!p || s.error)
+      return none(s.name, p?.value ?? NaN, s.error ?? `The sheet has no value named ${s.name}.`);
 
     const h = stepFor(p, opts.absStep);
     if (typeof h === 'string') return none(p.name, p.value, h);

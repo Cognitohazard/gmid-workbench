@@ -286,7 +286,7 @@ test('size: a wide transistor is given as copies in parallel near the width of t
   await expect(copies).toHaveCount(0);
   await typeSizing(page, { id: '10m' });
   await expect(copies).toHaveText(
-    /^\s*\d+ × [\d.]+\u00a0µm in parallel, each [+−][\d.]+% vs table W/,
+    /^\s*\d+ × [\d.]+\u00a0nm in parallel, each [+−][\d.]+% vs table W/,
   );
 });
 

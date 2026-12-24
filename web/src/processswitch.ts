@@ -22,6 +22,7 @@
 
 import {
   PATH_SEP,
+  UNIT_SPACE,
   axisSpan,
   deviceIdentityOf,
   deviceUidFrom,
@@ -31,7 +32,7 @@ import {
   pdkOf,
   conditionKeyId,
   sameCondition,
-  tableAt,
+  fingersOf,
   typedAxisReads,
   type CharacterizedDevice,
   type ConditionKey,
@@ -40,7 +41,7 @@ import {
   type AnyTable,
   type SheetDoc,
 } from '@gmid/mostab-core';
-import { bindingOfDevice } from './families';
+import { bindingOfDevice, shownAt } from './families';
 import { devicesNamed, type PartPath } from './parts';
 import { storedKey } from './storage';
 
@@ -61,7 +62,8 @@ export const polarityOf = (f: CharacterizedDevice): DevicePolarity =>
 
 /** The devices loaded for the process of `active`, as the header's chips name them: by name, the
  *  process being named beside them. Two devices of one process can share a name and differ in
- *  polarity; those two add it (`lvt · n`, `lvt · p`). */
+ *  polarity; those two add it (`lvt · n`, `lvt · p`). A device with tables of several finger widths
+ *  names them all (`lvt · 1, 4 µm finger`). */
 export function processDeviceChips(
   devices: readonly CharacterizedDevice[],
   active: CharacterizedDevice | undefined,
@@ -71,11 +73,22 @@ export function processDeviceChips(
   const inProcess = devices.filter((d) => processKeyOf(d) === here);
   const shared = (d: CharacterizedDevice): boolean =>
     inProcess.some((o) => o !== d && o.device === d.device);
-  return inProcess.map((d) => ({
-    uid: d.deviceUid,
-    label: shared(d) ? `${d.device} · ${polarityOf(d)}` : d.device,
-  }));
+  return inProcess.map((d) => {
+    const name = shared(d) ? `${d.device} · ${polarityOf(d)}` : d.device;
+    const widths = fingersOf(d);
+    const fingers = widths.length > 1 ? ` · ${widthsText(widths)}${UNIT_SPACE}finger` : '';
+    return { uid: d.deviceUid, label: name + fingers };
+  });
 }
+
+/** Several widths [m] as one text, without a unit that the next one has too: `1, 4 µm`. */
+const widthsText = (widths: readonly number[]): string =>
+  widths
+    .map((w) => formatQuantity(w, 'm').split(UNIT_SPACE))
+    .map(([number, unit], i, all) =>
+      unit === all[i + 1]?.[1] ? number : `${number}${UNIT_SPACE}${unit}`,
+    )
+    .join(', ');
 
 export const POLARITY_WORD: Readonly<Record<DevicePolarity, string>> = {
   n: 'NMOS',
@@ -358,12 +371,14 @@ export function bindingFor(row: Row, pick: CharacterizedDevice | undefined, to: 
   );
 }
 
-/** The table the bench makes active on `f`: the one at `key` when `f` holds one table there,
- *  else `undefined`, and the switch says the active condition has no match. */
+/** The table the bench makes active on `f`, from one with fingers of `finger` [m]: the one at `key`
+ *  when `f` holds one table there (shownAt), else `undefined`, and the switch says the active
+ *  condition has no match. */
 export const landing = (
   f: CharacterizedDevice,
   key: ConditionKey | undefined,
-): AnyTable | undefined => (key ? tableAt(f, key) : undefined);
+  finger: number | undefined,
+): AnyTable | undefined => shownAt(f, key, finger);
 
 /** One typed value that lies outside the table that reads it. */
 export interface OutsideValue {
@@ -381,13 +396,14 @@ const AXIS_WORD: Readonly<Record<string, string>> = { l: 'L', vgs: 'vgs', vds: '
 
 /**
  * Every typed param of the resolved sheet `doc` that a device reads as a table coordinate and
- * that lies outside that device's table, once per param. `tableFor` gives the table a binding
- * reads (`undefined` for the active device); a device it cannot give is not judged here. A length
+ * that lies outside that device's table, once per param. `tableFor` gives the table that a transistor
+ * on a binding reads with its finger width (no binding for the active device); a device it cannot give
+ * is not judged here. A length
  * given to the search is found on the tables, so it is not typed.
  */
 export function outsideValues(
   doc: SheetDoc,
-  tableFor: (binding: string | undefined) => AnyTable | undefined,
+  tableFor: (binding: string | undefined, finger: number | undefined) => AnyTable | undefined,
 ): OutsideValue[] {
   const out: OutsideValue[] = [];
   const values = new Map(
@@ -395,7 +411,7 @@ export function outsideValues(
   );
   for (const r of typedAxisReads(doc)) {
     if (out.some((o) => o.param === r.param)) continue;
-    const t = tableFor(r.device);
+    const t = tableFor(r.device, r.finger);
     const value = values.get(r.param);
     const span = t ? axisSpan(t, r.axis) : undefined;
     if (!t || !span || value === undefined || onSpan(value, span)) continue;

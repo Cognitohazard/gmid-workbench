@@ -162,7 +162,7 @@ export function nodeRules(
   const feeds = flat.sheets[0].doc.fromFile
     ? feedsThroughResistors(flat, at, oneWay)
     : new Map<string, string>();
-  const parts = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
+  const parts = new Set(flat.unsupported.flatMap(({ currentAt }) => currentAt));
   const ruleOf = (w: string, currents: readonly NodeCurrent[]): NodeRule => {
     if (parts.has(w)) return 'part';
     if (held.has(w)) return 'held';

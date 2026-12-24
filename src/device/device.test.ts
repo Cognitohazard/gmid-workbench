@@ -180,12 +180,12 @@ describe('sizeDevice (bind-any-2)', () => {
 
     // An in-range L (an exact node) raises no such warning.
     const inL = table.grid.axes[0].values[1];
-    const ok = sizeDevice({ table, L: inL, gm_id: 15, id: 1e-6 });
+    const ok = sizeDevice({ table, L: inL, gm_id: 15, id: 1e-5 });
     expect(ok.warnings).toEqual([]);
   });
 
   it('warns when the width is below the smallest width of the table, and only then', () => {
-    const demo = generateDemoDevice({ W: 1e-6 });
+    const demo = generateDemoDevice({ W: 0.3e-6 });
     const said = (W: number, minWidth?: number): string[] =>
       sizeDevice({
         table: { ...demo, meta: { ...demo.meta, minWidth } },
@@ -200,6 +200,17 @@ describe('sizeDevice (bind-any-2)', () => {
     expect(said(0.31e-6)).toEqual([]);
     // A width of 1.55 times the width of the table is one device, and not two that are too narrow.
     expect(said(1.55e-6, 0.8e-6)).toEqual([]);
+  });
+
+  it('warns when the width is less than one finger of the table', () => {
+    const demo = generateDemoDevice({ W: 8e-6 });
+    const table = { ...demo, meta: { ...demo.meta, extra: { finger_width: 4e-6 } } };
+    const said = (W: number): string[] => sizeDevice({ table, L: 0.5e-6, gm_id: 15, W }).warnings;
+    expect(said(3e-6)).toEqual([
+      'W of 3\u00a0µm is less than one finger of the table, 4\u00a0µm, so the table describes a ' +
+        'wider transistor.',
+    ]);
+    expect(said(4e-6)).toEqual([]);
   });
 
   it('splits a width into copies near the table width, and never below the smallest width', () => {
@@ -1244,7 +1255,7 @@ describe('sizeDevice where gm/ID hardly sets W', () => {
     for (const t of [table, fixTable(ekvTable(), { vds: 0.6, vsb: 0 })])
       for (const l of t.grid.axes[0].values)
         for (let gm_id = 3; gm_id <= 20; gm_id++)
-          expect(sizeDevice({ table: t, L: l, id, gm_id }).warnings).toEqual([]);
+          expect(sizeDevice({ table: t, L: l, id: 1e-3, gm_id }).warnings).toEqual([]);
   });
 
   it('gives no number at the top of gm/ID, and leaves a turn of gm/ID to its own warning', () => {

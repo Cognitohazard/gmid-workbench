@@ -183,6 +183,17 @@ function unitReader(tree: UnitTree): UnitReader {
 export const unitsOfExpression = (sheet: LinedSheet, expr: string): ExpressionUnits =>
   unitReader(treeOf(sheet))(expr, '');
 
+/** The unit that both sides of a relation of a sheet are in, from the first side whose names all state
+ *  theirs. It is `1` for a pure number, such as the ratio of two currents. */
+export function unitOfRelation(sheet: LinedSheet, ...sides: readonly string[]): string | undefined {
+  for (const side of sides) {
+    const { unit, clash } = unitsOfExpression(sheet, side);
+    if (unit && !clash && unit.number === undefined && !unit.unstated.length)
+      return unitSpelling(unit);
+  }
+  return undefined;
+}
+
 /** Why the engine gives no number for an expression that parses: a prefix or an operator in it is also
  *  a name of the sheet (nameRefusal), or it puts values that are not resistances in parallel with
  *  `||`. */

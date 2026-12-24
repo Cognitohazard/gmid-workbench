@@ -191,7 +191,7 @@ test('a device whose sheet states no region: the verdict says that saturation is
     const why = sheet.locator('[data-why]');
     await why.locator('summary').click();
     await expect(why).toContainText(
-      `The sheet states no region for ${part}, so the engine requires saturation.`,
+      `The sheet states no region for ${part}, so the tool requires saturation.`,
     );
     await expect(why).toContainText(`Set region of ${part} to triode or none`);
   }

@@ -228,7 +228,7 @@ describe('a sheet file with something missing', () => {
       [
         "gain: waits for V(tail)",
         "M1.W: waits for V(tail)",
-        "V(tail): not calculated, because the tool found no solution for V(tail)",
+        "V(tail): not calculated, because no value was found for V(tail)",
       ]
     `);
   });

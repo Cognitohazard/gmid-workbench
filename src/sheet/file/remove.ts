@@ -2,6 +2,7 @@
 //
 // Pure; zero DOM.
 
+import { FINGER } from '../lines';
 import {
   at,
   entryOf,
@@ -80,7 +81,7 @@ export const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
  */
 function withoutTransistor(file: FileSheet, index: number): FileSheet {
   const gone = at(file, ['transistors', index]) as Partial<FileSized>;
-  const { name, type, device, region, headroom, simplifications } = gone;
+  const { name, type, device, Wf, region, headroom, simplifications } = gone;
   let next = withEntry(file, ['transistors', index], undefined);
   if (typeof name !== 'string' || namesIn(next, 'part').includes(name)) return next;
 
@@ -106,19 +107,24 @@ function withoutTransistor(file: FileSheet, index: number): FileSheet {
     const { placed, ...own } = all[partner];
     // A second placement can't state a table, a region or a headroom, so it has those of the first one.
     const rest = placed === undefined ? {} : { device, region, headroom, simplifications };
+    // A transistor that is tied to the width of the removed one can have a finger width of its own.
+    const hasFinger = placed !== undefined || isSame(own.Wf, FINGER);
     const taken = withRenamed(
-      { transistors: [{ ...rest, ...sizes } as FileTransistor] },
+      { transistors: [{ ...rest, ...sizes, ...(hasFinger ? { Wf } : {}) } as FileTransistor] },
       { part: new Map([[name, String(own.name)]]) },
     ).transistors[0];
     const kept = Object.entries(own).filter(([key, said]) => !isSame(said, key));
     const heir = ['transistors', partner];
     next = withEntry(next, heir, stated(Object.entries({ ...taken, ...Object.fromEntries(kept) })));
-    next = withHeir(next, name, heir, (q) => q === 'W' || q === 'L' || Object.hasOwn(sizes, q));
+    const isShared = (q: string): boolean =>
+      q === FINGER ? hasFinger : q === 'W' || q === 'L' || Object.hasOwn(sizes, q);
+    next = withHeir(next, name, heir, isShared);
   }
 
+  const gave = { ...sizes, Wf };
   for (const { path, text } of statementsOn(next, name)) {
     const [read] = quantitiesRead(text, name);
-    const same = isSame(text, read) ? sizes[read] : undefined;
+    const same = isSame(text, read) ? gave[read as keyof typeof gave] : undefined;
     if (same !== undefined && !quantitiesRead(String(same), name).length)
       next = withEntry(next, path, same);
     else if (path[0] === 'transistors') {

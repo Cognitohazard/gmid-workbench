@@ -25,13 +25,13 @@ export interface DemoOptions {
    * no-vsb table, so it composes with the other options without perturbing them.
    */
   vsb?: { min: number; max: number; step: number };
-  /** Characterization width [m]. Default 10 µm. */
+  /** Characterization width [m]. Default 0.5 µm: few transistors are narrower than one such finger. */
   W?: number;
 }
 
 const DEFAULT_LENGTHS = [0.18e-6, 0.5e-6, 1e-6, 2e-6];
 const DEFAULT_VGS = { min: 0.0, max: 1.2, step: 0.01 };
-const DEFAULT_W = 10e-6;
+const DEFAULT_W = 0.5e-6;
 
 // EKV / model constants.
 const N_SLOPE = 1.3; // subthreshold slope factor n (dimensionless)
