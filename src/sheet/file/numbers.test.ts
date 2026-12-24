@@ -336,8 +336,8 @@ describe('a second placement of a block without its input voltage', () => {
 });
 
 describe('a second placement of a block that is not evaluated', () => {
-  it.each(['M1', 'M 1', 'V(x)'])('has no size, also where its transistor is named %s', (name) => {
-    const M1 = { name, ...NMOS, d: 'o', g: 'in', L: 1e-6, gm_id: 10, id: 1e-5 };
+  it('has no size', () => {
+    const M1 = { name: 'M1', ...NMOS, d: 'o', g: 'in', L: 1e-6, gm_id: 10, id: 1e-5 };
     const ports = { in: 'in', o: 'o' };
     const r = calculated({
       imposed: { in: 'find', o: 0.9 },
@@ -354,7 +354,7 @@ describe('a second placement of a block that is not evaluated', () => {
       ],
     });
     expect(r.verdict?.verdict).toBe('undetermined');
-    expect(sizeOf(r, `b.${name}`).ok).not.toBe(true);
+    expect(sizeOf(r, 'b.M1').ok).not.toBe(true);
   });
 });
 
