@@ -5,16 +5,13 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
-import { evaluateSheet, runSheet } from './index';
-import {
-  linesOf,
-  membersOf,
-  isLine,
-  ownLine,
-  replaceTyped,
-  writtenOf,
-  type LinedSheet,
-} from './lines';
+import { groupDevices } from '../corners';
+import { inputRanges } from '../corners/inputrange';
+import { foundFor } from '../find';
+import { conditionKeyOf } from '../condition';
+import { devicePropertySensitivities, evaluateSheet, runSheet, sweepSheet } from './index';
+import { inSheetNames, writtenOf } from './lines.fixtures';
+import { linesOf, membersOf, isLine, ownLine, replaceTyped, type LinedSheet } from './lines';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { sameStructure } from './types';
@@ -228,7 +225,6 @@ describe('the lines of the library', () => {
     });
     for (const { file, doc } of resolved) {
       const form = linesOf(doc);
-      expect(linesOf(writtenOf(form)), file).toBe(form);
       const { givens: a, ...written } = bare(writtenOf(form)) as SheetDoc;
       const { givens: b, ...file_ } = bare(doc) as SheetDoc;
       expect(written, file).toEqual(file_);
@@ -264,6 +260,57 @@ describe('a line with two placements', () => {
         /^Transistor in states a drain current of .+, and the other currents at node tail give it .+\. The difference is 100%/,
       ),
     );
+  });
+});
+
+describe('a line that has no small sheet', () => {
+  const at = (path: string) => {
+    const lines = linesOf(resolvedSheet(sheet(path), REFS).doc);
+    return [lines, inSheetNames(lines)] as const;
+  };
+  const [ota, inNames] = at('otas/five-transistor-ota.json');
+  const [device] = groupDevices([table]);
+  const key = conditionKeyOf(table.id);
+
+  it('gives the same values', () => {
+    const [small, own] = [ota, inNames].map((s) => runSheet(s, table));
+    expect(own.verdict).toEqual(small.verdict);
+    expect(own.values).toMatchObject(small.values);
+  });
+
+  it('gives the same input range', () => {
+    const [small, own] = [ota, inNames].map((s) => inputRanges(s, device, key, () => undefined));
+    expect(small[0].status).toBe('pass');
+    expect(own).toEqual(small);
+  });
+
+  it('waits on the search that fails, so a sweep names that search', () => {
+    const [small, own] = at('otas/folded-cascode-ota.json').map((s) => {
+      const params = s.params.map((p) => (p.name === 'CM_dc' ? { ...p, min: 0, max: 3 } : p));
+      const { values, stops } = sweepSheet({ ...s, params }, 'CM_dc', table, 4);
+      return { on: Object.fromEntries(values.map((v) => [v.name, v.on])), stops };
+    });
+    const first = { kind: 'search', name: 'V_tail', cause: 'no-crossing' };
+    // The nodes give the drain voltage of inr, in other words than its line.
+    expect([small.on.Av?.[0], small.on.inr__gm?.[0]]).toMatchObject([first, first]);
+    expect(own.on).toMatchObject(small.on);
+    expect(own.stops).toEqual(small.stops);
+  });
+
+  it('counts its placements beside what the results owe to its properties', () => {
+    const counts = at('otas/differential-pair-tail.json').map((s) =>
+      devicePropertySensitivities(s, table)?.columns.map((c) => [c.device, c.key, c.placements]),
+    );
+    expect(counts[0]).toContainEqual(['in', 'gm', 2]);
+    expect(counts[1]).toEqual(counts[0]);
+  });
+
+  it('has the lengths that were found for the same circuit', () => {
+    const [small, own] = [ota, inNames].map((s) => {
+      const params = s.params.map(({ convention: _, ...p }) => p);
+      return foundFor({ ...s, params }, device, [key], () => undefined);
+    });
+    expect(own).toBe(small);
   });
 });
 

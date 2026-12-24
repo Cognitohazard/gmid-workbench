@@ -1,7 +1,10 @@
 // A new sheet from a netlist: an LDO with its test bench, then the forms that a netlist can have, and
 // at last the promise that every text gives a sheet that reads, or a reason.
 
+import { drawCircuit } from '@gmid/circuit-drawing';
+import { faultsOf } from '@gmid/circuit-drawing/readback';
 import { describe, expect, it } from 'vitest';
+import { circuitFromNetlist } from '../../netlist';
 import { REFS, loadLibrary, table } from '../library.fixtures';
 import { resolveSheetRefs, runSheet } from '..';
 import { standardProblems } from '../describe';
@@ -413,6 +416,52 @@ ${MODELS}`);
   });
 });
 
+describe('the drawing of a netlist', () => {
+  /** The parts of a sheet without its test bench, each with its nodes. */
+  const inSheet = ({ transistors = [], elements = [] }: FileSheet): string[] => [
+    ...transistors.map((t) => [t.name, t.d, t.g, t.s, t.b].join(' ')),
+    ...elements
+      .filter((e) => !e.testbench)
+      .map((e) => [e.name, ...('between' in e ? e.between : Object.values(e.nodes))].join(' ')),
+  ];
+  const others = `.subckt mix in out vdd
+M1 out in 0 0 nch W=1u L=1u
+M2 vdd in out vdd pch W=1u L=1u
+M3 out out vdd vdd pch W=1u L=1u m=0
+Vp x out 0
+R1 x y 1k
+R2 y y 1k
+C1 y 0 1p
+D1 0 in clamp
+Q1 0 in x pnp
+X1 in out 0 sense
+.ends
+${MODELS}`;
+
+  it.each([
+    ['an amplifier', OTA],
+    ['an LDO with its test bench', LDO],
+    ['parts of every kind', others],
+  ])('has the parts and the nodes of its sheet: %s', (_, text) => {
+    const file = sheet(text);
+    const circuit = circuitFromNetlist(text);
+    const drawn = circuit.parts.map((p) => {
+      const nodes =
+        'between' in p
+          ? p.between
+          : 'terminals' in p
+            ? p.terminals.map((t) => t.node)
+            : 'c' in p
+              ? [p.c, p.b, p.e]
+              : [p.d, p.g, p.s, p.b];
+      return [p.name.replace(/^X([MR])/, '$1'), ...nodes].join(' ');
+    });
+    expect(drawn.sort()).toEqual(inSheet(file).sort());
+    expect([...circuit.ports].sort()).toEqual([...file.ports!].sort());
+    expect(faultsOf(drawCircuit(circuit), circuit)).toEqual([]);
+  });
+});
+
 describe('a part that is no transistor in use', () => {
   const result = sheetFromNetlist(`.subckt a in out vdd vss
 M1 out in vss vss nch W=1u L=1u
@@ -430,10 +479,10 @@ ${MODELS}`);
 
   it('is left out where all its ends are on one node', () => {
     expect(reasons(result)).toEqual([
-      'M2 has its drain at its body, so the sheet exchanges its drain and its source.',
-      'M3 has its drain, gate and source on one node, so the sheet leaves it out.',
+      'M2 has its drain at its body, so its drain and its source are exchanged.',
+      'M3 has its drain, gate and source on one node, so it is left out.',
       'M5 has its drain and its source on one node, so it is a capacitor.',
-      'R1 has both ends on one node, so the sheet leaves it out.',
+      'R1 has both ends on one node, so it is left out.',
     ]);
   });
 
@@ -477,7 +526,7 @@ ${MODELS}`);
     expect(lines(sheet)).toEqual(['M1 n out in gnd gnd', 'M3 p out g vdd vdd']);
     expect(sheet.elements).toBeUndefined();
     expect(reasons(none)).toEqual(
-      ['M2', 'R1', 'D1'].map((n) => `${n} has zero copies, so the sheet leaves it out.`),
+      ['M2', 'R1', 'D1'].map((n) => `${n} has zero copies, so it is left out.`),
     );
   });
 

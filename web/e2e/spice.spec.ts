@@ -55,12 +55,16 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
     '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
     '* process: the tables declare none (no # pdk: header), so each transistor is a',
   ]);
-  // How each width is written, as copies of the table width; the temperature; then the cards.
+  // How each width is written, as copies of the table width, and which transistors share one width
+  // of copy; the temperature; then the cards.
   expect(head[6]).toBe(
     '* widths: each transistor is m copies in parallel (m=). The table (# W:) scales',
   );
   const temp = head.indexOf('.temp 27');
-  expect(head.slice(7, temp).every((l) => l.startsWith('*   '))).toBe(true);
+  const rules = head.slice(7, temp);
+  expect(rules.filter((l) => !l.startsWith('*   '))).toEqual([
+    '* matched transistors: those of one model and one L that share a gate node or',
+  ]);
   expect(head[temp + 1]).toMatch(/^Mbias .* m=\d+$/);
   await expect(dlg.locator('[data-spice-intro]')).toContainText(
     'Six transistors on the nmos_demo and pmos_twin tables at tt.',

@@ -16,12 +16,14 @@
 // feedback loop the sheet says holds a wire, and an operating point and an AC sweep. It adds no
 // arithmetic: every number in the text is one the record holds.
 
+import { grouped } from '@gmid/circuit-drawing';
 import { widthCopies } from '../device';
 import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, type FlatSheet } from './flat';
 import { valueIn } from './forms';
-import { formatOf, linesOf } from './lines';
+import { asLines, formatOf, type LinedSheet } from './lines';
+import { unionFind } from './nodes';
 import { treeOf, type Level } from './structure';
 import type { DesignVerdict } from './states';
 import { spiceProcessCard, spiceProcessOf, type SpiceProcess } from './spiceprocess';
@@ -156,7 +158,7 @@ const finite = (r: Record<string, number> | undefined): Record<string, number> =
 
 /** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
  *  no wiring, or its wiring gave the run nothing to write. */
-function whyNoCircuit(doc: SheetDoc): string {
+function whyNoCircuit(doc: LinedSheet): string {
   if (formatOf(doc) !== 2)
     return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
   return doc.nodes === 'none'
@@ -165,10 +167,11 @@ function whyNoCircuit(doc: SheetDoc): string {
 }
 
 /**
- * The sized netlist of `doc` — the document the run evaluated, with every `ref` resolved (pass
+ * The sized netlist of `from` — the sheet the run evaluated, with every `ref` resolved (pass
  * what `resolveSheetRefs` returns, bound the way the run was) — read from its result `res`.
  */
-export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
+export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): SizedNetlist {
+  const doc = asLines(from);
   const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
   const params = finite(Object.fromEntries(doc.params.map((p) => [p.name, res.values[p.name]])));
   const figures: NetlistFigure[] = [
@@ -214,7 +217,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     }
   };
   enroll({ ...res, provides: {} }, '');
-  const flat = flatCircuit(treeOf(linesOf(doc)).levels.values());
+  const flat = flatCircuit(treeOf(doc).levels.values());
   const boundTo = (at: Level | undefined): string | undefined =>
     at && (at.member?.device ?? boundTo(at.parent));
 
@@ -519,22 +522,94 @@ function tablesRead(net: SizedNetlist, opts: SpiceTextOptions): string {
   return `tables: ${[...by].map(([t, ps]) => `${t} (${ps.join(', ')})`).join('; ')}`;
 }
 
-/** The header's lines saying how each transistor's width is written: as copies in parallel of the
- *  width its table was characterized at, and the rule where the sized width is not a whole
- *  multiple of it or a copy would be too narrow to draw; a device whose table width is not known is
- *  named as one device of its width. */
-function widthNote(net: SizedNetlist): string[] {
+/** Transistors that are drawn as copies of one width, as nearly as their widths allow. */
+interface MatchedDevices {
+  devices: NetlistDevice[];
+  /** The number of copies of each one, in the same order. */
+  copies: number[];
+}
+
+/** How far two widths or lengths may be from each other and still be the same one. */
+const SAME_SIZE = 1e-6;
+const sameSize = (x: number, y: number): boolean => Math.abs(x / y - 1) <= SAME_SIZE;
+
+/**
+ * The sized transistors in groups that match, each with its copies (widthCopies). Two transistors of
+ * one model, one table width and one L match when they share a gate node or have the same W, and
+ * groups that overlap are one group. A transistor that matches no other one is a group of its own.
+ *
+ * This is wider than the ties that a sheet gets from a netlist (tiesOf in file/fromnetlist.ts).
+ * Those say which transistors have one gm/ID, so they need one source node too. A mirror with a
+ * resistor at a source, such as a beta multiplier, has no such tie, but its current still follows
+ * from the ratio of its widths.
+ */
+function matchedDevices(net: SizedNetlist, model: (d: NetlistDevice) => string): MatchedDevices[] {
+  const drawn = net.devices.flatMap((d) =>
+    d.sized && d.W !== undefined && d.L !== undefined && d.W0 !== undefined
+      ? [{ d, W: d.W, L: d.L, W0: d.W0, model: `${d.polarity} ${model(d)}` }]
+      : [],
+  );
+  const { find, union } = unionFind();
+  drawn.forEach((a, i) => {
+    for (const [j, b] of drawn.slice(0, i).entries()) {
+      if (a.model !== b.model || a.W0 !== b.W0 || !sameSize(a.L, b.L)) continue;
+      const gates = new Set(a.d.placements.map((p) => p.g));
+      if (sameSize(a.W, b.W) || b.d.placements.some((p) => gates.has(p.g)))
+        union(String(j), String(i));
+    }
+  });
+  return [...grouped(drawn.keys(), (i) => find(String(i))).values()].map((group) => {
+    const { W0, d } = drawn[group[0]];
+    return {
+      devices: group.map((i) => drawn[i].d),
+      copies: widthCopies(
+        group.map((i) => drawn[i].W),
+        W0,
+        d.minWidth,
+      ),
+    };
+  });
+}
+
+/** How far the copies of matched transistors may differ in width before the header names them. On
+ *  sky130 at L = 0.5 µm, copies that differ by 1 % put a ratio of two currents about 0.5 % off. */
+const UNEQUAL_COPIES = 0.01;
+
+/** The header's lines saying how each transistor's width is written: as copies in parallel near the
+ *  width its table was characterized at, and which transistors share one width of copy. Matched
+ *  transistors whose copies still differ are named, and so is a device whose table width is not
+ *  known, which is one device of its width. */
+function widthNote(net: SizedNetlist, matched: readonly MatchedDevices[]): string[] {
   const sized = net.devices.filter((d) => d.sized && d.W !== undefined);
   if (!sized.length) return [];
-  const unknown = sized.filter((d) => d.W0 === undefined).map((d) => d.path || 'the sheet');
+  const nameOf = (d: NetlistDevice): string => d.path || 'the sheet';
+  const unknown = sized.filter((d) => d.W0 === undefined).map(nameOf);
+  const unequal = matched.flatMap(({ devices, copies }) => {
+    const each = devices.map((d, i) => d.W! / copies[i]);
+    const [lo, hi] = [Math.min(...each), Math.max(...each)];
+    return hi / lo - 1 > UNEQUAL_COPIES ? [{ names: devices.map(nameOf), lo, hi }] : [];
+  });
   return [
     ...comment(
       'widths: each transistor is m copies in parallel (m=). The table (# W:) scales by width ' +
-        'as such copies do. m is the sized width over the table width, rounded and at least 1. ' +
-        'Each copy is the sized width over m.' +
+        'as such copies do, so each copy is near the table width. It is the sized width over m.' +
         (sized.some((d) => d.minWidth !== undefined)
           ? ' m is never so large that a copy is below the smallest width of its table (# min_width:).'
           : ''),
+    ),
+    ...(matched.some(({ devices }) => devices.length > 1)
+      ? comment(
+          'matched transistors: those of one model and one L that share a gate node or have the ' +
+            'same width. Their copies are as equal in width as the sized widths allow, so that ' +
+            'their currents keep the ratio of their widths.',
+        )
+      : []),
+    ...unequal.flatMap(({ names, lo, hi }) =>
+      comment(
+        `the copies of ${names.join(', ')} are ${spiceMicrons(lo)} to ${spiceMicrons(hi)} wide, ` +
+          'because no m near the table width makes them equal, so their currents can differ from ' +
+          'the ratio of their widths',
+      ),
     ),
     ...(unknown.length
       ? comment(
@@ -591,8 +666,10 @@ function processOf(
  *   source and body nodes and its model; in the process's form (an `X` subcircuit instance, `L`,
  *   `W` and `nf=1` in the process's units), otherwise an `M` card with `W` and `L` in micrometres.
  *   Each card ends in `m`, the number of copies in parallel that make its width (widthCopies), so
- *   each copy is close to the width its table was characterized at, and a header line states
- *   the rule. A device that did not size is a comment saying why.
+ *   each copy is close to the width its table was characterized at. Matched transistors have copies
+ *   of one width, as nearly as their widths allow (matchedDevices). Header lines state both rules
+ *   and name the matched transistors whose copies differ. A device that did not size is a comment
+ *   saying why.
  * - Each element is a card of its kind (`I`, `V`, `R`, `C`) named by its own name; an `I` or `V`
  *   is written between its wires in the record's order, which is SPICE's (current from the first
  *   node through the source to the second; V(first) − V(second) = value).
@@ -623,13 +700,17 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const model =
     opts.model ?? ((d: NetlistDevice) => d.device ?? (d.polarity === 'p' ? 'pmos' : 'nmos'));
   const { proc, note: processNote } = net.circuit ? processOf(net, opts) : {};
+  const matched = net.circuit ? matchedDevices(net, model) : [];
+  const copiesOf = new Map(
+    matched.flatMap(({ devices, copies }) => devices.map((d, i) => [d, copies[i]] as const)),
+  );
   const head: string[] = [
     ...comment(`${net.title}, sized on characterization tables`),
     ...(opts.condition ? comment(`condition ${opts.condition}`) : []),
     ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
     ...(net.circuit ? comment(tablesRead(net, opts)) : []),
     ...(processNote ? comment(processNote) : []),
-    ...(net.circuit ? widthNote(net) : []),
+    ...(net.circuit ? widthNote(net, matched) : []),
   ];
   if (!net.circuit)
     return (
@@ -699,7 +780,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     }
     // Copies of the table's width in parallel, as the table scales; one device of the full width
     // where the table's width is not known, which the note under the header says.
-    const m = d.W0 !== undefined ? widthCopies(d.W, d.W0, d.minWidth) : 1;
+    const m = copiesOf.get(d) ?? 1;
     d.placements.forEach((p, i) => {
       const at = [p.d, p.g, p.s, p.b].map(spiceNode) as [string, string, string, string];
       const card = proc

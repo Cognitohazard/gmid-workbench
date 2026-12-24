@@ -17,7 +17,6 @@ import type { ConditionKey, OutsideTable } from '../types';
 import {
   OWN_DEVICE,
   headroomOf,
-  resolvedSheet,
   type SheetDoc,
   type SheetRefIndex,
   type SheetResult,
@@ -28,13 +27,13 @@ import {
   inSaturation,
   leastHeadroomFor,
   leastHeadroomsOf,
-  linesOf,
   replaceTyped,
   solvedRelation,
   type LinedSheet,
   type TransistorLine,
 } from '../sheet/lines';
 import { flatCircuit } from '../sheet/flat';
+import { openedSheet } from '../sheet/resolve';
 import { wiringOf } from '../sheet/ranges';
 import { partsOf, reach, relationsOf, treeOf } from '../sheet/structure';
 import type { Item, ItemKind, SampleStop, SearchEnd } from '../sheet/states';
@@ -245,10 +244,14 @@ function withHeadroom(
     const blocks = sheet.blocks.map((b) => (b === block ? { ...b, doc } : b));
     return put({ ...sheet, blocks }, joinProvide(first, below.name));
   }
-  const { doc } = line.block!;
-  const own = { ...line.block!, doc: { ...doc, provides: [...(doc.provides ?? []), 'vdsat'] } };
+  const expr = `${vds} - ${joinProvide(first, 'vdsat')}`;
+  const { block: small } = line;
+  if (!small) return put(sheet, expr);
+  // The line of a small sheet gives only what that sheet provides.
+  const { doc } = small;
+  const own = { ...small, doc: { ...doc, provides: [...(doc.provides ?? []), 'vdsat'] } };
   const transistors = sheet.transistors.map((t) => (t === line ? { ...t, block: own } : t));
-  return put({ ...sheet, transistors }, `${vds} - ${joinProvide(first, 'vdsat')}`);
+  return put({ ...sheet, transistors }, expr);
 }
 
 /** The sheet with one equation more, `expr` in the names of the block at `path`, and its name. Each block
@@ -695,8 +698,12 @@ function comparison(
 
 /** The input common-mode voltage of a sheet. Undefined where it has none. This reads the sheet only,
  *  so it costs no evaluation. */
-export function inputVoltage(doc: SheetDoc, refs?: SheetRefIndex): InputVoltage | undefined {
-  const input = inputOf(linesOf(resolvedSheet(doc, refs).doc));
+export function inputVoltage(
+  from: SheetDoc | LinedSheet,
+  refs?: SheetRefIndex,
+): InputVoltage | undefined {
+  const { doc } = openedSheet(from, refs);
+  const input = inputOf(doc);
   if (!input) return undefined;
   const inputs = new Set([input.name, input.given]);
   const ends = new Set(rangePoints(doc).map((p) => textOf(p.set[input.name])));
@@ -718,7 +725,7 @@ export function inputVoltage(doc: SheetDoc, refs?: SheetRefIndex): InputVoltage 
  * An entry costs four to twelve evaluations of the sized design. Pure.
  */
 export function inputRanges(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
@@ -726,8 +733,8 @@ export function inputRanges(
   base: ConditionKey = key,
   options: HeldOptions = {},
 ): InputRange[] {
-  const whole = resolvedSheet(doc, refs).doc;
-  const input = inputOf(linesOf(whole));
+  const whole = openedSheet(doc, refs).doc;
+  const input = inputOf(whole);
   if (!input) return [];
   const { run, sized, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
   const typed = whole.params.find((p) => p.name === input.name)!.value;

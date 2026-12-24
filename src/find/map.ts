@@ -17,6 +17,7 @@ import {
   namedResults,
   sampleValue,
   sweepable,
+  type LinedSheet,
   type RunOptions,
   type SheetDoc,
   type SheetRefIndex,
@@ -178,7 +179,7 @@ export function roomAt(
 }
 
 /** Whether the map can move a param: a choice, or any other param with a range that a sweep walks. */
-const movable = (doc: SheetDoc, name: string): SheetVar | undefined => {
+const movable = (doc: LinedSheet, name: string): SheetVar | undefined => {
   const p = doc.params.find((q) => q.name === name);
   return p && (sweepable(p) || choiceKnobs(doc).includes(p)) ? p : undefined;
 };
@@ -193,7 +194,7 @@ const movable = (doc: SheetDoc, name: string): SheetVar | undefined => {
  */
 export function choiceMap(
   names: readonly [x: string, y: string],
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   device: CharacterizedDevice | DeviceTable,
   keys?: readonly ConditionKey[],
   deviceOf: DeviceLookup = () => undefined,

@@ -9,7 +9,13 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { generateDemoDevice, VA_PER_L, BODY_FACTOR, COX } from '../demo';
 import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
-import { buildSheetRefIndex, type SheetRefEntry, type SheetRefIndex } from './resolve';
+import {
+  buildSheetRefIndex,
+  resolvedSheet,
+  type SheetRefEntry,
+  type SheetRefIndex,
+} from './resolve';
+import { unwired } from './lines.fixtures';
 import { gdsOf } from './library.math';
 import {
   isHardCheck,
@@ -74,6 +80,22 @@ export function libraryEntries(): SheetRefEntry[] {
 /** Ref index over the whole curated library — what the web app builds from its bundled
  *  sheets; library goldens resolve against it. */
 export const REFS: SheetRefIndex = buildSheetRefIndex(libraryEntries());
+
+/** A library sheet without its netlist (unwired), as the example of values that are found together.
+ *  With the netlist, Kirchhoff's current law and the matched widths give each split of a current, and
+ *  the node voltages of the library's amplifiers follow one after the other. */
+export const unwiredSheet = (doc: SheetDoc): SheetDoc => unwired(resolvedSheet(doc, REFS).doc);
+
+/** A library amplifier with 1 GΩ from one of its nodes to ground, as the example of node voltages that
+ *  are found together on a netlist. The current of the resistor does not scale with the tail current,
+ *  so no ratio of currents separates the node from the others. */
+export const loadedAt = (node: string, doc: SheetDoc): SheetDoc => ({
+  ...doc,
+  elements: [
+    ...(doc.elements ?? []),
+    { name: 'R_node', kind: 'R', between: [node, 'gnd'], value: 1e9 },
+  ],
+});
 
 // The 4-D [l, vds, vsb, vgs] demo table shared by every golden; the 0.05 V vds step keeps
 // declared operating points on-grid where goldens want to be tight.

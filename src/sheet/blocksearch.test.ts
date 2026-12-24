@@ -28,11 +28,11 @@ const sheetOf = (params: SheetVar[], blocks: SheetBlock[] = [], provides: string
     ...(blocks.length ? { blocks } : {}),
   }) satisfies SheetDoc;
 
-/** A block of one input `A` and one solved param `X = rhs`. */
-const stage = (name: string, input: string, rhs: string): SheetBlock => ({
+/** A block of one input `A` and one solved param `X`, from `lhs = rhs`. */
+const stage = (name: string, input: string, rhs: string, lhs = 'X'): SheetBlock => ({
   name,
   params: { A: input },
-  doc: sheetOf([{ name: 'A', value: 1 }, solved('X', rhs)], [], ['X']),
+  doc: sheetOf([{ name: 'A', value: 1 }, solved('X', rhs, 0, 2, lhs)], [], ['X']),
 });
 
 const errors = (res: SheetResult): string[] =>
@@ -75,13 +75,14 @@ describe('one list of searches for a sheet and its blocks', () => {
   });
 
   // P is what block b gives, b reads what block a gives, and a reads P: one loop with the gain g*h,
-  // which three searches in turn close only where that gain is small. The root of each is 0.3.
+  // which three searches in turn close only where that gain is small. The root of each is 0.3. No
+  // relation has a param alone on one side, so each param is searched.
   const loop = (g: number, h: number): SheetDoc =>
     sheetOf(
-      [solved('P', 'b__X')],
+      [solved('P', '2*b__X', 0, 2, '2*P')],
       [
-        stage('a', 'P', `${g}*A + ${0.3 * (1 - g)}`),
-        stage('b', 'a__X', `${h}*A + ${0.3 * (1 - h)}`),
+        stage('a', 'P', `${2 * g}*A + ${0.6 * (1 - g)}`, '2*X'),
+        stage('b', 'a__X', `${2 * h}*A + ${0.6 * (1 - h)}`, '2*X'),
       ],
     );
 
@@ -115,7 +116,11 @@ describe('one list of searches for a sheet and its blocks', () => {
 
   it('settles a loop of three inside one block as the block’s sheet does alone', () => {
     const block = sheetOf(
-      [solved('X', '0.2 + 0.3*Z'), solved('Y', '0.1 + 0.3*X'), solved('Z', '0.3 + 0.3*Y')],
+      [
+        solved('X', '0.4 + 0.6*Z', 0, 2, '2*X'),
+        solved('Y', '0.2 + 0.6*X', 0, 2, '2*Y'),
+        solved('Z', '0.6 + 0.6*Y', 0, 2, '2*Z'),
+      ],
       [],
       ['X', 'Y', 'Z'],
     );
@@ -169,17 +174,17 @@ describe('a search inside a block that finds nothing', () => {
   });
 
   it('leaves a loop of the sheet with another param of the same block to be found', () => {
-    // P and c.Y read each other. X is in the same block, neither of them reads it, and no value of it
+    // P and c.Y read each other, and each is searched. X is in the same block, neither of them reads it, and no value of it
     // from 0 to 1 satisfies its relation.
     const doc = (x: string): SheetDoc =>
       sheetOf(
-        [solved('P', '1 - c__Y')],
+        [solved('P', '2 - 2*c__Y', 0, 2, '2*P')],
         [
           {
             name: 'c',
             params: { A: 'P' },
             doc: sheetOf(
-              [{ name: 'A', value: 1 }, solved('Y', 'A/2'), solved('X', x, 0, 1, '2*X')],
+              [{ name: 'A', value: 1 }, solved('Y', 'A', 0, 2, '2*Y'), solved('X', x, 0, 1, '2*X')],
               [],
               ['Y', 'X'],
             ),

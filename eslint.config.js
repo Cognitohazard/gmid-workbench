@@ -126,7 +126,8 @@ export default tseslint.config(
   },
   {
     files: ['src/**/*.ts', 'web/src/**/*.ts', 'web/src/**/*.svelte'],
-    ignores: ['src/sheet/file/**'],
+    // Its test asks every question of the web app about the lines of such a file.
+    ignores: ['src/sheet/file/**', 'web/src/sheetjobs.test.ts'],
     rules: { 'no-restricted-imports': ['error', { patterns: [VERSION_3] }] },
   },
   {
