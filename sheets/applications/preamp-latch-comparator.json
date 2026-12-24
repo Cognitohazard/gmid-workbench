@@ -183,7 +183,7 @@
     },
     {
       "name": "vos_pre",
-      "expr": "pelgrom_vos(avt, abeta, W, L_pre, gm_id_pre)",
+      "expr": "pelgrom_vos(avt, abeta, W, L_pre, gm_id)",
       "unit": "V",
       "note": "preamp input-pair Pelgrom offset at the sized geometry"
     },

@@ -385,7 +385,7 @@
     },
     {
       "name": "vos",
-      "expr": "pelgrom_vos(avt, abeta, in__W, L_in, gm_id_in)",
+      "expr": "pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)",
       "unit": "V",
       "note": "random offset, 1 sigma: the offset of the input pair. Degeneration does not reduce it. When the two sides carry equal currents, the drops across the two resistors cancel, so the difference between the two gate-source voltages reaches the input in full. The mismatch between the resistors adds to the offset and is left out"
     },
