@@ -14,8 +14,9 @@ import { loadLibrary, REFS, table } from './library.fixtures';
 import { linesOf } from './lines';
 import { bindDeclaredPolarity } from './polarity';
 import { resolveSheetRefs } from './resolve';
-import { NoSpan, type Range, type Span } from './span';
-import { outsideAt, rangeOfRoot, rootParts, SpanPass, type StretchReason } from './stretches';
+import type { Range } from './span';
+import { outsideAt, rangeOfRoot, rootParts, type StretchReason } from './stretches';
+import { outsideSpans } from './stretches.fixtures';
 import { searchSets } from './structure';
 import { solvedValuesIn, type SheetDoc, type SheetResult } from './types';
 
@@ -36,17 +37,6 @@ function landed(doc: SheetDoc, on: DeviceTable): { pass: Pass; names: string[]; 
   const pass = new Calculation(circuit).run(solvedValuesIn(written, r));
   return { pass, names: searchSets(circuit.graph).flat(), r };
 }
-
-/** A sequence of numbers from 0 to 1 that is the same in every run. */
-function sequence(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
-
-const still = (x: number): Span => ({ value: [x, x], slope: [0, 0] });
 
 /** The range in which a search of a result looked. */
 const searched = (r: SheetResult, name: string): Range => {
@@ -156,52 +146,9 @@ describe.each(DEVICES)('a stretch of a searched value, on %s', (_, make) => {
       const ids = [...pass.of.order.cell.keys()];
       for (const name of names) {
         if (names.some((n) => pass.trial[n] === undefined)) continue;
-        const random = sequence(name.length);
-        const [lo, hi] = searched(r, name);
-        for (let i = 0; i < 4; i++) {
-          const width = (hi - lo) * 2 ** -(3 + 6 * random());
-          const from = lo + (hi - lo - width) * random();
-          const at: Range = [from, from + width];
-          const over = new SpanPass(
-            pass,
-            new Map([
-              ...names.map((n): [string, Span] => [n, still(pass.trial[n])]),
-              [name, { value: at, slope: [1, 1] }],
-            ]),
-          );
-          const xs = [at[0], from + width * random(), at[1]];
-          const passes = xs.map((x) => pass.of.run({ ...pass.trial, [name]: x }, pass));
-          for (const id of ids) {
-            let span: Span;
-            try {
-              span = over.quantity(id);
-            } catch (e) {
-              if (e instanceof NoSpan) continue;
-              throw e;
-            }
-            const cell = pass.of.order.cell.get(id)!;
-            const ys = passes.map((p) => p.values[cell]);
-            const where = `${file} ${name} ${id} ${at.join('..')}`;
-            const size = Math.max(...ys.map((y) => Math.abs(y ?? NaN)));
-            // The calculation reads what a line states where the line states it, and not here.
-            if (ys.every((y) => y === undefined)) {
-              expect(id).toMatch(/[:.](L|vds|vsb)$/);
-              continue;
-            }
-            expect(ys, where).not.toContain(undefined);
-            spans++;
-            ys.forEach((y, k) => {
-              expect(y, where).toBeGreaterThanOrEqual(span.value[0] - 1e-9 * size);
-              expect(y, where).toBeLessThanOrEqual(span.value[1] + 1e-9 * size);
-              if (!k || xs[k] - xs[k - 1] < 1e-6) return;
-              const slope = (y! - ys[k - 1]!) / (xs[k] - xs[k - 1]);
-              // Each of the two values is known within about nine digits.
-              const near = (1e-9 * size) / (xs[k] - xs[k - 1]) + 1e-6 * Math.abs(slope);
-              expect(slope, where).toBeGreaterThanOrEqual(span.slope[0] - near);
-              expect(slope, where).toBeLessThanOrEqual(span.slope[1] + near);
-            });
-          }
-        }
+        const { failed, held } = outsideSpans(pass, names, name, searched(r, name), ids);
+        expect(failed, file).toEqual([]);
+        spans += held;
       }
     }
     expect(spans).toBeGreaterThan(2000);

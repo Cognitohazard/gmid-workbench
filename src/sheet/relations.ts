@@ -5,8 +5,8 @@
 
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
-import type { NetlistAbout } from '../types';
 import { capacitanceOn } from '../smallsignal/terms';
+import type { NetlistAbout } from '../types';
 import { eitherWay, nodeRules, type NodeCurrent } from './balances';
 import { capacitancesIn, partsOn, type NodePart } from './capacitance';
 import { componentId } from './currents';

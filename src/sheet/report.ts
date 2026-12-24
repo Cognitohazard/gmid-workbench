@@ -902,8 +902,8 @@ export class Report {
       ...(selectors.length ? { selectors: [...selectors] } : {}),
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
-      ...this.requiredAt(level),
       ...(calculated.length ? { calculated } : {}),
+      ...this.requiredAt(level),
     };
     const out = { pass, at, res: this.withReport(level, at, this.withOutcome(level, pass)) };
     this.levels.set(path, out);

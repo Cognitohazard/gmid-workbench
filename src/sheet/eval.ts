@@ -307,7 +307,6 @@ function gatesOf({ asked, circuit, options }: Omit<Run, 'gates' | 'ranges'>): St
     gates = structureGates(graph, {
       imposed,
       ...(count && {
-        ...count,
         counted: { ...count.counted, findings, refused: tree.refused },
         without: new Map([...(count.without ?? []), ...openCapacitances(tree)]),
       }),
