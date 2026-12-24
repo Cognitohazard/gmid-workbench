@@ -485,11 +485,11 @@
             {@render nameButton(id, escapeHtml(row.name), 'Rename', nodeVoltageName(row.name))}
             {#if row.field}{@render field(row.field)}
             {:else if row.outside}
-              {@const { number, text, state } = row.outside.field}
+              {@const { number } = row.outside.field}
               <span class="value"
                 ><FileValue
                   what={voltage}
-                  value={state === 'typed' ? { html: escapeHtml(number ?? text) } : undefined}
+                  value={number === undefined ? undefined : { html: escapeHtml(number) }}
                 /></span
               >
             {:else}

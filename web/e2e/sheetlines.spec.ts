@@ -227,6 +227,8 @@ test('an expression in a field has its message under the row', async ({ page }) 
   await supply.press('Enter');
   await expect(message(page)).toContainText('VOUT is not defined.');
   await expect(supply).toHaveClass(/wrong/);
+  const nodes = page.getByRole('region', { name: 'Nodes' });
+  await expect(nodes.getByRole('img', { name: 'V(VIN) not calculated' })).toBeVisible();
   await page.getByRole('button', { name: 'use V(VOUT)' }).click();
   await expect(message(page)).toHaveCount(0);
   await expect(supply).toHaveValue('2*V(VOUT)');

@@ -1154,8 +1154,9 @@ because the calculation can search for the value.
 
 **An expression in a field gets the same check as a line.** This holds for each value of a transistor, a
 component, a node and a source. The field is red, and the message stands under its row with its button.
-If the unit of the expression is another one than that of the field, the message names both, as in
-`S in place of 1/V`. A new name gets its empty line in the equations.
+If the unit of the expression is another one than that of the field, the message names both. For
+`M3.gm/2` as the gm/ID of M3 it is `This gives S, not 1/V.` A new name gets its empty line in the
+equations.
 
 **A limit is shown with a prefix also where its unit is not known.** So `GBW >= 10M` reads `10 M`. The unit
 stands beside it as soon as an equation gives one, for example `Hz` from `GBW = M1.gm/(2*pi*C1)`. The

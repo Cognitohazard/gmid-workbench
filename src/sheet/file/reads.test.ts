@@ -195,8 +195,8 @@ describe('the first mistake in a field', () => {
   it.each([
     [L, 'bias.L', 'unknown-name', 'bias'],
     [L, '2*M9.L', 'loop', 'M9.L reads itself'],
-    [L, '2*R1', 'units', 'Ω in place of m'],
-    [gm_id, 'M9.gm/2', 'units', 'S in place of 1/V'],
+    [L, '2*R1', 'units', 'This gives Ω, not m'],
+    [gm_id, 'M9.gm/2', 'units', 'This gives S, not 1/V'],
     [gm_id, '2,5', 'decimal-comma', ',', '2.5'],
     [VIN, 'M9.gm*', 'syntax', 'Expected expression after *'],
     [VIN, 'VOUT', 'unknown-name', 'VOUT', 'V(VOUT)'],

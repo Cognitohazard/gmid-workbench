@@ -266,7 +266,7 @@ export function lineReader(
       ? {
           kind: 'units',
           at: [],
-          word: `${spelled(unit)} in place of ${spelled(needed)}`,
+          word: `This gives ${spelled(unit)}, not ${spelled(needed)}`,
           fixes: [],
         }
       : undefined;
