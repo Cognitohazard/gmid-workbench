@@ -10,7 +10,7 @@
   // The branches of a sheet file from the supply to ground, drawn to scale. In each transistor, the filled
   // part is V_DSAT and the open part is its headroom. A click on a transistor shows the choices that move
   // its headroom, as fields.
-  import { millivoltText, sheetFile, type Drawing } from '@gmid/mostab-core';
+  import { WITHHELD_NAME, millivoltText, sheetFile, type Drawing } from '@gmid/mostab-core';
   import type { Snippet } from 'svelte';
   import { canvasCircuit } from './canvas';
   import type { ChoiceHost } from './choiceHost.svelte';
@@ -162,7 +162,7 @@
       {#if here}<span class:fail={here.isShort}>{@html here.html}</span>{/if}{#if worst}{here
           ? ', '
           : ''}<span class:fail={worst.isShort}>{@html worst.html}</span>
-        at {@html worst.whereHtml}{/if}{#if withoutHtml.length}, not calculated at {@html withoutHtml.join(
+        at {@html worst.whereHtml}{/if}{#if withoutHtml.length}, {WITHHELD_NAME} at {@html withoutHtml.join(
           ', ',
         )}{/if}</span
     >
@@ -277,7 +277,7 @@
         <span><i></i>headroom, {@html qLabel('vds')} − {@html qLabel('vdsat')}</span>
       {/if}
       {#if has((b) => b.kind === 'source')}<span>↓ an ideal current source</span>{/if}
-      {#if has((b) => !isKnown(b))}<span><i class="is-unknown"></i>not calculated yet</span>{/if}
+      {#if has((b) => !isKnown(b))}<span><i class="is-unknown"></i>{WITHHELD_NAME} yet</span>{/if}
     </p>
   {/if}
 </div>
@@ -321,7 +321,7 @@
       >
     {/if}
     {#if effects.notReady}
-      <p>not calculated <Why text={effects.notReady} about="is no change calculated" /></p>
+      <p>{WITHHELD_NAME} <Why text={effects.notReady} about="is no change calculated" /></p>
     {:else if !moves || effects.outdated}
       <p class="wait">Calculating the changes…</p>
     {:else if !moves.length}
