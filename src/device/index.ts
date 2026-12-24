@@ -229,7 +229,7 @@ function checkBindPair(q: SizeQuery): void {
     // vgs = 0 is a characterized node like any other. Every other bindable is a value column,
     // canonicalized to a magnitude, where <= 0 can only be an author error.
     if (!AXIS_KEYS.has(k) && !(v > 0)) {
-      throw new Error(`sizeDevice: ${k} must be > 0, got ${v} — unphysical bind`);
+      throw new SizingQuantityError(k, v, true);
     }
   }
 }

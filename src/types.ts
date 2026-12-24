@@ -503,17 +503,23 @@ export class LookupError extends Error {
  * reachable?" — and re-render the numbers in its own units, without parsing the message text.
  */
 /**
- * A sizing whose derived quantity (gm, gm/ID, the drain current or the width) is not a positive
- * finite number: the operating point the table gives there is degenerate. The quantity and the
- * value it came to, as data; the message is the sizer's own words.
+ * A sizing with a quantity that is not positive: one that it derives (gm, gm/ID, the drain current
+ * or the width), because the operating point that the table gives is degenerate, or one of the two
+ * that it was given (`isGiven`). The quantity and its value, as data. The message is the sizer's own
+ * words.
  */
 export class SizingQuantityError extends Error {
   override name = 'SizingQuantityError';
   constructor(
-    readonly quantity: 'gm' | 'gm_id' | 'id' | 'W',
+    readonly quantity: string,
     readonly value: number,
+    readonly isGiven = false,
   ) {
-    super(`sizeDevice: derived ${quantity} is not a positive finite number (got ${value})`);
+    super(
+      isGiven
+        ? `sizeDevice: ${quantity} must be > 0, got ${value} — unphysical bind`
+        : `sizeDevice: derived ${quantity} is not a positive finite number (got ${value})`,
+    );
   }
 }
 

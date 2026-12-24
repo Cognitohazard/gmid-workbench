@@ -230,9 +230,9 @@ export interface CannotEvaluateData {
   /** For a block that is not evaluated because a value its parent sets for it gives no number:
    *  the block's own params that value is for. */
   readonly inputs?: readonly string[];
-  /** For a device whose sizing derives a quantity that is not a positive finite number: which
-   *  quantity, and the value it came to. */
-  readonly sizing?: { readonly quantity: 'gm' | 'gm_id' | 'id' | 'W'; readonly value: number };
+  /** For a device whose sizing is given or derives a quantity that is not a positive finite number:
+   *  which quantity, and its value. */
+  readonly sizing?: NonNullable<SizingReport['notPositive']>;
   /** For a syntax error, or an expression that the engine refuses: the expression as the sheet writes
    *  it, and why it is not read. */
   readonly syntax?: { readonly expression: string } & SyntaxProblem;

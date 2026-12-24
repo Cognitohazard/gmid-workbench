@@ -459,7 +459,13 @@ function readOn(
     return refuse({
       error: `sizing failed: ${m}`,
       ...(e instanceof SizingQuantityError
-        ? { notPositive: { quantity: e.quantity, value: e.value } }
+        ? {
+            notPositive: {
+              quantity: e.quantity,
+              value: e.value,
+              ...(e.isGiven ? { isGiven: true as const } : {}),
+            },
+          }
         : {}),
     });
   }

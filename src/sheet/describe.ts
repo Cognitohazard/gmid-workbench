@@ -480,6 +480,7 @@ const QUANTITY_WORDS: Record<string, { one: string; many: string; unit?: string 
   vds: { one: 'drain-source voltage', many: 'drain-source voltages', unit: 'V' },
   vsb: { one: 'source-body voltage', many: 'source-body voltages', unit: 'V' },
   l: { one: 'length', many: 'lengths', unit: 'm' },
+  W: { one: 'width', many: 'widths', unit: 'm' },
   id: { one: 'drain current', many: 'drain currents', unit: 'A' },
   gm: { one: 'transconductance', many: 'transconductances', unit: 'S' },
   gm_id: { one: 'gm/ID', many: 'values of gm/ID', unit: 'S/A' },
@@ -980,7 +981,7 @@ const givenLines = (d: SearchData): Line[] =>
 
 /** The words for a device quantity a proof names, by its key. */
 const proofQuantity = (q: string): string =>
-  q === 'W' ? 'width' : q === 'id/W' ? 'current density' : quantityWords(q).one;
+  q === 'id/W' ? 'current density' : quantityWords(q).one;
 
 /** One table check a proof rests on, in one line. */
 function checkLine(c: TableCheckRecord): Line {
@@ -2525,14 +2526,6 @@ function placementLines(f: PlacementFault, part: Line): Line[] {
 
 const SIDE_WORD = { lhs: 'left', rhs: 'right' } as const;
 
-/** Each quantity a sizing derives, as a sentence names it. */
-const SIZING_WORD = {
-  gm: 'transconductance',
-  gm_id: 'gm/ID',
-  id: 'drain current',
-  W: 'width',
-} as const;
-
 /** The parser's reasons that a plain sentence says, by the start of its words. A reason with no
  *  entry gives no line. */
 const SYNTAX_REASONS: readonly (readonly [RegExp, Line])[] = [
@@ -2663,11 +2656,14 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     if (d.why === 'illegal-pair')
       return [sized, t`The two quantities bound on it do not determine its size.`];
     if (d.sizing) {
-      const word = SIZING_WORD[d.sizing.quantity];
+      const { quantity, value, isGiven } = d.sizing;
+      const { one: word, unit } = quantityWords(quantity);
       return [
-        Number.isFinite(d.sizing.value)
-          ? t`${subject} cannot be sized, because the ${word} its table gives there is not positive.`
-          : t`${subject} cannot be sized, because its table gives no ${word} there.`,
+        isGiven
+          ? t`${subject} cannot be sized, because its ${word} is ${quantityText(value, unit)}.`
+          : Number.isFinite(value)
+            ? t`${subject} cannot be sized, because the ${word} its table gives there is not positive.`
+            : t`${subject} cannot be sized, because its table gives no ${word} there.`,
       ];
     }
     // A given that gives no number, and why, as for an equation.
