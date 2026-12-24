@@ -124,9 +124,7 @@ export function completionsAt(
   if (read) {
     const { from, at, text, letter } = read;
     const node = line.slice(at, cursor).trim().toLowerCase();
-    const found = names.filter(
-      (n) => n[0] === letter && nodeIn(n)?.toLowerCase().startsWith(node),
-    );
+    const found = names.filter((n) => n[0] === letter && nodeIn(n)?.toLowerCase().startsWith(node));
     return found.length ? { span: { from, to: from + text.length }, names: found } : undefined;
   }
   const word = tokensOf(line).find((t) => t.kind === 'name' && t.from < cursor && cursor <= t.to);

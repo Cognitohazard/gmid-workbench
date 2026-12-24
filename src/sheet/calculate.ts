@@ -199,8 +199,7 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
 
   const termOf = (summand: Summand): Term => {
     const { charge, said } = summand;
-    if (!charge)
-      return { ...summand, reading: reading(said.expr, { ...said, level: said.at }) };
+    if (!charge) return { ...summand, reading: reading(said.expr, { ...said, level: said.at }) };
     const names = charge.columns;
     const cells = new Map(names.map((q) => [q, place(said.binds[q])]));
     const from = { src: said.expr, level: said.at, names, cells, scalars: new Map(), unplaced: [] };

@@ -108,12 +108,15 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
     }
   }
   for (const lv of levels)
-    for (const { name, parts } of sizings(lv)?.calculated ?? []) {
+    for (const { name, value, parts } of sizings(lv)?.calculated ?? []) {
+      if (value === undefined) continue;
       const node = tree.meaning(name, lv.path).name;
       const readers = readersOf(tree, lv, (m) => m.kind === 'capacitance' && m.name === node);
       for (const { table = '', fallbacks = [] } of parts)
         for (const f of fallbacks) {
-          const fix = f.missing.length ? `Load a table with a ${f.missing.join(' or ')} column.` : '';
+          const fix = f.missing.length
+            ? `Load a table with a ${f.missing.join(' or ')} column.`
+            : '';
           const said = { note: `table ${table}: ${fallbackMessage(f)}`, fix };
           say({ rule: 'sheet-node-capacitance', table, said }, lv, readers);
         }

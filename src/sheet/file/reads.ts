@@ -178,8 +178,7 @@ export function lineReader(
    *  a value `vout` beside the node `VOUT`. */
   const likely = [...known].filter(
     (n) =>
-      (nodeOfName(n) ?? nodeOfCapacitance(n)) === undefined &&
-      (n.length > 1 || values.includes(n)),
+      (nodeOfName(n) ?? nodeOfCapacitance(n)) === undefined && (n.length > 1 || values.includes(n)),
   );
   /** Whether a line can read `name` before a line defines it. */
   function isNew(name: string): boolean {

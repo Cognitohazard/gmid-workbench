@@ -3,7 +3,6 @@
 // an expression that reads `C(out)` leaves no part of the circuit out. It holds the wiring, and no table
 // and no value. Pure; zero DOM.
 
-import { namesOf } from '../expr';
 import { blocksWithoutSheet, flatCircuit, placedName, type FlatCircuit } from './flat';
 import { originOfPart, STRUCTURE, type Origin } from './gate';
 import { isLine } from './lines';
@@ -62,15 +61,23 @@ export function capacitancesIn(
   tree: SheetTree,
   { at, path }: Pick<Level, 'at' | 'path'>,
 ): ReadonlyMap<string, string> {
-  if (isLine(at) || !at.fromFile) return new Map();
-  const names = new Set(expressionSites(at).flatMap(({ exprs }) => exprs.flatMap(namesOf)));
-  return new Map(
-    [...names].flatMap((name) => {
-      const { kind, name: node } = tree.meaning(name, path);
-      return kind === 'capacitance' ? [[name, node] as const] : [];
-    }),
-  );
+  if (isLine(at) || !at.fromFile) return NONE;
+  let known = READ.get(tree);
+  if (!known) READ.set(tree, (known = new Map()));
+  let nodes = known.get(path);
+  if (!nodes) {
+    const read = expressionSites(at).flatMap(({ exprs }) =>
+      exprs.flatMap((expr) => [...tree.meanings(expr, path)]),
+    );
+    nodes = new Map(
+      read.flatMap(([name, m]) => (m.kind === 'capacitance' ? [[name, m.name]] : [])),
+    );
+    known.set(path, nodes);
+  }
+  return nodes;
 }
+const NONE: ReadonlyMap<string, string> = new Map();
+const READ = new WeakMap<SheetTree, Map<string, ReadonlyMap<string, string>>>();
 
 /** The capacitances of nodes that the wiring leaves open, by their unknowns, each with what it waits on: a
  *  part on the node that is not supported, a block there without a sheet, or a transistor that does not

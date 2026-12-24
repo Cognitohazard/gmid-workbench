@@ -605,11 +605,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
         Number.isFinite(r.rhsValue)
           ? reading.onTransistor(ref, r.transistor.split(PATH_SEP))
           : reading.noNumber(ref, [min], () =>
-              withSyntax(
-                valueCause(id, id, min, res.warnings, reading),
-                ref,
-                at,
-              ),
+              withSyntax(valueCause(id, id, min, res.warnings, reading), ref, at),
             ),
       );
       continue;
@@ -1576,6 +1572,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',
   'sheet-channel-capacitance': 'never-an-error',
+  'sheet-node-capacitance': 'never-an-error',
   'sheet-flicker-slope': 'never-an-error',
   'sheet-gm-slope': 'never-an-error',
   'sheet-undeclared': 'never-an-error',
