@@ -363,6 +363,11 @@ describe('a node without a number', () => {
       reading('C(gnd)'),
       `c reads C(gnd), and ground has no capacitance of its own. ${FIX} C(gnd), or change c.`,
     ],
+    [
+      'the name is one of a block',
+      reading('C(b.M1)'),
+      `c reads C(b__M1), and the sheet has no node b__M1. ${FIX} C(b__M1), or change c.`,
+    ],
   ])('says so where %s', (_, file, message) => {
     const res = run(file);
     expect(messagesOf(res)).toEqual([message]);
@@ -406,6 +411,21 @@ describe('a node without a number', () => {
     const res = run(reading('C(mir)', { transistors: [m3, { ...m4, W: 'nothing' }] }));
     expect(itemIn(res, 'c')).toMatchObject({ status: 'withheld' });
     expect(messagesOf(res).join()).not.toMatch(/C\(mir\)/);
+  });
+
+  it('waits on what leaves a drawn capacitor there without a value, as the sum by hand does', () => {
+    const load = { name: 'C1', kind: 'C', between: ['out', 'gnd'], value: 'CL' };
+    const [is, byHand] = ['C(out)', 'CL + M4.cdd'].map((expr) =>
+      run(
+        reading(expr, {
+          elements: [...mirror().elements!, load],
+          equations: [equation('CL', '1e-13*sqrt(-1)'), equation('c', expr)],
+        }),
+      ),
+    );
+    expect(itemIn(is, 'c')).toMatchObject({ status: 'withheld', on: [{ name: 'CL' }] });
+    expect(itemIn(is, 'c')).toEqual(itemIn(byHand, 'c'));
+    expect(messagesOf(is)).toEqual(messagesOf(byHand));
   });
 
   it('says it in a requirement and in a statement of a transistor too', () => {

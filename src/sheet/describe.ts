@@ -1839,7 +1839,7 @@ const defineLine = (ns: readonly string[], noNode?: NoNodes): Line => {
       ...(isWithoutCircuit ? [t`add the circuit to the sheet`] : []),
       ...nodes.map((n) => t`name another node in ${nm(n)}`),
       ...ns.flatMap((n) => {
-        const from = splitProvide(n);
+        const from = noNode?.[n] ? undefined : splitProvide(n);
         return from ? [t`provide ${nm(from[1])} from a block named ${nm(from[0])}`] : [];
       }),
     ]),

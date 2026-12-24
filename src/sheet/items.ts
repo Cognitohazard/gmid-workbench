@@ -716,11 +716,24 @@ function readerOf(
           : undefined;
     // A name that has no number though what it stands for has one is a quantity of the device.
     if (i && i.status !== 'ok') return i;
+    if (kind === 'capacitance') return behindNode(n) ?? tracedBy(n);
     const block = splitProvide(n)?.[0];
     if (block && isPart(sheet, block)) return find({ kind: 'part', path: [], name: block });
     return (
       tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
     );
+  };
+  /** What leaves a capacitor of this sheet without a value, where it is on the node that `n` reads. */
+  const behindNode = (n: string): Item | undefined => {
+    const parts = res.calculated?.find((c) => c.name === n)?.parts ?? [];
+    const here = parts.filter(
+      (p) => !p.terminals && p.value === undefined && p.of === path + p.of.split(PATH_SEP).at(-1),
+    );
+    return here
+      .flatMap((p) => namesOf(p.term))
+      .filter((name) => name !== n)
+      .map(itemOfName)
+      .find((i) => i && i.status !== 'ok');
   };
   const dependency = (i: Item): WithheldOn =>
     i.status === 'failed'
