@@ -29,6 +29,11 @@ const screen = (page: Page): Locator => page.locator('[data-netlist-screen]');
 const sheet = (page: Page): Locator => page.locator('.sheet:visible');
 const model = (page: Page, name: string): Locator =>
   screen(page).locator(`[data-netlist-model="${name}"]`);
+const drawing = (page: Page): Locator => screen(page).locator('[data-netlist-drawing]');
+const drawn = (page: Page, part: string): Locator => drawing(page).locator(`[data-part="${part}"]`);
+/** Show the drawing or the text of the netlist. */
+const show = (page: Page, view: 'drawing' | 'text'): Promise<void> =>
+  screen(page).locator(`[data-netlist-view="${view}"]`).click();
 const make = (page: Page): Locator => screen(page).locator('[data-netlist-make]');
 const title = (page: Page): Locator => sheet(page).getByLabel('Title of the sheet');
 const addButton = (page: Page): Locator => page.getByRole('button', { name: '+ sheet' });
@@ -133,6 +138,7 @@ test('a model without a table is asked about, and the next netlist takes the sam
   await expect(make(page)).toHaveAccessibleDescription('power_sw: NMOS or PMOS?');
 
   // The transistors of the model in hand light up in the netlist, and the unused text is grey.
+  await show(page, 'text');
   await model(page, 'power_sw').locator('select').focus();
   await expect(screen(page).locator('[data-netlist-text] .lit')).toHaveText([UNKNOWN[3]]);
   await expect(screen(page).locator('[data-netlist-text] div.grey')).toHaveText(['.tran 1n 1u']);
@@ -162,6 +168,114 @@ test('a model without a table is asked about, and the next netlist takes the sam
   await closeSettings(page);
   await openNetlist(page, 'buf.sp', UNKNOWN);
   await expect(model(page, 'power_sw').locator('option:checked')).toHaveText('NMOS or PMOS?');
+});
+
+test('the circuit is drawn, with the transistors of the model in hand lit and an open type in blue', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await openNetlist(page, 'buf.sp', [
+    ...UNKNOWN.slice(0, 4),
+    'XR1 out vss vss sky130_fd_pr__res_high_po_0p35 L=10',
+    ...UNKNOWN.slice(4),
+  ]);
+  const open = drawing(page).locator('[data-is-untyped]');
+  const lit = drawing(page).locator('[data-lit]');
+  /** The arrow of a transistor, which stands only where its type is known. */
+  const arrow = (part: string): Locator => drawn(page, part).locator('path[fill="currentColor"]');
+  await expect(open).toHaveText(['M3']);
+  await expect(arrow('M1')).toHaveCount(1);
+  await expect(arrow('M3')).toHaveCount(0);
+  await model(page, 'pch').hover();
+  await expect(lit).toHaveCount(1);
+  await expect(lit).toHaveAttribute('data-lit', 'M2');
+  await page.screenshot({ path: `${SCREENS}/netlist-import-drawing.png` });
+
+  await model(page, 'power_sw').locator('select').selectOption({ label: 'pmos_twin' });
+  await expect(arrow('M3')).toHaveCount(1);
+  await expect(open).toHaveCount(0);
+  await expect(screen(page).locator('[data-drawing-notes]')).toContainText(
+    'XR1 has more than two nodes, and only the first two are drawn.',
+  );
+
+  // The switch keeps the focus, and a phone has the text alone.
+  await show(page, 'text');
+  await expect(screen(page).locator('[data-netlist-view="text"]')).toBeFocused();
+  await expect(drawing(page)).toHaveCount(0);
+  await show(page, 'drawing');
+  await expect(drawn(page, 'M1')).toBeVisible();
+  await page.setViewportSize({ width: 400, height: 900 });
+  await expect(drawing(page)).toHaveCount(0);
+  await expect(screen(page).locator('[data-netlist-text]')).toBeVisible();
+  await expect(screen(page).locator('[data-netlist-view]')).toHaveCount(0);
+});
+
+/** A chain of `n` inverters, the last one with a model that does not say its type. */
+const inverters = (name: string, n: number): string[] => [
+  `.subckt ${name} n0 n${n} vdd vss`,
+  ...Array.from({ length: n }, (_, i) => [
+    `MN${i} n${i + 1} n${i} vss vss ${i === n - 1 ? 'power_sw' : 'nch'} L=1u W=1u`,
+    `MP${i} n${i + 1} n${i} vdd vdd pch L=1u W=2u`,
+  ]).flat(),
+  '.ends',
+];
+
+test('a circuit inside a large netlist is a box that opens, and the path leads back', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await openNetlist(page, 'driver.sp', [
+    ...inverters('chain', 8),
+    '.subckt driver a y vdd vss',
+    'X1 a m vdd vss chain',
+    'X2 m y vdd vss chain',
+    'M1 y a vss vss nch L=1u W=1u',
+    '.ends',
+  ]);
+  const path = screen(page).locator('[data-drawing-path]');
+  const box = drawing(page).getByRole('button', { name: 'open X2, circuit chain' });
+  await expect(path).toContainText('driver');
+  // A box is blue and lights up for a transistor inside it.
+  await expect(drawing(page).locator('[data-is-untyped]')).toHaveCount(2);
+  await model(page, 'power_sw').hover();
+  await expect(drawing(page).locator('[data-lit]')).toHaveCount(2);
+  await page.screenshot({ path: `${SCREENS}/netlist-import-boxes.png` });
+
+  await box.click();
+  await expect(drawn(page, 'MN7')).toHaveAttribute('data-is-untyped', '');
+  await expect(path).toHaveText(/driver\s*›\s*X2 chain/);
+  await expect(path.getByRole('button', { name: 'driver' })).toBeFocused();
+  await model(page, 'power_sw').hover();
+  await expect(drawing(page).locator('[data-lit]')).toHaveAttribute('data-lit', 'MN7');
+
+  // The same from the keyboard.
+  await path.getByRole('button', { name: 'driver' }).press('Enter');
+  await expect(box).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(drawn(page, 'MN7')).toBeVisible();
+
+  // Another circuit of the file starts at its own drawing.
+  await screen(page).locator('[data-netlist-circuit]').selectOption('chain');
+  await expect(path).toHaveCount(0);
+  await expect(drawn(page, 'MN7')).toBeVisible();
+});
+
+test('a netlist of more than 100 transistors shows its text first', async ({ page }) => {
+  await page.goto('/');
+  await loadDemoPair(page);
+  await openNetlist(page, 'long.sp', inverters('long', 51));
+  await expect(screen(page).locator('[data-netlist-text]')).toBeVisible();
+  await show(page, 'drawing');
+  await expect(drawing(page)).toHaveText('Drawing the circuit…');
+  // The page answers while the circuit is drawn.
+  await model(page, 'power_sw').locator('select').selectOption({ label: 'nmos_demo' });
+  await expect(drawn(page, 'MN50')).toBeVisible({ timeout: 30_000 });
+  const pane = await drawing(page).evaluate((e) => e.scrollWidth - e.clientWidth);
+  expect(pane, 'the drawing scrolls inside its pane').toBeGreaterThan(0);
+  const over = await screen(page).evaluate((e) => e.scrollWidth - e.clientWidth);
+  expect(over).toBeLessThanOrEqual(0);
 });
 
 test('the circuit, the unit and the finger width are asked where nothing decides them', async ({

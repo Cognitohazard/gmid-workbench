@@ -4,6 +4,7 @@
 
 import {
   channelInName,
+  circuitFromNetlist,
   deviceUidFrom,
   processOfModel,
   readSpice,
@@ -12,6 +13,7 @@ import {
   spiceModelFacts,
   type CharacterizedDevice,
   type CircuitTransistor,
+  type PlainNetlist,
   type SpiceCircuitSummary,
   type SpiceFile,
   type SpiceModelFacts,
@@ -84,6 +86,12 @@ export interface ModelRow {
   readonly device?: CharacterizedDevice;
 }
 
+/** A call of a circuit that the file defines, opened in the drawing: its name, and its circuit. */
+export interface OpenedCall {
+  readonly part: string;
+  readonly circuit: string;
+}
+
 /** A new sheet, and what goes with it as long as it is open. */
 export interface NewSheet {
   readonly file: sheetFile.FileSheet;
@@ -111,6 +119,10 @@ export class NetlistImport {
   circuit = $state('');
   #picks = $state.raw<Readonly<Record<string, ModelPick>>>({});
   #sizes = $state.raw<Readonly<Partial<Record<SizeQuestion['key'], string>>>>({});
+  #opened = $state.raw<{ readonly in: string; readonly calls: readonly OpenedCall[] }>();
+  /** The pictures of the drawings, each by the circuit that it is of. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a store of finished work, never rendered
+  readonly pictures = new Map<string, string>();
   readonly #bench: () => Bench;
 
   constructor(bench: () => Bench) {
@@ -122,6 +134,8 @@ export class NetlistImport {
     this.source = { name, text, spice };
     this.#picks = {};
     this.#sizes = {};
+    this.#opened = undefined;
+    this.pictures.clear();
     this.circuit = spice.proposed ?? spice.circuits[0]?.name ?? '';
   }
   close(): void {
@@ -238,6 +252,25 @@ export class NetlistImport {
         facts: (m) => this.#facts(m),
         device: (m, type) => this.#binding(m, type),
       }),
+  );
+
+  /** The calls that are opened in the drawing, each inside the one before it. */
+  readonly opened: readonly OpenedCall[] = $derived.by(() =>
+    this.#opened?.in === this.circuit ? this.#opened.calls : [],
+  );
+  enter(part: string, circuit: string): void {
+    this.#opened = { in: this.circuit, calls: [...this.opened, { part, circuit }] };
+  }
+  /** Goes back to the drawing that `depth` opened calls lead to. */
+  leave(depth: number): void {
+    this.#opened = { in: this.circuit, calls: this.opened.slice(0, depth) };
+  }
+  /** The circuit in the drawing, as its parts and ports, with each channel type that is known so far. */
+  readonly drawn: PlainNetlist = $derived.by(() =>
+    circuitFromNetlist(this.source?.text ?? '', {
+      circuit: this.opened.at(-1)?.circuit ?? this.circuit,
+      facts: (m) => this.#facts(m),
+    }),
   );
 
   /** Whether the netlist leaves something to the designer: which circuit, a table, a channel type, the

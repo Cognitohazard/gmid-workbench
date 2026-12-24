@@ -1532,9 +1532,23 @@ designer:
 The focus goes to the first question without an answer, and to `Make the sheet` when none is open. It goes
 to the title of a new sheet, and back to `+ sheet` after Cancel and after Undo of the import.
 
-The text of the netlist stands beside the questions, and below 760 px above them. The text that no part
-of the sheet comes from is grey. The lines of a model light up while the pointer or the focus is on
-the row of that model.
+The circuit stands beside the questions, and the switch `Drawing | Netlist` shows its schematic or the
+text of the file. The drawing comes first, because `NMOS or PMOS?` is easier to answer from the circuit
+than from the text. Below 760 px only the text is there, above the questions. While the pointer or the
+focus is on the row of a model, its transistors light up in the drawing and its lines in the text.
+
+- **The drawing** (`CircuitDrawing.svelte`) comes from the connections alone. A transistor whose type is
+  open has no arrow and is blue. The answer gives it its arrow.
+- **A box** stands for a part that the file does not define. In a circuit of more than 30 transistors,
+  each call of a circuit of the file is a box too, because the letters would get too small. A click on
+  such a box shows its circuit in the same place, and a path such as `ldo › XA ota` leads back. The box is
+  blue while a transistor inside it has an open type, and it lights up with the transistors inside it.
+- **A wide drawing** scrolls sideways in its pane, so that the letters stay readable. Above 100
+  transistors in one drawing the text comes first, because the drawing then takes seconds. It is made
+  off the page's thread, so the questions can be answered meanwhile.
+- **The notes on the drawing** stand closed under it. They name what it leaves out, such as the third
+  node of a resistor.
+- **In the text,** what no part of the sheet comes from is grey.
 
 Each model has one list of the loaded tables, grouped by NMOS and PMOS. A model takes the table with its
 name without a question. A type that only the name of the model tells is used, and
