@@ -5,8 +5,8 @@ import type { FileSheet, FileTransistor } from './form';
 import { example } from './file.fixtures';
 import { sheetFromNetlist } from './fromnetlist';
 import { LDO } from './fromnetlist.fixtures';
-import { untie } from './change';
-import { lengthTie, tiedGroups, widthTie } from './ties';
+import { takeWidths, typeValue, untie } from './change';
+import { lengthTie, tiedGroups, unsizedTransistors, widthTie } from './ties';
 
 /** Each group with the names of its transistors, and what each one takes from another. */
 function groupsOf(file: FileSheet): (readonly [string | undefined, ...string[]])[] {
@@ -146,5 +146,40 @@ describe('a transistor that is untied', () => {
     });
     expect(statesOf(after(file, 1), 1)).toEqual({ L: 1e-6, region: 'triode' });
     expect(after(file, 0)).toEqual(file);
+  });
+});
+
+describe('the widths of a netlist', () => {
+  const { file, stated } = sheetFromNetlist(LDO);
+  const ldo = file!;
+  const widths = Object.fromEntries(Object.entries(stated).map(([name, s]) => [name, s.W!]));
+  const named = (f: FileSheet, indices: readonly number[]): string[] =>
+    indices.map((i) => f.transistors![i].name);
+
+  it('go to each transistor that no other one sizes', () => {
+    expect(named(ldo, unsizedTransistors(ldo))).toEqual(['M0', 'M1', 'M3', 'M7', 'MP']);
+    const { file: next, refused } = { refused: undefined, ...takeWidths(ldo, widths) } as {
+      file: FileSheet;
+      refused?: string;
+    };
+    expect(refused).toBeUndefined();
+    expect(groupsOf(next)).toEqual(groupsOf(ldo));
+    const value = (name: string): unknown => next.params!.find((p) => p.name === name)?.value;
+    expect(['W_M0', 'W_M1', 'W_M3', 'W_M7', 'W_MP'].map(value)).toEqual([
+      1e-6, 4e-6, 4e-6, 2e-6, 2e-3,
+    ]);
+    expect(next.params!.filter((p) => p.name.startsWith('W_'))).toHaveLength(5);
+    expect(unsizedTransistors(next)).toEqual([]);
+  });
+
+  it('are not offered once a transistor is sized', () => {
+    const at = ldo.transistors!.findIndex((t) => t.name === 'M7');
+    const typed = typeValue(ldo, ['transistors', at, 'gm_id'], '12');
+    expect('file' in typed && unsizedTransistors(typed.file)).toEqual([]);
+    // A capacitor or a transistor that is off has its width already, and hinders none.
+    const isOff = sheetFromNetlist(
+      '.subckt a x vdd\nM1 x x 0 0 nch w=1u l=1u\nM2 0 vdd 0 0 nch w=9u l=9u\n.ends\n.model nch nmos',
+    ).file!;
+    expect(named(isOff, unsizedTransistors(isOff))).toEqual(['M1']);
   });
 });

@@ -322,6 +322,18 @@ describe('what the file does not say about a model is a question', () => {
     near(each.transistors[1].W, 2e-6);
   });
 
+  it('takes the unit that puts the length into the range of the table', () => {
+    const known = (min: number, max: number) => () =>
+      ({ polarity: 'n', width: 'all-fingers', lengths: [min, max] }) as const;
+    const read = opened(body, '', known(0.15e-6, 2e-6));
+    expect(read.questions).toEqual([]);
+    near(read.transistors[0].L, 0.15e-6);
+    near(read.transistors[2].W, 2e-6);
+    // The length of X3 is in the range, and that of the others is not.
+    const asked = opened(body, '', known(0.18e-6, 2e-6));
+    expect(asked.questions.map((q) => [q.ask, q.parts])).toEqual([['unit', ['X1', 'X2']]]);
+  });
+
   it('asks nothing that a .model line answers', () => {
     const c = opened(
       `.model mn nmos level=54\n.model mp.1 pmos level=54\nM1 a a 0 0 mn w=2u l=1u nf=2\nM2 a a 0 0 MP w=1u l=1u`,

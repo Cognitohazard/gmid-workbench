@@ -35,6 +35,9 @@ export interface SpiceModelFacts {
   readonly unit?: number;
   /** Whether W is the total of all fingers of a transistor or the width of one. */
   readonly width?: 'all-fingers' | 'one-finger';
+  /** The shortest and the longest length of its table [m]. Where `unit` is absent, they tell a length in
+   *  metres from one in microns. */
+  readonly lengths?: readonly [number, number];
 }
 
 /** Six significant figures, as gmid_decks writes a number (`%.6g`). */
@@ -123,6 +126,16 @@ export function spiceProcessOf(pdk: string | undefined): SpiceProcess | undefine
   return undefined;
 }
 
+/** The channel type that the name of a model states, as in `nmos`, `pch_lvt` and `sg13_lv_nmos`. The word
+ *  stands at the start, after a character that is no letter, or after a voltage or a threshold such as
+ *  `hv` and `lvt`. It is a guess, so a program that uses it lets the designer correct it. A name with both
+ *  types, or with a letter alone as in `n18`, states none. */
+export function channelInName(model: string): 'n' | 'p' | undefined {
+  const words = model.matchAll(/(?:^|[^a-z]|[lhm]v|[a-z]vt|rf)([np])(?:mos|ch|fet)/gi);
+  const [type, ...others] = new Set([...words].map((m) => m[1].toLowerCase() as 'n' | 'p'));
+  return others.length ? undefined : type;
+}
+
 /**
  * What the known processes say of a model name in a netlist, or undefined for a name of none of them.
  * In both, W is the total of all fingers, as their model files pass it to the transistor model.
@@ -143,6 +156,10 @@ export function spiceModelFacts(model: string): SpiceModelFacts | undefined {
   return undefined;
 }
 
+/** The known process that a model name of a transistor belongs to, by its name in a `# pdk:` header. */
+export const processOfModel = (model: string): string | undefined =>
+  PROCESSES.find((p) => p.transistors.some((t) => t.test(model)))?.name;
+
 /**
  * Whether two model names stand for one transistor: true for equal names, false for two transistors
  * that the known processes tell apart, and undefined where nothing says it. A foundry can give one
@@ -152,9 +169,7 @@ export function sameSpiceTransistor(a: string, b: string): boolean | undefined {
   if (a.toLowerCase() === b.toLowerCase()) return true;
   const scheme = (model: string): RegExp | undefined =>
     PROCESSES.flatMap((p) => p.transistors).find((t) => t.test(model));
-  const process = (model: string) =>
-    PROCESSES.find((p) => p.transistors.some((t) => t.test(model)));
-  const [x, y] = [process(a), process(b)];
+  const [x, y] = [processOfModel(a), processOfModel(b)];
   return x && y && (x !== y || scheme(a) === scheme(b)) ? false : undefined;
 }
 

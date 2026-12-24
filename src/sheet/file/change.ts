@@ -63,7 +63,7 @@ import { reads, type NameKind } from './names';
 import { readSheet } from './read';
 import { without } from './remove';
 import type { EntryPath } from './text';
-import { untied } from './ties';
+import { untied, withWidths } from './ties';
 import {
   componentField,
   freeName,
@@ -302,6 +302,10 @@ export const remove = (file: FileSheet, path: EntryPath): Change =>
 /** Gives each transistor of `indices` that takes its sizes from another one sizes of its own (ties.ts). */
 export const untie = (file: FileSheet, indices: readonly number[]): Change =>
   changed(file, untied(file, indices), ['transistors']);
+
+/** Gives each transistor that nothing sizes yet its width [m] of `widths`, by its name (ties.ts). */
+export const takeWidths = (file: FileSheet, widths: Readonly<Record<string, number>>): Change =>
+  changed(file, withWidths(file, widths), ['transistors']);
 
 /**
  * Renames a value or an equation, a part or a node everywhere in the sheet, also in the expressions and

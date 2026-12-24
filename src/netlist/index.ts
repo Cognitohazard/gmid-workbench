@@ -5,7 +5,12 @@
 
 export { readSpice } from './read';
 export { spiceCircuit } from './circuit';
-export { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
+export {
+  channelInName,
+  processOfModel,
+  spiceModelFacts,
+  type SpiceModelFacts,
+} from '../sheet/spiceprocess';
 export type {
   CircuitElement,
   CircuitNode,

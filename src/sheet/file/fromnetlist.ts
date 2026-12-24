@@ -49,6 +49,9 @@ export interface FromNetlistOptions {
   /** What is known of a model that the file does not define, as in `spiceCircuit`. The answer to a
    *  question comes back through it. */
   facts?: (model: string) => SpiceModelFacts | undefined;
+  /** The table of a model, as the `device` of a transistor names it. Each transistor then has one. Without
+   *  it, a transistor names its model, and only where its channel type has several. */
+  device?: (model: string, type: 'n' | 'p') => string;
 }
 
 export interface FromNetlist {
@@ -568,6 +571,7 @@ function transistorsIn(
   { transistors, ports, components }: Drawing,
   { nameOf, node, keep }: Names,
   references: readonly string[],
+  device: FromNetlistOptions['device'],
 ): { sized: FileSized[]; stated: FromNetlist['stated'] } {
   const active = transistors.filter((t) => !isOff(t));
   const supplies = [...references, ...ports.filter((key) => isSupply(key, active))];
@@ -583,8 +587,11 @@ function transistorsIn(
     return L;
   };
   const models = new Map(transistors.map((t) => [t.model.toLowerCase(), t.polarity]));
-  const isOnly = (t: Transistor): boolean =>
-    [...models.values()].filter((type) => type === t.polarity).length === 1;
+  const deviceOf = (t: Transistor): string | undefined => {
+    if (device) return device(t.model, t.polarity);
+    const isOnly = [...models.values()].filter((type) => type === t.polarity).length === 1;
+    return isOnly ? undefined : t.model;
+  };
 
   const stated: FromNetlist['stated'] = {};
   const sized = transistors.map((t): FileSized => {
@@ -592,13 +599,13 @@ function transistorsIn(
     const [one, copies, L] = [t.W?.value, t.copies.value, lengthOf(lead(t))];
     const W = one === undefined || copies === undefined ? undefined : rounded(one * copies);
     stated[name] = { model: t.model, ...(W !== undefined ? { W } : {}) };
-    const tie = ties.get(t);
+    const [tie, table] = [ties.get(t), deviceOf(t)];
     const times = tie && tie.times !== 1 ? `${tie.times}*` : '';
     return {
       name,
       type: t.polarity,
       ...Object.fromEntries(TERMINALS.map((k) => [k, node(t.nodes[k])])),
-      ...(isOnly(t) ? {} : { device: t.model }),
+      ...(table === undefined ? {} : { device: table }),
       L,
       ...(tie ? { W: `${times}${nameOf(tie.of)}.W` } : {}),
       // No gm/ID can size a transistor without a current, so it takes the width of the netlist.
@@ -609,7 +616,11 @@ function transistorsIn(
 }
 
 /** The new sheet of a circuit without open questions. */
-function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file' | 'stated'>> {
+function sheetOf(
+  drawing: Drawing,
+  note: Note,
+  device: FromNetlistOptions['device'],
+): Required<Pick<FromNetlist, 'file' | 'stated'>> {
   const { circuit, transistors, ports, components, unknown } = drawing;
   const names = namesOf(drawing);
 
@@ -627,7 +638,7 @@ function sheetOf(drawing: Drawing, note: Note): Required<Pick<FromNetlist, 'file
     note(nTypes[0], `No node is at ground, so the sheet takes ${names.node(well)} as 0 V.`);
   }
   const { imposed, elements } = componentsOf(drawing, names, references);
-  const { sized, stated } = transistorsIn(drawing, names, references);
+  const { sized, stated } = transistorsIn(drawing, names, references, device);
 
   const params = names.params();
   const file: FileSheet = {
@@ -664,6 +675,6 @@ export function sheetFromNetlist(text: string, options: FromNetlistOptions = {})
     questions: circuit.questions,
     unread: circuit.unread,
   };
-  const made = circuit.questions.length ? { stated: {} } : sheetOf(drawing, note);
+  const made = circuit.questions.length ? { stated: {} } : sheetOf(drawing, note, options.device);
   return { ...opened, ...made, notes: inOrder([...circuit.notes, ...notes]) };
 }

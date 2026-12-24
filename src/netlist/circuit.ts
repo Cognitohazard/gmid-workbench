@@ -25,6 +25,16 @@ const MAX_PARTS = 20000;
 /** The sizes that a transistor can have [m]. A length outside them was written in another unit. */
 const SIZE_RANGE = { L: [1e-9, 1e-3], W: [1e-9, 0.1] } as const;
 
+/** The unit [m] that puts the length `L` into the range of its table, where only one does. */
+function unitByTable(L?: number, lengths?: readonly [number, number]): number | undefined {
+  if (L === undefined || !lengths) return undefined;
+  // The last digits of a length that was scaled can differ from those of the table.
+  const isInside = (l: number): boolean =>
+    l >= lengths[0] * (1 - 1e-9) && l <= lengths[1] * (1 + 1e-9);
+  const [unit, other] = [1, 1e-6].filter((u) => isInside(L * u));
+  return other === undefined ? unit : undefined;
+}
+
 /** The parameters of a transistor whose meaning is the same in every process, the areas and distances
  *  that no size depends on included. */
 const COMMON = /^(l|w|nf|ng|m|mult|ad|as|pd|ps|nrd|nrs|sa|sb|sd|sca|scb|scc|ic|temp|dtemp|off)$/;
@@ -180,13 +190,13 @@ export function spiceCircuit(
         }
 
     // The unit of L and W: what the process or the designer says, otherwise metres times the scale
-    // option, unless the sizes are then impossible.
+    // option, unless the sizes are then impossible. The lengths of the table can tell it then.
     const over = (k: 'L' | 'W'): boolean =>
       written[k]?.value !== undefined && written[k].value * (scale ?? 1) > SIZE_RANGE[k][1];
     let unit = fact?.unit ?? scale;
     if (fact?.unit === undefined && (scale === undefined || over('L') || over('W'))) {
-      ask('unit', model, full, (written.L ?? written.W)?.text);
-      unit = undefined;
+      unit = unitByTable(written.L?.value, fact?.lengths);
+      if (unit === undefined) ask('unit', model, full, (written.L ?? written.W)?.text);
     }
     const size = (k: 'L' | 'W'): CircuitValue | undefined => {
       const v = written[k];

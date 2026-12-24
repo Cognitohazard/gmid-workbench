@@ -335,6 +335,15 @@ ${MODELS}`);
     expect(sized(file).map((t) => t.device)).toEqual(['nch', 'nlow', undefined]);
   });
 
+  it('gives each transistor the table of its model, where the tables are known', () => {
+    const { file } = sheetFromNetlist(LDO, {
+      device: (model, type) => `${type} table of ${model.slice(-9)}`,
+    });
+    const devices = sized(file!).map((t) => t.device);
+    expect(devices).toHaveLength(11);
+    expect([...new Set(devices)]).toEqual(['n table of nfet_01v8', 'p table of pfet_01v8']);
+  });
+
   it('ties a mirror to its diode, or else to its smallest transistor', () => {
     const mirror = (diode: string): string[] =>
       lines(
