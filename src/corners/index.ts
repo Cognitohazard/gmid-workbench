@@ -127,7 +127,14 @@ import {
 import { pointedAt } from '../sheet/describe';
 import { asksEveryPoint, withValidation } from '../sheet/items';
 import { withoutWidths } from '../sheet/widths';
-import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
+import {
+  OWN_DEVICE,
+  PATH_SEP,
+  isHardCheck,
+  rangePoints,
+  type CornerKey,
+  type RangePoint,
+} from '../sheet/types';
 import {
   atPoint,
   hasDesign,
@@ -155,13 +162,8 @@ import {
   whyUnmeasured,
 } from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import {
-  belowOf,
-  placeOf,
-  type LinedSheet,
-  type Member,
-  type TransistorLine,
-} from '../sheet/lines';
+import { devicesOf } from '../sheet/devices';
+import type { LinedSheet } from '../sheet/lines';
 
 // --- condition identity --------------------------------------------------------
 
@@ -1206,19 +1208,22 @@ export function pointProbe(
    *  point, tries others, and comes back to it for the other points. */
   const designs = new Map<string, ReturnType<typeof designAt>>();
 
+  /** What every device is on at each condition asked about, made once and only where it is asked for. */
+  let on: readonly ReturnType<typeof devicesOf>[] | undefined;
+
   return {
     doc: prepared.doc,
     points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
     tables: (chain) => {
-      // The table a chain is sized on is the one the last block that names a device is bound to.
-      let at: LinedSheet | TransistorLine | undefined = bound;
-      let device: CharacterizedDevice | undefined = primaryDevice;
-      for (const { name } of chain) {
-        const b: Member | undefined = at && placeOf(at).members.find((q) => q.name === name);
-        if (b?.device !== undefined) device = deviceOf(b.device);
-        at = b && belowOf(b);
-      }
-      return asked.flatMap((key) => (device && tableAt(device, key)) ?? []);
+      on ??= asked.map((key) =>
+        devicesOf(
+          bound,
+          { table: valuesOf(tableAt(primaryDevice, key)) },
+          projectingResolver(deviceOf, key),
+        ),
+      );
+      const device = chain.map(({ name }) => name).join(PATH_SEP) || OWN_DEVICE;
+      return on.flatMap((at) => at.get(device)?.table ?? []);
     },
     at: (set, point) => {
       const id = JSON.stringify(set);

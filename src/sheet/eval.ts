@@ -52,6 +52,7 @@ import {
   type Declaration,
   type DeviceResolver,
 } from './circuit';
+import { deviceFor, type OnDevice } from './devices';
 import { withItems } from './report';
 import {
   readingSolved,
@@ -158,12 +159,12 @@ export function inheritedPolarityWarnings(
   // not sized on its parent's table (bindDeclaredPolarity).
   const own = table?.meta.polarity?.device;
   const bound = bindDeclaredPolarity(doc, own, channelLookup(resolveDevice, table)).doc;
-  return polarityMismatches(bound, table, resolveDevice, 0);
+  return polarityMismatches(bound, { table }, resolveDevice, 0);
 }
 
 function polarityMismatches(
   doc: LinedSheet,
-  table: DeviceTable | undefined,
+  around: OnDevice,
   resolveDevice: DeviceResolver | undefined,
   depth: number,
 ): QAWarning[] {
@@ -175,16 +176,14 @@ function polarityMismatches(
     if (!child || (!isLine(child) && formatOf(child) === 'unknown') || seen.has(block.name))
       continue;
     seen.add(block.name);
-    let childTable = table;
-    if (block.device !== undefined) {
-      childTable = resolveDevice?.(block.device);
-      if (childTable === undefined) continue;
-    } else if (!block.channel) {
-      const mismatch = inheritedPolarityMismatch(block.name, placeOf(child).line, table);
+    const on = deviceFor(block, around, resolveDevice);
+    if (on.without) continue;
+    if (block.device === undefined) {
+      const mismatch = inheritedPolarityMismatch(block.name, placeOf(child).line, on.table);
       if (mismatch) out.push(mismatch);
     }
     if (isLine(child)) continue;
-    for (const w of polarityMismatches(child, childTable, resolveDevice, depth + 1))
+    for (const w of polarityMismatches(child, on, resolveDevice, depth + 1))
       out.push(prefixBlockWarning(block.name, w));
   }
   return out;
@@ -454,7 +453,7 @@ export function evaluateLines(
   // An axis-sign selector a table sets reads the table's sign in the sheet itself, so nothing
   // read before the evaluation sees the typed value (withTableSelectors). A block bound above reads
   // the sign of the table it is bound to.
-  const own = withTableSelectors(polar.doc, table, resolveDevice);
+  const own = withTableSelectors(polar.doc, { table }, resolveDevice);
   // The wiring of a sheet from a file says what is searched for (withSearches).
   const doc = withSearches({ doc: own, table, resolveDevice });
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,

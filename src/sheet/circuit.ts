@@ -7,6 +7,7 @@
 import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noTableMessage } from './describe';
+import { deviceFor, type OnDevice } from './devices';
 import {
   belowOf,
   formatOf,
@@ -82,7 +83,7 @@ export interface UnreadBlock {
 }
 
 /**
- * The sheet or line a block of a sheet is evaluated on with its table, or why it is not evaluated: it
+ * The sheet or line a block of a sheet is evaluated on with its device, or why it is not evaluated: it
  * has no name, no sheet answers its reference, its name is used twice, its format is one this app
  * does not read, it is nested too deep, its device table does not resolve, or its parent sets a value
  * that is no param of it. Without that value it is another design than the author wrote. `seen` holds the names
@@ -91,14 +92,10 @@ export interface UnreadBlock {
  * validation, is refused it here.
  */
 function blockRead(
-  {
-    table,
-    resolveDevice,
-    depth,
-  }: Pick<CircuitLevel, 'table' | 'depth'> & Pick<Asked, 'resolveDevice'>,
+  { on, resolveDevice, depth }: { on: OnDevice; depth: number } & Pick<Asked, 'resolveDevice'>,
   block: Member,
   seen: Set<string>,
-): { at: LinedSheet | TransistorLine; table: DeviceTable | undefined } | UnreadBlock {
+): { at: LinedSheet | TransistorLine; on: OnDevice } | UnreadBlock {
   const { name } = block;
   if (!name.trim()) return { message: 'a block has an empty name' };
   const again = seen.has(name);
@@ -128,37 +125,11 @@ function blockRead(
       message: `block "${name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
       own: true,
     };
-  // A child names its own device id (else it inherits the parent table). A named device that the
-  // resolver cannot supply fails closed with a clear, attributed message — rather than the generic
-  // "no device to size against" the sizing would otherwise raise.
-  const noTable = (device: NonNullable<NotReadData['device']>): UnreadBlock => ({
-    message: noTableMessage(name, device),
-    device,
-    own: true,
-  });
-  // A block that declares a channel type no single loaded device of the process has (see
-  // bindDeclaredPolarity): not sized on the other type's table, but withheld, with the fix.
-  if (block.device === undefined && block.channel) {
-    const { polarity, candidates, process } = block.channel;
-    return noTable({
-      binding: '',
-      // "of this process" only where the tables declare one: else the bench is the whole scope.
-      name: `${polarity}-channel device${process ? ' of this process' : ''}`,
-      problem: candidates.length ? 'unchosen' : 'no-type',
-      ...(candidates.length ? { candidates } : {}),
-    });
-  }
-  const bound = block.device === undefined ? table : resolveDevice?.(block.device);
-  // A transistor in the names of its sheet states its channel type, and the wiring reads it that
-  // way. A table of the other type gives the numbers of a different device.
-  const stated = isLine(block) && inNamesOfSheet(block) ? block.polarity : undefined;
-  const type = bound?.meta.polarity?.device;
-  if (block.device !== undefined && (!bound || (stated && type && stated !== type)))
-    return noTable({
-      binding: block.device,
-      name: resolveDevice?.nameOf?.(block.device) ?? block.device,
-      problem: bound ? 'other-type' : (resolveDevice?.whyNot?.(block.device) ?? 'not-loaded'),
-    });
+  // A block without a table is refused here with the reason, before the sizing raises the general
+  // "no device to size against".
+  const own = deviceFor(block, on, resolveDevice);
+  if (own.without)
+    return { message: noTableMessage(name, own.without), device: own.without, own: true };
   const { params } = placeOf(at);
   const notParams = Object.keys(block.params ?? {}).filter(
     (k) => !params.some((p) => p.name === k),
@@ -169,7 +140,7 @@ function blockRead(
       own: true,
       notParams,
     };
-  return { at, table: bound };
+  return { at, on: own };
 }
 
 /**
@@ -181,7 +152,7 @@ function blockRead(
  */
 function selectorSources(
   doc: LinedSheet,
-  table: DeviceTable | undefined,
+  own: OnDevice,
   resolveDevice: DeviceResolver | undefined,
   from: number,
 ): SelectorSource[] {
@@ -189,18 +160,19 @@ function selectorSources(
   if (!declared.length) return [];
   const tree = treeOf(doc);
   const reading = new Map<string, SelectorDevice[]>(declared.map((p) => [p.name, []]));
-  const visit = (lv: Level, t: DeviceTable | undefined, depth: number): void => {
+  const visit = (lv: Level, on: OnDevice, depth: number): void => {
+    const { table: t } = on;
     const device = blockPath(lv.path);
     for (const r of t ? selectorReads(tree, lv) : [])
       if (t && r.at === tree.top)
         reading.get(r.name)?.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
     const seen = new Set<string>();
     for (const member of lv.members) {
-      const found = blockRead({ table: t, depth, resolveDevice }, member, seen);
-      if ('at' in found) visit(lv.kids.get(member.name) as Level, found.table, depth + 1);
+      const found = blockRead({ on, depth, resolveDevice }, member, seen);
+      if ('at' in found) visit(lv.kids.get(member.name) as Level, found.on, depth + 1);
     }
   };
-  visit(tree.top, table, from);
+  visit(tree.top, own, from);
   return declared.map((p): SelectorSource => {
     const devices = reading.get(p.name) ?? [];
     const signs = new Set(devices.flatMap((x) => (x.sign === undefined ? [] : [x.sign])));
@@ -225,17 +197,18 @@ const TABLE_SELECTED = new WeakMap<LinedSheet, WeakMap<object, WeakMap<object, L
  */
 export function withTableSelectors(
   doc: LinedSheet,
-  table: DeviceTable | undefined,
+  on: OnDevice,
   resolve: DeviceResolver | undefined,
   depth = 0,
 ): LinedSheet {
+  const { table } = on;
   let byTable = TABLE_SELECTED.get(doc);
   if (!byTable) TABLE_SELECTED.set(doc, (byTable = new WeakMap()));
   let byResolver = byTable.get(table ?? NO_KEY);
   if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
   const known = byResolver.get(resolve ?? NO_KEY);
   if (known) return known;
-  const sources = selectorSources(doc, table, resolve, depth);
+  const sources = selectorSources(doc, on, resolve, depth);
   const set = new Map(
     sources.flatMap((x) =>
       x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
@@ -243,9 +216,9 @@ export function withTableSelectors(
   );
   const seen = new Set<string>();
   const below = mapMembers(doc, (b) => {
-    const found = blockRead({ table, depth, resolveDevice: resolve }, b, seen);
+    const found = blockRead({ on, depth, resolveDevice: resolve }, b, seen);
     if (isLine(b) || !('at' in found) || isLine(found.at)) return b;
-    const child = withTableSelectors(found.at, found.table, resolve, depth + 1);
+    const child = withTableSelectors(found.at, found.on, resolve, depth + 1);
     return child === b.doc ? b : { ...b, doc: child };
   });
   const out: LinedSheet = set.size
@@ -370,11 +343,12 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
   };
   const open = (
     at: LinedSheet | TransistorLine,
-    table: DeviceTable | undefined,
+    on: OnDevice,
     from: Pick<CircuitLevel, 'path' | 'depth' | 'parent' | 'member'>,
     entry: Declaration | undefined,
     chain: readonly string[],
   ): CircuitLevel => {
+    const { table } = on;
     const place = placeOf(at);
     const cover = isLine(at) ? entry : read(at.simplifications, chain, from.path, entry);
     // A transistor that is a capacitor has no V_DS on any circuit, so no declaration covers it.
@@ -415,12 +389,12 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
       // sheet wrote, so the note still says what the sheet typed.
       selectors: isLine(at)
         ? []
-        : (WRITTEN_SOURCES.get(at) ?? selectorSources(at, table, resolveDevice, from.depth)),
+        : (WRITTEN_SOURCES.get(at) ?? selectorSources(at, on, resolveDevice, from.depth)),
     };
     levels.set(from.path, level);
     const seen = new Set<string>();
     for (const member of place.members) {
-      const found = blockRead({ table, depth: from.depth, resolveDevice }, member, seen);
+      const found = blockRead({ on, depth: from.depth, resolveDevice }, member, seen);
       if (!('at' in found)) {
         unread.set(member, found);
         continue;
@@ -430,7 +404,7 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
       below.push(
         open(
           found.at,
-          found.table,
+          found.on,
           { path, depth: from.depth + 1, parent: level, member },
           read(member.simplifications, at, from.path, cover),
           at,
@@ -440,7 +414,7 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
     return level;
   };
   return {
-    top: open(asked.doc, asked.table, { path: '', depth: 0 }, undefined, []),
+    top: open(asked.doc, { table: asked.table }, { path: '', depth: 0 }, undefined, []),
     levels,
     declared,
   };
