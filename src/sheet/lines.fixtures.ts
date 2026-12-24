@@ -8,10 +8,19 @@ import type { SheetDoc } from './types';
 export const asRead = (doc: SheetDoc): SheetDoc => writtenOf(linesOf(doc));
 
 /** The same design with its netlist taken away. The diode connections that the nodes state are first
- *  written on the devices, so each device still reads what its line states. */
+ *  written on the devices, so each device still reads what its line states. No current then follows
+ *  from Kirchhoff's current law, so a search finds each split of a current that the sheet solves for. */
 export const unwired = (doc: SheetDoc): SheetDoc => {
   const strip = (d: SheetDoc): SheetDoc => {
-    const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = d;
+    const {
+      nodes: _n,
+      levels: _l,
+      elements: _e,
+      ports: _p,
+      analyses: _a,
+      feedback: _f,
+      ...rest
+    } = d;
     if (!rest.blocks) return rest;
     const blocks = rest.blocks.map((b) => {
       const { nodes: _bn, ports: _bp, ...kept } = b;

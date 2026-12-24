@@ -1622,39 +1622,54 @@ function analyse(b: Builder): Analysed {
 }
 
 /**
- * Turns each solved relation that is an assignment into the relation that determines its param: the
- * param stands alone on one side, nothing on the other side depends on it, and no other param is
- * found together with it. Such a value is calculated, and nothing searches for it. A relation that a
- * corner check holds stays a search. Whether it turned any.
+ * Turns solved relations that are assignments into relations that determine their params: the param
+ * stands alone on one side, and nothing on the other side depends on it without a search. Such a value
+ * is calculated, and nothing searches for it. Of assignments that read each other, the ones that leave
+ * the fewest params to search are turned. A relation that a corner check holds stays a search. Whether
+ * it turned any.
  */
 function calculate(b: Builder, { sets }: Analysed): boolean {
   const { reads } = forward(b.relations);
   const relations = new Map(b.relations.map((r, i) => [r.id, i]));
-  let turned = false;
-  for (const { params, relations: pins } of sets) {
-    const [id] = params;
-    if (params.length !== 1 || pins[0] !== `c:${id.slice('p:'.length)}`) continue;
-    const u = b.unknowns.get(id) as StructureUnknown;
-    const lv = b.levelAt(u.level);
-    const p = lv?.params.find((q) => `p:${lv.path}${q.name}` === id);
-    if (!lv || !p || solvedRelation(p)?.field === 'hold') continue;
-    for (const other of assignments(p)) {
+  const found = new Map<string, Bound>();
+  for (const { params, relations: pins } of sets)
+    for (const id of params) {
+      if (!pins.includes(`c:${id.slice('p:'.length)}`)) continue;
+      const lv = b.levelAt((b.unknowns.get(id) as StructureUnknown).level);
+      const p = lv?.params.find((q) => `p:${lv.path}${q.name}` === id);
+      if (!lv || !p || solvedRelation(p)?.field === 'hold') continue;
       if (b.bound(lv, p.name, true).binds[p.name] !== id) continue;
-      const value = b.bound(lv, other, true);
-      if (value.unplaced.length || reach(value.ids, (v) => reads.get(v)).has(id)) continue;
-      const at = relations.get(pins[0]) as number;
-      b.relations[at] = {
-        ...b.relations[at],
-        determines: id,
-        reads: [...new Set([id, ...value.ids])],
-        ...written(value),
-      };
-      b.unknowns.set(id, { ...u, solved: false });
-      turned = true;
-      break;
+      const value = assignments(p)
+        .map((other) => b.bound(lv, other, true))
+        .find((v) => !v.unplaced.length && !reach(v.ids, (x) => reads.get(x)).has(id));
+      if (value) found.set(id, value);
     }
+  // Each value that is still in a ring of such values, in document order.
+  const edges = new Map(
+    [...found].map(([id, { ids }]) => [id, [...reach(ids, (v) => reads.get(v))]]),
+  );
+  const ringed = (ids: readonly string[]): string[] => {
+    const own = new Set(ids);
+    const within = new Map(ids.map((id) => [id, edges.get(id)!.filter((v) => own.has(v))]));
+    const rings = new Set(tarjan(ids, within).flatMap((ring) => (ring.length > 1 ? ring : [])));
+    return ids.filter((id) => rings.has(id));
+  };
+  for (let left = ringed([...found.keys()]); left.length; left = ringed([...found.keys()])) {
+    const without = (id: string): number => ringed(left.filter((v) => v !== id)).length;
+    const searched = left.reduce((best, id) => (without(id) < without(best) ? id : best));
+    found.delete(searched);
   }
-  return turned;
+  for (const [id, value] of found) {
+    const at = relations.get(`c:${id.slice('p:'.length)}`) as number;
+    b.relations[at] = {
+      ...b.relations[at],
+      determines: id,
+      reads: [...new Set([id, ...value.ids])],
+      ...written(value),
+    };
+    b.unknowns.set(id, { ...(b.unknowns.get(id) as StructureUnknown), solved: false });
+  }
+  return found.size > 0;
 }
 
 /**
