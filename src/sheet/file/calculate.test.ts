@@ -283,6 +283,52 @@ describe('the statement that sizes a transistor', () => {
   });
 });
 
+describe('an amplifier with a fixed width for each transistor', () => {
+  /** A sheet with the widths, the lengths and the inputs of its finished design as numbers. */
+  const withSizes = (path: string): [FileSheet, SheetResult['values']] => {
+    const file = converted(path, libraryEntries().find((e) => e.path === path)!.doc);
+    const { values } = calculated(file);
+    const inputs = file.ports!.filter((p) => file.imposed?.[p] === undefined);
+    const fixed = {
+      ...file,
+      imposed: {
+        ...file.imposed,
+        ...Object.fromEntries(inputs.map((p) => [p, values[`V(${p})`]])),
+      },
+      required: {},
+      params: file.params!.filter((p) => p.value !== 'find'),
+      transistors: file.transistors!.map((t) => {
+        const { name, type, d, g, s, b } = t as FileSized;
+        const [L, W] = ['L', 'W'].map((q) => values[`${name}__${q}`]);
+        return { name, type, d, g, s, b, L, W };
+      }),
+    };
+    return [fixed, values];
+  };
+
+  it.each([
+    ['otas/current-mirror-ota', [['V(nmir)', 'V(tail)'], ['V(out)']]],
+    ['otas/five-transistor-ota', [['V(tail)', 'V(out)']]],
+  ])('has the voltages of the design, with few searches at a time: %s', (path, sets) => {
+    const [file, was] = withSizes(path);
+    const is = calculated(file).values;
+    for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
+      expect(apart(was[n], is[n]), n).toBeLessThan(1e-3);
+    expect(searchSets(treeOf(readSheet(file).lines!).graph)).toEqual(sets);
+  });
+
+  it('searches the voltage of a node with the balance of the currents there', () => {
+    const [file] = withSizes('otas/five-transistor-ota');
+    const { graph } = treeOf(readSheet(file).lines!);
+    const by = graph.relations.find((r) => r.id === 'c:V(tail)')!;
+    expect(by.reads.filter((id) => id.endsWith('.id')).sort()).toEqual([
+      'd:in.id',
+      'd:inr.id',
+      'd:tail.id',
+    ]);
+  });
+});
+
 describe('a circuit whose currents follow from one another', () => {
   const L = 5e-7;
   /** The current of each transistor and the voltage of each node, for a circuit that has them all. */
@@ -840,7 +886,8 @@ describe('the width of the table', () => {
 });
 
 describe('a value without a number, or a name that nothing defines', () => {
-  const on = { ...wired('M1', 'n', 'x x gnd gnd'), L: 5e-7, gm_id: 12 };
+  const unsized = { ...wired('M1', 'n', 'x x gnd gnd'), L: 5e-7 };
+  const on = { ...unsized, gm_id: 12 };
   const source = (value: unknown) => [{ name: 'I1', kind: 'I', between: ['vdd', 'x'], value }];
   const circuit = {
     formatVersion: 3,
@@ -903,7 +950,7 @@ describe('a value without a number, or a name that nothing defines', () => {
     ],
     [
       'a required voltage that has to size the transistor',
-      sheet({ required: { 'V(x)': 'nope' }, ...stated({ gm_id: undefined }) }),
+      sheet({ required: { 'V(x)': 'nope' }, transistors: [unsized] }),
       'Nothing defines nope, which V(x) reads. Define nope, or change V(x).',
       ['a'],
     ],

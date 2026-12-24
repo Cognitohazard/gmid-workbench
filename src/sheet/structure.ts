@@ -89,7 +89,6 @@ import {
   type Equality,
   type Known,
   type NodePlan,
-  type Open,
   type Share,
   type Stated,
 } from './plan';
@@ -1231,18 +1230,31 @@ function nodes(
       ]);
     else if (rule) b.relations.push(rule);
   });
-  if (netlist.open) searches(b, netlist.open, plan);
+  if (netlist.open) searches(b, netlist, plan);
   // The current of a component whose value can't be read has no number.
   for (const { reads } of b.relations)
     for (const id of reads) if (partsOf(id).kind === 'component') b.component(id);
 }
 
+/** How large a part of `ids` is of the node itself, or of the parts that carry current to it. */
+function shareAt({ wired, voltages }: Netlist, wire: string, ids: readonly string[]): number {
+  const own = new Set([nodeId(wire)]);
+  for (const { a, b, through } of voltages)
+    if (through && (a === wire || b === wire)) own.add(through);
+  const levels = [...wired].flatMap(([lv, { ends }]) => (ends.vds.includes(wire) ? [lv.path] : []));
+  const isAt = (id: string): boolean =>
+    own.has(id) || (id.startsWith('d:') && levels.includes(partsOf(id).path));
+  return ids.filter(isAt).length / ids.length;
+}
+
 /**
  * Writes the searches of a circuit. Each finds the voltage of a node or a value of the sheet, and has to
- * meet one of the statements that give nothing. A node or a value that no statement is left for has no
- * number, and the count of the statements names it.
+ * meet one of the statements that give nothing. For the voltage of a node, this is the balance of the currents
+ * at that node where it can be, because the balance crosses zero only once as the voltage moves. A node or a
+ * value that no statement is left for has no number, and the count of the statements names it.
  */
-function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
+function searches(b: Builder, netlist: Netlist, plan: NodePlan): void {
+  const { searchOf, empty } = netlist.open!;
   const { searched } = plan;
   const reads = new Map(
     b.relations.flatMap((x) => (x.determines === null ? [] : [[x.determines, x.reads] as const])),
@@ -1269,13 +1281,22 @@ function searches(b: Builder, { searchOf, empty }: Open, plan: NodePlan): void {
     ...ratios.flatMap((r) => (all.some((x) => x.ratio === r) ? [] : [isOne(r, plan.sums)])),
   ];
   const said = new Map(unmet.map((x, i) => [`${i}`, x]));
-  const { matching, over } = decomposeGraph({
-    unknowns: open,
-    relations: [...said].map(([id, { binds }]) => ({
-      id,
-      reads: [...readsOf(Object.values(binds))],
-    })),
-  });
+  const relations = [...said].map(([id, { binds }]) => ({
+    id,
+    reads: [...readsOf(Object.values(binds))],
+  }));
+  const wires = new Map(searched.map((id, i) => [values[i], id.slice('n:'.length)]));
+  const near = relations.flatMap(({ id, reads }) =>
+    reads.flatMap((v) => {
+      const wire = open.includes(v) ? wires.get(v) : undefined;
+      const share = wire ? shareAt(netlist, wire, Object.values(said.get(id)!.binds)) : 0;
+      return share ? [{ id, v, share }] : [];
+    }),
+  );
+  const own = new Map<string, string>();
+  for (const { id, v } of near.sort((x, y) => y.share - x.share))
+    if (!own.has(id) && ![...own.values()].includes(v)) own.set(id, v);
+  const { matching, over } = decomposeGraph({ unknowns: open, relations }, own);
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
   for (const id of over) said.delete(id);

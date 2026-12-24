@@ -227,17 +227,21 @@ export function chooseWithSearches(
   const sources = new Map<string, number>();
   for (const { gate, b } of stated.voltages)
     if (gate) sources.set(nodeId(b), (sources.get(nodeId(b)) ?? 0) + 1);
-  const attempt = (searched: readonly string[]): Attempt => {
+  const attempt = (sets: SearchSets): Attempt => {
     const has = known();
-    return { plan: chooseGivers(stated, read, has, searched)!, known: has };
+    return { plan: chooseGivers(stated, read, has, sets)!, known: has, sets };
   };
-  let best = attempt(stated.open.empty);
+  let best = attempt([stated.open.empty]);
   for (;;) {
-    const { waits, searched } = best.plan;
+    const { waits } = best.plan;
     if (!waits.length) return best;
+    // The search after a closed set starts another one, so that the closed set stays as it is.
+    const [before, last] = isClosed(best)
+      ? [best.sets, []]
+      : [best.sets.slice(0, -1), best.sets.at(-1)!];
     const tries = [...waits]
       .sort((x, y) => (sources.get(y) ?? 0) - (sources.get(x) ?? 0) || cmp(x, y))
-      .map((id) => attempt([...searched, id]));
+      .map((id) => attempt([...before, [...last, id]]));
     const whole = tries.filter(isClosed);
     best = whole.length
       ? whole.reduce((a, b) => (b.known.size < a.known.size ? b : a))
@@ -245,10 +249,15 @@ export function chooseWithSearches(
   }
 }
 
+/** The nodes and the values that a search finds, by their unknowns, in sets that are searched one after the
+ *  other. */
+type SearchSets = readonly (readonly string[])[];
+
 /** One choice, with what is known at the end of it. */
 interface Attempt {
   readonly plan: Choices;
   readonly known: Known;
+  readonly sets: SearchSets;
 }
 
 /** Whether each value that is searched for has a statement to meet that reads known values alone. The
@@ -280,11 +289,13 @@ export function chooseGivers(
   { voltages, currents, lines, shares, laws, ids, amounts: fixed, sym, open: left }: Stated,
   read: (src: string, at: Level, post: boolean) => Written,
   known: Known,
-  searched: readonly string[] = [],
+  sets: SearchSets = [],
 ): Choices | undefined {
   const { finds = [], equal = [] } = left ?? {};
-  for (const id of searched)
-    known.add(id.startsWith('n:') ? left!.searchOf(id.slice('n:'.length)).id : id);
+  const searched = sets.flat();
+  /** The sets whose values are not known yet. What follows from one set comes before the next one, so a
+   *  search reads nothing that a later set finds. */
+  const later = [...sets];
   const all = [...voltages, ...searched.flatMap((id) => searchFor(id, left!))].sort(byStatement);
   const givers = new Map<string, NodeGiver>();
   const branches = new Map<string, Written>();
@@ -609,6 +620,12 @@ export function chooseGivers(
     const next = (isLate && first(shareChoices())) || ready;
     if (next) {
       next.use();
+      continue;
+    }
+    const now = later.shift();
+    if (now) {
+      for (const id of now)
+        known.add(id.startsWith('n:') ? left!.searchOf(id.slice('n:'.length)).id : id);
       continue;
     }
     if (left) break;
