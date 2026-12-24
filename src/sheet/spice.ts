@@ -22,11 +22,12 @@ import type { TableLines } from '../netlist/tablelines';
 import { scalarScope } from '../expr';
 import { andList, formatEng, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, type FlatCircuit, type FlatSheet } from './flat';
+import { devicesOf } from './devices';
 import { valueIn } from './forms';
 import { asLines, formatOf, type LinedSheet } from './lines';
 import { unionFind } from './nodes';
 import { LOOP_GAIN, loopsOf } from './spiceloops';
-import { treeOf, type Level } from './structure';
+import { treeOf } from './structure';
 import type { DesignVerdict } from './states';
 import {
   spiceModelLines,
@@ -232,15 +233,14 @@ export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): Siz
   enroll({ ...res, provides: {} }, '');
   const tree = treeOf(doc);
   const flat = flatCircuit(tree.levels.values());
-  const boundTo = (at: Level | undefined): string | undefined =>
-    at && (at.member?.device ?? boundTo(at.parent));
+  const on = devicesOf(doc);
 
   const devices = flat.devices.flatMap(({ name, at, line, wires }): NetlistDevice[] => {
     const path = name === OWN_DEVICE ? '' : name;
     const report = reports.get(path);
     if (!report) return [];
     const { sizing } = report;
-    const device = boundTo(at);
+    const device = on.get(name)?.device;
     const { polarity } = line;
     const ok = sizing?.ok === true;
     return [

@@ -18,6 +18,7 @@ import { cornerCheckDoc } from '../sheet/coverage';
 import { openCircuit, type Circuit } from '../sheet/circuit';
 import { channelLookup, evaluateLines } from '../sheet/eval';
 import { belowOf, isLine, mapMembers, type LinedSheet } from '../sheet/lines';
+import { devicesOf } from '../sheet/devices';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import { openedSheet } from '../sheet/resolve';
 import { atRangeEnd } from '../sheet/sized';
@@ -71,19 +72,16 @@ function holdDesign(
     channelLookup(resolve, primary),
   ).doc;
   const tables = new Map<string, DeviceTable>();
+  for (const [device, { table }] of devicesOf(bound, { table: primary }, resolve))
+    if (table) tables.set(device, table);
   // Each device is bound by its own path, so that one device can be given another table alone.
-  const own = (d: LinedSheet, path: string, table: DeviceTable | undefined): LinedSheet => {
-    if (table) tables.set(path || OWN_DEVICE, table);
-    return mapMembers(d, (b) => {
+  const own = (d: LinedSheet, path: string): LinedSheet =>
+    mapMembers(d, (b) => {
       if (!belowOf(b)) return b;
-      const at = childPath(path, b.name);
-      const t = b.device === undefined ? table : resolve(b.device);
-      if (!isLine(b)) return { ...b, device: at, doc: b.doc && own(b.doc, at, t) };
-      if (t) tables.set(at, t);
-      return { ...b, device: at };
+      const device = childPath(path, b.name);
+      return isLine(b) ? { ...b, device } : { ...b, device, doc: b.doc && own(b.doc, device) };
     });
-  };
-  const sheet = own(bound, '', primary);
+  const sheet = own(bound, '');
   return { sheet, tables, complete: held.unrecorded.length === 0, settings };
 }
 
