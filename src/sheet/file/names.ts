@@ -1,6 +1,6 @@
 // How an expression of the sheet file writes a name. A quantity of a transistor has a dot, `M1.gm`,
 // also where the transistor is in a block, `bias.ref.W`. The calculation writes `M1__gm` for it. The
-// voltage of a node is `V(out)`.
+// voltage of a node is `V(out)`, and its capacitance is `C(out)`.
 //
 // These functions change names inside the text of an expression and leave the rest of it as the
 // designer wrote it. Pure; zero DOM.
@@ -11,12 +11,12 @@ import { PROVIDE_SEP, splitProvide } from '../types';
 /** A name in an expression, and not the exponent of a number. */
 const NAME = /(?<![\w.])[A-Za-z_]\w*/g;
 const DOTTED = /(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+/g;
-const ONE_NODE_VOLTAGE = /^\s*V\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$/;
+const ONE_NODE_READ = /^\s*([VC])\s*\(\s*([A-Za-z_]\w*)\s*\)\s*$/;
 
-/** The voltage of a node, or a name with the quantity that is read of it. No function, and no letters
- *  after a number. */
+/** The voltage or the capacitance of a node, or a name with the quantity that is read of it. No function,
+ *  and no letters after a number. */
 const READ =
-  /(?<![\w.\u00a1-\uffff])(?:(V\s*\(\s*)([A-Za-z_]\w*)(?=\s*\))|([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)(?![\w.])(?!\s*\())/g;
+  /(?<![\w.\u00a1-\uffff])(?:([VC]\s*\(\s*)([A-Za-z_]\w*)(?=\s*\))|([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)(?![\w.])(?!\s*\())/g;
 
 /** The names of a text that are written as the calculation writes them, `M1__gm`. */
 export const joinedNames = (text: string): string[] =>
@@ -52,23 +52,23 @@ export type NameKind = 'value' | 'part' | 'node';
 
 /**
  * An expression with each name in it replaced by what `to` gives for it. A name is that of a node in
- * `V(out)`, of a part in `M1.gm` or `bias.ref.W`, and else of a value or an equation. `quantity` is
+ * `V(out)` or `C(out)`, of a part in `M1.gm` or `bias.ref.W`, and else of a value or an equation. `quantity` is
  * what the expression reads of a part, such as `.ref.W`. The words `and`, `or` and `not` are no names.
  */
 export const withReads = (
   expr: string,
   to: (name: string, of: NameKind, quantity: string) => string,
 ): string =>
-  expr.replace(READ, (text, voltage?: string, node?: string, name?: string, quantity = '') => {
-    if (node) return `${voltage}${to(node, 'node', '')}`;
+  expr.replace(READ, (text, read?: string, node?: string, name?: string, quantity = '') => {
+    if (node) return `${read}${to(node, 'node', '')}`;
     if (LOGIC_WORDS.has(name!)) return text;
     return `${to(name!, quantity ? 'part' : 'value', quantity)}${quantity}`;
   });
 
-/** Something that stands in a longer expression without brackets: a name, a quantity, a number or the
- *  voltage of a node. */
+/** Something that stands in a longer expression without brackets: a name, a quantity, a number, or the
+ *  voltage or the capacitance of a node. */
 const whole = (expr: string): boolean =>
-  /^[\w.]+$/.test(expr.trim()) || nodeOfVoltage(expr) !== undefined;
+  /^[\w.]+$/.test(expr.trim()) || nodeRead(expr) !== undefined;
 
 /** An expression with each name replaced by what `to` gives for it, in brackets where that is longer
  *  than one term. The name of a function stays. */
@@ -92,8 +92,18 @@ export function reads(expr: string, name: string): boolean {
 export const nodeVoltage = (node: string, below?: string): string =>
   nodeVoltageName(node) + (below === undefined ? '' : ` - ${nodeVoltageName(below)}`);
 
+/** The node of an expression that is the voltage or the capacitance of one node and nothing else, with the
+ *  letter of what it reads. */
+export function nodeRead(expr: string): { letter: 'V' | 'C'; node: string } | undefined {
+  const [, letter, node] = ONE_NODE_READ.exec(expr) ?? [];
+  return node === undefined ? undefined : { letter: letter as 'V' | 'C', node };
+}
+
 /** The node of an expression that is the voltage of one node and nothing else. */
-export const nodeOfVoltage = (expr: string): string | undefined => ONE_NODE_VOLTAGE.exec(expr)?.[1];
+export function nodeOfVoltage(expr: string): string | undefined {
+  const read = nodeRead(expr);
+  return read?.letter === 'V' ? read.node : undefined;
+}
 
 /** The voltage of one node, or the mean voltage of two. */
 export const meanVoltage = ([node, second]: readonly string[]): string =>

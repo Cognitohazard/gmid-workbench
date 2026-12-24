@@ -12,7 +12,7 @@ async function openField(page: Page): Promise<{ panel: Locator; y: Locator; titl
   await pickQuantity(panel.locator('.qpick').first(), '__custom__');
   const y = expressionField(panel, 'Y');
   await expect(y).toBeFocused();
-  return { panel, y, title: panel.locator('.ylabel') };
+  return { panel, y, title: panel.locator('.ptitle') };
 }
 
 test('the list completes a name with the keys alone', async ({ page }) => {
@@ -118,7 +118,7 @@ test('a mistake leaves the chart on the last expression, and the keys reach its 
 }) => {
   const { panel, y, title } = await openField(page);
   await typeExpression(y, 'gds');
-  const drawn = await title.innerText();
+  const drawn = (await title.textContent())!;
   await y.fill('gmm');
   await y.press('Enter');
   await expect(y).toHaveAttribute('aria-invalid', 'true');

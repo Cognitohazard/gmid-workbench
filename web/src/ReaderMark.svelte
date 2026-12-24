@@ -1,6 +1,6 @@
 <script lang="ts">
   // The short mark of a note that a table owes where a figure is read from it (readerNotes), for a
-  // chart and the Sizer. The full sentence with the fix is the tooltip. A flicker slope that the
+  // chart and the fields of the Viewer. The full sentence with the fix is the tooltip. A flicker slope that the
   // table does not give is a stand-in, and the slopes of gm from a wide step are not exact, so those
   // marks start with ≈. `name` names the table where the view draws more than one.
   import { FLICKER_SLOPE_DEFAULT, formatQuantity, type ReaderNote } from '@gmid/mostab-core';

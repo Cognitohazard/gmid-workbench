@@ -112,6 +112,27 @@ describe('a circuit with the choices of its designer and nothing more', () => {
       expect(back.values[v]).toBeCloseTo(res.values[v], 9);
   });
 
+  it('has no design where the tail has to be below ground, unless an ideal source is there', () => {
+    // With the inputs at 0.5 V, the pair needs its source at about -0.02 V.
+    const low = { vdd: 1.4, inp: 0.5, inn: 0.5 };
+    expect(calculated(ota({ imposed: { ...low, vb: 'find' } })).verdict?.verdict).toBe(
+      'infeasible',
+    );
+    const ideal = calculated(
+      ota({
+        imposed: low,
+        ports: ['vdd', 'inp', 'inn'],
+        transistors: ota().transistors!.filter((t) => t.name !== 'M5'),
+        elements: [{ name: 'I0', kind: 'I', between: ['tail', 'gnd'], value: 2e-5 }],
+      }),
+    );
+    expect(ideal.verdict?.verdict).toBe('undetermined');
+    expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
+      'This is not a proof. Current source I0 can take node tail below the other nodes. A solution ' +
+        'can then have V(tail) outside the range that was searched.',
+    );
+  });
+
   it('reads a transistor used as a capacitor at the voltage of its nodes', () => {
     const cap = { ...wired('MC', 'n', 'gnd out gnd gnd'), L: 1e-6, W: 1e-5, region: 'none' };
     const back = calculated(ota({ transistors: [...ota().transistors!, cap] }));

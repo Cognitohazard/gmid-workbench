@@ -3,6 +3,7 @@
 import {
   CONSTANT_LABELS,
   CONSTANT_UNITS,
+  nodeOfCapacitance,
   quantityLabel,
   sheetFile,
   spellUnit,
@@ -60,6 +61,8 @@ export function sheetNames(
     if (of === 'value') return { ...shown, meaning: meaningOfValue(file, name) };
     if (of === 'node')
       return { ...shown, meaning: `voltage of ${nodeName(sheetFile.nodeOfVoltage(name)!)}` };
+    if (of === 'capacitance')
+      return { ...shown, meaning: `capacitance of ${nodeName(nodeOfCapacitance(name)!)}` };
     const [part, quantity] = [
       name.slice(0, Math.max(0, name.lastIndexOf('.'))),
       name.slice(name.lastIndexOf('.') + 1),
