@@ -147,6 +147,9 @@
     spiceNameClashes,
     type NetlistDevice,
     type SizedNetlist,
+    tableAt,
+    tableLines,
+    type TableLines,
     incompleteText,
     SIMPLIFICATION_NAMES,
     firstSimplification,
@@ -2877,12 +2880,20 @@
   /** The table a device is sized on: the device its block is bound to, else the sheet's own. */
   const spiceTable = (d: NetlistDevice): string | undefined =>
     d.device ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device)) : primary?.device;
-  /** The process the table a device is written from declares (its `# pdk:` header): the device
-   *  its block is bound to, else the sheet's own; none for a device written under a generic name,
-   *  which is not on a table of its own channel type. */
-  const spicePdk = (d: NetlistDevice): string | undefined => {
-    const dev = d.device ? bench.deviceOf(d.device) : spiceNamed(d) ? primary : undefined;
-    return dev?.conditions.find((t) => t.meta.pdk)?.meta.pdk;
+  /** The device whose tables a device is written from: the one its block is bound to, else the sheet's
+   *  own; none for a device written under a generic name, which is not on a table of its own channel
+   *  type. */
+  const spiceDevice = (d: NetlistDevice): CharacterizedDevice | undefined =>
+    d.device ? bench.deviceOf(d.device) : spiceNamed(d) ? primary : undefined;
+  /** The process that those tables declare (their `# pdk:` header). */
+  const spicePdk = (d: NetlistDevice): string | undefined =>
+    spiceDevice(d)?.conditions.find((t) => t.meta.pdk)?.meta.pdk;
+  /** What the table that a device is written from says of its card and its models. It is the table at
+   *  the condition on screen, because each table loads the models at its own corner. */
+  const spiceLines = (d: NetlistDevice): TableLines | undefined => {
+    const dev = spiceDevice(d);
+    const at = dev && refKey && tableAt(dev, refKey);
+    return at && tableLines(at);
   };
   /** Why the SPICE export cannot be opened at all, or undefined. */
   const spiceBlocked = $derived(restoreLost?.length ? CONTROL_HELP.restoreHeld : undefined);
@@ -2951,6 +2962,7 @@
       model: spiceModel,
       table: spiceTable,
       pdk: spicePdk,
+      lines: spiceLines,
       ...(refKey ? { condition: condLabel(refKey) } : {}),
       ...(typeof corner === 'string' ? { corner } : {}),
       ...(typeof temp === 'number' ? { temp } : {}),
@@ -2974,12 +2986,14 @@
     () => {
       if (!result || !wiring) return undefined;
       const { doc } = boundBy(rrCut);
-      return { title: cfg.title, doc, net: sizedNetlist(doc, result), table: spiceTable };
+      const table = (d: NetlistDevice): string | undefined =>
+        spiceLines(d)?.transistor?.model ?? spiceTable(d);
+      return { title: cfg.title, doc, net: sizedNetlist(doc, result), table };
     },
     // A loaded device of that name says what type it is, and its lengths tell the unit.
     (model) => {
       const named = deviceOfModel(bench.devices, model, bench.primary && devicePdk(bench.primary));
-      return named && modelFactsOf(named);
+      return named && modelFactsOf(named, model);
     },
   );
   let netlistOpen = $state(false);

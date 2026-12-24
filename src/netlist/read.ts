@@ -20,7 +20,7 @@ const PROCESS_FILES = /\/libs\.(tech|ref)\//;
 /** The analyses that name the source they move, as a statement or as a command of ngspice. */
 const MOVES = /^\.?(dc|tf|noise|alter)\s/i;
 
-const definition = (name: string, outer?: Definition): Definition => ({
+export const definition = (name: string, outer?: Definition): Definition => ({
   name,
   ports: [],
   params: new Map(),

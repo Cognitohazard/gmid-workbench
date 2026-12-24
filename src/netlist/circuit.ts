@@ -27,7 +27,7 @@ const MAX_PARTS = 20000;
 const SIZE_RANGE = { L: [1e-9, 1e-3], W: [1e-9, 0.1] } as const;
 
 /** The unit [m] that puts the length `L` into the range of its table, where only one does. */
-function unitByTable(L?: number, lengths?: readonly [number, number]): number | undefined {
+export function unitByTable(L?: number, lengths?: readonly [number, number]): number | undefined {
   if (L === undefined || !lengths) return undefined;
   const [unit, other] = [1, 1e-6].filter((u) => onSpan(L * u, lengths));
   return other === undefined ? unit : undefined;
@@ -201,7 +201,7 @@ export function spiceCircuit(
       (copied ??= { st: p, parts: [] }).parts.push(full);
     if (!stated && !spiceModelFacts(model))
       for (const k of p.given.keys())
-        if (!COMMON.test(k) && !strange.has(k)) {
+        if (!COMMON.test(k) && k !== fact?.copies && !strange.has(k)) {
           strange.add(k);
           note(p, `${full} has the parameter ${k}, and the app does not use it.`);
         }
@@ -238,6 +238,8 @@ export function spiceCircuit(
       } else if (width === 'one-finger') W = times(W, fingers);
     }
     const [d, g, s, b] = nodes;
+    // `m` is counted already, as for every part.
+    const own = fact?.copies && fact.copies !== 'm' && p.given.get(fact.copies);
     return {
       name: full,
       model,
@@ -246,7 +248,9 @@ export function spiceCircuit(
       ...(L ? { L } : {}),
       ...(W ? { W } : {}),
       fingers,
-      copies,
+      copies: own
+        ? times(copies, valued(p, `the number of copies of ${full}`, own, frame))
+        : copies,
       line: p.line,
       text: p.text,
     };

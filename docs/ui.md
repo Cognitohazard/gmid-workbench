@@ -1484,8 +1484,9 @@ and the refusal shows as their reason.
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
 `src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
-place of a source, because a source there would fight the circuit. The file holds ASCII only, and
-each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
+place of a source, because a source there would fight the circuit. The file holds ASCII only, except in a
+line that a table gives to load its models. Each comment wraps at 80 columns, because a simulator reads
+the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
 the sheet, with the extension `.sp`.
 

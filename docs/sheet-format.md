@@ -1867,12 +1867,16 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 
 - a header comment with the condition, and with the verdict of the sheet and where it applies, for
   example `verdict: non-compliant at 1 of 2 conditions`;
-- where every sized device's table declares one process in its `# pdk:` header (`sky130` or
+- where the table of a device states how its process writes a transistor and loads its models
+  ([Lines for a netlist](mostab-format.md#lines-for-a-netlist)), the card and the models of that table.
+  A script gives them with the option `lines`, for example `lines: () => tableLines(table)`, and the
+  table must be the one at the condition of the design;
+- where every other sized device's table declares one process in its `# pdk:` header (`sky130` or
   `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
   corner and the condition's temperature, and each placement as the process calls its devices: an
   `X` subcircuit instance with `L`, `W`, `nf=1` and `m`, in bare microns for sky130 and in
-  `u`-suffixed microns for gf180mcu, the forms the table generator's decks use
-  (`src/sheet/spiceprocess.ts` holds them). The model paths are relative to `PDK_ROOT`, the
+  `u`-suffixed microns for gf180mcu. `src/sheet/processes.json` holds both processes, and the table
+  generator reads the same file. The model paths are relative to `PDK_ROOT`, the
   directory the open PDKs are installed in; ngspice reads no environment variable in an include, so it finds them through its
   `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
   sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
