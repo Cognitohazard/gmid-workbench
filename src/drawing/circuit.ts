@@ -278,9 +278,11 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
   }
 
   // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. A current
-  // for a mirror comes in at a drain that is joined to its own gate.
+  // for a mirror comes in at a drain that is joined to its own gate. A part with both ends on
+  // one node, such as a MOS capacitor, passes no current.
+  const passed = parts.filter((p) => p.upper !== p.lower);
   const enters = (w: string): boolean =>
-    !parts.some((p) =>
+    !passed.some((p) =>
       isTransistor(p)
         ? (p.kind === 'n' ? p.upper : p.lower) === w && p.gate !== w
         : p.upper === w || p.lower === w,

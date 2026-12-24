@@ -132,9 +132,8 @@ export const portsOf = ({ doc, rename }: FlatSheet): string[] =>
   );
 
 /** Whether a node that something outside a circuit can hold is a supply: it carries the body of a
- *  transistor and the drain of none of that type. A drain that shares its node with the source of its
- *  own transistor, as in a MOS capacitor, does not count. The transistors on a node tell what it is,
- *  whatever its name. */
+ *  transistor and the drain of none of that type. A MOS capacitor, which has its drain and its source on
+ *  one node, does not count. The transistors on a node tell what it is, whatever its name. */
 export const isSupply = (
   wire: string,
   transistors: readonly {
@@ -143,11 +142,10 @@ export const isSupply = (
   }[],
 ): boolean =>
   wire === GROUND ||
-  (['n', 'p'] as const).some(
-    (k) =>
-      transistors.some((t) => t.polarity === k && t.nodes.b === wire) &&
-      !transistors.some((t) => t.polarity === k && t.nodes.d === wire && t.nodes.s !== wire),
-  );
+  (['n', 'p'] as const).some((k) => {
+    const on = transistors.filter((t) => t.polarity === k && t.nodes.d !== t.nodes.s);
+    return on.some((t) => t.nodes.b === wire) && !on.some((t) => t.nodes.d === wire);
+  });
 
 /** One transistor of the flat circuit. */
 export interface FlatDevice {

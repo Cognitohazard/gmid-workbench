@@ -70,8 +70,9 @@ describe('the supply test', () => {
       'gnd',
     ]);
   });
-  it('does not count the drain of a MOS capacitor on the supply', () => {
-    const cap = { polarity: 'p', nodes: { d: 'vdd', s: 'vdd', b: 'vdd' } } as const;
-    expect(isSupply('vdd', [...on, cap])).toBe(true);
+  it('does not count a MOS capacitor, on the supply or in its own well on a signal', () => {
+    const cap = (w: string) => ({ polarity: 'p', nodes: { d: w, s: w, b: w } }) as const;
+    expect(isSupply('vdd', [...on, cap('vdd')])).toBe(true);
+    expect(isSupply('in', [...on, cap('in')])).toBe(false);
   });
 });
