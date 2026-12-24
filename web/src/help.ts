@@ -40,6 +40,8 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
   vsb: 'Source-body voltage (V); vsb = -vbs.',
   id: 'Drain current (A).',
   gm: 'Transconductance ∂I_D/∂V_GS (S).',
+  dgm: 'Slope of gm along V_GS, ∂gm/∂V_GS (S/V), at a fixed length, V_DS and V_SB. It sets the second harmonic of one transistor: HD2 = A/4 · |dgm|/gm for a peak of A at the gate.',
+  d2gm: 'Slope of dgm along V_GS, ∂²gm/∂V_GS² (S/V²), at a fixed length, V_DS and V_SB. It sets the third harmonic of one transistor: HD3 = A²/24 · |d2gm|/gm for a peak of A at the gate.',
   gds: 'Output conductance ∂I_D/∂V_DS (S).',
   gmb: 'Body transconductance ∂I_D/∂V_BS (S).',
   vth: 'Threshold voltage (V).',

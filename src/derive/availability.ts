@@ -5,6 +5,7 @@
 
 import type { DeviceTable } from '../types';
 import { BASE_QUANTITIES } from '../namespace';
+import { givesQuantity } from '../read';
 import {
   DERIVED_FORMS,
   compileExpr,
@@ -80,7 +81,7 @@ export function quantityAvailability(table: DeviceTable): Availability[] {
   const has = tableHolds(grid, scalars);
   const notes = derivedFallbacks(grid, scalars);
   const base = BASE_QUANTITIES.filter((q) => !q.axis).map((q): Availability =>
-    grid.quantities.has(q.key)
+    givesQuantity(grid, q.key)
       ? { key: q.key, available: true, form: q.key, missing: [] }
       : { key: q.key, available: false, missing: [q.key] },
   );

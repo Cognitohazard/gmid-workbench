@@ -29,6 +29,16 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     perWidth: true,
     magnitude: true,
   },
+  // The slope of gm along vgs, and the slope of that slope, which distortion follows from. A stored
+  // column wins. A table without one gives them from its points of gm and id (SLOPES_OF_GM).
+  { key: 'dgm', label: 'Slope of gm along VGS', unit: 'S/V', required: false, perWidth: true },
+  {
+    key: 'd2gm',
+    label: 'Second slope of gm along VGS',
+    unit: 'S/V^2',
+    required: false,
+    perWidth: true,
+  },
   // recommended / optional
   {
     key: 'gds',
@@ -193,6 +203,18 @@ export const AXIS_DEFAULT_BIAS: ReadonlyMap<string, number> = new Map(
 export const REQUIRED_KEYS: readonly string[] = BASE_QUANTITIES.filter((q) => q.required).map(
   (q) => q.key,
 );
+
+/**
+ * The definition of each slope of gm along vgs, as its value for each siemens of gm. gm/ID is the
+ * slope of ln ID, so both follow from `q`, which is gm/ID, and from the first and the second slope of
+ * `q` along vgs. The read takes those from the stored points (read/slopes.ts), because no single point
+ * of a table holds a slope.
+ */
+export const SLOPES_OF_GM: ReadonlyMap<string, (q: number, q1: number, q2: number) => number> =
+  new Map([
+    ['dgm', (q, q1) => q + q1 / q],
+    ['d2gm', (q, q1, q2) => q * q + 3 * q1 + q2 / q],
+  ]);
 
 /** The γ-model figures without a `gmb` column: the body-effect term of the channel's noise
  *  conductance gm + gmb is lost. Where γ itself was read back from the stored noise against gm

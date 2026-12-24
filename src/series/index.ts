@@ -8,7 +8,7 @@ import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
 import { orient, interp1, offHull } from '../grid';
 import { type BiasCurve, isFold, orientBias } from '../lookup';
-import { fineGrid, sliceGrid } from '../read';
+import { fineGrid, quantitiesOf, sliceGrid } from '../read';
 import {
   DERIVED_FORMS,
   compileExpr,
@@ -725,10 +725,7 @@ export function plottableQuantities(
   scalarNames: string[] = [],
 ): { base: string[]; derived: string[] } {
   const axisNames = new Set(grid.axes.map((a) => a.name));
-  const columns = new Set<string>([
-    xName,
-    ...[...grid.quantities.keys()].filter((k) => !axisNames.has(k)),
-  ]);
+  const columns = new Set<string>([xName, ...quantitiesOf(grid).filter((k) => !axisNames.has(k))]);
   const resolvable = new Set<string>([...columns, ...scalarNames]);
   const base = BASE_QUANTITIES.filter((q) => columns.has(q.key)).map((q) => q.key);
   const derived = [...DERIVED_FORMS.keys()].filter(

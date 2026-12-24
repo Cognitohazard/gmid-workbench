@@ -13,6 +13,9 @@
 // direction of each ratio is a matter of notation. Every other column is drawn through its own
 // values. A gate capacitance changes little with bias, so it needs no ratio.
 //
+// The slopes of gm along vgs are read like columns. Their stored points are calculated from those of
+// gm and id (slopes.ts), and their curves are drawn per siemens of gm.
+//
 // The curve is not linear in the stored values, so the order of the axes matters. Every read takes
 // them in the grid's own order (l, vds, vsb, vgs), whichever of them a caller fixes first.
 //
@@ -20,9 +23,20 @@
 
 import type { Axis, Grid } from '../types';
 import { makeGrid, strides } from '../grid';
+import { SLOPES_OF_GM } from '../namespace';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
 import { leftOut, type LeftOut, type Shift } from './shift';
+import {
+  isSlopeOf,
+  slopeEnd,
+  slopesAt,
+  slopesGiven,
+  wideStep,
+  type SlopeAt,
+  type SlopeEnd,
+} from './slopes';
 
+export { WIDEST_SLOPE_STEP, type SlopeEnd } from './slopes';
 export { betweenPoints, type Between, type Shift, type ShiftBy } from './shift';
 
 /** How many pieces an interval between two stored points is divided into, by axis: at most `most`,
@@ -49,7 +63,34 @@ function piecesOf({ name, values }: Axis): number {
 export const READ_PER: ReadonlyMap<string, string> = new Map([
   ['gm', 'id'],
   ['gds', 'gm'],
+  ['dgm', 'gm'],
+  ['d2gm', 'gm'],
 ]);
+
+/** The quantities that a read of `grid` gives: its columns, and the slopes of gm that it calculates. */
+export const quantitiesOf = (grid: Grid): string[] => [
+  ...grid.quantities.keys(),
+  ...(ORIGINS.has(grid) ? [] : slopesGiven(grid)),
+];
+
+/** The column `key` of `grid` as a read gives it, and undefined where it gives none (quantitiesOf). */
+export const columnOf = (grid: Grid, key: string): Float64Array | undefined =>
+  grid.quantities.get(key) ??
+  (ORIGINS.has(grid) || !isSlopeOf(grid, key)
+    ? undefined
+    : storedSlice(originOf(grid)).quantities.get(key));
+
+/** Whether a read of `grid` gives `key` (quantitiesOf). */
+export const givesQuantity = (grid: Grid, key: string): boolean =>
+  grid.quantities.has(key) || (!ORIGINS.has(grid) && isSlopeOf(grid, key));
+
+/** The widest step of vgs [V] of the table behind `grid`, where the slopes of gm are calculated and it
+ *  is too wide for them. */
+export const wideSlopeStep = (grid: Grid): number | undefined => wideStep(originOf(grid).stored);
+
+/** The end of the vgs sweep of the table behind `grid` to which `vgs` is too close for a slope of gm. */
+export const slopeEndAt = (grid: Grid, vgs: number): SlopeEnd | undefined =>
+  slopeEnd(originOf(grid).stored, vgs);
 
 // --- the finer table ------------------------------------------------------------------------------
 
@@ -201,6 +242,8 @@ class FineTable {
   readonly unshifted: FineTable | undefined;
   /** The stored point that the shift leaves out in each interval of its axis, where it does. */
   readonly #leftOut: readonly (LeftOut | undefined)[];
+  /** The slopes of gm at the stored points, made when a read first needs one. */
+  #slopeAt: SlopeAt | undefined;
   /** The number of the last read that used this table (see fineOf). */
   lastRead = 0;
 
@@ -293,7 +336,8 @@ class FineTable {
     done.fill(1, from, to);
   }
 
-  /** The stored values of `key` at `outer`, where every axis but the last is on a stored point. */
+  /** The stored values of `key` at `outer`, where every axis but the last is on a stored point.
+   *  Undefined for a slope of gm that the table has no column of. */
   #storedLine(key: string, outer: number): Float64Array | undefined {
     let at = 0;
     for (let d = 0; d < this.#last; d++) {
@@ -301,7 +345,7 @@ class FineTable {
       if (t !== 0) return undefined;
       at += i * this.#storedStep[d];
     }
-    return this.#stored.quantities.get(key)!.subarray(at);
+    return this.#stored.quantities.get(key)?.subarray(at);
   }
 
   /** The value of `key` where vds = vgs, on the straight line along vds between the two points
@@ -462,10 +506,26 @@ class FineTable {
    *  stored point `at`. */
   #row(name: string, at: number): Points {
     const [key, per] = name.split('/');
-    const x = this.#stored.quantities.get(key)!;
+    const x = this.#stored.quantities.get(key);
+    if (!x) return this.#slopeRow(key, per !== undefined, at);
     const y = per ? this.#stored.quantities.get(per)! : undefined;
     const p = points(this.#stored.shape[this.#last]);
     for (let k = 0; k < p.v.length; k++) put(p, k, y ? x[at + k] / y[at + k] : x[at + k]);
+    return p;
+  }
+
+  /** The points of a slope of gm that the table has no column of, per siemens of gm or as it is. At
+   *  vds = 0 no vgs gives a current, so gm and its slopes are zero there. */
+  #slopeRow(key: string, perGm: boolean, at: number): Points {
+    const slope = (this.#slopeAt ??= slopesAt(this.#stored));
+    const gm = this.#stored.quantities.get('gm')!;
+    const vds = this.#stored.axes[this.#vds]?.values;
+    const step = this.#storedStep[this.#vds];
+    const p = points(this.#stored.shape[this.#last]);
+    for (let k = at; k < at + p.v.length; k++) {
+      const zero = !perGm && vds?.[Math.floor(k / step) % vds.length] === 0;
+      put(p, k - at, zero ? 0 : slope(key, k) * (perGm ? 1 : gm[k]));
+    }
     return p;
   }
 }
@@ -533,6 +593,8 @@ export function storedReads(grid: Grid): readonly StoredRead[] {
     const step = strides(stored.shape)[dVds];
     const bad: StoredRead[] = [];
     for (const [quantity, per] of READ_PER) {
+      // A slope of gm can have either sign.
+      if (SLOPES_OF_GM.has(quantity)) continue;
       const x = stored.quantities.get(quantity);
       const y = stored.quantities.get(per);
       if (!x || !y) continue;
@@ -628,7 +690,7 @@ function sliceOf(o: Origin, cut: (axis: FineAxis) => Cut): Grid {
     .filter((_, d) => live[d]);
   const gone = new Set(o.stored.axes.filter((_, d) => !live[d]).map((a) => a.name));
   if (o.diode) gone.delete('vds');
-  const keys = [...o.stored.quantities.keys()].filter((k) => !gone.has(k));
+  const keys = quantitiesOf(o.stored).filter((k) => !gone.has(k));
   if (o.diode) keys.push('vds');
   const shape = axes.map((a) => a.values.length);
   let coords: Grid | undefined;
@@ -780,13 +842,13 @@ export function diodeGrid(grid: Grid): DiodeFold {
 }
 
 /**
- * The value of each of `keys` (default: every column) at `point`. One value per axis name; a missing
+ * The value of each of `keys` (default: quantitiesOf) at `point`. One value per axis name; a missing
  * axis is read at its first stored value, and a coordinate outside an axis at the nearest end.
  */
 export function interpolate(
   grid: Grid,
   point: Readonly<Record<string, number>>,
-  keys: Iterable<string> = grid.quantities.keys(),
+  keys: Iterable<string> = quantitiesOf(grid),
 ): Record<string, number> {
   const at: Record<string, number> = {};
   for (const { name, values } of grid.axes)
@@ -796,7 +858,7 @@ export function interpolate(
   const none = o.stored.axes.map(() => ONE);
   const out: Record<string, number> = {};
   for (const key of keys) {
-    if (!grid.quantities.has(key)) throw new Error(`grid: unknown quantity "${key}"`);
+    if (!givesQuantity(grid, key)) throw new Error(`grid: unknown quantity "${key}"`);
     out[key] = key in at ? at[key] : column(full, none, key)[0];
   }
   return out;

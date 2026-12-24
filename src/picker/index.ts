@@ -1206,6 +1206,7 @@ export function runCaveats(res: SheetResult): RunCaveats {
   for (const [rule, says] of [
     ['sheet-channel-capacitance', 'no overlap capacitance, so cgg reads low and fT reads high'],
     ['sheet-flicker-slope', 'no flicker slope, so a slope of 1 is assumed'],
+    ['sheet-gm-slope', 'a wide V_GS step, so dgm and d2gm are not exact'],
   ]) {
     const tables = res.warnings.flatMap((w) => (w.rule === rule ? [w.symbol ?? ''] : []));
     if (!tables.length) continue;
