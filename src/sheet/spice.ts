@@ -432,6 +432,15 @@ export function spiceElement(el: NetlistElement): string {
   return `${el.kind}${cut < 0 ? el.name : el.name.slice(cut + 2)}`;
 }
 
+/** The wires of a netlist, each once. */
+const wiresOf = (net: SizedNetlist): Set<string> =>
+  new Set([
+    ...Object.keys(net.wires),
+    ...net.elements.flatMap((e) => e.between),
+    ...net.levels.map((l) => l.wire),
+    ...net.ports.map((p) => p.wire),
+  ]);
+
 /**
  * The wires of a netlist whose names differ only in letter case, in groups. SPICE compares node
  * names without case, so each group would be one node in a simulator: a netlist is not written
@@ -439,13 +448,7 @@ export function spiceElement(el: NetlistElement): string {
  */
 export function spiceNameClashes(net: SizedNetlist): string[][] {
   const by = new Map<string, Set<string>>();
-  const wires = [
-    ...Object.keys(net.wires),
-    ...net.elements.flatMap((e) => e.between),
-    ...net.levels.map((l) => l.wire),
-    ...net.ports.map((p) => p.wire),
-  ];
-  for (const w of wires) {
+  for (const w of wiresOf(net)) {
     const k = w.toLowerCase();
     by.set(k, (by.get(k) ?? new Set()).add(w));
   }
@@ -855,7 +858,8 @@ function formsOf(net: SizedNetlist, opts: SpiceTextOptions, say: Say): Forms {
  *   frequency at the wire it holds. For ngspice, a control block runs and prints them and quits, so a
  *   batch run (`ngspice -b`) runs each analysis once.
  * - The cards' fields are padded into columns. Every card is named uniquely, compared without case
- *   as SPICE compares names; a name already taken gets a numbered suffix. Comments wrap at 80
+ *   as SPICE compares names; a name already taken gets a numbered suffix. So does a node whose name
+ *   is a word of the simulator's language, and a header line gives both names. Comments wrap at 80
  *   columns.
  *
  * A sheet that is not a circuit has no cards: its text is the header and a line saying so.
@@ -895,13 +899,26 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     return n;
   };
   /** Node names in use, without case, so a node the loop adds is a wire of its own. */
-  const nodes = new Set(Object.keys(net.wires).map((w) => w.toLowerCase()));
+  const nodes = new Set([...wiresOf(net)].map((w) => w.toLowerCase()));
   const freshNode = (name: string): string => {
     let n = name;
     for (let k = 2; nodes.has(n.toLowerCase()); k++) n = `${name}_${k}`;
     nodes.add(n.toLowerCase());
     return n;
   };
+
+  // A wire with the name of a word of the simulator's language has a node name of its own.
+  const renamed = new Map(
+    [...wiresOf(net)].filter((w) => simulator.reserved.has(w)).map((w) => [w, freshNode(w)]),
+  );
+  const nodeOf = (w: string): string => renamed.get(w) ?? spiceNode(w);
+  if (renamed.size)
+    head.push(
+      ...comment(
+        `nodes: ${[...renamed].map(([w, n]) => `${w} is ${n}`).join(', ')} in this netlist, because ` +
+          `${simulator.title} reserves ${renamed.size > 1 ? 'these words' : 'this word'}`,
+      ),
+    );
 
   // The models at the condition's corner, and its temperature.
   const lines = [...simulator.opening, ...models];
@@ -919,7 +936,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     // where the table's width is not known, which the note under the header says.
     const m = copiesOf.get(d) ?? 1;
     d.placements.forEach((p, i) => {
-      const at = [p.d, p.g, p.s, p.b].map(spiceNode) as [string, string, string, string];
+      const at = [p.d, p.g, p.s, p.b].map(nodeOf) as [string, string, string, string];
       const card = form
         ? spiceProcessCard(form, spiceInstance(d, i), at, modelOf(d), d.W! / m, d.L!, m)
         : [
@@ -942,7 +959,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   for (const el of net.elements) {
     const name = unique(spiceElement(el));
     const [from, to] = el.between;
-    const ends = [spiceNode(from), spiceNode(to)] as const;
+    const ends = [nodeOf(from), nodeOf(to)] as const;
     if (el.value === undefined)
       note(`${name} ${ends.join(' ')}: ${String(el.expr)} did not evaluate, so it has no value`);
     else body.push({ kind: el.kind, name, nodes: ends, value: el.value });
@@ -951,7 +968,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   for (const part of net.unsupported)
     note(
       `${whyUnknown(part)}, so this netlist leaves it out.` +
-        (part.leftOut ? '' : ` Its nodes are ${part.nodes.map(spiceNode).join(', ')}`),
+        (part.leftOut ? '' : ` Its nodes are ${part.nodes.map(nodeOf).join(', ')}`),
     );
 
   // Whether the circuit drawn balances a wire's current itself, so a source there would fight it.
@@ -1016,7 +1033,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
             : '. Where feedback outside the sheet holds it, the run needs that loop, and the sheet does not say which input closes it (feedback)'),
       );
     else {
-      const held = voltage(`V${w}`, spiceNode(w), level);
+      const held = voltage(`V${w}`, nodeOf(w), level);
       body.push(held);
       if (ports.has(w)) portSources.set(w, held);
     }
@@ -1055,19 +1072,19 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
           kind: 'E',
           name: unique(`Emean_${node}`),
           nodes: [chain[i], chain[i + 1] ?? '0'],
-          control: [spiceNode(node), '0'],
+          control: [nodeOf(node), '0'],
           value: 1 / held.length,
         }),
       );
     body.push(
       voltage(`Vloop_${w}`, ref, level),
-      { kind: 'L', name: unique(`Lloop_${w}`), nodes: [spiceNode(chain[0]), lp], value: LOOP_LC },
+      { kind: 'L', name: unique(`Lloop_${w}`), nodes: [nodeOf(chain[0]), lp], value: LOOP_LC },
       { kind: 'C', name: unique(`Cloop_${w}`), nodes: [lp, '0'], value: LOOP_LC },
       voltage(`V${x}`, base, levelOf(x)!),
       {
         kind: 'E',
         name: unique(`Eloop_${w}`),
-        nodes: [spiceNode(x), base],
+        nodes: [nodeOf(x), base],
         control: raises ? [ref, lp] : [lp, ref],
         value: LOOP_GAIN,
       },
@@ -1108,13 +1125,13 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const start = loops.length
     ? simulator.startsFrom(
         Object.entries(net.wires).flatMap(([w, { level }]) =>
-          w === GROUND || level === undefined ? [] : [[spiceNode(w), level] as const],
+          w === GROUND || level === undefined ? [] : [[nodeOf(w), level] as const],
         ),
       )
     : [];
   if (start.length) start.unshift(...comment('the run starts from the voltages of the sheet'));
 
   // The analyses, with what to compare with the sheet.
-  const out = inputs.length === 1 && loops.length ? spiceNode(loops[0].wires[0]) : undefined;
+  const out = inputs.length === 1 && loops.length ? nodeOf(loops[0].wires[0]) : undefined;
   return [...head, ...lines, ...cardLines, ...start, ...simulator.analyses(out)].join('\n') + '\n';
 }

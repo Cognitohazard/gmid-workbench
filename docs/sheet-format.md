@@ -2015,9 +2015,10 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 These lines are those of SPICE. A Spectre netlist holds the same statements in Spectre's own language:
 `simulator lang=spectre` and `global 0`, `include` for the models, the nodes of each part in brackets
 before its master (`resistor`, `capacitor`, `inductor`, `isource`, `vsource`, `vcvs`), `mag=1` for the
-AC amplitude, `nodeset`, `options`, and one `dc` and one `ac` analysis. `src/sheet/simulators.ts` holds
-the form of each simulator. The ngspice netlists of the library run in ngspice. The HSPICE and Spectre
-netlists have not been run in those simulators.
+AC amplitude, `nodeset`, `options`, and one `dc` and one `ac` analysis. A node cannot have the name of a
+word that Spectre reserves, such as `save` or `to`. The netlist writes `save` as `save_2`, and a header
+line gives both names. `src/sheet/simulators.ts` holds the form of each simulator. The ngspice netlists of
+the library run in ngspice. The HSPICE and Spectre netlists have not been run in those simulators.
 
 Each device's operating point can be added as comments. The app's export dialog writes it for a design
 the engine found and refuses it, quoting the engine's reason, for one it did not. The tools

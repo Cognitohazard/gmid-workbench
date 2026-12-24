@@ -223,6 +223,38 @@ function loadOf(line: string): { path: string; section?: string } {
   return { path: plain(path?.text ?? line), ...(section ? { section: plain(section.text) } : {}) };
 }
 
+/** The usual names of the process corners. */
+const USUAL_CORNERS = ['tt', 'ff', 'ss', 'sf', 'fs'];
+
+/** The name of a corner as a word of its own. */
+const wordOf = (corner: string): RegExp =>
+  new RegExp(
+    `(?<![A-Za-z0-9_])${corner.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`,
+    'gi',
+  );
+
+/** Whether a line has the name of a corner: as its section, or in a line without one as a word of the
+ *  path. */
+function namesCorner(line: string, corner: string): boolean {
+  const { path, section } = loadOf(line);
+  return section !== undefined ? same(section, corner) : path.search(wordOf(corner)) >= 0;
+}
+
+/**
+ * The corner that lines which load models are for. It is the corner that they name, of `corners` and the
+ * usual names. Lines that name none are for `at`, the corner that they were given at, and so are lines that
+ * name it.
+ */
+export function cornerOfModels(
+  lines: readonly string[],
+  at: string,
+  corners: readonly string[] = [],
+): string {
+  if (!at) return at;
+  const names = [at, ...corners, ...USUAL_CORNERS];
+  return names.find((name) => name && lines.some((line) => namesCorner(line, name))) ?? at;
+}
+
 /**
  * The lines that load the models at the corner `from`, for the corner `to`, or undefined where they don't
  * show how. The name of the corner has to be the section, or a word of its own in the path of a file that
@@ -235,16 +267,16 @@ export function modelsAtCorner(
 ): readonly string[] | undefined {
   if (same(from, to)) return lines;
   if (!from || !to) return undefined;
-  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const isWord = new RegExp(`(?<![A-Za-z0-9_])${escaped}(?![A-Za-z0-9_])`, 'gi');
   // A name in capital letters stays in capital letters.
   const swap = (s: string): string =>
-    s.replace(isWord, (m) => (m === from ? to : m === from.toUpperCase() ? to.toUpperCase() : to));
+    s.replace(wordOf(from), (m) =>
+      m === from ? to : m === from.toUpperCase() ? to.toUpperCase() : to,
+    );
   let moved = false;
   const out: string[] = [];
   for (const line of lines) {
     const { path, section } = loadOf(line);
-    if (section !== undefined ? same(section, from) : path.search(isWord) >= 0) {
+    if (namesCorner(line, from)) {
       const at = section === undefined ? 0 : line.lastIndexOf(section);
       out.push(line.slice(0, at) + swap(line.slice(at)));
       moved = true;

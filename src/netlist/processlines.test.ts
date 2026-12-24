@@ -8,6 +8,7 @@ import { SIMULATORS, type Simulator } from '../sheet/simulators';
 import { sizedNetlist, spiceText, type SpiceTextOptions } from '../sheet/spice';
 import {
   loadedFile,
+  cornerOfModels,
   modelsAtCorner,
   processLines,
   type ProcessLines,
@@ -289,6 +290,30 @@ describe('the models at another corner', () => {
   });
 });
 
+describe('the corner of lines that load models', () => {
+  const at = (line: string | string[], given = 'ss', corners: string[] = []): string =>
+    cornerOfModels([line].flat(), given, corners);
+
+  it('is the one that they name', () => {
+    expect(at(SPECTRE[2])).toBe('tt');
+    expect(at('.LIB "/pdk/top.l" FF')).toBe('ff');
+    expect(at('include "/pdk/corners/tt.scs"')).toBe('tt');
+    expect(at('include "/pdk/top.scs" section=cold')).toBe('ss');
+    expect(at('include "/pdk/top.scs" section=cold', 'ss', ['Cold'])).toBe('Cold');
+  });
+
+  it('is the one that they were given at, where they name it or no other one', () => {
+    expect(at(SPECTRE[2], 'TT')).toBe('TT');
+    expect(at([SPECTRE[2], 'include "/pdk/top.scs" section=ss'])).toBe('ss');
+    expect(at('include "/pdk/top.scs"')).toBe('ss');
+    expect(at('include "/pdk/models_tt.scs"')).toBe('ss');
+    // The section is the corner, so a folder with the name of one says nothing.
+    expect(at('include "/home/ff/top.scs" section=mos')).toBe('ss');
+    // A table can name no corner, and then no line is wrong for it.
+    expect(at(SPECTRE[2], '')).toBe('');
+  });
+});
+
 it('names the file and the section that a line loads', () => {
   expect(
     [SPECTRE[2], HSPICE[2], '.include /a/b/tt.spice', '.lib "C:\\pdk\\top.l" tt'].map(loadedFile),
@@ -303,9 +328,10 @@ describe('the netlist written by these lines', () => {
     simulator: Simulator,
     lines: readonly string[],
     options: SpiceTextOptions = {},
+    of = net,
   ): string[] => {
     const given = processLines(lines.join('\n'), simulator, TABLES);
-    return spiceText(net, {
+    return spiceText(of, {
       simulator,
       model: (d) => (d.polarity === 'p' ? 'pfet_lv' : 'nfet_lv'),
       pdk: () => 'mypdk',
@@ -374,6 +400,29 @@ describe('the netlist written by these lines', () => {
     expect(hspice.join('\n')).not.toMatch(/ngspice|spiceinit|\.control/);
     expect(hspice).toContain(HSPICE[2]);
     expect(hspice.filter((l) => l.startsWith('XM'))).toHaveLength(6);
+  });
+
+  it('has another name for a node whose name is a word of the simulator', () => {
+    const NAMES: Record<string, string> = { tail: 'save', vbn: 'save_2', out: 'M_PI', mir: 'To' };
+    const named = JSON.parse(
+      JSON.stringify(net).replace(/"(tail|vbn|out|mir)"/g, (_, w: string) => `"${NAMES[w]}"`),
+    ) as typeof net;
+    const text = written('spectre', SPECTRE, {}, named);
+    const lines = text.filter((l) => !l.startsWith('//')).join('\n');
+    expect(lines).toMatch(/^Msave \(save_3 save_2 0 0\) /m);
+    expect(lines).toMatch(/^Min \(M_PI_2 vinn save_3 0\) /m);
+    expect(lines).toContain('\nCCL (M_PI_2 0) capacitor');
+    expect(lines).toContain('\nLloop_M_PI (M_PI_2 M_PI_loop) inductor');
+    expect(lines).toMatch(/^nodeset save_3=/m);
+    // Spectre reads letter case, so `To` is no word of it.
+    expect(lines).toMatch(/^Mldr \(To To vdd vdd\) /m);
+    expect(lines).not.toMatch(/(?<=[ (])(save|M_PI)(?=[ )=])/);
+    expect(text.join(' ').replace(/ \/\/ +/g, ' ')).toMatch(
+      /nodes: (M_PI is M_PI_2, save is save_3|save is save_3, M_PI is M_PI_2) in this netlist, because Spectre reserves these words/,
+    );
+    // SPICE has no such words, and the nodes of most sheets have none of Spectre.
+    expect(written('hspice', HSPICE, {}, named).join('\n')).toMatch(/^XMsave save save_2 0 0 /m);
+    expect(written('spectre', SPECTRE).join('\n')).not.toContain('nodes:');
   });
 
   it('has the names of the tables where no line is given', () => {

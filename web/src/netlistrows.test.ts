@@ -18,6 +18,7 @@ const table = (name: string, more: Partial<ExportTable> = {}): ExportTable => ({
   name,
   polarity: name.startsWith('p') ? 'p' : 'n',
   pdk: 'mypdk',
+  corners: ['tt', 'cold'],
   lengths: [0.18e-6, 2e-6],
   stated: { unread: [] },
   ...more,
@@ -164,7 +165,7 @@ describe('the models at another corner', () => {
     expect(linesOf(N, 'spectre', [ss])).toMatchObject({
       models: LOAD.replace('tt', 'ss'),
       aboutModels:
-        'the lines that load the models were given at tt, and here they have ss in the place of tt',
+        'the lines that load the models are for tt, and here they have ss in the place of tt',
     });
     expect(at('tt', kept).aboutModels).toBeUndefined();
     // A click on edit keeps nothing of its own at ss.
@@ -180,7 +181,7 @@ describe('the models at another corner', () => {
     expect(linesOf(N, 'spectre', [ss])).toMatchObject({
       transistor: { model: 'nmos_a' },
       aboutModels:
-        'no models are loaded: the line that loads them was given at tt, and it does not show how to load them at ss',
+        'no models are loaded: the line that loads them is for tt, and it does not show how to load them for ss',
     });
     // Each corner then has its own line.
     const both = entered([...LINES.slice(0, 2), 'include "/pdk/models_ss.scs"'], {
@@ -190,6 +191,46 @@ describe('the models at another corner', () => {
     expect([at('tt', both).models, at('ss', both).models]).toEqual([
       'models_tt.scs',
       'models_ss.scs',
+    ]);
+  });
+
+  it('are those of the design where the pasted lines name another corner', () => {
+    const [row] = rowsAt([N, P], 'spectre', undefined, draft(LINES), 'ss');
+    expect(row).toMatchObject({ isComplete: true, models: 'top.scs, ss' });
+    const [moved, about] = [LOAD.replace('tt', 'ss'), 'here they have ss in the place of tt'];
+    expect(linesOf(N, 'spectre', [row])).toMatchObject({
+      models: moved,
+      aboutModels: expect.stringContaining(about) as string,
+    });
+    const kept = entered(LINES, { corner: 'ss' });
+    expect(kept!.models).toEqual([{ corner: 'tt', lines: [LOAD] }]);
+    expect(draftOf(kept, 'ss').text).toBe([...LINES.slice(0, 2), moved].join('\n'));
+    expect(at('tt', kept)).toMatchObject({ models: 'top.scs, tt' });
+    expect(at('tt', kept).aboutModels).toBeUndefined();
+
+    // The new lines take the place of those from before, also of those that were for this corner.
+    const own = entered([...LINES.slice(0, 2), 'include "/old/ss.scs"'], { corner: 'ss' });
+    expect(entered(LINES, { kept: own, corner: 'ss' })!.models).toEqual(kept!.models);
+  });
+
+  it('are left to set where one of the pasted lines is for no known corner', () => {
+    const text = [...LINES, 'include "/pdk/res.scs" section=res_typ'];
+    const [row] = rowsAt([N, P], 'spectre', undefined, draft(text), 'ss');
+    expect(row).toMatchObject({ isComplete: false, left: ['models at ss'] });
+    expect(linesOf(N, 'spectre', [row]).models).toBeUndefined();
+    expect(linesOf(N, 'spectre', [row]).aboutModels).toContain('is for tt');
+    expect(rowsAt([N, P], 'spectre', undefined, draft(text))[0].isComplete).toBe(true);
+  });
+
+  it('are for the corner that a table names in its own words', () => {
+    const cold = LOAD.replace('tt', 'COLD');
+    expect(entered([...LINES.slice(0, 2), cold], { corner: 'ss' })!.models).toEqual([
+      { corner: 'cold', lines: [cold] },
+    ]);
+    // A section that is the name of no corner is for the corner that the lines were given at.
+    const mos = LOAD.replace('tt', 'mos');
+    expect(entered([...LINES.slice(0, 2), mos], { corner: 'ss' })!.models).toEqual([
+      { corner: 'ss', lines: [mos] },
     ]);
   });
 });

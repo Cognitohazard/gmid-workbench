@@ -34,6 +34,8 @@ export interface SimulatorForm {
   readonly extension: 'sp' | 'scs';
   /** What opens a line that is a comment. */
   readonly comment: string;
+  /** The names that a node cannot have, because they are words of the language. */
+  readonly reserved: ReadonlySet<string>;
   /** The lines that stand before every other statement. */
   readonly opening: readonly string[];
   /** The first or a later line of a transistor, and the line that loads models, as examples. */
@@ -72,6 +74,7 @@ const measures = (out: string): string[] => [
 const SPICE = {
   extension: 'sp',
   comment: '*',
+  reserved: new Set<string>(),
   opening: [],
   transistorExample: (count, model) => `X${count} d g s b ${model} l=1u w=1u`,
   loadExample: (corner) => `.lib '/path/to/models.l' ${corner}`,
@@ -98,6 +101,19 @@ const SPECTRE_PARTS: Readonly<Record<NetlistPart['kind'], readonly [string, stri
   V: ['vsource', 'dc'],
   E: ['vcvs', 'gain'],
 };
+
+/** The keywords, the functions, the constants and the reserved parameters of Spectre. `in` and `out` are
+ *  keywords too, but a node can have these names. */
+const SPECTRE_WORDS = [
+  'altergroup correlate else end ends export for function global ic if inline input invisible library',
+  'local march model nodeset output parameters paramset plot print protect pwr real return save sens',
+  'statistics subckt to truncate unprotect vary visible',
+  'abs acos acosh asin asinh atan atan2 atanh ceil cos cosh exp floor hypot int log log10 max min pow',
+  'sin sinh sqrt tan tanh',
+  'M_1_PI M_2_PI M_2_SQRTPI M_DEGPERRAD M_E M_LN10 M_LN2 M_LOG10E M_LOG2E M_PI M_PI_2 M_PI_4 M_SQRT1_2',
+  'M_SQRT2 M_TWO_PI P_C P_CELSIUS0 P_EPS0 P_H P_K P_Q P_U0',
+  'freq scale scalem temp temper time tnom',
+].flatMap((line) => line.split(' '));
 
 export const SIMULATORS: Readonly<Record<Simulator, SimulatorForm>> = {
   ngspice: {
@@ -129,6 +145,7 @@ export const SIMULATORS: Readonly<Record<Simulator, SimulatorForm>> = {
     title: 'Spectre',
     extension: 'scs',
     comment: '//',
+    reserved: new Set(SPECTRE_WORDS),
     opening: ['simulator lang=spectre', 'global 0'],
     transistorExample: (count, model) => `M${count} (d g s b) ${model} l=1u w=1u`,
     loadExample: (corner) => `include "/path/to/models.scs" section=${corner}`,

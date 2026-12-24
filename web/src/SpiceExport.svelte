@@ -101,6 +101,7 @@
     [
       ...row.facts.flatMap((f) => (f.model ? [`${f.table} is ${f.model}`] : [])),
       ...(row.models ? [`models from ${row.models}`] : []),
+      ...(row.read.asked.length ? [`which model is ${row.read.asked.join(', ')}`] : []),
       ...(row.left.length ? [`left to set: ${row.left.join(', ')}`] : []),
     ].join(', ');
   const tell = (row: ProcessRow): void => void (told = `${row.name}: ${textOfRow(row)}`);
@@ -146,10 +147,13 @@
     setDraft(idOf(row), draftOf(keptFor(row, simulator), corner));
     void focusOn(row, 'field');
   }
-  function leave(row: ProcessRow): void {
-    // The row may have changed since the focus left it.
-    const now = rows.find((r) => idOf(r) === idOf(row));
-    if (now && drafts[idOf(now)] && fold(now)) tell(now);
+  /** Folds the row that the focus left. A click on another simulator can take the focus, and the row of
+   *  that one is on screen then. */
+  function leave(at: RowTables, by: Simulator): void {
+    const draft = drafts[idOf(at, by)];
+    if (!draft) return;
+    const row = processRow(at, by, corner, keptFor(at, by), draft);
+    if (fold(row) && by === simulator) tell(row);
   }
   /** Takes a text that another simulator reads to that one. */
   function use(row: ProcessRow, other: Simulator): void {
@@ -266,7 +270,7 @@
           onText={(typed, isPasted) => type(row, typed, isPasted)}
           onPick={(table, model) => pick(row, table, model)}
           onEdit={() => edit(row)}
-          onLeave={() => isClosing || leave(row)}
+          onLeave={() => isClosing || leave(row, row.simulator)}
           onUse={(other) => use(row, other)}
         />
       {/each}

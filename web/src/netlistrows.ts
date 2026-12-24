@@ -4,6 +4,8 @@
 
 import {
   axisSpan,
+  conditionOf,
+  cornerOfModels,
   loadedFile,
   modelsAtCorner,
   processLines,
@@ -24,6 +26,8 @@ import { channelOf } from './families';
 export interface ExportTable extends ProcessTable {
   /** The process that it names (`# pdk:`). */
   readonly pdk?: string;
+  /** The corners that the device has tables of. */
+  readonly corners: readonly string[];
   /** What its header says. Those lines are in SPICE. */
   readonly stated: TableLines;
 }
@@ -38,6 +42,7 @@ export function exportTable(
     name: device.device,
     polarity: channelOf(device) ?? type,
     pdk: device.conditions.find((t) => t.meta.pdk)?.meta.pdk,
+    corners: device.conditions.flatMap((t) => String(conditionOf(t.id).corner ?? '') || []),
     lengths: at && axisSpan(at, 'l'),
     stated: at ? tableLines(at) : { unread: [] },
   };
@@ -53,7 +58,7 @@ export interface LinesOwner {
 export interface KeptLines extends LinesOwner {
   readonly simulator: Simulator;
   readonly transistors: readonly string[];
-  /** The lines that load the models, by the corner that they were pasted at. A table can name none (`''`). */
+  /** The lines that load the models, by the corner that they are for. A table can name none (`''`). */
   readonly models: readonly { readonly corner: string; readonly lines: readonly string[] }[];
   /** The model that the designer picked for a table. */
   readonly picks: Readonly<Record<string, string>>;
@@ -88,13 +93,17 @@ export interface ProcessRow extends RowTables {
   readonly text: string;
   readonly read: ProcessLines;
   readonly facts: readonly TableFact[];
+  /** The lines of the text that load the models, for the corner of the netlist. */
+  readonly loads: readonly string[];
+  /** The corner that these lines are for as they stand in the text. */
+  readonly loadsFor: string;
   /** The files that the models come from: `top.scs, tt`. */
   readonly models?: string;
   /** What no line gives yet, in words. */
   readonly left: readonly string[];
   readonly fault?: LinesFault;
   readonly isComplete: boolean;
-  /** What the netlist says of models that were given at another corner. */
+  /** What the netlist says of models that were given for another corner. */
   readonly aboutModels?: string;
 }
 
@@ -131,7 +140,7 @@ export function rowTables(tables: readonly ExportTable[], simulator: Simulator):
   });
 }
 
-/** The kept lines that load the models at a corner, and the other corner that they were pasted at. */
+/** The kept lines that load the models at a corner, and the other corner that they are for. */
 function modelsAt(
   kept: KeptLines | undefined,
   corner: string,
@@ -164,8 +173,7 @@ export const draftOf = (kept: KeptLines | undefined, corner: string): LinesDraft
 const filesOf = (lines: readonly string[]): string =>
   `${loadedFile(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more` : ''}`;
 
-const atCorner = (corner: string): string =>
-  corner ? `at ${corner}` : 'for a table without a corner';
+const orNone = (corner: string): string => corner || 'a table without a corner';
 
 /** One row, from the lines in its open field, or otherwise from the kept ones. */
 export function processRow(
@@ -185,24 +193,37 @@ export function processRow(
     ...Object.fromEntries(matches),
     ...draft.picks,
   });
-  const { lines, from } = modelsAt(kept, corner);
-  const isMoved = from !== undefined && isSame(read.models, lines);
-  const loads = [
+  // The lines can be for another corner than that of the netlist: the kept ones, or those of a text that
+  // names one.
+  const given = modelsAt(kept, corner);
+  const loadsFor = cornerOfModels(
+    read.models,
+    corner,
+    row.tables.flatMap((t) => t.corners),
+  );
+  const loads =
+    loadsFor === corner ? read.models : (modelsAtCorner(read.models, loadsFor, corner) ?? []);
+  const from =
+    loadsFor !== corner ? loadsFor : isSame(read.models, given.lines) ? given.from : undefined;
+  const all = [
     ...new Set([
       ...row.tables.flatMap((t) => statedFor(t, simulator).models ?? []),
-      ...(row.needsModels ? read.models : []),
+      ...(row.needsModels ? loads : []),
     ]),
   ];
-  const isWithoutModels = row.needsModels && !read.models.length;
+  const isWithoutModels = row.needsModels && !loads.length;
   const left = [
     ...read.missing,
-    ...(isWithoutModels ? [`models${from === undefined || !corner ? '' : ` at ${corner}`}`] : []),
+    ...(isWithoutModels
+      ? [`models${(from ?? given.from) === undefined || !corner ? '' : ` at ${corner}`}`]
+      : []),
   ];
-  const aboutModels = !isMoved
-    ? undefined
-    : lines.length
-      ? `the lines that load the models were given ${atCorner(from)}, and here they have ${corner} in the place of ${from}`
-      : `no models are loaded: the line that loads them was given ${atCorner(from)}, and it does not show how to load them ${atCorner(corner)}`;
+  const aboutModels =
+    from === undefined
+      ? undefined
+      : loads.length
+        ? `the lines that load the models are for ${from}, and here they have ${corner} in the place of ${from}`
+        : `no models are loaded: the line that loads them is for ${orNone(from)}, and it does not show how to load them for ${orNone(corner)}`;
   return {
     ...row,
     simulator,
@@ -214,7 +235,9 @@ export function processRow(
       model: (statedFor(t, simulator).transistor ?? read.tables.get(t.name)?.transistor)?.model,
       ...(read.choices.has(t.name) ? { choices: read.choices.get(t.name) } : {}),
     })),
-    ...(loads.length ? { models: filesOf(loads) } : {}),
+    loads,
+    loadsFor,
+    ...(all.length ? { models: filesOf(all) } : {}),
     left,
     ...(left.length && read.fault ? { fault: read.fault } : {}),
     isComplete: !left.length && !read.asked.length,
@@ -232,7 +255,7 @@ export function linesOf(
   const row = rows.find((r) => r.tables.some((t) => t.name === table.name && t.pdk === table.pdk));
   if (!row) return stated;
   const transistor = stated.transistor ?? row.read.tables.get(table.name)?.transistor;
-  const models = stated.models ?? (row.read.models.join('\n') || undefined);
+  const models = stated.models ?? (row.loads.join('\n') || undefined);
   return {
     ...(transistor ? { transistor } : {}),
     ...(models ? { models } : {}),
@@ -248,10 +271,10 @@ export function keptAfter(
   draft: LinesDraft,
   kept: KeptLines | undefined,
 ): KeptLines | undefined {
-  const { read, simulator, corner } = row;
+  const { read, simulator, corner, loadsFor } = row;
   if (!draft.text.trim()) return undefined;
   if (!read.transistors.length && !read.models.length) return kept;
-  const others = kept?.models.filter((m) => m.corner !== corner) ?? [];
+  const others = kept?.models.filter((m) => m.corner !== corner && m.corner !== loadsFor) ?? [];
   const moved = kept && modelsAt({ ...kept, models: others }, corner).lines;
   const isNew = read.models.length > 0 && !(moved && isSame(moved, read.models));
   const isAsked = (table: string): boolean => row.asks.some((t) => t.name === table);
@@ -266,7 +289,8 @@ export function keptAfter(
     name: row.name,
     simulator,
     transistors: read.transistors,
-    models: [...others, ...(isNew ? [{ corner, lines: read.models }] : [])],
+    // The newest lines come first, so another corner takes its lines from them.
+    models: [...(isNew ? [{ corner: loadsFor, lines: read.models }] : []), ...others],
     picks: draft.picks,
     matches: Object.fromEntries(matches),
   };

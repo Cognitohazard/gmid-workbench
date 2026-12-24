@@ -182,6 +182,9 @@ test('process lines: two models of one type are asked for, and the field folds w
   await expect(pick).toHaveValue('');
   await expect(pick.locator('option')).toHaveText(['which model?', 'nmos_lv_ckt', 'nmos_ulv_ckt']);
   await expect(dlg.locator('[data-lines-left]')).toHaveText('');
+  await expect(dlg.locator('[data-lines-told]')).toHaveText(
+    'mypdk: pfet_lv is pmos_lv_ckt, models from top.scs, tt, which model is nfet_lv',
+  );
   expect(await textOf(dlg)).toMatch(/^Mtail .* nfet_lv /m);
   await dlg.screenshot({ path: `${SCREENS}/process-lines-choice.png` });
   await pick.selectOption('nmos_ulv_ckt');
@@ -216,6 +219,15 @@ test('process lines: two models of one type are asked for, and the field folds w
   await page.keyboard.press('Tab');
   await expect(field).toHaveCount(0);
   await expect(dlg.locator('[data-lines-told]')).toContainText('nfet_lv is nmos_lv_ckt');
+
+  // A click on another simulator takes the focus from the field too.
+  await dlg.locator('[data-lines-edit]').click();
+  await expect(field).toBeFocused();
+  await choose(dlg, 'hspice');
+  await expect(field).toHaveValue('');
+  await choose(dlg, 'spectre');
+  await expect(field).toHaveCount(0);
+  await expect(dlg.locator('[data-lines-facts]')).toContainText('nfet_lv is nmos_lv_ckt');
 });
 
 test('process lines: the models follow the corner by its name, and are asked for otherwise', async ({
@@ -262,7 +274,19 @@ test('process lines: the models follow the corner by its name, and are asked for
   const without = await textOf(dlg);
   expect(without).not.toMatch(/^include/m);
   expect(without.replace(/\n\/\/ +/g, ' ')).toContain(
-    'no models are loaded: the line that loads them was given at ss, and it does not show how to load them at tt',
+    'no models are loaded: the line that loads them is for ss, and it does not show how to load them for tt',
   );
   await dlg.screenshot({ path: `${SCREENS}/process-lines-corner.png` });
+
+  // Lines that name another corner than the design has its corner, and the netlist says so.
+  await paste(dlg, [...SPECTRE.slice(0, 2), SPECTRE[2].replace('tt', 'ff')]);
+  await expect(dlg.locator('[data-lines-edit]')).toBeFocused();
+  await expect(dlg.locator('[data-lines-facts]')).toContainText('models from top.scs, tt');
+  const moved = await textOf(dlg);
+  expect(moved).toMatch(/^include "\/pdk\/mypdk\/models\/top\.scs" section=tt$/m);
+  expect(moved.replace(/\n\/\/ +/g, ' ')).toContain(
+    'the lines that load the models are for ff, and here they have tt in the place of ff',
+  );
+  await dlg.locator('[data-lines-edit]').click();
+  await expect(dlg.locator('[data-lines-field]')).toHaveValue(SPECTRE.join('\n'));
 });

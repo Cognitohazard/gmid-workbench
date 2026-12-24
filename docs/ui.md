@@ -1942,10 +1942,14 @@ the netlist. A line with a mistake makes the field red, with the line and the re
 `Line 2: M9 has no length l.` A word of another simulator makes it red too. The line under it then says
 `.lib is HSPICE or ngspice`, and `use HSPICE` takes the text there.
 
-The models line belongs to the corner that you pasted it at. For another corner, the app puts the name of
-that corner in its place, and the header of the netlist says so. If the line does not have the name as a
-word of its own, the models are left to set at the other corner. So the models of a netlist are never
-those of another corner than the one in its header.
+The models line belongs to the corner that it names, because you can paste the lines of a `tt` netlist
+while the design is at `ss`. A line names a corner by its section, or by a word in its path if it has no
+section. The app compares them with the corners of the loaded tables of the device, and with `tt`, `ff`,
+`ss`, `sf` and `fs`. A line that names none of these belongs to the corner that you pasted it at.
+
+For another corner, the app puts the name of that corner in its place. The row then says
+`models from top.scs, ss`, and the header of the netlist says that `ss` stands in the place of `tt`. If the
+line does not have the name as a word of its own, the models are left to set at the other corner.
 
 Each simulator has its own lines, because a Spectre line does not tell how HSPICE calls the transistor. Copy
 and Download work with lines missing, and the header of the netlist says that no models are loaded. The
@@ -1953,7 +1957,8 @@ browser keeps the lines (`processlines.svelte.ts`). They are in no sheet, no sha
 block, because they hold a path of your computer and names of your process.
 
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
-`src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
+`src/sheet/spice.ts`). A node whose name is a word of Spectre, such as `save`, is `save_2` in a Spectre
+netlist, and the header gives both names. The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
 place of a source, because a source there would fight the circuit. The file holds ASCII only, except in a
 line that loads models. Each comment wraps at 80 columns, because a simulator reads
