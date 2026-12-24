@@ -28,6 +28,7 @@
   } from '@gmid/mostab-core';
   import { isApproximate, markedNoiseLabel } from './approx';
   import type { Bench } from './families';
+  import type { Imported } from './netlistimport.svelte';
   import {
     SERIES,
     SLOT_DASH,
@@ -94,6 +95,7 @@
     onChange,
     onRemove,
     open,
+    imported,
     overlayMenu = [],
   }: {
     device: DeviceTable;
@@ -109,6 +111,8 @@
     onRemove: () => void;
     /** A sheet panel's open sheets, passed to its header's picker. */
     open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    /** What came with a sheet from a netlist. */
+    imported?: Imported;
     /** The other loaded tables a chart can draw against this one, grouped by device. */
     overlayMenu?: readonly OverlayGroup[];
   } = $props();
@@ -1173,6 +1177,7 @@
       <SheetPanel
         cfg={cfg.sheet ?? UNRESTORED_SHEET}
         file={cfg.file}
+        {imported}
         restoreLost={cfg.sheetLost}
         unrestored={!cfg.sheet && !cfg.file}
         restoreStored={cfg.sheetStored}

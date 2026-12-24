@@ -53,6 +53,16 @@ export const NOT_SEARCHED_TITLES: readonly string[] = CURATED_ENTRIES.filter((e)
   NOT_SEARCHABLE.includes(e.path),
 ).map((e) => e.doc.title);
 
+/** The sheets that the menu of a new sheet names. It opens the others on a click. */
+export const FIRST_EXAMPLES: SheetLibraryGroup = {
+  label: 'Examples',
+  sheets: [
+    'otas/five-transistor-ota',
+    'multistage/two-stage-miller-ota',
+    'otas/folded-cascode-ota',
+  ].flatMap((path) => CURATED_ENTRIES.find((e) => e.path === path)?.doc ?? []),
+};
+
 // One uniform menu for the sheet picker: the shipped examples are just the first
 // group, so the panel needs a single render loop and a single group:index decode.
 export const SHEET_MENU: readonly SheetLibraryGroup[] = [

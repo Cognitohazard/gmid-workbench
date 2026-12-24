@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import {
     andList,
     conditionKeyOf,
@@ -50,6 +51,14 @@
   import { axisUnit, baseUnit, escapeHtml, qLabel } from './labels';
   import { copyAsTyped } from './mathml';
   import { commitEng, fieldText } from './eng';
+  import AddSheetMenu from './AddSheetMenu.svelte';
+  import {
+    forgetTables,
+    NetlistImport,
+    type Imported,
+    type NewSheet,
+  } from './netlistimport.svelte';
+  import NetlistScreen from './NetlistScreen.svelte';
   import Panel from './Panel.svelte';
   import Help from './Help.svelte';
   import Sizer from './Sizer.svelte';
@@ -94,6 +103,7 @@
   } from './sheetlib.svelte';
   import {
     DEFAULT_CORNERS,
+    EMPTY_FILE,
     presetDashboard,
     persistedDashboard,
     persistedFiles,
@@ -801,6 +811,7 @@
       ...content,
     });
     // A new sheet is shown at once, in its own view.
+    endImport();
     dashboard.activeSheet = dashboard.sheets.length - 1;
     setView('sheets');
   }
@@ -810,8 +821,46 @@
     if (dashboard) for (const file of files) openSheet({ file });
     else waitingFiles.push(...files);
   }
+
+  // ── A new sheet from a netlist. Its screen stands in the place of the sheets while it is open.
+  const netlist = new NetlistImport(() => bench);
+  /** Which import is open, counted from 1. */
+  let importing = $state<number>();
+  let imports = 0;
+  let addMenu = $state<AddSheetMenu>();
+  /** What came with each sheet from a netlist, by the id of its panel. It is in memory only. */
+  const imported = new SvelteMap<string, Imported>();
+  function startImport(): void {
+    endImport();
+    importing = ++imports;
+  }
+  function endImport(): void {
+    importing = undefined;
+    netlist.close();
+  }
+  function cancelImport(): void {
+    endImport();
+    addMenu?.focusButton();
+  }
+  async function openImported(sheet: NewSheet): Promise<void> {
+    if (!dashboard) return;
+    const before = dashboard.sheets[dashboard.activeSheet]?.id;
+    openSheet({ file: sheet.file });
+    const { id } = dashboard.sheets[dashboard.activeSheet];
+    const undo = (): void => {
+      removeSheet(id);
+      const at = dashboard?.sheets.findIndex((p) => p.id === before) ?? -1;
+      if (at >= 0) dashboard!.activeSheet = at;
+      addMenu?.focusButton();
+    };
+    imported.set(id, { ...sheet, undo });
+    await tick();
+    document.querySelector<HTMLElement>('.sheetslot:not([hidden]) .filetitle')?.focus();
+  }
+
   function removeSheet(id: string): void {
     if (!dashboard) return;
+    imported.delete(id);
     const at = dashboard.sheets.findIndex((p) => p.id === id);
     if (at < 0) return;
     dashboard.sheets = dashboard.sheets.filter((p) => p.id !== id);
@@ -830,6 +879,8 @@
     if (cfg.auto) cfg.auto = false;
     // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
     if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
+    // Another sheet in the panel is not the one from the netlist.
+    if (patch.sheet || patch.file === EMPTY_FILE) imported.delete(cfg.id);
     // A sheet panel has a document or a file.
     if (patch.file) delete cfg.sheet;
     else if (patch.sheet) delete cfg.file;
@@ -1366,6 +1417,9 @@
     screen = null;
     dashboard = null;
     waitingFiles = [];
+    endImport();
+    imported.clear();
+    forgetTables();
     layoutLost = null;
     view = 'viewer';
     importErrors = [];
@@ -2661,9 +2715,15 @@
     </div>
     <!-- Opens another sheet; offered where the sheets are. -->
     {#if view === 'sheets'}
-      <button class="btn addsheet" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}
-        >+ sheet</button
-      >
+      <div class="addsheet">
+        <AddSheetMenu
+          bind:this={addMenu}
+          title={CONTROL_HELP.sheet}
+          onNetlist={startImport}
+          onEmpty={() => openSheetFiles([EMPTY_FILE])}
+          onSheet={addSheetPanel}
+        />
+      </div>
     {/if}
   </div>
 {/if}
@@ -2952,8 +3012,15 @@
       aria-labelledby="view-sheets"
       hidden={view !== 'sheets'}
     >
+      {#if importing}
+        <div class="importpane">
+          {#key importing}
+            <NetlistScreen {netlist} {bench} onMake={openImported} onCancel={cancelImport} />
+          {/key}
+        </div>
+      {/if}
       {#if dd.sheets.length}
-        <div class="grid sheetsgrid">
+        <div class="grid sheetsgrid" hidden={!!importing}>
           {#each dd.sheets as cfg, i (cfg.id)}
             <div class="sheetslot" hidden={i !== dd.activeSheet}>
               <Panel
@@ -2968,6 +3035,7 @@
                 {styleVersion}
                 onChange={(patch) => changePanel(cfg, patch)}
                 onRemove={() => removeSheet(cfg.id)}
+                imported={imported.get(cfg.id)}
                 open={{
                   titles: dd.sheets.map(sheetTitle),
                   active: dd.activeSheet,
@@ -2977,13 +3045,18 @@
             </div>
           {/each}
         </div>
-      {:else}
+      {:else if !importing}
         <div class="sheetsempty empty-state" data-empty="no-sheets">
           <h3>No sheets yet</h3>
-          <p>Open a design sheet from the library, or let the picker find one for your spec.</p>
+          <p>
+            Start from your own netlist or an example, or let the picker find one for your spec.
+          </p>
           <div class="acts">
-            <button class="btn primary" onclick={() => addSheetPanel()} data-empty-open-sheet
-              >Open a sheet</button
+            <button class="btn primary" onclick={startImport} data-empty-netlist
+              >From a netlist…</button
+            >
+            <button class="btn" onclick={() => addMenu?.openExamples()} data-empty-examples
+              >Examples</button
             >
           </div>
         </div>
@@ -3583,6 +3656,12 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  .importpane {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--s-2);
   }
   .sheetslot {
     flex: 1 1 auto;

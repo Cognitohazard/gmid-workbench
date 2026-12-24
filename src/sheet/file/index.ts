@@ -8,6 +8,7 @@ export {
   remove,
   rename,
   setKey,
+  takeWidths,
   typeEquation,
   typeRequirement,
   typeFactor,
@@ -48,6 +49,7 @@ export type { EntryPath } from './text';
 export {
   lengthTie,
   tiedGroups,
+  unsizedTransistors,
   widthTie,
   type TiedGroup,
   type TiedKind,

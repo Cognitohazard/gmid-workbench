@@ -1516,7 +1516,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     }),
   );
 
-  // Both appear in the picker's "Your sheets" group; the top sheet resolves its user ref:
+  // Both appear in the picker's "My library" group; the top sheet resolves its user ref:
   // the child card carries the badge, the provide flows (y = 2·3 = 6 → z = 7), feasible.
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();

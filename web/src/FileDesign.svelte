@@ -1,14 +1,20 @@
 <script lang="ts">
   // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
-  import { GROUND, nodeVoltageName, quantityLabel, sheetFile } from '@gmid/mostab-core';
+  import {
+    GROUND,
+    nodeVoltageName,
+    quantityLabel,
+    sheetFile,
+    type DeviceLookup,
+  } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import Equation from './Equation.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
   import FileValue from './FileValue.svelte';
   import { GM_ID } from './dashboard';
-  import { describeBinding, type DeviceOption } from './families';
+  import { describeBinding, listedBinding, type DeviceOption } from './families';
   import type { FileHost } from './fileHost.svelte';
   import {
     idOf,
@@ -29,15 +35,21 @@
   let {
     host,
     rows,
+    widths,
     devices,
+    deviceOf,
     onGo,
     before,
     after,
   }: {
     host: FileHost;
     rows: FileRows;
+    /** The width of each transistor in the netlist that the sheet is from [m]. */
+    widths?: Readonly<Record<string, number>>;
     /** The devices that have a table. */
     devices: readonly DeviceOption[];
+    /** The device that a transistor names. */
+    deviceOf: DeviceLookup;
     /** Brings a field into view and puts the cursor in it. */
     onGo: (id: string) => void;
     /** What stands above the requirements, and below the equations. */
@@ -116,7 +128,8 @@
 
   /** The devices that a transistor can have. Without one, the calculation takes the active device or the
    *  one device of its type. */
-  function deviceField(type: unknown, binding: string): PartField {
+  function deviceField(type: unknown, stored: string): PartField {
+    const binding = listedBinding(stored, deviceOf);
     const loaded = devices.filter((d) => d.type === undefined || d.type === type);
     const isLoaded = !binding || loaded.some((d) => d.binding === binding);
     return {
@@ -216,6 +229,11 @@
       if (refused === undefined) editing = nodeId(to);
       return refused;
     };
+
+  /** Whether the netlist can still size a transistor: none has a size yet, and it states a width. */
+  const canTakeWidths = $derived(
+    !!widths && sheetFile.unsizedTransistors(file).some((name) => name in widths),
+  );
 
   /** Does what an entry of the list under an empty field says. */
   function take(view: FieldView, { instead, source }: FieldOffer): void {
@@ -520,12 +538,24 @@
     <section aria-label="Transistors">
       <h3>
         Transistors
-        <button
-          type="button"
-          class="link"
-          data-opens="transistors"
-          onclick={() => (editing = 'transistors')}>+ transistor</button
-        >
+        <span class="links">
+          {#if canTakeWidths}<button
+              type="button"
+              class="link"
+              title="Give each transistor that no other one sizes its width in the netlist"
+              onclick={() => {
+                make(sheetFile.takeWidths(file, widths!));
+                void focusOpener('widths');
+              }}
+              data-take-widths>take W from the netlist</button
+            >{/if}
+          <button
+            type="button"
+            class="link"
+            data-opens="transistors"
+            onclick={() => (editing = 'transistors')}>+ transistor</button
+          >
+        </span>
       </h3>
       {#if rows.groups.length}
         <div class="row trow head" aria-hidden="true">
@@ -745,6 +775,12 @@
     font: var(--t-head);
     font-size: calc(0.8125rem * var(--text-scale));
     border-bottom: 1px solid var(--muted);
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--s-3);
   }
   h4 {
     margin: var(--s-3) 0 0;

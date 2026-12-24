@@ -287,9 +287,53 @@ describe('the parts of a circuit', () => {
     expect(countOf(small()).left).toEqual(['imposed/out']);
   });
 
-  it('ask for nothing at the nodes of a part that is not supported', () => {
-    const part = { name: 'X1', kind: 'unsupported', nodes: { a: 'out', b: 'gnd' } };
-    expect(countOf(small({ elements: [part] }))).toEqual(RIGHT);
+  it('ask for the voltage at the nodes of a part that is not supported, also at a supply', () => {
+    const load = { name: 'M2', type: 'p', d: 'out', g: 'in', s: 'vdd', b: 'vdd', L: 5e-7, W: 2e-6 };
+    const file = small({
+      transistors: [...small().transistors, load],
+      elements: [{ name: 'X1', kind: 'unsupported', nodes: { a: 'out', b: 'vdd', c: 'gnd' } }],
+    });
+    expect(countOf(file).left).toEqual(['imposed/out', 'imposed/vdd']);
+    expect(countOf({ ...file, imposed: { in: 0.6, out: 0.9, vdd: 1.8 } })).toEqual(RIGHT);
+  });
+
+  it('name a bias port without a source as one empty field, and never as one too many', () => {
+    const diode = { name: 'M1', type: 'n', d: 'ib', g: 'ib', s: 'gnd', b: 'gnd', L: 1e-6 };
+    const file = (over: object) =>
+      small({ ports: ['ib'], imposed: {}, transistors: [{ ...diode, gm_id: 12, ...over }] });
+    const { tooMany, left } = counted(file({ id: 1e-5 }));
+    expect(tooMany).toEqual([]);
+    expect(left).toMatchObject([
+      { at: { list: 'imposed', name: 'ib' }, givenBy: [{ name: 'M1' }] },
+    ]);
+  });
+
+  it('ask for nothing of the test bench of a block', () => {
+    const inner = (current: object) =>
+      small({
+        ports: ['ib'],
+        imposed: {},
+        params: [{ name: 'I_b', owner: 'choice', unit: 'A', ...current }],
+        elements: [
+          { name: 'Ib', kind: 'I', between: ['gnd', 'ib'], value: 'I_b', testbench: true },
+        ],
+        transistors: [
+          { name: 'M1', type: 'n', d: 'ib', g: 'ib', s: 'gnd', b: 'gnd', L: 1e-6, gm_id: 12 },
+        ],
+      });
+    const around = (current: object) =>
+      small({
+        ports: [],
+        imposed: {},
+        elements: [{ name: 'I1', kind: 'I', between: ['gnd', 'x'], value: 1e-5 }],
+        transistors: [],
+        blocks: [{ name: 'a', ref: 'bias', ports: { ib: 'x' } }],
+        sheets: [{ name: 'bias', sheet: inner(current) }],
+      });
+    expect(countOf(inner({})).left).toEqual(['params/I_b/value']);
+    const found = { value: 'find', range: { min: 1e-6, max: 1e-4 } };
+    expect(counted(inner(found)).choices).toBe(1);
+    for (const current of [{}, found]) expect(countOf(around(current))).toEqual(RIGHT);
   });
 
   it('ask in the sheet of a block for what only that sheet can state', () => {

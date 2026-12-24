@@ -2,6 +2,7 @@
 // opened, every node is named by one key, and every size is a number in SI units where the file and
 // the process determine it. What they do not determine is a question or a note, never a guess.
 
+import { onSpan } from '../sheet/axisreads';
 import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
 import { definitionOf, modelOf } from './parts';
 import { isTransistor } from './read';
@@ -24,6 +25,13 @@ const MAX_PARTS = 20000;
 
 /** The sizes that a transistor can have [m]. A length outside them was written in another unit. */
 const SIZE_RANGE = { L: [1e-9, 1e-3], W: [1e-9, 0.1] } as const;
+
+/** The unit [m] that puts the length `L` into the range of its table, where only one does. */
+function unitByTable(L?: number, lengths?: readonly [number, number]): number | undefined {
+  if (L === undefined || !lengths) return undefined;
+  const [unit, other] = [1, 1e-6].filter((u) => onSpan(L * u, lengths));
+  return other === undefined ? unit : undefined;
+}
 
 /** The parameters of a transistor whose meaning is the same in every process, the areas and distances
  *  that no size depends on included. */
@@ -158,6 +166,10 @@ export function spiceCircuit(
 
   const rootFrame = frameOf(root);
   const scale = file.scale === undefined ? 1 : reading(file.scale, rootFrame).value;
+  /** The transistors that have mult and no m, and those with a size that the process does not have, by
+   *  model. Each cause gives one note at the first line that has it. */
+  let copied: { st: Statement; parts: string[] } | undefined;
+  const impossible = new Map<string, { st: Statement; parts: Set<string>; example: string }>();
   /** The parameters, and the ports under a global name, that a note is already written for. */
   const strange = new Set<string>();
   const hidden = new Set<string>();
@@ -186,10 +198,7 @@ export function spiceCircuit(
 
     const mult = p.given.get('mult');
     if (mult !== undefined && !p.given.has('m') && reading(mult, frame).value !== 1)
-      note(
-        p,
-        `${full} has mult and no m, so it counts as one transistor. Write m for parallel copies.`,
-      );
+      (copied ??= { st: p, parts: [] }).parts.push(full);
     if (!stated && !spiceModelFacts(model))
       for (const k of p.given.keys())
         if (!COMMON.test(k) && !strange.has(k)) {
@@ -198,13 +207,13 @@ export function spiceCircuit(
         }
 
     // The unit of L and W: what the process or the designer says, otherwise metres times the scale
-    // option, unless the sizes are then impossible.
+    // option, unless the sizes are then impossible. The lengths of the table can tell it then.
     const over = (k: 'L' | 'W'): boolean =>
       written[k]?.value !== undefined && written[k].value * (scale ?? 1) > SIZE_RANGE[k][1];
     let unit = fact?.unit ?? scale;
     if (fact?.unit === undefined && (scale === undefined || over('L') || over('W'))) {
-      ask('unit', model, full, (written.L ?? written.W)?.text);
-      unit = undefined;
+      unit = unitByTable(written.L?.value, fact?.lengths);
+      if (unit === undefined) ask('unit', model, full, (written.L ?? written.W)?.text);
     }
     const size = (k: 'L' | 'W'): CircuitValue | undefined => {
       const v = written[k];
@@ -212,7 +221,10 @@ export function spiceCircuit(
       const metres = v.value * unit;
       if (metres >= SIZE_RANGE[k][0] && metres <= SIZE_RANGE[k][1])
         return { text: v.text, value: metres };
-      note(p, `${k} of ${full} is ${v.text}, and this process has no such size. Check its unit.`);
+      const key = model.toLowerCase();
+      const found = impossible.get(key) ?? { st: p, parts: new Set(), example: `${k}=${v.text}` };
+      impossible.set(key, found);
+      found.parts.add(full);
       return { text: v.text };
     };
     const L = size('L');
@@ -424,16 +436,19 @@ export function spiceCircuit(
             `${p.name} calls ${top.name} with another value of ${other[0]}. The sizes here use the value in ${top.name} itself.`,
           );
       }
+  if (copied) {
+    const { st, parts } = copied;
+    const [have, each] = parts.length > 1 ? ['have', 'each'] : ['has', 'it'];
+    const what = `${have} mult and no m, so ${each} is one transistor`;
+    note(st, `${listed(parts, 2)} ${what}. Write m for parallel copies.`);
+  }
+  for (const { st, parts, example } of impossible.values())
+    note(st, `${example} is no size of this process. Check the units of ${listed([...parts], 6)}.`);
   if (reader) {
-    const [first, second, ...more] = missing;
-    const list = !second
-      ? first
-      : more.length === 0
-        ? `${first} and ${second}`
-        : `${first}, ${second} and ${counted(more.length, 'other name')}`;
-    const fix = second ? 'Paste the lines that set them.' : 'Paste the line that sets it.';
+    const fix =
+      missing.size > 1 ? 'Paste the lines that set them.' : 'Paste the line that sets it.';
     const { line, text } = reader;
-    const reason = `The file gives no value for ${list}. ${fix}`;
+    const reason = `The file gives no value for ${listed([...missing], 2, 'other name')}. ${fix}`;
     out.notes.push({ line, text, reason, missing: [...missing] });
   }
   const names = new Set<string>();
@@ -448,6 +463,14 @@ export function spiceCircuit(
   out.unread.sort((a, b) => a.line - b.line);
   out.complete = !out.unread.length;
   return out;
+}
+
+/** Names as a list. Of more than `most` names it has the first ones and counts the others. */
+function listed(names: readonly string[], most: number, other = 'other'): string {
+  const shown =
+    names.length > most ? [...names.slice(0, most), counted(names.length - most, other)] : names;
+  const last = shown.at(-1)!;
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${last}` : last;
 }
 
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;

@@ -159,7 +159,18 @@
   import { arrowStep } from './tabkeys';
   import { tick, untrack, type ComponentProps } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { bindingModelName, describeBinding, deviceLabel, type Bench } from './families';
+  import {
+    bindingModelName,
+    describeBinding,
+    deviceLabel,
+    deviceOfModel,
+    listedBinding,
+    devicePdk,
+    modelFactsOf,
+    type Bench,
+  } from './families';
+  import type { Imported } from './netlistimport.svelte';
+  import Remarks from './Remarks.svelte';
   import { EMPTY_FILE, tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -238,6 +249,7 @@
   let {
     cfg: stored,
     file,
+    imported,
     sweep = '',
     sweep2 = '',
     restoreLost = undefined,
@@ -257,6 +269,8 @@
     cfg: SheetDoc;
     /** A sheet file. The panel then shows it, and `cfg` has nothing. */
     file?: sheetFile.FileSheet;
+    /** What came with a sheet from a netlist. */
+    imported?: Imported;
     sweep?: string;
     /** The second (×) sweep param: with `sweep` set too, the panel draws a 2-D feasibility map. */
     sweep2?: string;
@@ -316,7 +330,11 @@
   /** Evaluate the sheet as restored: the user's choice to drop the pieces it could not read, which
    *  replaces the stored copy like any edit. */
   const acceptRestore = (): void => onChange(stored);
-  const host = fileHost({ file: () => file, store: (changed) => onFile(changed) });
+  const host = fileHost({
+    file: () => file,
+    store: (changed) => onFile(changed),
+    made: () => imported,
+  });
   const rows = $derived(host.rows);
   const cfg = $derived<SheetDoc>(
     refusal ? REFUSED : file ? { ...REFUSED, title: file.title } : stored,
@@ -2958,11 +2976,10 @@
       const { doc } = boundBy(rrCut);
       return { title: cfg.title, doc, net: sizedNetlist(doc, result), table: spiceTable };
     },
-    // A loaded device of that name says what type it is.
+    // A loaded device of that name says what type it is, and its lengths tell the unit.
     (model) => {
-      const named = bench.devices.find((d) => d.device.toLowerCase() === model.toLowerCase());
-      const polarity = named?.conditions[0]?.meta.polarity?.device;
-      return polarity && { kind: 'mos', polarity };
+      const named = deviceOfModel(bench.devices, model, bench.primary && devicePdk(bench.primary));
+      return named && modelFactsOf(named);
     },
   );
   let netlistOpen = $state(false);
@@ -3529,6 +3546,9 @@
    *  sticky result column. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
+  /** The lines that were not read in the netlist that the sheet is from, and the notes on the others. */
+  const unreadLines = $derived(imported?.unread ?? []);
+  const netlistNotes = $derived(imported?.notes ?? []);
   const noteCount = $derived(
     rangeNotes.length +
       restatedWarnings.length +
@@ -3540,7 +3560,7 @@
   /** What each tab holds now, after its label: the swept values, whether a map or feasible ranges are
    *  being calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
-    const notes = noteCount;
+    const notes = noteCount + netlistNotes.length;
     return {
       design: '',
       sweep: map.running
@@ -3551,7 +3571,10 @@
             ? activeLabel
             : '',
       sensitivity: choices.finding ? 'running' : '',
-      details: notes ? `${notes} ${notes === 1 ? 'note' : 'notes'}` : '',
+      details: [
+        ...(unreadLines.length ? [`${unreadLines.length} not read`] : []),
+        ...(notes ? [`${notes} ${notes === 1 ? 'note' : 'notes'}`] : []),
+      ].join(', '),
     };
   });
   /** Opens the choice of the conditions, which the map follows. */
@@ -4362,12 +4385,13 @@
              into the doc that holds it. A block inside a live reference has none (authored is
              undefined there) — its entry belongs to the library sheet. -->
         {#if authored && (bench.options.length > 0 || authored.device)}
+          {@const bound = authored.device && listedBinding(authored.device, bench.deviceOf)}
           <span class="dsl" title={CONTROL_HELP.blockDevice}>device</span>
           <select
             class="dsel sel"
             aria-label="device of block {name}"
-            title={`${blockDeviceLabel(authored.device, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
-            value={authored.device ?? ''}
+            title={`${blockDeviceLabel(bound, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
+            value={bound ?? ''}
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
             <option value=""
@@ -4381,8 +4405,8 @@
                     ? `↳ ${primary?.device ?? 'active device'}`
                     : '↳ parent block’s device'}</option
             >
-            {#if authored.device && !bench.options.some((o) => o.binding === authored.device)}
-              <option value={authored.device}>{bindingOption(authored.device)}</option>
+            {#if bound && !bench.options.some((o) => o.binding === bound)}
+              <option value={bound}>{bindingOption(bound)}</option>
             {/if}
             {#each bench.options as o}<option value={o.binding}>{o.label}</option>{/each}
           </select>
@@ -5011,7 +5035,9 @@
       {#if rows}<FileDesign
           {host}
           {rows}
+          widths={imported?.widths}
           devices={bench.options}
+          deviceOf={bench.deviceOf}
           onGo={goToField}
           before={cornerControl}
         />{:else}
@@ -6152,6 +6178,27 @@
           </div>
         {/if}
       {/if}
+      {#if imported && unreadLines.length}
+        <div data-netlist-unread>
+          <div class="gh">
+            <span class="glabel">Not read</span><span class="x"
+              >· {unreadLines.length}
+              {unreadLines.length === 1 ? 'line' : 'lines'} of {imported.netlist}</span
+            >
+          </div>
+          <Remarks remarks={unreadLines} />
+        </div>
+      {/if}
+      {#if imported && netlistNotes.length}
+        <div data-netlist-notes>
+          <div class="gh">
+            <span class="glabel">{imported.netlist}</span><span class="x"
+              >· {netlistNotes.length} {netlistNotes.length === 1 ? 'note' : 'notes'}</span
+            >
+          </div>
+          <Remarks remarks={netlistNotes} />
+        </div>
+      {/if}
       <!-- Informational, and kept out of the warning list above: nothing went wrong — a range end
          reads a current the circuit as drawn moves there, or a device with no declared polarity is
          read as n-channel — and the verdict stands. -->
@@ -6269,6 +6316,10 @@
   .filetitle:hover,
   .filetitle:focus {
     border-color: var(--field-edge);
+  }
+  /* The row above clips what stands outside it. */
+  .filetitle:focus-visible {
+    outline-offset: -2px;
   }
   /* The picker is as wide as the sheet it shows, so a long title is never cut. */
   .stitle select.rm {

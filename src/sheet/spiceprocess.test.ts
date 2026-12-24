@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   channelInName,
+  processOfModel,
   sameSpiceTransistor,
   spiceModelFacts,
   spiceProcessCard,
@@ -145,6 +146,11 @@ describe('the channel type in the name of a model', () => {
   ])('is %s', (type, names) => {
     for (const name of names.split(' ')) expect([name, channelInName(name)]).toEqual([name, type]);
   });
+});
+
+it('names the process that a transistor belongs to', () => {
+  const names = ['sky130_fd_pr__nfet_01v8_lvt', 'pmos_3p3', 'nch', 'sky130_fd_pr__cap_mim_m3_1'];
+  expect(names.map(processOfModel)).toEqual(['sky130', 'gf180mcu', undefined, undefined]);
 });
 
 describe('two names of transistors', () => {

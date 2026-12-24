@@ -72,6 +72,14 @@ describe('the word for a part outside the circuit', () => {
     });
   });
 
+  it('is a load current at the output of a cascode stage that drives its own input', () => {
+    const file = ota([part('IL', 'I', 'out', 'gnd')], n('M6', 'out', 'vb', 'y'));
+    const buffer = file.transistors!.map((t) =>
+      t.name === 'M2' ? n('M2', 'y', 'out', 'tail') : t,
+    );
+    expect(wordsOf({ ...file, transistors: buffer })).toMatchObject({ IL: 'load current' });
+  });
+
   it('is a reference only where the output carries a load current and comes back', () => {
     const load = part('IL', 'I', 'out', 'gnd');
     expect(wordsOf(ota([load]))).toMatchObject({ inp: 'input', inn: 'input', IL: 'load current' });
