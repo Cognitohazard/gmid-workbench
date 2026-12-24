@@ -10,6 +10,7 @@
 //
 // Pure; zero DOM.
 
+import { grouped, isSupply, matchesOf } from '@gmid/circuit-drawing';
 import { amount, over, same, times } from '../../netlist/amount';
 import { isGlobalNode, keyOf, spiceCircuit } from '../../netlist/circuit';
 import { definitionOf } from '../../netlist/parts';
@@ -27,8 +28,6 @@ import type {
   SpiceFile,
   Statement,
 } from '../../netlist/types';
-import { isSupply } from '../flat';
-import { grouped, matchesOf } from '../matched';
 import { unionFind } from '../nodes';
 import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
 import { GROUND, TERMINALS } from '../types';
