@@ -20,7 +20,7 @@
   }
 </script>
 
-<main><FileDesign {host} rows={host.rows!} {valueFor} {resultFor} {onGo} /></main>
+<main><FileDesign {host} rows={host.rows!} devices={[]} {valueFor} {resultFor} {onGo} /></main>
 
 <style>
   main {

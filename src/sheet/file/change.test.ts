@@ -15,7 +15,7 @@ import {
   type Change,
 } from './change';
 import { EXAMPLES, example, numbersFrom } from './file.fixtures';
-import type { FileParam, FileSheet } from './form';
+import type { FileParam, FileSheet, FileSized } from './form';
 import { readSheet } from './read';
 import type { EntryPath } from './text';
 import { writeSheet } from './write';
@@ -188,17 +188,93 @@ describe('typing a value', () => {
     expect(made(typeValue(named, ['transistors', 0, 'L'], 'L_M2')).params).toEqual(named.params);
   });
 
+  it('removes a statement that is cleared, with its number', () => {
+    const file = ota();
+    const cleared = made(typeValue(file, ['transistors', 1, 'gm_id'], ''));
+    // A range, a label or a note doesn't keep the number, because it would be one that is still to set.
+    expect(cleared.params).toEqual(file.params!.filter((p) => p.name !== 'gm_id_in'));
+    const { gm_id: _, ...rest } = file.transistors![1] as FileSized;
+    expect(cleared.transistors![1]).toEqual(rest);
+    // A number that another transistor reads stays, under the name of that field.
+    const one = made(typeValue(two, ['transistors', 0, 'L'], '1u'));
+    const tied = made(typeValue(one, ['transistors', 1, 'L'], 'L_M1'));
+    const other = made(typeValue(tied, ['transistors', 0, 'L'], ''));
+    expect(other.transistors).toEqual([M1, { ...two.transistors![1], L: 'L_M2' }]);
+    expect(other.params).toEqual([{ name: 'L_M2', owner: 'choice', value: 1e-6, unit: 'm' }]);
+    const noted = sheet({
+      params: [{ name: 'V_out', owner: 'spec', value: 0.9, unit: 'V', note: 'mid' }],
+      required: { 'V(out)': 'V_out' },
+    });
+    expect(made(typeValue(noted, ['required', 'V(out)'], ''))).toEqual(sheet({}));
+  });
+
+  it('writes the mark for a value that the tool finds in place of the number', () => {
+    const marked = made(typeValue(two, gmId, ' find '));
+    expect(marked.transistors).toEqual([{ ...M1, gm_id: 'gm_id_M1' }, two.transistors![1]]);
+    expect(marked.params).toEqual([
+      { name: 'gm_id_M1', owner: 'choice', value: 'find', unit: '1/V' },
+    ]);
+    expect(made(typeValue(marked, gmId, '12')).params).toMatchObject([{ value: 12 }]);
+    expect(made(typeValue(marked, ['params', 0, 'value'], '')).params).toEqual([
+      { name: 'gm_id_M1', owner: 'choice', unit: '1/V' },
+    ]);
+    expect(writeSheet(made(typeValue(marked, gmId, '')))).toBe(writeSheet(two));
+    // A value that has a name keeps its range and its label.
+    const ranged = made(typeValue(ota(), ['transistors', 1, 'gm_id'], 'find'));
+    expect(ranged.transistors).toEqual(ota().transistors);
+    expect(linesBeside(writeSheet(ranged), writeSheet(ota()))).toEqual([
+      '    { "name": "gm_id_in", "label": "gm/ID of in", "owner": "choice", "value": "find", "unit": "S/A", "range": { "min": 6, "max": 18 } },',
+    ]);
+    const load = sheet({
+      elements: [{ ...R1, between: ['out', 'vdd'], value: 'R1' }],
+      equations: [{ name: 'R1', expr: 'V_ref/I_div', unit: 'ohm' }],
+    });
+    const R = made(typeValue(load, ['elements', 0, 'value'], 'find'));
+    expect(R).toEqual({
+      ...sheet({ elements: load.elements }),
+      params: [{ name: 'R1', owner: 'choice', value: 'find', unit: 'ohm' }],
+    });
+    // An equation sets a value that is marked, as it sets an empty one, and so does a number.
+    expect(made(typeEquation(R, 'R1 = V_ref/I_div')).params).toBeUndefined();
+    expect(made(typeEquation(R, 'R1 = 10k')).params).toMatchObject([{ value: 1e4 }]);
+  });
+
+  it('writes the mark at a node that is fed from outside in place of its voltage', () => {
+    const file = sheet({ ports: ['in'], transistors: [M1] });
+    const at = ['imposed', 'in'];
+    const marked = made(typeValue(file, at, 'find'));
+    expect(marked).toEqual({ ...file, imposed: { in: 'find' } });
+    const typed = made(typeValue(marked, at, '0.6'));
+    expect(typed.imposed).toEqual({ in: 'V_in' });
+    expect(made(typeValue(typed, at, 'find'))).toEqual(marked);
+    expect(writeSheet(made(typeValue(marked, at, '')))).toBe(writeSheet(file));
+    expect(made(rename(marked, 'node', 'in', 'vinp')).imposed).toEqual({ vinp: 'find' });
+  });
+
+  it('refuses the mark where the number is not a choice of the designer', () => {
+    const only = 'find stands only as the value of a choice or as the voltage of a node.';
+    const file = made(typeRequirement(made(typeValue(two, ['imposed', 'in'], '0.6')), 'A0 >= 40'));
+    const equation = made(typeEquation(file, 'A0 = 2*3'));
+    for (const change of [
+      typeValue(file, ['params', 0, 'value'], 'find'),
+      typeValue(file, ['checks', 0, 'rhs'], 'find'),
+      typeValue(file, ['required', 'V(out)'], 'find'),
+      typeRequirement(file, 'A1 >= find'),
+      typeEquation(file, 'A1 = 2*find'),
+      typeValue(equation, ['equations', 0, 'expr'], 'find'),
+    ])
+      expect(refused(change)).toBe(only);
+    expect(refused(rename(file, 'value', 'V_in', 'find'))).toBe(
+      "find marks a value that the tool finds, so it can't be a name.",
+    );
+  });
+
   it('keeps a number with a range, a label or a note', () => {
     const file = ota();
     const field = ['transistors', 1, 'gm_id'];
     const typed = made(typeValue(file, field, '14'));
     expect(linesBeside(writeSheet(typed), writeSheet(file))).toEqual([
       '    { "name": "gm_id_in", "label": "gm/ID of in", "owner": "choice", "value": 14, "unit": "S/A", "range": { "min": 6, "max": 18 } },',
-    ]);
-    const open = made(typeValue(file, field, ''));
-    expect(open.transistors).toEqual(file.transistors);
-    expect(linesBeside(writeSheet(open), writeSheet(file))).toEqual([
-      '    { "name": "gm_id_in", "label": "gm/ID of in", "owner": "choice", "unit": "S/A", "range": { "min": 6, "max": 18 } },',
     ]);
     expect(refused(typeValue(file, field, '2*gm_id_ld'))).toBe(
       'gm_id_in has a range, so it takes a number. Remove the range first.',
@@ -292,16 +368,20 @@ describe('typing a value', () => {
     expect(made(typeValue(alone, ['params', 1, 'value'], '')).params).toEqual([file.params![0]]);
   });
 
-  it('drops the value that was found when another one is typed', () => {
-    const found = { value: 13, for: 'x' };
+  it('drops the values that were found when another one is typed', () => {
     const file = sheet({
-      params: [{ name: 'gm_id_M1', owner: 'choice', value: 13, unit: 'S/A', found }],
+      params: [{ name: 'gm_id_M1', owner: 'choice', value: 'find', unit: 'S/A' }],
       transistors: [{ ...M1, gm_id: 'gm_id_M1' }],
+      found: { for: 'x', values: { gm_id_M1: 13, 'V(in)': 0.6 } },
     });
     for (const path of [gmId, ['params', 0, 'value']])
-      expect(made(typeValue(file, path, '14')).params).toEqual([
-        { name: 'gm_id_M1', owner: 'choice', value: 14, unit: 'S/A' },
-      ]);
+      expect(made(typeValue(file, path, '14'))).toEqual({
+        ...sheet({ transistors: file.transistors }),
+        params: [{ name: 'gm_id_M1', owner: 'choice', value: 14, unit: 'S/A' }],
+      });
+    // They follow a new name.
+    const renamed = made(rename(made(rename(file, 'part', 'M1', 'M5')), 'node', 'in', 'vinp'));
+    expect(renamed.found!.values).toEqual({ gm_id_M5: 13, 'V(vinp)': 0.6 });
   });
 
   it('takes the headroom as a voltage, and the text of an equation as it is', () => {

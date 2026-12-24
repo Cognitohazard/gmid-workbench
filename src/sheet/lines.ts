@@ -105,8 +105,8 @@ export interface LinedBlock extends Omit<SheetBlock, 'doc'> {
 export interface LinedVar extends SheetVar {
   /** What gives a value that is no number. */
   readonly expr?: string;
-  /** Whether a sheet file states no value for it. */
-  readonly open?: true;
+  /** What a sheet file says in place of a value: nothing yet, or that the tool finds it. */
+  readonly open?: 'empty' | 'find';
 }
 
 /** A part of the circuit that no table and no law here describes. Its nodes are known, and its currents
@@ -122,6 +122,8 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   params: LinedVar[];
   readonly transistors: readonly TransistorLine[];
   readonly blocks: readonly LinedBlock[];
+  /** The nodes that are fed from outside, at a voltage that the tool finds. */
+  readonly toFind?: readonly string[];
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];

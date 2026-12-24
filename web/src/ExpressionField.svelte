@@ -68,13 +68,9 @@
     };
   } = $props();
 
-  /** The room between the list and the edge of the window, in px. */
-  const EDGE = 8;
-
   const id = $props.id();
   let input = $state<HTMLInputElement>();
   let marks = $state<HTMLElement>();
-  let list = $state<HTMLUListElement>();
   // svelte-ignore state_referenced_locally
   let text = $state(value);
   let offer = $state.raw<Completions>();
@@ -190,7 +186,6 @@
       e.preventDefault();
       const n = open.names.length;
       chosen = (chosen + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
-      list?.children[chosen]?.scrollIntoView({ block: 'nearest' });
     } else if (open && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
       const name = open.names[chosen];
       // A quantity that is typed in full needs no completion, so the key does what it does without a
@@ -237,18 +232,15 @@
     if (marks && input) marks.scrollLeft = input.scrollLeft;
   }
 
-  // Puts the list under the start of the word, or as near to it as the window allows.
-  $effect(() => {
-    if (!offer || !list || !input) return;
-    const field = input.getBoundingClientRect();
+  /** Where the character at `at` stands, in px from the left edge of the field. */
+  function placeOf(at: number): number {
+    if (!input) return 0;
     const style = getComputedStyle(input);
     const pen = document.createElement('canvas').getContext('2d');
     if (pen) pen.font = style.font;
-    const before = pen?.measureText(text.slice(0, offer.span.from)).width ?? 0;
-    const word = field.left + parseFloat(style.paddingLeft) + before - input.scrollLeft;
-    const room = document.documentElement.clientWidth - list.offsetWidth - EDGE;
-    list.style.left = `${Math.max(EDGE, Math.min(word, room)) - field.left}px`;
-  });
+    const before = pen?.measureText(text.slice(0, at)).width ?? 0;
+    return parseFloat(style.paddingLeft) + before - input.scrollLeft;
+  }
 
   function focusFirst(el: HTMLInputElement): void {
     if (!grabFocus) return;
@@ -309,7 +301,7 @@
       label="names"
       offers={offer.names.map(offerOf)}
       {chosen}
-      bind:list
+      start={placeOf(offer.span.from)}
       onPick={complete}
     />
   {/if}

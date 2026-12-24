@@ -15,14 +15,18 @@
     file,
     rows,
     field,
+    under,
     below,
     valueFor,
     onChange,
   }: {
     file: sheetFile.FileSheet;
     rows: FileRows;
-    /** Shows a field of the file, and the message that stands at a field or a row. */
+    /** Shows a field of the file. */
     field: Snippet<[FieldView]>;
+    /** Shows what stands under the row of a field: its range and its messages. */
+    under: Snippet<[FieldView]>;
+    /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
     valueFor: ValueFor;
     /** Makes a change, or gives the reason why it is refused. */
@@ -148,7 +152,7 @@
       <div class="row" data-row={idOf(view.path.slice(0, 2))}>
         <span class="other">{@html view.labelHtml}</span>
         {@render field(view)}
-        {@render below(view.id)}
+        {@render under(view)}
       </div>
     {/each}
   {/if}

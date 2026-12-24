@@ -9,6 +9,8 @@
     readonly detail?: string;
     /** Whether that place is hatched, because the design has no value there yet. */
     readonly isOpen?: boolean;
+    /** Whether a line separates it from the entry before it. */
+    readonly isApart?: boolean;
   }
 </script>
 
@@ -21,7 +23,7 @@
     offers,
     chosen,
     headingHtml,
-    list = $bindable(),
+    start = 0,
     onPick,
   }: {
     /** The id of the list. The entry `i` has `id-i`, for the field to name the chosen one. */
@@ -29,19 +31,51 @@
     label: string;
     offers: readonly Offer[];
     chosen: number;
+    /** The sentence that the entries finish. Each of them then reads as a link. */
     headingHtml?: string;
-    list?: HTMLUListElement;
+    /** Where the list starts, in px from the left edge of the field. */
+    start?: number;
     onPick: (key: string) => void;
   } = $props();
+
+  /** The room between the list and the edge of the window, in px. */
+  const EDGE = 16;
+
+  let list = $state<HTMLUListElement>();
+
+  // Keeps the list inside the window.
+  $effect(() => {
+    void offers;
+    const field = list?.parentElement?.getBoundingClientRect();
+    if (!list || !field) return;
+    const room = document.documentElement.clientWidth - list.offsetWidth - EDGE;
+    list.style.left = `${Math.max(EDGE, Math.min(field.left + start, room)) - field.left}px`;
+  });
+
+  // Keeps the chosen entry in view, and scrolls only the list.
+  $effect(() => {
+    const entry = list?.querySelector<HTMLElement>(`[id="${id}-${chosen}"]`);
+    if (!list || !entry) return;
+    const { offsetTop: top, offsetHeight: height } = entry;
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + height - list.clientHeight));
+  });
 </script>
 
-<ul class="offers" {id} role="listbox" aria-label={label} bind:this={list}>
+<ul
+  class="offers"
+  class:links={headingHtml}
+  {id}
+  role="listbox"
+  aria-label={label}
+  bind:this={list}
+>
   {#if headingHtml}<li class="heading" role="presentation">{@html headingHtml}</li>{/if}
-  {#each offers as { key, nameHtml, meaningHtml, detail, isOpen }, i (key)}
+  {#each offers as { key, nameHtml, meaningHtml, detail, isOpen, isApart }, i (key)}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <li
       id="{id}-{i}"
       role="option"
+      class:apart={isApart}
       aria-selected={i === chosen}
       data-offer={key}
       onpointerdown={(e) => e.preventDefault()}
@@ -66,7 +100,7 @@
     grid-template-columns: max-content auto max-content;
     box-sizing: border-box;
     width: max-content;
-    max-width: calc(100vw - 1rem);
+    max-width: calc(100vw - 2rem);
     max-height: 16rem;
     margin: 0;
     padding: var(--s-1) 0;
@@ -98,6 +132,13 @@
     font: var(--t-row);
     background: none;
     cursor: default;
+  }
+  .apart {
+    margin-top: var(--s-1);
+    border-top: 1px solid var(--rule);
+  }
+  .links .name {
+    color: var(--accent);
   }
   .meaning {
     font: var(--t-row);

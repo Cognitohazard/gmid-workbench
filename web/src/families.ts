@@ -28,12 +28,20 @@ import { TEMP_DIMENSION, dimensionRefusal } from './importscreen';
  * device the active table belongs to, the menu a composed child picks from, a token that
  * changes whenever any of it does, and the one control that changes a designation.
  */
+/** A loaded device as a menu offers it. */
+export interface DeviceOption {
+  readonly binding: string;
+  readonly label: string;
+  /** The channel type that its tables declare. */
+  readonly type?: 'n' | 'p';
+}
+
 export interface Bench {
   readonly devices: readonly CharacterizedDevice[];
   readonly deviceOf: DeviceLookup;
   /** The device of the active table — the primary of every sheet panel on the dashboard. */
   readonly primary: CharacterizedDevice | undefined;
-  readonly options: readonly { binding: string; label: string }[];
+  readonly options: readonly DeviceOption[];
   readonly revision: string;
   readonly designate: (deviceUid: string, uid: string) => void;
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
@@ -145,15 +153,17 @@ export function deviceLabel(f: CharacterizedDevice): string {
  *  a `#n` suffix where two devices would otherwise read the same — two undeclared-namespace
  *  processes shipping one device name. Built where the labels are, so a menu can never show a
  *  duplicate the labelling knew how to tell apart. */
-export function deviceOptions(
-  devices: readonly CharacterizedDevice[],
-): { binding: string; label: string }[] {
+export function deviceOptions(devices: readonly CharacterizedDevice[]): DeviceOption[] {
   const seen = new Map<string, number>();
   return devices.map((f) => {
     const label = deviceLabel(f);
     const n = (seen.get(label) ?? 0) + 1;
     seen.set(label, n);
-    return { binding: deviceBinding(f), label: n > 1 ? `${label} #${n}` : label };
+    return {
+      binding: deviceBinding(f),
+      label: n > 1 ? `${label} #${n}` : label,
+      type: channelOf(f),
+    };
   });
 }
 

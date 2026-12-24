@@ -19,6 +19,7 @@
     file,
     rows,
     field,
+    under,
     below,
     valueFor,
     resultFor,
@@ -27,8 +28,11 @@
   }: {
     file: sheetFile.FileSheet;
     rows: FileRows;
-    /** Shows a field of the file, and the message that stands at a field or a row. */
+    /** Shows a field of the file. */
     field: Snippet<[FieldView]>;
+    /** Shows what stands under the row of a field: its range and its messages. */
+    under: Snippet<[FieldView]>;
+    /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
     valueFor: ValueFor;
     /** What the calculation gives for a requirement, or undefined while there is none. */
@@ -156,7 +160,7 @@
             >worst {@html result.worst.marginHtml} at {@html result.worst.whereHtml}</span
           >
         {/if}
-        {@render below(row.field.id)}
+        {@render under(row.field)}
         {#if row.field.id !== id}{@render below(id)}{/if}
       </div>
     {/if}

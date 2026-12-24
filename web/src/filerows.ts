@@ -6,7 +6,7 @@
 // missing. A text whose name ends in `Html` is safe for {@html}, and every other one is plain.
 
 import { GROUND, andList, nodeVoltageName, sheetFile, shownUnit } from '@gmid/mostab-core';
-import { fieldText, unitText } from './eng';
+import { fieldText, unitText, valueText } from './eng';
 import { escapeHtml, qLabel } from './labels';
 
 const { QUANTITIES, at, entryOf, fieldAt, listOf, ownName, pathOf, readsOf, unitsIn } = sheetFile;
@@ -15,10 +15,12 @@ type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
 type Place = sheetFile.StatementPlace;
 type Change = sheetFile.Change;
+type StatementCount = sheetFile.StatementCount;
+type LeftToSet = StatementCount['left'][number];
 type AnyTransistor = Partial<sheetFile.FileSized & sheetFile.FilePlaced>;
 type AnyElement = Partial<
   Omit<sheetFile.FileElement, 'kind'> & Omit<sheetFile.FileUnsupported, 'kind'>
->;
+> & { readonly kind?: unknown };
 
 /** A path of the file as one text. The element of a field or a row has it, so a link can go there. */
 export const idOf = (path: Path): string => path.join('.');
@@ -54,6 +56,13 @@ export interface FieldView {
   readonly state: FieldState;
   readonly text: string;
   readonly unit: string;
+  /** The number with its unit, as a sentence has it. Absent for an expression. */
+  readonly number?: string;
+  /** Whether the count misses it. An empty field that the designer opened is not left to set, and
+   *  neither is one that nothing needs. */
+  readonly isLeft: boolean;
+  /** Between which values the tool looks for one that it finds. */
+  readonly range?: { readonly min: FieldView; readonly max: FieldView };
 }
 
 /** A message at a field, and the buttons that correct it. */
@@ -62,25 +71,43 @@ export interface Message {
   readonly fixes: readonly { readonly html: string; readonly change: () => Change }[];
 }
 
+/** Where the file keeps the number that the field at `path` reads by its name. */
+function valueOf(file: FileSheet, path: Path): Path | undefined {
+  const definition = entryOf(file, 'value', at(file, path));
+  return definition && [...definition, 'value'];
+}
+
+/** The id of a place that the count names. The sheet of a block has no fields here. */
+const idAt = (file: FileSheet, place: Place): string =>
+  place.sheet ? '' : idOf(pathOf(file, place) ?? []);
+
 /** The fields of a sheet file on the screen, and which of them shows a place of the file. */
 class Fields {
   private readonly shown = new Map<string, FieldView>();
+  private readonly missing: ReadonlySet<string>;
 
-  constructor(private readonly file: FileSheet) {}
+  constructor(
+    private readonly file: FileSheet,
+    missing: readonly Place[] = [],
+  ) {
+    this.missing = new Set(missing.map((place) => idAt(file, place)));
+  }
 
   /** The field for the place at `path`, with the text and the unit that the file has there. A number
-   *  that has a name in the file is shown as the number. */
-  add(path: Path, labelHtml: string): FieldView {
+   *  that has a name in the file is shown as the number. The field can take the place of the one at
+   *  `missing`, which the count names. */
+  add(path: Path, labelHtml: string, missing: Path = path): FieldView {
     const { file } = this;
     const said = at(file, path);
     const field = fieldAt(file, path);
     const definition = field && entryOf(file, 'value', said);
     const isOwn = definition !== undefined && ownName(file, path, field!) !== undefined;
     const key = definition?.[0] === 'equations' ? 'expr' : 'value';
-    const isNumber = definition !== undefined && key === 'value';
-    const held = isNumber || isOwn ? at(file, [...definition!, key]) : said;
+    const value = definition && [...definition, key];
+    const isNumber = value !== undefined && key === 'value';
+    const held = isNumber || isOwn ? at(file, value!) : said;
     const units = isNumber
-      ? unitsIn(at(file, definition))
+      ? unitsIn(at(file, definition!))
       : (field ?? sheetFile.unitsOfNumber(file, path) ?? {});
     const text =
       typeof held === 'number'
@@ -88,16 +115,33 @@ class Fields {
         : typeof held === 'string'
           ? held
           : '';
+    const state = stateOf(text);
+    const isMissing = [missing, value].some((place) => place && this.missing.has(idOf(place)));
+    // The tool looks for a length, a gm/ID or a voltage in the whole range that it can have. The count
+    // misses the range of another value.
+    const param = path[0] === 'params' ? path.slice(0, 2) : definition;
+    const range = param && state === 'find' ? [...param, 'range'] : undefined;
+    const end = (key: 'min' | 'max', word: string): FieldView => ({
+      ...this.add([...range!, key], `${word} ${labelHtml}`),
+      isLeft: isMissing,
+    });
     const view: FieldView = {
       path,
       id: idOf(path),
       labelHtml,
-      state: stateOf(text),
+      state,
       text,
       unit: shownUnit(units.unit, units.displayUnit),
+      number: typeof held === 'number' ? valueText(held, units.unit, units.displayUnit) : undefined,
+      isLeft: isMissing && state === 'empty',
+      range:
+        range && (isMissing || at(file, range) !== undefined)
+          ? { min: end('min', 'Lowest'), max: end('max', 'Highest') }
+          : undefined,
     };
     this.shown.set(view.id, view);
-    if (isNumber) this.show([...definition, 'value'], view, isOwn);
+    if (missing !== path) this.show(missing, view);
+    if (isNumber) this.show(value, view, isOwn);
     return view;
   }
 
@@ -110,7 +154,11 @@ class Fields {
 
   /** The field that shows the place at `path`. */
   at(path: Path | undefined): FieldView | undefined {
-    return path && this.shown.get(idOf(path));
+    return path && this.byId(idOf(path));
+  }
+
+  byId(id: string): FieldView | undefined {
+    return this.shown.get(id);
   }
 }
 
@@ -264,6 +312,29 @@ export interface FileRows {
   readonly toCorrect: readonly Item[];
   /** The message at each field or row, by its id. */
   readonly messages: ReadonlyMap<string, Message>;
+  /** What stands in grey under a field, by its id. */
+  readonly notes: ReadonlyMap<string, Note>;
+  /** What can be done about an empty field. */
+  readonly offersAt: (view: FieldView) => FieldOffers | undefined;
+}
+
+/** A few words under a field, such as "V(out) sets it", where `by` leads to V(out). */
+export interface Note {
+  readonly by?: Item;
+  readonly says: string;
+}
+
+/** One entry of the list under an empty field. */
+export interface FieldOffer {
+  readonly nameHtml: string;
+  readonly meaningHtml?: string;
+  /** The field where the designer types instead, while the tool finds the empty one. */
+  readonly instead?: Path;
+}
+
+export interface FieldOffers {
+  readonly headingHtml: string;
+  readonly offers: readonly FieldOffer[];
 }
 
 /** What the designer opened and has not typed in yet. No file has it. */
@@ -272,6 +343,13 @@ export interface Opened {
   readonly quantities?: ReadonlyMap<string, string>;
   /** The ids of the places whose fields are opened, such as the voltage of a node or a range. */
   readonly places?: ReadonlySet<string>;
+  /** The fields that got `find` from their list, each with the field where the designer types instead. */
+  readonly turns?: readonly Turn[];
+}
+
+export interface Turn {
+  readonly from: Path;
+  readonly to: Path;
 }
 
 /** What the rows come from: a sheet file with the lines, the findings and the count of it. */
@@ -279,7 +357,7 @@ export interface CountedFile {
   readonly file: FileSheet;
   readonly lines: sheetFile.LinedSheet;
   readonly findings: readonly sheetFile.FileFinding[];
-  readonly count: sheetFile.StatementCount;
+  readonly count: StatementCount;
 }
 
 const TERMINALS = { d: 'drain', g: 'gate', s: 'source', b: 'body' } as const;
@@ -302,22 +380,33 @@ function nodesInside(file: FileSheet): string[] {
     ...listOf(file, 'blocks').flatMap((b) => Object.values(b.ports ?? {})),
   ];
   const isInside = new Set(inside);
-  return [...new Set([...(file.ports ?? []).filter((p) => isInside.has(p)), ...inside])].filter(
+  const ports = Array.isArray(file.ports) ? file.ports : [];
+  return [...new Set([...ports.filter((p) => isInside.has(p)), ...inside])].filter(
     (node): node is string => typeof node === 'string' && node !== GROUND,
   );
 }
 
+/** Whether an element is a part with a value between two nodes. Another one has no field: a part that
+ *  the tool can't calculate, or one that is wrong in the file. */
+const isPart = (e: AnyElement): e is sheetFile.FileElement =>
+  ['R', 'C', 'I', 'V'].includes(String(e.kind)) &&
+  Array.isArray(e.between) &&
+  e.between.length === 2 &&
+  e.between.every((node) => typeof node === 'string');
+
 /** The rows of a sheet file. */
 export function fileRows(
   { file, lines, findings, count }: CountedFile,
-  { quantities, places }: Opened = {},
+  { quantities, places, turns }: Opened = {},
 ): FileRows {
-  const fields = new Fields(file);
-  const missing = [...count.left.map((l) => l.at), ...count.noRange];
+  const left = withTurns(file, count.left, turns);
+  const missing = left.map((l) => l.at);
+  const allMissing = [...missing, ...count.noRange];
+  const fields = new Fields(file, allMissing);
   const isShown = (path: Path): boolean =>
     at(file, path) !== undefined ||
     !!places?.has(idOf(path)) ||
-    missing.some((p) => !p.sheet && idOf(pathOf(file, p) ?? []) === idOf(path));
+    missing.some((p) => idAt(file, p) === idOf(path));
 
   const groups = sheetFile.tiedGroups(file).map(({ members, kind }): TransistorGroup => ({
     kind,
@@ -327,10 +416,10 @@ export function fileRows(
   const nodes = nodeRows(file, lines, fields, outside, isShown);
 
   const components = (listOf(file, 'elements') as AnyElement[]).flatMap((e, i): ComponentRow[] => {
-    if (e.testbench) return [];
+    if (e.testbench && isPart(e)) return [];
     const [path, name] = [['elements', i], String(e.name)];
     return [
-      e.between
+      isPart(e)
         ? {
             path,
             name,
@@ -341,7 +430,7 @@ export function fileRows(
             path,
             name,
             between: Object.values(e.nodes ?? {})
-              .map(nodeName)
+              .map((node) => nodeName(String(node)))
               .join(', '),
           },
     ];
@@ -372,7 +461,9 @@ export function fileRows(
   const equations = equationRows(file, reader);
   const requirements = requirementRows(file, fields, reader, equations);
   const values = listOf(file, 'params').flatMap(({ name }, i) =>
-    fields.at(['params', i, 'value']) ? [] : [fields.add(['params', i, 'value'], qLabel(name!))],
+    fields.at(['params', i, 'value'])
+      ? []
+      : [fields.add(['params', i, 'value'], qLabel(String(name)))],
   );
   const lineItem = ({ id, name }: EquationRow): Item => ({ nameHtml: qLabel(name), to: id });
   const { toCorrect, messages } = corrections(file, fields, findings, count);
@@ -388,9 +479,10 @@ export function fileRows(
     equations,
     values,
     left: distinct([
-      ...missing.map((place) => itemOf(file, fields, place)),
+      ...allMissing.map((place) => itemToSet(file, fields, place)),
       ...equations.filter((row) => !row.equation).map(lineItem),
     ]),
+    notes: notesOf(file, fields, count, outside, places),
     toCorrect: [
       ...toCorrect,
       ...requirements
@@ -399,6 +491,10 @@ export function fileRows(
       ...equations.filter((row) => row.isWrong).map(lineItem),
     ],
     messages,
+    offersAt(view) {
+      const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
+      return at && offersFor(file, fields, view, at);
+    },
   };
 }
 
@@ -423,8 +519,8 @@ function transistorRow(
       ? [key!]
       : [],
   );
-  const field = (q: string): FieldView =>
-    fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`);
+  const field = (q: string, instead = q): FieldView =>
+    fields.add([...path, q], `${qLabel(q)} of ${escapeHtml(name)}`, [...path, instead]);
   // A picked quantity takes the place of the one that the count names.
   const picked = quantities?.get(name);
   const isPicked = picked !== undefined && !stated.includes(picked);
@@ -432,8 +528,10 @@ function transistorRow(
   const shown = new Set([...(isPicked ? [picked, ...open.slice(1)] : open), ...opened]);
   const setBy = [...new Set([...stated, ...shown])]
     .filter((q) => q !== 'L' && !(q === 'W' && width))
-    .map((quantity) => ({ quantity, field: field(quantity) }));
-  if (isPicked && open.length) fields.show([...path, open[0]], fields.at([...path, picked])!);
+    .map((quantity) => ({
+      quantity,
+      field: field(quantity, quantity === picked && isPicked ? open[0] : quantity),
+    }));
   return {
     index,
     path,
@@ -461,7 +559,7 @@ function widthOf(
   return {
     of,
     canScale,
-    factor: { path, id: idOf(path), labelHtml, state: 'typed', text, unit: '' },
+    factor: { path, id: idOf(path), labelHtml, state: 'typed', text, unit: '', isLeft: false },
   };
 }
 
@@ -516,19 +614,13 @@ function outsideRows(
   const imposed = new Set([
     ...Object.keys(file.imposed ?? {}),
     ...missing.flatMap((p) => (!p.sheet && p.list === 'imposed' ? [p.name] : [])),
+    ...nodesInside(file).filter((node) => places?.has(idOf(['imposed', node]))),
   ]);
   return [
     ...[...imposed].map((node) => row(['imposed', node], words.ofVoltage(node), [node, GROUND])),
     ...(listOf(file, 'elements') as AnyElement[]).flatMap((e, i) =>
-      e.testbench && e.between
-        ? [
-            row(
-              ['elements', i, 'value'],
-              words.ofElement(e as sheetFile.FileElement),
-              e.between,
-              String(e.name),
-            ),
-          ]
+      e.testbench && isPart(e)
+        ? [row(['elements', i, 'value'], words.ofElement(e), e.between, String(e.name))]
         : [],
     ),
   ];
@@ -667,7 +759,7 @@ function requirementRows(
     ...listOf(file, 'checks').map((check, i): RequirementRow => {
       const path = ['checks', i];
       const [lhs, op] = [String(check.lhs), String(check.op)];
-      const nameHtml = check.label ? escapeHtml(check.label) : nameOf(lhs);
+      const nameHtml = escapeHtml(String(check.label ?? '')) || nameOf(lhs);
       return {
         path,
         nameHtml,
@@ -723,7 +815,8 @@ function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
   return { nameHtml: field?.labelHtml ?? qLabel(name), to };
 }
 
-const inWords = ({ quantityHtml, nameHtml }: Item): string =>
+/** An item in words, such as "gm/ID of M1". */
+export const inWords = ({ quantityHtml, nameHtml }: Item): string =>
   quantityHtml ? `${quantityHtml} of ${nameHtml}` : nameHtml;
 
 /** What is wrong with the sheet: an item for each place, and the message that stands there. */
@@ -731,7 +824,7 @@ function corrections(
   file: FileSheet,
   fields: Fields,
   findings: readonly sheetFile.FileFinding[],
-  { tooMany }: sheetFile.StatementCount,
+  { tooMany }: StatementCount,
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
   const messages = new Map<string, Message>();
   const toCorrect: Item[] = [];
@@ -759,16 +852,26 @@ function corrections(
       },
     );
   }
-  for (const { statements, balances } of tooMany) {
+  for (const { statements, balances, find } of tooMany) {
     const items = distinct(statements.map((place) => itemOf(file, fields, place)));
     const [first, ...others] = items;
     const path = pathOf(file, statements[0]);
+    const toFind = find && pathOf(file, find);
     add(first, {
       html: givenBy(inWords(first), balances, others.map(inWords)),
-      fixes:
-        path && !statements[0].sheet
+      fixes: [
+        ...(path && !statements[0].sheet
           ? [{ html: 'clear', change: () => sheetFile.typeValue(file, path, '') }]
-          : [],
+          : []),
+        ...(toFind && !find.sheet
+          ? [
+              {
+                html: `find ${inWords(itemOf(file, fields, find))}`,
+                change: () => sheetFile.typeValue(file, toFind, 'find'),
+              },
+            ]
+          : []),
+      ],
     });
   }
   return { toCorrect, messages };
@@ -782,6 +885,90 @@ function givenBy(what: string, balances: readonly string[], others: readonly str
   if (balances.length || !others.length) return `KCL already gives ${what}.`;
   const by = others.length > 3 ? [...others.slice(0, 2), `${others.length - 2} more`] : others;
   return `${andList(by)} already ${by.length > 1 ? 'give' : 'gives'} ${what}.`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Values that the tool finds
+// ---------------------------------------------------------------------------------------------
+
+/** What is left to set, where a field that the designer chose from the list of another one stands in for
+ *  it. The count can name either of the two, because one statement does. */
+function withTurns(
+  file: FileSheet,
+  left: StatementCount['left'],
+  turns: readonly Turn[] = [],
+): StatementCount['left'] {
+  return left.map((l) => {
+    const isFrom = ({ from }: Turn): boolean =>
+      [from, valueOf(file, from)].some((path) => path && idOf(path) === idAt(file, l.at));
+    const to = turns.find(isFrom)?.to;
+    const at = to && l.instead.find((place) => idAt(file, place) === idOf(to));
+    return at ? { at, instead: [] } : l;
+  });
+}
+
+/** The item for a place that the count misses. A value to find lacks its range, so the item leads to the
+ *  lowest value of it. */
+function itemToSet(file: FileSheet, fields: Fields, place: Place): Item {
+  const item = itemOf(file, fields, place);
+  const range = fields.byId(item.to)?.range;
+  return range ? { nameHtml: `range of ${inWords(item)}`, to: range.min.id } : item;
+}
+
+function notesOf(
+  file: FileSheet,
+  fields: Fields,
+  { found }: StatementCount,
+  outside: readonly OutsideRow[],
+  places: Opened['places'],
+): Map<string, Note> {
+  const notes = new Map<string, Note>();
+  for (const { path, field } of outside)
+    if (path[0] === 'imposed' && field.state === 'empty' && !field.isLeft && !places?.has(field.id))
+      notes.set(field.id, { says: 'no result needs it' });
+  for (const { at: place, setBy } of found) {
+    const { to } = itemOf(file, fields, place);
+    const by = setBy && itemOf(file, fields, setBy);
+    if (by && by.to !== to) notes.set(to, { by, says: 'sets it' });
+  }
+  return notes;
+}
+
+/** The list under an empty field: one voltage and one current that can be typed instead, and `find`. The
+ *  size of another transistor is there only without both. There is no list where the tool can't find the
+ *  value, as with the limit of a requirement. */
+function offersFor(
+  file: FileSheet,
+  fields: Fields,
+  { path, labelHtml }: FieldView,
+  { at: own, instead, givenBy: givers }: LeftToSet,
+): FieldOffers | undefined {
+  if ('refused' in sheetFile.typeValue(file, path, 'find')) return undefined;
+  if (givers) {
+    const by = distinct(givers.map((place) => itemOf(file, fields, place))).map(inWords);
+    return {
+      headingHtml: `${by.length ? andList(by) : 'The circuit'} ${by.length > 1 ? 'set' : 'sets'} ${labelHtml}.`,
+      offers: [{ nameHtml: 'find' }],
+    };
+  }
+  const others = instead.filter((place) => !place.sheet && place.list !== 'blocks');
+  const isCurrent = ({ list, key }: Place): boolean => list === 'transistors' && key === 'id';
+  const nearest = [
+    others.find(({ list }) => list === 'required' || list === 'imposed'),
+    others.find((place) => isCurrent(place) || fields.at(pathOf(file, place))?.unit === 'A'),
+  ].filter((place) => place !== undefined);
+  const size = others.find(({ list, name }) => list === 'transistors' && name !== own.name);
+  const shown = nearest.length || !size ? nearest : [size];
+  return {
+    headingHtml: `Nothing sets ${labelHtml}. Type it, or ${shown.length ? 'one of these' : 'let the tool find it'}:`,
+    offers: [
+      ...shown.map((place) => ({
+        nameHtml: inWords(itemOf(file, fields, place)),
+        instead: pathOf(file, place),
+      })),
+      { nameHtml: 'find', meaningHtml: 'let the requirements set it' },
+    ],
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
