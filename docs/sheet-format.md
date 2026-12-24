@@ -1523,11 +1523,12 @@ statements in this order, which is the order that a designer uses:
 2. an imposed voltage, or a voltage source;
 3. Kirchhoff's current law, which [gives a current](#how-a-device-gets-its-current), and Ohm's law, which
    then gives the node at the other end of a resistor;
-4. a statement that puts the node at the value of one parameter, such as `V_tail`;
+4. a statement that puts the node at the value of one parameter, such as `V_tail`, where no other node is
+   at that parameter;
 5. the gate-source voltage that the sizing gives a device, which puts its source below or above its gate;
 6. a current that the givens state from values of the sheet;
-7. any other voltage that the givens state;
-8. a current that the givens copy from another device;
+7. a current that the givens copy from another device;
+8. any other voltage that the givens state;
 9. a body at the voltage of its source, where the givens state no `vsb`.
 
 Within one step, the engine first takes the statement that reads the fewest quantities. The next rule is
@@ -1560,8 +1561,13 @@ together.
 
 The `id` in the givens gives a current only where the law does not. Where the law does, the device
 carries the current from the law, and the wiring check compares the `id` with it once. For example, a load states `"id": "1.05*in__id"` and shares its
-drain node with `in` alone. The load carries the current of `in`, and a warning says that the currents
-that the sheet states miss by 5 %.
+drain node with `in` alone. The load carries the current of `in`, and a warning gives both currents and
+the difference of 5 %.
+
+All currents come before the typed voltages in the order of the statements, so a resistor in series with
+a device has its voltage drop. For example, you put 1 kΩ between the output and the drain of `in`, and its
+`vds` still reads `V_out - V_tail`. The device then sits below the output by the drop. The wiring check
+compares the `vds` with that voltage.
 
 Sometimes only such an `id` reads a solved parameter, and the relation of the parameter states the
 balance of a node once more. The relation then holds at every value of the parameter, so there is nothing
@@ -1596,11 +1602,12 @@ a value that would make a loop close.
   flowing into the node — an n device draws its current in at the drain and returns it at the
   source, a p device the other way, and a resistor or source as below — and reports the signed
   sum. At a node nothing holds, a sum past 0.1 % of the largest current there (the current-balance
-  tolerance; below it is what a read between table points cannot resolve) is raised. Where the givens
-  state an `id` that [Kirchhoff's current law gives already](#how-a-device-gets-its-current), the check
-  sums the currents with that `id` in place of the current from the law. Such a sum shows one current
-  given to two devices, as when one drawn input transistor carries half a tail current whose other half
-  no device draws.
+  tolerance; below it is what a read between table points cannot resolve) is raised.
+- **Stated currents.** Where the givens state an `id` that [Kirchhoff's current law gives
+  already](#how-a-device-gets-its-current), the check compares the two. The warning names the device and
+  the node, and it gives both currents. The limit is the current-balance tolerance, as a fraction of the
+  current from the law. For example, a sheet draws one input transistor of a pair, and its `id` states half
+  the tail current. The law gives it the whole tail current, because no device draws the other half.
 - **A current with nowhere to go.** Sometimes all currents at a node nothing holds flow into it, or all
   flow out of it. No value can balance such a node, so this is an error and the verdict is undetermined.
   The result names the node and its devices. An example is an OTA with the drain of one input transistor
@@ -1989,7 +1996,7 @@ sheet panel marks its header whenever any differs from its default.
 | `solveSweeps` | `20` | `1`–`40` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
 | `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner where the relation changes sign, usually after one or two halvings. Otherwise it stops once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
-| `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
+| `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. A stated `id` may differ from the current that Kirchhoff's current law gives by the same fraction. |
 | `closureTol` | `0.01` V | `0`–`1` V | How far apart two statements of one voltage may be — around a loop, or between two placements of one sizing — before the wiring check says they disagree. |
 | `nearMiss` | `0.05` | `0`–`1` | The relative margin below which a passing check reads `amber`. |
 

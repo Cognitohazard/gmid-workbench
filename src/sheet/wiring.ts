@@ -423,52 +423,32 @@ function currentBalance(
           `enter at the drain and leave at the source, as an n-channel device's; declare ` +
           `"polarity" to state it.`,
       );
-  /** The currents into a node, those of a voltage source left out, or undefined where one is unknown.
-   *  `stated` is what the sheet states for one transistor, in the place of its current. */
+  /** The currents into a node, those of a voltage source left out, or undefined where one is
+   *  unknown. */
   const into = (
     currents: readonly NodeCurrent[],
-    stated?: StatedCurrent,
   ): { terminal: string; current: number }[] | undefined => {
     const out: { terminal: string; current: number }[] = [];
     for (const c of currents) {
       if ('element' in c && c.element.element.kind === 'V') continue;
-      const current =
-        'element' in c
-          ? flowing(c.element)
-          : c.device.name === stated?.device
-            ? stated.current
-            : currentOf(c.device);
+      const current = 'element' in c ? flowing(c.element) : currentOf(c.device);
       if (current === undefined) return undefined;
       out.push({ terminal: c.terminal, current: c.into * current });
     }
     return out.sort((x, y) => cmp(x.terminal, y.terminal));
   };
-  /** What a node misses, in words, where that is past the limit. */
-  const missed = (
-    w: string,
-    branches: readonly { terminal: string; current: number }[],
-    say: (residual: number, listed: string, share: string) => string,
-  ): void => {
-    const residual = branches.reduce((sum, b) => sum + b.current, 0);
-    const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
-    if (!(Math.abs(residual) > tolRel * largest)) return;
+  /** What a line states for the current of its transistor, against what the balance of node `w` gives
+   *  it. The transistor carries the second one. */
+  const compare = (w: string, { device, current }: StatedCurrent, given: number): void => {
+    const share = Math.abs(current - given) / given;
+    if (!(share > tolRel)) return;
     messages.push(
-      say(
-        residual,
-        branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', '),
-        `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`,
-      ),
+      `${capital(deviceWords(device))} states a drain current of ${amps(current)}, and the other ` +
+        `currents at node ${w} give it ${amps(given)}. The difference is ${percentText(100 * share)}, ` +
+        `and the limit is ${percentText(100 * tolRel)}. The sizes follow the nodes, not the stated ` +
+        `current.`,
     );
   };
-  const unbalanced = (w: string, branches: readonly { terminal: string; current: number }[]) =>
-    missed(
-      w,
-      branches,
-      (residual, listed, share) =>
-        `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
-        `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
-        `two devices`,
-    );
   const compared = new Set<StatedCurrent>();
   const rules = nodeRules(flat, flowing);
   for (const [w, { currents, rule }] of [...rules].sort(([x], [y]) => cmp(x, y))) {
@@ -490,8 +470,7 @@ function currentBalance(
     if (!branches.length) continue;
     const residual = branches.reduce((sum, b) => sum + b.current, 0);
     // A wire a level or a voltage element holds: what does not balance is what its source supplies.
-    const source = currents.find((c) => 'element' in c && c.element.element.kind === 'V');
-    const sourced = source !== undefined;
+    const sourced = currents.some((c) => 'element' in c && c.element.element.kind === 'V');
     const isImposed = rule === 'held' || sourced;
     // At an imposed wire where every current flows the same way, what does not balance is the current
     // the source holding the wire delivers: a supply's or ground's, or an output's the application
@@ -507,29 +486,37 @@ function currentBalance(
       branches,
       ...(delivers ? { delivered: -residual } : {}),
     });
+    const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
+    const isOff = Math.abs(residual) > tolRel * largest;
     // A current that a line states and that the balance of a node gives already is not used. It is
-    // compared once, at the first node of its transistor. A voltage source there carries what the
-    // calculated currents leave over.
-    if (rule === 'balanced')
-      for (const c of stated) {
-        if (compared.has(c) || !currents.some((x) => 'device' in x && x.device.name === c.device))
-          continue;
-        compared.add(c);
-        const said = into(currents, c)!;
-        unbalanced(w, source ? [...said, { terminal: source.terminal, current: -residual }] : said);
+    // compared once, at the first node of its transistor whose currents balance.
+    if (rule === 'balanced' && (sourced || !isOff))
+      for (const c of currents) {
+        const said = 'device' in c && stated.find((x) => x.device === c.device.name);
+        if (!said || compared.has(said)) continue;
+        compared.add(said);
+        compare(w, said, currentOf(c.device) as number);
       }
-    if (rule === 'stuck') stuck.push(oneWayError(w, currents, branches));
-    else if (!isImposed) unbalanced(w, branches);
+    if (rule === 'stuck') {
+      stuck.push(oneWayError(w, currents, branches));
+      continue;
+    }
+    if (!isOff) continue;
+    const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
+    const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
+    if (!isImposed)
+      messages.push(
+        `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
+          `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
+          `two devices`,
+      );
     // An imposed wire where currents arrive and leave — an output the application holds — hides an
     // imbalance in the source that imposes it. A rail, where every current flows the same way, is the
     // supply current, and a wire a voltage element sets is that element's current: both are
     // reported above and not raised.
     else if (!sourced && mixed)
-      missed(
-        w,
-        branches,
-        (residual, listed, share) =>
-          `node ${w} has an imposed voltage, and the currents its devices meet there do not balance: an ideal source ` +
+      messages.push(
+        `node ${w} has an imposed voltage, and the currents its devices meet there do not balance: an ideal source ` +
           `supplies ${amps(-residual)} (${listed}; ${share}) — the source holding ` +
           `the node makes up a current the devices do not agree on`,
       );

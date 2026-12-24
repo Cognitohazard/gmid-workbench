@@ -250,7 +250,7 @@ describe('a line with two placements', () => {
     expect(atTail(res)?.residual).toBeCloseTo(0, 15);
 
     // The balance of the node gives each half its current. Where the line states the whole tail
-    // current, the two halves would bring one tail current too many, and the check says so.
+    // current, that is twice as much, and the check says so.
     const twice: SheetDoc = {
       ...doc,
       blocks: doc.blocks?.map((b) =>
@@ -261,7 +261,7 @@ describe('a line with two placements', () => {
     expect(off.values.in__id).toBe(res.values.in__id);
     expect(off.warnings.map((w) => w.message)).toContainEqual(
       expect.stringMatching(
-        /^the currents at node tail do not balance: in\[0\]\.s ([^,]+), in\[1\]\.s \1, tail\.d −\1 sum to \1 /,
+        /^Transistor in states a drain current of .+, and the other currents at node tail give it .+\. The difference is 100%/,
       ),
     );
   });

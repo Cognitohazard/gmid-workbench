@@ -265,7 +265,7 @@ export const SOLVER_HELP: Readonly<
   kclTolRel: {
     label: 'current-balance tolerance',
     unit: '',
-    text: 'How large the currents meeting at a node may fail to add up to zero, as a fraction of the largest of them, before the wiring check reports it.',
+    text: 'How large the currents meeting at a node may fail to add up to zero, as a fraction of the largest of them, before the wiring check reports it. A stated drain current may differ from the one that its node gives by the same fraction.',
   },
   closureTol: {
     label: 'loop-closure tolerance',

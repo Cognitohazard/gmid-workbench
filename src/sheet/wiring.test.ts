@@ -18,8 +18,10 @@ import { linesOf } from './lines';
 import { treeOf } from './structure';
 import {
   REFS,
+  atHalfMicron,
   loadLibrary,
   notACircuit,
+  relErr,
   sheet as librarySheet,
   table as libraryTable,
   twoWayVgs,
@@ -516,6 +518,49 @@ describe('components', () => {
     expect(r.nodes!.levels.out.level).toBeCloseTo(1.8 - 45000 * idOf(r, ['m']), 12);
     expect(r.nodes!.balance.find((b) => b.wire === 'out')!.residual).toBeCloseTo(0, 18);
   });
+
+  it.each([
+    { on: 'inr', node: 'mir', half: '(1 - mir_err)/2' },
+    { on: 'in', node: 'out', half: '(1 + mir_err)/2' },
+  ])(
+    'sizes $on after the drop of a resistor in series with its drain, also where its vds leaves the drop out',
+    ({ on, node, half }) => {
+      const ota = resolvedSheet(atHalfMicron('otas/five-transistor-ota.json'), REFS).doc;
+      const withRs = (ohms: number, states: boolean): SheetResult =>
+        runSheet(
+          {
+            ...ota,
+            blocks: ota.blocks?.map((b) =>
+              b.name === on
+                ? {
+                    ...b,
+                    nodes: { ...(b.nodes as DeviceNodes), d: 'x' },
+                    params: {
+                      ...b.params,
+                      ...(states && { vds_i: `${b.params?.vds_i} - ${ohms}*tail__id*${half}` }),
+                    },
+                  }
+                : b,
+            ),
+            elements: [{ name: 'Rs', kind: 'R', between: [node, 'x'], value: ohms }],
+          },
+          libraryTable,
+        );
+      for (const ohms of [1e3, 1e4]) {
+        const [left, stated] = [withRs(ohms, false), withRs(ohms, true)];
+        const { mir_err, V_tail } = stated.values;
+        expect(relErr(left.values.V_tail, V_tail)).toBeLessThan(1e-9);
+        expect(Math.abs((left.values.mir_err as number) - (mir_err as number))).toBeLessThan(1e-9);
+        expect(relErr(idOf(left, [on]), idOf(stated, [on]))).toBeLessThan(1e-9);
+        expect(left.verdict?.verdict).toBe(stated.verdict?.verdict);
+        expect(wiring(stated)).toEqual([]);
+        // The drop is about 10 mV per kilohm, and the wiring closes within 10 mV.
+        expect(wiring(left).map((w) => /component (\w+)/.exec(w.message)?.[1])).toEqual(
+          ohms > 1e3 ? ['Rs'] : [],
+        );
+      }
+    },
+  );
 
   it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
     // Two resistors to one more port share the current, and no imposed wire reaches the port.
@@ -1201,8 +1246,7 @@ describe('edges the tests above leave open', () => {
     expect(levelEligibility(doc, '', 'I_bias - p__id*(1 + 0*p__vgs)').kind).toBe('refused');
   });
 
-  it('raises an imbalance of a few per cent: the threshold is 0.1 %', () => {
-    // Two n sinks on one unrecorded wire fed by a p source carrying 1.05 times their sum: 5 % left over.
+  it('names a stated current that is a few per cent off: the limit is 0.1 %', () => {
     const doc: SheetDoc = {
       title: 'five',
       polarity: 'n',
@@ -1237,9 +1281,7 @@ describe('edges the tests above leave open', () => {
     // The balance gives p the current of a, and the current that the sheet copies to p is compared.
     expect(idOf(r, ['p'])).toBe(idOf(r, ['a']));
     expect(wiring(r).map((w) => w.message)).toEqual([
-      expect.stringMatching(
-        /^the currents at node o do not balance: a\.d −10\u00a0µA, p\.d 10\.5\u00a0µA sum to 500\u00a0nA /,
-      ),
+      'Transistor p states a drain current of 10.5\u00a0µA, and the other currents at node o give it 10\u00a0µA. The difference is 5%, and the limit is 0.1%. The sizes follow the nodes, not the stated current.',
     ]);
     // A current that gives no number is named, because it can't be compared.
     const { blocks, ...rest } = doc;

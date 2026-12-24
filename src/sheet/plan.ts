@@ -2,9 +2,10 @@
 // current law and what the sheet writes are statements about these values. One statement gives each
 // value, in the order that a designer uses: the voltage of a source, then Kirchhoff's current law and
 // Ohm's law, a node voltage that the sheet names, the V_GS of a sized transistor above a source that is
-// known, a typed current, any other voltage that the sheet types for a transistor, and at last a
-// current that the sheet copies from another one. A statement that gives nothing is left over, and the
-// check of the wiring compares it with the calculated circuit.
+// known, a typed current, a current that the sheet copies from another one, and at last any other
+// voltage that the sheet types for a transistor. The currents come first, so a resistor in series with
+// a transistor has its voltage drop. A statement that gives nothing is left over, and the check of the
+// wiring compares it with the calculated circuit.
 //
 // The choice reads what depends on what and no values, so it is made once for each structure. A
 // statement that needs the value itself gives it only where no other statement can. The graph then has
@@ -91,8 +92,8 @@ const RANK = {
   named: 3,
   sized: 4,
   current: 5,
-  typed: 6,
-  copied: 7,
+  copied: 6,
+  typed: 7,
   assumed: 8,
 } as const;
 
@@ -199,6 +200,9 @@ export function chooseGivers(
   // The voltages ----------------------------------------------------------------------------------
 
   const choices = new Map<VoltageStatement, Choice & { readonly giver: NodeGiver }>();
+  /** The parameters that a node is at already, by their unknowns. Where a line puts a second node at one
+   *  of them, there is usually a resistor between the two, and the line leaves out its voltage drop. */
+  const namesUsed = new Set<string>();
   const joints: VoltageStatement[] = [];
   /** What gives one node of a statement from the other one, `from`. */
   const giverOf = (by: VoltageStatement, from: string): NodeGiver => {
@@ -225,15 +229,15 @@ export function chooseGivers(
     const [pa, pb] = [at(s.a), at(s.b)];
     if (!pa === !pb || (s.gate && pa)) return undefined;
     if (s.through !== undefined && !known.has(s.through)) return undefined;
-    let choice = choices.get(s);
-    if (choice) return choice;
+    const found = choices.get(s);
+    if (found && !(found.order[0] === RANK.named && namesUsed.has(paramOf(found.giver)!)))
+      return found;
     const by =
       s.through === undefined
         ? s
         : { ...s, form: put(s.form, terms.get(s.through)!, amountOf(s.through)) };
     const giver = giverOf(by, pa ? s.a : s.b);
-    const from = Object.values(giver.binds);
-    const named = giver.expr === from[0]?.slice(2) && from[0].startsWith('p:');
+    const param = paramOf(giver);
     const rank =
       s.kind === STATEMENT_KINDS.ground
         ? RANK.ground
@@ -241,23 +245,26 @@ export function chooseGivers(
           ? RANK.law
           : s.kind !== STATEMENT_KINDS.placement
             ? RANK.source
-            : named
+            : param && !namesUsed.has(param)
               ? RANK.named
               : s.gate && s.terminal?.pair === 'gs'
                 ? RANK.sized
                 : assumed(s)
                   ? RANK.assumed
                   : RANK.typed;
-    const order = [rank, from.length, giversAbove(givers, giver.from as string).length];
+    const order = [rank, reads(giver), giversAbove(givers, giver.from as string).length];
     const use = (): void => {
       used.add(s);
       place(giver);
     };
-    choices.set(s, (choice = { how: giver, giver, order, use }));
+    const choice = { how: giver, giver, order, use };
+    choices.set(s, choice);
     return choice;
   };
   const place = (giver: NodeGiver): void => {
     givers.set(giver.wire, giver);
+    const param = paramOf(giver);
+    if (param) namesUsed.add(param);
     known.add(nodeId(giver.wire));
   };
 
@@ -324,6 +331,12 @@ export function chooseGivers(
 
 /** How many quantities an expression reads. */
 const reads = (how: Written): number => Object.values(how.binds).length;
+
+/** The unknown of the parameter that an expression is, where it is one parameter and nothing more. */
+const paramOf = ({ expr, binds }: Written): string | undefined => {
+  const [id] = Object.values(binds);
+  return id === `p:${expr}` ? id : undefined;
+};
 
 /** `form` with `value` in the place of the factor `term`. */
 function put(form: Poly, term: string, value: Poly): Poly {
