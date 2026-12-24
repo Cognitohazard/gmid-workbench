@@ -940,7 +940,7 @@ describe('what a device rests on and what a param moves agree on which params re
     // current reaches the tail device through the gate voltage that the two share.
     expect(forwardHits(ota, 'I_tail')).toContain('bias.id:I_ref');
     expect(forwardHits(ota, 'I_tail')).not.toContain('tail.vgs:vgs_t');
-    expect(forwardHits(ota, 'I_tail', heldTreeOf(ota))).toContain('tail.vgs:vgs_t');
+    expect(forwardHits(ota, 'I_tail', heldTreeOf(linesOf(ota)))).toContain('tail.vgs:vgs_t');
     // The pair's two transistors hang from different nodes. The diode-side one has its drain on
     // the load's diode node, one load gate-source voltage below the supply, so the supply reaches
     // it there. Its current then decides how the tail current splits, and the split is what the

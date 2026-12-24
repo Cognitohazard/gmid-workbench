@@ -9,6 +9,7 @@ import { resolvedSheet } from './resolve';
 import { sheetSensitivities } from './sensitivity';
 import { devicePropertySensitivities } from './properties';
 import { givesValue, unreadValues } from './items';
+import { linesOf } from './lines';
 import { OPEN_RULINGS, sizedVerdictOf, isComplete, marginReadable, verdictOf } from './states';
 import { heldDocument } from './lines.fixtures';
 import { incompleteText, standardProblems } from './describe';
@@ -192,7 +193,7 @@ group('an equation that reads a name no entry declares', () => {
   });
 
   it('is a value no requirement and no output reads, which still makes the verdict undetermined', () => {
-    const unread = unreadValues(ghost);
+    const unread = unreadValues(linesOf(ghost));
     expect(unread.has('ghost')).toBe(true);
     expect(unread.has('ghost_twice')).toBe(true);
     // Read by a requirement, directly or through another equation.
@@ -564,7 +565,9 @@ group('the result of a corner check', () => {
     const held = heldDocument(doc, base);
     const res = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
     expect(res.designPoint).toBeDefined();
-    expect(res.designPoint).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
+    expect(res.designPoint).toEqual(
+      sizedVerdictOf(res.items ?? [], unreadValues(linesOf(held.doc))),
+    );
   });
 
   it('gives each block of a corner check the sized design’s verdict, and the design run the design’s', () => {

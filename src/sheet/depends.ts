@@ -4,7 +4,7 @@
 // stands for (structure.ts). Structural: no table is read. Pure; zero DOM.
 
 import { cornerCheckShape } from './coverage';
-import { linesOf, passedTo, type LinedSheet, type Member } from './lines';
+import { asLines, passedTo, type LinedSheet, type Member } from './lines';
 import {
   COORDINATES,
   partsOf,
@@ -71,7 +71,7 @@ const ownParams = ({ levels, graph }: SheetTree): { id: string; p: SheetVar }[] 
  */
 function followsFrom(
   tree: SheetTree,
-  { operatingRange, operatingAxes }: SheetDoc,
+  { operatingRange, operatingAxes }: Pick<SheetDoc, 'operatingRange' | 'operatingAxes'>,
 ): (id: string) => readonly string[] {
   const ends = new Map<string, string[]>();
   const add = (param: string, by: unknown): void => {
@@ -105,8 +105,8 @@ export interface TypedVoltages {
  * that a hold keeps is a node under a gate and no typed voltage. The ends of the operating range
  * count like the values they replace.
  */
-export function typedVoltages(doc: SheetDoc): TypedVoltages {
-  const tree = treeOf(linesOf(doc));
+export function typedVoltages(doc: SheetDoc | LinedSheet): TypedVoltages {
+  const tree = treeOf(asLines(doc));
   const from = followsFrom(tree, doc);
   const devices = new Map<string, string[]>();
   for (const lv of tree.levels.values()) {
@@ -144,8 +144,12 @@ export interface ExprProvenance {
 
 /** What the expression `expr` of the level at block path `level` rests on, directly or through
  *  others. */
-export function exprProvenance(doc: SheetDoc, level: string, expr: string): ExprProvenance {
-  const tree = treeOf(linesOf(doc));
+export function exprProvenance(
+  doc: SheetDoc | LinedSheet,
+  level: string,
+  expr: string,
+): ExprProvenance {
+  const tree = treeOf(asLines(doc));
   const by = relationsOf(tree.graph);
   const { ids, unplaced } = tree.reads(expr, levelPrefix(level));
   const reached = reach(ids, followsFrom(tree, doc));
@@ -215,7 +219,7 @@ export function loopOf({ graph }: SheetTree, cycle: readonly string[]): string[]
 }
 
 /** The tree of a sheet as a corner check evaluates it, with each transistor at its size. */
-export const heldTreeOf = (doc: SheetDoc): SheetTree => treeOf(cornerCheckShape(linesOf(doc)));
+export const heldTreeOf = (sheet: LinedSheet): SheetTree => treeOf(cornerCheckShape(sheet));
 
 /** What moves when the typed values `moved` of the top sheet do: each unknown that follows from one of
  *  them. A quantity in `still` does not carry a move on. */

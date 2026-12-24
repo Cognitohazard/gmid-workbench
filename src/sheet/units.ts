@@ -7,6 +7,9 @@
 //
 // One expression gives no number because of its units: `C1 || C2`, because `||` is for resistances
 // (refusalAt).
+//
+// Decibels and ratios are both pure numbers, so the units of a requirement can agree where its two sides
+// are in different scales. That is a warning too.
 
 import { parse, nameRefusal, refusal, syntaxAt, type SyntaxProblem } from '../expr';
 import {
@@ -20,16 +23,17 @@ import {
   type UnitClash,
   type UnitRead,
 } from '../expr/units';
+import { namespaceUnit } from '../namespace';
 import { andList, spellUnit } from '../units';
 import type { QAWarning } from '../types';
-import { linesOf, type LinedSheet } from './lines';
+import { scaleOf, scaleOfUnit, type Scale } from './file/scale';
+import { asLines, isLine, membersOf, openedOf, type LinedSheet } from './lines';
+import { expressionSites, type ExpressionSite } from './sites';
 import { treeOf, type NameMeaning, type SheetTree } from './structure';
 import {
   MAX_BLOCK_DEPTH,
   childPath,
-  expressionSites,
   splitProvide,
-  type ExpressionSite,
   type SheetDoc,
   type UnitsNotChecked,
 } from './types';
@@ -149,13 +153,44 @@ export const problemAt = (
 export const expressionProblem = (
   doc: SheetDoc | LinedSheet | undefined,
   expr: string,
-): SyntaxProblem | undefined =>
-  doc ? problemAt(treeOf('transistors' in doc ? doc : linesOf(doc)), expr, '') : syntaxAt(expr);
+): SyntaxProblem | undefined => (doc ? problemAt(treeOf(asLines(doc)), expr, '') : syntaxAt(expr));
+
+/**
+ * Reads whether the result of an expression of the level at `path` is in decibels (scaleOf). A name has
+ * the scale of the equation that gives it, else the scale of the unit that is stated for it. It has none
+ * where neither says it.
+ */
+function scaleReader(tree: UnitTree): (expr: string, path: string) => Scale | undefined {
+  const equations = new Map<string, Scale | undefined>();
+  const ofUnit = (unit: string | undefined): Scale | undefined =>
+    unit === undefined ? undefined : scaleOfUnit(unit);
+  const read = (expr: string, path: string): Scale | undefined =>
+    scaleOf(expr, (name) => ofName(tree.meaning(name, path)));
+  function ofName({ kind, name, at }: NameMeaning): Scale | undefined {
+    if (kind === 'param') return ofUnit(at.params.find((p) => p.name === name)?.unit);
+    if (kind === 'device') return ofUnit(namespaceUnit(name));
+    const equation = kind === 'equation' && at.equations.find((e) => e.name === name);
+    if (!equation) return undefined;
+    const key = at.path + name;
+    if (!equations.has(key)) {
+      equations.set(key, undefined); // what an equation that reads itself finds
+      // An expression such as `dB(x)` says more of its result than the unit beside it.
+      const found = read(equation.expr, at.path);
+      equations.set(
+        key,
+        found === undefined || found === 'plain' ? (ofUnit(equation.unit) ?? found) : found,
+      );
+    }
+    return equations.get(key);
+  }
+  return read;
+}
 
 /** The units of the expressions that one sheet writes. */
-function unitsOf(doc: SheetDoc): SheetUnits {
-  const tree = treeOf(linesOf(doc));
+function unitsOf(sheet: LinedSheet): SheetUnits {
+  const tree = treeOf(sheet);
   const read = unitReader(tree);
+  const scale = scaleReader(tree);
 
   /** What is wrong with one place, in words; or the names whose missing unit leaves it open. */
   const check = (site: ExpressionSite): string | readonly string[] => {
@@ -182,12 +217,18 @@ function unitsOf(doc: SheetDoc): SheetUnits {
       const own = first?.number !== undefined && second ? second : first;
       wrong ??= against(own, statedUnit(what, unit.unit), (a) => `${isIn(a)}, ${word}`);
     } else if (unit.kind === 'needed') against(first, statedUnit(what, undefined), () => '');
+    // A typed number has the scale of the other side.
+    if (site.check && !sides.some((r) => r.unit?.number !== undefined)) {
+      const [a, b] = exprs.map((e) => scale(e, ''));
+      if (a === 'dB' && b === 'plain') wrong ??= `${what} compares dB with a ratio`;
+      if (a === 'plain' && b === 'dB') wrong ??= `${what} compares a ratio with dB`;
+    }
     return wrong ?? [...open];
   };
 
   const problems: QAWarning[] = [];
   const notChecked: UnitsNotChecked[] = [];
-  for (const site of expressionSites(doc)) {
+  for (const site of expressionSites(sheet)) {
     const refused = site.exprs.flatMap((value) => {
       const p = problemAt(tree, value, '', !site.beforeSizing);
       return p?.refused ? { value, why: p.problem } : [];
@@ -219,15 +260,16 @@ function unitsOf(doc: SheetDoc): SheetUnits {
 
 /** A warning for each expression of a sheet whose units do not agree, its blocks left out, and an error
  *  for each one that the engine refuses (problemAt) where no result says so. */
-export const unitProblems = (doc: SheetDoc): readonly QAWarning[] => unitsOf(doc).problems;
+export const unitProblems = (sheet: LinedSheet): readonly QAWarning[] => unitsOf(sheet).problems;
 
 /** The expressions of a sheet and its blocks whose units could not be checked. */
-export function unitsNotChecked(doc: SheetDoc, path = '', depth = 0): UnitsNotChecked[] {
+export function unitsNotChecked(sheet: LinedSheet, path = '', depth = 0): UnitsNotChecked[] {
   return [
-    ...unitsOf(doc).notChecked.map((u) => ({ ...u, path })),
-    ...(depth < MAX_BLOCK_DEPTH ? (doc.blocks ?? []) : []).flatMap((b) =>
-      b.doc ? unitsNotChecked(b.doc, childPath(path, b.name), depth + 1) : [],
-    ),
+    ...unitsOf(sheet).notChecked.map((u) => ({ ...u, path })),
+    ...(depth < MAX_BLOCK_DEPTH ? membersOf(sheet) : []).flatMap((m) => {
+      const at = openedOf(m);
+      return at && !isLine(at) ? unitsNotChecked(at, childPath(path, m.name), depth + 1) : [];
+    }),
   ];
 }
 

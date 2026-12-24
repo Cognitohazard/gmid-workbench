@@ -4,7 +4,17 @@
 // check's unit otherwise comes from the parameter or equation it reads. The scripting name
 // (`name`, `id`) is what expressions read; it is never replaced, only shown beside the label.
 
-import type { SheetBlock, SheetCheck, SheetDoc, SheetGivens, SheetVar } from './types';
+import {
+  asLines,
+  isLine,
+  openedOf,
+  placeOf,
+  type LinedSheet,
+  type Member,
+  type Place,
+  type TransistorLine,
+} from './lines';
+import type { SheetCheck, SheetDoc, SheetVar } from './types';
 import {
   MIN_WIDTH_CHECK_ID,
   PATH_SEP,
@@ -29,7 +39,7 @@ const sideNames = (c: Pick<SheetCheck, 'lhs' | 'rhs'>): string[] => [c.lhs.trim(
 /** The unit both sides of a check are in: its own `unit`, else the unit of the first side that
  *  is a parameter or equation stating one. Undefined where neither says. */
 export function checkUnit(
-  doc: Pick<SheetDoc, 'params' | 'equations'>,
+  doc: Pick<Place, 'params' | 'equations'>,
   c: Pick<SheetCheck, 'lhs' | 'rhs' | 'unit'>,
 ): string | undefined {
   return c.unit ?? unitOfSides(doc, ...sideNames(c));
@@ -39,7 +49,7 @@ export function checkUnit(
  *  first side that is a parameter stating one (a gain target shown in dB shows the gain it is
  *  checked against in dB too). */
 export function checkDisplayUnit(
-  doc: Pick<SheetDoc, 'params'>,
+  doc: Pick<Place, 'params'>,
   c: Pick<SheetCheck, 'lhs' | 'rhs' | 'displayUnit'>,
 ): string | undefined {
   if (c.displayUnit) return c.displayUnit;
@@ -65,41 +75,38 @@ export function paramLabelOf(doc: Pick<SheetDoc, 'params'> | undefined, name: st
 
 /** A check that the engine adds to a device, in words: the region it requires ("saturation", or
  *  "triode region"), or "smallest width". */
-function addedLabel(id: EngineCheckId, givens: SheetGivens | undefined): string {
+function addedLabel(id: EngineCheckId, line: TransistorLine | undefined): string {
   if (id === MIN_WIDTH_CHECK_ID) return 'smallest width';
-  const region = regionRequirement(givens)?.region;
+  const region = regionRequirement(line)?.region;
   return region === 'triode' ? 'triode region' : (region ?? 'region');
 }
 
-/** What the readers below take of a sheet to find a check by its id. */
-type Holder = Pick<SheetDoc, 'checks' | 'blocks' | 'givens'>;
+/** The sheets that a block refers to, by the name of the reference. */
+type Resolve = (ref: string) => SheetDoc | undefined;
 
-/** The sheet that holds a check, by the check's tree key: `doc` for its own, or the sheet of the
- *  block that a path names (`nmir_r.region`), with the path and the id there. A block that only
+/** The place that holds a check, by the check's tree key: `sheet` for its own, or the sheet or the
+ *  transistor that a path names (`nmir_r.region`), with the path and the id there. A block that only
  *  references a sheet is read through `resolve`, where the reader gives one. */
-function holderOf<D extends Partial<Holder>>(
-  doc: D | undefined,
+function holderOf(
+  sheet: SheetDoc | LinedSheet | undefined,
   key: string,
-  resolve?: (ref: string) => SheetDoc | undefined,
-): { at: D | SheetDoc | undefined; path: string[]; id: string } {
+  resolve?: Resolve,
+): { at: Place | undefined; path: string[]; id: string } {
   const path = key.split(PATH_SEP);
   const id = path.pop() ?? key;
-  let at: D | SheetDoc | undefined = doc;
+  let at = sheet && placeOf(asLines(sheet));
   for (const name of path) {
-    const b: SheetBlock | undefined = at?.blocks?.find((q) => q.name === name);
-    at = b?.doc ?? (b?.ref !== undefined ? resolve?.(b.ref) : undefined);
+    const m: Member | undefined = at?.members.find((q) => q.name === name);
+    const opened = m && openedOf(m);
+    const ref = m && !isLine(m) && !opened && m.ref !== undefined ? resolve?.(m.ref) : undefined;
+    at = opened ? placeOf(opened) : ref && placeOf(asLines(ref));
   }
   return { at, path, id };
 }
 
 /** Which of the checks that the engine adds this is, if any: no sheet writes those. */
-const addedCheck = ({
-  at,
-  id,
-}: {
-  at: Partial<Holder> | undefined;
-  id: string;
-}): EngineCheckId | undefined => engineCheck(id, at?.givens);
+const addedCheck = ({ at, id }: { at: Place | undefined; id: string }): EngineCheckId | undefined =>
+  engineCheck(id, at?.line);
 
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
  *  words; its id where the sheet gives none or has no such check. A check inside a block is named
@@ -107,23 +114,23 @@ const addedCheck = ({
  *  that the engine adds in the words of addedLabel. A block that only references a sheet is read
  *  through `resolve`, where the reader gives one. */
 export function checkLabelOf(
-  doc: Pick<SheetDoc, 'checks'> | undefined,
+  doc: SheetDoc | LinedSheet | undefined,
   id: string,
-  resolve?: (ref: string) => SheetDoc | undefined,
+  resolve?: Resolve,
 ): string {
   const own = ownCheckId(id);
   const c = doc?.checks.find((q) => q.id === own);
   if (c) return checkLabel(c);
-  const held = holderOf<Partial<Holder>>(doc, own, resolve);
+  const held = holderOf(doc, own, resolve);
   const { at, path } = held;
   if (!path.length) {
     const added = addedCheck(held);
-    return added ? addedLabel(added, at?.givens) : own;
+    return added ? addedLabel(added, at?.line) : own;
   }
   const inner = at?.checks?.find((q) => q.id === held.id);
   if (inner) return `${checkLabel(inner)} of ${path.join(PATH_SEP)}`;
   if (held.id !== REGION_CHECK_ID && held.id !== MIN_WIDTH_CHECK_ID) return own;
-  return `${addedLabel(held.id, at?.givens)} of ${path.join(PATH_SEP)}`;
+  return `${addedLabel(held.id, at?.line)} of ${path.join(PATH_SEP)}`;
 }
 
 /** The unit each check that the engine adds is measured in. */
@@ -136,7 +143,7 @@ const ADDED_UNIT: Readonly<Record<EngineCheckId, string>> = {
  *  requirement compares two voltages, and the check of the smallest width two widths, also in a
  *  block. */
 export function checkUnitOf(
-  doc: Pick<SheetDoc, 'params' | 'equations' | 'checks'> | undefined,
+  doc: SheetDoc | LinedSheet | undefined,
   id: string,
 ): string | undefined {
   const c = doc?.checks.find((q) => q.id === ownCheckId(id));
@@ -152,7 +159,7 @@ export function checkUnitOf(
  * block is named by its path, as checkLabelOf names it.
  */
 export function checkSideText(
-  doc: Pick<SheetDoc, 'params' | 'equations' | 'checks' | 'blocks'> | undefined,
+  doc: SheetDoc | LinedSheet | undefined,
   id: string,
   v: number,
 ): string {

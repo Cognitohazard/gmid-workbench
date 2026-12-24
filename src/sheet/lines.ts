@@ -145,12 +145,15 @@ export interface Place {
   readonly title: string;
   readonly params: readonly SheetVar[];
   readonly equations: readonly SheetEquation[];
+  readonly checks: readonly SheetCheck[];
   readonly provides: readonly string[];
   readonly formatVersion?: number;
   /** The transistor whose quantities are read here by their own names (`gm`, `vgs`). */
   readonly line?: TransistorLine;
   readonly members: readonly Member[];
 }
+
+const EVERY_QUANTITY: readonly string[] = [...DEVICE_NAMES];
 
 const PLACES = new WeakMap<LinedSheet | TransistorLine, Place>();
 
@@ -162,7 +165,9 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
           title: at.block?.doc.title ?? '',
           params: at.entries,
           equations: [],
-          provides: at.block?.doc.provides ?? [],
+          checks: [],
+          // A line that comes from no sheet of its own gives everything that a transistor has.
+          provides: at.block ? (at.block.doc.provides ?? []) : EVERY_QUANTITY,
           line: at,
           members: [],
         }
@@ -170,6 +175,7 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
           title: at.title,
           params: at.params,
           equations: at.equations,
+          checks: at.checks,
           provides: at.provides ?? [],
           ...(at.formatVersion !== undefined ? { formatVersion: at.formatVersion } : {}),
           line: ownLine(at),
@@ -183,6 +189,11 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
 /** What is below a member: the line itself, or the block's sheet where it has one. */
 export const belowOf = (member: Member): LinedSheet | TransistorLine | undefined =>
   isLine(member) ? member : member.doc;
+
+/** Whether a line states its quantities in the names of the sheet that holds it. The line of a small
+ *  sheet states them in the names of its entries. */
+export const inNamesOfSheet = (line: TransistorLine): boolean =>
+  line.name !== '' && line.block === undefined;
 
 /** The transistor of a member: the line, or the own transistor of the block's sheet. */
 export const transistorOf = (member: Member): TransistorLine | undefined => {
@@ -321,7 +332,10 @@ export const blockWires = (
 /** The wires the device `doc` sizes sits on: its own document's `nodes`, else the composing
  *  block's (`byBlock`, read through blockWires) — the one statement of where a device's wires
  *  are written. */
-export function deviceWires(doc: SheetDoc, byBlock?: unknown): DeviceNodes[] | undefined {
+export function deviceWires(
+  doc: Pick<SheetDoc, 'formatVersion' | 'nodes'>,
+  byBlock?: unknown,
+): DeviceNodes[] | undefined {
   return (formatOf(doc) === 2 ? placementsOf(doc.nodes) : undefined) ?? placementsOf(byBlock);
 }
 
@@ -510,6 +524,10 @@ function unedited(doc: SheetDoc, { form, from }: Kept): boolean {
  */
 export const linesOf = (doc: SheetDoc): LinedSheet => formOf(doc, undefined);
 
+/** The lines of a sheet that a caller gives as a document or as lines. */
+export const asLines = (sheet: SheetDoc | LinedSheet): LinedSheet =>
+  'transistors' in sheet ? sheet : linesOf(sheet);
+
 function formOf(doc: SheetDoc, byBlock: unknown): LinedSheet {
   const tied = tiedBy(byBlock);
   let forms = FORMS.get(doc);
@@ -580,6 +598,42 @@ function converted(doc: SheetDoc, byBlock: unknown): LinedSheet {
     });
   return withLines(doc, { transistors, blocks });
 }
+
+const SMALL = new WeakMap<TransistorLine, LinedSheet>();
+
+/**
+ * The small sheet that a line comes from, with the line as its own transistor, or undefined for any
+ * other line. The checks and their messages name the entries of the small sheet, and they read the
+ * check that the line leaves out (isCeilingCheck) here.
+ */
+export function smallSheetOf(line: TransistorLine): LinedSheet | undefined {
+  if (!line.block) return undefined;
+  let sheet = SMALL.get(line);
+  if (!sheet) {
+    const { givens: _givens, blocks: _blocks, ...rest } = line.block.doc;
+    const { polarity, region, diode, capacitor } = line;
+    const states = Object.fromEntries(
+      Object.entries(line.states).map(([k, s]) => [k, s && { ...s, expr: s.written }]),
+    );
+    const own = {
+      name: '',
+      ...(polarity !== undefined ? { polarity } : {}),
+      ...(region !== undefined ? { region } : {}),
+      ...(diode !== undefined ? { diode } : {}),
+      ...(capacitor !== undefined ? { capacitor } : {}),
+      states,
+      entries: [],
+    };
+    sheet = { ...rest, params: [...line.entries], transistors: [own], blocks: [] };
+    SMALL.set(line, sheet);
+  }
+  return sheet;
+}
+
+/** What is below a member, as its file writes it: the sheet of a block, the small sheet of a line, or
+ *  the line itself where the sheet that holds it states its quantities. */
+export const openedOf = (member: Member): LinedSheet | TransistorLine | undefined =>
+  isLine(member) ? (smallSheetOf(member) ?? member) : member.doc;
 
 const WRITTEN = new WeakMap<LinedSheet | TransistorLine, SheetDoc>();
 

@@ -873,7 +873,10 @@ Some units differ only in form, and they agree:
 
 - `S`, `A/V` and `1/Ω` are one unit, as are `Hz` and `1/s`.
 - Ratios, decibels and angles are pure numbers. So the check does not see a missing 2π between rad/s
-  and Hz.
+  and Hz. A check (`checks`) with decibels on one side and a ratio on the other still gets a warning,
+  for example `gain compares dB with a ratio`. A gain of 40 dB is a ratio of 100, and the check compares
+  the two numbers as they are. A side that is a typed number, or a parameter that states no unit, gives
+  no warning.
 - A prefix counts. A value in V does not agree with `mV`. A typed power of ten can convert a prefix,
   so `V_od*1e3` agrees with `V` and with `mV`.
 - The device quantities `sfl`, `svfl` and `vnfl` are noise densities at 1 Hz. So `svfl/svth` agrees with

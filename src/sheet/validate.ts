@@ -22,6 +22,8 @@ import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
 import { structureGates, undeterminedBy, type StructureFinding } from './gate';
+import { oldFormProblems } from './oldform';
+import { docExpressions } from './sites';
 import {
   analysesOf,
   classOf,
@@ -38,16 +40,36 @@ import {
 import { treeOf, type Level, type SheetTree, partsOf, reach } from './structure';
 import { expressionProblem, unitProblems } from './units';
 import {
-  blockWires,
   composedWiringProblems,
   formatOf,
   formatProblems,
   nodesProblems,
-  structuralDiode,
   wiringRefusal,
 } from './nodes';
 import { flattened, gateNodesOf, resistorsWithoutDcCurrent } from './flat';
-import { balancedBy, idealBiasOf, isLine, linesOf, solvedRelation } from './lines';
+import {
+  asLines,
+  balancedBy,
+  belowOf,
+  blockWires,
+  deviceWires,
+  idealBiasOf,
+  inNamesOfSheet,
+  isLine,
+  membersOf,
+  namesProvided,
+  ownLine,
+  passedTo,
+  placeOf,
+  smallSheetOf,
+  solvedRelation,
+  transistorOf,
+  wiredDiode,
+  type LinedSheet,
+  type Member,
+  type Place,
+  type TransistorLine,
+} from './lines';
 import {
   BIAS_AXES,
   RANGE_END_SEP,
@@ -59,7 +81,6 @@ import {
   axisOrder,
   MAX_BLOCK_DEPTH,
   OWN_DEVICE,
-  docExpressions,
   engineSolved,
   finds,
   holds,
@@ -75,12 +96,10 @@ import {
   CHECK_KINDS,
   CHECK_OPS,
   joinProvide,
-  providedNames,
   prefixBlockPath,
   prefixBlockWarning,
   ranged,
   splitProvide,
-  blockOverride,
   deviceName,
   DEVICE_NAMES,
   isObject,
@@ -91,8 +110,6 @@ import {
   STRUCTURE_ASSUMPTIONS,
   type SimplificationName,
   type SheetDoc,
-  type SheetGivens,
-  type SheetBlock,
   type SheetVar,
 } from './types';
 
@@ -147,7 +164,7 @@ const ASSUMPTION_TARGETS: readonly string[] = ['vgs', 'vth'];
  * Advisory: the sheets carrying this pattern give correct answers today. It is a standing
  * invitation to reparameterize, not a defect report.
  */
-function assumptionEstimates(doc: SheetDoc): QAWarning[] {
+function assumptionEstimates(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   const paramByName = new Map(doc.params.map((p) => [p.name, p]));
   const checkNames = doc.checks.map((r) => ({
@@ -155,15 +172,13 @@ function assumptionEstimates(doc: SheetDoc): QAWarning[] {
     absArgs: [...absArgNames(r.lhs), ...absArgNames(r.rhs)],
   }));
 
-  for (const block of doc.blocks ?? []) {
-    const givens = block.doc?.givens;
-    if (!givens) continue;
-    const provided = new Set(providedNames(block));
+  for (const block of membersOf(doc)) {
+    const line = transistorOf(block);
+    if (!line) continue;
+    const provided = new Set(namesProvided(block));
     for (const axis of BIAS_AXES) {
-      // BIAS_AXES is namespace-derived; SheetGivens's bias fields are static keys. Index
-      // structurally, as eval does, rather than by the literal key union.
-      const childParam = (givens as unknown as Partial<Record<string, string>>)[axis];
-      const expr = childParam === undefined ? undefined : block.params?.[childParam];
+      const stated = line.states[axis];
+      const expr = stated && (inNamesOfSheet(line) ? stated.expr : block.params?.[stated.written]);
       if (expr === undefined) continue;
       const exprNames = namesOf(expr);
       const assumptions = exprNames.filter((n) => paramByName.has(n));
@@ -237,24 +252,24 @@ function assumptionEstimates(doc: SheetDoc): QAWarning[] {
  * own givens are checked from its parent's block, where its overrides and the holds that could
  * settle it are.
  */
-function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
+function unsettledGates(doc: LinedSheet, top: boolean): QAWarning[] {
   const out: QAWarning[] = [];
-  const tree = treeOf(linesOf(doc));
+  const tree = treeOf(doc);
   const held = new Set(doc.params.filter(holds).flatMap((p) => tree.reads(p.hold, '').ids));
   /** Ask of one device: the sheet's own, or the device of `block`, read through the block — a
    *  child param the parent overrides reads what the parent wires into it, and the device's names
    *  are the ones it provides to this sheet. */
   const ask = (
-    givens: SheetGivens | undefined,
-    block: SheetBlock | undefined,
+    line: TransistorLine | undefined,
+    block: Member | undefined,
     who: string,
     location: string,
-    diode: boolean,
   ): void => {
-    if (!givens || givens.W !== undefined || givens.vgs === undefined || diode) return;
-    if (typeof givens.id !== 'string') return;
-    const over = block ? blockOverride(block, givens.id.trim()) : undefined;
-    const id = (over ?? givens.id).trim();
+    if (!line || line.diode === true) return;
+    const { W, vgs, id: current } = line.states;
+    if (W !== undefined || vgs === undefined || typeof current?.written !== 'string') return;
+    const over = block ? passedTo(block, current.written.trim()) : undefined;
+    const id = (over ?? current.written).trim();
     const path = block ? `${block.name}${PATH_SEP}` : '';
     // A number reads no name: an expression of literals and constants is a source by statement. The
     // current is read in this sheet where an override sets it, else in the transistor's own.
@@ -272,23 +287,11 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
       location,
     });
   };
-  if (top)
-    ask(
-      doc.givens,
-      undefined,
-      'the device of this sheet',
-      'givens',
-      doc.givens?.diode === true || structuralDiode(doc),
-    );
-  for (const block of doc.blocks ?? [])
-    ask(
-      block.doc?.givens,
-      block,
-      `transistor ${block.name}`,
-      block.name,
-      !!block.doc &&
-        (block.doc.givens?.diode === true || structuralDiode(block.doc, blockWires(doc, block))),
-    );
+  if (top) ask(ownLine(doc), undefined, 'the device of this sheet', 'givens');
+  // A file with no small sheets has no hold either, so nothing there can take the advice.
+  for (const block of membersOf(doc))
+    if (!isLine(block) || !inNamesOfSheet(block))
+      ask(transistorOf(block), block, `transistor ${block.name}`, block.name);
   return out;
 }
 
@@ -301,10 +304,9 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
  * would be solved to the balance and move nothing but its own number, and the corner check would
  * report an agreement no device makes.
  */
-function looseBalances(doc: SheetDoc): QAWarning[] {
+function looseBalances(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
-  const lines = linesOf(doc);
-  const balances = doc.params.filter(holds).map((p) => ({ p, named: balancedBy(lines, p) }));
+  const balances = doc.params.filter(holds).map((p) => ({ p, named: balancedBy(doc, p) }));
   if (!balances.some((b) => b.named.length)) return out;
   const held = heldTreeOf(doc);
   for (const { p, named } of balances) {
@@ -358,10 +360,10 @@ function looseBalances(doc: SheetDoc): QAWarning[] {
  * everything twice. A ref-only block is skipped: its provides arrive at resolution, and
  * runSheet revalidates the resolved doc.
  */
-function provideCoverage(doc: SheetDoc): QAWarning[] {
+function provideCoverage(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
-  const blocks = new Map((doc.blocks ?? []).map((u) => [u.name, u]));
-  const tree = treeOf(linesOf(doc));
+  const members = new Map(membersOf(doc).map((m) => [m.name, m]));
+  const tree = treeOf(doc);
   const nothing = (expr: unknown): string[] =>
     [...tree.meanings(expr, '')].flatMap(([name, m]) => (m.kind === 'nothing' ? [name] : []));
 
@@ -373,9 +375,10 @@ function provideCoverage(doc: SheetDoc): QAWarning[] {
       // A table column read under its affixed name, which no static list can enumerate.
       if (readsAffixedColumn(doc, name)) continue;
       const [blockName] = split;
-      const block = blocks.get(blockName);
+      const block = members.get(blockName);
       // Provided, though it has no value, or by a sheet that is not known until its reference resolves.
-      if (block && (!block.doc || providedNames(block).includes(name))) continue;
+      if (block && (!belowOf(block) || namesProvided(block).includes(name))) continue;
+      if (isOfTransistor(members.values(), name)) continue;
       reported.add(name);
       const reads = (x: unknown): boolean => nothing(x).includes(name);
       const readers = [
@@ -407,7 +410,7 @@ function provideCoverage(doc: SheetDoc): QAWarning[] {
 
   // A sheet that sizes a device publishes the whole table at the operating point, which no
   // static list can enumerate — so the downward half does not run for it.
-  if (doc.givens) return out;
+  if (ownLine(doc)) return out;
 
   const own = new Set<string>([
     ...doc.params.map((p) => p.name),
@@ -478,14 +481,14 @@ export const spelled = (e: string): string => e.replace(/\s+/g, '');
  * under the gate stays derived. A hold that balances currents holds no wire and admits nothing.
  */
 export function levelEligibility(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   level: string,
   expr: string,
 ):
   | { kind: 'imposed' }
   | { kind: 'ideal-bias'; hold: string; device: string }
   | { kind: 'refused'; problems: string[]; reasons: LevelRefusal[] } {
-  const tree = treeOf(linesOf(doc));
+  const tree = treeOf(asLines(doc));
   const lv = tree.levels.get(levelPrefix(level));
   // The device whose gate-source voltage the hold reads: a block's (`casc__vgs`), or the sheet's
   // own (`vgs`).
@@ -556,7 +559,11 @@ const gateHeldBy = ({ at }: Level, p: SheetVar): string | undefined =>
  * read an analysis, directly or through an equation. Returns the reasons it may not; none when it
  * may.
  */
-export function configEligibility(doc: SheetDoc, level: string, expr: string): string[] {
+export function configEligibility(
+  doc: SheetDoc | LinedSheet,
+  level: string,
+  expr: string,
+): string[] {
   const { roots, unresolved, cycles, crossings } = exprProvenance(doc, level, expr);
   const reasons: LevelRefusal[] = [
     ...(['solved', 'hold', 'unclassified'] as const).flatMap((cls) =>
@@ -577,7 +584,7 @@ export function configEligibility(doc: SheetDoc, level: string, expr: string): s
  * param of any class. It is refused for a name that nothing
  * on the sheet defines, and for an analysis. Returns the reasons it may not; none when it may.
  */
-function noDcCurrentEligibility(doc: SheetDoc, level: string, expr: string): string[] {
+function noDcCurrentEligibility(doc: LinedSheet, level: string, expr: string): string[] {
   const p = exprProvenance(doc, level, expr);
   return [
     ...p.unresolved.map((name) => refusalText({ reason: 'unresolved', name })),
@@ -585,33 +592,44 @@ function noDcCurrentEligibility(doc: SheetDoc, level: string, expr: string): str
   ];
 }
 
-/** A sheet and each sheet in its blocks, each after the one above it, with the names of the blocks
- *  down to it. */
-function sheetsOf(
-  doc: SheetDoc,
-  path: readonly string[] = [],
-): { doc: SheetDoc; path: readonly string[] }[] {
-  const blocks = path.length < MAX_BLOCK_DEPTH && Array.isArray(doc.blocks) ? doc.blocks : [];
+/** A place of a tree, with the names of the members down to it. */
+interface PlaceAt<T extends LinedSheet | TransistorLine = LinedSheet | TransistorLine> {
+  readonly at: T;
+  readonly path: readonly string[];
+}
+
+/** A sheet and each place in its members, each after the one above it. */
+function placesOf(at: LinedSheet | TransistorLine, path: readonly string[] = []): PlaceAt[] {
+  const members = path.length < MAX_BLOCK_DEPTH ? placeOf(at).members : [];
   return [
-    { doc, path },
-    ...blocks.flatMap((b) => (isObject(b) && b.doc ? sheetsOf(b.doc, [...path, b.name]) : [])),
+    { at, path },
+    ...members.flatMap((m) => {
+      const below = belowOf(m);
+      return below ? placesOf(below, [...path, m.name]) : [];
+    }),
   ];
 }
 
+/** The sheets among them. */
+const sheetsOf = (sheet: LinedSheet): PlaceAt<LinedSheet>[] =>
+  placesOf(sheet).filter((x): x is PlaceAt<LinedSheet> => !isLine(x.at));
+
 /**
- * Whether validation refuses the netlist of the tree under `doc`: an error of its own wiring or of
+ * Whether validation refuses the netlist of the tree under `sheet`: an error of its own wiring or of
  * any child's, of how a child's wiring is composed, of an imposed level, or of a device left unwired.
  * Each is reported in its own words, so nothing that reads the netlist reports it again.
  */
-export function netlistRefused(doc: SheetDoc): boolean {
+export function netlistRefused(sheet: LinedSheet): boolean {
   const refused = (ws: readonly QAWarning[]): boolean => ws.some((w) => w.severity === 'error');
   return (
-    sheetsOf(doc).some(
-      ({ doc: d }) =>
-        (formatOf(d) === 2 && refused(nodesProblems(d))) || refused(composedWiringProblems(d)),
+    sheetsOf(sheet).some(
+      ({ at }) =>
+        (formatOf(at) === 2 && refused(nodesProblems(at))) ||
+        refused(oldFormProblems(at).filter((w) => w.rule === 'sheet-nodes')) ||
+        refused(composedWiringProblems(at)),
     ) ||
-    refused(treeNodesProblems(doc)) ||
-    refused(wiringRefusal(doc))
+    refused(treeNodesProblems(sheet)) ||
+    refused(wiringRefusal(sheet))
   );
 }
 
@@ -619,9 +637,9 @@ export function netlistRefused(doc: SheetDoc): boolean {
  *  be held, and whether each element value and analysis frequency reads only configuration. A
  *  child's are asked here rather than in the child, because a parent's overrides decide what the
  *  child's expressions rest on. Each problem is attributed to the block path it belongs to. */
-function treeNodesProblems(doc: SheetDoc): QAWarning[] {
+function treeNodesProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
-  for (const { doc: sheet, path } of sheetsOf(doc)) {
+  for (const { at: sheet, path } of sheetsOf(doc)) {
     if (formatOf(sheet) !== 2) continue;
     const level = path.join(PATH_SEP);
     const found: QAWarning[] = [];
@@ -652,7 +670,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
           // one operating point, so one gate voltage holds them all) — as this sheet names them,
           // through the port map of a child that wires itself.
           const who = deviceName(verdict.device);
-          const gates = gateNodesOf(treeOf(linesOf(sheet)).levels.values(), verdict.device) ?? [];
+          const gates = gateNodesOf(treeOf(sheet).levels.values(), verdict.device) ?? [];
           if (!gates.includes(w))
             found.push({
               rule: 'sheet-nodes',
@@ -691,7 +709,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
           location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
-    const idle = resistorsWithoutDcCurrent(linesOf(sheet));
+    const idle = resistorsWithoutDcCurrent(sheet);
     for (const e of Array.isArray(sheet.elements) ? sheet.elements : [])
       config(
         e?.value,
@@ -710,7 +728,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
  * say whether the designer states it or the sheet assumes it. Run once, at the top: the walk spans
  * the tree, so running it per level would report a child's overridden param as a root.
  */
-function dcInputProblems(doc: SheetDoc): QAWarning[] {
+function dcInputProblems(doc: LinedSheet): QAWarning[] {
   return typedVoltages(doc).unclassified.map(({ param, devices }): QAWarning => ({
     rule: 'sheet-dc-inputs',
     severity: 'error',
@@ -734,7 +752,7 @@ const quoted = (ks: string[]): string => ks.map((k) => `"${k}"`).join(', ');
  *  `names` — something else writes that name into the sheet's scope — in the words `param` and
  *  `equation` give. `exempt` spares a param. */
 function collisions(
-  doc: SheetDoc,
+  doc: Pick<Place, 'params' | 'equations'>,
   names: ReadonlySet<string>,
   param: (name: string) => string,
   equation: (name: string) => string,
@@ -763,7 +781,7 @@ function collisions(
  * drawn — a mirrored current follows its drain, and whatever is derived from it follows that —
  * so it is nothing to fix, and still something the author of a claim about the range should see.
  */
-function complianceReach(doc: SheetDoc): QAWarning[] {
+function complianceReach(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   // Each named end, and the axes together: every corner moves the same params.
   const claims = (doc.operatingRange ?? []).flatMap((e) => {
@@ -777,7 +795,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
   if (axes.length)
     claims.push({ who: 'the operating range', at: AXES_LOCATION, moves: axes.map((a) => a.param) });
   if (!claims.length) return out;
-  const tree = treeOf(linesOf(doc));
+  const tree = treeOf(doc);
   const held = heldTreeOf(doc);
   for (const { who, at, moves } of claims) {
     const moved = movedWith(held, moves);
@@ -887,8 +905,15 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
 /** Whether `name` is how a sheet reads one of its table's columns under the affixed name
  *  (`table__k`, see passthroughName and the sheet's sizing): it sizes a device, and the name joins
  *  to the reserved block name. Such a column is not enumerable, like any pass-through column. */
-const readsAffixedColumn = (doc: SheetDoc, name: string): boolean =>
-  !!doc.givens && splitProvide(name)?.[0] === TABLE_AFFIX;
+const readsAffixedColumn = (at: LinedSheet | TransistorLine, name: string): boolean =>
+  !!placeOf(at).line && splitProvide(name)?.[0] === TABLE_AFFIX;
+
+/** Whether `name` is a quantity of a transistor that the sheet states in its own names. The transistor
+ *  gives each column of its table too, which no static list can enumerate. */
+const isOfTransistor = (members: Iterable<Member>, name: string): boolean => {
+  const of = splitProvide(name)?.[0];
+  return [...members].some((m) => isLine(m) && inNamesOfSheet(m) && m.name === of);
+};
 
 /** One param of a tree: its path (`bias.V_B1`), and its name in the whole tree's walk
  *  (`bias__V_B1`). */
@@ -899,14 +924,15 @@ export interface TreeParam {
 }
 
 /** Every param of a tree, the top sheet's first, each sheet's before its blocks'. */
-export const paramsOfTree = (doc: SheetDoc): TreeParam[] =>
-  sheetsOf(doc).flatMap(({ doc: { params }, path }) =>
-    (Array.isArray(params) ? params : []).map((p) => ({
+export const paramsOfTree = (sheet: LinedSheet): TreeParam[] =>
+  placesOf(sheet).flatMap(({ at, path }) => {
+    const params: unknown = placeOf(at).params;
+    return (Array.isArray(params) ? (params as SheetVar[]) : []).map((p) => ({
       p,
       id: [...path, p.name].join(PATH_SEP),
       atom: [...path, p.name].join(PROVIDE_SEP),
-    })),
-  );
+    }));
+  });
 
 /** A solved or held param that states no range and may go without one (openRanges), with the
  *  transistors whose length it is. */
@@ -924,14 +950,13 @@ export interface OpenParam extends TreeParam {
  * resistance — is the design's scale, which only its author can say where to look for.
  */
 export function openRanges(
-  doc: SheetDoc,
-  params: readonly TreeParam[] = paramsOfTree(doc),
+  sheet: LinedSheet,
+  params: readonly TreeParam[] = paramsOfTree(sheet),
 ): readonly OpenParam[] {
   const rangeless = params.filter(({ p }) => (engineSolved(p) || holds(p)) && !ranged(p));
   if (!rangeless.length) return [];
-  const lines = linesOf(doc);
-  const lengthsOf = setBy(lines, 'L');
-  const wired = flattened(lines);
+  const lengthsOf = setBy(sheet, 'L');
+  const wired = flattened(sheet);
   return rangeless.flatMap((x): OpenParam[] => {
     const lengths = lengthsOf.get(x.id);
     if (lengths) return [{ ...x, lengths }];
@@ -939,79 +964,61 @@ export function openRanges(
   });
 }
 
-/** Surface authoring problems as warnings; never throws, never mutates the doc. Structural
+/** Surface authoring problems as warnings; never throws, never mutates the sheet. Structural
  *  and device-independent — identifier resolution against the live values is eval's job.
  *  Recurses into composed children, attributing each child's findings to its block. */
-export function validateSheet(
-  doc: SheetDoc,
-  _depth = 0,
-  _wiredBy?: unknown,
-  _open?: ReadonlySet<SheetVar>,
-): QAWarning[] {
+export function validateSheet(from: SheetDoc | LinedSheet): QAWarning[] {
   // A document in a format this app does not read is kept as stored and read no further: anything
   // said about its keys would be said in the wrong format's terms.
-  if (formatOf(doc) === 'unknown') return formatProblems(doc);
-  const out: QAWarning[] = [];
-  // A device whose wires put its gate on its drain is diode-connected whether or not its givens
-  // say so — its own `nodes`, or the parent block's (`_wiredBy`) — and is sized on the diagonal.
-  const wiredAsDiode = structuralDiode(doc, _wiredBy);
-
+  if (formatOf(from) === 'unknown') return formatProblems(from);
+  const sheet = asLines(from);
   // Which params of the tree may state no range is a question of the whole tree, asked at its top.
-  const open = _open ?? new Set(openRanges(doc).map(({ p }) => p));
-  out.push(...duplicateProblems(doc));
-  out.push(...logicNameProblems(doc));
-  out.push(...paramProblems(doc, open));
-  out.push(...givensProblems(doc, wiredAsDiode));
-  out.push(...checkProblems(doc));
-  out.push(...rangeProblems(doc));
-  out.push(...simplificationProblems(doc));
-  out.push(...noiseFormProblems(doc));
-  out.push(...polarityProblems(doc));
-  out.push(...displayUnitProblems(doc));
-  out.push(...unitProblems(doc));
+  return sheetProblems(sheet, 0, new Set(openRanges(sheet).map(({ p }) => p)));
+}
 
-  // A diode connection already fixes vds; declaring both means one of them is a fiction, and
-  // guessing which the author meant would be worse than saying so.
-  //
-  // `vgs` alongside a diode connection is a different case and is deliberately LEGAL — do not
-  // add a symmetric check. The connection says vds FOLLOWS vgs, collapsing the table onto its
-  // vds = vgs diagonal; a given vgs then names the point on that diagonal. The two statements
-  // are independent and both hold, exactly as a diode connection plus a given gm/ID already
-  // does. It is vds that cannot also be declared, because that one names the same coordinate
-  // twice with two different numbers.
-  if ((doc.givens?.diode || wiredAsDiode) && doc.givens?.vds !== undefined) {
-    out.push({
-      rule: 'sheet-givens',
-      severity: 'error',
-      message: !wiredAsDiode
-        ? 'the givens declare both a diode connection and a vds — the connection ties vds to vgs, so a ' +
-          'separate vds cannot also hold. Drop one'
-        : 'the nodes put the gate on the drain — a diode connection, which ties vds to vgs — and the ' +
-          'givens declare a vds, which cannot also hold. Drop the vds, or move the gate',
-      location: 'givens',
-    });
-  }
-
-  // The format contract, and the netlist's own structure where the document is in the format
-  // that has one. The questions about the whole tree — what an imposed level rests on, whether every
-  // device is wired — are asked once, at the top. Whether a child that states wiring is composed
-  // by a sheet that states its own is asked of every document, in either format; a child that is
-  // only referenced is judged once resolved (runSheet validates the resolved document).
-  out.push(...formatProblems(doc));
-  if (formatOf(doc) === 2) out.push(...nodesProblems(doc));
-  out.push(...composedWiringProblems(doc));
-  if (_depth === 0)
-    out.push(...treeNodesProblems(doc), ...wiringRefusal(doc), ...dcInputProblems(doc));
-  out.push(...unsettledGates(doc, _depth === 0));
-  out.push(...looseBalances(doc));
-
-  // The composition interface, both ways: names read across a block boundary, and names this
-  // sheet declares it exposes. Runs for every doc — a leaf with no children still publishes.
-  out.push(...provideCoverage(doc));
-
-  // Composition: validate each block and attribute its findings to it.
-  out.push(...blockProblems(doc, _depth, open));
-  return out;
+/** validateSheet for one sheet `depth` blocks down in its tree. `open` holds the params of the tree
+ *  that may state no range. `byBlock`: the nodes that the block of the sheet gives its transistor. */
+function sheetProblems(
+  sheet: LinedSheet,
+  depth: number,
+  open: ReadonlySet<SheetVar>,
+  byBlock?: unknown,
+): QAWarning[] {
+  if (formatOf(sheet) === 'unknown') return formatProblems(sheet);
+  const line = ownLine(sheet);
+  const wired = wiredDiode(deviceWires(sheet, byBlock));
+  return [
+    ...duplicateProblems(sheet),
+    ...logicNameProblems(sheet),
+    ...paramProblems(sheet, open),
+    ...(line ? [...sizingProblems(line), ...regionProblems(line, wired)] : []),
+    ...takenNames(sheet),
+    ...checkProblems(sheet),
+    ...rangeProblems(sheet),
+    ...simplificationProblems(sheet),
+    ...noiseFormProblems(sheet),
+    ...oldFormProblems(sheet),
+    ...displayUnitProblems(sheet),
+    ...unitProblems(sheet),
+    ...(line ? drainProblems(line, wired) : []),
+    // The netlist's own structure where the sheet is in the format that has one. The questions about
+    // the whole tree — what an imposed level rests on, whether every device is wired — are asked
+    // once, at the top. Whether a child that states wiring is composed by a sheet that states its own
+    // is asked of every sheet, in either format; a child that is only referenced is judged once
+    // resolved (runSheet validates the resolved document).
+    ...(formatOf(sheet) === 2 ? nodesProblems(sheet) : []),
+    ...composedWiringProblems(sheet),
+    ...(depth === 0
+      ? [...treeNodesProblems(sheet), ...wiringRefusal(sheet), ...dcInputProblems(sheet)]
+      : []),
+    ...unsettledGates(sheet, depth === 0),
+    ...looseBalances(sheet),
+    // The composition interface, both ways: names read across a block boundary, and names this
+    // sheet declares it exposes. Runs for every sheet — a leaf with no children still publishes.
+    ...provideCoverage(sheet),
+    // Composition: each member, with its findings attributed to it.
+    ...memberProblems(sheet, depth, open),
+  ];
 }
 
 /** The thermal-noise figures that already carry the body effect where the table has gmb (the
@@ -1019,49 +1026,29 @@ export function validateSheet(
 const NOISE_FIGURES = ['svth_m', 'vnth_m', 'svth', 'vnth'] as const;
 
 /**
- * A sheet that sizes a device and declares no channel type (or one that is neither n nor p) has
- * that device read as n-channel: the check of the wiring runs its current in at the drain and reads its
- * voltages with the n signs, and a child naming no device is compared with its parent's table as
- * n. Said, never silent: an information finding where the key is absent, a warning where it is
- * present and unreadable. A sheet with no device of its own reads its polarity nowhere.
- */
-function polarityProblems(doc: SheetDoc): QAWarning[] {
-  const p: unknown = doc.polarity;
-  if (!doc.givens || p === 'n' || p === 'p') return [];
-  return [
-    {
-      rule: 'sheet-polarity',
-      severity: p === undefined ? 'info' : 'warning',
-      message:
-        (p === undefined
-          ? 'this sheet declares no polarity'
-          : `this sheet's polarity reads ${JSON.stringify(p)}, which is neither "n" nor "p"`) +
-        ', so its device is read as n-channel: the wiring check runs its current in at the drain ' +
-        'and reads its voltages with the n signs. Declare "polarity" to state it',
-      location: 'polarity',
-    },
-  ];
-}
-
-/**
  * An expression that reads γ against gm and reads neither gmb nor a noise figure computes the
  * thermal floor as 4kTγ/gm: without body effect, so low by 1 + gmb/gm in power on any table that
  * carries gmb, where γ itself is read against gm + gmb. A warning, since a sheet may mean it; it is
  * checked per level, for the sheet's own `gamma` and for each block's published `<block>__gamma`.
  */
-function noiseFormProblems(doc: SheetDoc): QAWarning[] {
+function noiseFormProblems(doc: LinedSheet): QAWarning[] {
   const sites: { expr: string; location: string; what: string }[] = [
     ...doc.equations.map((r) => ({ expr: r.expr, location: r.name, what: `equation "${r.name}"` })),
     ...doc.checks.flatMap((c) =>
       [c.lhs, c.rhs].map((expr) => ({ expr, location: c.id, what: `check "${c.id}"` })),
     ),
-    ...(doc.blocks ?? []).flatMap((u) =>
-      Object.entries(u.params ?? {}).map(([k, expr]) => ({
+    ...membersOf(doc).flatMap((u) => [
+      ...Object.entries(u.params ?? {}).map(([k, expr]) => ({
         expr,
         location: u.name,
         what: `block "${u.name}" param "${k}"`,
       })),
-    ),
+      ...(isLine(u) && inNamesOfSheet(u) ? Object.entries(u.states) : []).map(([k, s]) => ({
+        expr: s?.expr ?? '',
+        location: u.name,
+        what: `${k} of ${u.name}`,
+      })),
+    ]),
   ];
   const out: QAWarning[] = [];
   for (const { expr, location, what } of sites) {
@@ -1090,7 +1077,7 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
  *  refuses the sheet with and that the structure gate withholds the name's readers on. In the order
  *  each name first appears, params before equations. A script can pass an entry with no name, which
  *  no expression can read, so two of those are no such name. */
-export function duplicateNames(doc: Pick<SheetDoc, 'params' | 'equations'>): StructureFinding[] {
+export function duplicateNames(doc: Pick<Place, 'params' | 'equations'>): StructureFinding[] {
   const at = new Map<string, { places: number[]; equationPlaces: number[] }>();
   const declare = (name: unknown, list: 'places' | 'equationPlaces', k: number): void => {
     if (typeof name !== 'string' || !name.trim()) return;
@@ -1113,7 +1100,7 @@ export function duplicateNames(doc: Pick<SheetDoc, 'params' | 'equations'>): Str
 
 /** A name that more than one param or equation of the sheet has. The evaluation withholds what reads
  *  it and reports it in the same words. */
-const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
+const duplicateProblems = (doc: LinedSheet): QAWarning[] =>
   duplicateNames(doc).map((finding) => ({
     rule: 'sheet-structure',
     severity: 'error',
@@ -1123,7 +1110,7 @@ const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
 
 /** A param or an equation named with a word of the logic, which every expression reads as the operator:
  *  `not + 1` is not (+1). */
-const logicNameProblems = (doc: SheetDoc): QAWarning[] =>
+const logicNameProblems = (doc: LinedSheet): QAWarning[] =>
   [...doc.params, ...doc.equations]
     .filter(({ name }) => LOGIC_WORDS.has(name))
     .map(({ name }) => ({
@@ -1135,10 +1122,10 @@ const logicNameProblems = (doc: SheetDoc): QAWarning[] =>
     }));
 
 /** The params' own problems: each param on its own, then the solved params' structure. */
-function paramProblems(doc: SheetDoc, open: ReadonlySet<SheetVar>): QAWarning[] {
+function paramProblems(doc: LinedSheet, open: ReadonlySet<SheetVar>): QAWarning[] {
   const out: QAWarning[] = [];
   const unread = doc.params.some(engineSolved)
-    ? structureGates(treeOf(linesOf(doc)).graph).unread
+    ? structureGates(treeOf(doc).graph).unread
     : undefined;
   for (const p of doc.params) {
     // A choice with no value found for it is not a number (withFound): evaluation says so.
@@ -1259,7 +1246,7 @@ function paramProblems(doc: SheetDoc, open: ReadonlySet<SheetVar>): QAWarning[] 
 
 /** What is wrong with the values this sheet gives to the search (SheetVar.prefer), with a choice's
  *  range, and with the order of the searches. */
-function findProblems(doc: SheetDoc): QAWarning[] {
+function findProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   const report = (
     location: string,
@@ -1276,7 +1263,7 @@ function findProblems(doc: SheetDoc): QAWarning[] {
       about: { kind: 'entry', field, value, problem },
     });
   const given = doc.params.filter((p) => p.prefer !== undefined);
-  const lengths = setBy(linesOf(doc), 'L');
+  const lengths = setBy(doc, 'L');
   for (const p of given) {
     const say = (problem: EntryAbout['problem'], message: string): void =>
       report(p.name, 'prefer', p.prefer, problem, `param "${p.name}" ${message}`);
@@ -1321,89 +1308,107 @@ function findProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/** The givens' problems, and the params and equations the sizing publishes over. `wiredAsDiode`:
- *  the wires put the device's gate on its drain (see structuralDiode). */
-function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
+/** Whether the statements of a sheet about its own transistor give one operating point and one drain
+ *  voltage. */
+function sizingProblems(line: TransistorLine): QAWarning[] {
   const out: QAWarning[] = [];
-  if (doc.givens) {
-    const bound = BINDABLE.filter((k) => doc.givens?.[k] !== undefined);
-    const problem = bindProblem(bound);
-    if (problem) {
+  const bound = BINDABLE.filter((k) => line.states[k] !== undefined);
+  const problem = bindProblem(bound);
+  if (problem) {
+    out.push({
+      rule: 'sheet-givens',
+      severity: 'error',
+      message: `givens ${problem}`,
+      location: 'givens',
+      about: { kind: 'entry', field: 'givens', value: bound, problem: 'pair' },
+    });
+  }
+  // Every sized device states its drain voltage. That holds whatever table the sheet is later
+  // run on, so it is said here with no table in hand, in the words the sizing fails on. A
+  // warning, not an error: the sizing is what refuses the device, and a sheet that is still
+  // run reaches it — where the report names the axis to state, so the fix is offered in place.
+  if (!statesDrain({ vds: line.states.vds?.expr, diode: line.diode })) {
+    out.push({
+      rule: 'sheet-givens',
+      severity: 'warning',
+      message: gapsMessage([{ axis: 'vds' }], false, false),
+      location: 'givens',
+      about: { kind: 'entry', field: 'vds', problem: 'no-drain' },
+    });
+  }
+  return out;
+}
+
+/** A region that is asked of a diode connection. `wired`: the nodes put the gate on the drain
+ *  (wiredDiode), which the message names as the reason. */
+function regionProblems(line: TransistorLine, wired: boolean): QAWarning[] {
+  const { region, diode } = line;
+  if (region === undefined || region === 'none' || !REGIONS.has(region) || diode !== true)
+    return [];
+  return [
+    {
+      rule: 'sheet-givens',
+      severity: 'error',
+      message:
+        (wired
+          ? 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
+            'connection'
+          : 'the givens declare a region beside a diode connection') +
+        ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
+        'leaves open. Drop region',
+      location: 'givens',
+      about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
+    },
+  ];
+}
+
+/** A diode connection already fixes vds; declaring both means one of them is a fiction, and
+ *  guessing which the author meant would be worse than saying so.
+ *
+ *  `vgs` alongside a diode connection is a different case and is deliberately LEGAL — do not
+ *  add a symmetric check. The connection says vds FOLLOWS vgs, collapsing the table onto its
+ *  vds = vgs diagonal; a given vgs then names the point on that diagonal. The two statements
+ *  are independent and both hold, exactly as a diode connection plus a given gm/ID already
+ *  does. It is vds that cannot also be declared, because that one names the same coordinate
+ *  twice with two different numbers. */
+function drainProblems(line: TransistorLine, wired: boolean): QAWarning[] {
+  if (!line.diode || line.states.vds === undefined) return [];
+  return [
+    {
+      rule: 'sheet-givens',
+      severity: 'error',
+      message: wired
+        ? 'the nodes put the gate on the drain — a diode connection, which ties vds to vgs — and the ' +
+          'givens declare a vds, which cannot also hold. Drop the vds, or move the gate'
+        : 'the givens declare both a diode connection and a vds — the connection ties vds to vgs, so a ' +
+          'separate vds cannot also hold. Drop one',
+      location: 'givens',
+    },
+  ];
+}
+
+/** The names of a sheet that something else takes: the checks the engine adds, the constants, and what
+ *  the sizing of the sheet's own transistor gives. */
+function takenNames(doc: LinedSheet): QAWarning[] {
+  const out: QAWarning[] = [];
+  const line = ownLine(doc);
+  // The checks the engine adds are reported under their own ids beside the authored ones, and
+  // results are keyed by id (see engineChecks).
+  for (const { id } of engineChecks(line))
+    if (doc.checks.some((r) => r.id === id))
       out.push({
-        rule: 'sheet-givens',
-        severity: 'error',
-        message: `givens ${problem}`,
-        location: 'givens',
-        about: { kind: 'entry', field: 'givens', value: bound, problem: 'pair' },
-      });
-    }
-    // Every sized device states its drain voltage. That holds whatever table the sheet is later
-    // run on, so it is said here with no table in hand, in the words the sizing fails on. A
-    // warning, not an error: the sizing is what refuses the device, and a sheet that is still
-    // run reaches it — where the report names the axis to state, so the fix is offered in place.
-    const asWired = wiredAsDiode ? { ...doc.givens, diode: true } : doc.givens;
-    if (!wiredAsDiode && !statesDrain(doc.givens)) {
-      out.push({
-        rule: 'sheet-givens',
-        severity: 'warning',
-        message: gapsMessage([{ axis: 'vds' }], false, false),
-        location: 'givens',
-        about: { kind: 'entry', field: 'vds', problem: 'no-drain' },
-      });
-    }
-    // A flag that is not a boolean is not a connection either way; the sizing reads only `true`.
-    if (doc.givens.diode !== undefined && typeof doc.givens.diode !== 'boolean') {
-      out.push({
-        rule: 'sheet-givens',
-        severity: 'error',
-        message: 'given diode must be true or false',
-        location: 'givens',
-        about: { kind: 'entry', field: 'diode', value: doc.givens.diode, problem: 'flag' },
-      });
-    }
-    // A region sets the check the engine adds, and `none` leaves it out; any other word would be a
-    // requirement that nothing tests.
-    const region: unknown = doc.givens.region;
-    if (region !== undefined && (typeof region !== 'string' || !REGIONS.has(region)))
-      out.push({
-        rule: 'sheet-givens',
-        severity: 'error',
-        message: 'given region must be "saturation", "triode" or "none"',
-        location: 'givens',
-        about: { kind: 'entry', field: 'region', value: region, problem: 'region' },
-      });
-    else if (region !== undefined && region !== 'none' && asWired.diode === true)
-      out.push({
-        rule: 'sheet-givens',
+        rule: 'sheet-check',
         severity: 'error',
         message:
-          (doc.givens.diode === true
-            ? 'the givens declare a region beside a diode connection'
-            : 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
-              'connection') +
-          ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
-          'leaves open. Drop region',
-        location: 'givens',
-        about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
+          `check id "${id}" is the id of the check the engine adds for ` +
+          (id === MIN_WIDTH_CHECK_ID
+            ? 'the smallest width the device can be drawn at — rename the authored check, or ' +
+              'drop it'
+            : 'the region the device must operate in — rename the authored check, or drop it in ' +
+              'favour of the region'),
+        location: id,
+        about: { kind: 'entry', field: 'id', value: id, problem: 'reserved' },
       });
-    // The checks the engine adds are reported under their own ids beside the authored ones, and
-    // results are keyed by id (see engineChecks).
-    for (const { id } of engineChecks(asWired))
-      if (doc.checks.some((r) => r.id === id))
-        out.push({
-          rule: 'sheet-check',
-          severity: 'error',
-          message:
-            `check id "${id}" is the id of the check the engine adds for ` +
-            (id === MIN_WIDTH_CHECK_ID
-              ? 'the smallest width the device can be drawn at — rename the authored check, or ' +
-                'drop it'
-              : 'the region the device must operate in — rename the authored check, or drop it in ' +
-                'favour of the region'),
-          location: id,
-          about: { kind: 'entry', field: 'id', value: id, problem: 'reserved' },
-        });
-  }
 
   // A param or equation named like a constant shadows it: every expression of the sheet that
   // names it reads the sheet's value, not the constant's. Where a device is sized and publishes
@@ -1411,9 +1416,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
   out.push(
     ...collisions(
       doc,
-      doc.givens
-        ? new Set([...CONSTANT_NAMES].filter((n) => !DEVICE_NAMES.has(n)))
-        : CONSTANT_NAMES,
+      line ? new Set([...CONSTANT_NAMES].filter((n) => !DEVICE_NAMES.has(n))) : CONSTANT_NAMES,
       (n) =>
         `param "${n}" has the name of the constant ${n} (${CONSTANTS[n]}), so the sheet reads this param wherever it names ${n}, not the constant; rename it`,
       (n) =>
@@ -1428,8 +1431,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
   // number on one table and the device's on another with nothing said. An equation of the same name
   // takes the place of the device's value. A param that IS the given of the same name
   // (`gm_id: "gm_id"`) is exempt: the sizing gives back the number it was handed.
-  if (doc.givens) {
-    const givens = doc.givens as unknown as Record<string, unknown>;
+  if (line)
     out.push(
       ...collisions(
         doc,
@@ -1438,15 +1440,14 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
           `param "${n}": the sizing publishes a quantity named ${n}, which overwrites this param where a device is sized; rename it`,
         (n) =>
           `equation "${n}": the sizing publishes a quantity named ${n}, which this equation replaces for every row after it — the device's own value included; rename it`,
-        (p) => givens[p.name] === p.name,
+        (p) => line.states[p.name]?.written === p.name,
       ),
     );
-  }
   return out;
 }
 
 /** The checks' problems: duplicate ids, then each check's id, kind, operator and tolerance. */
-function checkProblems(doc: SheetDoc): QAWarning[] {
+function checkProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   // Duplicate check ids collapse silently downstream: indexTreeResults keys results by id, so
   // the sweep charts one curve where two checks exist and bindingCheck can name the WRONG
@@ -1527,8 +1528,8 @@ function checkProblems(doc: SheetDoc): QAWarning[] {
  * does not have) is returned, in the order the expression reads it. Empty for an expression that
  * does not parse.
  */
-export function setReads(doc: SheetDoc, expr: unknown): string[] {
-  const read = treeOf(linesOf(doc)).meanings(expr, '');
+export function setReads(doc: SheetDoc | LinedSheet, expr: unknown): string[] {
+  const read = treeOf(asLines(doc)).meanings(expr, '');
   return [...read].flatMap(([name, meaning]) => (isTyped(meaning) ? [] : name));
 }
 
@@ -1540,9 +1541,13 @@ export function setReads(doc: SheetDoc, expr: unknown): string[] {
  * device whose givens declare it in triode, which reading the device at its own gate voltage would
  * move out of the region it is designed in. A block's own sheet answers for its own declaration.
  */
-function simplificationProblems(doc: SheetDoc): QAWarning[] {
+function simplificationProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
-  const check = (list: unknown, location: string, covers: SheetDoc | undefined): void => {
+  const check = (
+    list: unknown,
+    location: string,
+    covers: LinedSheet | TransistorLine | undefined,
+  ): void => {
     if (list === undefined) return;
     const problem = (message: string, about?: QAWarning['about']): void =>
       void out.push({
@@ -1621,11 +1626,12 @@ function simplificationProblems(doc: SheetDoc): QAWarning[] {
     }
   };
   check(doc.simplifications, SIMPLIFICATIONS_LOCATION, doc);
-  for (const b of doc.blocks ?? []) {
-    check(b.simplifications, b.name, declaresOwn(b.doc?.simplifications) ? undefined : b.doc);
+  for (const b of membersOf(doc)) {
+    const own = ofItsSheet(b);
+    check(b.simplifications, b.name, declaresOwn(own) ? undefined : belowOf(b));
     // A block's own typed drain voltage reads its params as this sheet sets them: one this sheet
     // sets from anything but typed values would move the drain voltage with every search.
-    for (const sim of Array.isArray(b.doc?.simplifications) ? b.doc.simplifications : []) {
+    for (const sim of Array.isArray(own) ? own : []) {
       if (!isObject(sim) || typeof sim.vds !== 'string' || !parses(sim.vds)) continue;
       for (const n of namesOf(sim.vds)) {
         const set = b.params?.[n];
@@ -1647,39 +1653,44 @@ function simplificationProblems(doc: SheetDoc): QAWarning[] {
 /** Whether a list declares a simplification the engine evaluates: one that covers anything. */
 const declaresOwn = (list: unknown): boolean => firstSimplification(list) !== undefined;
 
+/** The simplifications that the sheet of a block declares on itself. */
+const ofItsSheet = (member: Member): unknown =>
+  isLine(member) ? undefined : member.doc?.simplifications;
+
 /** Where a finding about the sheet's own simplifications is located. */
 const SIMPLIFICATIONS_LOCATION = 'simplifications';
 
-/** The devices a bare declaration on `doc` covers whose givens declare triode and no diode
+/** The devices a bare declaration on `at` covers that state triode and no diode
  *  connection, by block path (empty for the sheet's own), down to the first block whose entry or
  *  sheet declares a simplification of its own. */
-function triodeCovered(doc: SheetDoc | undefined): string[] {
-  return coveredDevices(doc)
-    .filter((d) => d.givens.region === 'triode' && d.givens.diode !== true)
+function triodeCovered(at: LinedSheet | TransistorLine | undefined): string[] {
+  return coveredDevices(at)
+    .filter(({ line }) => line.region === 'triode' && line.diode !== true)
     .map((d) => d.at);
 }
 
-/** The devices a declaration on `doc` covers, by block path (empty for the sheet's own), with each
- *  one's givens and channel type (n where its sheet declares none), down to the first block whose
+/** The devices a declaration on `sheet` covers, by block path (empty for the sheet's own), with each
+ *  one's line and channel type (n where it declares none), down to the first block whose
  *  entry or sheet declares a simplification of its own. */
 function coveredDevices(
-  doc: SheetDoc | undefined,
+  sheet: LinedSheet | TransistorLine | undefined,
   at = '',
-): { at: string; givens: SheetGivens; polarity: 'n' | 'p' }[] {
-  if (!doc) return [];
-  const out: { at: string; givens: SheetGivens; polarity: 'n' | 'p' }[] = doc.givens
-    ? [{ at, givens: doc.givens, polarity: doc.polarity === 'p' ? 'p' : 'n' }]
-    : [];
-  for (const b of doc.blocks ?? []) {
-    if (declaresOwn(b.simplifications) || declaresOwn(b.doc?.simplifications)) continue;
-    out.push(...coveredDevices(b.doc, at ? `${at}${PATH_SEP}${b.name}` : b.name));
-  }
-  return out;
+): { at: string; line: TransistorLine; polarity: 'n' | 'p' }[] {
+  if (!sheet) return [];
+  const { line, members } = placeOf(sheet);
+  return [
+    ...(line ? [{ at, line, polarity: line.polarity ?? 'n' }] : []),
+    ...members.flatMap((m) =>
+      declaresOwn(m.simplifications) || declaresOwn(ofItsSheet(m))
+        ? []
+        : coveredDevices(belowOf(m), at ? `${at}${PATH_SEP}${m.name}` : m.name),
+    ),
+  ];
 }
 
 /** The operating range's problems: each range end's shape, then what it reaches (see
  *  complianceReach). */
-function rangeProblems(doc: SheetDoc): QAWarning[] {
+function rangeProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [...axisProblems(doc)];
   // The operating range: structural checks only — whether the overridden evaluation complies
   // is eval's verdict, not a shape question.
@@ -1787,7 +1798,7 @@ function rangeProblems(doc: SheetDoc): QAWarning[] {
 /** What a finding says of an end of a range that is not read, and why the engine refuses it where it
  *  does (expressionProblem). Undefined for an end that is read. */
 function endProblem(
-  doc: SheetDoc,
+  doc: LinedSheet,
   expr: unknown,
 ): { readonly says: string; readonly refused?: string } | undefined {
   const p = typeof expr === 'string' ? expressionProblem(doc, expr) : { problem: '' };
@@ -1805,7 +1816,7 @@ const AXIS_ENGINE = createEngine();
  * order the ends can be read in, and a design value that lies outside its own axis. Every finding
  * is about every corner the axes span, so each is located at AXES_LOCATION.
  */
-function axisProblems(doc: SheetDoc): QAWarning[] {
+function axisProblems(doc: LinedSheet): QAWarning[] {
   if (doc.operatingAxes === undefined) return [];
   const out: QAWarning[] = [];
   const error = (message: string): void => {
@@ -1895,182 +1906,198 @@ function axisProblems(doc: SheetDoc): QAWarning[] {
 }
 
 /** The composition's problems: collisions with what the blocks provide, hand-tuned assumptions, each
- *  block's shape, and each embedded child's own findings, attributed to its block. `depth` is how
- *  deep `doc` sits in the tree. */
-function blockProblems(doc: SheetDoc, depth: number, open: ReadonlySet<SheetVar>): QAWarning[] {
+ *  block's shape, and each member's own findings, attributed to it. `depth` is how
+ *  deep `sheet` sits in the tree. */
+function memberProblems(
+  sheet: LinedSheet,
+  depth: number,
+  open: ReadonlySet<SheetVar>,
+): QAWarning[] {
+  const members = membersOf(sheet);
+  if (!members.length) return [];
   const out: QAWarning[] = [];
-  if (doc.blocks) {
-    // Collision guard: a child exposes scalars into the parent scope as `name__key`. If a
-    // parent param or equation is named identically, the child injection silently overwrites it
-    // (or the equation shadows the injection) — surface it rather than resolve it by overwrite.
-    // A ref-only block's provides are unknown until resolution, so these structural
-    // checks cover embedded children only — run validation on the RESOLVED doc (as
-    // runSheet does when given a ref index) for full coverage.
-    out.push(
-      ...collisions(
-        doc,
-        new Set(doc.blocks.flatMap(providedNames)),
-        (n) =>
-          `param "${n}" collides with a scalar a block provides — the block's value would silently override it`,
-        (n) => `equation "${n}" collides with a scalar a block provides`,
-      ),
-    );
+  // Collision guard: a child exposes scalars into the parent scope as `name__key`. If a
+  // parent param or equation is named identically, the child injection silently overwrites it
+  // (or the equation shadows the injection) — surface it rather than resolve it by overwrite.
+  // A ref-only block's provides are unknown until resolution, so these structural
+  // checks cover embedded children only — run validation on the RESOLVED doc (as
+  // runSheet does when given a ref index) for full coverage.
+  out.push(
+    ...collisions(
+      sheet,
+      new Set(members.flatMap(namesProvided)),
+      (n) =>
+        `param "${n}" collides with a scalar a block provides — the block's value would silently override it`,
+      (n) => `equation "${n}" collides with a scalar a block provides`,
+    ),
+  );
 
-    out.push(...assumptionEstimates(doc));
+  out.push(...assumptionEstimates(sheet));
 
-    for (const block of doc.blocks) {
-      for (const k of Object.keys(block.params ?? {})) {
-        // The child re-solves a held param in every corner check — a node under a gate,
-        // or a current its balance fixes — so the value wired in here is honoured at the design
-        // point and dropped at a range end, while this sheet goes on reading its own.
-        const heldParam = block.doc?.params.find((p) => p.name === k && holds(p));
-        if (heldParam && block.doc) {
-          const what = balancedBy(linesOf(block.doc), heldParam).length
-            ? ['a current the child balances', 'balance']
-            : ['a node the child holds under a gate', 'node'];
-          out.push({
-            rule: 'sheet-block-param',
-            severity: 'warning',
-            message: `block "${block.name}" override "${k}" sets ${what[0]} — a range end re-solves it inside the child, and this sheet's own value for it will not follow. Hold the ${what[1]} on this sheet instead`,
-            location: block.name,
-          });
-        }
-      }
-    }
-
-    const seen = new Set<string>();
-    for (const block of doc.blocks) {
-      // Exactly one content source: an embedded doc, or a non-blank ref to resolve. A
-      // block with neither can never evaluate; a blank ref can never match a library id.
-      if (!block.doc && block.ref === undefined) {
+  for (const block of sheet.blocks) {
+    for (const k of Object.keys(block.params ?? {})) {
+      // The child re-solves a held param in every corner check — a node under a gate,
+      // or a current its balance fixes — so the value wired in here is honoured at the design
+      // point and dropped at a range end, while this sheet goes on reading its own.
+      const heldParam = block.doc?.params.find((p) => p.name === k && holds(p));
+      if (heldParam && block.doc) {
+        const what = balancedBy(block.doc, heldParam).length
+          ? ['a current the child balances', 'balance']
+          : ['a node the child holds under a gate', 'node'];
         out.push({
-          rule: 'sheet-block',
-          severity: 'error',
-          message: `block "${block.name}" has neither an embedded doc nor a ref`,
+          rule: 'sheet-block-param',
+          severity: 'warning',
+          message: `block "${block.name}" override "${k}" sets ${what[0]} — a range end re-solves it inside the child, and this sheet's own value for it will not follow. Hold the ${what[1]} on this sheet instead`,
           location: block.name,
         });
-      }
-      if (block.ref !== undefined && !block.ref.trim()) {
-        out.push({
-          rule: 'sheet-ref',
-          severity: 'error',
-          message: `block "${block.name}" has an empty ref`,
-          location: block.name,
-        });
-      }
-      const name = block.name?.trim();
-      if (!name) {
-        out.push({
-          rule: 'sheet-block',
-          severity: 'error',
-          message: 'a block has an empty name',
-          location: 'blocks',
-        });
-      } else {
-        if (seen.has(name)) {
-          out.push({
-            rule: 'sheet-block',
-            severity: 'error',
-            message: `duplicate block name "${name}"`,
-            location: name,
-          });
-        }
-        seen.add(name);
-        if (name.includes(PROVIDE_SEP)) {
-          out.push({
-            rule: 'sheet-block',
-            severity: 'error',
-            message: `block name "${name}" must not contain "${PROVIDE_SEP}" (the provide separator)`,
-            location: name,
-          });
-        }
-        if (name === TABLE_AFFIX) {
-          out.push({
-            rule: 'sheet-block',
-            severity: 'error',
-            message:
-              `block name "${TABLE_AFFIX}" is reserved: a table column whose own name the sheet ` +
-              `already uses is read as "${affixedColumn('<column>')}", and a block of this name ` +
-              `would provide names of the same form`,
-            location: name,
-          });
-        }
-        const blockSep = idSepProblem(name);
-        if (blockSep) {
-          out.push({
-            rule: 'sheet-block',
-            severity: 'error',
-            message: `block name "${name}" must not contain "${blockSep}" — it becomes part of tree-keyed check ids`,
-            location: name,
-          });
-        }
-      }
-      // A provide key normally must not contain the separator — EXCEPT when it names a
-      // scalar the child itself received from ITS children (`grand__key`): re-exporting a
-      // grandchild value up the tree is the ratified idiom for surfacing a deep quantity,
-      // so only a separator-bearing key that matches nothing injectable is flagged.
-      const childInjected = new Set((block.doc?.blocks ?? []).flatMap(providedNames));
-      for (const key of block.doc?.provides ?? []) {
-        if (
-          key.includes(PROVIDE_SEP) &&
-          !childInjected.has(key) &&
-          !(block.doc && readsAffixedColumn(block.doc, key))
-        ) {
-          out.push({
-            rule: 'sheet-provide',
-            severity: 'warning',
-            message: `provided name "${key}" in block "${block.name}" must not contain "${PROVIDE_SEP}" (unless re-exporting one of a child's provides)`,
-            location: block.name,
-          });
-        }
-      }
-      // Override keys can only be checked against a KNOWN child param list — for a
-      // ref-only block that list arrives at resolution, and revalidating the resolved
-      // doc (runSheet's path) performs this same check with the doc filled in.
-      if (block.params && block.doc) {
-        const childParams = new Set(block.doc.params.map((p) => p.name));
-        for (const k of Object.keys(block.params)) {
-          // An error, not advice: the value the parent wired will never reach the child,
-          // which then sizes on its embedded default — eval fails this closed too.
-          if (!childParams.has(k)) {
-            out.push({
-              rule: 'sheet-block-param',
-              severity: 'error',
-              message: `block "${block.name}" overrides "${k}", which is not a param of the child`,
-              location: block.name,
-              about: { kind: 'entry', field: 'params', key: k, problem: 'unknown-name' },
-            });
-          }
-        }
-      }
-      if (depth >= MAX_BLOCK_DEPTH) {
-        out.push({
-          rule: 'sheet-block',
-          severity: 'error',
-          message: `block "${block.name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
-          location: block.name,
-        });
-        continue;
-      }
-      if (block.doc) {
-        // Range ends are a top-of-tree feature: in composition the parent typically drives the
-        // child's spec params, which would make the child's own range claim a fiction —
-        // so the engine ignores them, and this says so rather than letting the author
-        // believe the child's operating range still gates.
-        if (block.doc.operatingRange?.length || block.doc.operatingAxes?.length) {
-          out.push({
-            rule: 'sheet-range',
-            severity: 'warning',
-            message: `block "${block.name}": the composed child declares an operating range — it is not evaluated in composition; re-declare the claim on the parent if it should gate here`,
-            location: block.name,
-          });
-        }
-        for (const w of validateSheet(block.doc, depth + 1, blockWires(doc, block), open)) {
-          out.push(prefixBlockWarning(block.name, w));
-        }
       }
     }
   }
+
+  const seen = new Set<string>();
+  for (const member of members) {
+    const below = belowOf(member);
+    const ref = isLine(member) ? member.block?.ref : member.ref;
+    // Exactly one content source: an embedded doc, or a non-blank ref to resolve. A
+    // block with neither can never evaluate; a blank ref can never match a library id.
+    if (!below && ref === undefined) {
+      out.push({
+        rule: 'sheet-block',
+        severity: 'error',
+        message: `block "${member.name}" has neither an embedded doc nor a ref`,
+        location: member.name,
+      });
+    }
+    if (ref !== undefined && !ref.trim()) {
+      out.push({
+        rule: 'sheet-ref',
+        severity: 'error',
+        message: `block "${member.name}" has an empty ref`,
+        location: member.name,
+      });
+    }
+    out.push(...memberNameProblems(member, seen));
+    // A transistor that the sheet states in its own names has no names of its own to set or to give.
+    // How many statements size it is a question of the whole circuit, because Kirchhoff's laws can give
+    // its current and its drain voltage.
+    if (isLine(member) && inNamesOfSheet(member)) {
+      for (const w of regionProblems(member, wiredDiode(member.nodes)))
+        out.push(prefixBlockWarning(member.name, w));
+      continue;
+    }
+    // A provide key normally must not contain the separator — EXCEPT when it names a
+    // scalar the child itself received from ITS children (`grand__key`): re-exporting a
+    // grandchild value up the tree is the ratified idiom for surfacing a deep quantity,
+    // so only a separator-bearing key that matches nothing injectable is flagged.
+    const { provides, members: inside, params } = below ? placeOf(below) : NOTHING_BELOW;
+    const childInjected = new Set(inside.flatMap(namesProvided));
+    for (const key of provides) {
+      if (
+        key.includes(PROVIDE_SEP) &&
+        !childInjected.has(key) &&
+        !isOfTransistor(inside, key) &&
+        !(below && readsAffixedColumn(below, key))
+      ) {
+        out.push({
+          rule: 'sheet-provide',
+          severity: 'warning',
+          message: `provided name "${key}" in block "${member.name}" must not contain "${PROVIDE_SEP}" (unless re-exporting one of a child's provides)`,
+          location: member.name,
+        });
+      }
+    }
+    // Override keys can only be checked against a KNOWN child param list — for a
+    // ref-only block that list arrives at resolution, and revalidating the resolved
+    // doc (runSheet's path) performs this same check with the doc filled in.
+    if (member.params && below) {
+      const childParams = new Set(params.map((p) => p.name));
+      for (const k of Object.keys(member.params)) {
+        // An error, not advice: the value the parent wired will never reach the child,
+        // which then sizes on its embedded default — eval fails this closed too.
+        if (!childParams.has(k)) {
+          out.push({
+            rule: 'sheet-block-param',
+            severity: 'error',
+            message: `block "${member.name}" overrides "${k}", which is not a param of the child`,
+            location: member.name,
+            about: { kind: 'entry', field: 'params', key: k, problem: 'unknown-name' },
+          });
+        }
+      }
+    }
+    if (depth >= MAX_BLOCK_DEPTH) {
+      out.push({
+        rule: 'sheet-block',
+        severity: 'error',
+        message: `block "${member.name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
+        location: member.name,
+      });
+      continue;
+    }
+    const child = isLine(member) ? smallSheetOf(member) : member.doc;
+    if (!child) continue;
+    // Range ends are a top-of-tree feature: in composition the parent typically drives the
+    // child's spec params, which would make the child's own range claim a fiction —
+    // so the engine ignores them, and this says so rather than letting the author
+    // believe the child's operating range still gates.
+    if (child.operatingRange?.length || child.operatingAxes?.length) {
+      out.push({
+        rule: 'sheet-range',
+        severity: 'warning',
+        message: `block "${member.name}": the composed child declares an operating range — it is not evaluated in composition; re-declare the claim on the parent if it should gate here`,
+        location: member.name,
+      });
+    }
+    for (const w of sheetProblems(child, depth + 1, open, blockWires(sheet, member)))
+      out.push(prefixBlockWarning(member.name, w));
+  }
+  return out;
+}
+
+/** What a block with no sheet of its own has below it. */
+const NOTHING_BELOW: Pick<Place, 'params' | 'provides' | 'members'> = {
+  params: [],
+  provides: [],
+  members: [],
+};
+
+/** What is wrong with the name of one member. `seen` holds the names of the members before it. */
+function memberNameProblems(member: Member, seen: Set<string>): QAWarning[] {
+  const name = member.name?.trim();
+  const problem = (message: string, location: string): QAWarning => ({
+    rule: 'sheet-block',
+    severity: 'error',
+    message,
+    location,
+  });
+  if (!name) return [problem('a block has an empty name', 'blocks')];
+  const out: QAWarning[] = [];
+  if (seen.has(name)) out.push(problem(`duplicate block name "${name}"`, name));
+  seen.add(name);
+  if (name.includes(PROVIDE_SEP))
+    out.push(
+      problem(
+        `block name "${name}" must not contain "${PROVIDE_SEP}" (the provide separator)`,
+        name,
+      ),
+    );
+  if (name === TABLE_AFFIX)
+    out.push(
+      problem(
+        `block name "${TABLE_AFFIX}" is reserved: a table column whose own name the sheet ` +
+          `already uses is read as "${affixedColumn('<column>')}", and a block of this name ` +
+          `would provide names of the same form`,
+        name,
+      ),
+    );
+  const sep = idSepProblem(name);
+  if (sep)
+    out.push(
+      problem(
+        `block name "${name}" must not contain "${sep}" — it becomes part of tree-keyed check ids`,
+        name,
+      ),
+    );
   return out;
 }
 
@@ -2078,7 +2105,7 @@ function blockProblems(doc: SheetDoc, depth: number, open: ReadonlySet<SheetVar>
  * A display unit that is not one of its quantity's (displayConversion): the value is shown in its
  * own unit instead, and the sheet is told so rather than left to wonder why its dB reads in V/V.
  */
-function displayUnitProblems(doc: SheetDoc): QAWarning[] {
+function displayUnitProblems(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   const say = (what: string, display: string, unit: string | undefined, location: string) =>
     out.push({

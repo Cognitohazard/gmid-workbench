@@ -33,7 +33,6 @@ import {
   placeOf,
   solvedRelation,
   type SolvedStatement,
-  writtenOf,
   type LinedSheet,
   type Member,
   type TransistorLine,
@@ -68,7 +67,6 @@ import {
   type CheckResult,
   type SelectorSource,
   type SheetBlockReport,
-  type SheetDoc,
   type SheetResult,
   type SheetVar,
   type SizingReport,
@@ -527,9 +525,7 @@ export class Report {
     }
     this.deviceFindings(level, say);
     this.gateFindings(path, say);
-    const advisory = isLine(at)
-      ? undefined
-      : (): ReadonlySet<string> => advisoryValues(writtenOf(at));
+    const advisory = isLine(at) ? undefined : (): ReadonlySet<string> => advisoryValues(at);
     for (const [of, name] of [
       ...place.params.map((p) => ['p', p.name] as const),
       ...place.equations.map((e) => ['e', e.name] as const),
@@ -1058,7 +1054,6 @@ export class Report {
   ): SheetResult {
     const { path, place } = level;
     const { imposed } = this.pass.of.held;
-    const written = writtenOf(at);
     const pairs = new Map(
       place.params.flatMap((p) => {
         const pair = this.on.pairs.get(`${path}${p.name}`);
@@ -1066,14 +1061,14 @@ export class Report {
       }),
     );
     const res = withSettledInSet(
-      withItems(written, this.withHeld(level, solved), { tree: this.pass.of.circuit.tree, path }),
+      withItems(at, this.withHeld(level, solved), { tree: this.pass.of.circuit.tree, path }),
       this.on.sheets.get(path)?.together,
       pairs,
     );
     const held = place.params
       .filter((p) => engineSolved(p) && imposed && Object.hasOwn(imposed, `${path}${p.name}`))
       .map((p) => p.name);
-    return held.length ? withImposedMarks(written, { ...res, imposed: held }, held) : res;
+    return held.length ? withImposedMarks(at, { ...res, imposed: held }, held) : res;
   }
 
   /** The finished run with each of a sheet's `hold` expressions evaluated against it (see
@@ -1223,7 +1218,7 @@ export class Report {
                   ...(out.blocks ?? []).flatMap((b) => under(b.name, b.items ?? [])),
                 ],
                 found,
-                at && writtenOf(at.at),
+                at?.at,
                 'evaluation',
               ),
             ),
@@ -1441,12 +1436,12 @@ function failedWith(res: SheetResult, failure: SolveFailure, cause?: string): Sh
 
 /** The evaluation with its item list and the verdict the list gives (SheetResult.items). */
 export const withItems = (
-  doc: SheetDoc,
+  sheet: LinedSheet | TransistorLine,
   res: SheetResult,
   place: SheetPlace,
   assumed: readonly string[] = [],
 ): SheetResult => {
-  const items = withFindings(itemsOf(doc, res, place), res.warnings, doc, 'evaluation');
+  const items = withFindings(itemsOf(sheet, res, place), res.warnings, sheet, 'evaluation');
   // A design that rests on a level the sheet marks as assumed is not determined by its sheet: each
   // assumed value says so, by its path.
   for (const a of assumed) {
@@ -1474,18 +1469,22 @@ export const withItems = (
     ...res,
     checks: withReasons(res.checks, resolved),
     items: resolved,
-    ...runVerdict(doc, resolved),
+    ...runVerdict(sheet, resolved),
   };
 };
 
 /** The items of a run with each solved param it imposed at a given value marked so: the value it
  *  was held at, and the relation that was not checked there; and the verdict they give. */
-function withImposedMarks(doc: SheetDoc, res: SheetResult, held: readonly string[]): SheetResult {
+function withImposedMarks(
+  at: LinedSheet | TransistorLine,
+  res: SheetResult,
+  held: readonly string[],
+): SheetResult {
   if (!res.items) return res;
   const items = res.items.map((i): Item => {
     if (i.kind !== 'search' || i.path.length || !held.includes(i.name) || i.status !== 'ok')
       return i;
-    const p = doc.params.find((q) => q.name === i.name) as SheetVar;
+    const p = placeOf(at).params.find((q) => q.name === i.name) as SheetVar;
     const { lhs, rhs, field } = solvedRelation(p) as SolvedStatement;
     return {
       kind: i.kind,
@@ -1500,7 +1499,7 @@ function withImposedMarks(doc: SheetDoc, res: SheetResult, held: readonly string
       },
     };
   });
-  return { ...res, items, ...runVerdict(doc, items) };
+  return { ...res, items, ...runVerdict(at, items) };
 }
 
 /**
