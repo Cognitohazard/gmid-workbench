@@ -647,14 +647,20 @@ hold:
 - A name that the tool made for a typed number, such as `gm_id_M1`, never stands on the screen. The
   Sensitivity tab and the Sweep tab say `gm/ID of M1`.
 
-**The line under the title always says what stops the numbers.** After what is to correct and what is left to
-set, it names a table that is missing and each part without a law, for example `Undetermined at tt ·
-no table for nch` or `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the
-import, and the name of a part leads to its row in `Components`.
+**The line under the title always says what stops the numbers.** It gives the first of these that the sheet
+has, and each name leads to its field or its row:
 
-`Check at` and the chips of the corners stand above the requirements. The table of the conditions and the
-line on what the result rests on stand below the equations. The chips and the table are hidden while
-something is left to set or to correct, because no corner has a verdict then.
+- What is to correct, and then what is left to set.
+- A value to find that nothing sets, for example `Undetermined at tt · 1 choice open: gm/ID of M3`.
+- A table that is missing and each part without a law, for example `Undetermined at tt · no table for nch` or
+  `Undetermined at tt · not supported: Q1, Q2, XA`. The name of a table opens the import.
+- A search without a result, for example `Undetermined at tt · no value found for V(tail)`. The reasons
+  open from `why`.
+
+`Check at` stands above the requirements. The table of the conditions, the chips of the corners and the
+line on what the result rests on stand below the equations, so the requirements stay at the top of the
+tab. These three are hidden while something is left to set, to correct or to choose, because no corner has
+a verdict then.
 
 The [table error](#the-table-error) of a number follows it in its row, and its reason opens under the row.
 The headings of `Requirements`, `Equations` and `Transistors` tell whether the errors are calculated. The

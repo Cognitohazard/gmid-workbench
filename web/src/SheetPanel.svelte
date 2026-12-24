@@ -198,6 +198,7 @@
     simplificationLabel,
     simplificationPhrase,
     valueWithUnit,
+    htmlPlain,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -239,7 +240,7 @@
   import Equation from './Equation.svelte';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import type { Known } from './filerows';
+  import { inWords, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -1265,12 +1266,14 @@
   // describe); the panel only lays them out.
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
-  const openItems = $derived<Pick<ComponentProps<typeof OpenItems>, 'items' | 'kind'> | undefined>(
+  const openItems = $derived<Omit<ComponentProps<typeof OpenItems>, 'onGo'> | undefined>(
     rows?.toCorrect.length
       ? { items: rows.toCorrect, kind: 'to correct' }
       : rows?.left.length
         ? { items: rows.left, kind: 'left to set' }
-        : undefined,
+        : rows?.choices.count
+          ? { ...rows.choices, kind: 'choice open' }
+          : undefined,
   );
   const sheetVerdict = $derived(
     waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
@@ -1307,10 +1310,13 @@
   /** The limit of the check of the smallest width, as its relation names it. */
   const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
   /** A named segment as the panel reads it: a check of this sheet by its label. */
-  const segLabel = (seg: Line[number]): string =>
-    seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
-      ? checkLabelOf(rr.doc, seg.ref.name)
-      : seg.text;
+  const segLabel = (seg: Line[number]): string => {
+    if (seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name)
+      return checkLabelOf(rr.doc, seg.ref.name);
+    // A sheet file shows the number of a transistor in its row, and not the name that the file has for it.
+    const item = rows?.itemFor(seg.text);
+    return item?.quantityHtml ? htmlPlain(inWords(item)) : seg.text;
+  };
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
@@ -1764,7 +1770,12 @@
    *  its answer where it is sized. The ones of a condition that share a reason are said once, and by
    *  the condition alone where every point of it does. */
   const openPoints = $derived.by(
-    (): { where: string; at: ErrorPoint; lines: readonly Line[] }[] => {
+    (): {
+      where: string;
+      at: ErrorPoint;
+      lines: readonly Line[];
+      verdict: CompliancePoint['verdict'];
+    }[] => {
       if (sheetVerdict !== 'undetermined' || !homeRun || noAnswer(homeRun.points[0])) return [];
       return runs.flatMap((r) => {
         const place = ({ rangeEnd }: CompliancePoint): string =>
@@ -1788,6 +1799,7 @@
             ...(pts[0].rangeEnd === undefined ? {} : { rangeEnd: pts[0].rangeEnd }),
           },
           lines: absent ? [absent, ...lines] : lines,
+          verdict: absent ? undefined : pts[0].verdict,
         }));
       });
     },
@@ -2212,6 +2224,14 @@
       missingDevices.length + missingTypes.length + unchosenTypes.length + rows.unsupported.length >
         0,
   );
+  /** The values of a sheet file for which no search has a result, where only they keep the verdict
+   *  undetermined. */
+  const noValueFor = $derived.by((): ComponentProps<typeof OpenItems>['items'] => {
+    if (!rows || sheetVerdict !== 'undetermined' || openItems || isStopped) return [];
+    const failed = (openPoints[0]?.verdict ?? shownVerdict)?.failed ?? [];
+    if (!failed.every(({ kind, path }) => kind === 'search' && !path.length)) return [];
+    return failed.map(({ name }) => rows.itemFor(name));
+  });
   const verdictParts = $derived.by((): Record<'lead' | 'rest', readonly MarkedLine[]> => {
     const marked = (lines: readonly Line[], at: ErrorPoint | undefined, place: string) =>
       lines.map((l, k) => markLine(l, at, `verdict:${place}.${k}`));
@@ -2219,11 +2239,12 @@
     if (byValues || isStopped) return { lead: [], rest: marked(reasonLines, home, '1') };
     if (noPointAt && sheetVerdict === 'non-compliant') return { lead: [], rest: noPointAt.lines };
     const [first, ...others] = openPoints;
+    const nLead = noValueFor.length ? 0 : 1;
     if (first)
       return {
-        lead: marked(first.lines.slice(0, 1), first.at, '0'),
+        lead: marked(first.lines.slice(0, nLead), first.at, '0'),
         rest: [
-          ...marked(first.lines.slice(1), first.at, '1'),
+          ...marked(first.lines.slice(nLead), first.at, '1'),
           ...others.map(({ where, lines }): Line => [
             { kind: 'text', text: `At ${where}, the result is ${VERDICT_WORDS.undetermined}. ` },
             ...(lines[0] ?? []),
@@ -2231,7 +2252,8 @@
         ],
       };
     // The values to correct take the place of the reason in the line.
-    const [lead, rest] = toCorrect.length ? [[], reasonLines] : splitLead(reasonLines);
+    const isNamed = toCorrect.length > 0 || noValueFor.length > 0;
+    const [lead, rest] = isNamed ? [[], reasonLines] : splitLead(reasonLines);
     return { lead: marked(lead, home, '0'), rest: marked(rest, home, '1') };
   });
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
@@ -3204,7 +3226,7 @@
   /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
   const paramValueText = (name: string, v: number, trailing = false): string => {
     const p = cfg.params.find((q) => q.name === name);
-    return valueText(v, p?.unit, p?.displayUnit, trailing);
+    return valueText(v, unitOf(name), p?.displayUnit, trailing);
   };
   /** The bias axes a device's givens asked beyond its table, which its bias fields mark. */
   const beyondAxes = (report: SizingReport | undefined): Set<string> =>
@@ -3283,7 +3305,7 @@
         text: `${paramLabelOf(cfg, name)} ${paramValueText(name, v, true)}`,
         mark: errors.value(`end:${e.name}.${name}`, endPoint(e), name, v, {
           what: `the ${escapeHtml(paramLabelOf(cfg, name))} at ${escapeHtml(endName(e.name))}`,
-          unit: p?.unit,
+          unit: unitOf(name),
           display: p?.displayUnit,
         }),
       };
@@ -4374,7 +4396,9 @@
         class:lab={segLabel(seg) !== seg.text}
         data-ref={itemKey(seg.ref)}
         onclick={() => goToItem(seg.ref!)}><code>{segLabel(seg)}</code></button
-      >{:else}<code class="eqseg">{seg.text}</code>{/if}{/each}
+      >{:else if segLabel(seg) !== seg.text}{segLabel(seg)}{:else}<code class="eqseg"
+        >{seg.text}</code
+      >{/if}{/each}
 {/snippet}
 
 <!-- Sentences of a sweep in a row, each reason followed by its item's own text one click away. -->
@@ -4843,7 +4867,12 @@
 
 <!-- Of several conditions, the one that the numbers are of. -->
 {#snippet shownCondition()}
-  {#if multi && result && refKey}
+  {#if file && (multi || holding) && result && refKey}
+    <p class="scap sstamp">
+      The rows above have the numbers at <b>{condText(refKey)}</b>{#if holding && agg.base}, with
+        the hardware sized at <b>{condText(agg.base)}</b>{/if}.
+    </p>
+  {:else if multi && result && refKey}
     <p class="scap sstamp">
       detail below is <b>{condText(refKey)}</b> — one of {runs.length} conditions
     </p>
@@ -4883,17 +4912,13 @@
     />{/if}
 {/snippet}
 
-<!-- What stands above the requirements of a sheet file, and below its equations. -->
-{#snippet aboveRequirements()}
-  {@render cornerControl()}
-  {#if result && !openItems}
-    {@render shownCondition()}
-    {@render cornerChips(result)}
-  {/if}
-{/snippet}
+<!-- What stands below the equations of a sheet file: each point that is checked, and what the result
+     rests on. -->
 {#snippet belowEquations()}
   <div class="belowequations">
     {@render conditionTable()}
+    {@render shownCondition()}
+    {#if result}{@render cornerChips(result)}{/if}
     {@render restsOn()}
   </div>
 {/snippet}
@@ -5393,6 +5418,10 @@
               {#if openItems}{@render word()}<OpenItems
                   {...openItems}
                   onGo={clickField}
+                />{:else if noValueFor.length}{@render word()}<OpenItems
+                  items={noValueFor}
+                  kind="not found"
+                  onGo={goToField}
                 />{:else if isStopped && !byValues}{@render word()}{@render stops()}{:else if byValues}<span
                   class="lv">{@render word()}</span
                 >
@@ -5540,7 +5569,7 @@
           onGo={goToField}
           {values}
           {tableError}
-          before={aboveRequirements}
+          before={cornerControl}
           after={openItems ? undefined : belowEquations}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>

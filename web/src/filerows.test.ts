@@ -249,6 +249,14 @@ describe('a five-transistor OTA with its bias block', () => {
     expect(rows.values).toEqual([]);
   });
 
+  it('names a value and a voltage as their rows do', () => {
+    const named = ['gm_id_in', 'V(tail)'].map((name) => rows.itemFor(name));
+    expect(named.map((item) => [inWords(item), item.to])).toEqual([
+      ['gm/ID of in', 'transistors.1.gm_id'],
+      ['V(tail)', 'node.tail'],
+    ]);
+  });
+
   it('lists a value that only equations read', () => {
     const { file: more } = sheetFile.typeEquation(file, 'n = 3') as { file: FileSheet };
     expect(rowsOf(more).values.map((v) => [v.labelHtml, v.text])).toEqual([['n', '3']]);
@@ -469,6 +477,21 @@ describe('an empty field that nothing sets', () => {
     expect(vinnOf(rows)).toMatchObject({ state: 'find', isLeft: false, range: undefined });
     const { by, says } = rows.notes.get(vinnOf(rows).id)!;
     expect(`${inWords(by!)} ${says}`).toBe('V(out) sets it');
+  });
+
+  it('counts a value to find that nothing sets as an open choice', () => {
+    const toFind = [0, 2].map((i): [sheetFile.EntryPath, string] => [
+      ['transistors', i, 'gm_id'],
+      'find',
+    ]);
+    const { left, choices } = rowsOf(typed(complete, ...toFind));
+    expect(left).toEqual([]);
+    expect([choices.count, ...choices.items.map(inWords)]).toEqual([
+      2,
+      'gm/ID of M0',
+      'gm/ID of M1',
+    ]);
+    expect(rowsOf(complete).choices).toEqual({ count: 0, items: [] });
   });
 });
 
