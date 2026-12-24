@@ -93,8 +93,8 @@ describe('the plain list', () => {
   });
 
   it('has each node whose voltage the tool finds', () => {
-    const doc = { ...sheet.doc, toFind: ['tail'] };
-    const circuit = circuitOfSheet({ ...flat, sheets: [{ ...sheet, doc, open: [] }] });
+    const toFind = [{ sheet, written: 'tail', wire: 'tail' }];
+    const circuit = circuitOfSheet({ ...flat, toFind, sheets: [{ ...sheet, open: [] }] });
     expect(circuit.ports).toEqual(['inp', 'inn', 'out', 'tail']);
   });
 
