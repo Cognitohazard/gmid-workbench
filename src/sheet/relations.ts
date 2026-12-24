@@ -5,9 +5,12 @@
 
 import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName } from '../expr';
+import { capacitanceOn } from '../smallsignal/terms';
 import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
+import { capacitancesIn, partsOn, type NodePart } from './capacitance';
 import { componentId } from './currents';
 import {
+  blocksWithoutSheet,
   flatCircuit,
   nodesIn,
   portsOf,
@@ -42,7 +45,7 @@ import {
 } from './structure';
 import { expressionSites } from './sites';
 import { GROUND, PATH_SEP, type DeviceNodes } from './types';
-import { nodeId } from './voltages';
+import { capacitanceId, nodeId } from './voltages';
 
 /** A place in a sheet where a statement stands, or where one can stand. */
 export interface StatementPlace extends LineEntry {
@@ -74,6 +77,8 @@ export interface Relation {
   readonly at?: StatementPlace;
   /** The node whose currents it balances. */
   readonly node?: string;
+  /** What adds up to the capacitance of a node, which the engine adds up by itself. */
+  readonly parts?: readonly NodePart[];
 }
 
 /** What gives the voltage of a node: the balance of its currents, something outside the sheet, which
@@ -134,7 +139,8 @@ const ends = (a: string, b: string): string[] =>
 export class Relations {
   /** What holds in each circuit: the tables, the wiring and Kirchhoff's current law. */
   readonly laws: Relation[] = [];
-  /** The equations, and each value with a number or an expression. */
+  /** The equations, each value with a number or an expression, and each capacitance of a node that an
+   *  expression reads. */
   readonly algebra: Relation[] = [];
   readonly statements: Relation[] = [];
   /** What is known without a statement, or is reported in another way. Each counts only where nothing
@@ -201,6 +207,7 @@ export class Relations {
     for (const lv of levels) if (!isLine(lv.at)) this.required(lv, lv.at);
     const isCircuit = statesWiring(sheet) && sheet.nodes !== 'none';
     if (isCircuit) this.circuit(levels);
+    if (isCircuit) this.capacitances(levels);
     for (const lv of levels) if (lv.line) this.transistor(lv, lv.line, isCircuit);
     this.sources(levels);
     for (const [lv, all] of this.quantities) this.table(lv, all);
@@ -379,7 +386,8 @@ export class Relations {
     );
     const enter = (w: string, kind: NodeKind): void =>
       void this.nodes.set(w, { kind, ...(names.get(w) ?? { sheet: '', name: w }) });
-    const loose = portsWithoutSheet(levels);
+    // No balance holds at a node of a block whose sheet is missing, and the block can give its voltage.
+    const loose = new Set(blocksWithoutSheet(levels).flatMap(({ nodes }) => nodes));
     const onPart = new Set(flat.unsupported.flatMap(({ nodes }) => nodes));
     this.unsupported = flat.unsupported;
     const transistors = transistorsOf(flat);
@@ -545,6 +553,24 @@ export class Relations {
       this.laws.push({ id, ...this.is(id, value, sheet.statedAt.path), at });
   }
 
+  /** The capacitance of each node that an expression reads: the sum of what stands on the node. */
+  private capacitances(levels: readonly Level[]): void {
+    const flat = flatCircuit(levels);
+    const nodes = new Set(levels.flatMap((lv) => [...capacitancesIn(this.tree, lv).values()]));
+    for (const node of nodes) {
+      const id = capacitanceId(node);
+      const parts = partsOn(flat, node);
+      const reads = parts.flatMap((part) =>
+        part.kind === 'transistor'
+          ? capacitanceOn(part.on, () => true).columns.map((q) =>
+              this.quantity(this.tree.levels.get(part.at)!, q),
+            )
+          : this.read(part.value, part.at).reads,
+      );
+      this.algebra.push({ id, reads: [id, ...reads], gives: [id], parts });
+    }
+  }
+
   /** The table of a transistor, which gives its current at its size and its voltages. */
   private current({ path }: Level, line: TransistorLine, of: string): void {
     const id = `${of}id`;
@@ -597,15 +623,4 @@ export class Relations {
       this.laws.push({ id: `t:${id}`, reads: [...gives, ...point], gives });
     }
   }
-}
-
-/** The nodes of each block whose sheet is missing. No balance holds there, and the block can give the
- *  voltage. */
-function portsWithoutSheet(levels: readonly Level[]): Set<string> {
-  const out = new Set<string>();
-  for (const lv of levels)
-    for (const { doc, ports = {} } of isLine(lv.at) ? [] : lv.at.blocks)
-      for (const w of doc ? [] : Object.values(ports))
-        if (typeof w === 'string' && w !== GROUND) out.add(wireAt(lv, w));
-  return out;
 }

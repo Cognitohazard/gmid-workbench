@@ -1219,6 +1219,7 @@ The list offers `headroom` only on a requirement line. These messages occur only
 | `M8 = 3`                                            | M8 is a transistor.                             | none                           |
 | `M1.gm = 3`                                         | Type it in the row of M1.                       | none                           |
 | `V(out) = 1.5`                                      | Type the voltage at the node.                   | none                           |
+| `C(out) = 1p`                                       | The tool adds up the capacitance of a node.     | none                           |
 | `Rout = 2*x`, and Rout has an equation              | Rout is defined already.                        | none                           |
 | `CL = 10 pF`, and CL has a value                    | CL is 4.7 µF already.                           | `use 10 pF`                    |
 | `headroom <= 50 mV`                                 | Headroom needs a lower limit.                   | `use headroom >= 50 mV`        |

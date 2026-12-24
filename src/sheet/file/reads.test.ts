@@ -274,10 +274,11 @@ describe('the names that a line can read', () => {
 
   it('are those that the screen shows', () => {
     const all = names('equation');
-    for (const name of ['gain', 'R1', 'M1.ro', 'MP.vdsat', 'V(VOUT)', 'pi'])
+    for (const name of ['gain', 'R1', 'M1.ro', 'MP.vdsat', 'V(VOUT)', 'C(VOUT)', 'pi'])
       expect(all).toContain(name);
     // These two are typed numbers in a field.
-    for (const name of ['L_M0', 'gain_min', 'M1.w', 'M1.feasible']) expect(all).not.toContain(name);
+    for (const name of ['L_M0', 'gain_min', 'M1.w', 'M1.feasible', 'C(gnd)'])
+      expect(all).not.toContain(name);
     expect(all.filter((n) => n.startsWith('M8.')).slice(0, 3)).toEqual([
       'M8.ro',
       'M8.gds',
@@ -292,8 +293,8 @@ describe('the names that a line can read', () => {
 
   it('have a unit, also a result', () => {
     const { unitOf } = lineReader(typed('Rout = M1.ro || R1', 'A = M1.gm*Rout'));
-    expect(['Rout', 'A', 'M1.cgg', 'V(VOUT)', 'foo'].map(unitOf)).toEqual([
-      ...['ohm', '1', 'F', 'V', undefined],
+    expect(['Rout', 'A', 'M1.cgg', 'V(VOUT)', 'C(VOUT)', 'foo'].map(unitOf)).toEqual([
+      ...['ohm', '1', 'F', 'V', 'F', undefined],
     ]);
   });
 });
