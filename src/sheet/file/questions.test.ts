@@ -13,7 +13,12 @@ import type { FileSheet } from './form';
 import { readSheet } from './read';
 
 const nmos = generateEkvDevice();
-const pmos: DeviceTable = { ...nmos, id: { ...nmos.id, device: 'pmos' } };
+/** The same numbers as a PMOS. */
+const pmos: DeviceTable = {
+  ...nmos,
+  id: { ...nmos.id, device: 'pmos' },
+  meta: { ...nmos.meta, polarity: { device: 'p', signedInput: false } },
+};
 /** An NMOS with a threshold that is 0.15 V lower. */
 const lowVt = generateEkvDevice({ vtShift: -0.15 });
 const key = conditionKeyOf(nmos.id);

@@ -35,6 +35,17 @@ export const withJoinedNames = (expr: string): string =>
 export const withSizes = (name: string): string =>
   name.replace(/(?<![^.])[lw]$/, (size) => size.toUpperCase());
 
+/** A text in the letters that a name can have, so that an expression can read it. `lead` goes before one
+ *  that starts with a digit or that is a word such as `or`. */
+export function legalName(text: string, lead: string): string {
+  const plain = text
+    .replace(/\+$/, '_p')
+    .replace(/-$/, '_n')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return /^[A-Za-z]/.test(plain) && !LOGIC_WORDS.has(plain) ? plain : lead + plain;
+}
+
 /** What a name in an expression stands for: a value or an equation, a part of the circuit (a transistor,
  *  a component or a block), or a node. One name can be all three in one sheet. */
 export type NameKind = 'value' | 'part' | 'node';

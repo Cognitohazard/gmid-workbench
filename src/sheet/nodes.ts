@@ -523,6 +523,17 @@ function elementProblems(ctx: LintContext): void {
   }
 }
 
+/** Parts that are not supported: each terminal joins its node, as that of a component does. */
+function unsupportedProblems(ctx: LintContext): void {
+  for (const { name, nodes } of ctx.doc.unsupported ?? []) {
+    const where = `part "${name}"`;
+    if (ctx.elementNames.has(name)) ctx.err(`${where}: the name is used twice`, 'elements');
+    ctx.elementNames.add(name);
+    for (const w of Object.values(nodes))
+      if (!ctx.badWire(w, where, 'elements')) ctx.touch(w, where);
+  }
+}
+
 /** Ports — the wires a parent may connect, exempt from incidence since the other end is outside —
  *  and each block's port map, which is exact: every port the child declares, mapped to a wire here
  *  or to null. */
@@ -633,9 +644,12 @@ function feedbackProblems(ctx: LintContext): void {
  *  nothing on the sheet: the walk would read its level off one gate's vgs and report it clean, so
  *  something holds it, drives it (a diode, a bias device, a port to whatever does), or the sheet is
  *  missing that device. In a sheet file the gm/ID of a transistor on it can set it, so the count of the
- *  statements says whether something does (count.ts). */
+ *  statements says whether something does (count.ts). What a part that is not supported needs at its
+ *  nodes is not known, so neither rule reads a node of one. */
 function incidenceProblems(ctx: LintContext): void {
-  const open = (w: string): boolean => w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w);
+  const onPart = new Set(ctx.doc.unsupported?.flatMap(({ nodes }) => Object.values(nodes)));
+  const open = (w: string): boolean =>
+    w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w) && !onPart.has(w);
   for (const [w, by] of ctx.touches)
     if (open(w) && by.length < 2)
       ctx.err(
@@ -850,6 +864,7 @@ export function nodesProblems(doc: LinedSheet): QAWarning[] {
   };
   memberWiringProblems(ctx);
   elementProblems(ctx);
+  unsupportedProblems(ctx);
   portProblems(ctx);
   levelProblems(ctx);
   feedbackProblems(ctx);

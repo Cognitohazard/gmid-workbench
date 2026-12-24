@@ -1709,6 +1709,10 @@ Appearance and Export. Stored data lists each stored item with its size and its 
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
 (`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.
+The app reads the values of a stored table when a sheet, a chart or the Sizer uses them
+(`tablevalues.svelte.ts`). When it cannot read them, for example because another tab deleted the table,
+a line under the header names the table and asks you to load its file again. Until then a sheet reads
+the table as not loaded, so it never uses another table in its place.
 Appearance sets the theme to follow the system, or to light or dark.
 
 The Solver section lists the seven settings of the engine and the two bounds of the Picker, each

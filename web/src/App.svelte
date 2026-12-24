@@ -35,14 +35,16 @@
     resolveSheetRefs,
     sheetFile,
     tableAt,
+    valuesOf,
     type ConditionKey,
     type CharacterizedDevice,
     type ConditionDimension,
     type QAWarning,
     type Severity,
+    type AnyTable,
     type DeviceLookup,
     type DeviceTable,
-    type Grid,
+    type GridHeader,
     type LinedSheet,
     type SheetDoc,
     type CornerSelection,
@@ -72,6 +74,7 @@
     notImported,
     rowOf,
     sentence,
+    type Identity,
     type ImportNote,
     type ImportRow,
   } from './importscreen';
@@ -130,17 +133,30 @@
   import {
     clearTables,
     deleteTable,
-    loadTables,
+    entryOf,
+    loadEntries,
+    loadTable,
+    moveTable,
+    putEntry,
     putTable,
     savesPending,
     saneTable,
-    tableBytes,
     withRecordedFill,
+    type TableEntry,
   } from './devstore';
-  import { plainTable } from './sheetEvaluator.svelte';
+  import {
+    clearValues,
+    dropValues,
+    keepValues,
+    readValues,
+    shownTables,
+    unread,
+  } from './tablevalues.svelte';
+  import { checkTable } from './sheetEvaluator.svelte';
   import {
     benchDevices,
     provenanceOf,
+    readable,
     deviceOptions,
     deviceLookup,
     deviceRevision,
@@ -201,23 +217,32 @@
   // every table" as the deletion controls; the gear carries a dot while anything is stored.
   // QA warnings live WITH their table so the displayed QA always matches the active device and
   // can never go stale when the active device changes or a device is removed.
-  type Loaded = {
-    table: DeviceTable;
-    warnings: readonly QAWarning[];
+  //
+  // The bench holds a table without its values (TableEntry). What needs the values reads them when it
+  // needs them (tablevalues.svelte.ts).
+  type Loaded = TableEntry & {
     /** A copy is kept in this browser; false = session only, never written to browser storage. */
     stored: boolean;
-    /** When it was imported (ms since the epoch); absent for a record stored before the date was
-     *  recorded. */
-    importedAt?: number;
   };
   let tables = $state<Loaded[]>([]);
   let activeIdx = $state(0);
   let overlayIdx = $state<number[]>([]);
   const active = $derived(tables[activeIdx]);
   const device = $derived(active?.table);
-  const overlays = $derived(
-    overlayIdx.map((i) => tables[i]?.table).filter((d): d is DeviceTable => !!d),
+  const overlays = $derived(overlayIdx.map((i) => tables[i]?.table).filter((d) => d !== undefined));
+  /** The values of the tables that the charts and the Sizer show. The views stay mounted, so the tables
+   *  of the charts stay while another view is shown. */
+  const valuesFor = shownTables(
+    () =>
+      !device ? [] : view === 'viewer' ? [device, ...overlays] : view === 'sizer' ? [device] : [],
+    () => (device ? [device, ...overlays] : []),
   );
+  /** The table that the Sizer shows: the one before, while the values of the next one are read. */
+  let sized: DeviceTable | undefined;
+  const sizerTable = $derived.by(() => {
+    const now = view === 'sizer' && device && !unread.has(tableUid(device));
+    return (sized = now ? (valuesFor(device) ?? sized) : undefined);
+  });
   const warnings = $derived(active?.warnings ?? []);
 
   // The registry sidecar: load order + active index + each device's nominal designation, so a
@@ -229,9 +254,12 @@
   // session-only table is kept, like one naming a removed table: after a reload it reads as
   // unresolved rather than letting the device quietly designate another condition.
   const REG_KEY = storedKey(
-    'gmid.devreg',
+    'gmid.tables',
     'which stored tables load, in what order, and each device’s nominal',
   );
+  /** The slot of an earlier build. That build cannot open the present store (devstore.ts), so it shows
+   *  no table and can write an empty list here. */
+  const REG_KEY_BEFORE = storedKey('gmid.devreg', 'which stored tables load, in an earlier format');
   $effect(() => {
     if (tables.length) {
       const kept = tables.filter((d) => d.stored);
@@ -261,11 +289,14 @@
   // transaction was aborted by an immediate reload) and is deleted. A MISSING or
   // unreadable or malformed registry (blocked localStorage, selectively cleared or
   // corrupted site data) must not read as an intentionally empty bench — then
-  // everything sound is restored and nothing is deleted.
+  // everything sound is restored and nothing is deleted. The registry of an earlier
+  // build gives the order and the designations while this build has none of its own,
+  // and nothing is deleted by it either.
   // Version 1 stored `{order, active}`; it parses here as a version-2 registry with no
   // designations, which is the whole migration — a bench that designated nothing has nothing
   // to carry over, and the first save writes the versioned shape.
-  const bootReg = loadJSON(REG_KEY, parseRegistry, () => null);
+  const ownReg = loadJSON(REG_KEY, parseRegistry, () => null);
+  const bootReg = ownReg ?? loadJSON(REG_KEY_BEFORE, parseRegistry, () => null);
   // deviceUid → the table uid the bench designates as that device's nominal condition. Seeded
   // from the registry before the first save effect can run, so a restore never writes an empty
   // set over the stored designations.
@@ -318,12 +349,15 @@
   let dashboard = $state<Dashboard | null>(null);
   const bench = $derived({
     devices,
-    deviceOf,
-    primary: primaryDevice,
+    deviceOf: Object.assign((binding: string) => readable(deviceOf(binding), unread), {
+      nameOf: deviceOf.nameOf,
+      byPolarity: deviceOf.byPolarity,
+    }),
+    primary: readable(primaryDevice, unread),
     // What a composed child's device menu offers: one entry per DEVICE, because a child is bound
     // to a logical device and projected to whichever condition the run fixed.
     options: deviceOptions(devices),
-    revision: deviceRevision(devices),
+    revision: [deviceRevision(devices), ...unread].join('|'),
     designate,
     // One corner selection for every sheet on the bench, stored with the layout.
     corners: dashboard?.corners ?? DEFAULT_CORNERS,
@@ -335,8 +369,47 @@
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
   // select/overlay/remove still address the flat list.
   const indexOfUid = $derived(new Map(tables.map((d, i) => [tableUid(d.table), i])));
-  void loadTables().then((held) => {
-    const stored = held ?? [];
+  void loadEntries().then(async (held) => {
+    const skipped: StoreSkip[] = [];
+    /** A record that cannot come back is kept as stored and said, never dropped unseen. */
+    const skip = (key: string, raw: unknown, why: string, importedAt?: number): void => {
+      const device = (raw as { id?: { device?: unknown } } | undefined)?.id?.device;
+      skipped.push({
+        key,
+        name: typeof device === 'string' && device ? device : key,
+        why,
+        importedAt,
+      });
+    };
+    const stored: { key: string; entry: TableEntry; made?: boolean }[] = [];
+    for (const { key, entry } of held ?? []) {
+      if (entry) {
+        stored.push({ key, entry });
+        continue;
+      }
+      // A table that an earlier build stored has no entry yet. It is made here from the values, for one
+      // table after another, because each one is read whole.
+      let raw: Awaited<ReturnType<typeof loadTable>>;
+      try {
+        raw = await loadTable(key);
+        // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
+        // line under the header and in Stored data.
+        if (!saneTable(raw?.table)) {
+          skip(key, raw?.table, 'not a readable table', raw?.importedAt);
+          continue;
+        }
+        // A table stored before the importer recorded what it filled in, or what its gate
+        // capacitance columns hold, says what it can.
+        const dt = withGateCapacitance(withRecordedFill(raw!.table));
+        stored.push({
+          key,
+          entry: entryOf(dt, validate(dt), CHECKS_BUILD, raw!.importedAt),
+          made: true,
+        });
+      } catch {
+        skip(key, raw?.table, 'it no longer validates', raw?.importedAt);
+      }
+    }
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
     // Records whose stored key is not what the current algorithm computes. The registry names
     // tables by uid in TWO places now (the order, and every designation), so a re-key that
@@ -349,70 +422,44 @@
     // registry recorded; without a registry every rank ties and order is kept).
     const have = new Set(tables.map((d) => tableUid(d.table)));
     const restored: { item: Loaded; rank: number }[] = [];
-    const skipped: StoreSkip[] = [];
     // Every key the store holds, and the uid of each readable record under it: a registry entry
     // matched by neither is a table whose save did not finish.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
-    const found = new Set(have);
-    /** A record that cannot come back is kept as stored and said, never dropped unseen. */
-    const skip = (key: string, raw: unknown, why: string, importedAt?: number): void => {
-      const device = (raw as { id?: { device?: unknown } } | undefined)?.id?.device;
-      skipped.push({
-        key,
-        name: typeof device === 'string' && device ? device : key,
-        why,
-        importedAt,
-      });
-    };
-    for (const { key, table: raw, importedAt } of stored) {
-      found.add(key);
-      try {
-        // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
-        // line under the header and in Stored data.
-        if (!saneTable(raw)) {
-          skip(key, raw, 'not a readable table', importedAt);
-          continue;
-        }
-        // A table stored before the importer recorded what it filled in, or what its gate
-        // capacitance columns hold, says what it can.
-        const dt = withGateCapacitance(withRecordedFill(raw));
-        const uid = tableUid(dt);
-        found.add(uid);
-        if (have.has(uid)) {
-          // A fresh import superseded this record; drop a stale-keyed copy. Both spellings are
-          // in hand here, so the migration map records them: a designation naming the old key
-          // would otherwise read as unresolved while the table it names is on the bench. A copy
-          // under the current key is the import's to keep or delete (session only), which it
-          // has already asked for.
-          if (key !== uid) {
-            void deleteTable(key);
-            rekey.set(key, uid);
-          }
-          continue;
-        }
-        // The registry recorded the key the table was STORED under; match and delete
-        // by that key, never only by the recomputed uid — when the uid algorithm
-        // changes, matching on the recomputation would silently drop the whole bench
-        // and deleting by it would strand every record under its old key.
-        if (bootReg && !pos.has(key) && !pos.has(uid)) {
-          void deleteTable(key);
-          continue;
-        }
+    const found = new Set([...have, ...(held ?? []).map((h) => h.key)]);
+    for (const { key, entry, made } of stored) {
+      const uid = tableUid(entry.table);
+      found.add(uid);
+      if (have.has(uid)) {
+        // A fresh import superseded this record; drop a stale-keyed copy. Both spellings are
+        // in hand here, so the migration map records them: a designation naming the old key
+        // would otherwise read as unresolved while the table it names is on the bench. A copy
+        // under the current key is the import's to keep or delete (session only), which it
+        // has already asked for.
         if (key !== uid) {
-          // Self-migration: the uid algorithm changed since this was stored — re-key
-          // the record; the registry effect below then records the new uids. Only a stored
-          // record is ever re-keyed: a session-only table has no record to come back from.
-          void putTable(uid, dt, importedAt);
           void deleteTable(key);
           rekey.set(key, uid);
         }
-        restored.push({
-          item: { table: dt, warnings: validate(dt), stored: true, importedAt },
-          rank: pos.get(key) ?? pos.get(uid) ?? Number.MAX_SAFE_INTEGER,
-        });
-      } catch {
-        skip(key, raw, 'it no longer validates', importedAt);
+        continue;
       }
+      // The registry recorded the key the table was STORED under; match and delete
+      // by that key, never only by the recomputed uid — when the uid algorithm
+      // changes, matching on the recomputation would silently drop the whole bench
+      // and deleting by it would strand every record under its old key.
+      if (ownReg && !pos.has(key) && !pos.has(uid)) {
+        void deleteTable(key);
+        continue;
+      }
+      if (key !== uid) {
+        // Self-migration: the uid algorithm changed since this was stored — re-key
+        // the record; the registry effect below then records the new uids. Only a stored
+        // record is ever re-keyed: a session-only table has no record to come back from.
+        void moveTable(key, uid, entry);
+        rekey.set(key, uid);
+      } else if (made) void putEntry(uid, entry);
+      restored.push({
+        item: { ...entry, stored: true },
+        rank: pos.get(key) ?? pos.get(uid) ?? Number.MAX_SAFE_INTEGER,
+      });
     }
     storeSkipped = skipped;
     // A table the registry lists as stored but the store does not hold: its save had not finished
@@ -434,7 +481,29 @@
     const wasEmpty = tables.length === 0;
     tables = [...tables, ...restored.map((r) => r.item)];
     if (wasEmpty) select(Math.min(Math.max(bootReg?.active ?? 0, 0), restored.length - 1));
+    void checkAgain();
   });
+  /** Check each table again whose findings an earlier build of the app made: off the page's thread, and
+   *  one table after another, because each one is read whole. Until then its findings stay. */
+  async function checkAgain(): Promise<void> {
+    for (const { table } of tables.filter((d) => d.checkedBy !== CHECKS_BUILD)) {
+      const uid = tableUid(table);
+      const checked = await checkTable(table).catch(() => undefined);
+      const i = tables.findIndex((d) => tableUid(d.table) === uid);
+      if (!checked || i < 0) continue;
+      tables[i] = { ...tables[i], ...checked, checkedBy: CHECKS_BUILD };
+      if (tables[i].stored) void putEntry(uid, entryIn(tables[i]));
+    }
+  }
+  /** The entry of a loaded table as the browser can store it: a reactive proxy cannot be cloned. */
+  function entryIn(d: Loaded): TableEntry {
+    const { stored: _stored, ...entry } = $state.snapshot(d) as Loaded;
+    return entry;
+  }
+  /** The loaded tables whose values this browser could not read, by name. */
+  const unreadTables = $derived(
+    tables.filter((d) => unread.has(tableUid(d.table))).map((d) => deviceKey(d.table)),
+  );
   /** What an import did not do, a line for each file or table it is about. */
   let importErrors = $state<ImportNote[]>([]);
   /** A stored table that could not be restored: its storage key, the device it names (or the key
@@ -466,7 +535,7 @@
   const derivedExpr = new Map(DERIVED_QUANTITIES.map((q) => [q.key, q.expr]));
 
   // Names of the multi-value axes — the only ones worth charting or sweeping.
-  const multiAxisNames = (grid: Grid) =>
+  const multiAxisNames = (grid: GridHeader) =>
     grid.axes.filter((a) => a.values.length > 1).map((a) => a.name);
   const multiAxes = $derived(device ? multiAxisNames(device.grid) : []);
 
@@ -504,7 +573,7 @@
   /** What a stored layout from before the bench held one corner selection is read against: the
    *  condition of the table the stored registry records as active, when that table is loaded, and
    *  the nominal condition of the device being opened and the conditions it holds. */
-  const restoreContext = (dev: DeviceTable): RestoreContext => {
+  const restoreContext = (dev: AnyTable): RestoreContext => {
     const activeUid = bootReg?.order[bootReg.active];
     const active = tables.find((t) => tableUid(t.table) === activeUid)?.table;
     const device = deviceOf(tableUid(dev));
@@ -515,7 +584,7 @@
       ...(device ? { loaded: device.keys } : {}),
     };
   };
-  const loadDashboard = (dev: DeviceTable): Dashboard => {
+  const loadDashboard = (dev: AnyTable): Dashboard => {
     const restore = (key: string): { dash: Dashboard | null; lost: string[] } | undefined => {
       const stored = readJSON(key);
       if (stored === undefined) return undefined;
@@ -629,22 +698,31 @@
     const uid = tableUid(table);
     const seq = ++retentionSeq;
     lastRetention.set(uid, seq);
-    const op = stored ? putTable(uid, plainTable(table), d.importedAt) : deleteTable(uid);
+    const latest = (): boolean => lastRetention.get(uid) === seq;
+    const write = async (): Promise<boolean> => {
+      // The values are in memory until the store holds them, and again before it loses them.
+      const { table: full } = await readValues(table);
+      if (!latest()) return false;
+      keepValues(uid, full);
+      return stored ? putTable(uid, full, entryIn(d)) : deleteTable(uid);
+    };
+    const op = write().catch(() => false);
     return op.then((ok) => {
+      if (latest() && (stored ? ok : !ok && hadCopy)) dropValues(uid);
       // A record under this key that could not be restored has just been replaced or deleted.
       if (ok) storeSkipped = storeSkipped.filter((s) => s.key !== uid);
       // A table loaded again and stored is no longer missing.
       if (ok && stored) storeUnsaved = storeUnsaved.filter((t) => t.uid !== uid);
-      if (ok || lastRetention.get(uid) !== seq || (!stored && !hadCopy)) return ok;
+      if (ok || !latest() || (!stored && !hadCopy)) return ok;
       const live = tables.find((x) => tableUid(x.table) === uid);
       if (!live) return ok;
       live.stored = !stored;
-      storeFailed = [
-        ...storeFailed,
-        stored
-          ? `${deviceKey(table)} could not be stored in this browser (storage is unavailable or full) — it is for this session only`
-          : `the stored copy of ${deviceKey(table)} could not be deleted — it is still stored`,
-      ];
+      if (stored) notStored(table);
+      else
+        storeFailed = [
+          ...storeFailed,
+          `the stored copy of ${deviceKey(table)} could not be deleted — it is still stored`,
+        ];
       return ok;
     });
   }
@@ -662,7 +740,7 @@
       key: tableUid(d.table),
       name: deviceKey(d.table),
       condition: conditionLabel(d.table),
-      bytes: d.stored ? tableBytes(d.table) : undefined,
+      bytes: d.stored ? d.bytes : undefined,
       importedAt: d.importedAt,
       stored: d.stored,
     })),
@@ -1063,19 +1141,18 @@
     | { mode: 'stored'; rows: ImportRow[] };
   let screen = $state.raw<Screen | null>(null);
 
-  /** Commit a confirmed batch, in selection order and in one pass. */
+  /** Commit a confirmed batch, in selection order and in one pass. Returns the uids of its tables. */
   function commitImport(
     s: Extract<Screen, { mode: 'new' }>,
-    rows: readonly ImportRow[],
-    imported: readonly DeviceTable[],
-  ): void {
+    identities: readonly Identity[],
+  ): ReadonlySet<string> {
     const { stored, importedAt } = s;
     const errors = [...s.errors];
     const incoming: Loaded[] = [];
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive dedup scratch, discarded below
     const seen = new Map<string, { file: string; table: DeviceTable }>();
-    rows.forEach((row, i) => {
-      const t = imported[i];
+    s.rows.forEach((row, i) => {
+      const t: DeviceTable = { ...valuesOf(row.table), ...identities[i] };
       // The same table twice in one selection is one table: the first occurrence stands,
       // so the batch's order (and what "the first import" means below) is deterministic.
       // Two files can hold one table and differ in what they declare (one states the `tt` the
@@ -1094,7 +1171,11 @@
         return;
       }
       seen.set(uid, { file: row.name, table: t });
-      incoming.push({ table: t, warnings: validateFile(t, row.name), stored, importedAt });
+      keepValues(uid, t);
+      incoming.push({
+        ...entryOf(t, validateFile(t, row.name), CHECKS_BUILD, importedAt),
+        stored,
+      });
     });
     // A table already loaded under the same identity is REPLACED IN PLACE (a re-import
     // refreshes it without moving its chip); the rest append in selection order. The re-import
@@ -1126,6 +1207,7 @@
     // A session-only import is never written; it deletes any stored copy of the same table (an
     // earlier import kept it), so nothing of it is left in the browser after this.
     for (const d of incoming) void retain(d, replacedStored.has(tableUid(d.table)));
+    return new Set(seen.keys());
   }
 
   /** Reopen the import screen on the tables already loaded. */
@@ -1134,6 +1216,35 @@
       mode: 'stored',
       rows: tables.map((d) => rowOf(deviceKey(d.table), d.table, dimensions, d.warnings)),
     };
+  }
+
+  const placeOf = (t: AnyTable): number =>
+    tables.findIndex((d) => tableUid(d.table) === tableUid(t));
+
+  /**
+   * Put the values of a table under its new identity, where they are now: in the store or in memory.
+   * Returns whether the store holds them. A table that the browser refuses to store again is for this
+   * session only.
+   */
+  async function moveValues(from: AnyTable, to: TableEntry, stored: boolean): Promise<boolean> {
+    const [old, uid] = [tableUid(from), tableUid(to.table)];
+    if (uid === old) {
+      if (stored) void putEntry(uid, to);
+      return stored;
+    }
+    if (!stored || !(await moveTable(old, uid, to))) {
+      keepValues(uid, (await readValues(from)).table);
+      if (stored) notStored(to.table);
+      stored = false;
+    }
+    dropValues(old);
+    return stored;
+  }
+  function notStored(t: AnyTable): void {
+    storeFailed = [
+      ...storeFailed,
+      `${deviceKey(t)} could not be stored in this browser (storage is unavailable or full) — it is for this session only`,
+    ];
   }
 
   /** What still names a table whose condition changed and could not follow it, with why. */
@@ -1153,53 +1264,51 @@
    * why.
    * Refused, row by row, when the new identity is one another table on the bench already has.
    */
-  function applyConditions(
+  async function applyConditions(
     rows: readonly ImportRow[],
-    changed: readonly DeviceTable[],
-  ): (string | undefined)[] {
+    identities: readonly Identity[],
+  ): Promise<(string | undefined)[]> {
     const refused: (string | undefined)[] = rows.map(() => undefined);
-    const plan: { idx: number; from: DeviceTable; to: DeviceTable; name: string }[] = [];
-    rows.forEach((row, i) => {
-      const to = changed[i];
-      // withCondition always gives a copy; one that says the same as the table changes nothing.
-      const same = (t: DeviceTable): string => JSON.stringify([t.id, t.meta]);
-      if (same(to) === same(row.table)) return;
-      const oldUid = tableUid(row.table);
-      const idx = tables.findIndex((d) => tableUid(d.table) === oldUid);
-      if (idx < 0) refused[i] = 'this table is no longer on the bench';
-      else plan.push({ idx, from: row.table, to, name: row.name });
-    });
+    const plan: { row: number; from: AnyTable; to: AnyTable; entry: TableEntry }[] = [];
+    // A table under another identity is another table, so its findings and its uid come from its values:
+    // one table after another, and nothing changes before all of them are known.
+    for (const [i, { name, table: from }] of rows.entries()) {
+      const same = ({ id, meta }: Identity): string => JSON.stringify([id, meta]);
+      if (same(identities[i]) === same(from)) continue;
+      const importedAt = tables[placeOf(from)]?.importedAt;
+      try {
+        const to = { ...(await readValues(from)).table, ...identities[i] };
+        const entry = entryOf(to, validateFile(to, name), CHECKS_BUILD, importedAt);
+        plan.push({ row: i, from, to: entry.table, entry });
+      } catch (e) {
+        refused[i] = (e as Error).message;
+      }
+    }
     const after = tables.map((d) => tableUid(d.table));
-    for (const p of plan) after[p.idx] = tableUid(p.to);
-    plan.forEach((p) => {
-      if (tableUid(p.to) !== tableUid(p.from) && after.filter((u) => u === after[p.idx]).length > 1)
-        refused[rows.findIndex((r) => r.table === p.from)] =
-          `another table on the bench is already ${deviceKey(p.to)}`;
-    });
+    for (const p of plan) {
+      const idx = placeOf(p.from);
+      if (idx < 0) refused[p.row] = 'this table is no longer on the bench';
+      else after[idx] = tableUid(p.to);
+    }
+    for (const p of plan)
+      if (after.filter((u) => u === tableUid(p.to)).length > 1)
+        refused[p.row] ??= `another table on the bench is already ${deviceKey(p.to)}`;
     if (refused.some((e) => e)) return refused;
 
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
+    const moves = new Map<string, Loaded>();
+    for (const { from, entry } of plan) {
+      const { stored } = tables[placeOf(from)] ?? { stored: false };
+      moves.set(tableUid(from), { ...entry, stored: await moveValues(from, entry, stored) });
+    }
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive migration scratch, discarded below
     const rekey = new Map<string, string>();
+    for (const p of plan)
+      if (tableUid(p.to) !== tableUid(p.from)) rekey.set(tableUid(p.from), tableUid(p.to));
     // The device each moved table belonged to, read before the bench regroups.
     const lookupBefore = deviceOf;
     const deviceBefore = plan.map((p) => lookupBefore(tableUid(p.from)));
-    const next = [...tables];
-    for (const p of plan) {
-      const entry: Loaded = { ...tables[p.idx], table: p.to, warnings: validateFile(p.to, p.name) };
-      next[p.idx] = entry;
-      const oldUid = tableUid(p.from);
-      const newUid = tableUid(p.to);
-      // A table whose identity is unchanged (a dimension added that it leaves out) keeps its
-      // record, rewritten with what it now says.
-      if (newUid === oldUid) {
-        if (entry.stored) void retain(entry, true);
-        continue;
-      }
-      rekey.set(oldUid, newUid);
-      // The old record goes only once the new one is written: a refused write leaves the table
-      // stored under its old identity rather than not stored at all.
-      if (entry.stored) void retain(entry, false).then((ok) => ok && deleteTable(oldUid));
-    }
+    const next = tables.map((d) => moves.get(tableUid(d.table)) ?? d);
     tables = next;
     if (rekey.size) nominalByFamily = migrateNominals(nominalByFamily, rekey);
 
@@ -1274,7 +1383,7 @@
   function boundParts(
     where: string,
     doc: SheetDoc | LinedSheet | undefined,
-    p: { from: DeviceTable; to: DeviceTable },
+    p: { from: AnyTable; to: AnyTable },
   ): string[] {
     if (tableUid(p.from) === tableUid(p.to)) return [];
     return partsBoundTo(doc, (b) => b === tableUid(p.from)).map(
@@ -1288,7 +1397,7 @@
   function boundDevice(
     where: string,
     doc: SheetDoc | LinedSheet | undefined,
-    m: { p: { from: DeviceTable; to: DeviceTable }; was: CharacterizedDevice },
+    m: { p: { from: AnyTable; to: AnyTable }; was: CharacterizedDevice },
     lookupBefore: DeviceLookup,
   ): string[] {
     // A binding to the table itself has a note of its own (boundParts).
@@ -1305,11 +1414,11 @@
    * list: a dimension taken out leaves their conditions too, and one added is checked against
    * them, so the screen reopened on the bench shows every value a condition holds.
    */
-  function reconditionLoaded(
+  async function reconditionLoaded(
     before: readonly ConditionDimension[],
     after: readonly ConditionDimension[],
     skip: ReadonlySet<string>,
-  ): ImportNote[] {
+  ): Promise<ImportNote[]> {
     const live = after.map((d) => dimensionName(d.name));
     const removed = before.map((d) => dimensionName(d.name)).filter((n) => !live.includes(n));
     const rows = tables
@@ -1324,9 +1433,11 @@
     });
     const errs = applied.rows.flatMap((r) => (r.error ? [kept(r.name, r.error)] : []));
     if (errs.length) return errs;
-    return applyConditions(applied.rows, applied.tables as DeviceTable[]).flatMap((e, i) =>
-      e ? [kept(rows[i].name, e)] : [],
+    const refused = await applyConditions(
+      applied.rows,
+      $state.snapshot(applied.identities) as Identity[],
     );
+    return refused.flatMap((e, i) => (e ? [kept(rows[i].name, e)] : []));
   }
 
   // Make device `i` active (overlays cleared). The user's authored panels and tabs are preserved
@@ -1348,11 +1459,11 @@
   /** The mark a provenance field carries when its file did not declare it (TableMeta.filled). */
   /** A temperature header the table carried and the importer could not read, in the words the
    *  assumed mark gives it. */
-  const tempUnread = (t: DeviceTable): string | undefined => {
+  const tempUnread = (t: AnyTable): string | undefined => {
     const h = unreadHeader(t.meta, 'temp');
     return h && `its # ${h[0]}: header reads "${h[1]}", which could not be read`;
   };
-  const assumedMark = (t: DeviceTable, field: string, why: string): string =>
+  const assumedMark = (t: AnyTable, field: string, why: string): string =>
     t.meta.filled?.includes(field) ? ` (assumed: ${why})` : '';
 
   /** Designate (or, on the condition that already holds it, un-designate) a device's nominal.
@@ -1383,7 +1494,7 @@
 
   function removeDevice(i: number): void {
     if (tables.length <= 1 || i === activeIdx) return;
-    void deleteTable(tableUid(tables[i].table));
+    forgetTable(tableUid(tables[i].table));
     tables = tables.filter((_, k) => k !== i);
     // Shift every index past the removed slot down one to track the shrunk list.
     const shift = (k: number) => (k > i ? k - 1 : k);
@@ -1391,11 +1502,18 @@
     overlayIdx = overlayIdx.filter((k) => k !== i).map(shift);
   }
 
+  function forgetTable(uid: string): void {
+    dropValues(uid);
+    void deleteTable(uid);
+  }
+
   // Forget everything: every loaded device, its overlays, and the locally stored copies.
   // The dashboard layout (localStorage) survives — it holds no characterization data.
   function clearAll(): void {
+    clearValues();
     void clearTables();
     saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily: {} });
+    removeJSON(REG_KEY_BEFORE);
     // The sizer's persisted problem is design data too: "forget everything" must
     // leave no retained record the UI can no longer show or delete.
     removeJSON(SIZER_KEY);
@@ -1463,7 +1581,7 @@
       return;
     }
     if (tables.length === 1) {
-      void deleteTable(key);
+      forgetTable(key);
       tables = [];
       activeIdx = 0;
       overlayIdx = [];
@@ -1899,7 +2017,7 @@
     b: string,
     key: ConditionKey | undefined,
     move: (f: CharacterizedDevice) => CharacterizedDevice | undefined = (f) => f,
-  ): DeviceTable | undefined {
+  ): AnyTable | undefined {
     const f = deviceOf(b);
     const g = f && move(f);
     return g && key ? tableAt(g, key) : undefined;
@@ -1912,7 +2030,7 @@
     conditions: Picks,
   ): {
     target: CharacterizedDevice | undefined;
-    tableFor: (b: string | undefined) => DeviceTable | undefined;
+    tableFor: (b: string | undefined) => AnyTable | undefined;
   } {
     const move = (f: CharacterizedDevice): CharacterizedDevice | undefined =>
       plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
@@ -1933,7 +2051,7 @@
     return outsideIn(readerUnder(plan, chosen, conditions).tableFor);
   }
   /** The typed values of every open sheet that lie outside the tables reading them. */
-  function outsideIn(tableFor: (b: string | undefined) => DeviceTable | undefined) {
+  function outsideIn(tableFor: (b: string | undefined) => AnyTable | undefined) {
     const refs = sheetRefIndex();
     return sheetPanels().flatMap((p) =>
       outsideValues(resolveSheetRefs(p.doc, refs).doc, tableFor).map((o) => ({
@@ -1955,7 +2073,7 @@
     target: CharacterizedDevice,
     at: ConditionKey,
     conditions: Picks,
-  ): { table: DeviceTable | undefined; missed: 'none' | 'two' | undefined } {
+  ): { table: AnyTable | undefined; missed: 'none' | 'two' | undefined } {
     const m = matchCondition(at, target, conditions);
     const landed = landing(target, m);
     if (landed) return { table: landed, missed: undefined };
@@ -2514,6 +2632,16 @@
     <button class="btn" onclick={() => (storeUnsaved = [])}>dismiss</button>
   </div>
 {/if}
+{#if unreadTables.length}
+  <!-- A loaded table whose values are gone from the store, for example because another tab deleted them.
+       It stays on the bench, and every calculation that needs it says that it has no table. -->
+  <div class="qa warning" data-store-unread>
+    this browser could not read the stored values of {andList(unreadTables)}. Load the {unreadTables.length ===
+    1
+      ? 'file'
+      : 'files'} again.
+  </div>
+{/if}
 {#if storeFailed.length}
   <!-- A copy the browser refused, or a delete it refused: the keep box in Stored data already shows
        the outcome, and this line says why it differs from what was asked. -->
@@ -2555,15 +2683,15 @@
     bench={benchTables}
     failed={s.failed}
     stored={s.stored}
-    onconfirm={(dims, rows, imported) => {
+    onconfirm={async (dims, rows, identities) => {
       // Read before the screen closes: `s` follows `screen`.
       const batch = s;
       const before = dimensions;
       dimensions = dims;
       screen = null;
-      commitImport(batch, rows, imported);
+      const added = commitImport(batch, identities);
       if (JSON.stringify(before) !== JSON.stringify(dims)) {
-        const errs = reconditionLoaded(before, dims, new Set(imported.map(tableUid)));
+        const errs = await reconditionLoaded(before, dims, added);
         importErrors = [...importErrors, ...errs];
       }
       return rows.map(() => undefined);
@@ -2580,8 +2708,8 @@
     rows={screen.rows}
     {dimensions}
     bench={benchTables}
-    onconfirm={(dims, rows, changed) => {
-      const refused = applyConditions(rows, changed);
+    onconfirm={async (dims, rows, identities) => {
+      const refused = await applyConditions(rows, identities);
       if (!refused.some((e) => e)) {
         dimensions = dims;
         screen = null;
@@ -2947,7 +3075,11 @@
     >
       <!-- Mounted only while shown: its sizing marks every gm/ID chart while it is in use, and it
            restores its problem from storage when it comes back. -->
-      {#if view === 'sizer'}<Sizer {device} {sharedBias} deviceName={deviceKey(device)} />{/if}
+      {#if sizerTable}<Sizer
+          device={sizerTable}
+          {sharedBias}
+          deviceName={deviceKey(sizerTable)}
+        />{/if}
     </div>
     <div
       class="pane"
@@ -2979,6 +3111,7 @@
         <Panel
           {device}
           {overlays}
+          {valuesFor}
           {bench}
           {sweep}
           {sharedBias}
@@ -3027,6 +3160,7 @@
               <Panel
                 {device}
                 {overlays}
+                {valuesFor}
                 {bench}
                 {sweep}
                 {sharedBias}

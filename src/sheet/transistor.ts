@@ -4,7 +4,7 @@
 // be sized gives nothing, and its report says why. Pure; zero DOM.
 
 import { LookupRangeError, SizingQuantityError } from '../types';
-import type { AxisGap, DeviceTable, OutsideTable, QAWarning } from '../types';
+import type { AnyTable, AxisGap, DeviceTable, OutsideTable, QAWarning } from '../types';
 import { DERIVED_FORMS, fallbackMessage, noiseSource, readerNotes } from '../derive';
 import {
   AXIS_DEFAULT_BIAS,
@@ -528,19 +528,21 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
       ceiling: res.ceiling,
       feasible: res.feasible ? 1 : 0,
     },
-    // The drain voltage the region check compares: the one the givens STATE, which the table holds
-    // (a stated drain voltage it does not hold was refused above). On a diode diagonal the folded
-    // table's own column is the drain voltage.
-    point: {
-      vds:
-        line.diode !== true && input.states.has('vds')
-          ? stated('vds')
-          : at.diode && res.quantities.vds,
-      vdsat: res.quantities.vdsat,
-    },
+    point: regionPoint(line, input, read),
     notes: res.warnings.filter((m) => !fellBack.has(m)),
   };
 }
+
+/** What the region check compares. Its drain voltage is the one that the line states, which the table
+ *  holds. On a diode diagonal, the folded table's own column is the drain voltage. */
+const regionPoint = (
+  line: TransistorLine,
+  { states, stated }: TransistorInput,
+  { at, res: { quantities } }: OnTable,
+): RegionPoint => ({
+  vds: line.diode !== true && states.has('vds') ? stated('vds') : at.diode && quantities.vds,
+  vdsat: quantities.vdsat,
+});
 
 /** The length of a transistor as a quantity of it, where a sheet reads it by the name `L`. */
 const lengthOf = (line: TransistorLine, L: number): Record<string, number> =>
@@ -675,7 +677,7 @@ export function operatingPoint(
   const { quantities, ceiling, feasible } = read.res;
   return {
     report: { ok: true, W: NaN, L: read.at.L, vgs: read.res.vgs, id: NaN },
-    point: {},
+    point: regionPoint(line, input, read),
     quantities: {
       ...Object.fromEntries(Object.entries(quantities).filter(([k]) => widthInvariant(k))),
       ...lengthOf(line, read.at.L),
@@ -697,10 +699,10 @@ export interface TableNames {
   readonly notes: readonly QAWarning[];
 }
 
-const GIVEN = new WeakMap<DeviceTable, ReadonlySet<string>>();
+const GIVEN = new WeakMap<AnyTable, ReadonlySet<string>>();
 
 /** The names that the sizing of a device gives on a table, pass-through columns aside. */
-function namesGiven(table: DeviceTable): ReadonlySet<string> {
+function namesGiven(table: AnyTable): ReadonlySet<string> {
   let given = GIVEN.get(table);
   if (!given) {
     const passed = new Set(passthroughKeys(table.grid).map(passthroughName));
@@ -721,7 +723,7 @@ function namesGiven(table: DeviceTable): ReadonlySet<string> {
 
 /** Every name that a table gives a transistor of a sheet file, so also the columns that only this table
  *  has. */
-export const namesOnTable = (table: DeviceTable): string[] => [
+export const namesOnTable = (table: AnyTable): string[] => [
   ...namesGiven(table),
   ...passthroughKeys(table.grid).map(passthroughName),
 ];

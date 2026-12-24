@@ -6,6 +6,7 @@ import { circuitOfSheet } from '../../smallsignal/sheet';
 import { moving, voltageAt } from '../../smallsignal/smallsignal.fixtures';
 import { Calculation, valuesAt } from '../calculate';
 import { openCircuit } from '../circuit';
+import { evaluateLines } from '../eval';
 import { relErr, table } from '../library.fixtures';
 import { amplifier } from './file.fixtures';
 import type { FileSheet } from './form';
@@ -38,5 +39,43 @@ describe('the small-signal circuit of a sheet file', () => {
     const diode = { name: 'D1', kind: 'unsupported', nodes: { a: 'out', k: 'gnd' } };
     const circuit = circuitOfSheet(passOf(amplifier({ elements: [diode] })));
     expect(circuit).toEqual({ kind: 'not-supported', part: 'D1' });
+  });
+
+  it('has each placement of a block at its own operating point', () => {
+    const stage: FileSheet = {
+      formatVersion: 3,
+      title: 'stage',
+      ports: ['vdd', 'in', 'out'],
+      params: [{ name: 'RL', owner: 'choice', value: 2e4, unit: 'ohm' }],
+      transistors: [
+        { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 1e-6, W: 1e-5 },
+      ],
+      elements: [{ name: 'R1', kind: 'R', between: ['vdd', 'out'], value: 'RL' }],
+    };
+    const file: FileSheet = {
+      formatVersion: 3,
+      title: 'two stages',
+      ports: ['vdd', 'in'],
+      imposed: { vdd: 1.5, in: 0.6 },
+      blocks: [
+        { name: 'a', ref: 'stage', ports: { vdd: 'vdd', in: 'in', out: 'o1' } },
+        { name: 'b', placed: 'a', ports: { vdd: 'vdd', in: 'o1', out: 'o2' } },
+      ],
+      sheets: [{ name: 'stage', sheet: stage }],
+    };
+    const doc = readSheet(file).lines!;
+    const { blocks = [], values } = evaluateLines(doc, table);
+    const imposed = { 'V(o1)': values['V(o1)'], 'V(o2)': values['V(o2)'] };
+    const circuit = circuitOfSheet(
+      new Calculation(openCircuit({ doc, table, resolveDevice: undefined }), { imposed }).run({}),
+    );
+    if ('kind' in circuit) throw new Error(circuit.kind);
+    const gains = blocks.map((b) => {
+      const { gm, gds } = b.blocks![0].provides;
+      return -gm / (gds + 1 / 2e4);
+    });
+    expect(gains[1] / gains[0]).not.toBeCloseTo(1, 1);
+    const [gain] = voltageAt(circuit, 0, moving({ in: 1 }), 'o2');
+    expect(relErr(gain, gains[0] * gains[1])).toBeLessThan(1e-9);
   });
 });

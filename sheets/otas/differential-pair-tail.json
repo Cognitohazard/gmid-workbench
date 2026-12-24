@@ -355,7 +355,7 @@
     },
     {
       "name": "vos",
-      "expr": "pelgrom_vos(avt, abeta, in__W, L_in, gm_id_in)",
+      "expr": "pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)",
       "unit": "V",
       "note": "input-pair Pelgrom offset, 1 sigma; the load pair adds in quadrature once its geometry is known"
     },

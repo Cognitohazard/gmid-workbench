@@ -505,7 +505,7 @@ test('a block bound to one table moves with its device, and switches back to tha
   // A document written before bindings named devices stores the raw table uid: patch the saved
   // layout to that shape for the ld block (index 5).
   const uid = await page.evaluate(() => {
-    const reg = JSON.parse(localStorage.getItem('gmid.devreg') ?? '{}') as { order?: string[] };
+    const reg = JSON.parse(localStorage.getItem('gmid.tables') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('pmos_demo'));
     if (!uid) return null;
     const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as {
