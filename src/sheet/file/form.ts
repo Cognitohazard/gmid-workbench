@@ -23,7 +23,7 @@ import {
   type Region,
   type SheetElement,
 } from '../types';
-import { joinedNames, reads, withDots, type NameKind } from './names';
+import { joinedNames, legalName, reads, withDots, type NameKind } from './names';
 
 export { FILE_VERSION };
 
@@ -327,6 +327,24 @@ export const reservedName = (name: string): string =>
     ? `${name} marks a value that the tool finds, so it can't be a name.`
     : `${name} is a logical operator, so it can't be a name.`;
 
+/** Why an expression can't read a name, with one that it can read. An example is `x-y`, which is x minus
+ *  y in an expression. Undefined for a name that it can read. */
+export function unreadableName(name: string): string | undefined {
+  if (LOGIC_WORDS.has(name)) return reservedName(name);
+  const wrong = /^\d|__|[^A-Za-z0-9_]/.exec(name)?.[0];
+  if (wrong === undefined) return undefined;
+  return refusedName(name, wrong, legalName(name, 'x'));
+}
+
+/** The message for a name that has `wrong` in it, with one that works in its place. */
+export function refusedName(name: string, wrong: string, other: string): string {
+  const word = /\s/.test(wrong) ? 'a space' : { '-': 'a dash', '.': 'a dot' }[wrong];
+  const why = /\d/.test(wrong)
+    ? 'it starts with a digit'
+    : `${word ?? wrong} is not allowed in one`;
+  return `${name} can't be a name, because ${why}. Write ${other}, for example.`;
+}
+
 const FIND_ELSEWHERE = `${FIND} stands only as the value of a choice or as the voltage of a node.`;
 
 /** Whether an expression reads the word `find` as a name. */
@@ -346,13 +364,18 @@ const SIGMAS: Single = {
 };
 const TEXT: Single = { takes: 'text', is: isText };
 const NAME: Single = { takes: 'a name', is: isName };
-const VALUE_NAME: Single = {
+/** A name that an expression reads. */
+const readable = (
+  names: Single['names'],
+  problem: (name: string) => string | undefined,
+): Single => ({
   takes: 'a name',
-  names: 'value',
-  is: (x) => isName(x) && !LOGIC_WORDS.has(x as string) && x !== FIND,
-  fix: (x) => (isName(x) ? reservedName(x as string) : undefined),
-};
-const PART: Single = { ...NAME, names: 'part' };
+  names,
+  is: (x) => isName(x) && problem(x as string) === undefined,
+  fix: (x) => (isName(x) ? problem(x as string) : undefined),
+});
+const VALUE_NAME = readable('value', (x) => (x === FIND ? reservedName(x) : unreadableName(x)));
+const PART = readable('part', unreadableName);
 const NODE: Single = { ...NAME, names: 'node' };
 /** A value that can name a quantity of a transistor. It does so with a dot. */
 const withQuantities = (takes: string, is: (x: unknown) => boolean): Single => ({

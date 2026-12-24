@@ -398,6 +398,30 @@ describe('the check of a file', () => {
       'equations/0/name',
     ],
     [
+      'a transistor whose name an equation would read as a difference',
+      at({ name: 'x-y' }),
+      "x-y can't be a name, because a dash is not allowed in one. Write x_y, for example.",
+      'transistors/0/name',
+    ],
+    [
+      'an equation whose name has a space',
+      { equations: [{ name: 'A 0', expr: '2' }] },
+      "A 0 can't be a name, because a space is not allowed in one. Write A_0, for example.",
+      'equations/0/name',
+    ],
+    [
+      'a value whose name starts with a digit',
+      { params: [{ name: '1M', owner: 'spec', value: 2 }] },
+      "1M can't be a name, because it starts with a digit. Write x1M, for example.",
+      'params/0/name',
+    ],
+    [
+      'a component with the name of a node voltage',
+      { elements: [{ name: 'V(x)', kind: 'R', between: ['x', 'gnd'], value: 1 }] },
+      "V(x) can't be a name, because ( is not allowed in one. Write V_x, for example.",
+      'elements/0/name',
+    ],
+    [
       'an entry that is not one',
       { params: [5] },
       'entry 1 of params is 5. It takes an object.',
