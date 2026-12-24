@@ -159,7 +159,7 @@ V1 a
 Q1 c b e
 E1 a
 A1 [a b] d1
-XM4 d g s b / nch w=1u l=1u
+X4 d g / s b nch w=1u l=1u
 X5
 3 a b
 .foo bar
@@ -183,7 +183,7 @@ R3 a b 1
       [9, 'Q1 needs 3 nodes and a model.'],
       [10, 'E1 needs 2 nodes.'],
       [11, 'A component of type A is not read.'],
-      [12, 'A slash before the subcircuit name is CDL syntax. Remove the slash.'],
+      [12, 'A slash can stand only before the name of a subcircuit. Remove the slash.'],
       [13, 'X5 needs the name of a subcircuit.'],
       [14, 'The line does not start with the name of a component.'],
       [15, 'The statement .foo is not known.'],

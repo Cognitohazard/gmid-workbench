@@ -87,6 +87,35 @@ XB n1 Out pair
     ]);
     expect(notes(c)).toEqual(['vdd is a global node, so r2 uses it in place of its port vdd.']);
   });
+
+  it('are read from the CDL form, with a slash and with the global nets of a schematic editor', () => {
+    const c = opened(
+      `.SUBCKT inv A / Y
+MP Y A vdd! vdd! pch W=2u L=100n
+MN Y A gnd! gnd! nch W=1u L=100n
+.ENDS
+.SUBCKT buf A / Y
+XI0 A n / inv
+XI1 n Y / inv
+.ENDS
+XB in out / buf
+.model nch nmos
+.model pch pmos`,
+      '',
+    );
+    expect(c.unread).toEqual([]);
+    expect(c.transistors.map((t) => [t.name, ...Object.values(t.nodes)])).toEqual([
+      ['XB.XI0.MP', 'xb.n', 'in', 'vdd!', 'vdd!'],
+      ['XB.XI0.MN', 'xb.n', 'in', '0', '0'],
+      ['XB.XI1.MP', 'out', 'xb.n', 'vdd!', 'vdd!'],
+      ['XB.XI1.MN', 'out', 'xb.n', '0', '0'],
+    ]);
+  });
+
+  it('keep a port whose name ends like that of a global net', () => {
+    const c = opened('.subckt r2 p vdd!\nR1 p vdd! 1k\n.ends\nX1 out vddl r2');
+    expect(c.elements.map((e) => e.between)).toEqual([['out', 'vddl']]);
+  });
 });
 
 describe('the sizes of a transistor', () => {

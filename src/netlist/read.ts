@@ -200,7 +200,8 @@ export function readSpice(text: string): SpiceFile {
           break;
         }
         const sub = definition(name.text, def);
-        sub.ports = plainOf(rest);
+        // CDL can write a slash between the inputs and the outputs.
+        sub.ports = plainOf(rest).filter((w) => w !== '/');
         for (const w of rest) if (w.key !== undefined) sub.params.set(w.key, w.text);
         lines.set(sub, []);
         const key = name.text.toLowerCase();
