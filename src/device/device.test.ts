@@ -214,9 +214,36 @@ describe('sizeDevice (bind-any-2)', () => {
       [2, 0.42, 0.42, 4],
     ] as const)
       expect(
-        widthCopies(W * 1e-6, W0 * 1e-6, smallest && smallest * 1e-6),
+        widthCopies([W * 1e-6], W0 * 1e-6, smallest && smallest * 1e-6),
         `W = ${W}, W0 = ${W0}, smallest = ${smallest}`,
-      ).toBe(copies);
+      ).toEqual([copies]);
+  });
+
+  it('rounds the width of one transistor over the table width', () => {
+    for (let W = 0.05; W < 60; W += 0.05)
+      expect(widthCopies([W], 1), `W = ${W}`).toEqual([Math.max(1, Math.round(W))]);
+  });
+
+  it.each([
+    // Alone, 8.76 is 9 copies, and its copies are then narrower than those of 4.38.
+    ['a ratio of 2', [4.38, 8.76], 1, undefined, [4, 8]],
+    ['a ratio of 8 on a wide table', [5.59, 44.72], 10, 0.22, [1, 8]],
+    ['a bias, a tail and an output of three times the width', [2.5, 2.5, 7.5], 1, 0.42, [3, 3, 9]],
+    ['the narrowest one in another place', [7.5, 2.5, 2.5], 1, 0.42, [9, 3, 3]],
+    // 2 and 7 copies differ by 3 %, and 1 and 4 copies by 11 %.
+    ['a ratio that is not whole', [1.35, 4.85], 1, 0.42, [2, 7]],
+    ['a ratio that would need copies below the smallest width', [0.6, 0.8], 1, 0.42, [1, 1]],
+    ['no transistor', [], 1, 0.42, []],
+  ] as const)('gives matched transistors copies of one width: %s', (_, widths, W0, smallest, m) => {
+    expect(widthCopies(widths, W0, smallest)).toEqual(m);
+  });
+
+  it('gives two halves of a pair the same copies where their widths differ in the last digits', () => {
+    // 1.5 table widths is on the edge between one copy and two.
+    const [a, b] = [1.5 * (1 - 1e-9), 1.5 * (1 + 1e-9)];
+    expect(widthCopies([a], 1)).not.toEqual(widthCopies([b], 1));
+    const [x, y] = widthCopies([a, b], 1);
+    expect(x).toBe(y);
   });
 
   it('reports operating-point quantities at the point', () => {
