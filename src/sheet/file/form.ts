@@ -201,7 +201,8 @@ export type FileGoal = 'none' | { min: Expression } | { max: Expression };
 
 /** What the tool found for the values and the nodes that are marked with `find`, all in one search. */
 export interface FileFound {
-  /** The inputs that they were found for. */
+  /** The inputs that they were found for. The values count only while the sheet still has these, so no
+   *  change has to remove them. */
   for: string;
   /** Each value by its name, and the voltage of a node as `V(vinn)`. */
   values: Record<string, number>;

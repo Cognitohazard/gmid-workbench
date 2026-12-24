@@ -17,6 +17,7 @@ import {
 import { signsOf } from './forms';
 import { add, atomPoly, normalizeSrc, type Poly } from './linear';
 import {
+  inNameOrder,
   isLine,
   passedTo,
   solvedRelation,
@@ -138,8 +139,8 @@ export class Relations {
   readonly empty = new Map<string, StatementPlace>();
   /** The nodes whose voltage the tool finds. */
   readonly toFind = new Map<string, StatementPlace>();
-  /** The values that are those of components of this sheet, such as `RS` of a resistor. */
-  readonly ofComponents = new Set<string>();
+  /** The choices that are the values of resistors of this sheet. */
+  readonly ofResistors = new Set<string>();
   /** The values that have an operating range. */
   readonly ranged: ReadonlySet<string>;
   /** The values with a number. */
@@ -157,7 +158,9 @@ export class Relations {
   readonly tree: SheetTree;
   private readonly quantities = new Map<Level, Set<string>>();
 
-  constructor(sheet: LinedSheet) {
+  constructor(written: LinedSheet) {
+    // Where several statements are equally right, the count names the same one for every order of the file.
+    const sheet = inNameOrder(written);
     this.tree = treeOf(sheet);
     this.driven = new Set(Object.values(sheet.feedback ?? {}));
     this.ranged = new Set(sheet.operatingAxes?.map(({ param }) => `p:${param}`));
@@ -404,10 +407,9 @@ export class Relations {
       typeof element.value === 'number'
         ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
         : undefined;
-    if (path === '' && Object.hasOwn(said.binds, value)) this.ofComponents.add(said.binds[value]);
     const across = add(voltage(from), voltage(to), -1);
     if (idle) this.laws.push({ id, reads: ends(from, to), form: across });
-    else if (element.kind === 'R')
+    else if (element.kind === 'R') {
       this.laws.push({
         id,
         reads: [id, ...ends(from, to), ...reads],
@@ -416,7 +418,9 @@ export class Relations {
         gives: [id],
         at,
       });
-    else if (element.kind === 'V') {
+      const isChoice = sheet.at.params.some((p) => p.name === value && p.role !== 'spec');
+      if (path === '' && isChoice) this.ofResistors.add(said.binds[value]);
+    } else if (element.kind === 'V') {
       const sum = add(across, form, -1);
       this.laws.push({ id, reads: [...ends(from, to), ...reads], form: sum, said: [said], at });
     } else if (element.kind === 'I') this.laws.push({ id, ...this.is(id, value, path), at });

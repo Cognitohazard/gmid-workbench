@@ -37,8 +37,8 @@ export interface TooMany {
   /** The nodes whose current balance takes part in it. One of a block has the path of the block before
    *  it, as in `bias.vb`. */
   readonly balances: readonly string[];
-  /** The value that the tool can find instead, so that every other statement stays: a voltage that only
-   *  gates read, or else the value of a component. */
+  /** The value that the tool can find instead, so that every other statement stays: a resistor, or else a
+   *  voltage that only gates read. */
   readonly find?: StatementPlace;
 }
 
@@ -209,20 +209,19 @@ function tooManyOf(
   };
 }
 
-/** The value in a conflict that the tool can find in place of its number (TooMany.find). An input with an
- *  operating range is none, because the designer gives both of its ends. */
+/** The value in a conflict that the tool can find in place of its number (TooMany.find). The current of a
+ *  source is none, because it is given. A resistor comes before a gate voltage, which can be a reference.
+ *  An input with an operating range is none either, because the designer gives both of its ends. */
 function toFindIn(
   relations: readonly Relation[],
-  { nodes, ranged, ofComponents }: Relations,
+  { nodes, ranged, ofResistors }: Relations,
 ): StatementPlace | undefined {
   const own = relations.filter(({ at }) => at?.sheet === '');
-  const input = own.find(
-    ({ at, reads }) =>
-      at!.list === 'imposed' &&
-      nodes.get(at!.name)?.kind === 'gates' &&
-      !reads.some((id) => ranged.has(id)),
-  );
-  return (input ?? own.find(({ id, at }) => at!.list === 'elements' || ofComponents.has(id)))?.at;
+  const isInput = ({ at, reads }: Relation): boolean =>
+    at!.list === 'imposed' &&
+    nodes.get(at!.name)?.kind === 'gates' &&
+    !reads.some((id) => ranged.has(id));
+  return (own.find(({ id, across }) => across || ofResistors.has(id)) ?? own.find(isInput))?.at;
 }
 
 /** Whether a feedback loop holds the voltage that a statement requires. */
@@ -399,7 +398,10 @@ function giverOf(
   { settledBy, wayFrom }: Settled,
 ): Relation | undefined {
   const by = settledBy(id);
-  const way = by ? wayFrom(by).filter((r) => all.statements.includes(r)) : [];
+  // A transistor that has the value in one of its fields takes it from there.
+  const isGiving = (r: Relation): boolean =>
+    all.statements.includes(r) && (r.at!.list === 'required' || !r.reads.includes(id));
+  const way = by ? wayFrom(by).filter(isGiving) : [];
   return (
     way.find((r) => r.at!.list === 'required' && !isHeld(r.at!, all)) ??
     way.find((r) => r.at!.list === 'transistors' && r.at!.key !== 'L' && !isTie(r)) ??
