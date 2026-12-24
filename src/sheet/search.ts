@@ -86,7 +86,7 @@ import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
 import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
-import type { Range, Span } from './span';
+import { rangeOf, type Range, type Span } from './span';
 import {
   isBeyondTable,
   outsideAt,
@@ -458,8 +458,8 @@ function proofOf(
   }
   const { why, parts } = nest ? readParts(ctx, u, nest, nest.range.range) : partsIn(ctx, u);
   if (why) return not(why);
-  const open = parts.find((p) => p.roots !== 0);
-  if (open) return not(open.why ?? { kind: 'root', at: open.at });
+  const open = parts.filter((p) => p.roots !== 0);
+  if (open.length) return not(reasonOf(open));
   const [way, ...others] = new Set(parts.map((p) => p.way));
   const outside = parts.flatMap(({ at, outside: device }) =>
     device === undefined ? [] : [{ device, at }],
@@ -471,6 +471,17 @@ function proofOf(
     ...(nest ? { nested: { inner: nest.p.name } } : {}),
     checks: [],
   });
+}
+
+/** Why a root can be in one of the parts `open`: the reason of the first one. Where a transistor needs more
+ *  than its table holds, that is what it needs over all of these parts. */
+function reasonOf(open: readonly Part[]): ProofReason {
+  const [{ at, why }] = open;
+  if (why?.kind !== 'table-reach') return why ?? { kind: 'root', at };
+  const asked = open.flatMap(({ why: w }) =>
+    w?.kind === 'table-reach' && w.device === why.device && w.axis === why.axis ? w.asked : [],
+  );
+  return { ...why, asked: rangeOf(asked) };
 }
 
 /** What is shown of the roots of a search over the physical range, at the design point. */

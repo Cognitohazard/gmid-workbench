@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { describe as describeItem, standardProblems, textOf } from './describe';
+import { describe as describeItem, fixOf, lineText, standardProblems, textOf } from './describe';
 import { chain, follower, twoNodes } from './followers.fixtures';
 import { heldDocument } from './lines.fixtures';
 import { analyzeStructure } from './structure';
@@ -328,6 +328,28 @@ describe('a search that proves nothing', () => {
     } as unknown as Item;
     expect(verdictOf([notDetermined, ...items]).verdict).toBe('undetermined');
   });
+});
+
+it('a search is not a proof where its node can go beyond a table, and the advice names that quantity', () => {
+  // The tail node is the source of the pair. It would have to be at 1 V, and the table holds source-body
+  // voltages up to 0.9 V.
+  const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+    CM_dc: { value: 1.7, max: 1.8 },
+    V_out_dc: { value: 1.3 },
+  });
+  const res = runSheet(doc, table, undefined, REFS);
+  const c = searchCause(res.items, 'V_tail');
+  expect(c).toMatchObject({
+    kind: 'no-crossing',
+    data: { direction: { shown: false, reason: { kind: 'table-reach', axis: 'vsb' } } },
+  });
+  const lines = expectStandard(c);
+  expect(lines).toContain('Transistor in needs source-body voltages from 0.9 V to 1.22 V.');
+  expect(lines).toContain('Its table holds source-body voltages from 0 V to 0.9 V.');
+  expect(lineText(fixOf(c)!).replaceAll(UNIT_SPACE, ' ')).toBe(
+    'Load a table of transistor in that holds source-body voltages above 0.9 V.',
+  );
+  expect(res.verdict?.verdict).toBe('undetermined');
 });
 
 describe('the sentences of a proof', () => {

@@ -26,6 +26,7 @@ export {
   residualText,
 } from './quantity';
 import {
+  BIAS_AXES,
   AXES_LOCATION,
   FORMAT_VERSION,
   MIN_WIDTH_CHECK_ID,
@@ -2816,6 +2817,18 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
   }
 }
 
+/** To load a table of a transistor that goes further than what its table holds of a quantity. */
+function widerTable(
+  device: string,
+  quantity: string,
+  held: readonly [number, number],
+  isBelow: boolean,
+): Line {
+  const w = quantityWords(quantity);
+  const end = quantityText(held[isBelow ? 0 : 1], w.unit);
+  return t`Load a table of ${partName(device)} that holds ${w.many} ${isBelow ? 'below' : 'above'} ${end}.`;
+}
+
 /** A failed search's fix: a relation that does not read its unknown is rewritten; a search that
  *  stepped in because a part left its table needs that part's table to reach; a range the author
  *  typed is widened or moved; a length the table does not hold needs a table that holds it. The
@@ -2833,15 +2846,16 @@ function searchFix(
   if (d.ended.kind === 'hold-flat') return undefined;
   if (c.kind === 'no-solution') return undefined;
   const authors = d.stage === 'sheet' || d.range.from === 'author';
-  const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
-  if (out) {
-    // The search stepped past the table's end, so the point it asked for is just beyond it: the
-    // table's end, and the side, say where the new table has to reach.
-    const w = quantityWords(out.quantity.toLowerCase());
-    const below = out.asked < out.held[0];
-    const end = quantityText(below ? out.held[0] : out.held[1], w.unit);
-    return t`Load a table of ${partName(out.device)} that holds ${w.many} ${below ? 'below' : 'above'} ${end}.`;
+  // The voltages that a table lacks can hide a solution. Otherwise the search stepped past the end of a
+  // table. The end of the table, and the side, say where the new table has to reach.
+  const why = d.direction?.shown === false ? d.direction.reason : undefined;
+  if (why?.kind === 'table-reach' && [...BIAS_AXES, 'vgs'].includes(why.axis)) {
+    const [below, above] = [why.held[0] - why.asked[0], why.asked[1] - why.held[1]];
+    return widerTable(why.device, why.axis, why.held, below > above);
   }
+  const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
+  if (out)
+    return widerTable(out.device, out.quantity.toLowerCase(), out.held, out.asked < out.held[0]);
   if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
   if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
   if (authors) return t`Move or widen the search range of ${U}.`;
