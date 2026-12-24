@@ -6,6 +6,7 @@
 
 import { namespaceUnit } from '../namespace';
 import {
+  LEAST_HEADROOM,
   asLines,
   belowOf,
   inNamesOfSheet,
@@ -14,6 +15,7 @@ import {
   ownLine,
   placeOf,
   type LinedSheet,
+  type LinedVar,
   type TransistorLine,
 } from './lines';
 import {
@@ -61,8 +63,9 @@ export interface ExpressionSite {
 /**
  * Every place of a sheet that holds an expression which is written in the names of that sheet: what it
  * states about its own transistor and about each transistor of a file that has no small sheets, the
- * constrained and solved params, the equations, both sides of every check, what it sets for each member,
- * each setting of a range end, the two ends of each axis, each imposed level, and each element value and
+ * least headroom, the params that an expression gives, the constrained and solved ones, the equations,
+ * both sides of every check and of what the design must reach, what it sets for each member, each
+ * setting of a range end, the two ends of each axis, each imposed level, and each element value and
  * analysis frequency that is an expression. What is inside a member is a place of that member.
  */
 export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
@@ -94,7 +97,9 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
   };
   const own = ownLine(sheet);
   if (own) stated(own, 'givens', (k) => k);
-  for (const p of entries(sheet.params)) {
+  if (sheet.headroom) add(LEAST_HEADROOM, LEAST_HEADROOM, needed('V'), sheet.headroom.min);
+  for (const p of entries<LinedVar>(sheet.params)) {
+    if (p.expr !== undefined) add(p.name, `value of ${p.name}`, needed(p.unit), p.expr);
     const relation = `relation of ${p.name}`;
     if (constrained(p))
       add(p.name, relation, { kind: 'sides' }, p.designConstraint.lhs, p.designConstraint.rhs);
@@ -111,6 +116,8 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
     const sides: SiteUnit = { kind: 'sides', unit };
     out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
   }
+  for (const [left, right] of Object.entries(sheet.required ?? {}))
+    add(left, `required ${left}`, { kind: 'sides' }, left, right);
   const members = membersOf(sheet);
   for (const m of members) {
     const at = belowOf(m);
@@ -118,7 +125,10 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
       const [what, unit] = [`${k} of ${m.name}`, ofParam(at && placeOf(at).params, k)];
       out.push({ exprs: [v], location: m.name, what, unit, beforeSizing });
     }
-    if (isLine(m) && inNamesOfSheet(m)) stated(m, `${m.name}.givens`, (k) => `${k} of ${m.name}`);
+    if (!isLine(m) || !inNamesOfSheet(m)) continue;
+    const own = `${m.name}.givens`;
+    stated(m, own, (k) => `${k} of ${m.name}`);
+    if (m.headroom) add(own, `least headroom of ${m.name}`, needed('V'), m.headroom.min);
   }
   for (const e of entries(sheet.operatingRange))
     for (const [k, v] of Object.entries(e.set ?? {}))

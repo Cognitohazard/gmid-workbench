@@ -2,13 +2,14 @@
 // version 2 that has one small sheet for each transistor.
 
 import { describe, expect, it } from 'vitest';
-import { inWordsOfCause, withFindings } from '../items';
+import { entryOfItem, inWordsOfCause, withFindings } from '../items';
 import { linesOf, type LinedSheet } from '../lines';
+import type { ItemRef } from '../states';
 import type { SheetBlock, SheetDoc } from '../types';
 import { validateSheet } from '../validate';
-import { example, numbersFrom } from './file.fixtures';
+import { EXAMPLES, example, numbersFrom } from './file.fixtures';
 import type { FileSheet, FileSized } from './form';
-import { readSheet } from './read';
+import { pathOf, readSheet } from './read';
 
 /** One common-source transistor and its gain, as a sheet with a small sheet for the transistor. */
 const earlier = () => ({
@@ -91,7 +92,8 @@ describe('the checks of a sheet file', () => {
   it('find nothing in a sheet that is written well', () => {
     expect(said(linesOf(earlier()))).toEqual([]);
     expect(said(linesIn(file()))).toEqual([]);
-    expect(said(linesIn(example('five-transistor-ota')))).toEqual([]);
+    for (const name of Object.keys(EXAMPLES) as (keyof typeof EXAMPLES)[])
+      expect(said(linesIn(example(name)))).toEqual([]);
   });
 
   it.each<[string, (d: Earlier) => void, (d: File) => void, string]>([
@@ -189,12 +191,98 @@ describe('the checks of a sheet file', () => {
     });
     const items = withFindings([], [{ ...found, severity: 'error' }], lines, 'validation');
     expect(items).toMatchObject([{ kind: 'device', path: ['M1'], name: 'givens' }]);
+    const entry = entryOfItem(lines, items[0])!;
+    expect(pathOf(sheet, entry)).toEqual(['transistors', 0]);
+  });
+
+  it.each<[string, ItemRef, (string | number)[] | undefined]>([
+    ['a value', { kind: 'value', path: [], name: 'VDD' }, ['params', 1]],
+    ['a transistor', { kind: 'device', path: ['s2'], name: 'givens' }, ['transistors', 1]],
+    [
+      'a limit of a transistor',
+      { kind: 'requirement', path: ['s2'], name: 'region' },
+      ['transistors', 1],
+    ],
+    ['a block', { kind: 'sheet', path: ['first'], name: '' }, ['blocks', 1]],
+    [
+      'a block whose sheet is not in the file',
+      { kind: 'value', path: ['bias'], name: 'L_ref' },
+      ['blocks', 0],
+    ],
+    [
+      'a value in a block',
+      { kind: 'value', path: ['first'], name: 'I_tail' },
+      ['sheets', 0, 'sheet', 'params', 5],
+    ],
+    [
+      'a transistor in a block',
+      { kind: 'device', path: ['first', 'in'], name: 'givens' },
+      ['sheets', 0, 'sheet', 'transistors', 1],
+    ],
+    ['the sheet', { kind: 'sheet', path: [], name: '' }, undefined],
+    ['a name that is not there', { kind: 'value', path: [], name: 'nosuch' }, undefined],
+  ])('lead from %s to its place in the file', (_case, item, path) => {
+    const sheet = example('two-stage-ota');
+    const entry = entryOfItem(linesIn(sheet), item);
+    expect(entry && pathOf(sheet, entry)).toEqual(path);
+  });
+
+  it('lead from a requirement and an equation to its place in the file', () => {
+    const sheet = file();
+    const lines = linesIn(sheet);
+    const placed = (item: ItemRef) => pathOf(sheet, entryOfItem(lines, item)!);
+    expect(placed({ kind: 'requirement', path: [], name: 'gain' })).toEqual(['checks', 0]);
+    expect(placed({ kind: 'value', path: [], name: 'Av' })).toEqual(['equations', 0]);
+  });
+
+  it('refuse a least headroom that reads the headroom it is for', () => {
+    const wrong = (change: (sheet: File & FileSheet) => void): string[] => {
+      const sheet: File & FileSheet = file();
+      change(sheet);
+      return said(linesIn(sheet));
+    };
+    const least = (min: string) => ({ min, kind: 'critical' as const });
+    const own = 'so it compares the headroom with itself. Write another voltage';
+    expect(wrong((s) => (s.headroom = least('M1.headroom')))).toEqual([
+      `least headroom: the least headroom reads M1.headroom, ${own}`,
+    ]);
+    expect(wrong((s) => (s.transistors[0].headroom = least('2*M1.headroom')))).toEqual([
+      `M1.givens: the least headroom of M1 reads M1.headroom, ${own}`,
+    ]);
+    // Through an equation.
+    expect(
+      wrong((s) => {
+        s.equations.push({ name: 'V_m', expr: 'M1.headroom + 10m', unit: 'V' });
+        s.headroom = least('V_m');
+      }),
+    ).toEqual([`least headroom: the least headroom reads M1.headroom, ${own}`]);
+    expect(wrong((s) => (s.headroom = least('M1.vov/4')))).toEqual([]);
+    // It is a voltage.
+    expect(wrong((s) => (s.headroom = least('I1')))).toEqual([
+      'least headroom: least headroom is in A, needs V',
+    ]);
+  });
+
+  it('take a second copy of a block as it is', () => {
+    const sheet = example('two-stage-ota');
+    const { name, ports } = sheet.blocks!.find((b) => b.name === 'bias')!;
+    const copy = { name: 'bias2', placed: name, ports: { ...ports, vb: 'vbn' } };
+    expect(said(linesIn({ ...sheet, blocks: [...sheet.blocks!, copy] }))).toEqual([]);
   });
 
   it('leave the number of statements of a transistor to the whole circuit', () => {
     // Kirchhoff's laws can give the current and the drain voltage.
     const sheet = file();
     delete sheet.transistors[0].id;
+    expect(said(linesIn(sheet))).toEqual([]);
+  });
+
+  it('leave the voltage of a node that only gates connect to to the whole circuit', () => {
+    // Its gm/ID sets the gate voltage of M1, and M2 has the same gate.
+    const sheet = file();
+    const at = { type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' } as const;
+    sheet.ports = [];
+    sheet.transistors.push({ name: 'M2', ...at, L: 'L1', W: 'M1.W' });
     expect(said(linesIn(sheet))).toEqual([]);
   });
 

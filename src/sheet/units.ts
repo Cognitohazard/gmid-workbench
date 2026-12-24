@@ -91,6 +91,8 @@ function unitReader(tree: UnitTree): UnitReader {
         return unitOfEquation(m);
       case 'device':
         return quantityUnit(name, m.name);
+      case 'node':
+        return statedUnit(name, 'V');
       case 'value':
         return undefined;
       case 'nothing':

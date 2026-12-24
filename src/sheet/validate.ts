@@ -17,7 +17,7 @@ import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
 const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
-import { LOGIC_WORDS, createEngine, refusal, scalarScope, namesOf } from '../expr';
+import { LOGIC_WORDS, createEngine, namesOf, nodeVoltageName, refusal, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
@@ -48,6 +48,7 @@ import {
 } from './nodes';
 import { flattened, gateNodesOf, resistorsWithoutDcCurrent } from './flat';
 import {
+  LEAST_HEADROOM,
   asLines,
   balancedBy,
   belowOf,
@@ -65,6 +66,7 @@ import {
   solvedRelation,
   transistorOf,
   wiredDiode,
+  type LeastHeadroom,
   type LinedSheet,
   type Member,
   type Place,
@@ -454,6 +456,8 @@ function refusalText(r: LevelRefusal): string {
       return `its dependencies loop (${r.via.join(' → ')})`;
     case 'device':
       return `it reads a quantity of ${deviceName(r.device)}, and a node voltage derived from a device is never imposed`;
+    case 'node':
+      return `it reads ${nodeVoltageName(r.node)}, and an imposed voltage reads typed values only`;
     case 'equation':
       return `it reads equation "${r.name}"`;
     case 'analysis':
@@ -521,6 +525,7 @@ function levelReasons(tree: SheetTree, path: string, expr: string): LevelRefusal
     const { kind, path: at, name } = partsOf(id);
     if (kind === 'equation') return [{ reason: 'equation', name: at + name }];
     if (kind === 'device') return [{ reason: 'device', device: blockPath(at) }];
+    if (kind === 'node') return [{ reason: 'node', node: at + name }];
     const passed = tree.passed(id);
     if (passed) {
       const loop = tree.graph.cycles.find((c) => c.includes(id) && c.every((x) => tree.passed(x)));
@@ -996,6 +1001,7 @@ function sheetProblems(
     ...checkProblems(sheet),
     ...rangeProblems(sheet),
     ...simplificationProblems(sheet),
+    ...headroomProblems(sheet),
     ...noiseFormProblems(sheet),
     ...oldFormProblems(sheet),
     ...displayUnitProblems(sheet),
@@ -1018,6 +1024,34 @@ function sheetProblems(
     ...provideCoverage(sheet),
     // Composition: each member, with its findings attributed to it.
     ...memberProblems(sheet, depth, open),
+  ];
+}
+
+/** A least headroom that reads the headroom of a transistor that it is for, also through an equation. It
+ *  compares that headroom with itself. The one that a sheet states is for every transistor in it and in
+ *  its blocks. */
+function headroomProblems(sheet: LinedSheet): QAWarning[] {
+  const { levels } = treeOf(sheet);
+  const check = (location: string, least?: LeastHeadroom, of?: string): QAWarning[] =>
+    (least ? exprProvenance(sheet, '', least.min).unresolved : []).flatMap((read) => {
+      const name = read.replaceAll(PROVIDE_SEP, PATH_SEP);
+      const part = name.endsWith('.headroom') ? name.slice(0, -'.headroom'.length) : undefined;
+      if (part === undefined || (of ?? part) !== part) return [];
+      if (!levels.get(levelPrefix(part))?.line) return [];
+      return {
+        rule: of ? 'sheet-givens' : 'sheet-check',
+        severity: 'error',
+        message:
+          `the ${LEAST_HEADROOM}${of ? ` of ${of}` : ''} reads ${name}, so it compares the headroom ` +
+          'with itself. Write another voltage',
+        location,
+      };
+    });
+  return [
+    ...check(LEAST_HEADROOM, sheet.headroom),
+    ...membersOf(sheet).flatMap((m) =>
+      isLine(m) ? check(`${m.name}.givens`, m.headroom, m.name) : [],
+    ),
   ];
 }
 
@@ -1129,7 +1163,8 @@ function paramProblems(doc: LinedSheet, open: ReadonlySet<SheetVar>): QAWarning[
     : undefined;
   for (const p of doc.params) {
     // A choice with no value found for it is not a number (withFound): evaluation says so.
-    if (!Number.isFinite(p.value) && !(finds(p) && Number.isNaN(p.value))) {
+    const isLeft = finds(p) || p.open || p.expr !== undefined;
+    if (!Number.isFinite(p.value) && !(isLeft && Number.isNaN(p.value))) {
       out.push({
         rule: 'sheet-param',
         severity: 'error',
@@ -1958,9 +1993,10 @@ function memberProblems(
   for (const member of members) {
     const below = belowOf(member);
     const ref = isLine(member) ? member.block?.ref : member.ref;
-    // Exactly one content source: an embedded doc, or a non-blank ref to resolve. A
-    // block with neither can never evaluate; a blank ref can never match a library id.
-    if (!below && ref === undefined) {
+    // Exactly one content source: an embedded doc, a non-blank ref to resolve, or the block that this
+    // one is a second copy of. A block with none can never evaluate; a blank ref can never match a
+    // library id.
+    if (!below && ref === undefined && (isLine(member) || member.placed === undefined)) {
       out.push({
         rule: 'sheet-block',
         severity: 'error',

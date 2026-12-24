@@ -55,6 +55,14 @@ export interface Statement {
   readonly at?: string;
 }
 
+/** The least V_DS - V_DSAT that a sheet asks of a transistor in saturation. */
+export interface LeastHeadroom {
+  readonly min: string;
+  readonly kind: SheetCheck['kind'];
+}
+/** Where a finding places the one of a sheet. An equation or a check can have the name `headroom`. */
+export const LEAST_HEADROOM = 'least headroom';
+
 /** One transistor of a sheet. */
 export interface TransistorLine extends Pick<
   SheetBlock,
@@ -68,6 +76,8 @@ export interface TransistorLine extends Pick<
   readonly at?: number;
   readonly polarity?: 'n' | 'p';
   readonly region?: SheetGivens['region'];
+  /** In place of the one that the sheet states for all its transistors. */
+  readonly headroom?: LeastHeadroom;
   /** Whether the transistor is diode-connected, as stated or by its nodes. */
   readonly diode?: boolean;
   /** Whether the transistor is a capacitor (isCapacitor). */
@@ -87,6 +97,8 @@ export interface LinedBlock extends Omit<SheetBlock, 'doc'> {
   /** Its index in the file's `blocks` (see TransistorLine.at). */
   readonly at: number;
   readonly doc?: LinedSheet;
+  /** The block that this one is a second copy of, with no sheet of its own here. */
+  readonly placed?: string;
 }
 
 /** A value of a sheet. One that is open, or that `expr` gives, has the number NaN. */
@@ -113,6 +125,8 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
+  /** For every transistor in the sheet and in its blocks. */
+  readonly headroom?: LeastHeadroom;
 }
 
 /** An entry of a sheet as the lines name it, or a key of one. */

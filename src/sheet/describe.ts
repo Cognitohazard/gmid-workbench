@@ -4,6 +4,7 @@
 
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { OP_SELECTORS } from '../device';
+import { nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
 import { apartText, checkMarginText, meantLength, quantityText, sideText } from './quantity';
@@ -2026,6 +2027,8 @@ function refusalClause(r: LevelRefusal): Line {
       return t`${andLines(r.via.map((v) => [nm(v)]))} read each other`;
     case 'device':
       return t`it reads a quantity of ${partName(r.device)}`;
+    case 'node':
+      return t`it reads ${nm(nodeVoltageName(r.node))}`;
     case 'equation':
       return t`it reads equation ${nm(r.name)}`;
     case 'analysis':
@@ -2073,6 +2076,10 @@ function refusalLines(r: LevelRefusal): Line[] {
     case 'device':
       return [
         t`The node voltage reads a quantity of ${partName(r.device)}, and a node voltage derived from a device is never imposed.`,
+      ];
+    case 'node':
+      return [
+        t`The node voltage reads ${nm(nodeVoltageName(r.node))}, and an imposed voltage reads typed values only.`,
       ];
     case 'equation':
       return [

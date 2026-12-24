@@ -39,6 +39,7 @@ import {
   belowOf,
   formatOf,
   isDiodePlacement,
+  inNamesOfSheet,
   isLine,
   isSelector,
   membersOf,
@@ -584,9 +585,18 @@ function feedbackProblems(ctx: LintContext): void {
     ctx.err('feedback must map each imposed node to the port the loop drives', 'feedback');
     return;
   }
+  // The nodes whose voltage the design must reach.
+  const reached = new Set(
+    Object.keys(ctx.doc.required ?? {}).flatMap((left) =>
+      treeOf(ctx.doc)
+        .reads(left, '')
+        .ids.map(partsOf)
+        .flatMap(({ kind, name }) => (kind === 'node' ? [name] : [])),
+    ),
+  );
   const drivenBy = new Map<string, string>();
   for (const [w, input] of Object.entries(fb)) {
-    if (!ctx.imposed.has(w))
+    if (!ctx.imposed.has(w) && !reached.has(w))
       ctx.err(
         `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
           `listed in levels`,
@@ -613,7 +623,8 @@ function feedbackProblems(ctx: LintContext): void {
  *  own is nearly always a misspelt name. And a wire only gates touch draws no current and is set by
  *  nothing on the sheet: the walk would read its level off one gate's vgs and report it clean, so
  *  something holds it, drives it (a diode, a bias device, a port to whatever does), or the sheet is
- *  missing that device. */
+ *  missing that device. In a sheet file the gm/ID of a transistor on it can set it, so the count of the
+ *  statements says whether something does (count.ts). */
 function incidenceProblems(ctx: LintContext): void {
   const open = (w: string): boolean => w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w);
   for (const [w, by] of ctx.touches)
@@ -624,6 +635,7 @@ function incidenceProblems(ctx: LintContext): void {
         'nodes',
         { problem: 'one-terminal', wires: [w] },
       );
+  if (ctx.members.some((m) => isLine(m) && inNamesOfSheet(m))) return;
   for (const [w, by] of ctx.touches)
     if (open(w) && by.length > 1 && by.every((t) => t.gate))
       ctx.say(

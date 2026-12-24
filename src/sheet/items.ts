@@ -45,10 +45,12 @@ import {
   assignments,
   belowOf,
   isLine,
+  membersOf,
   openedOf,
   placeOf,
   smallSheetOf,
   type LinedSheet,
+  type LineEntry,
   type TransistorLine,
 } from './lines';
 import { expressionSites } from './sites';
@@ -1128,6 +1130,32 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
   if (at.equations.some((e) => e.name === name)) return { kind: 'value', path, name };
   if (at.checks.some((c) => c.id === name)) return { kind: 'requirement', path, name };
   return { kind: 'sheet', path, name: '' };
+}
+
+/**
+ * The entry that an item is about, as the lines of a sheet file name it. What a transistor gives or must
+ * reach is about the transistor. Undefined for the sheet itself, and for an entry that is not there.
+ */
+export function entryOfItem(
+  sheet: LinedSheet,
+  { kind, path, name }: ItemRef,
+): LineEntry | undefined {
+  let [at, within] = [sheet, ''];
+  for (const [i, part] of path.entries()) {
+    const member = membersOf(at).find((m) => m.name === part);
+    if (!member) return undefined;
+    if (isLine(member)) return { sheet: within, list: 'transistors', name: part };
+    if (!member.doc || (kind === 'sheet' && i === path.length - 1))
+      return { sheet: within, list: 'blocks', name: part };
+    [at, within] = [member.doc, `${within}${part}${PATH_SEP}`];
+  }
+  if (kind === 'sheet' || kind === 'device') return undefined;
+  if (kind === 'requirement')
+    return at.checks.some((c) => c.id === name)
+      ? { sheet: within, list: 'checks', name }
+      : undefined;
+  const list = (['params', 'equations'] as const).find((k) => at[k].some((x) => x.name === name));
+  return list && { sheet: within, list, name };
 }
 
 /** The problems the netlist check raises on one placement of a part. */
