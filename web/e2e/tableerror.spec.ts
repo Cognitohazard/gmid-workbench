@@ -7,7 +7,16 @@
 
 import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { addSheet, confirmImport, copyResults, pickSheet, sheetTab } from './helpers';
+import {
+  addSheet,
+  confirmImport,
+  copyResults,
+  pickSheet,
+  sheetTab,
+  setBias,
+  sizingFields,
+  typeSizing,
+} from './helpers';
 
 const FEW_STEPS = readFileSync('e2e/fixtures/demo-few-steps.mostab.csv', 'utf8');
 
@@ -360,43 +369,38 @@ test('table error: the ends of an operating range carry their own', async ({ pag
   await expect(sp.locator('[data-table-error-reason]')).toHaveCount(1);
 });
 
-test('table error: the sizer marks what it works out, and not what is typed', async ({ page }) => {
+test('table error: the Viewer marks what the tool works out, and not what is typed', async ({
+  page,
+}) => {
   await page.goto('/');
   await loadFewSteps(page);
-  await page.locator('[data-view="sizer"]').click();
-  const sizer = page.locator('aside.sizer');
-  const bias = sizer.locator('.bax input');
-  for (const [i, v] of ['0.5', '0.2'].entries()) {
-    await bias.nth(i).fill(v);
-    await bias.nth(i).press('Tab');
-  }
-  await sizer.locator('[data-bind="gm_id"] input').fill('15');
-  await sizer.locator('[data-bind="id"] input').fill('20u');
+  const fields = sizingFields(page);
+  await setBias(page, 'vds', '0.5');
+  await setBias(page, 'vsb', '0.2');
+  await typeSizing(page, { gm_id: '15', id: '20u' });
 
-  const width = sizer.locator('[data-bind="W"]');
+  const width = fields.locator('[data-bind="W"]');
   const mark = width.getByRole('button', { name: /^table error of W, ±/ });
   await expect(mark).toBeVisible();
   for (const typed of ['gm_id', 'id'])
-    await expect(sizer.locator(`[data-bind="${typed}"] [data-table-error]`)).toHaveCount(0);
+    await expect(fields.locator(`[data-bind="${typed}"] [data-table-error]`)).toHaveCount(0);
 
   await mark.click();
-  const reason = sizer.locator('[data-table-error-reason]');
+  const reason = fields.locator('[data-table-error-reason]');
   await expect(reason).toHaveCount(1);
   await expect(reason).toContainText('The estimated table error of W is ');
   await expect(reason).toContainText(/Most of it comes from reading V(DS|SB) at \d+\u00a0mV, /);
   await expect(reason).toContainText('The estimate keeps the two values you set, leaves out');
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await sizer.getByRole('button', { name: 'Copy sizing' }).click();
+  await fields.getByRole('button', { name: 'Copy sizing' }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
     /^W\t[\d.]+[nu]m ± [\d.]+ % table error$/m,
   );
 
   // At a step of the table there is nothing between two points, so no mark and no reason is left.
-  await bias.nth(0).fill('0.6');
-  await bias.nth(0).press('Tab');
-  await bias.nth(1).fill('0');
-  await bias.nth(1).press('Tab');
-  await expect(sizer.locator('[data-table-error]')).toHaveCount(0);
+  await setBias(page, 'vds', '0.6');
+  await setBias(page, 'vsb', '0');
+  await expect(fields.locator('[data-table-error]')).toHaveCount(0);
   await expect(reason).toHaveCount(0);
 });

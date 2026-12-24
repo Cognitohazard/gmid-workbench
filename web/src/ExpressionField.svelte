@@ -84,9 +84,11 @@
   const nameEnd = $derived(line?.nameEnd?.(text) ?? 0);
   const byName = $derived(new Map(names.map((n) => [n.name, n])));
 
-  // A value that changes elsewhere replaces what was typed.
+  // A value that changes elsewhere replaces what was typed. The same value, given again when the sheet
+  // is calculated, does not.
+  const given = $derived(value);
   $effect(() => {
-    text = settled = value;
+    text = settled = given;
     wrong = untrack(standing);
     offer = undefined;
   });

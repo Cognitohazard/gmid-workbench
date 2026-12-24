@@ -60,10 +60,12 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
 
 /** Controls and workflow concepts, keyed by an arbitrary control id. */
 export const CONTROL_HELP: Readonly<Record<string, string>> = {
+  viewer:
+    'The curves of a device table, with the operating point and the size of one transistor on them.',
   sweep:
     'The bias axis every curve runs along; the panel X is computed from it. gm/ID work sweeps V_GS.',
   family: 'The axis fanned into one curve per value (e.g. L). (none) draws a single curve.',
-  bias: 'Operating-point value for an axis no visible panel fans. Shared across the dashboard.',
+  bias: 'The bias of the transistor. Every chart is drawn at it, except a chart with one curve for each of its values.',
   overlay:
     'Draw other loaded tables on every chart alongside the one the bench reads (dashed) — compare corners, or NMOS vs PMOS, on shared gm/ID axes.',
   template: 'Add a panel pre-set to a canonical plot — no expression typing.',
@@ -207,7 +209,6 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   solverNonDefault:
     'At least one solver setting differs from its default, so these numbers can differ from the same sheet evaluated with the defaults. Settings (the ⚙ in the header), under Solver, lists which.',
   custom: 'Type any expression over the device quantities and constants (e.g. gm/(2*pi*cgg)).',
-  size: "Bind an operating point (gm/ID, f_T or gm/g_ds) and a size (I_D, gm or W) at a chosen L. The sizer gives the width, V_GS and the other figures of merit, and says whether gm/ID is below the table's ceiling.",
   bind: 'Enter exactly two of gm/ID, f_T, gm/g_ds, I_D, gm, W; everything else — including the geometry — is solved at this L.',
   bindPoint:
     'Where on the curve the device sits, which is your choice. Each of these is width-independent, so any ONE of them pins the operating point (and the other two follow) without saying how big the device is. Enter the spec you actually have: f_T for a speed target, gm/g_ds for a gain target, gm/ID to work the efficiency axis directly. If the target is out of reach at this L, the lengths that do reach it are listed.',
@@ -218,7 +219,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Where the thermal-noise figures come from: “measured” reads γ from the drain noise the table stores (sth), “γ from the table” from its own gamma column, and “estimated” uses γ = 1.0 because it stores neither — which can be well under the real noise of a short-channel NMOS (about 60\u00a0% of the power for sky130’s at gm/ID 12). The channel’s noise is 4kTγ·(gm + gmb). “No gmb column” names the figures that had to leave the body-effect term out: still the table’s own noise where γ is measured, since γ then carries the term, but low by the factor 1 + gmb/gm in power where γ is the estimate; a stored gamma column is right there only if it was built against gm alone. “At 27\u00a0°C (assumed)” means the table declares no temperature (# temp:), so kT is taken at the 27\u00a0°C default. Hover a sheet’s noise line for each fallback in full.',
   passthrough:
     'Columns the table carries that the format has no name for, which the sheet reads under their own names — or as table__<name> where the sheet already uses the name (a param, an equation, a block’s value, a constant such as k), so the sheet’s meaning stands and the column stays readable. Each is read as characterized — at the characterization width w0, not rescaled to the sized width W, because nothing says how it scales. Where one is per unit of width, scale it yourself with W/w0.',
-  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (the frequency where the two are equal at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
+  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (the frequency where the two are equal at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the line under the field says which. A value typed here replaces it until the device changes.',
   band: 'Integration band [f_lo, f_hi] (Hz) for the total RMS input-referred noise.',
   matching:
     'Pelgrom mismatch budget on the sized geometry: σ(V_th) of one device, the offset of a matched pair, and σ(I)/I of one device.',

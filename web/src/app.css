@@ -495,6 +495,42 @@ math .cases mtd + mtd {
   color: var(--fail);
 }
 
+/* ---------- A switch for one curve of a chart: a length in the Viewer, a value of another family on its
+   panel. On, it has an ink edge. The length of the transistor is the accent one, and is always on. */
+.schip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+  height: 1.3rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.65rem;
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  font-family: var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.schip.on {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.schip:disabled,
+.schip[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+.schip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.schip.own {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* ---------- Segmented control: every option fits in one row and switching is frequent */
 .seg {
   display: inline-flex;

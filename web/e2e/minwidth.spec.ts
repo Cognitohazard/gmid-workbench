@@ -8,6 +8,8 @@ import {
   selectCondition,
   sheetTab,
   showView,
+  sizingFields,
+  typeSizing,
 } from './helpers';
 
 // The smallest width that a table gives, where the app says what follows from it: the row of the
@@ -97,18 +99,17 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
 
   await expect((await deviceDetails(page)).locator('[data-min-width]')).toHaveText('420\u00a0nm');
 
-  // The Sizer has no requirements, so it warns.
-  await showView(page, 'sizer');
-  const sizer = page.locator('aside.sizer');
-  await sizer.getByPlaceholder('1/V').fill('8');
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('5u');
-  const warning = sizer.locator('.warns li', { hasText: 'smallest width of the table' });
+  // A transistor sized in the Viewer has no requirements, so its W is marked, with the reason under it.
+  await showView(page, 'viewer');
+  await typeSizing(page, { gm_id: '8', id: '5u' });
+  const fields = sizingFields(page);
+  const warning = fields.locator('[data-note="W"]');
   await expect(warning).toHaveText(/^\s*W of [\d.]+\u00a0nm is below .* 420\u00a0nm\.\s*$/);
-  await expect(sizer.locator('.feas .g')).toHaveText('!');
-  await sizer.screenshot({ path: `${SCREENS}/smallest-width-sizer.png` });
-  await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
+  await expect(fields.locator('[data-size="narrow"]')).toHaveText('!');
+  await fields.screenshot({ path: `${SCREENS}/smallest-width-fields.png` });
+  await typeSizing(page, { id: '100u' });
   await expect(warning).toHaveCount(0);
-  await expect(sizer.locator('.feas .g')).toHaveText('✓');
+  await expect(fields.locator('[data-size="ok"]')).toHaveText('✓');
 });
 
 test('smallest width: a table that gives none gets one note and no row', async ({ page }) => {

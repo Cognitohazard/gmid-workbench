@@ -1,16 +1,15 @@
 import { sheetFile } from '@gmid/mostab-core';
 import { expect, it } from 'vitest';
 import { ldoSheet } from '../../src/sheet/file/fromnetlist.fixtures';
-import { sheetNames, type ValueFor } from './sheetnames';
+import { sheetNames, type NumberFor } from './sheetnames';
 
 const typed = sheetFile.typeEquation(ldoSheet(), 'Rout = MP.ro') as { file: sheetFile.FileSheet };
 const { file } = sheetFile.typeEquation(typed.file, 'CL = 10 pF') as typeof typed;
-const valueFor: ValueFor = (name) =>
-  name === 'M8.ro' ? { html: '566.8\u00a0kΩ' } : name === 'Rout' ? { waitsFor: ['x'] } : undefined;
+const numberFor: NumberFor = (name) => (name === 'M8.ro' ? '566.8\u00a0kΩ' : undefined);
 
 /** The entry of a name in the list, for a line of this kind. */
 const entry = (name: string, kind: sheetFile.LineKind = 'equation') =>
-  sheetNames(file, sheetFile.lineReader(file), kind, valueFor).find((n) => n.name === name);
+  sheetNames(file, sheetFile.lineReader(file), kind, numberFor).find((n) => n.name === name);
 
 it('gives each name its meaning, and its value where the design has one', () => {
   expect(entry('M8.ro')).toMatchObject({

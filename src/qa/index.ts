@@ -1169,8 +1169,8 @@ function filledFindings(table: DeviceTable): QAWarning[] {
  * could not read leaves the field unread (`missing`: the field has no value from any other
  * header of the file), and what that costs. The temperature, the width and the polarity change
  * what every figure on the table means or whether a device can be sized from it at all, so an
- * unreadable one is a warning; the matching coefficients and the flicker corner are the Sizer's
- * inputs, with a placeholder it shows as one.
+ * unreadable one is a warning; the matching coefficients and the flicker corner serve one sized
+ * transistor, with a placeholder that is shown as one.
  */
 const HEADER_READING: Readonly<
   Record<ReadField, { expected: string; unread: string; severity: 'warning' | 'info' }>
@@ -1195,17 +1195,17 @@ const HEADER_READING: Readonly<
   },
   AVT: {
     expected: 'a number in V·m (3.5e-9 for 3.5\u00a0mV·µm)',
-    unread: 'the sizer’s matching budget uses its generic A_Vth instead',
+    unread: 'the matching of a sized transistor uses a generic A_Vth instead',
     severity: 'info',
   },
   ABETA: {
     expected: 'a number in metres (2e-8 for 2\u00a0%·µm)',
-    unread: 'the sizer’s matching budget uses its generic A_β instead',
+    unread: 'the matching of a sized transistor uses a generic A_β instead',
     severity: 'info',
   },
   FCO: {
     expected: 'a number in Hz (2e6, not 2meg)',
-    unread: 'the sizer does not read it as the 1/f corner',
+    unread: 'the noise of a sized transistor does not read it as the 1/f corner',
     severity: 'info',
   },
   EF: {

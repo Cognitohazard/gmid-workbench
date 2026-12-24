@@ -7,6 +7,7 @@ import {
   dashMenu,
   confirmImport,
   designateNominal,
+  chartMenu,
 } from './helpers';
 
 // An empty screen says what is missing and offers the action that fills it. A control that
@@ -133,8 +134,7 @@ test('disabled controls: the table the bench reads cannot be ticked off the over
   await loadDemo(page);
   // A chart's overlay menu lists the table the bench reads, ticked, because it is always drawn.
   // The entry keeps its place and the tab order, says why it cannot change, and does not.
-  const menu = page.locator('.grid .panel').first().locator('[data-overlay-menu]');
-  await menu.locator('summary').click();
+  const menu = await chartMenu(page.locator('.grid .panel').first());
   const box = menu.locator('[data-overlay-fixed] input');
   await expect(box).toBeChecked();
   await expect(box).toHaveAttribute('aria-disabled', 'true');

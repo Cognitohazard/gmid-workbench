@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { groupDevices, pointProbe, runConditions } from '../corners';
 import { sizesOf, wired } from '../sheet/file/circuits.fixtures';
+import { lineText } from '../sheet/describe';
 import { readSheet, type FileSheet } from '../sheet/file';
 import { table } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
@@ -128,8 +129,11 @@ describe('the two ends of a value from outside', () => {
     // The input goes up with the supply, to where the transistor leaves saturation.
     expect(hi.by).toMatchObject({ id: 'M1.region', at: { rangeEnd: 'VIN=hi' } });
     expect(hi.by!.corner![0].value).toBeCloseTo(hi.at - 1.15, 2);
-    // Below this supply, the range has no value left.
-    expect(lo.at).toBeCloseTo(1.74, 3);
+    // Below this supply, the range no longer holds the input voltage of the design.
+    expect(lo.at).toBeCloseTo(1.75, 3);
+    expect(lo.by!.reason!.map(lineText).join(' ')).toContain(
+      'range of VIN does not hold its value',
+    );
   });
 
   it('do not stop at a requirement that only repeats the asked range', () => {

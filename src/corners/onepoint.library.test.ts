@@ -12,10 +12,10 @@ import { channelLookup } from '../sheet/eval';
 import { REFS, loadLibrary, table } from '../sheet/library.fixtures';
 import { linesOf, type LinedSheet } from '../sheet/lines';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import { relationDirection } from '../sheet/proof';
 import { resolveSheetRefs } from '../sheet/resolve';
+import { rootParts } from '../sheet/stretches';
 import { searchSets } from '../sheet/structure';
-import { solvedValuesIn, withParams, type SheetDoc } from '../sheet/types';
+import { solvedValuesIn, withParams, type SheetDoc, type SheetResult } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import { circuitOf, heldAt } from './held';
 import {
@@ -49,31 +49,29 @@ const atFixedSizes = (circuit: Circuit): string => {
   return one.shown ? 'shown' : one.reason.kind;
 };
 
-/** What shows, at the design point, that each search of a circuit has one root: its relation moves one
- *  way over the range that the sheet states. */
-function atDesign(circuit: Circuit, solved: Readonly<Record<string, number>>): string {
-  const { graph, levels } = circuit;
-  const sets = searchSets(graph);
-  if (!sets.length) return 'no search';
-  const { params } = levels.get('')!.at as LinedSheet;
-  const calculation = new Calculation(circuit);
-  for (const set of sets) {
-    if (set.length > 1) return `${set.join(', ')}: found together`;
-    const [name] = set;
-    const { min, max } = params.find((p) => p.name === name)!;
-    const ends = [min, max].map((x) => calculation.run({ ...solved, [name]: x as number }));
-    const { direction } = relationDirection({
-      relations: graph.relations,
-      unknowns: graph.unknowns,
-      relation: `c:${name}`,
-      unknown: `p:${name}`,
-      values: (id) => ends.map(({ of, values }) => values[of.order.cell.get(id) as number]),
-      level: (path) => {
-        const at = levels.get(path);
-        return at && { ...at, sizing: ends.map((p) => p.sized.get(path)?.report) };
-      },
-    });
-    if (!direction.shown) return `${name}: ${direction.reason.kind}`;
+/** What shows, at the design point, that each search of a circuit has one root. It is read over the
+ *  range that the circuit allows, or the range of the sheet where the circuit gives none. */
+function atDesign(circuit: Circuit, result: SheetResult, sheet: LinedSheet): string {
+  const searched = searchSets(circuit.graph).flat();
+  if (!searched.length) return 'no search';
+  const solved = solvedValuesIn(sheet, result);
+  const pass = new Calculation(circuit).run(solved);
+  const rangeOf = (name: string): readonly [number, number] => {
+    const read = result.ranges?.find((r) => r.param === name);
+    if (read?.wiring) return read.wiring.range;
+    if (read?.from === 'wiring') return read.range;
+    const { min, max } = sheet.params.find((p) => p.name === name)!;
+    return [min!, max!];
+  };
+  for (const name of searched) {
+    const others = searched.filter((x) => x !== name);
+    const known = new Map(
+      others.map((x) => [x, { value: [solved[x], solved[x]], slope: [0, 0] }] as const),
+    );
+    const parts = rootParts({ pass, of: name, known }, rangeOf(name));
+    const why = parts.find((p) => p.why)?.why;
+    if (why) return `${name}: ${why.kind}`;
+    if (parts.filter((p) => p.roots === 1).length > 1) return `${name}: more than one root`;
   }
   return 'shown';
 }
@@ -97,7 +95,7 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
         table: valuesOf(tableAt(primary, key)),
         resolveDevice: resolve,
       });
-      rows.design = atDesign(circuit, solvedValuesIn(written, sized.result!));
+      rows.design = atDesign(circuit, sized.result!, written);
     } else rows.ss = atFixedSizes(circuitOf(design));
     for (const end of run.result?.rangeEnds ?? [])
       rows[key === TYPICAL ? end.name : `${end.name}, ss`] = atFixedSizes(
@@ -107,30 +105,17 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
   return rows;
 }
 
-/** Each design point whose searches aren't shown to have one root, with the first reason. The
- *  walk of the relation covers few of them. */
+/** Each design point where a search isn't shown to have one root, with the first reason. At each of
+ *  them, part of the range asks a transistor for values beyond its table. */
 const NOT_AT_DESIGN = {
-  'applications/gm-c-filter-pole': 'V_tail: no-rule',
-  'applications/preamp-latch-comparator': 'V_tail: no-rule',
-  'applications/sc-settling-to-ota-spec': 'beta: no-rule',
-  'applications/strongarm-comparator': 'V_tail: no-rule',
-  'mirrors-bias/beta-multiplier-bias': 'I_bias: opposed-inputs',
-  'mirrors-bias/cascode-current-mirror': 'k_x: no-rule',
-  'mirrors-bias/wide-swing-cascode-mirror': 'vds_lo: table-mixed',
-  'multistage/fd-telescopic-ota': 'V_a: two-axes',
-  'multistage/fd-two-stage-ota': 'V_tail: two-axes',
-  'multistage/rail-to-rail-input-stage': 'V_tail_n: two-axes',
-  'multistage/two-stage-cascode-comp-ota': 'V_casco: no-rule',
-  'multistage/two-stage-miller-ota': 'V_tail: two-axes',
-  'otas/current-mirror-ota': 'V_tail: two-axes',
-  'otas/degenerated-differential-pair': 'V_tail: two-axes',
-  'otas/differential-pair-tail': 'V_tail: two-axes',
-  'otas/five-transistor-ota': 'V_tail: no-rule',
-  'otas/folded-cascode-ota': 'V_fold: two-axes',
-  'otas/gain-boosted-cascode-ota': 'V_br: no-rule',
-  'otas/telescopic-cascode-ota': 'V_a: two-axes',
-  'stages/cascode-cs-amp': 'V_x: two-axes',
-  'stages/source-follower': 'vgs_est: no-rule',
+  'applications/gm-c-filter-pole': 'V_tail: table-reach',
+  'applications/strongarm-comparator': 'V_tail: table-reach',
+  'mirrors-bias/cascode-current-mirror': 'k_x: table-reach',
+  'multistage/two-stage-cascode-comp-ota': 'V_casco: table-reach',
+  'otas/current-mirror-ota': 'out_share: table-reach',
+  'otas/folded-cascode-ota': 'V_fold_r: table-reach',
+  'otas/telescopic-cascode-ota': 'V_ar: table-reach',
+  'stages/source-follower': 'vgs_est: table-reach',
 };
 
 describe('at most one operating point, over the library', () => {

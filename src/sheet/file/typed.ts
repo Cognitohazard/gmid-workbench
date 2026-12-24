@@ -9,7 +9,7 @@ import { namespaceUnit } from '../../namespace';
 import { asciiMinus, displayConversion, parseDisplay, spellUnit } from '../../units';
 import { ELEMENT_UNITS, isConstantName, type CheckOp } from '../types';
 import type { FileChoice, FileElement, FileParam } from './form';
-import { nodeOfVoltage } from './names';
+import { nodeRead } from './names';
 import { rescaled, rounded } from './scale';
 
 // ---------------------------------------------------------------------------------------------
@@ -60,9 +60,9 @@ const END_OF_NAME: Readonly<Record<CheckOp, string>> = { '>=': 'min', '<=': 'max
 
 /** The limit of a requirement, such as `T0_min` for the requirement `T0 >= 45 dB`. */
 export function limitField(limited: string, op: CheckOp, unit: UnitOf = {}): Field {
-  const node = nodeOfVoltage(limited);
-  const name = node
-    ? `V_${node}`
+  const read = nodeRead(limited);
+  const name = read
+    ? `${read.letter}_${read.node}`
     : /^[\w.]+$/.test(limited)
       ? limited.replaceAll('.', '_')
       : 'limit';

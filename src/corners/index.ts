@@ -127,7 +127,14 @@ import {
 import { pointedAt } from '../sheet/describe';
 import { asksEveryPoint, withValidation } from '../sheet/items';
 import { withoutWidths } from '../sheet/widths';
-import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
+import {
+  OWN_DEVICE,
+  PATH_SEP,
+  isHardCheck,
+  rangePoints,
+  type CornerKey,
+  type RangePoint,
+} from '../sheet/types';
 import {
   atPoint,
   hasDesign,
@@ -155,13 +162,8 @@ import {
   whyUnmeasured,
 } from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import {
-  belowOf,
-  placeOf,
-  type LinedSheet,
-  type Member,
-  type TransistorLine,
-} from '../sheet/lines';
+import { devicesOf } from '../sheet/devices';
+import type { LinedSheet } from '../sheet/lines';
 
 // --- condition identity --------------------------------------------------------
 
@@ -1237,18 +1239,18 @@ export function pointProbe(
    *  point, tries others, and comes back to it for the other points. */
   const designs = new Map<string, ReturnType<typeof designAt>>();
 
+  // The device of every part, and no table of it: a page asks which tables a design is on before it has
+  // read their values.
+  const on = devicesOf(bound);
+
   return {
     doc: prepared.doc,
     points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
     tables: (chain) => {
-      // The table a chain is sized on is the one the last block that names a device is bound to.
-      let at: LinedSheet | TransistorLine | undefined = bound;
-      let device: CharacterizedDevice | undefined = primaryDevice;
-      for (const { name } of chain) {
-        const b: Member | undefined = at && placeOf(at).members.find((q) => q.name === name);
-        if (b?.device !== undefined) device = deviceOf(b.device);
-        at = b && belowOf(b);
-      }
+      const part = on.get(chain.map(({ name }) => name).join(PATH_SEP) || OWN_DEVICE);
+      // No loaded device has the channel type that the part states.
+      if (!part || (part.device === undefined && part.without)) return [];
+      const device = part.device === undefined ? primaryDevice : deviceOf(part.device);
       return asked.flatMap((key) => (device && tableAt(device, key)) ?? []);
     },
     at: (set, point) => {
