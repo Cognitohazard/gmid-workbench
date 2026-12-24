@@ -5,7 +5,7 @@
   // had.
   import { markInvalid } from './eng';
   import { htmlPlain } from './labels';
-  import type { FieldOffers, FieldView } from './filerows';
+  import type { FieldOffer, FieldOffers, FieldView } from './filerows';
   import OfferList from './OfferList.svelte';
 
   let {
@@ -15,7 +15,7 @@
     hint,
     onType,
     offersNow,
-    onFind,
+    onPick,
     onTakeBack,
     onNext,
   }: {
@@ -30,8 +30,8 @@
     onType: (text: string) => string | undefined;
     /** Works out what can be done about the empty field. */
     offersNow?: () => FieldOffers | undefined;
-    /** Leaves the value to the tool. `instead` is what the designer types for it. */
-    onFind?: (instead: FieldOffers['offers'][number]['instead']) => void;
+    /** Does what a picked entry of the list says. */
+    onPick?: (offer: FieldOffer) => void;
     /** Takes back the entry of a list that led to this field, or gives false where there is none. */
     onTakeBack?: () => boolean;
     /** Goes on after Enter in a field that was left to set. */
@@ -51,9 +51,9 @@
   const closeList = (): void => void (list = undefined);
 
   function pick(i: number): void {
-    const { instead } = list!.offers[i];
+    const offer = list!.offers[i];
     closeList();
-    onFind?.(instead);
+    onPick?.(offer);
   }
 
   /** Takes over what is typed, and tells whether the field holds something then. */
@@ -70,9 +70,9 @@
   function onKey(e: KeyboardEvent): void {
     if (!input) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (list && step) {
-      chosen = (chosen + step + list.offers.length) % list.offers.length;
-    } else if (list && e.key === 'Enter') pick(chosen);
+    const count = list?.offers.length;
+    if (count && step) chosen = (chosen + step + count) % count;
+    else if (count && e.key === 'Enter') pick(chosen);
     else if (list && e.key === 'Escape') closeList();
     else if (e.key === 'Enter' && view.isLeft) {
       if (accept()) onNext?.();
@@ -127,7 +127,7 @@
       offers={list.offers.map((offer, i) => ({
         ...offer,
         key: String(i),
-        isApart: i > 0 && !offer.instead,
+        isApart: i > 0 && !offer.instead && !offer.source,
       }))}
       {chosen}
       onPick={(key) => pick(Number(key))}

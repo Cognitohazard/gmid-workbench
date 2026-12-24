@@ -21,6 +21,7 @@
     inWords,
     nodeName,
     setByOptions,
+    type FieldOffer,
     type FieldView,
     type FileRows,
     type OutsideRow,
@@ -234,7 +235,13 @@
     !!widths && sheetFile.unsizedTransistors(file).some((name) => name in widths),
   );
 
-  function find(view: FieldView, instead?: Path): void {
+  /** Does what an entry of the list under an empty field says. */
+  function take(view: FieldView, { instead, source }: FieldOffer): void {
+    if (source) {
+      const path = ['elements', file.elements?.length ?? 0, 'value'];
+      if (make(sheetFile.add(file, 'elements', source)) === undefined) void focusField(idOf(path));
+      return;
+    }
     host.find(view.path, instead);
     if (instead) onGo(idOf(instead));
   }
@@ -247,6 +254,12 @@
   /** The indices of a tied group that take their size from another transistor. */
   const followers = (group: FileRows['groups'][number]): number[] =>
     group.rows.filter((r) => r.width).map((r) => r.index);
+
+  /** Gives transistors sizes of their own, and goes to the first field that they get. */
+  function untie(indices: readonly number[]): void {
+    make(sheetFile.untie(file, indices));
+    void focusField(idOf(['transistors', indices[0], 'L']));
+  }
 
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
     setByOptions(file, row, quantity).map((o) => ({
@@ -282,7 +295,7 @@
         isWrong={rows.messages.has(view.id)}
         onType={options.onType ?? ((text) => host.type(view.path, text))}
         offersNow={() => rows.offersAt(view)}
-        onFind={(instead) => find(view, instead)}
+        onPick={(offer) => take(view, offer)}
         onTakeBack={() => takeFindBack(view)}
         onNext={() => {
           const next = rows.nextLeft(view.id);
@@ -319,10 +332,7 @@
               type="button"
               class="open"
               title="Give {row.name} a length of its own"
-              onclick={() => {
-                make(sheetFile.untie(file, [row.index]));
-                void focusField(idOf([...row.path, 'L']));
-              }}>as {row.length}</button
+              onclick={() => untie([row.index])}>as {row.length}</button
             >{/if}</span
         >{:else}{@render field(row.length, { hasUnit: false })}{/if}</span
     >
@@ -399,8 +409,8 @@
     </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under({ id, range, unit }: FieldView, isSetBy = false)}
-  {#if range}<div class="below between" class:ofsetby={isSetBy} data-range>
+{#snippet under({ id, range, unit }: FieldView, isUnderField = false)}
+  {#if range}<div class="below between" class:underfield={isUnderField} data-range>
       between {@render field(range.min, { hasUnit: false })} and
       {@render field(range.max, { hasUnit: false })}
       <span class="unit">{unit}</span>
@@ -437,7 +447,7 @@
           onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
         >{/if}
     </span>
-    {@render under(row.field)}
+    {@render under(row.field, true)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
       <div class="below">
@@ -563,7 +573,7 @@
                 type="button"
                 class="link"
                 title="Give each transistor a length and a size of its own"
-                onclick={() => make(sheetFile.untie(file, followers(group)))}>untie</button
+                onclick={() => untie(followers(group))}>untie</button
               >
             </p>
           {/if}
@@ -882,7 +892,10 @@
   .trow .below {
     grid-column: 2 / -1;
   }
-  .trow .ofsetby {
+  .orow .underfield {
+    grid-column: 2 / -1;
+  }
+  .trow .underfield {
     grid-column: 3 / -1;
   }
   .fieldcell {
@@ -971,7 +984,7 @@
       --field-width: 4.25rem;
       grid-template-columns: 2.5rem minmax(0, 1fr) minmax(0, 1.4fr);
     }
-    .trow .ofsetby {
+    .trow .underfield {
       grid-column: 2 / -1;
     }
     /* The numbers come after everything that belongs to a field. */
@@ -992,7 +1005,8 @@
     .orow {
       grid-template-columns: minmax(0, 1fr) auto;
     }
-    .orow .range {
+    .orow .range,
+    .orow .underfield {
       grid-column: 1 / -1;
     }
   }

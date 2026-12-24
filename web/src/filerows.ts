@@ -302,7 +302,10 @@ export interface FieldOffer {
   readonly meaningHtml?: string;
   /** The field where the designer types instead, while the tool finds the empty one. */
   readonly instead?: Path;
+  /** The current source that the test bench gets, whose current the designer types instead. */
+  readonly source?: BiasSource;
 }
+type BiasSource = ReturnType<typeof sheetFile.biasSources>[number];
 
 export interface FieldOffers {
   readonly headingHtml: string;
@@ -457,7 +460,7 @@ export function fileRows(
     ...corrections(file, fields, findings, count),
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
-      return at && offersFor(file, fields, view, at);
+      return at && offersFor(file, lines, fields, view, at);
     },
     nextLeft(id) {
       const place = fields.placeOf(id);
@@ -555,11 +558,13 @@ function outsideRows(
     const says = typeof label === 'string' && label.trim() ? label : word;
     const labelHtml = part === undefined ? voltageHtml(ends[0]) : escapeHtml(says);
     const field = fields.add(path, nameHtml ? `${labelHtml} ${nameHtml}` : labelHtml);
-    // Only a number that is given from outside can have a range that the design must work over.
-    const canRange = at(entry, ['owner']) === 'spec' && typeof at(entry, ['value']) === 'number';
+    // Only a number that is given from outside can have a range that the design must work over. A bias
+    // current that the tool can find is given again once it has such a range.
+    const isGiven = at(entry, ['owner']) === 'spec' || path[0] === 'elements';
+    const isRanged = at(entry, ['operatingRange']) !== undefined;
+    const canRange = isRanged || (isGiven && typeof at(entry, ['value']) === 'number');
     const rangePath = canRange ? [...definition!, 'operatingRange'] : undefined;
-    const isRange =
-      rangePath && (at(file, rangePath) !== undefined || places?.has(idOf(rangePath)));
+    const isRange = rangePath && (isRanged || places?.has(idOf(rangePath)));
     return {
       path,
       word: says,
@@ -577,13 +582,16 @@ function outsideRows(
         : undefined,
     };
   };
+  const nodes = nodesInside(file);
   const imposed = new Set([
     ...Object.keys(file.imposed ?? {}),
     ...missing.flatMap((p) => (!p.sheet && p.list === 'imposed' ? [p.name] : [])),
-    ...nodesInside(file).filter((node) => places?.has(idOf(['imposed', node]))),
+    ...nodes.filter((node) => places?.has(idOf(['imposed', node]))),
   ]);
+  // In the order of the nodes, so a row stays where it is when its field is emptied.
+  const inOrder = [...new Set([...nodes, ...imposed])].filter((node) => imposed.has(node));
   return [
-    ...[...imposed].map((node) => row(['imposed', node], words.ofVoltage(node), [node, GROUND])),
+    ...inOrder.map((node) => row(['imposed', node], words.ofVoltage(node), [node, GROUND])),
     ...(listOf(file, 'elements') as AnyElement[]).flatMap((e, i) =>
       e.testbench && isPart(e)
         ? [row(['elements', i, 'value'], words.ofElement(e), e.between, String(e.name))]
@@ -735,20 +743,16 @@ function corrections(
     const items = distinct(statements.map((place) => itemOf(file, fields, place)));
     const [first, ...others] = items;
     const path = pathOf(file, statements[0]);
-    const toFind = find && pathOf(file, find);
+    const toFind = find && !find.sheet ? pathOf(file, find) : undefined;
+    const found = toFind && sheetFile.typeValue(file, toFind, 'find');
     add(first, {
       html: givenBy(inWords(first), balances, others.map(inWords)),
       fixes: [
         ...(path && !statements[0].sheet
           ? [{ html: 'clear', change: () => sheetFile.typeValue(file, path, '') }]
           : []),
-        ...(toFind && !find.sheet
-          ? [
-              {
-                html: `find ${inWords(itemOf(file, fields, find))}`,
-                change: () => sheetFile.typeValue(file, toFind, 'find'),
-              },
-            ]
+        ...(found && 'file' in found
+          ? [{ html: `find ${inWords(itemOf(file, fields, find!))}`, change: () => found }]
           : []),
       ],
     });
@@ -816,19 +820,26 @@ function notesOf(
 
 /** The list under an empty field: one voltage and one current that can be typed instead, and `find`. The
  *  size of another transistor is there only without both. There is no list where the tool can't find the
- *  value, as with the limit of a requirement. */
+ *  value, as with the limit of a requirement, but one that must work over a range says so. */
 function offersFor(
   file: FileSheet,
+  lines: sheetFile.LinedSheet,
   fields: Fields,
   { path, labelHtml }: FieldView,
   { at: own, instead, givenBy: givers }: LeftToSet,
 ): FieldOffers | undefined {
-  if ('refused' in sheetFile.typeValue(file, path, 'find')) return undefined;
+  const found = sheetFile.typeValue(file, path, 'find');
+  if ('refused' in found) {
+    const definition = entryOf(file, 'value', at(file, path));
+    const isRanged = definition && at(file, [...definition, 'operatingRange']) !== undefined;
+    return isRanged ? { headingHtml: escapeHtml(found.refused), offers: [] } : undefined;
+  }
+  const bias = own.list === 'imposed' ? biasOffers(file, lines, own.name) : [];
   if (givers) {
     const by = distinct(givers.map((place) => itemOf(file, fields, place))).map(inWords);
     return {
       headingHtml: `${by.length ? andList(by) : 'The circuit'} ${by.length > 1 ? 'set' : 'sets'} ${labelHtml}.`,
-      offers: [{ nameHtml: 'find' }],
+      offers: [...bias, { nameHtml: 'find' }],
     };
   }
   const others = instead.filter((place) => !place.sheet && place.list !== 'blocks');
@@ -840,16 +851,27 @@ function offersFor(
   const size = others.find(({ list, name }) => list === 'transistors' && name !== own.name);
   const shown = nearest.length || !size ? nearest : [size];
   return {
-    headingHtml: `Nothing sets ${labelHtml}. Type it, or ${shown.length ? 'one of these' : 'let the tool find it'}:`,
+    headingHtml: `Nothing sets ${labelHtml}. Type it, or ${shown.length + bias.length ? 'one of these' : 'let the tool find it'}:`,
     offers: [
       ...shown.map((place) => ({
         nameHtml: inWords(itemOf(file, fields, place)),
         instead: pathOf(file, place),
       })),
+      ...bias,
       { nameHtml: 'find', meaningHtml: 'let the requirements set it' },
     ],
   };
 }
+
+/** The entry for a port that waits for a bias current. A designer brings a current to it, and the voltage
+ *  follows. */
+const biasOffers = (file: FileSheet, lines: sheetFile.LinedSheet, node: string): FieldOffer[] =>
+  sheetFile.biasSources(file, lines).flatMap((source) => {
+    const [from, to] = source.between;
+    if (from !== node && to !== node) return [];
+    const way = to === node ? 'into' : 'out of';
+    return [{ nameHtml: `a current ${way} ${escapeHtml(node)}`, source }];
+  });
 
 // ---------------------------------------------------------------------------------------------
 // The line under the title

@@ -30,6 +30,16 @@ export type OutsideWord =
   | 'capacitor'
   | 'resistor';
 
+/** What the tool can find in place of a number. The application of the circuit sets a supply, a reference
+ *  and a load, so the designer gives these. */
+const FOUND: ReadonlySet<OutsideWord> = new Set<OutsideWord>([
+  'input',
+  'voltage',
+  'bias current',
+  'tail current',
+]);
+export const canBeFound = (word: OutsideWord): boolean => FOUND.has(word);
+
 const PLAIN: Readonly<Record<SheetElement['kind'], OutsideWord>> = {
   V: 'voltage',
   I: 'current',

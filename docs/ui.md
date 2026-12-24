@@ -604,7 +604,9 @@ A field has one of three states, and one function decides it for every group (`s
 - `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
   takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
   and …`, which are left to set while they are empty. If something else sets the value, that
-  stands under it, for example `V(out) sets it`.
+  stands under it, for example `V(out) sets it`. A supply, a reference and a load take no `find`, because
+  the application of the circuit sets them. A bias current takes it, unless it must work over a range. Its list then
+  says so.
 
 Blue means only what is left to set. A field that you opened yourself and that the design can do without
 is plain. An empty supply that no result needs says `no result needs it`.
@@ -617,7 +619,9 @@ to set goes on to the next one of the line, and a field that had a value keeps t
 A list opens under an empty field after a click in it, or on its name in the line. The first line
 says that nothing sets the value, or what gives it already. Then come one voltage and one current that
 you can type instead, and `find`. An entry writes `find` into the empty field, and the cursor goes to
-the field of that entry. Escape takes both back. Up, Down and Enter work as in the list of a typed
+the field of that entry. Escape takes both back. At a port with a diode-connected transistor and no
+source, the list also has `a current into ib`. That entry adds the bias current, with the cursor in its
+field. Up, Down and Enter work as in the list of a typed
 expression, and a typed character closes the list.
 
 A statement that is one too many has a red field and a message under its row, for example `KCL already

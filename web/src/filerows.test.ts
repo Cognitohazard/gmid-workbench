@@ -314,6 +314,58 @@ describe('an empty field that nothing sets', () => {
   });
 });
 
+describe('what stands outside the circuit', () => {
+  const IBIAS = ['elements', ldo.elements!.findIndex(({ name }) => name === 'Ibias'), 'value'];
+  const rowOf = (file: FileSheet, path: sheetFile.EntryPath) => {
+    const { outside, left, offersAt } = rowsOf(file);
+    const row = outside.find((r) => r.field.id === idOf(path))!;
+    const list = offersAt(row.field);
+    return { row, left, list: list && [list.headingHtml, ...list.offers.map((o) => o.nameHtml)] };
+  };
+
+  it('keeps its row in its place when the field is emptied', () => {
+    const { outside } = rowsOf(typed(complete, [['imposed', 'VIN'], '']));
+    expect(outside.map(({ between }) => between)).toEqual(
+      rowsOf(complete).outside.map(({ between }) => between),
+    );
+  });
+
+  it('can leave a bias current to the tool, between two values', () => {
+    const empty = typed(complete, [IBIAS, '']);
+    expect(rowOf(empty, IBIAS).list!.at(-1)).toBe('find');
+    const { row, left } = rowOf(typed(empty, [IBIAS, 'find']), IBIAS);
+    expect(row).toMatchObject({ rangePath: undefined, field: { state: 'find' } });
+    expect(left).toEqual([{ nameHtml: 'range of bias current', to: row.field.range!.min.id }]);
+  });
+
+  it('has a list without an entry at a bias current that must work over a range', () => {
+    const { rangePath } = rowOf(complete, IBIAS).row;
+    const ranged = typed(complete, [[...rangePath!, 'max'], '8u'], [IBIAS, '']);
+    const { row, list } = rowOf(ranged, IBIAS);
+    expect(list).toEqual(['It must work over a range, so type it.']);
+    expect(row.range!.max.text).toBe('8 µ');
+  });
+
+  it('offers a current at a bias port that has no source', () => {
+    const elements = ldo.elements!.filter(({ name }) => name !== 'Ibias');
+    const { list } = rowOf({ ...complete, elements }, ['imposed', 'IB']);
+    expect(list!.slice(1)).toEqual(['a current into IB', 'find']);
+  });
+
+  it('has no list where the application sets the value', () => {
+    for (const path of [
+      ['imposed', 'VIN'],
+      ['imposed', 'VREF'],
+      ...ldo.elements!.flatMap(({ name }, i) =>
+        ['Iload', 'C1'].includes(name) ? [['elements', i, 'value']] : [],
+      ),
+    ]) {
+      const { row, list } = rowOf(typed(complete, [path, '']), path);
+      expect([row.word, row.field.isLeft, list]).toEqual([row.word, true, undefined]);
+    }
+  });
+});
+
 describe('a value to find that needs a range', () => {
   const file = typed(complete, [R1, 'find']);
 
