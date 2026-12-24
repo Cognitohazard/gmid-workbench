@@ -823,10 +823,13 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
   const noVsb = b.assume.has('no-body-effect');
   const bias = [d('L'), ...(noVds ? [] : [d('vds')]), ...(noVsb ? [] : [d('vsb')])];
   const byCircuit = wired !== undefined && isOpenLine(line);
-  if (byCircuit && selector === undefined)
-    out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
   if (byCircuit && selector === undefined ? placed === 'open' : !typed.has('vgs'))
     say('vgs', [...bias, ...(placed === 'open' ? ['id_w'] : placers).map(d)]);
+  if (byCircuit && selector === undefined)
+    out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
+  // A line that states its gm and no width is also placed by that gm over its current.
+  if (byCircuit && selector === undefined && placed === 'point' && placers.length === 1)
+    say('vgs', [...bias, ...[...placers, 'id'].map(d)]);
   const extensive =
     bound.find((k) => k !== 'W' && EXTENSIVES.has(k)) ?? (byCircuit ? 'id' : undefined);
   if (!typed.has('W') || placed === 'open')
@@ -1004,7 +1007,16 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
         expr: { src: current, at: idAt, place: givenPlace(at, 'id') },
       });
     const form = width === undefined ? {} : { width: sym.srcIn(width, widthAt, undefined, false) };
-    lines.push({ id, W, density, placed: placingOf(line), isAsked: isAsked(line), ...form });
+    lines.push({
+      id,
+      W,
+      density,
+      placed: placingOf(line),
+      isAsked: isOpenLine(line),
+      isScaled:
+        isOpenLine(line) && BINDABLE.some((k) => k !== 'id' && EXTENSIVES.has(k) && line.states[k]),
+      ...form,
+    });
   }
   const sources = flat.elements.filter(({ element }) => element.kind === 'I');
   const amounts = new Map<string, Poly>();
@@ -1129,12 +1141,6 @@ function saidOf(
   const other = sides.findIndex((s) => s.binds[s.expr.trim()] === nodeId(a));
   return b === REF && other >= 0 ? sides[1 - other] : undefined;
 }
-
-/** Whether Kirchhoff's current law gives the current of a transistor whose line leaves it out. The
- *  current of one that states its transconductance follows from its table. */
-const isAsked = (line: TransistorLine): boolean =>
-  isOpenLine(line) &&
-  BINDABLE.every((k) => k === 'W' || !EXTENSIVES.has(k) || line.states[k] === undefined);
 
 /** The difference of two node voltages, as a relation reads it. */
 function between(b: Builder, [high, low]: readonly [string, string]): Bound {
@@ -1493,11 +1499,16 @@ class Follows implements Known {
 
   add(id: string, by = ''): void {
     const queue: [string, string][] = [[id, by]];
-    for (const [next, from] of queue) {
-      if (this.known.has(next)) continue;
-      this.known.set(next, from);
-      for (const i of this.readers.get(next) ?? [])
-        if (--this.waits[i].left === 0) queue.push([this.waits[i].gives, this.waits[i].id]);
+    // The nodes place a transistor only where its current density does not.
+    const late: [string, string][] = [];
+    for (let next = queue.shift(); next; next = queue.shift() ?? late.shift()) {
+      const [value, from] = next;
+      if (this.known.has(value)) continue;
+      this.known.set(value, from);
+      for (const i of this.readers.get(value) ?? []) {
+        const { gives, id: rule } = this.waits[i];
+        if (--this.waits[i].left === 0) (/^g:.*vgs$/.test(rule) ? late : queue).push([gives, rule]);
+      }
     }
   }
 }
