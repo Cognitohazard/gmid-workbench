@@ -78,7 +78,9 @@ export function heldDocument(
 export const heldShape = (doc: SheetDoc): SheetDoc => writtenOf(cornerCheckShape(linesOf(doc)));
 
 /** The sheet with each named transistor as a sheet file gives it: it states its quantities in the names
- *  of the sheet, and it keeps nothing of a small sheet. A sheet file has no axis-sign selectors. */
+ *  of the sheet, and it keeps nothing of a small sheet. A sheet file has no axis-sign selectors, so each
+ *  one stays at its typed value. For a table that holds negative voltages, set them from the table first
+ *  (withTableSelectors). */
 export function inSheetNames(lines: LinedSheet): LinedSheet {
   const params = lines.params.map(({ convention: _, ...p }) => p);
   return mapMembers({ ...lines, params }, (member) => {
