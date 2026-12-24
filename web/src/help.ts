@@ -121,6 +121,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Each column is a branch from the supply to ground, drawn to scale. A box is a transistor from its source to its drain. The filled part is its V_DSAT, and the open part is its headroom. The branches that only set gate voltages come last. Click a transistor to see the choices that move its headroom.',
   findRanges:
     'Finds, for each choice, the values at which every critical requirement holds while the other choices stay as they are.',
+  findReach:
+    'Finds, for each value from outside the circuit, how far it can go with the present sizes while every critical requirement holds. The other values stay as they are.',
   decisionsView:
     'How each result of the sheet moves with each choice you made. Each cell is the percent change of the result for a 1\u00a0% larger choice, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
   propertiesView:

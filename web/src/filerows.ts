@@ -57,6 +57,8 @@ export const nodeName = (node: string): string => (node === GROUND ? 'GND' : nod
 export const nodeRowId = (node: string): string => `node.${node}`;
 const voltageHtml = (node: string): string => `V(${escapeHtml(nodeName(node))})`;
 const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${nodeName(b)}`;
+const toGround = (nodes: readonly string[]): string =>
+  between([andList(nodes.map(nodeName)), GROUND]);
 
 // ---------------------------------------------------------------------------------------------
 // A field
@@ -292,8 +294,14 @@ export interface OutsideRow {
   readonly nameHtml?: string;
   /** Its name in the circuit. A voltage has none. */
   readonly part?: string;
+  /** The nodes that a voltage holds. The two inputs of a pair have one row where they have one value. */
+  readonly nodes?: readonly string[];
+  /** The other input of its pair, whose value it can take. Absent where one value holds both. */
+  readonly tieTo?: string;
   readonly between: string;
   readonly field: FieldView;
+  /** The name of its number in the file. Absent where the row holds no number of its own. */
+  readonly param?: string;
   /** Where the file keeps the range that the design must work over. Absent where it can have none. */
   readonly rangePath?: Path;
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
@@ -784,26 +792,31 @@ function outsideRows(
   places: Opened['places'],
 ): OutsideRow[] {
   const words = sheetFile.outsideWords(file, lines);
+  const untied = sheetFile.untiedInputs(file, lines);
+  /** `nodes` are those that a voltage holds. A component has a name and its two ends. */
   const row = (
     path: Path,
     use: sheetFile.OutsideWord,
-    ends: readonly string[],
-    part?: string,
+    { nodes, part, ends }: { nodes?: readonly string[]; part?: string; ends?: readonly string[] },
   ): OutsideRow => {
     const said = at(file, path);
     const definition = entryOf(file, 'value', said);
     const entry = definition && at(file, definition);
     const label = at(entry, ['label']);
     const nameHtml =
-      definition && readsOf(file, String(said)) > 1 ? qLabel(String(said)) : undefined;
+      definition && readsOf(file, String(said)) > (nodes?.length ?? 1)
+        ? qLabel(String(said))
+        : undefined;
     const says = typeof label === 'string' && label.trim() ? label : use;
-    const labelHtml = part === undefined ? voltageHtml(ends[0]) : escapeHtml(says);
+    const labelHtml = nodes ? voltageHtml(nodes[0]) : escapeHtml(says);
     const field = fields.add(path, nameHtml ? `${labelHtml} ${nameHtml}` : labelHtml);
+    for (const node of nodes ?? []) fields.show(['imposed', node], field);
     // Only a number that is given from outside can have a range that the design must work over. A bias
     // current that the tool can find is given again once it has such a range.
     const isGiven = at(entry, ['owner']) === 'spec' || path[0] === 'elements';
     const isRanged = at(entry, ['operatingRange']) !== undefined;
-    const canRange = isRanged || (isGiven && typeof at(entry, ['value']) === 'number');
+    const isNumber = typeof at(entry, ['value']) === 'number';
+    const canRange = isRanged || (isGiven && isNumber);
     const rangePath = canRange ? [...definition!, 'operatingRange'] : undefined;
     const isRange = rangePath && (isRanged || places?.has(idOf(rangePath)));
     return {
@@ -813,8 +826,11 @@ function outsideRows(
       wordPath: definition && [...definition, 'label'],
       nameHtml,
       part,
-      between: between(ends),
+      nodes,
+      tieTo: nodes?.map((node) => untied.get(node)).find((node) => node !== undefined),
+      between: nodes ? toGround(nodes) : between(ends!),
       field,
+      param: isNumber ? String(said) : undefined,
       rangePath,
       range: isRange
         ? {
@@ -832,11 +848,21 @@ function outsideRows(
   ]);
   // In the order of the nodes, so a row stays where it is when its field is emptied.
   const inOrder = [...new Set([...nodes, ...imposed])].filter((node) => imposed.has(node));
+  const tied = sheetFile.tiedInputs(file, lines);
+  const heldWith = (node: string): string[] =>
+    inOrder.filter((n) => n === node || tied.some((t) => t.includes(node) && t.includes(n)));
   return [
-    ...inOrder.map((node) => row(['imposed', node], words.ofVoltage(node), [node, GROUND])),
+    ...inOrder
+      .filter((node) => heldWith(node)[0] === node)
+      .map((node) => row(['imposed', node], words.ofVoltage(node), { nodes: heldWith(node) })),
     ...(listOf(file, 'elements') as AnyElement[]).flatMap((e, i) =>
       e.testbench && isPart(e)
-        ? [row(['elements', i, 'value'], words.ofElement(e), e.between, String(e.name))]
+        ? [
+            row(['elements', i, 'value'], words.ofElement(e), {
+              part: String(e.name),
+              ends: e.between,
+            }),
+          ]
         : [],
     ),
   ];
@@ -851,7 +877,7 @@ function nodeRows(
 ): NodeRow[] {
   const places = sheetFile.voltagePlaces(lines);
   const rows = nodesInside(file).map((name): NodeRow => {
-    const from = outside.find(({ path }) => path[0] === 'imposed' && path[1] === name);
+    const from = outside.find(({ nodes }) => nodes?.includes(name));
     if (from) return { name, outside: from };
     const place = { sheet: '', list: 'required', name: nodeVoltageName(name) } as const;
     const path = pathOf(file, place)!;

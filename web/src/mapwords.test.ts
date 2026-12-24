@@ -23,6 +23,7 @@ import {
   axisWords,
   colourText,
   cornerText,
+  comparedText,
   edgeText,
   failWords,
   inSheetOrder,
@@ -103,6 +104,10 @@ describe('an edge under the pointer', () => {
   it('gives the requirement, and the checked point where there is a choice of them', () => {
     expect(edgeText(limit('gain'), words)).toBe('gain ≥ 32.04\u00a0dB');
     expect(edgeText(limit('gain', ss), both)).toMatch(/^gain ≥ 32.04\u00a0dB · ss/);
+  });
+  it('gives what is compared, with a number for the target', () => {
+    expect(comparedText(limit('gain'), words)).toBe('Av ≥ 32.04\u00a0dB');
+    expect(comparedText(limit('ratio'), words)).toBeUndefined();
   });
 });
 

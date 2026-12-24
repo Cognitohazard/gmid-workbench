@@ -206,6 +206,8 @@
   import ChoiceMap from './ChoiceMap.svelte';
   import MapControls from './MapControls.svelte';
   import { mapHost } from './mapHost.svelte';
+  import { comparedText } from './mapwords';
+  import type { LimitWords } from './LimitName.svelte';
   import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
@@ -225,6 +227,7 @@
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
+  import { rangeQueue } from './rangeQueue.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import {
     errorHost,
@@ -387,6 +390,7 @@
     sens: 'The calculation of the changes for 1\u00a0%',
     searched: 'The preparation of the range of each choice',
     feasible: 'The search for the values that a choice can have',
+    worksover: 'The search for how far a value from outside the circuit can go',
     props: 'The readout of the device properties',
     find: 'The search for a length',
     findwhy: 'The calculation of the reasons for a length',
@@ -2286,10 +2290,20 @@
       return { id: k, name, title: [name, ...place(first ? at?.rangeEnd : undefined)].join(' · ') };
     });
   });
+  /** The answered run of a design whose verdict is decided, so that a requirement can end a range. */
+  const decidedRun = () => (result && !waiting && !undecided ? answeredRun : undefined);
+  /** How far each value from outside the circuit can go. */
+  const outsideRanges = rangeQueue({
+    kind: 'worksover',
+    background,
+    question: decidedRun,
+    failed: (kind, e) => failed(kind, e),
+    answered: (kind) => answered(kind),
+  });
   const choices = choiceHost({
     evaluator,
     background,
-    question: () => (result && !waiting && !undecided ? answeredRun : undefined),
+    question: decidedRun,
     check: () => (firstCheck ? changeColumns[0].id : undefined),
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
@@ -2307,24 +2321,33 @@
   const shownChoices = $derived([
     ...new Map(choiceKnobs(cfg).map((p) => [p.name, p] as const)).values(),
   ]);
-  /** Opens the row or the card of a limit in the Design tab, where it has one. */
-  const openLimit = (l: Limit): (() => void) | undefined => {
-    const ref = l.id === undefined ? undefined : checkRef(l.id);
+  /** Opens the row or the card of a check in the Design tab, where it has one. */
+  const openCheck = (id: string): (() => void) | undefined => {
+    if (file) {
+      const row = values.rowOf(id);
+      return row === undefined ? undefined : () => void goToField(row);
+    }
+    const ref = checkRef(id);
     return ref && linkable.has(itemKey(ref)) ? () => goToItem(ref) : undefined;
   };
+  const openLimit = ({ id }: Limit) => (id === undefined ? undefined : openCheck(id));
   /** A limit of a choice: the name of what sets it, and on pointing what that compares and where it
-   *  fails first. */
-  const limitWords = (l: Limit) => {
-    const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
+   *  fails first. A sheet with a circuit shows the number of a target and not its name. */
+  const limitWords = (l: Limit): LimitWords => {
+    const check = l.id === undefined ? undefined : mapWords.checks.get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
       : check?.minWidth
         ? `W ≥ ${SMALLEST_WIDTH_WORDS}`
-        : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
+        : (
+            (file && comparedText(l, mapWords)) ??
+            check?.text.replace(/[<>=]=/, (op) => OP_SYM[op])
+          )?.replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
       open: openLimit(l),
+      reason: l.reason?.map(lineText),
     };
   };
 
@@ -4262,12 +4285,9 @@
      what the design misses, or, where it misses nothing, its tightest requirement and its least
      headroom. A value stays on one line with its name. -->
 {#snippet lineName(id: string, text: string)}
-  {@const ref = checkRef(id)}
-  {#if linkable.has(itemKey(ref))}<button
-      type="button"
-      class="iref lab"
-      data-ref={itemKey(ref)}
-      onclick={() => goToItem(ref)}><code>{text}</code></button
+  {@const open = openCheck(id)}
+  {#if open}<button type="button" class="iref lab" data-ref={itemKey(checkRef(id))} onclick={open}
+      ><code>{text}</code></button
     >{:else}{text}{/if}
 {/snippet}
 <!-- A missed check as values: its name, its value and its limit, then its margin. An advisory one
@@ -4330,8 +4350,7 @@
           type="button"
           class="iref lab"
           data-more-missed
-          onclick={() => goToItem(checkRef(keyOf(second.ref)))}
-          ><code>{missed.length - 1} more</code></button
+          onclick={openCheck(keyOf(second.ref))}><code>{missed.length - 1} more</code></button
         ></span
       >{/if}
   {:else}
@@ -5580,6 +5599,11 @@
                   : NOT_YET,
           }}
           {tableError}
+          reach={{
+            ranges: outsideRanges,
+            limitOf: limitWords,
+            notReady: undecided ? CONTROL_HELP.analysisUndetermined : NOT_YET,
+          }}
           before={cornerControl}
           after={openItems ? undefined : belowEquations}
         />{:else}

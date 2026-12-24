@@ -594,6 +594,10 @@ these groups:
   one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
   another. `design point` is the value at which the design is sized, and `must work over` is its
   operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
+  `works over, with these sizes` shows [how far the value can go](#how-far-a-value-from-outside-can-go).
+  The two inputs of a pair have one row where one value holds both, for example `vinp and vinn to GND`.
+  `untie` gives the second input a value of its own, with the same number. In the row of the second
+  input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
 A name opens the form with the connections of its part, and the cursor returns to the name when the form
@@ -769,6 +773,41 @@ phone.
 
 Tab goes from transistor to transistor down a branch, and then to the next branch. A screen reader reads the
 picture as a table with the branch, the transistor, V_DS, V_DSAT and the headroom.
+
+### How far a value from outside can go
+
+The last column of `Outside the circuit` shows, for each supply, input, bias current and load, the
+[range over which the design works](terms.md#works-over) with its present sizes (`WorksOver.svelte`). The
+two ends stand above a bar, and the requirement that fails beyond each end stands below it. The bar has the
+marks of `BarTrack.svelte`:
+
+- The clear part is what works. It always takes the same part of the bar, so you see how close the design
+  point is to each end. Two bars have different scales for this reason.
+- A bracket is an end. An end with no bracket goes to the edge of the bar and reads `> 2.7 V` or `< 200 fF`
+  in grey, because nothing failed up to there. When you point at it, it says `nothing fails up to 2.7 V`.
+- The diamond is the design point. It is open, because you typed the value.
+- The thick line is the range in `must work over`. Its part beyond an end is red, and a red ✗ stands before
+  the value of that end.
+
+A click on the name of a requirement opens its row, as in the
+[feasible range of a choice](#the-feasible-range-of-each-choice). Below an end, `no answer` means that
+the tool found no operating point beyond it. A click on it opens the reason. These texts take the place of
+the ends:
+
+- `none found` means that no value that was tried works while the other rows stay. Below it stand the
+  requirements that fail at every one of these values. They tell you to change another row or a size.
+- `none found · ≤ 7.87 µA, ≥ 12.3 µA` gives two ends that cross, and the bar shows the gap between them.
+- `no answer` stands below `none found` where no value gives an operating point. A click opens the reason.
+- `no range given` means that the value is zero and has no range to work over, so nothing says where to look.
+
+**The ranges start with a click on `Find how far each can go`,** because one range takes seconds. The button
+stands in the first row that has no range yet, where the next answer appears. It reads `Stop` while the
+search runs, and the ranges that are found stay after a stop. The keyboard focus moves with the button, and
+it stays in the last row when the search ends. An edit clears the column and brings the button back. The
+verdict checks the range in `must work over` without this button.
+
+In a panel narrower than 36rem, the three parts of a row stand below one another, and each part has the name
+of its column.
 
 ### A length found from the requirements
 
@@ -1418,8 +1457,13 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) has t
   one, because a designer thinks of it in equal steps.
 
 **A limit says where it fails when you point at it,** for example
-`swing ≥ 2·swing_target · CM_dc = 950 mV`. A click opens the requirement in the Design tab. On a
-touch screen, the first tap shows these words, and a tap on them opens the requirement.
+`swing ≥ 2·swing_target · CM_dc = 950 mV`. A sheet with a circuit shows no names of targets, so there it
+says the number, as in `Av ≥ 60`. A click opens the requirement in the Design tab. On a touch screen, the
+first tap shows these words, and a tap on them opens the requirement.
+
+**The limit `no answer` opens its reason,** because no requirement ends the range there. It has a dotted
+underline. A click, Enter or a tap shows the place and the reason under it, with each sentence on its own
+line, and Escape closes them.
 
 **The numbers of the range follow the bar.** They have one unit where both ends share it, for example
 `180 to 515 nm`. These texts take their place where there is no range:

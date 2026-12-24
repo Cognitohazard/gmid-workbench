@@ -405,7 +405,8 @@ The sheet file writes `operatingRange`. A sheet with a circuit shows it as `must
 
 What stands outside the circuit is the supply, the inputs, the bias currents, the loads and every other
 part of the test bench. The application gives these values, so the design doesn't choose them. The
-sheet file has a voltage of this kind in `imposed`, and writes `"testbench": true` for a component. See
+sheet file has a voltage of this kind in `imposed`, and writes `"testbench": true` for a component. The
+two inputs of a differential pair are tied where both entries of `imposed` name one parameter. See
 [The Design tab of a sheet with a circuit](ui.md#the-design-tab-of-a-sheet-with-a-circuit).
 
 ## Pass-through column
@@ -650,3 +651,11 @@ The wiring of a sheet is its netlist. It names the node of each device terminal 
 voltages that the sheet holds. The voltages of each device are differences of its node voltages.
 The sheet file writes `nodes` and `levels`, in format version 2. See
 [Wiring](sheet-format.md#wiring-nodes-levels).
+
+## Works over
+
+The range over which a design works, for one value from [outside the circuit](#outside-the-circuit), is
+every number of it at which all critical requirements hold. W and L of each transistor stay as they are,
+and so do the other values. It covers every checked condition and both ends of each other operating range.
+Each end names the requirement that fails beyond it. The screen says `works over, with these sizes`. The
+function is `worksOver`. See [How far a value from outside can go](ui.md#how-far-a-value-from-outside-can-go).

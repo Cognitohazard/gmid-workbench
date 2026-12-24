@@ -38,6 +38,7 @@ import {
 import { fieldText } from './eng';
 import type { ErrorHost, ErrorMark, ErrorPoint } from './errorHost.svelte';
 import {
+  idOf,
   markOf,
   noValueWords,
   numberText,
@@ -54,7 +55,7 @@ import type { NumberFor, ValueFor } from './sheetnames';
 
 export interface CalculatedFile {
   readonly counted: CountedFile;
-  readonly rows: Pick<FileRows, 'reader' | 'nameOf'>;
+  readonly rows: Pick<FileRows, 'reader' | 'nameOf' | 'requirements'>;
   /** The numbers on the screen, which are those of the design at one condition. */
   readonly result: SheetResult;
   readonly key: ConditionKey;
@@ -72,6 +73,8 @@ export interface FileValues {
   readonly numberFor: NumberFor;
   readonly resultFor: ResultFor;
   readonly foundFor: (view: FieldView) => FoundValue | undefined;
+  /** The id of the row of a check: its requirement, or else the part that it is about. */
+  readonly rowOf: (check: string) => string | undefined;
   /** The number of a field that holds an expression or is left to the tool. */
   readonly valueIn: (view: FieldView) => ShownValue | undefined;
   /** The value of a component inside a block, by its path, such as `bias.R1`. */
@@ -154,6 +157,7 @@ export const NO_VALUES: FileValues = {
     currentOf: () => undefined,
     saturationOf: () => undefined,
   },
+  rowOf: () => undefined,
 };
 
 /** What the calculation gives for a requirement. Without a limit it is only the value, and without a
@@ -469,11 +473,20 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     };
   }
 
+  function rowOf(check: string): string | undefined {
+    const row = rows.requirements.find(({ path, of }) => checkOf(counted, path, of) === check);
+    if (row) return idOf(row.path);
+    const [part, inside] = check.split(PATH_SEP);
+    const place = inside === undefined ? undefined : sheetFile.entryOf(counted.file, 'part', part);
+    return place && idOf(place);
+  }
+
   return {
     valueFor,
     numberFor,
     resultFor,
     foundFor,
+    rowOf,
     valueIn,
     componentFor,
     headroomFor,

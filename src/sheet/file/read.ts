@@ -686,6 +686,7 @@ function linesOfFile(
     const parts = elements.flatMap((e): SheetElement[] =>
       e.kind === 'unsupported' ? [] : line(e, IN_LINES.element),
     );
+    const testbench = elements.flatMap((e) => (e.testbench ? [e.name] : []));
     const words = fieldWords(sheet);
     const copies = copiesOf(sheet);
     for (const b of whole.blocks ?? [])
@@ -734,6 +735,7 @@ function linesOfFile(
       ...(required.length ? { required: Object.fromEntries(required) } : {}),
       ...(parts.length ? { elements: parts } : {}),
       ...(unsupported.length ? { unsupported } : {}),
+      ...(testbench.length ? { testbench } : {}),
       ...(axes.length ? { operatingAxes: axes } : {}),
       transistors,
       blocks: lined,

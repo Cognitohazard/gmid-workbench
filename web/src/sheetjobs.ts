@@ -25,6 +25,7 @@ import {
   headerOf,
   validate,
   valuesOf,
+  worksOver,
   type AnyTable,
   type CharacterizedDevice,
   type ChoiceMap,
@@ -50,6 +51,7 @@ import {
   type PropertySensitivities,
   type TableErrorOf,
   type TableHeader,
+  type WorksOver,
 } from '@gmid/mostab-core';
 import type { TableEntry } from './devstore';
 import { describeBinding } from './families';
@@ -79,6 +81,8 @@ interface RunJob<K> {
  *  - `searched`: where the feasible range of each choice is looked for, at the conditions of the run
  *    (`searchedRanges`). It takes one evaluation at most;
  *  - `feasible`: the feasible range of one choice at those conditions (`feasibleRange`);
+ *  - `worksover`: how far one value from outside the circuit can go at those conditions, with the
+ *    design held (`worksOver`);
  *  - `props`: how each result leans on each small-signal property of each device, at one
  *    condition, with the design held;
  *  - `errors`: how far the results at one condition can be off because of the spacing of the table
@@ -96,6 +100,7 @@ export type SheetJob =
   | RunJob<'findwhy'>
   | RunJob<'searched'>
   | (RunJob<'feasible'> & { param: string })
+  | (RunJob<'worksover'> & { param: string })
   | (RunJob<'map'> & { param: string; param2: string })
   | RunJob<'place'>
   | {
@@ -154,6 +159,7 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'findwhy':
     case 'searched':
     case 'feasible':
+    case 'worksover':
     case 'map':
     case 'place':
       return job.base ? [...job.keys, job.base] : [...job.keys];
@@ -175,6 +181,7 @@ export interface JobResults {
   findwhy: FindResult;
   searched: Map<string, SearchedRange | undefined>;
   feasible: FeasibleRange;
+  worksover: WorksOver;
   map: ChoiceMap;
   place: ConditionRun[];
   sweep: ConditionSweep | null;
@@ -245,6 +252,10 @@ export function runJob(
       return searchedRanges(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
     case 'feasible':
       return feasibleRange(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
+        settings,
+      });
+    case 'worksover':
+      return worksOver(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
         settings,
       });
     case 'map':
