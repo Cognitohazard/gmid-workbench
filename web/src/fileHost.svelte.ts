@@ -36,9 +36,11 @@ export interface FileHostOpts {
 /** The canvas of an open sheet, as the designer left it. */
 export interface CanvasState {
   /** What the switch shows. */
-  view: 'rows' | 'canvas';
+  view: 'rows' | 'canvas' | 'voltages';
   /** The id of the row under it, which is that of the part clicked last. */
   row?: string;
+  /** The transistor that was clicked last in Voltages, such as `bias.M1`. */
+  transistor?: string;
   show: Show;
   readonly drawings: Drawings;
 }

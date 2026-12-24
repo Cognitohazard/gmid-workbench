@@ -1639,7 +1639,11 @@
     const field = inSheet('data-field', id);
     const row = field?.closest<HTMLElement>('[data-row]') ?? inSheet('data-row', id);
     // On the canvas, only the row that was opened last is on the screen.
-    if (row?.closest('[data-parts]')) host.canvas.row = row.dataset.row;
+    if (row?.closest('[data-parts]')) {
+      host.canvas.row = row.dataset.row;
+      // The rows are not on the screen beside the voltages.
+      if (host.canvas.view === 'voltages') host.canvas.view = 'rows';
+    }
     await showRow(row);
     field?.focus({ preventScroll: true });
   }
@@ -2289,6 +2293,11 @@
     check: () => (firstCheck ? changeColumns[0].id : undefined),
     sheet: () => sheetSlot,
     open: () => tab === 'sensitivity',
+    needsRows: () =>
+      file !== undefined &&
+      tab === 'design' &&
+      host.canvas.view === 'voltages' &&
+      host.canvas.transistor !== undefined,
     needsSearched: () => file !== undefined && tab === 'sweep',
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
@@ -5560,6 +5569,16 @@
           deviceOf={bench.deviceOf}
           onGo={goToField}
           {values}
+          effects={{
+            rows: choices.rows,
+            outdated: choices.outdated,
+            notReady:
+              choices.ready || waiting || evaluator.busy('run')
+                ? undefined
+                : undecided
+                  ? CONTROL_HELP.analysisUndetermined
+                  : NOT_YET,
+          }}
           {tableError}
           before={cornerControl}
           after={openItems ? undefined : belowEquations}

@@ -11,6 +11,7 @@
     type DeviceLookup,
   } from '@gmid/mostab-core';
   import { tick, type ComponentProps, type Snippet } from 'svelte';
+  import { placesOf } from './canvas';
   import Canvas from './Canvas.svelte';
   import Equations from './Equations.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -43,6 +44,7 @@
   import Requirements from './Requirements.svelte';
   import { insertName, isLineOpen } from './typedline';
   import { inList } from './viewernames';
+  import Voltages, { type Effects } from './Voltages.svelte';
 
   let {
     host,
@@ -55,6 +57,7 @@
     after,
     tableError,
     values = NO_VALUES,
+    effects,
   }: {
     host: FileHost;
     rows: FileRows;
@@ -73,6 +76,7 @@
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
     values?: FileValues;
+    effects: Effects;
   } = $props();
 
   type Section = 'requirements' | 'equations' | 'transistors' | 'nodes';
@@ -123,12 +127,35 @@
     return refused;
   }
 
-  // ── The canvas
+  // ── The canvas and the voltages
   const VIEWS = [
     ['rows', 'Rows'],
     ['canvas', 'Canvas'],
+    ['voltages', 'Voltages'],
   ] as const;
   const isOnCanvas = $derived(host.canvas.view === 'canvas' && !isNarrow.current);
+  const isInVoltages = $derived(host.canvas.view === 'voltages');
+  /** A narrow page has no canvas and shows the rows in its place. */
+  const isShown = (view: (typeof VIEWS)[number][0]): boolean =>
+    view === 'canvas'
+      ? isOnCanvas
+      : view === 'voltages'
+        ? isInVoltages
+        : !isOnCanvas && !isInVoltages;
+  /** Shows a view. The transistor that was clicked on the canvas is the one that Voltages shows. */
+  function showView(view: (typeof VIEWS)[number][0]): void {
+    const { row, transistor } = host.canvas;
+    const partAt = placesOf(rows).partAt;
+    if (view === 'voltages' && row !== undefined && partAt(transistor ?? '')?.row !== row)
+      host.canvas.transistor = rows.groups
+        .flatMap((g) => g.rows)
+        .find(({ path }) => idOf(path) === row)?.name;
+    host.canvas.view = view;
+  }
+  function pickTransistor(name: string): void {
+    host.canvas.transistor = name;
+    host.canvas.row = placesOf(rows).partAt(name)?.row;
+  }
   const isPicked = (id: string): boolean => isOnCanvas && host.canvas.row === id;
   /** Shows a row under the canvas. After a key, the cursor goes to its first field, one that is left to
    *  set before the others. */
@@ -553,7 +580,7 @@
   </div>
 {/snippet}
 
-<div class="design" data-file-design bind:this={design}>
+<div class="design" class:wide={isInVoltages} data-file-design bind:this={design}>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
@@ -586,17 +613,15 @@
     {#if after}<div class="after">{@render after()}</div>{/if}
   </div>
 
-  <div class="right" class:canvas={isOnCanvas} data-parts>
+  <div class="right" class:canvas={isOnCanvas} class:voltages={isInVoltages} data-parts>
     <div class="tools">
-      {#if !isNarrow.current}
-        <div class="seg" role="group" aria-label="Show">
-          {#each VIEWS as [view, label] (view)}<button
-              type="button"
-              aria-pressed={host.canvas.view === view}
-              onclick={() => (host.canvas.view = view)}>{label}</button
-            >{/each}
-        </div>
-      {/if}
+      <div class="seg" role="group" aria-label="Show">
+        {#each VIEWS.filter(([view]) => view !== 'canvas' || !isNarrow.current) as [view, label] (view)}<button
+            type="button"
+            aria-pressed={isShown(view)}
+            onclick={() => showView(view)}>{label}</button
+          >{/each}
+      </div>
       <button
         type="button"
         class="btn"
@@ -617,6 +642,21 @@
           onOpen={openRow}
         />
       </div>
+    {/if}
+    {#if isInVoltages}
+      <section aria-label="Voltages" data-voltages>
+        <Voltages
+          counted={host.counted!}
+          {rows}
+          {values}
+          drawings={host.canvas.drawings}
+          {effects}
+          picked={host.canvas.transistor}
+          onPick={pickTransistor}
+          {field}
+          {under}
+        />
+      </section>
     {/if}
     <section aria-label="Transistors">
       <h3>
@@ -855,6 +895,10 @@
     .design {
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     }
+    /* The picture of the branches needs more room than the rows. */
+    .design.wide {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
+    }
     .left,
     .right {
       display: block;
@@ -897,6 +941,9 @@
   .canvas section:not(:has([data-is-picked])),
   .canvas .group:not(:has([data-is-picked])),
   .canvas .row[data-row]:not(.trow, [data-is-picked]) {
+    display: none;
+  }
+  .voltages > :is(section:not([data-voltages]), .pair) {
     display: none;
   }
   .canvas [data-is-picked] {

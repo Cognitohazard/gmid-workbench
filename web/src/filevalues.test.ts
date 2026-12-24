@@ -146,6 +146,45 @@ describe('the numbers of a calculated sheet file', () => {
     `);
   });
 
+  it('name the least headroom of every point, in red where it is short, and each point without one', () => {
+    /** The input from `min` to `max`, with a critical requirement that has no number below 0.95 V. */
+    const leastFrom = ([min, max]: [number, number]): string => {
+      const { leastHeadroom } = shown(
+        ota({
+          params: [
+            ...ota().params!,
+            { name: 'V_cm', owner: 'spec', value: 1, unit: 'V', operatingRange: { min, max } },
+          ],
+          imposed: { ...ota().imposed, inp: 'V_cm', inn: 'V_cm' },
+          equations: [...ota().equations!, { name: 'root', expr: 'sqrt(V_cm - 0.95)' }],
+          checks: [{ id: 'root', kind: 'critical', lhs: 'root', op: '>=', rhs: 0 }],
+        }),
+      ).values;
+      const { transistor, here, worst, withoutHtml } = leastHeadroom!;
+      const number = (n?: { html: string; isShort: boolean }): string =>
+        n ? `${withSpaces(n.html)}${n.isShort ? ' short' : ''}` : 'none';
+      return [
+        `${transistor} ${number(here)}`,
+        ...(worst ? [`${number(worst)} at ${worst.whereHtml}`] : []),
+        ...withoutHtml.map((where) => `not at ${where}`),
+      ].join(', ');
+    };
+    const ranges: [number, number][] = [
+      [0.9, 1.02],
+      [0.7, 1.02],
+      [0.9999999, 1.02],
+      [0.9, 1.7],
+    ];
+    expect(ranges.map(leastFrom)).toMatchInlineSnapshot(`
+      [
+        "M5 211 mV, 127 mV at V_cm=lo",
+        "M5 211 mV, −39 mV short at V_cm=lo",
+        "M5 211 mV",
+        "M5 211 mV, 127 mV at V_cm=lo, not at V_cm=hi",
+      ]
+    `);
+  });
+
   it('stay where the units do not fit, with a warning that corrects nothing', () => {
     const { rows } = complete;
     expect(rows.toCorrect).toEqual([]);

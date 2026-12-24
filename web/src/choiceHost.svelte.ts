@@ -2,10 +2,10 @@
 // result moves for 1 % of each choice, the feasible range of each choice, and how each result leans
 // on each device property.
 //
-// The changes for 1 % are calculated when the tab opens, and the device properties when their table
-// opens. A feasible range takes many evaluations, so the designer asks for it, for every choice or for
-// one. The ranges run in the panel's second worker, one choice after the other, so a sweep does not
-// wait for them.
+// The changes for 1 % are calculated when the tab opens or when a transistor is clicked in the view
+// Voltages, and the device properties when their table opens. A feasible range takes many evaluations, so
+// the designer asks for it, for every choice or for one. The ranges run in the panel's second worker, one
+// choice after the other, so a sweep does not wait for them.
 //
 // An edit makes everything here out of date. The changes for 1 % stay on the screen, marked, until the
 // new ones are there. The ranges go at once.
@@ -38,6 +38,8 @@ export interface ChoiceHostOpts {
   readonly sheet: () => unknown;
   /** Whether the tab is open. */
   readonly open: () => boolean;
+  /** Whether something else on the screen needs `rows`. */
+  readonly needsRows?: () => boolean;
   /** Whether something else on the screen needs `searched`. */
   readonly needsSearched?: () => boolean;
   readonly failed: (kind: ChoiceJob, error: string) => void;
@@ -99,7 +101,7 @@ export function choiceHost(o: ChoiceHostOpts): ChoiceHost {
     o.answered(kind);
   };
   $effect(() => {
-    const to = o.open() ? question : undefined;
+    const to = o.open() || o.needsRows?.() ? question : undefined;
     const check = o.check();
     if (!to) return withdraw('sens');
     const { bench, primary, refs, job } = to;

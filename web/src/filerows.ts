@@ -437,6 +437,8 @@ export interface FileRows {
   readonly nameOf: (place: Place) => string;
   /** The item for a value or a voltage by its name, such as V(tail). */
   readonly itemFor: (name: string) => Item;
+  /** The field that holds a value, by the name of the value. */
+  readonly fieldFor: (name: string) => FieldView | undefined;
   /** What stands in grey under a field, by its id. */
   readonly notes: ReadonlyMap<string, Note>;
   /** What can be done about an empty field. */
@@ -678,6 +680,7 @@ export function fileRows(
       ),
     },
     nameOf: (place) => inWords(itemOf(file, fields, place)),
+    fieldFor: (name) => fields.at(pathOf(file, { sheet: '', list: 'params', name, key: 'value' })),
     itemFor(name) {
       const node = sheetFile.nodeOfVoltage(name);
       return node === undefined
