@@ -5,7 +5,15 @@
 
 import { sheetFile } from '@gmid/mostab-core';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { fileRows, idOf, placeAt, type CountedFile, type FileRows, type Turn } from './filerows';
+import {
+  fileRows,
+  idOf,
+  placeAt,
+  type CountedFile,
+  type FileRows,
+  type Known,
+  type Turn,
+} from './filerows';
 
 type FileSheet = sheetFile.FileSheet;
 type Path = sheetFile.EntryPath;
@@ -16,6 +24,8 @@ const MOST_CHANGES = 200;
 export interface FileHostOpts {
   readonly file: () => FileSheet | undefined;
   readonly store: (file: FileSheet) => void;
+  /** What the tables and the calculation tell of the file. */
+  readonly known?: () => Known;
 }
 
 export interface FileHost {
@@ -41,7 +51,7 @@ export interface FileHost {
   undo(): void;
 }
 
-export function fileHost({ file: opened, store }: FileHostOpts): FileHost {
+export function fileHost({ file: opened, store, known }: FileHostOpts): FileHost {
   // The bench keeps its state in proxies, and the functions of the core read a file many times.
   const file = $derived.by(() => {
     const now = opened();
@@ -68,7 +78,7 @@ export function fileHost({ file: opened, store }: FileHostOpts): FileHost {
     const { lines, findings } = sheetFile.readSheet(file);
     return lines && { file, lines, findings, count: sheetFile.countStatements(lines, { last }) };
   });
-  const rows = $derived(counted && fileRows(counted, { quantities, places, turns }));
+  const rows = $derived(counted && fileRows(counted, { quantities, places, turns }, known?.()));
 
   function make(change: sheetFile.Change): string | undefined {
     if ('refused' in change) return change.refused;

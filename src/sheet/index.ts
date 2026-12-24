@@ -89,7 +89,9 @@ export * from './headroom';
 // Named rather than `export *`: these modules, and structure.ts below, also export what only the engine
 // calls. A public function takes a sheet as its document or as its lines (LinedSheet), and a script needs
 // nothing more of the lines.
-export type { LinedSheet } from './lines';
+export { leastHeadroomsOf, type LinedSheet } from './lines';
+export { namesOnTable } from './transistor';
+export type { Blocker } from './gate';
 export {
   AMBER_BAND,
   SOLVE_SWEEPS,
@@ -120,7 +122,7 @@ export {
   type TypedVoltages,
 } from './depends';
 export { configEligibility, levelEligibility, validateSheet } from './validate';
-export { inWordsOfCause, tellsFinding } from './items';
+export { inWordsOfCause, noValueText, tellsFinding } from './items';
 export { docExpressions, expressionSites, type ExpressionSite, type SiteUnit } from './sites';
 export { unitsNotCheckedText } from './units';
 export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';

@@ -5,8 +5,9 @@
   import { sheetFile } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import Equation from './Equation.svelte';
+  import ErrorReason from './ErrorReason.svelte';
   import FileValue from './FileValue.svelte';
-  import { idOf, waitingFor, type EquationRow, type FieldView, type FileRows } from './filerows';
+  import { idOf, lineValue, markOf, type EquationRow, type FieldView, type FileRows } from './filerows';
   import { qLabel } from './labels';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type ValueFor } from './sheetnames';
@@ -123,12 +124,9 @@
           >use {near}</button
         >{/if}
       {#if !row.isWrong && open !== row.key}
-        <span class="value"
-          ><FileValue
-            what={row.name}
-            value={valueFor(row.name) ?? waitingFor(row.name, row.waitsFor)}
-          /></span
-        >
+        {@const value = lineValue(row.name, row.waitsFor, valueFor(row.name))}
+        <span class="value"><FileValue what={row.name} {value} /></span>
+        <ErrorReason mark={markOf(value)} />
       {/if}
       {@render below(row.id)}
     </div>

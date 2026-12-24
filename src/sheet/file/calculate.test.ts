@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { groupDevices, runConditions } from '../../corners';
+import { withColumns } from '../../demo';
 import type { DeviceTable } from '../../types';
 import { countStatements } from '../count';
 import { lineText, placeLine, rowReason, verdictReason, verdictText } from '../describe';
@@ -602,6 +603,51 @@ describe('a sheet with a statement too few or too many', () => {
     expect(rowsOf(waiting({ transistors: changed('M5', 'W', 1e-6).transistors })).gate).toMatch(
       /^Not calculated, because .+ is one too many\.$/,
     );
+  });
+});
+
+describe('a column that only the table of a transistor has', () => {
+  const file = ota({
+    equations: [
+      { name: 'x', expr: 'M1.rg*2' },
+      { name: 'y', expr: 'V(x)*2' },
+    ],
+    checks: [{ id: 'gate', kind: 'critical', lhs: 'V(vb)', op: '>=', rhs: '0.1' }],
+  });
+  const said = (res: SheetResult): string[] => [
+    res.verdict!.verdict,
+    ...verdictText(res.verdict!).map((line) => lineText(line)),
+    ...(res.items ?? [])
+      .filter((i) => i.name === 'x' && i.status !== 'ok')
+      .map((i) => rowReason(i, res.items ?? [])),
+  ];
+
+  it('has a value', () => {
+    const res = calculated(file, withColumns(table, { rg: 120 }));
+    expect(res.values.x).toBeCloseTo(240, 9);
+    expect(said(res)).toEqual(['feasible']);
+  });
+
+  it('is missing where the table has no such column', () => {
+    expect(said(calculated(file))).toMatchInlineSnapshot(`
+      [
+        "undetermined",
+        "The verdict is undetermined, because the statements do not determine x.",
+        "Not calculated, because the statements of the sheet do not determine one design. Nothing defines M1__rg, which x reads.",
+      ]
+    `);
+  });
+
+  it('waits for the table where the transistor has none', () => {
+    const nch = file.transistors!.map((t) => (t.name === 'M1' ? { ...t, device: 'nch' } : t));
+    const res = calculated({ ...file, transistors: nch });
+    expect(said(res)).toMatchInlineSnapshot(`
+      [
+        "undetermined",
+        "The verdict is undetermined, because no table of nch is loaded, and transistor M1 is sized on it. Load a table of nch.",
+        "Not calculated, because transistor M1 has no table.",
+      ]
+    `);
   });
 });
 

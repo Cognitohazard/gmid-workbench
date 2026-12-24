@@ -2,7 +2,7 @@
 // numbers are only an example for the screen: no calculation gives them.
 import { sheetFile } from '@gmid/mostab-core';
 import { ldoSheet } from '../../../src/sheet/file/fromnetlist.fixtures';
-import type { RequirementResult, ShownValue } from '../../src/filerows';
+import type { RequirementPoint, RequirementResult, ShownValue } from '../../src/filerows';
 
 type FileSheet = sheetFile.FileSheet;
 
@@ -75,10 +75,10 @@ export const NUMBERS: Readonly<Record<string, ShownValue>> = shown({
   'M8.cgg': '5.694 fF',
 });
 
-const point = (value: string, margin: string, isMet = true) => ({
+const point = (value: string, margin: string, isMet = true): RequirementPoint => ({
   valueHtml: html(value),
   marginHtml: html(margin),
-  isMet,
+  status: isMet ? 'pass' : 'fail',
 });
 export const RESULTS: Readonly<Record<string, RequirementResult>> = {
   T0: {

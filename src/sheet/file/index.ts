@@ -41,7 +41,7 @@ export {
   type FileUnsupported,
 } from './form';
 export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
-export { nodeOfVoltage, withJoinedNames } from './names';
+export { nodeOfVoltage, withDots, withJoinedNames } from './names';
 export { rangeFaults, type RangeFault } from './ranges';
 export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
@@ -56,6 +56,7 @@ export {
 } from './ties';
 export {
   lineReader,
+  type ColumnsOf,
   type LineKind,
   type LineReader,
   type MissingName,

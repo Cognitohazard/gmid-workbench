@@ -67,8 +67,10 @@ import {
   rowReason,
   structureMessage,
   structureProblems,
+  t,
   validationText,
   waitingLines,
+  withheldClause,
 } from './describe';
 import {
   failsCause,
@@ -271,7 +273,19 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
 
   // The blocks' items, under their names: what an entry of this sheet reads of a block is found
   // among them.
-  const blockItems = (res.blocks ?? []).flatMap((b) => under(b.name, b.items ?? []));
+  const blockItems = (res.blocks ?? []).flatMap((b) => {
+    const items = under(b.name, b.items ?? []);
+    // A transistor says only that this sheet gives it no value. Where the count of the sheet is right,
+    // the value waits on what leaves the transistor without numbers here, such as a node voltage.
+    const [name] = Object.keys(res.withheld ?? {}).filter((n) => splitProvide(n)?.[0] === b.name);
+    const on = out[0].status === 'ok' && !isBelow && name ? withheldOn(name) : undefined;
+    const isOnSheet = (o: WithheldOn): boolean => o.frame === 'parent' && ownSheet(o) && !o.inputs;
+    return items.map((i) =>
+      on && i.status === 'withheld' && i.on.some(isOnSheet)
+        ? { ...i, on: distinct(i.on.flatMap((o) => (isOnSheet(o) ? on : [o]))) }
+        : i,
+    );
+  });
   /** The device, and each value that an expression gives, by name. Each is listed when something that
    *  reads it asks for it, wherever the file has it, so what an item waits on is in the list. */
   const calculated = new Map<string, () => Item>();
@@ -837,6 +851,15 @@ export function noValueOn(items: readonly Item[], name: string): WithheldOn | un
       .find((i) => i);
   if (item?.status === 'withheld') return item.on[0];
   return item?.status === 'failed' ? pointerTo(item) : undefined;
+}
+
+/** Why a result has no number for one of its names, in one sentence, such as "Not calculated, because
+ *  gm/ID of M1 is left to set." Undefined where no item of the list says why. */
+export function noValueText(items: readonly Item[], name: string): string | undefined {
+  const own = items.find((i) => !i.path.length && i.name === name && i.kind === 'value');
+  if (own?.status === 'failed') return rowReason(own, items);
+  const on = noValueOn(items, name);
+  return on && lineText(t`Not calculated, because ${withheldClause(on)}.`);
 }
 
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,

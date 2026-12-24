@@ -10,12 +10,18 @@ import {
   andList,
   formatTick,
   nodeVoltageName,
+  placeWords,
   sheetFile,
+  shortList,
   shownUnit,
+  type CheckStatus,
   type Mistake,
+  type TypedOutside,
 } from '@gmid/mostab-core';
+import { outsideText } from './correct';
 import { fieldText, unitText, valueText } from './eng';
-import { escapeHtml, qLabel } from './labels';
+import type { CheckMarks, ErrorMark } from './errorHost.svelte';
+import { escapeHtml, htmlPlain, qLabel } from './labels';
 import { mistakeWords } from './typingwords';
 
 const { QUANTITIES, at, entryOf, fieldAt, fieldsOf, listOf, ownName, pathOf, readsOf, unitsIn } =
@@ -66,12 +72,16 @@ export interface FieldView {
   readonly labelHtml: string;
   readonly state: FieldState;
   readonly text: string;
+  /** The unit beside the field, and the units that a number in it is read and written in. */
   readonly unit: string;
+  readonly units: Units;
   /** The number with its unit, as a sentence has it. Absent for an expression. */
   readonly number?: string;
   /** Whether the count misses it. An empty field that the designer opened is not left to set, and
    *  neither is one that nothing needs. */
   readonly isLeft: boolean;
+  /** The name that an expression reads the value by, where the tool finds it. */
+  readonly found?: string;
   /** Between which values the tool looks for one that it finds. */
   readonly range?: { readonly min: FieldView; readonly max: FieldView };
 }
@@ -85,7 +95,7 @@ export interface Message {
 
 /** A number as `show` writes it. Without a unit, a number that is long as a plain one has its prefix, as
  *  the designer types it: "10 M" or "80 µ". */
-const numberText = (
+export const numberText = (
   v: number,
   { unit, displayUnit }: Units,
   show: (v: number, unit?: string, display?: string) => string,
@@ -171,8 +181,10 @@ class Fields {
       state,
       text,
       unit: shownUnit(units.unit, units.displayUnit),
+      units,
       number: typeof held === 'number' ? numberText(held, units, valueText) : undefined,
       isLeft: isMissing && state === 'empty',
+      found: state === 'find' ? this.nameAt(path, definition) : undefined,
       range: undefined as FieldView['range'],
     };
     this.shown.set(view.id, view);
@@ -182,6 +194,17 @@ class Fields {
     if (missing !== path) this.show(missing, view);
     if (isNumber) this.show(value, view, isOwn);
     return view;
+  }
+
+  /** The name that an expression reads the value at `path` by. `definition` is the entry of a value that
+   *  has a name of its own in the file. */
+  private nameAt(path: Path, definition: Path | undefined): string | undefined {
+    const { file } = this;
+    const [list, i, key] = path;
+    if (list === 'transistors') return `${String(at(file, [list, i, 'name']))}.${String(key)}`;
+    if (list === 'imposed') return nodeVoltageName(String(i));
+    const name = at(file, [...(definition ?? path.slice(0, 2)), 'name']);
+    return typeof name === 'string' ? name : undefined;
   }
 
   /** Lets `view` stand for another place too. The first field that shows a place keeps it, unless
@@ -330,14 +353,37 @@ export interface EquationRow {
   readonly waitsFor: readonly string[];
 }
 
-/** What stands at the place of a number: the number with its unit, or the names of what it waits for. */
-export type ShownValue = { readonly html: string } | { readonly waitsFor: readonly string[] };
+/** What stands at the place of a number: the number with its unit and its table error, the names of what it
+ *  waits for as safe HTML, or why it has none. */
+export type ShownValue =
+  | { readonly html: string; readonly mark?: ErrorMark }
+  | { readonly waitsFor: readonly string[] }
+  | { readonly why: string };
+
+/** The table error that a number shows. */
+export const markOf = (value: ShownValue | undefined): ErrorMark | undefined =>
+  value && 'html' in value ? value.mark : undefined;
+
+/** The most names that the text of a hatched cell gives. */
+const MOST_NAMES = 2;
+
+/** Why there is no number, as a hatched cell says it. */
+export function noValueWords(value: ShownValue | undefined): string {
+  if (value && 'why' in value) return value.why;
+  const names = value && 'waitsFor' in value ? value.waitsFor.map(htmlPlain) : [];
+  if (!names.length) return 'not calculated';
+  const more = names.length - MOST_NAMES;
+  return `waits for ${names.slice(0, MOST_NAMES).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
 
 /** What the calculation gives for a requirement at one point of the design. */
 export interface RequirementPoint {
   readonly valueHtml: string;
   readonly marginHtml: string;
-  readonly isMet: boolean;
+  readonly status: Exclude<CheckStatus, 'na'>;
+  readonly mark?: ErrorMark;
+  /** Set where the margin is smaller than its table error, so the table can't decide. */
+  readonly within?: CheckMarks['within'];
   /** The transistor that has the value, where the least one of several counts, as for the headroom. */
   readonly partHtml?: string;
 }
@@ -362,6 +408,8 @@ export interface FileRows {
   readonly outside: readonly OutsideRow[];
   readonly nodes: readonly NodeRow[];
   readonly components: readonly ComponentRow[];
+  /** The parts that the tool can't calculate, also those inside a block. */
+  readonly unsupported: readonly Item[];
   readonly blocks: readonly BlockRow[];
   readonly requirements: readonly RequirementRow[];
   readonly equations: readonly EquationRow[];
@@ -371,6 +419,10 @@ export interface FileRows {
   readonly toCorrect: readonly Item[];
   /** The message at each field or row, by its id. */
   readonly messages: ReadonlyMap<string, Message>;
+  /** Units that don't fit in the expression of a field or a row, by its id. The value stays. */
+  readonly unitNotes: ReadonlyMap<string, string>;
+  /** The name of a place that the count names, as the line under the title has it. */
+  readonly nameOf: (place: Place) => string;
   /** What stands in grey under a field, by its id. */
   readonly notes: ReadonlyMap<string, Note>;
   /** What can be done about an empty field. */
@@ -424,6 +476,14 @@ export interface CountedFile {
   readonly count: StatementCount;
 }
 
+/** What the tables and the calculation tell of a sheet file. */
+export interface Known {
+  /** The columns in the table of each transistor. Absent while no table is loaded. */
+  readonly columnsOf?: sheetFile.ColumnsOf;
+  /** The typed values that the calculation found outside a table. */
+  readonly outside?: readonly TypedOutside[];
+}
+
 const TERMINALS = { d: 'drain', g: 'gate', s: 'source', b: 'body' } as const;
 
 const circuitOf = (t: AnyTransistor): string =>
@@ -458,15 +518,28 @@ const isPart = (e: AnyElement): e is sheetFile.FileElement =>
   e.between.length === 2 &&
   e.between.every((node) => typeof node === 'string');
 
+/** The parts that the tool can't calculate. One inside a block leads to the row of the block. */
+function unsupportedIn(file: FileSheet, lines: sheetFile.LinedSheet): Item[] {
+  const inside = ({ unsupported = [], blocks }: sheetFile.LinedSheet): string[] => [
+    ...unsupported.map((part) => part.name),
+    ...blocks.flatMap(({ name, doc }) => (doc ? inside(doc).map((n) => `${name}.${n}`) : [])),
+  ];
+  return inside(lines).map((name) => ({
+    nameHtml: escapeHtml(name),
+    to: idOf(entryOf(file, 'part', name.split('.')[0]) ?? []),
+  }));
+}
+
 /** The rows of a sheet file. */
 export function fileRows(
   { file, lines, findings, count }: CountedFile,
   { quantities, places, turns }: Opened = {},
+  { columnsOf, outside: outsideTable = [] }: Known = {},
 ): FileRows {
   const left = withTurns(file, count.left, turns);
   const missing = left.map((l) => l.at);
   const allMissing = [...missing, ...count.noRange];
-  const reader = sheetFile.lineReader(file, lines);
+  const reader = sheetFile.lineReader(file, lines, columnsOf);
   const fields = new Fields(file, allMissing, reader.unitOf);
   const isShown = (path: Path): boolean =>
     at(file, path) !== undefined ||
@@ -532,9 +605,23 @@ export function fileRows(
   const lineItem = ({ id, name }: EquationRow): Item => ({ nameHtml: qLabel(name), to: id });
   // The line of a requirement has the message for its limit.
   const limits = requirements.flatMap((row) => (row.line === undefined ? [] : [row.field.id]));
-  const { toCorrect, messages } = corrections(file, fields, findings, count, (view) =>
-    limits.includes(view.id) ? undefined : reader.mistakeAt(view.path),
+  const { toCorrect, messages } = corrections(
+    file,
+    fields,
+    findings,
+    count,
+    (view) => (limits.includes(view.id) ? undefined : reader.mistakeAt(view.path)),
+    outsideTable,
   );
+  const expressions = [
+    ...equations.flatMap((row) =>
+      row.equation && !row.isWrong ? [{ id: row.id, path: row.equation.path }] : [],
+    ),
+    ...requirements.flatMap((row) =>
+      row.line !== undefined && !row.isWrong ? [{ id: idOf(row.path), path: row.path }] : [],
+    ),
+    ...fields.all().filter(({ id }) => !limits.includes(id) && !messages.has(id)),
+  ];
 
   const toSet = fields.inOrder(
     distinct([
@@ -548,6 +635,7 @@ export function fileRows(
     outside,
     nodes,
     components,
+    unsupported: unsupportedIn(file, lines),
     blocks,
     requirements,
     equations,
@@ -562,6 +650,13 @@ export function fileRows(
       ...equations.filter((row) => row.isWrong && !row.isInLoop).map(lineItem),
     ],
     messages,
+    unitNotes: new Map(
+      expressions.flatMap(({ id, path }): [string, string][] => {
+        const clash = reader.unitClashAt(path);
+        return clash === undefined ? [] : [[id, `${clash}.`]];
+      }),
+    ),
+    nameOf: (place) => inWords(itemOf(file, fields, place)),
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
       return at && offersFor(file, lines, fields, view, at);
@@ -644,6 +739,7 @@ function widthOf(
     state: 'typed',
     text,
     unit: '',
+    units: {},
     isLeft: false,
   };
   fields.show(path, factor);
@@ -729,10 +825,18 @@ function nodeRows(
   return [...rows.filter((r) => r.outside), ...rows.filter((r) => !r.outside)];
 }
 
-/** What the value of a line waits for. A name that nothing defines yet waits for its own equation. */
-export const waitingFor = (name: string, names: readonly string[]): ShownValue => ({
-  waitsFor: names.map((n) => (n === name ? 'its equation' : qLabel(n))),
-});
+/** What stands at the value of a line: what the calculation gives for it, else also the names that the
+ *  line waits for before that. A name that nothing defines yet waits for its own equation. */
+export function lineValue(
+  name: string,
+  names: readonly string[],
+  calculated: ShownValue | undefined,
+): ShownValue | undefined {
+  if (!names.length || (calculated && 'html' in calculated)) return calculated;
+  const own = names.map((n) => (n === name ? 'its equation' : qLabel(n)));
+  const others = calculated && 'waitsFor' in calculated ? calculated.waitsFor : [];
+  return { waitsFor: [...new Set([...own, ...others])] };
+}
 
 const SIGNS: Readonly<Record<string, string>> = { '>=': '≥', '<=': '≤', '==': '=' };
 
@@ -878,35 +982,30 @@ const kindOf = (file: FileSheet, path: Path): RequirementRow['kind'] => ({
 // What is left to set and to correct
 // ---------------------------------------------------------------------------------------------
 
-/** The item for a field. */
+/** The item that leads to `to`, with the name that the core has for the place. */
+function itemNamed(place: Place, to: string): Item {
+  const { what, of } = placeWords(place);
+  if (of !== undefined) return { quantityHtml: qLabel(what), nameHtml: escapeHtml(of), to };
+  const node = sheetFile.nodeOfVoltage(what);
+  return { nameHtml: node === undefined ? qLabel(what) : voltageHtml(node), to };
+}
+
+/** The item for a field. The screen shows the values of a transistor and of a block in its row, and each
+ *  other field has a name of its own there. */
 function itemFor(file: FileSheet, { path, id, labelHtml }: FieldView): Item {
-  const [list, index, key, param] = path;
-  if (list !== 'transistors' && list !== 'blocks') return { nameHtml: labelHtml, to: id };
-  const quantity = list === 'blocks' ? (param ?? key) : key;
-  const owner = String(at(file, [list, index, 'name']));
-  return { quantityHtml: qLabel(String(quantity)), nameHtml: escapeHtml(owner), to: id };
+  const place = ['transistors', 'blocks'].includes(String(path[0])) && placeAt(file, path);
+  return place ? itemNamed(place, id) : { nameHtml: labelHtml, to: id };
 }
 
 /** The item for a place of the file. A place without a field leads to its row. One field can show several
  *  places, and a row can show another quantity than the count names. */
 function itemOf(file: FileSheet, fields: Fields, place: Place): Item {
-  const { sheet, list, name, key } = place;
-  if (sheet) {
-    // The sheet of a block has no rows here, so the item leads to the block.
-    const block = pathOf(file, { sheet: '', list: 'blocks', name: sheet.split('.')[0] });
-    return {
-      quantityHtml: list === 'transistors' && key ? qLabel(key) : undefined,
-      nameHtml: escapeHtml(`${sheet}${name}`),
-      to: idOf(block ?? []),
-    };
-  }
-  const path = pathOf(file, place);
-  const field = fields.at(path);
-  if (field) return itemFor(file, field);
-  const to = idOf(path?.slice(0, 2) ?? []);
-  return list === 'transistors' || list === 'blocks'
-    ? { quantityHtml: qLabel(key ?? ''), nameHtml: escapeHtml(name), to }
-    : { nameHtml: qLabel(name), to };
+  const { sheet } = place;
+  // The sheet of a block has no rows here, so the item leads to the block.
+  const block = sheet && { sheet: '', list: 'blocks', name: sheet.split('.')[0] };
+  const path = pathOf(file, block ? (block as Place) : place);
+  const field = block ? undefined : fields.at(path);
+  return field ? itemFor(file, field) : itemNamed(place, idOf(path?.slice(0, 2) ?? []));
 }
 
 /** An item in words, such as "gm/ID of M1". */
@@ -920,6 +1019,7 @@ function corrections(
   findings: readonly sheetFile.FileFinding[],
   { tooMany }: StatementCount,
   mistakeAt: (view: FieldView) => Mistake | undefined,
+  outside: readonly TypedOutside[],
 ): Pick<FileRows, 'toCorrect' | 'messages'> {
   const messages = new Map<string, Message>();
   const toCorrect: Item[] = [];
@@ -980,6 +1080,25 @@ function corrections(
           ? [{ html: `find ${inWords(itemOf(file, fields, find!))}`, change: () => found }]
           : []),
       ],
+    });
+  }
+  for (const o of outside) {
+    const definition = o.path.length ? undefined : entryOf(file, 'value', o.param);
+    const path = definition && [...definition, 'value'];
+    const view = fields.at(path);
+    // A value that is typed again since the calculation waits for the next one.
+    if (!path || !view || at(file, path) !== o.value) continue;
+    const { meant } = o;
+    add(itemFor(file, view), {
+      html: outsideText(o, fields.unitsAt(path, at(file, definition))),
+      fixes: meant
+        ? [
+            {
+              html: `use ${escapeHtml(meant.text)}`,
+              change: () => ({ file: sheetFile.withEntry(file, path, meant.value), path }),
+            },
+          ]
+        : [],
     });
   }
   return { toCorrect, messages };
@@ -1116,10 +1235,6 @@ const biasOffers = (file: FileSheet, lines: sheetFile.LinedSheet, node: string):
 // The line under the title
 // ---------------------------------------------------------------------------------------------
 
-/** Most items that the line names. With more, it names the first five and counts the rest. */
-const MOST_ITEMS = 7;
-const FIRST_ITEMS = 5;
-
 /** Items of one quantity, which the line names once. */
 export interface ItemGroup {
   readonly quantityHtml?: string;
@@ -1131,14 +1246,14 @@ export function itemLine(
   items: readonly Item[],
   isOpen = false,
 ): { groups: readonly ItemGroup[]; more: number } {
-  const shown = isOpen || items.length <= MOST_ITEMS ? items : items.slice(0, FIRST_ITEMS);
+  const { shown, more } = isOpen ? { shown: items, more: 0 } : shortList(items);
   const groups: { quantityHtml?: string; items: Item[] }[] = [];
   for (const item of shown) {
     const same = item.quantityHtml && groups.find((g) => g.quantityHtml === item.quantityHtml);
     if (same) same.items.push(item);
     else groups.push({ quantityHtml: item.quantityHtml, items: [item] });
   }
-  return { groups, more: items.length - shown.length };
+  return { groups, more };
 }
 
 // ---------------------------------------------------------------------------------------------

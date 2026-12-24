@@ -305,7 +305,7 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   const centre = sp.locator('[data-design-point]').first();
   await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
   await expect(centre).toContainText('Undetermined: load pmos_demo · demo_c');
-  await expect(centre.locator('[data-load-short]')).toHaveText('· blocks ldr, ld');
+  await expect(centre.locator('[data-load-short]')).toHaveText('· blocks ldr and ld');
   // A range end waiting on it says the design point is undetermined, not that it has no design.
   await expect(sp.locator('[data-range-end]').first()).toContainText(
     'because the design point is undetermined',

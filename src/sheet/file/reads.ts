@@ -71,8 +71,9 @@ export interface LineReader {
   unitClashAt(path: EntryPath): string | undefined;
   /** The names that nothing defines, in the order in which their lines stand. */
   readonly missing: readonly MissingName[];
-  /** What an expression waits for, directly or through equations: the names that nothing defines, the
-   *  values that are left to set, and the equations with a mistake. */
+  /** What an expression waits for before the sheet can be calculated, directly or through equations: the
+   *  names that nothing defines and the equations with a mistake. The result says what else a value
+   *  waits for (SheetResult.waitsFor). */
   waitsFor(expr: string): readonly string[];
 }
 
@@ -351,8 +352,7 @@ export function lineReader(
     const entry = (definition ? at(file, definition) : {}) as Partial<FileParam & FileEquation>;
     const { value, expr } = entry;
     const isWrong = expr !== undefined && firstMistake(`${name} = ${expr}`, 'equation');
-    const isOpen = definition?.[0] === 'params' && value === undefined;
-    const own = isWrong || isOpen || places.some((m) => m.name === name);
+    const own = isWrong || places.some((m) => m.name === name);
     waits.set(name, own ? [name] : waitsFor(String(expr ?? value ?? '')));
     return waits.get(name)!;
   }

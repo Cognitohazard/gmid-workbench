@@ -8,7 +8,7 @@ import {
   idOf,
   itemLine,
   setByOptions,
-  waitingFor,
+  lineValue,
   type FieldView,
   type FileRows,
   type Item,
@@ -270,7 +270,7 @@ describe('the lines of the requirements and the equations', () => {
     // T0 waits for what its equation reads, and err for an equation.
     const [T0, err] = rows.requirements;
     expect([T0.waitsFor, err.waitsFor]).toEqual([['A_ea'], ['err']]);
-    expect(waitingFor(err.of, err.waitsFor)).toEqual({ waitsFor: ['its equation'] });
+    expect(lineValue(err.of, err.waitsFor, undefined)).toEqual({ waitsFor: ['its equation'] });
   });
 
   it('has the text of each requirement, and the row that gives its result', () => {

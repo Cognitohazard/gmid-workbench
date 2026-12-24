@@ -60,6 +60,8 @@ export interface NotReadData {
     readonly problem: UnresolvedDevice;
     /** For `unchosen`: the devices of the declared type the block could be bound to, by name. */
     readonly candidates?: readonly string[];
+    /** It is a transistor of a sheet file. In an earlier format a transistor is a block. */
+    readonly isTransistor?: true;
   };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;
@@ -611,6 +613,8 @@ export type WithheldOn =
   | (ItemRef & {
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
+      /** For `device`, as in NotReadData. */
+      readonly isTransistor?: true;
       readonly unfound?: true;
       /** Where a sheet file does not determine the item: what it waits for (SheetResult.waitsFor). */
       readonly blockers?: readonly Blocker[];
@@ -633,6 +637,8 @@ export type WithheldOn =
       readonly frame: 'design';
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
+      /** For `device`, as in NotReadData. */
+      readonly isTransistor?: true;
       readonly unfound?: true;
       readonly blockers?: undefined;
     });
@@ -643,15 +649,18 @@ export const pointerTo = (
 ): ItemRef & {
   readonly cause: CauseName;
   readonly device?: UnresolvedDevice;
+  readonly isTransistor?: true;
   readonly unfound?: true;
 } => {
-  const device = f.cause.kind === 'not-read' ? f.cause.data.device?.problem : undefined;
+  const { problem: device, isTransistor } =
+    (f.cause.kind === 'not-read' ? f.cause.data.device : undefined) ?? {};
   return {
     kind: f.kind,
     path: f.path,
     name: f.name,
     cause: f.cause.kind,
     ...(device ? { device } : {}),
+    ...(isTransistor ? { isTransistor } : {}),
     ...(f.cause.kind === 'not-determined' && f.cause.data.why === 'not-found'
       ? { unfound: true as const }
       : {}),

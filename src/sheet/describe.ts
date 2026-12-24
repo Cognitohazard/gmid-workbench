@@ -1847,28 +1847,42 @@ function structureFix(f: StructureFinding): Line {
   }
 }
 
-/** Statements in a sentence: all of them, or where there are more than seven, the first five and how
+/** What a list in a text shows: all of it, or where there are more than seven, the first five and how
  *  many more. */
-const someOf = (places: readonly StatementPlace[]): Line =>
-  andLines([
-    ...places.slice(0, places.length > 7 ? 5 : 7).map(placeLine),
-    ...(places.length > 7 ? [t`${String(places.length - 5)} more`] : []),
-  ]);
+export const shortList = <T>(all: readonly T[]): { shown: readonly T[]; more: number } => {
+  const shown = all.length > 7 ? all.slice(0, 5) : all;
+  return { shown, more: all.length - shown.length };
+};
+
+/** Statements in a sentence, as many as a list shows. */
+const someOf = (places: readonly StatementPlace[]): Line => {
+  const { shown, more } = shortList(places);
+  return andLines([...shown.map(placeLine), ...(more ? [t`${String(more)} more`] : [])]);
+};
+
+/** The two parts of the name of a statement, such as `gm_id` of `M1`. A value of the top sheet and the
+ *  voltage of a node have no second part. */
+export function placeWords({ sheet, list, name, key }: StatementPlace): {
+  what: string;
+  of?: string;
+} {
+  const inside = sheet.split(PATH_SEP).filter(Boolean);
+  const words = (what: string, whose: readonly string[]) =>
+    whose.length ? { what, of: whose.join('.') } : { what };
+  if (list === 'params') return words(name, inside);
+  if (key !== undefined) return words(key, [...inside, name]);
+  if (list === 'imposed' && nodeOfName(name) === undefined)
+    return words(nodeVoltageName(name), inside);
+  // A current that the sheet requires is named after its transistor, such as `M1__id`.
+  const parts = name.split(PROVIDE_SEP);
+  return words(parts.pop() as string, [...inside, ...parts]);
+}
 
 /** A statement of a sheet file as a sentence names it, such as "gm/ID of M1" or "V(out)". */
-export function placeLine({ sheet, list, name, key }: StatementPlace): Line {
-  const inside = sheet.split(PATH_SEP).filter(Boolean);
-  const of = (what: Line, whose: readonly string[]): Line =>
-    whose.length ? t`${what} of ${nm(whose.join('.'))}` : what;
-  const quantity = (q: string): Line => (q === 'gm_id' ? t`gm/ID` : deviceQuantity(q));
-  if (list === 'params') return of([nm(name)], inside);
-  if (key !== undefined) return of(quantity(key), [...inside, name]);
-  if (list === 'imposed' && nodeOfName(name) === undefined)
-    return of([nm(nodeVoltageName(name))], inside);
-  // A current that the sheet requires is named after its transistor, such as `M1__id`.
-  const parts = name.split('__');
-  const last = parts.pop() as string;
-  return of(parts.length ? quantity(last) : [nm(last)], [...inside, ...parts]);
+export function placeLine(place: StatementPlace): Line {
+  const { what, of } = placeWords(place);
+  if (of === undefined) return [nm(what)];
+  return t`${what === 'gm_id' ? 'gm/ID' : deviceQuantity(what)} of ${nm(of)}`;
 }
 
 /** What another name of the slope of gm stands for, where `names` holds one that is read of a
@@ -3125,8 +3139,8 @@ const parentGivesNo = (inputs: readonly string[] | undefined): Line =>
     ? t`its parent sheet gives it no value for ${andLines(inputs.map((n) => [nm(n)]))}`
     : t`its parent sheet gives it no value`;
 
-/** Why a block, or the sheet's own device where there is none, has no table to size on, and what to
- *  do: the message of the evaluation. */
+/** Why the block or the transistor `block`, or the sheet's own device without one, has no table to size on, and what
+ *  to do: the message of the evaluation. */
 export const noTableMessage = (
   block: string | undefined,
   d: Omit<NonNullable<NotReadData['device']>, 'binding'>,
@@ -3135,7 +3149,7 @@ export const noTableMessage = (
   const what =
     block === undefined
       ? t`The device of this sheet is not sized`
-      : t`Block ${nm(block)} is not calculated`;
+      : t`${d.isTransistor ? 'Transistor' : 'Block'} ${nm(block)} is not calculated`;
   return lineText(t`${what}, because ${why}. ${fix}`);
 };
 
@@ -3186,7 +3200,8 @@ export function withheldClause(r: WithheldOn): Line {
   const n = itemName(r);
   switch (r.cause) {
     case 'not-read':
-      if (r.device) return noTableClause(r.device, n);
+      if (r.device)
+        return noTableClause(r.device, r.isTransistor ? t`transistor ${blockSegment(r.path)}` : n);
       return r.kind !== 'sheet'
         ? t`the engine cannot read ${n}`
         : r.path.length
@@ -3609,6 +3624,7 @@ export function verdictText(
       problem: UnresolvedDevice;
       blocks: string[];
       candidates?: readonly string[];
+      isTransistor?: true;
     }
   >();
   for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
@@ -3620,19 +3636,21 @@ export function verdictText(
       problem: d.problem,
       blocks: [] as string[],
       ...(d.candidates ? { candidates: d.candidates } : {}),
+      ...(d.isTransistor ? { isTransistor: d.isTransistor } : {}),
     };
     at.blocks.push(f.path.join('.'));
     unresolved.set(k, at);
   }
-  for (const { device, problem, blocks, candidates } of unresolved.values()) {
+  for (const { device, problem, blocks, candidates, isTransistor } of unresolved.values()) {
     // The sheet's own device has no block path: it is "this sheet", said first.
     const own = blocks.includes('');
     const named = blocks.filter((b) => b !== '');
+    const word = isTransistor ? 'transistor' : 'block';
     const blockWords =
       named.length > 1
-        ? t`blocks ${andLines(named.map((b) => [nm(b)]))}`
+        ? t`${word}s ${andLines(named.map((b) => [nm(b)]))}`
         : named.length
-          ? t`block ${nm(named[0])}`
+          ? t`${word} ${nm(named[0])}`
           : t``;
     const which = own
       ? named.length
@@ -3743,6 +3761,7 @@ export const unresolvedDevice = (f: {
       readonly name: string;
       readonly problem: UnresolvedDevice;
       readonly candidates?: readonly string[];
+      readonly isTransistor?: true;
     }
   | undefined => (f.cause.kind === 'not-read' ? f.cause.data.device : undefined);
 

@@ -4,14 +4,17 @@
   import { sheetFile, VERDICT_WORDS } from '@gmid/mostab-core';
   import { tick, type Snippet } from 'svelte';
   import FileValue from './FileValue.svelte';
+  import ErrorReason from './ErrorReason.svelte';
   import {
     idOf,
-    waitingFor,
+    lineValue,
     type FieldView,
     type FileRows,
+    type RequirementPoint,
     type RequirementResult,
     type RequirementRow,
   } from './filerows';
+  import type { ResultFor } from './filevalues';
   import SheetLine from './SheetLine.svelte';
   import { sheetNames, type ValueFor } from './sheetnames';
 
@@ -35,8 +38,7 @@
     /** Shows the message that stands at a row, by its id. */
     below: Snippet<[string]>;
     valueFor: ValueFor;
-    /** What the calculation gives for a requirement, or undefined while there is none. */
-    resultFor: (row: RequirementRow) => RequirementResult | undefined;
+    resultFor: ResultFor;
     /** Makes a change, or gives the reason why it is refused. */
     onChange: (change: sheetFile.Change) => string | undefined;
     /** Brings a field or a row into view, by its id. */
@@ -62,12 +64,18 @@
     else void focus(id === NEW || line === undefined ? NEW : id);
   }
 
+  const SIGNS: Readonly<Record<RequirementPoint['status'], [string, string, string]>> = {
+    pass: ['ok', '✓', 'met'],
+    amber: ['near', '!', 'met, close to the limit'],
+    fail: ['fail', '✗', 'not met'],
+  };
+
   const lineId = (row: RequirementRow): string => `${idOf(row.path)}.line`;
 
   /** The point that decides about a requirement. A requirement that fails only away from the design point
    *  shows the point where it is worst, so no cross stands beside a value that is good. */
   function shownPoint({ atDesign, worst }: RequirementResult) {
-    const isElsewhere = worst !== undefined && atDesign.isMet && !worst.isMet;
+    const isElsewhere = worst?.status === 'fail' && atDesign.status !== 'fail';
     return { point: isElsewhere ? worst : atDesign, isElsewhere };
   }
 </script>
@@ -97,15 +105,14 @@
         {@render below(id)}
       </div>
     {:else}
-      {@const result = resultFor(row)}
+      {@const given = resultFor(row)}
+      {@const result = given && 'atDesign' in given ? given : undefined}
+      {@const value = given && !('atDesign' in given) ? given : undefined}
       {@const shown = result && shownPoint(result)}
       <div class="row requirement" data-row={id}>
         {#if shown}
-          <span
-            class="g {shown.point.isMet ? 'ok' : 'fail'}"
-            role="img"
-            aria-label={shown.point.isMet ? 'met' : 'not met'}>{shown.point.isMet ? '✓' : '✗'}</span
-          >
+          {@const [look, glyph, words] = SIGNS[shown.point.status]}
+          <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
           >{/if}
         <span class="name"
@@ -130,10 +137,12 @@
         <span class="value"
           ><FileValue
             what={row.of}
-            value={shown ? { html: shown.point.valueHtml } : waitingFor(row.of, row.waitsFor)}
+            value={shown
+              ? { html: shown.point.valueHtml, mark: shown.point.mark }
+              : lineValue(row.of, row.waitsFor, value)}
           /></span
         >
-        <span class="margin" class:neg={shown && !shown.point.isMet}
+        <span class="margin" class:neg={shown?.point.status === 'fail'}
           >{@html shown?.point.marginHtml ?? ''}</span
         >
         {#if row.kind}
@@ -160,10 +169,17 @@
             ></span
           >
         {:else if result?.worst}
-          <span class="note" class:neg={!result.worst.isMet} data-worst
+          <span class="note" class:neg={result.worst.status === 'fail'} data-worst
             >worst {@html result.worst.marginHtml} at {@html result.worst.whereHtml}</span
           >
         {/if}
+        {#if shown?.point.within}
+          {@const { margin, error } = shown.point.within}
+          <span class="note within" data-within-error
+            >margin {margin} is within its table error of {error}</span
+          >
+        {/if}
+        {#if shown}<div class="reason"><ErrorReason mark={shown.point.mark} /></div>{/if}
         {@render under(row.field)}
         {#if row.field.id !== id}{@render below(id)}{/if}
       </div>
@@ -253,6 +269,9 @@
   .margin.neg,
   .note.neg {
     color: var(--fail);
+  }
+  .reason {
+    grid-column: 2 / -1;
   }
   .critical {
     justify-self: end;

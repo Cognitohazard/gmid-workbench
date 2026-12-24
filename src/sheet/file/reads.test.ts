@@ -379,7 +379,7 @@ it('tells what an expression waits for', () => {
     'R_ea = 2 M1.ro',
   );
   const { waitsFor } = lineReader(file);
-  expect(waitsFor('T0')).toEqual(['R2', 'R1', 'gm_in', 'R_ea']);
+  expect(waitsFor('T0')).toEqual(['gm_in', 'R_ea']);
   expect(waitsFor('Vin + M1.gm + pi')).toEqual([]);
   // An equation of a loop waits for a change of itself, and what reads it waits for that equation.
   expect(lineReader(typed('a = 2*b', 'b = 2*a', 'c = 3*b')).waitsFor('c')).toEqual(['b']);

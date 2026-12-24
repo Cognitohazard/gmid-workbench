@@ -4,6 +4,7 @@
   import FileDesign from '../../src/FileDesign.svelte';
   import { fileHost } from '../../src/fileHost.svelte';
   import type { RequirementResult, RequirementRow, ShownValue } from '../../src/filerows';
+  import { NO_VALUES } from '../../src/filevalues';
   import { finished, NUMBERS, RESULTS } from './ldo';
 
   let file = $state.raw<sheetFile.FileSheet>(finished());
@@ -20,7 +21,7 @@
   }
 </script>
 
-<main><FileDesign {host} rows={host.rows!} devices={[]} {valueFor} {resultFor} {onGo} /></main>
+<main><FileDesign {host} rows={host.rows!} devices={[]} values={{ ...NO_VALUES, valueFor, resultFor }} {onGo} /></main>
 
 <style>
   main {
