@@ -17,7 +17,7 @@ const measure: Measure = (text, kind) => text.length * (kind === 'note' ? 6 : 7)
 
 const saturated = (vdsat: number, margin: number): Saturation => ({
   vdsat,
-  region: { is: 'saturation', margin },
+  region: { is: 'saturation', margin, isOutside: margin < 0 },
 });
 const transistor = (
   name: string,
@@ -109,16 +109,26 @@ describe('a transistor', () => {
     expect(tail.missing!.h).toBeCloseTo(0.3 * tail.h, 9);
   });
 
+  it('is not red exactly at the edge, where its check passes', () => {
+    const edge: Saturation = {
+      vdsat: 0.2,
+      region: { is: 'saturation', margin: -1e-16, isOutside: false },
+    };
+    const [box] = one(picture([transistor('M1', [0, 0], [0.2, 0], edge)])).boxes;
+    expect([box.isFail, box.text.isFail, box.missing]).toEqual([false, false, undefined]);
+    expect(wordsIn(box).join(' ')).toMatch(/^M1 0 /);
+  });
+
   it.each<[string, Saturation | undefined, string[]]>([
     ['its headroom', saturated(0.1, 0.8), ['M1 800 mV']],
     [
       'how far it is in triode',
-      { vdsat: 1, region: { is: 'triode', margin: 0.1 } },
+      { vdsat: 1, region: { is: 'triode', margin: 0.1, isOutside: false } },
       ['M1', 'triode, 100 mV inside'],
     ],
     [
       'how far it is outside triode',
-      { vdsat: 0.4, region: { is: 'triode', margin: -0.5 } },
+      { vdsat: 0.4, region: { is: 'triode', margin: -0.5, isOutside: true } },
       ['M1', '500 mV outside triode'],
     ],
     ['triode where the sheet asks for no region', { vdsat: 1.1 }, ['M1', 'triode, 200 mV inside']],

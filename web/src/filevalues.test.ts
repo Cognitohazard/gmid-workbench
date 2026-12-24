@@ -126,6 +126,26 @@ describe('the numbers of a calculated sheet file', () => {
     `);
   });
 
+  it('have a hatch for the headroom that is not calculated, and nothing at a diode', () => {
+    const { headroomFor } = shown(
+      ota({ imposed: { vdd: 'VDD', inp: 0.2, inn: 0.2, vb: 'find' } }),
+    ).values;
+    expect(
+      ['M1', 'M2', 'M3', 'M4', 'M5'].map((name) => {
+        const headroom = headroomFor(name);
+        return `${name}: ${headroom ? words(headroom.value) : 'none'}`;
+      }),
+    ).toMatchInlineSnapshot(`
+      [
+        "M1: waits for V(tail)",
+        "M2: waits for V(tail)",
+        "M3: none",
+        "M4: waits for V(tail)",
+        "M5: waits for V(tail)",
+      ]
+    `);
+  });
+
   it('stay where the units do not fit, with a warning that corrects nothing', () => {
     const { rows } = complete;
     expect(rows.toCorrect).toEqual([]);

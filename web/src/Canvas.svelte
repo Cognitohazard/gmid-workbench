@@ -34,10 +34,11 @@
 
   function shown(look: CanvasLook | undefined): Look | undefined {
     if (!look) return undefined;
-    const { row, value, name, notes, isLeft, isOutside, isShort } = look;
+    const { row, value, name, notes, isLeft, isWrong, isOutside, isShort } = look;
     const number = value && 'html' in value ? htmlPlain(value.html) : undefined;
     return {
       isOpen: isLeft,
+      isWrong,
       isOutside,
       value: value && (number ?? WAITS),
       isMissed: isShort,

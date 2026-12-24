@@ -8,8 +8,8 @@ import {
   PATH_SEP,
   PROVIDE_SEP,
   REGION_CHECK_ID,
+  askedHeadrooms,
   checkMarginText,
-  coveredBy,
   createEngine,
   formatDisplay,
   headroomOfRuns,
@@ -93,6 +93,8 @@ export interface Saturation {
     readonly is: 'saturation' | 'triode';
     /** What is left to the edge of the region. It is negative outside. */
     readonly margin?: number;
+    /** Whether its check fails. */
+    readonly isOutside: boolean;
     /** The headroom that the sheet asks for, where it has less. */
     readonly shortOfHtml?: string;
   };
@@ -234,25 +236,23 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
   }
 
-  const leastFirst = headroomOfRuns(runs, key);
-  const leastHeadroom = leastOf(leastFirst.find((h) => h.worst));
-  const headrooms = new Map(leastFirst.map((h) => [h.device, h.here?.headroom]));
+  const headrooms = new Map(askedHeadrooms(counted.lines, result).map((h) => [h.device, h]));
+  const leastHeadroom = leastOf(headroomOfRuns(runs, key).find((h) => h.worst));
   const checks = treeCheckResults(result);
-  const least = leastByTransistor(counted.lines, checks);
 
   function headroomFor(transistor: string): TransistorHeadroom | undefined {
-    if (!headrooms.has(transistor)) return undefined;
-    const headroom = headrooms.get(transistor);
-    if (headroom === undefined) {
+    const asked = headrooms.get(transistor);
+    if (!asked) return undefined;
+    const { here, least, isShort } = asked;
+    if (!here) {
       const [vds, vdsat] = ['vds', 'vdsat'].map((q) => valueFor(`${transistor}.${q}`));
       return {
         value: vds && 'html' in vds ? (vdsat && !('html' in vdsat) ? vdsat : undefined) : vds,
       };
     }
-    const asked = least.get(transistor) ?? 0;
     return {
-      value: { html: escapeHtml(millivoltText(headroom)) },
-      ...(headroom < asked ? { shortOfHtml: escapeHtml(millivoltText(asked)) } : {}),
+      value: { html: escapeHtml(millivoltText(here.headroom)) },
+      ...(isShort ? { shortOfHtml: escapeHtml(millivoltText(least)) } : {}),
     };
   }
 
@@ -321,7 +321,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     const transistor = name.replace(/\[\d+\]$/, '');
     const check = checks.get(`${transistor}${PATH_SEP}${REGION_CHECK_ID}`);
     const is = check?.region;
-    const margin = is === 'saturation' ? headrooms.get(transistor) : check?.margin;
+    const margin = is === 'saturation' ? headrooms.get(transistor)?.here?.headroom : check?.margin;
     const shortOfHtml = headroomFor(transistor)?.shortOfHtml;
     // The design at another condition has the numbers of the check only.
     const point = reportOf(transistor)?.point;
@@ -333,6 +333,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
         region: {
           is,
           ...(Number.isFinite(margin) ? { margin } : {}),
+          isOutside: check.status === 'fail',
           ...(shortOfHtml === undefined ? {} : { shortOfHtml }),
         },
       }),
@@ -440,27 +441,6 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     },
     leastHeadroom,
   };
-}
-
-/** The least headroom that a sheet and its blocks ask of each transistor, by its path [V]. */
-function leastByTransistor(
-  sheet: CountedFile['lines'],
-  checks: ReadonlyMap<string, CheckResult>,
-  path = '',
-): Map<string, number> {
-  const least = new Map<string, number>();
-  const ask = (transistor: string, v: number): void =>
-    void least.set(transistor, Math.max(v, least.get(transistor) ?? v));
-  for (const h of leastHeadroomsOf(sheet)) {
-    const limit = checks.get(path + h.id)?.rhsValue;
-    if (Number.isFinite(limit))
-      for (const { device } of coveredBy(sheet, h, path)) ask(device, limit!);
-  }
-  for (const { name, doc } of sheet.blocks)
-    if (doc)
-      for (const [transistor, v] of leastByTransistor(doc, checks, path + name + PATH_SEP))
-        ask(transistor, v);
-  return least;
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

@@ -120,11 +120,13 @@ function transistorWords(b: TransistorBox): Words {
   if (vdsat === undefined) return { name, note: 'V_DSAT not in table' };
   const inside = (by: number): Words => ({ name, note: `triode, ${millivoltText(by)} inside` });
   if (!region) return vds < vdsat ? inside(vdsat - vds) : { name };
-  const { is, margin, shortOfHtml } = region;
+  const { is, margin, isOutside, shortOfHtml } = region;
   if (margin === undefined) return { name, isWaiting: true };
+  // Exactly at the edge of its region, a transistor passes, though the margin can round to less than 0.
+  const left = isOutside ? margin : Math.max(0, margin);
   if (is === 'saturation')
-    return { name, value: millivoltText(margin), isFail: margin < 0 || shortOfHtml !== undefined };
-  if (margin >= 0) return inside(margin);
+    return { name, value: millivoltText(left), isFail: isOutside || shortOfHtml !== undefined };
+  if (!isOutside) return inside(left);
   return { name, note: `${millivoltText(-margin)} outside triode`, isFail: true };
 }
 
@@ -316,7 +318,7 @@ function placed(picture: VoltagePicture, width: number, measure: Measure): Place
       boxes: isRoomy.map(({ box, rect, filled, text }) => ({
         box,
         ...rect,
-        isFail: isOutside(box),
+        isFail: isFailed(box),
         ...(filled ? { filled } : {}),
         ...missingOf(box, rect, yOf),
         text: { ...(text ?? texts.get(box)!), ...marksOf(box) },
@@ -337,10 +339,9 @@ const marksOf = (b: VoltageBox): Pick<PlacedText, 'isWaiting' | 'isFail'> => {
 };
 /** Whether a box takes the colour of a failure. A headroom that is only less than the sheet asks for has
  *  the colour in its number. */
-const isOutside = (b: VoltageBox): boolean => {
+const isFailed = (b: VoltageBox): boolean => {
   if (b.kind === 'unknown') return false;
-  const margin = b.kind === 'transistor' ? b.saturation?.region?.margin : undefined;
-  return b.upper < b.lower || (margin !== undefined && margin < 0);
+  return b.upper < b.lower || (b.kind === 'transistor' && !!b.saturation?.region?.isOutside);
 };
 
 /** The voltages at the ends of the scale. A branch whose upper or lower voltage is not known goes to the
@@ -402,7 +403,7 @@ function filledOf(b: VoltageBox, rect: Rect, yOf: (v: number) => number): Rect |
 function missingOf(b: VoltageBox, rect: Rect, yOf: (v: number) => number): { missing?: Rect } {
   if (b.kind !== 'transistor' || b.saturation?.region?.is !== 'saturation') return {};
   const { vdsat, region } = b.saturation;
-  if (vdsat === undefined || region.margin === undefined || region.margin >= 0) return {};
+  if (vdsat === undefined || region.margin === undefined || !region.isOutside) return {};
   const h = Math.max(LEAST_DOTS, yOf(0) - yOf(-region.margin));
   const y = b.isSourceUp ? rect.y + rect.h : rect.y - h;
   return { missing: { x: rect.x, y, w: rect.w, h } };

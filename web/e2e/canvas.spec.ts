@@ -108,6 +108,18 @@ test('each transistor shows the number that is picked, in red without enough hea
   await expect(missed).toHaveText([/^\d+\smV$/]);
 });
 
+test('a part with a value to correct is red', async ({ page }) => {
+  const { design, part, type } = await openCanvas(page, COMPLETE);
+  const wrong = design.locator('[data-is-wrong]');
+  await expect(wrong).toHaveCount(0);
+  await part('M6').click();
+  await type('L of M6', '2*');
+  await expect(wrong).toHaveAttribute('data-part', 'M6');
+  await expect(part('M6').locator('title')).toHaveText(/^Expected expression after \*\./);
+  await type('L of M6', '1 µ');
+  await expect(wrong).toHaveCount(0);
+});
+
 test('a link to an empty field opens its row under the drawing', async ({ page }) => {
   const { line, field, shownRows } = await openCanvas(page, OTA);
   await line.getByRole('button', { name: 'V(vinn)' }).click();
