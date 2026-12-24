@@ -286,6 +286,8 @@ const IN_LINES: {
     // The designer states every value of the file, so none of them is assumed.
     owner: (role) => ({ role, class: 'independent' }),
     value: (value) => (typeof value === 'string' ? new Counted({ expr: said(value) }) : { value }),
+    // A sweep runs between `min` and `max`. The search and the feasible range read `range`.
+    range: (range) => ({ range, ...range }),
     operatingRange: APART,
   },
   transistor: {

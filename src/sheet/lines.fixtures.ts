@@ -1,8 +1,51 @@
 // What the tests of the engine read through the transistor lines (lines.ts), as a document again.
 
 import { cornerCheckDoc, cornerCheckShape, type SizedHardware } from './coverage';
-import { linesOf, writtenOf } from './lines';
-import type { SheetDoc } from './types';
+import {
+  givensOf,
+  isLine,
+  linesOf,
+  mapMembers,
+  membersOf,
+  ownLine,
+  type LinedSheet,
+  type Member,
+  type Statement,
+  type TransistorLine,
+} from './lines';
+import type { SheetBlock, SheetDoc } from './types';
+
+/** The document that says what the lines say, as a file writes it: each line as the sheet's givens or as
+ *  its block again. It states each diode connection, also one the nodes make. It leaves out the ceiling
+ *  check of a line (isCeilingCheck). */
+export function writtenOf(at: LinedSheet | TransistorLine): SheetDoc {
+  if (isLine(at)) {
+    const small = at.block?.doc as SheetDoc;
+    return { ...small, params: [...at.entries], givens: givensOf(at), checks: [] };
+  }
+  const { transistors: _transistors, blocks: _blocks, ...rest } = at;
+  const own = ownLine(at);
+  const blocks = membersOf(at).map(writtenBlock);
+  return {
+    ...rest,
+    ...(own ? { givens: givensOf(own) } : {}),
+    ...(blocks.length ? { blocks } : {}),
+  };
+}
+
+function writtenBlock(member: Member): SheetBlock {
+  if (isLine(member)) {
+    const { device, channel, block } = member;
+    return {
+      ...(block as SheetBlock),
+      ...(device !== undefined ? { device } : {}),
+      ...(channel !== undefined ? { channel } : {}),
+      doc: writtenOf(member),
+    };
+  }
+  const { at: _at, doc, ...rest } = member;
+  return { ...rest, ...(doc ? { doc: writtenOf(doc) } : {}) };
+}
 
 /** A document as the engine reads it: each diode connection that its nodes make is stated. */
 export const asRead = (doc: SheetDoc): SheetDoc => writtenOf(linesOf(doc));
@@ -33,3 +76,19 @@ export function heldDocument(
 
 /** The shape of the document that a corner check of `doc` evaluates, before any design exists. */
 export const heldShape = (doc: SheetDoc): SheetDoc => writtenOf(cornerCheckShape(linesOf(doc)));
+
+/** The sheet with each named transistor as a sheet file gives it: it states its quantities in the names
+ *  of the sheet, and it keeps nothing of a small sheet. A sheet file has no axis-sign selectors. */
+export function inSheetNames(lines: LinedSheet): LinedSheet {
+  const params = lines.params.map(({ convention: _, ...p }) => p);
+  return mapMembers({ ...lines, params }, (member) => {
+    if (!isLine(member)) return member.doc ? { ...member, doc: inSheetNames(member.doc) } : member;
+    const { block: _, params: __, ...line } = member;
+    const states = Object.fromEntries(
+      Object.entries(line.states).flatMap(([q, s]): [string, Statement][] =>
+        s ? [[q, { expr: s.expr, written: s.expr }]] : [],
+      ),
+    );
+    return { ...line, entries: [], states };
+  });
+}

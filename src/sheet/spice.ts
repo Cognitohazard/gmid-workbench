@@ -21,7 +21,7 @@ import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
 import { flatCircuit, prefixAt, type FlatSheet } from './flat';
 import { valueIn } from './forms';
-import { formatOf, linesOf } from './lines';
+import { asLines, formatOf, type LinedSheet } from './lines';
 import { treeOf, type Level } from './structure';
 import type { DesignVerdict } from './states';
 import { spiceProcessCard, spiceProcessOf, type SpiceProcess } from './spiceprocess';
@@ -156,7 +156,7 @@ const finite = (r: Record<string, number> | undefined): Record<string, number> =
 
 /** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
  *  no wiring, or its wiring gave the run nothing to write. */
-function whyNoCircuit(doc: SheetDoc): string {
+function whyNoCircuit(doc: LinedSheet): string {
   if (formatOf(doc) !== 2)
     return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
   return doc.nodes === 'none'
@@ -165,10 +165,11 @@ function whyNoCircuit(doc: SheetDoc): string {
 }
 
 /**
- * The sized netlist of `doc` — the document the run evaluated, with every `ref` resolved (pass
+ * The sized netlist of `from` — the sheet the run evaluated, with every `ref` resolved (pass
  * what `resolveSheetRefs` returns, bound the way the run was) — read from its result `res`.
  */
-export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
+export function sizedNetlist(from: SheetDoc | LinedSheet, res: SheetResult): SizedNetlist {
+  const doc = asLines(from);
   const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
   const params = finite(Object.fromEntries(doc.params.map((p) => [p.name, res.values[p.name]])));
   const figures: NetlistFigure[] = [
@@ -214,7 +215,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     }
   };
   enroll({ ...res, provides: {} }, '');
-  const flat = flatCircuit(treeOf(linesOf(doc)).levels.values());
+  const flat = flatCircuit(treeOf(doc).levels.values());
   const boundTo = (at: Level | undefined): string | undefined =>
     at && (at.member?.device ?? boundTo(at.parent));
 

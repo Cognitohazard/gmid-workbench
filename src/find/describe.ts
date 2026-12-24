@@ -23,6 +23,7 @@ import {
   upperFirst,
   type CheckMargin,
   type Line,
+  type LinedSheet,
   type SheetDoc,
   type SheetVar,
 } from '../sheet';
@@ -40,7 +41,7 @@ import {
 /** What the words of a result name their items from. */
 export interface FindWords {
   /** The sheet the lengths were found for. */
-  readonly doc: SheetDoc;
+  readonly doc: SheetDoc | LinedSheet;
   /** The checked conditions: a place names its condition where there is more than one. */
   readonly keys: readonly ConditionKey[];
   /** The device whose conditions name the place (conditionWords). */

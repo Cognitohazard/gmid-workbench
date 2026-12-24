@@ -31,10 +31,11 @@ import type {
   SheetVar,
 } from './types';
 import type { DeviceResolver } from './circuit';
-import { evaluateSheet } from './eval';
+import { evaluateLines } from './eval';
 import type { Settings } from './settings';
 import { validateSheet } from './validate';
-import { resolvedSheet, type SheetRefIndex } from './resolve';
+import { asLines, membersOf, type LinedSheet } from './lines';
+import { openedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
 import { incompleteReason, outsideMessage, quantityText } from './describe';
@@ -88,7 +89,7 @@ interface Selected {
  * explicit request: a solved param's authored value is never read — the engine searches its
  * range — so perturbing it measures nothing about the design.
  */
-function select(doc: SheetDoc, names?: readonly string[]): Selected[] {
+function select(doc: LinedSheet, names?: readonly string[]): Selected[] {
   if (!names) return choiceKnobs(doc).map((p) => ({ name: p.name, param: p }));
   return names.map((name) => {
     const p = doc.params.find((q) => q.name === name);
@@ -130,7 +131,7 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
  * readout, never part of a reactive evaluation.
  *
  * Refs are materialized and the doc validated ONCE — the tree is constant across the probes,
- * only a value moves — and the probes then go through `evaluateSheet`, the same entrypoint the
+ * only a value moves — and the probes then go through `evaluateLines`, the same evaluation the
  * verdict uses. Differences are taken on RAW margins (see CheckResult.rawMargin): the snapped
  * margin reads exactly 0 for a check parked on its own boundary, which would report zero slope
  * for a check that is in fact moving. Relative margins are deliberately NOT differentiated —
@@ -144,12 +145,12 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
  * a caller can hand this the id it already has.
  */
 export function sheetSensitivities(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: SensitivityOptions = {},
 ): SheetSensitivity[] {
-  const r = resolvedSheet(doc, opts.refs);
+  const r = openedSheet(doc, opts.refs);
   const picked = select(r.doc, opts.params);
   /** An entry with no numbers and the reason there are none — the ONE shape every unprobeable
    *  knob takes, whether the sheet, the knob, or one probe is what could not be done. */
@@ -181,7 +182,7 @@ export function sheetSensitivities(
   const onPoint = end !== undefined && rangePoints(r.doc).some((pt) => pt.name === end);
   const probeDoc = onPoint ? r.doc : withoutRange(r.doc);
   const at = (over: Record<string, number>): SheetResult =>
-    evaluateSheet(withParams(probeDoc, over), table, resolveDevice, {
+    evaluateLines(withParams(probeDoc, over), table, resolveDevice, {
       settings: opts.settings,
       ...(onPoint ? { rangePoint: end } : {}),
     });
@@ -359,12 +360,16 @@ function relative(
 
 /** The named results of a sheet, in the order it writes them: its equations, its solved params,
  *  then each composed block's provided values as the parent reads them (`amp__gain`). */
-export function namedResults(doc: SheetDoc, base: SheetResult): { name: string; unit?: string }[] {
+export function namedResults(
+  from: SheetDoc | LinedSheet,
+  base: SheetResult,
+): { name: string; unit?: string }[] {
+  const doc = asLines(from);
   const out: { name: string; unit?: string }[] = [];
   for (const e of doc.equations ?? []) out.push({ name: e.name, unit: e.unit });
   for (const p of doc.params) if (engineSolved(p)) out.push({ name: p.name, unit: p.unit });
   const seen = new Set(out.map((o) => o.name));
-  for (const b of doc.blocks ?? [])
+  for (const b of membersOf(doc))
     for (const key of Object.keys(base.values))
       if (key.startsWith(`${b.name}__`) && !seen.has(key)) {
         seen.add(key);

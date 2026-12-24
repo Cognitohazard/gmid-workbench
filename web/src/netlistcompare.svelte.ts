@@ -11,6 +11,7 @@ import {
   type CircuitQuestion,
   type Comparison,
   type NetlistDevice,
+  type LinedSheet,
   type SheetDoc,
   type SpiceCircuit,
   type SizedNetlist,
@@ -21,7 +22,7 @@ import {
 /** The sheet as the comparison reads it. */
 export interface SheetSide {
   readonly title: string;
-  readonly doc: SheetDoc;
+  readonly doc: SheetDoc | LinedSheet;
   readonly net: SizedNetlist;
   /** The table that a device is sized on, by the name of its device. */
   readonly table: (d: NetlistDevice) => string | undefined;

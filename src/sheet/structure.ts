@@ -48,10 +48,10 @@ import {
   type SheetVar,
 } from './types';
 import {
+  asLines,
   assignments,
   belowOf,
   isLine,
-  linesOf,
   passedTo,
   placeOf,
   restated,
@@ -62,7 +62,7 @@ import {
   type Member,
   type TransistorLine,
 } from './lines';
-import { resolvedSheet, type SheetRefIndex } from './resolve';
+import { openedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement } from './currents';
 import { flatCircuit, nodesIn, prefixAt, statesWiring, wireAt, type FlatElement } from './flat';
 import { formsOf, givenPlace, signsOf } from './forms';
@@ -1307,9 +1307,12 @@ function suggestions(
  * a block left unresolved contributes nothing, and names read into it resolve to nothing. Pure:
  * reads the document, returns a report.
  */
-export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): StructureReport {
+export function analyzeStructure(
+  doc: SheetDoc | LinedSheet,
+  opts: StructureOptions = {},
+): StructureReport {
   const { refs, givensAt, ...rest } = opts;
-  const resolved = linesOf(resolvedSheet(doc, refs).doc);
+  const resolved = openedSheet(doc, refs).doc;
   const b = build(levelsOf(resolved), {
     ...rest,
     ...(givensAt ? { lineAt: (path, line) => restated(line, (g) => givensAt(path, g)) } : {}),
@@ -1602,9 +1605,9 @@ const SEARCH_SETS = new WeakMap<CircuitGraph, string[][]>();
 
 /** searchSets of a document alone, under `assume`: no table gives its transistors any column. */
 export const searchOrder = (
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   assume: readonly StructureAssumption[] = [],
-): readonly (readonly string[])[] => searchSets(circuitGraph(linesOf(doc), { assume }));
+): readonly (readonly string[])[] => searchSets(circuitGraph(asLines(doc), { assume }));
 
 /** Solved params that are found together. */
 export interface SearchStep {

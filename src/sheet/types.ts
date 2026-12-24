@@ -904,13 +904,21 @@ function typedAt<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   return { ...rest, params, ...(order.length ? { findOrder: order } : {}) } as D;
 }
 
+/** What a sheet and the sheets of its blocks set, in a document as in its lines (LinedSheet). */
+interface ValueTree extends Pick<SheetDoc, 'params' | 'findOrder'> {
+  readonly blocks?: readonly ValueBlock[];
+}
+interface ValueBlock extends Pick<SheetBlock, 'params'> {
+  readonly doc?: ValueTree;
+}
+
 /**
- * The document as it is evaluated: each choice given to the search, on this sheet and in its blocks,
+ * The sheet as it is evaluated: each choice given to the search, on this sheet and in its blocks,
  * at the value found for it, and at no number where none was found (see `not-found` in states.ts).
  * A choice a parent sets is the parent's, so nothing is found for it there. Applying it twice changes
- * nothing. The document is returned as it is where no choice is given to the search.
+ * nothing. The sheet is returned as it is where no choice is given to the search.
  */
-export function withFound(doc: SheetDoc): SheetDoc {
+export function withFound<D extends ValueTree>(doc: D): D {
   const list: unknown = doc.params;
   if (!Array.isArray(list)) return doc;
   let changed = false;
@@ -922,8 +930,8 @@ export function withFound(doc: SheetDoc): SheetDoc {
     return { ...p, value };
   });
   const blocks = Array.isArray(doc.blocks)
-    ? doc.blocks.map((b) => {
-        if (!isObject(b) || !b.doc) return b;
+    ? doc.blocks.map((b: ValueBlock) => {
+        if (!b?.doc) return b;
         const own = b.doc.params;
         const set = Array.isArray(own)
           ? own.filter((p) => isObject(p) && finds(p) && blockOverride(b, p.name) !== undefined)
@@ -968,7 +976,7 @@ export function sweepable(
  * not a param the engine solves — a solved param's value is the engine's answer whatever the
  * parent writes. Undefined where there is none.
  */
-export function blockOverride(block: SheetBlock, name: string): string | undefined {
+export function blockOverride(block: ValueBlock, name: string): string | undefined {
   const over = block.params;
   if (!over || !Object.prototype.hasOwnProperty.call(over, name)) return undefined;
   const src: unknown = over[name];
@@ -982,7 +990,7 @@ export function blockOverride(block: SheetBlock, name: string): string | undefin
  *  through it can never disagree about which params are in play. Not filtered by `sweepable`:
  *  a knob with no authored range is still a choice, and only a caller that needs a slider
  *  range (a sweep, a scan) adds that filter. */
-export function choiceKnobs(doc: SheetDoc): SheetVar[] {
+export function choiceKnobs(doc: Pick<SheetDoc, 'params'>): SheetVar[] {
   return doc.params.filter((p) => p.role === 'choice' && !engineSolved(p));
 }
 

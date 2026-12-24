@@ -34,6 +34,7 @@ import {
   type FindResult,
   type InputRange,
   type LengthsSearch,
+  type LinedSheet,
   type PointTableErrors,
   type ReadBetween,
   type Settings,
@@ -49,7 +50,7 @@ import {
 /** A job at every condition of a run. */
 interface RunJob<K> {
   kind: K;
-  doc: SheetDoc;
+  doc: SheetDoc | LinedSheet;
   keys: ConditionKey[];
   base?: ConditionKey;
   settings: Settings;
@@ -92,7 +93,7 @@ export type SheetJob =
   | RunJob<'place'>
   | {
       kind: 'sweep';
-      doc: SheetDoc;
+      doc: SheetDoc | LinedSheet;
       param: string;
       at: ConditionKey;
       base?: ConditionKey;
@@ -103,15 +104,15 @@ export type SheetJob =
     }
   | {
       kind: 'sens';
-      doc: SheetDoc;
+      doc: SheetDoc | LinedSheet;
       at: ConditionKey;
       check?: string;
       settings: Settings;
     }
-  | { kind: 'props'; doc: SheetDoc; at: ConditionKey; settings: Settings }
+  | { kind: 'props'; doc: SheetDoc | LinedSheet; at: ConditionKey; settings: Settings }
   | {
       kind: 'errors';
-      doc: SheetDoc;
+      doc: SheetDoc | LinedSheet;
       at: ConditionKey;
       base: ConditionKey;
       points: 'centre' | 'ends';
@@ -119,7 +120,7 @@ export type SheetJob =
     }
   | {
       kind: 'errordevice';
-      doc: SheetDoc;
+      doc: SheetDoc | LinedSheet;
       at: ConditionKey;
       base: ConditionKey;
       /** The errors of the point, with the one asked about. */
@@ -129,7 +130,7 @@ export type SheetJob =
     }
   | {
       kind: 'inputrange';
-      doc: SheetDoc;
+      doc: SheetDoc | LinedSheet;
       at: ConditionKey;
       base: ConditionKey;
       settings: Settings;

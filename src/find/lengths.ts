@@ -3,7 +3,13 @@
 
 import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
-import { finds, type RunOptions, type SheetDoc, type SheetRefIndex } from '../sheet';
+import {
+  finds,
+  type LinedSheet,
+  type RunOptions,
+  type SheetDoc,
+  type SheetRefIndex,
+} from '../sheet';
 import { findOrderOf, foundFor } from './inputs';
 import { middleOf, placeFor, type FindRange } from './places';
 import { Readings } from './readings';
@@ -85,7 +91,7 @@ export interface LengthsSearch {
  * written on the sheet (withFindResult). Pure; never throws.
  */
 export function searchLengths(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   keys: readonly ConditionKey[],
   deviceOf: DeviceLookup,
