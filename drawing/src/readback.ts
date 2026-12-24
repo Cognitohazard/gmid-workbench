@@ -6,8 +6,17 @@
 import type { Drawing } from '.';
 import { grouped } from './matched';
 import { GROUND, terminalsIn, type Circuit, type Part } from './parts';
-import type { Rail } from './route';
-import { extentOf, longOf, nameBox, terminalsOf, textsOf, type PlacedPart } from './symbols';
+import type { Point, Rail } from './route';
+import {
+  after,
+  extentOf,
+  isTied,
+  longOf,
+  nameBox,
+  terminalsOf,
+  textsOf,
+  type PlacedPart,
+} from './symbols';
 
 /** The terminals that one node joins, such as `M1.d`, and the names that the drawing shows on it. The two
  *  ends of a resistor or a capacitor have one name, because its symbol does not tell them apart. */
@@ -17,6 +26,7 @@ export interface ReadNode {
 }
 
 interface Segment {
+  readonly node: string;
   readonly x1: number;
   readonly y1: number;
   readonly x2: number;
@@ -32,8 +42,29 @@ const endsAt = (s: Segment, x: number, y: number): boolean =>
 
 const segmentsOf = (d: Drawing): Segment[] => [
   ...d.lines,
-  ...d.rails.map((r) => ({ x1: r.x1, y1: r.y, x2: r.x2, y2: r.y })),
+  ...d.rails.map((r) => ({ node: r.node, x1: r.x1, y1: r.y, x2: r.x2, y2: r.y })),
 ];
+
+/** The point right after each loose end: after a terminal without a line, and after the inner end of a short
+ *  line at an edge. */
+function afterLoose(d: Drawing, segments: readonly Segment[]): (Point & { node: string })[] {
+  const pins = d.parts.flatMap((p) => terminalsOf(p).map((t) => ({ ...t, after: after(p, t) })));
+  const free = pins
+    .filter((t) => !segments.some((s) => over(s, t.x, t.y)))
+    .map(({ node, after: [x, y] }) => ({ node, x, y }));
+  const met = [...pins, ...d.ports];
+  const short = d.lines.flatMap((s) => {
+    const [dx, dy] = [Math.sign(s.x2 - s.x1), Math.sign(s.y2 - s.y1)];
+    return [
+      { x: s.x1, y: s.y1, dx: -dx, dy: -dy },
+      { x: s.x2, y: s.y2, dx, dy },
+    ]
+      .filter(({ x, y }) => !segments.some((o) => o !== s && over(o, x, y)))
+      .filter(({ x, y }) => !met.some((p) => p.x === x && p.y === y))
+      .map((e) => ({ node: s.node, x: e.x + e.dx, y: e.y + e.dy }));
+  });
+  return [...free, ...short];
+}
 
 /** Whether the symbol of a part leaves its two ends alike. The symbol of a transistor of an unknown type
  *  has no arrow. */
@@ -132,6 +163,18 @@ const clearOf = (p: PlacedPart): readonly [number, number] => {
   return p.shape ? [w, h] : p.turned ? [w, 1] : [1, h];
 };
 
+/** Whether a line runs level through a whole symbol, over its gate. A reader takes it for the line of that
+ *  gate, so `readBack` joins the two. A tied body shows as a line of its own there, so nothing may cross it. */
+const passesGate = (s: Segment, { part, x, y, turned }: PlacedPart): boolean =>
+  'gate' in part &&
+  part.gate !== undefined &&
+  !turned &&
+  !isTied(part) &&
+  s.y1 === y &&
+  s.y2 === y &&
+  Math.min(s.x1, s.x2) <= x - 2 &&
+  Math.max(s.x1, s.x2) >= x + 2;
+
 /** What a reader could take wrongly or not see, one line for each place. */
 function unclear(d: Drawing): string[] {
   const out: string[] = [];
@@ -156,7 +199,7 @@ function unclear(d: Drawing): string[] {
         Math.min(s.x1, s.x2) < x + w &&
         Math.max(s.y1, s.y2) > y - h &&
         Math.min(s.y1, s.y2) < y + h;
-      if (inside) out.push(`line through ${part.name}`);
+      if (inside && !passesGate(s, p)) out.push(`line through ${part.name}`);
     }
   }
   const crossed = new Set<string>();
@@ -190,8 +233,9 @@ interface Area {
   readonly y2: number;
 }
 
-/** The names that stand on another name, on a part or on the line of another node. A letter is one step
- *  high. */
+/** What stands too close: a name on another name, on a part or on the line of another node, and a loose end
+ *  right before the line of another node, which seems to join it. A letter is one step high. Where the
+ *  designer sets the places, a drawing can have some of these. */
 export function touching(d: Drawing): string[] {
   const nodes = [
     ...d.names.map((n) => ({ ...n, room: 0 })),
@@ -212,9 +256,15 @@ export function touching(d: Drawing): string[] {
     // The name of a box stands inside it.
     if (p.shape) return [];
     const { x1, x2 } = nameBox(p);
+    const own = { name: p.part.name, x1, x2 };
+    const lines = textsOf(p.part).length;
+    if (p.through) {
+      const over = { ...own, y1: p.y - 1.45, y2: p.y - 0.45 };
+      return lines === 1 ? [over] : [over, { ...own, y1: p.y + 0.4, y2: p.y - 0.5 + lines }];
+    }
     const y = p.turned ? p.y - 2 : p.y;
-    const half = p.turned ? 0.5 : [0.5, 1.2, 1.9][textsOf(p.part).length - 1];
-    return [{ name: p.part.name, x1, x2, y1: y - half, y2: y + half }];
+    const half = p.turned ? 0.5 : [0.5, 1.2, 1.9][lines - 1];
+    return [{ ...own, y1: y - half, y2: y + half }];
   });
   const bodies = d.parts.map(({ part, x, y, side, turned, shape }): Area => {
     const name = `the body of ${part.name}`;
@@ -230,15 +280,21 @@ export function touching(d: Drawing): string[] {
     const [x1, x2] = [Math.min(l.x1, l.x2), Math.max(l.x1, l.x2)];
     return { name: l.node, x1, x2, y1: Math.min(l.y1, l.y2), y2: Math.max(l.y1, l.y2) };
   });
-  const over = (a: Area, b: Area): boolean =>
+  const meets = (a: Area, b: Area): boolean =>
     a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
   const all = [...nodes, ...names];
-  return all.flatMap((a, i) => {
+  const covered = all.flatMap((a, i) => {
     const others = lines.filter((l) => i >= nodes.length || l.name !== a.name);
     return [...all.slice(i + 1), ...bodies, ...others]
-      .filter((b) => over(a, b))
+      .filter((b) => meets(a, b))
       .map((b) => `${a.name} on ${b.name}`);
   });
+  const segments = segmentsOf(d);
+  const joined = afterLoose(d, segments).flatMap(({ node, x, y }) => {
+    const next = segments.find((s) => s.node !== node && over(s, x, y));
+    return next ? [`${node} ends at a line of ${next.node}`] : [];
+  });
+  return [...covered, ...joined];
 }
 
 /** The nodes that the drawing lets a reader take for the body of each transistor: the one that it states.

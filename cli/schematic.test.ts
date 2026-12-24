@@ -1,5 +1,6 @@
 // The schematic of a netlist, and the report beside it.
 
+import type { Style } from '@gmid/circuit-drawing';
 import { describe, expect, it } from 'vitest';
 import { schematicOf } from './schematic';
 
@@ -41,6 +42,28 @@ describe('the schematic of a netlist', () => {
     const text = `${OTA}\n.subckt buffer in out vdd vss ib\nX1 in out out vdd vss ib ota\n.ends`;
     expect(schematicOf(text).svg).toContain('<g data-part="X1.M1">');
     expect(schematicOf(text, { circuit: 'ota' }).svg).toContain('<g data-part="M1">');
+  });
+
+  it('has the style that the caller asks for', () => {
+    const mirrored = `current-mirror amplifier with two more outputs
+M1 a inp t 0 nch
+M2 b inn t 0 nch
+M3 a a vdd vdd pch
+M4 b b vdd vdd pch
+M5 g a vdd vdd pch
+M6 c b vdd vdd pch
+M7 c c 0 0 nch
+M8 g c 0 0 nch
+M9 low c 0 0 nch
+MT t ib 0 0 nch
+M0 ib ib 0 0 nch
+MP out g vdd vdd pch
+R1 out 0 1k`;
+    const drawn = (style: Style): string => schematicOf(mirrored, { style }).svg!;
+    const both = drawn({ symmetry: true, gateLines: true });
+    expect(schematicOf(mirrored).svg).toBe(both);
+    expect(drawn({ symmetry: false })).not.toBe(both);
+    expect(drawn({ gateLines: false })).not.toBe(both);
   });
 
   it('is missing where the caller names a circuit or a model that the netlist does not have', () => {

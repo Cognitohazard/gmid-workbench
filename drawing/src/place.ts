@@ -299,8 +299,8 @@ export interface Layouts {
   readonly wider: (layout: Layout, tight: readonly Tight[]) => Layout;
 }
 
-export function layoutsOf(circuit: CircuitToDraw): Layouts {
-  const p = prepare(circuit);
+export function layoutsOf(circuit: CircuitToDraw, symmetry: boolean): Layouts {
+  const p = prepare(circuit, symmetry);
   const orders = ordersOf(p);
   const layOutAll = (all: readonly Order[]): Layout[] => all.map((order) => layOut(p, { order }));
   return {

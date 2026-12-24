@@ -104,6 +104,8 @@ The command prints a report as JSON:
 
 - `--circuit ota` draws the circuit `ota`. Without it, the command takes the circuit with the most transistors that no other circuit calls.
 - `--nmos modn` and `--pmos modp` give the channel type of a model. You can repeat them. A `.model` line in the netlist wins over them.
+- `--no-symmetry` lets the matched transistors of an amplifier stand off its axis where that makes the lines shorter. Without the option, they stand on both sides of the input pair.
+- `--no-gate-lines` keeps every line off the transistors. Without the option, one straight line joins the gates of a row and runs through the transistors between them.
 
 A call of a subcircuit that the netlist does not define is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the netlist, and `--circuit` draws that circuit.
 

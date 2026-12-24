@@ -2,9 +2,32 @@
 // of one node meet. A search on a grid finds each line (board.ts). A node whose line finds no way, or a
 // very long one, is shown by its name in each place. Pure; zero DOM.
 
-import { board, crosses, inside, lay, open, search, toll, write, COST, type Edge } from './board';
+import {
+  board,
+  crosses,
+  inside,
+  isText,
+  lay,
+  open,
+  search,
+  toll,
+  write,
+  COST,
+  type Edge,
+  type Price,
+} from './board';
 import type { KeptPort } from './keep';
-import { bodyOf, longOf, nameBox, terminalsOf, type Pin, type PlacedPart } from './symbols';
+import {
+  after,
+  REACH,
+  bodyOf,
+  isTied,
+  longOf,
+  nameBox,
+  terminalsOf,
+  type Pin,
+  type PlacedPart,
+} from './symbols';
 
 export interface Point {
   readonly x: number;
@@ -47,6 +70,8 @@ export interface Tight {
 }
 
 export interface Routed {
+  /** The parts, each with whether the line of its gate runs through it. */
+  readonly parts: readonly PlacedPart[];
   readonly lines: readonly Line[];
   readonly dots: readonly Dot[];
   readonly ports: readonly PortEnd[];
@@ -76,8 +101,9 @@ export interface ToRoute {
   readonly byName: ReadonlySet<string>;
   /** The places of ports that the designer has set. */
   readonly keptPorts?: ReadonlyMap<string, KeptPort>;
-  /** What it costs to pass over the line of another node. */
-  readonly crossing: number;
+  /** Whether one straight line joins the gates of a node in one row, through the symbols between them. */
+  readonly gateLines: boolean;
+  readonly price: Price;
   /** How many times each node may look for a better way once the lines of the others are there. */
   readonly again: number;
   /** A cost from which on the lines are of no use, because better ones are known. */
@@ -107,7 +133,7 @@ type Group = Set<number>;
 /** The lines for the places, or nothing where they cost `under` or more. */
 export function route(input: ToRoute): Routed | undefined {
   const { left, top, supplies, grounds, ports, byName } = input;
-  const b = board(input.width, input.height, input.crossing);
+  const b = board(input.width, input.height, input.price);
   const { width, height, xOf, yOf, across, down } = b;
   const parts = input.parts.map((p) => ({ ...p, x: p.x - left, y: p.y - top }));
   const nodes = ['', ...new Set(parts.flatMap(terminalsOf).map((t) => t.node))];
@@ -118,6 +144,11 @@ export function route(input: ToRoute): Routed | undefined {
   const endLong = (w: string): number => Math.ceil(longOf(w, input.rooms?.[w]));
 
   const pins = new Map<number, Pin[]>();
+  /** The points of the gates of each node, and the node whose gate line may use a point of a symbol. */
+  const gates = new Map<number, number[]>();
+  const symbol = new Map<number, number>();
+  /** The point right after each terminal. */
+  const next = new Map<number, number>();
   const lines: Line[] = [];
   const rails: Rail[] = [];
   /** Where the name of each short bar starts. */
@@ -127,10 +158,21 @@ export function route(input: ToRoute): Routed | undefined {
     for (const [x, y] of bodyOf(p)) if (inside(b, x, y)) b.blocked[at(x, y)] = 1;
     const name = nameBox(p);
     const from = Math.floor(name.x1);
-    for (let y = name.y1; y <= name.y2; y++) write(b, from, y, Math.floor(name.x2) - from + 1, 1);
+    const long = Math.floor(name.x2) - from + 1;
+    for (let y = name.y1; y <= name.y2; y++) write(b, from, y, long, 1);
+    if (input.gateLines && 'gate' in p.part && p.part.gate !== undefined && !isRail(p.part.gate)) {
+      const id = ids.get(p.part.gate)!;
+      gates.set(id, [...(gates.get(id) ?? []), at(p.x + REACH * p.side, p.y)]);
+      for (let x = from; x < from + long; x++)
+        if (inside(b, x, p.y)) b.middle[at(x, p.y)] = at(p.x, p.y);
+      // The symbol shows a tied body as a line from there to the source, which a gate line would meet.
+      if (!isTied(p.part)) for (let x = 1 - REACH; x < REACH; x++) symbol.set(at(p.x + x, p.y), id);
+    }
     for (const t of terminalsOf(p)) {
       const id = ids.get(t.node)!;
       b.pin[at(t.x, t.y)] = id;
+      const [x, y] = after(p, t);
+      if (inside(b, x, y)) next.set(at(t.x, t.y), at(x, y));
       if (t.level || !isRail(t.node)) pins.set(id, [...(pins.get(id) ?? []), t]);
     }
   }
@@ -241,7 +283,7 @@ export function route(input: ToRoute): Routed | undefined {
   }
 
   /** Join the terminals of a node that stand straight under one another, so that a column stays a
-   *  straight line. */
+   *  straight line. Then join its gates that stand side by side in a row. */
   function straight(id: number): void {
     const own: Group[] = [];
     groups.set(id, own);
@@ -257,6 +299,19 @@ export function route(input: ToRoute): Routed | undefined {
         lay(b, id, way);
         for (const c of way) own[own.length - 1].add(c);
       } else own.push(new Set([at(p.x, p.y)]));
+    }
+    const row = [...(gates.get(id) ?? [])].sort((p, q) => p - q);
+    for (const [i, to] of row.entries()) {
+      const from = row[i - 1];
+      if (i === 0 || yOf[from] !== yOf[to]) continue;
+      const way = Array.from({ length: to - from + 1 }, (_, j) => from + j);
+      const free = (c: number): boolean =>
+        (symbol.get(c) === id || open(b, id, c)) && (!across[c] || across[c] === id);
+      if (!way.every(free)) continue;
+      lay(b, id, way);
+      const [group, other] = [from, to].map((c) => own.find((g) => g.has(c))!);
+      for (const c of [...way, ...other]) group.add(c);
+      if (other !== group) own.splice(own.indexOf(other), 1);
     }
   }
 
@@ -290,6 +345,7 @@ export function route(input: ToRoute): Routed | undefined {
         for (const c of g) group.add(c);
       } else own.push(g);
     }
+    loosen(id, id);
     const port = ports.get(node);
     if (!port) return;
     const set = kept.get(id);
@@ -303,7 +359,9 @@ export function route(input: ToRoute): Routed | undefined {
     });
     if (ways.length) {
       const { side, path } = ways.reduce((p, q) => (q.cost < p.cost ? q : p));
+      loosen(id, 0);
       add(path);
+      loosen(id, id);
       endAt(side, path[path.length - 1]);
       return;
     }
@@ -312,12 +370,22 @@ export function route(input: ToRoute): Routed | undefined {
       const out = side === 'left' ? 0 : width - 1;
       const stub = (r: number): number[] =>
         Array.from({ length: STUB + 1 }, (_, i) => at(Math.abs(out - STUB + i), r));
-      const row = rowAt(id, side, set?.row ?? y, (r) =>
-        stub(r).every((c) => open(b, id, c) && !crosses(b, id, c)),
-      );
+      const fits = (r: number): boolean =>
+        stub(r).every((c) => open(b, id, c) && !crosses(b, id, c));
+      // The name over it stands clear of the names of the parts, where a row has room for that.
+      const long = endLong(node);
+      const clear = (r: number): boolean =>
+        Array.from({ length: long + 1 }, (_, i) => at(Math.abs(out - i), r - 1)).every(
+          (c) => !isText(b, c),
+        );
+      const near = set?.row ?? y;
+      const row =
+        (set ? undefined : rowAt(id, side, near, (r) => fits(r) && clear(r))) ??
+        rowAt(id, side, near, fits);
       if (row === undefined) continue;
       own.push(new Set(stub(row)));
       lay(b, id, stub(row));
+      b.loose[at(Math.abs(out - STUB - 1), row)] = id;
       endAt(side, at(out, row));
       return;
     }
@@ -326,6 +394,11 @@ export function route(input: ToRoute): Routed | undefined {
       ends.set(id, { node, x: xOf[c], y: yOf[c], side });
       writePort(id, 1);
     }
+  }
+  /** Mark the point after each terminal of a node that no line has reached, or take the mark away with 0. */
+  function loosen(id: number, mark: number): void {
+    for (const g of groups.get(id)!)
+      for (const c of g.size === 1 ? g : []) if (next.has(c)) b.loose[next.get(c)!] = mark;
   }
   /** Whether a port of a node may stand at a row: far enough from the other ports at that edge. */
   function isFree(id: number, side: Edge, row: number): boolean {
@@ -359,9 +432,10 @@ export function route(input: ToRoute): Routed | undefined {
 
   /** Find the lines of one node again, and keep the new ones where they cost less. */
   function improve(id: number): boolean {
-    const [oldAcross, oldDown, own, end] = [
+    const [oldAcross, oldDown, oldLoose, own, end] = [
       across.slice(),
       down.slice(),
+      b.loose.slice(),
       groups.get(id)!,
       ends.get(id),
     ];
@@ -373,6 +447,7 @@ export function route(input: ToRoute): Routed | undefined {
         if (across[c] === id) across[c] = 0;
         if (down[c] === id) down[c] = 0;
       }
+    for (let c = 0; c < b.loose.length; c++) if (b.loose[c] === id) b.loose[c] = 0;
     straight(id);
     connect(id);
     if (costOf(id) < cost) return true;
@@ -380,6 +455,7 @@ export function route(input: ToRoute): Routed | undefined {
     ends.delete(id);
     across.set(oldAcross);
     down.set(oldDown);
+    b.loose.set(oldLoose);
     groups.set(id, own);
     if (end) ends.set(id, end);
     writePort(id, 1);
@@ -427,6 +503,9 @@ export function route(input: ToRoute): Routed | undefined {
         const [level, upright] = [ways[0] || ways[1], ways[2] || ways[3]];
         cost += ways.filter(Boolean).length / 2;
         if (level && upright) cost += COST.corner;
+        if (level && !upright && ways[0] !== ways[1] && gates.get(id)?.includes(c)) {
+          if (symbol.get(ways[0] ? c + 1 : c - 1) === id) cost += b.price.behind;
+        }
         if (level) cost += toll(b, id, c, true);
         if (upright) cost += toll(b, id, c, false);
       }
@@ -451,7 +530,9 @@ export function route(input: ToRoute): Routed | undefined {
           const [x, y] = [xOf[c], yOf[c]];
           const [right, back, under, over] = arms(id, c);
           const met = [right, back, under, over, terminals.has(c)].filter(Boolean).length;
-          if (met > 2) dots.push({ node, x: x + left, y: y + top });
+          // A line that runs on through a gate joins it as a line that ends there does.
+          const passes = right && back && !under && !over && gates.get(id)?.includes(c);
+          if (met > 2 && !passes) dots.push({ node, x: x + left, y: y + top });
           let to = c;
           if (right && !back) while (arms(id, to)[0]) to++;
           if (to !== c) line(node, x, y, xOf[to], y);
@@ -480,7 +561,24 @@ export function route(input: ToRoute): Routed | undefined {
       measure(node, x, y - 1, side === 'left' ? 1 : -1);
     for (const { node, x, y } of bars) measure(node, x, y, 1);
     for (const { node, x, y, at } of tags) names.push({ node, x: x + left, y: y + top, at });
-    return { lines, dots, ports: out, names, rails, cost, crossings, tight };
+    for (const p of parts) {
+      const { x1, x2, y1, y2 } = nameBox(p);
+      if (p.shape || p.turned) continue;
+      // A line that runs down through the name of a part needs one step beside it.
+      for (let x = Math.floor(x1); x <= x2; x++)
+        for (let y = y1; y <= y2; y++)
+          if (inside(b, x, y) && down[at(x, y)] && isText(b, at(x, y))) {
+            tight.push({ x: x + left, by: 1 });
+            break;
+          }
+    }
+    const shown = input.parts.map((p, i): PlacedPart => {
+      const { x, y } = parts[i];
+      return gates.size && 'gate' in p.part && p.part.gate !== undefined && across[at(x, y)]
+        ? { ...p, through: true }
+        : p;
+    });
+    return { parts: shown, lines, dots, ports: out, names, rails, cost, crossings, tight };
   }
 
   function nameAll(): Tag[] {
@@ -500,7 +598,9 @@ export function route(input: ToRoute): Routed | undefined {
     const long = Math.ceil(longOf(node));
     const clear = (x: number, y: number): boolean => {
       const c = at(x, y);
-      return inside(b, x, y) && !b.blocked[c] && !across[c] && !down[c] && !b.pin[c] && !b.text[c];
+      return (
+        inside(b, x, y) && !b.blocked[c] && !across[c] && !down[c] && !b.pin[c] && !isText(b, c)
+      );
     };
     let best = { c: [...group][0], at: 'right' as NameTag['at'], end: 0, short: long + 1 };
     const offer = (c: number, side: NameTag['at'], dir: 1 | -1): void => {
