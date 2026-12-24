@@ -581,16 +581,20 @@ equations. The right column has these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
-  `current mirror` or the like. A row then says `as M1` in place of a field. `untie` gives each of them
-  a length and a size of its own. Where the circuit already gives the gm/ID, that size is a width, which
-  is then left to set or follows from the rest.
+  `current mirror` or the like. A row then says `as M1` in place of a field, also while the length of M1
+  is empty or an expression. `untie` gives each of them a length and a size of its own. Where the
+  circuit already gives the gm/ID, that size is a width, which is then left to set or follows from the
+  rest. A transistor that takes only its length from another one gets its own with a click on `as M1`.
+- The ratio of a mirror is a field in its row, as in `W is 2 × M6`. It takes `find` like any other
+  ratio.
 - `Outside the circuit` has the supply, the inputs, the bias currents and the loads. The word for each
   one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
   another. `design point` is the value at which the design is sized, and `must work over` is its
-  operating range.
+  operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
-A name opens the form with the connections of its part. Undo takes back each change of the sheet.
+A name opens the form with the connections of its part, and the cursor returns to the name when the form
+closes. Undo takes back each change of the sheet.
 
 A field has one of three states, and one function decides it for every group (`stateOf` in
 `filerows.ts`):
@@ -607,7 +611,8 @@ is plain. An empty supply that no result needs says `no result needs it`.
 
 The line under the title counts what is left to set and names it, for example `7 left to set: gm/ID of
 M0, M1`. It also counts what is to correct. With more than seven names it gives the first five, and `3
-more` shows the rest. A name leads to its field and puts the cursor there.
+more` shows the rest. A name leads to its field and puts the cursor there. Enter in a field that was left
+to set goes on to the next one of the line, and a field that had a value keeps the cursor.
 
 A list opens under an empty field after a click in it, or on its name in the line. The first line
 says that nothing sets the value, or what gives it already. Then come one voltage and one current that
@@ -619,6 +624,9 @@ A statement that is one too many has a red field and a message under its row, fo
 gives V(out).` The message stands at the value that you typed last. One button clears that value, and
 a second one gives up another value in its place, such as `find V(vinn)`. The list of what sets a
 transistor keeps a quantity that the sheet gives already, with the same reason.
+
+A range is also to correct when it can't be right. The message is `The lowest value is above the
+highest.`, or it names a design point that is not in the range, as in `1.8 V is outside this range.`
 
 A number that is not calculated is a hatch, and its text for a screen reader says what it waits for.
 

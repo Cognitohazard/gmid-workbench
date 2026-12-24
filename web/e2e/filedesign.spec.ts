@@ -140,6 +140,43 @@ test('a value from outside gets the range that the design must work over', async
   await expect(field('Highest V(vdd)')).toHaveValue('');
 });
 
+test('a range that can not be right is to correct, and an empty one goes', async ({ page }) => {
+  const { line, row, field, type } = await openOta(page);
+  const supply = row('imposed.vdd');
+  const message = supply.locator('[data-file-message]');
+  const [lowest, highest] = [field('Lowest V(vdd)'), field('Highest V(vdd)')];
+  await supply.getByRole('button', { name: '+ range' }).click();
+  await type('Lowest V(vdd)', '2.2');
+  await type('Highest V(vdd)', '1');
+  await expect(lowest).toHaveClass(/wrong/);
+  await expect(message).toHaveText('The lowest value is above the highest.');
+  await type('Lowest V(vdd)', '0.9');
+  await expect(highest).toHaveClass(/wrong/);
+  await expect(message).toHaveText(/1\.8.V is outside this range\./);
+  await expect(line).toContainText('1 to correct: Highest V(vdd)');
+  await type('Highest V(vdd)', '');
+  await expect(line).not.toContainText('to correct');
+  await lowest.fill('');
+  await lowest.press('Enter');
+  await expect(supply.getByRole('button', { name: '+ range' })).toBeFocused();
+});
+
+test('Enter goes on to the next field that is left to set', async ({ page }) => {
+  const { line, row, field } = await openOta(page);
+  // The other side of a pair follows a length that is empty.
+  await field('L of M1').fill('');
+  await field('L of M1').press('Enter');
+  await expect(line).toContainText('2 left to set: L of M1');
+  await expect(row('transistors.1')).toContainText('as M1');
+  await page.keyboard.type('180n');
+  await page.keyboard.press('Enter');
+  await expect(field('V(vinn)')).toBeFocused();
+  // A field that had a value keeps the cursor.
+  await field('L of M1').fill('200n');
+  await field('L of M1').press('Enter');
+  await expect(field('L of M1')).toBeFocused();
+});
+
 test('the name of an empty field opens the list of what else can set it', async ({ page }) => {
   const { design, line, field, row } = await openOta(page);
   const list = design.getByRole('listbox');
@@ -233,11 +270,23 @@ test('what sets a transistor is picked in its row, and a tie goes with one click
   );
   await m6.locator('.qopt[data-value="W"]').click();
   await expect(line).toContainText('W of M6');
+  await expect(field('W of M6')).toBeFocused();
   await type('W of M6', '2u');
   await expect(field('W of M6')).toHaveValue('2 µ');
 
-  await type('Width of M5 over that of M6', '4');
-  await expect(field('Width of M5 over that of M6')).toHaveValue('4');
+  // The ratio of the mirror is a value like any other, so the tool can find it.
+  const ratio = field('width ratio of M5 to M6');
+  await type('width ratio of M5 to M6', 'find');
+  await expect(ratio).toHaveValue('find');
+  await line.getByRole('button', { name: 'range of width ratio of M5 to M6' }).click();
+  await page.keyboard.type('1');
+  await page.keyboard.press('Enter');
+  await expect(field('Highest width ratio of M5 to M6')).toBeFocused();
+  await page.keyboard.type('8');
+  await page.keyboard.press('Enter');
+  await expect(line).not.toContainText('range of');
+  await type('width ratio of M5 to M6', '4');
+  await expect(ratio).toHaveValue('4');
   const mirrors = design.getByRole('region', { name: 'Transistors' });
   await mirrors.getByRole('button', { name: 'untie' }).last().click();
   await expect(row('transistors.5')).not.toContainText('as M6');
@@ -247,9 +296,15 @@ test('what sets a transistor is picked in its row, and a tie goes with one click
 test('a name opens the connections of its part', async ({ page }) => {
   const { design, line, row } = await openOta(page);
   await row('node.net1').getByRole('button', { name: 'net1', exact: true }).click();
-  await design.getByRole('form', { name: 'net1' }).getByLabel('name').fill('mir');
+  const node = design.getByRole('form', { name: 'net1' });
+  await node.getByLabel('name').fill('GND');
+  await page.keyboard.press('Enter');
+  await expect(node).toContainText('gnd is the node at 0 V');
+  await node.getByLabel('name').fill('mir');
   await page.keyboard.press('Enter');
   await expect(row('node.mir')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(row('node.mir').getByRole('button', { name: 'mir', exact: true })).toBeFocused();
 
   await design.getByRole('button', { name: '+ component' }).click();
   const form = design.getByRole('form', { name: 'New component' });

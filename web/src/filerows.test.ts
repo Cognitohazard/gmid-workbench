@@ -124,6 +124,23 @@ describe('an LDO from its netlist', () => {
     expect(rowsOf(complete).left).toEqual([]);
   });
 
+  it('has the next field that is left to set, also after one that is typed', () => {
+    const [m0, m1, m3] = rows.left.map(({ to }) => to);
+    expect([rows.nextLeft(m0), rows.nextLeft(rows.left[6].to)]).toEqual([m1, m0]);
+    const now = rowsOf(typed(ldo, [['transistors', 2, 'gm_id'], '12']));
+    expect(now.nextLeft(m1)).toBe(m3);
+    expect(rowsOf(complete).nextLeft(m1)).toBeUndefined();
+  });
+
+  it('keeps a pair together while its length is empty or an expression', () => {
+    for (const text of ['', 'M3.L']) {
+      const file = typed(complete, [['transistors', 2, 'L'], text]);
+      const after = rowsOf(file);
+      expect(transistors(after)[5]).toBe('M2, as M1, W is 1 x M1');
+      expect(after.left.map(inWords)).toEqual(text ? [] : ['L of M1']);
+    }
+  });
+
   it('names what is left to set in the order of the rows', () => {
     const { file } = sheetFile.rename(ldo, 'part', 'M1', 'Z1') as { file: FileSheet };
     expect(rowsOf(file).left.map(inWords).slice(0, 3)).toEqual([
@@ -310,10 +327,43 @@ describe('a value to find that needs a range', () => {
       true,
     ]);
     expect(left.map((item) => [inWords(item), item.to])).toEqual([['range of R1', range!.min.id]]);
+    const half = rowsOf(typed(file, [range!.min.path, '10k']));
+    expect(half.left.map((item) => [inWords(item), item.to])).toEqual([
+      ['range of R1', range!.max.id],
+    ]);
     const ranged = rowsOf(typed(file, [range!.min.path, '10k'], [range!.max.path, '1M']));
     expect(ranged.left).toEqual([]);
     expect(inField(ranged.components[0].field!.range!.max)).toBe('1 M Ω');
   });
+});
+
+describe('a mirror ratio to find', () => {
+  const change = sheetFile.typeFactor(complete, 1, 'find') as { file: FileSheet };
+  const factorOf = (rows: FileRows): FieldView => rows.groups[0].rows[1].width!.factor!;
+
+  it('has a field with the word, and a range that is left to set', () => {
+    const rows = rowsOf(change.file);
+    const { state, text, labelHtml, range } = factorOf(rows);
+    expect([state, text, labelHtml]).toEqual(['find', 'find', 'width ratio of M9 to M0']);
+    expect(rows.left).toEqual([
+      { nameHtml: 'range of width ratio of M9 to M0', to: range!.min.id },
+    ]);
+    const ranged = rowsOf(typed(change.file, [range!.min.path, '1'], [range!.max.path, '8']));
+    expect([ranged.left, factorOf(ranged).range!.max.text]).toEqual([[], '8']);
+  });
+
+  it('shows its number, and not its name', () => {
+    const { file } = sheetFile.typeFactor(change.file, 1, '3') as { file: FileSheet };
+    expect(factorOf(rowsOf(file))).toMatchObject({ state: 'typed', text: '3', range: undefined });
+  });
+});
+
+it('has a message at a range that can not be right', () => {
+  const VDD = complete.params!.findIndex(({ name }) => name === complete.imposed!.VIN);
+  const end = (key: string): sheetFile.EntryPath => ['params', VDD, 'operatingRange', key];
+  const rows = rowsOf(typed(complete, [end('min'), '2.2'], [end('max'), '1']));
+  expect(rows.toCorrect).toEqual([{ nameHtml: 'Lowest V(VIN)', to: idOf(end('min')) }]);
+  expect(rows.messages.get(idOf(end('min')))!.html).toBe('The lowest value is above the highest.');
 });
 
 it('can find a value in place of a statement that is one too many', () => {

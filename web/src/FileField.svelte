@@ -17,6 +17,7 @@
     offersNow,
     onFind,
     onTakeBack,
+    onNext,
   }: {
     view: FieldView;
     /** Whether a message stands at the field. */
@@ -33,6 +34,8 @@
     onFind?: (instead: FieldOffers['offers'][number]['instead']) => void;
     /** Takes back the entry of a list that led to this field, or gives false where there is none. */
     onTakeBack?: () => boolean;
+    /** Goes on after Enter in a field that was left to set. */
+    onNext?: () => void;
   } = $props();
 
   const id = $props.id();
@@ -53,13 +56,15 @@
     onFind?.(instead);
   }
 
-  function accept(): void {
-    if (!input) return;
+  /** Takes over what is typed, and tells whether the field holds something then. */
+  function accept(): boolean {
+    if (!input) return false;
     const text = input.value.trim();
     const refused = text === view.text ? undefined : onType(text);
     markInvalid(input, refused ?? null);
     // The field shows what was understood.
     if (refused === undefined) input.value = view.text;
+    return refused === undefined && text !== '';
   }
 
   function onKey(e: KeyboardEvent): void {
@@ -69,7 +74,9 @@
       chosen = (chosen + step + list.offers.length) % list.offers.length;
     } else if (list && e.key === 'Enter') pick(chosen);
     else if (list && e.key === 'Escape') closeList();
-    else if (e.key === 'ArrowDown') return openList();
+    else if (e.key === 'Enter' && view.isLeft) {
+      if (accept()) onNext?.();
+    } else if (e.key === 'ArrowDown') return openList();
     else if (e.key !== 'Escape') return;
     else if (input.value === '' && onTakeBack?.()) closeList();
     else {
@@ -108,7 +115,7 @@
     title={view.text}
     value={view.text}
     bind:this={input}
-    onchange={accept}
+    onchange={() => void accept()}
     oninput={closeList}
     onclick={openList}
     onblur={closeList}
@@ -134,7 +141,7 @@
   }
   input {
     box-sizing: border-box;
-    width: 5.25rem;
+    width: var(--field-width, 5.25rem);
     height: var(--h-field);
     padding: 0 0.375rem;
     font: var(--t-value);

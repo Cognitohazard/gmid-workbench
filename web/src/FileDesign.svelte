@@ -2,7 +2,7 @@
   // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
   // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
   import { GROUND, nodeVoltageName, quantityLabel, sheetFile } from '@gmid/mostab-core';
-  import type { Snippet } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import Equation from './Equation.svelte';
   import FileField from './FileField.svelte';
   import FileMessage from './FileMessage.svelte';
@@ -15,7 +15,6 @@
     inWords,
     nodeName,
     setByOptions,
-    typeFactor,
     type FieldView,
     type FileRows,
     type OutsideRow,
@@ -55,14 +54,48 @@
       .filter((n, i, all) => all.indexOf(n) === i),
   );
 
+  // ── The cursor
+  let design = $state<HTMLElement>();
+  const element = (attribute: string, id: string): HTMLElement | undefined =>
+    [...design!.querySelectorAll<HTMLElement>(`[${attribute}]`)].find(
+      (e) => e.getAttribute(attribute) === id,
+    );
+  /** Puts the cursor in a field, also in one that is only now there. */
+  async function focusField(id: string): Promise<void> {
+    await tick();
+    const field = element('data-field', id);
+    if (field) field.focus();
+    else onGo(id);
+  }
+  /** Goes back to the button that opened what is closed now, or to `Undo` where the button is gone. */
+  async function focusOpener(id: string): Promise<void> {
+    await tick();
+    (element('data-opens', id) ?? element('data-file-undo', ''))?.focus();
+  }
+  function open(path: Path, field = path): void {
+    host.open(path);
+    void focusField(idOf(field));
+  }
+  /** Types an end of the operating range. Without both ends the range closes. */
+  function typeEnd(path: Path, text: string): string | undefined {
+    const refused = host.type(path, text);
+    if (refused === undefined && sheetFile.at(host.counted!.file, path.slice(0, 3)) === undefined)
+      void focusOpener(idOf(path.slice(0, 3)));
+    return refused;
+  }
+
   /** The row whose form is open, by its id, or the list that gets a new part. */
   let editing = $state<string>();
-  const close = (): void => void (editing = undefined);
+  function close(): void {
+    const id = editing;
+    editing = undefined;
+    if (id !== undefined) void focusOpener(id);
+  }
   const make = (change: sheetFile.Change): string | undefined => host.make(change);
 
   // ── The forms of the parts
   /** The node that a typed name stands for. */
-  const nodeOf = (text: string): string => (text === nodeName(GROUND) ? GROUND : text);
+  const nodeOf = (text: string): string => (text.toLowerCase() === GROUND ? GROUND : text);
   const TERMINALS = [
     ['d', 'drain'],
     ['g', 'gate'],
@@ -174,10 +207,14 @@
     make(sheetFile.remove(file, path));
   }
 
-  const rename =
-    (kind: 'node', from: string) =>
-    (_key: string, to: string): string | undefined =>
-      make(sheetFile.rename(file, kind, from, to));
+  const nodeId = (name: string): string => `node.${name}`;
+  const renameNode =
+    (from: string) =>
+    (_key: string, to: string): string | undefined => {
+      const refused = make(sheetFile.rename(file, 'node', from, nodeOf(to)));
+      if (refused === undefined) editing = nodeId(to);
+      return refused;
+    };
 
   function find(view: FieldView, instead?: Path): void {
     host.find(view.path, instead);
@@ -208,18 +245,31 @@
     />{/if}{/snippet}
 
 <!-- A field with its unit, and under it in grey what gives a value that is not typed. -->
-{#snippet field(view: FieldView, options: { hint?: string; hasUnit?: boolean } = {})}
+{#snippet field(
+  view: FieldView,
+  options: {
+    hint?: string;
+    hasUnit?: boolean;
+    size?: 'short';
+    onType?: (text: string) => string | undefined;
+  } = {},
+)}
   {@const note = rows.notes.get(view.id)}
   <span class="fieldcell"
     ><span class="fieldbox"
       ><FileField
         {view}
         hint={options.hint}
+        size={options.size}
         isWrong={rows.messages.has(view.id)}
-        onType={(text) => host.type(view.path, text)}
+        onType={options.onType ?? ((text) => host.type(view.path, text))}
         offersNow={() => rows.offersAt(view)}
         onFind={(instead) => find(view, instead)}
         onTakeBack={() => takeFindBack(view)}
+        onNext={() => {
+          const next = rows.nextLeft(view.id);
+          if (next !== undefined) void focusField(next);
+        }}
       />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
     >{#if note}<span class="note" data-note
         >{#if note.by}{@const { by } = note}<button
@@ -235,6 +285,7 @@
     type="button"
     class="name"
     {title}
+    data-opens={id}
     aria-expanded={editing === id}
     onclick={() => (editing = editing === id ? undefined : id)}>{@html nameHtml}</button
   >{/snippet}
@@ -245,23 +296,30 @@
     {@render nameButton(id, escapeHtml(row.name), row.circuit)}
     <span class="length"
       ><span class="narrow">L</span>
-      {#if typeof row.length === 'string'}<span class="tie">as {row.length}</span
+      {#if typeof row.length === 'string'}<span class="tie"
+          >{#if row.width}as {row.length}{:else}<button
+              type="button"
+              class="open"
+              title="Give {row.name} a length of its own"
+              onclick={() => {
+                make(sheetFile.untie(file, [row.index]));
+                void focusField(idOf([...row.path, 'L']));
+              }}>as {row.length}</button
+            >{/if}</span
         >{:else}{@render field(row.length, { hasUnit: false })}{/if}</span
     >
     <span class="setby">
       {#if row.width}
         {@const { of, factor, canScale } = row.width}
         <span class="tie">
-          {#if factor}W is <FileField
-              view={factor}
-              size="short"
-              isWrong={rows.messages.has(factor.id)}
-              onType={(text) => make(typeFactor(file, row.width!, text))}
-            /> × {of}{:else if canScale}<button
+          {#if factor}W is {@render field(factor, {
+              size: 'short',
+              onType: (text) => make(sheetFile.typeFactor(file, row.index, text)),
+            })} × {of}{:else if canScale}<button
               type="button"
               class="open"
               title="Type a multiple of the width of {of}"
-              onclick={() => host.open([...row.path, 'W'])}>W as {of}</button
+              onclick={() => open([...row.path, 'W'])}>W as {of}</button
             >{:else}W as {of}{/if}</span
         >
       {/if}
@@ -272,7 +330,11 @@
             heading="What sets {row.name}, beside L"
             hasCustom={false}
             options={optionsFor(row, quantity)}
-            onPick={(to) => to !== quantity && host.pick(row.index, quantity, to)}
+            onPick={(to) => {
+              if (to === quantity) return;
+              host.pick(row.index, quantity, to);
+              void focusField(idOf([...row.path, to]));
+            }}
           />
           <!-- gm/ID reads as a plain number, as an analog designer says it. -->
           {@render field(view, { hasUnit: quantity !== GM_ID })}
@@ -288,9 +350,12 @@
     {/each}
     {#if typeof row.length !== 'string'}{@render under(row.length)}{/if}
     {#each row.setBy as { field: view } (view.id)}{@render under(view, true)}{/each}
+    {#if row.width?.factor}{@render under(row.width.factor, true)}{/if}
     {@render below(
       idOf([...row.path, 'W']),
-      row.setBy.some((s) => s.quantity === 'W'),
+      [row.width?.factor, ...row.setBy.map((s) => s.field)].some(
+        (view) => view?.id === idOf([...row.path, 'W']),
+      ),
     )}
     {@render below(id)}
     {#if editing === id}
@@ -343,12 +408,15 @@
     <span class="range">
       {#if row.rangePath}<span class="narrow">must work over</span>{/if}
       {#if row.range}
-        {@render field(row.range.min, { hint: row.field.text, hasUnit: false })} to
-        {@render field(row.range.max, { hint: row.field.text })}
+        {@const { min, max } = row.range}
+        {@const hint = row.field.text}
+        {@render field(min, { hint, hasUnit: false, onType: (text) => typeEnd(min.path, text) })} to
+        {@render field(max, { hint, onType: (text) => typeEnd(max.path, text) })}
       {:else if row.rangePath}<button
           type="button"
           class="link"
-          onclick={() => host.open(row.rangePath!)}>+ range</button
+          data-opens={idOf(row.rangePath)}
+          onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
         >{/if}
     </span>
     {@render under(row.field)}
@@ -372,7 +440,7 @@
   </div>
 {/snippet}
 
-<div class="design" data-file-design>
+<div class="design" data-file-design bind:this={design}>
   <div class="left">
     {#if before}<div class="before">{@render before()}</div>{/if}
     <section class="requirements" aria-label="Requirements">
@@ -442,8 +510,11 @@
     <section aria-label="Transistors">
       <h3>
         Transistors
-        <button type="button" class="link" onclick={() => (editing = 'transistors')}
-          >+ transistor</button
+        <button
+          type="button"
+          class="link"
+          data-opens="transistors"
+          onclick={() => (editing = 'transistors')}>+ transistor</button
         >
       </h3>
       {#if rows.groups.length}
@@ -494,7 +565,7 @@
       <section aria-label="Nodes">
         <h3>Nodes</h3>
         {#each rows.nodes as row (row.name)}
-          {@const id = `node.${row.name}`}
+          {@const id = nodeId(row.name)}
           {@const voltage = nodeVoltageName(nodeName(row.name))}
           <div class="row nrow" data-row={id}>
             {@render nameButton(id, escapeHtml(row.name), 'Rename')}
@@ -512,7 +583,7 @@
                 ><FileValue
                   what={voltage}
                   value={undefined}
-                  onOpen={row.path && (() => host.open(row.path!))}
+                  onOpen={row.path && (() => open(row.path!))}
                 /></span
               >
             {/if}
@@ -524,7 +595,7 @@
                   label={row.name}
                   fields={[{ key: 'name', label: 'name', value: row.name }]}
                   nodes={[]}
-                  onSet={rename('node', row.name)}
+                  onSet={renameNode(row.name)}
                   onClose={close}
                 />
               </div>
@@ -535,8 +606,11 @@
       <section aria-label="Components">
         <h3>
           Components
-          <button type="button" class="link" onclick={() => (editing = 'elements')}
-            >+ component</button
+          <button
+            type="button"
+            class="link"
+            data-opens="elements"
+            onclick={() => (editing = 'elements')}>+ component</button
           >
         </h3>
         {#each rows.components as row (idOf(row.path))}
@@ -858,9 +932,9 @@
       color: var(--muted);
     }
     .trow {
-      grid-template-columns: 2.75rem repeat(2, minmax(0, 1fr));
+      --field-width: 4.25rem;
+      grid-template-columns: 2.5rem minmax(0, 1fr) minmax(0, 1.4fr);
     }
-    .trow .setby,
     .trow .ofsetby {
       grid-column: 2 / -1;
     }
@@ -878,9 +952,6 @@
     .trow .vgs,
     .trow .vds {
       display: none;
-    }
-    .trow .length {
-      grid-column: 2 / -1;
     }
     .orow {
       grid-template-columns: minmax(0, 1fr) auto;

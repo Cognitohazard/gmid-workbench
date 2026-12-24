@@ -115,9 +115,9 @@ class Fields {
     const range = param && state === 'find' ? [...param, 'range'] : undefined;
     const end = (key: 'min' | 'max', word: string): FieldView => ({
       ...this.add([...range!, key], `${word} ${labelHtml}`),
-      isLeft: isMissing,
+      isLeft: isMissing && at(file, [...range!, key]) === undefined,
     });
-    const view: FieldView = {
+    const view = {
       path,
       id: idOf(path),
       labelHtml,
@@ -126,12 +126,12 @@ class Fields {
       unit: shownUnit(units.unit, units.displayUnit),
       number: typeof held === 'number' ? valueText(held, units.unit, units.displayUnit) : undefined,
       isLeft: isMissing && state === 'empty',
-      range:
-        range && (isMissing || at(file, range) !== undefined)
-          ? { min: end('min', 'Lowest'), max: end('max', 'Highest') }
-          : undefined,
+      range: undefined as FieldView['range'],
     };
     this.shown.set(view.id, view);
+    // The two ends come after the field, as on the screen.
+    if (range && (isMissing || at(file, range) !== undefined))
+      view.range = { min: end('min', 'Lowest'), max: end('max', 'Highest') };
     if (missing !== path) this.show(missing, view);
     if (isNumber) this.show(value, view, isOwn);
     return view;
@@ -155,9 +155,13 @@ class Fields {
 
   /** The items in the order of their fields on the screen. One without a field comes last. */
   inOrder(items: readonly Item[]): Item[] {
-    const ids = [...this.shown.keys()];
-    const placeOf = ({ to }: Item): number => (this.shown.has(to) ? ids.indexOf(to) : ids.length);
-    return [...items].sort((a, b) => placeOf(a) - placeOf(b));
+    return [...items].sort((a, b) => this.placeOf(a.to) - this.placeOf(b.to));
+  }
+
+  /** Where the field `id` stands among the fields on the screen. */
+  placeOf(id: string): number {
+    const place = [...this.shown.keys()].indexOf(id);
+    return place < 0 ? this.shown.size : place;
   }
 }
 
@@ -282,6 +286,8 @@ export interface FileRows {
   readonly notes: ReadonlyMap<string, Note>;
   /** What can be done about an empty field. */
   readonly offersAt: (view: FieldView) => FieldOffers | undefined;
+  /** The field that is left to set after the field `id`, or else the first one. */
+  readonly nextLeft: (id: string) => string | undefined;
 }
 
 /** A few words under a field, such as "V(out) sets it", where `by` leads to V(out). */
@@ -436,6 +442,7 @@ export function fileRows(
       : [{ path: ['equations', i], name: String(name), expr: String(expr ?? '') }],
   );
 
+  const toSet = fields.inOrder(distinct(allMissing.map((place) => itemToSet(file, fields, place))));
   return {
     groups,
     outside,
@@ -445,12 +452,16 @@ export function fileRows(
     requirements,
     equations,
     values,
-    left: fields.inOrder(distinct(allMissing.map((place) => itemToSet(file, fields, place)))),
+    left: toSet,
     notes: notesOf(file, fields, count, outside, places),
     ...corrections(file, fields, findings, count),
     offersAt(view) {
       const at = left.find((l) => itemOf(file, fields, l.at).to === view.id);
       return at && offersFor(file, fields, view, at);
+    },
+    nextLeft(id) {
+      const place = fields.placeOf(id);
+      return (toSet.find(({ to }) => fields.placeOf(to) > place) ?? toSet[0])?.to;
     },
   };
 }
@@ -469,7 +480,8 @@ function transistorRow(
   const t = listOf(file, 'transistors')[index] as AnyTransistor;
   const [path, name] = [['transistors', index], String(t.name)];
   const tie = sheetFile.widthTie(file, index);
-  const width = tie && widthOf(tie, [...path, 'W'], name, t.placed === undefined, places);
+  const width =
+    tie && widthOf(file, fields, tie, [...path, 'W'], name, t.placed === undefined, places);
   const stated = QUANTITIES.filter((q) => q !== 'L' && t[q] !== undefined && !(q === 'W' && width));
   const open = missing.flatMap(({ sheet, list, name: of, key }) =>
     !sheet && list === 'transistors' && of === name && key !== 'L' && !stated.includes(key!)
@@ -504,6 +516,8 @@ function transistorRow(
 /** The width that a transistor takes from another one, with the field of a factor that is typed or
  *  opened. */
 function widthOf(
+  file: FileSheet,
+  fields: Fields,
   { of, times }: sheetFile.WidthTie,
   path: Path,
   name: string,
@@ -511,7 +525,10 @@ function widthOf(
   places: Opened['places'],
 ): WidthView {
   if (times === undefined && !places?.has(idOf(path))) return { of, canScale };
-  const labelHtml = `Width of ${escapeHtml(name)} over that of ${escapeHtml(of)}`;
+  const labelHtml = `width ratio of ${escapeHtml(name)} to ${escapeHtml(of)}`;
+  const definition = entryOf(file, 'value', times);
+  if (definition?.[0] === 'params')
+    return { of, canScale, factor: fields.add([...definition, 'value'], labelHtml) };
   const text = times ?? '1';
   return {
     of,
@@ -519,14 +536,6 @@ function widthOf(
     factor: { path, id: idOf(path), labelHtml, state: 'typed', text, unit: '', isLeft: false },
   };
 }
-
-/** The change for a typed factor of a width that is taken from another transistor. */
-export const typeFactor = (file: FileSheet, { factor, of }: WidthView, text: string): Change => {
-  const times = text.trim();
-  const isOne = times === '' || Number(times) === 1;
-  const whole = /^[\w.]+$/.test(times) ? times : `(${times})`;
-  return sheetFile.typeValue(file, factor!.path, isOne ? `${of}.W` : `${whole}*${of}.W`);
-};
 
 function outsideRows(
   file: FileSheet,
@@ -708,8 +717,8 @@ function corrections(
         : message,
     );
   };
-  for (const { path, message, severity } of findings) {
-    if (severity !== 'error') continue;
+  const mistakes = findings.filter(({ severity }) => severity === 'error');
+  for (const { path, message } of [...mistakes, ...sheetFile.rangeFaults(file)]) {
     const field = fields.at(path);
     const [list, index] = path;
     const name = at(file, [list, index, 'name']) ?? at(file, [list, index, 'id']) ?? index ?? list;
@@ -778,11 +787,13 @@ function withTurns(
 }
 
 /** The item for a place that the count misses. A value to find lacks its range, so the item leads to the
- *  lowest value of it. */
+ *  first end of it that is empty. */
 function itemToSet(file: FileSheet, fields: Fields, place: Place): Item {
   const item = itemOf(file, fields, place);
   const range = fields.byId(item.to)?.range;
-  return range ? { nameHtml: `range of ${inWords(item)}`, to: range.min.id } : item;
+  if (!range) return item;
+  const { id } = range.min.state === 'empty' ? range.min : range.max;
+  return { nameHtml: `range of ${inWords(item)}`, to: id };
 }
 
 function notesOf(
