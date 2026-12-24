@@ -27,6 +27,7 @@ import { resolveSheetRefs } from './resolve';
 import { docExpressions } from './sites';
 import { sizedNetlist, spiceText } from './spice';
 import {
+  DEVICE_NAMES,
   outsideIn,
   isHardCheck,
   type SizingReport,
@@ -203,6 +204,25 @@ describe('sheet library: vetting lints', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('every mismatch formula reads the gm/ID that the transistor has', () => {
+    // A typed gm/ID holds at the design point only, so a formula that reads it gives the offset of
+    // the design point at every corner.
+    const typed: string[] = [];
+    let formulas = 0;
+    for (const { file, doc } of RESOLVED)
+      walkDocs(doc, file, (d, path) => {
+        const params = new Set(d.params.map((p) => p.name));
+        for (const { name, expr } of d.equations)
+          for (const [, last] of expr.matchAll(/pelgrom_\w+\([^)]*,\s*([^,)]+)\)/g)) {
+            formulas++;
+            const isTyped = exprNames(last).some((n) => params.has(n) && !DEVICE_NAMES.has(n));
+            if (isTyped) typed.push(`${path} ${name}: ${last}`);
+          }
+      });
+    expect(typed).toEqual([]);
+    expect(formulas).toBeGreaterThan(20);
   });
 
   it('no sheet spells the thermal-noise factor as a number', () => {

@@ -852,7 +852,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "vgs", "W", "vnth_m"]
+        "provides": ["gm", "vgs", "W", "id", "vnth_m"]
       },
       "params": {
         "I_side": "inr__id",
@@ -1202,7 +1202,7 @@
     },
     {
       "name": "vos",
-      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, mirr__W, L_mir, gm_id_mir)*mirr__gm/gm_pair)^2)",
+      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, mirr__W, L_mir, mirr__gm/mirr__id)*mirr__gm/gm_pair)^2)",
       "unit": "V",
       "note": "random offset, 1 sigma: the input pair's offset plus the mirror pair's offset, referred to the input through the pair's transconductance. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at the diode side, whose width the output side copies"
     },

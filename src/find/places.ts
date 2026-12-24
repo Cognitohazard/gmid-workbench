@@ -2,7 +2,7 @@
 // the scale that every value a search can give lies on. Pure; zero DOM.
 
 import type { PointProbe } from '../corners';
-import type { DeviceTable } from '../types';
+import type { AnyTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
 import { chainOf, setBy } from '../sheet/depends';
 import type { Values } from './readings';
@@ -212,10 +212,7 @@ function gmIdsOf(
 
 /** The lengths that the search steps through: those every table stores between the ends of what the
  *  sheet accepts, on the drawing grid. */
-function lengthsOf(
-  tables: readonly DeviceTable[],
-  accepts: SheetVar['range'],
-): FindRange | NoValue {
+function lengthsOf(tables: readonly AnyTable[], accepts: SheetVar['range']): FindRange | NoValue {
   const axes = tables.map((t) => [...(t.grid.axes.find((a) => a.name === 'l')?.values ?? [])]);
   if (!axes.length || axes.some((a) => !a.length)) return { why: 'no-length' };
   const table = [

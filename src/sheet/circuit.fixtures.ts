@@ -39,5 +39,14 @@ export function flatOf(
         idle: last === 'idle',
       });
   }
-  return { sheets: [sheet], devices, unwired: [], halfWired: [], levels: [], toFind: [], elements };
+  return {
+    sheets: [sheet],
+    devices,
+    unwired: [],
+    halfWired: [],
+    levels: [],
+    toFind: [],
+    elements,
+    unsupported: [],
+  };
 }

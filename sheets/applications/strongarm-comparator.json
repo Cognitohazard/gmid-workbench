@@ -184,7 +184,7 @@
     },
     {
       "name": "vos",
-      "expr": "pelgrom_vos(avt, abeta, W, L_in, gm_id_in)",
+      "expr": "pelgrom_vos(avt, abeta, W, L_in, gm_id)",
       "unit": "V",
       "note": "input-pair Pelgrom offset at the sized geometry, 1 sigma"
     },

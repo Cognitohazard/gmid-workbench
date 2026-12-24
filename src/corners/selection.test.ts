@@ -8,7 +8,13 @@ import { importMostab } from '../import';
 import { sheetSensitivities } from '../sheet';
 import { rangePoints, type SheetDoc } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
-import { groupDevices, runConditions, sweepAtCondition, type CharacterizedDevice } from './index';
+import {
+  groupDevices,
+  runConditions,
+  sweepAtCondition,
+  valuesOf,
+  type CharacterizedDevice,
+} from './index';
 import {
   ALL_CORNERS,
   baseOf,
@@ -106,7 +112,7 @@ describe('the corner selection', () => {
     ]);
 
     // The sensitivity view reads the same cut sheet: a corner check it ranks is one of the two.
-    const [row] = sheetSensitivities(run.doc, device.nominal!, undefined, {
+    const [row] = sheetSensitivities(run.doc, valuesOf(device.nominal!), undefined, {
       params: ['x_floor'],
       check: 'V=lo@node-floor',
     });

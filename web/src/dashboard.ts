@@ -7,6 +7,7 @@ import {
   metaScalars,
   fixTable,
   sheetFormat,
+  type AnyTable,
   type DeviceTable,
   type SheetDoc,
   conditionKeyId,
@@ -93,7 +94,7 @@ export function clampLegendCount(n: number): number {
  * home for this policy, shared by the sizer and every design-sheet panel.
  */
 export function sizingBias(
-  device: DeviceTable,
+  device: AnyTable,
   sharedBias: Record<string, number>,
 ): Record<string, number> {
   const out: Record<string, number> = {};
@@ -119,21 +120,21 @@ export function reduceForSizing(
 /** A loaded device's display identity — `device · corner · temp °C`, each field its file did not
  *  declare marked `(assumed)` (TableMeta.filled). Human-readable but NOT unique (two
  *  metadata-less or same-corner imports can collide), so it is for DISPLAY only. */
-export function deviceKey(t: DeviceTable): string {
+export function deviceKey(t: AnyTable): string {
   return [assumed(t, 'device', t.id.device), tableConditionText(t)].filter(Boolean).join(' · ');
 }
 
 /** A table as the QA strip names it: its device, the process it declares (`# pdk:`) and its
  *  condition as a reader reads it — `nmos_demo · demo_a · ss · −40 °C`. A field the file did not
  *  declare is marked as assumed; a process the file does not declare is left out. */
-export function tableName(t: DeviceTable): string {
+export function tableName(t: AnyTable): string {
   const { device, rest } = tableNameParts(t);
   return [device, rest].filter(Boolean).join(' · ');
 }
 
 /** tableName in two parts: the device, and what follows it (the process and the condition), so a
  *  line too narrow for both can let the device give way and keep what tells the tables apart. */
-export function tableNameParts(t: DeviceTable): { device: string; rest: string } {
+export function tableNameParts(t: AnyTable): { device: string; rest: string } {
   return {
     device: assumed(t, 'device', t.id.device),
     rest: [pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
@@ -143,7 +144,7 @@ export function tableNameParts(t: DeviceTable): { device: string; rest: string }
 /** Each table's name (tableName), told apart where two read the same: two tables that claim the
  *  same device, process and condition (a duplicate QA reports) each add their place on the bench,
  *  so no two names on screen read the same. */
-export function tableNames(ts: readonly DeviceTable[]): { device: string; rest: string }[] {
+export function tableNames(ts: readonly AnyTable[]): { device: string; rest: string }[] {
   const parts = ts.map(tableNameParts);
   const names = ts.map(tableName);
   const seen = new Map<string, number>();
@@ -157,13 +158,13 @@ export function tableNames(ts: readonly DeviceTable[]): { device: string; rest: 
 
 /** A table's condition as the bench writes it beside the device name ("ss · −40 °C"), each part
  *  the file did not declare marked as assumed. */
-export function tableConditionText(t: DeviceTable): string {
+export function tableConditionText(t: AnyTable): string {
   return Object.entries(conditionOf(t.id))
     .map(([name, v]) => assumed(t, name, conditionPartText(name, v)))
     .join(CONDITION_SEP);
 }
 
-const assumed = (t: DeviceTable, field: string, text: string): string =>
+const assumed = (t: AnyTable, field: string, text: string): string =>
   (t.meta.filled ?? []).includes(field) ? `${text} (assumed)` : text;
 
 /**
@@ -178,7 +179,7 @@ const assumed = (t: DeviceTable, field: string, text: string): string =>
  * two holding one table it set aside. The label part is the bare identity, never deviceKey's marked
  * one: a uid is a stored key.
  */
-export function tableUid(t: DeviceTable): string {
+export function tableUid(t: AnyTable): string {
   const parts = Object.entries(conditionOf(t.id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([n, v]) => conditionPart(n, v));
@@ -525,7 +526,7 @@ export function sanitizeSheet(v: unknown, lost?: string[]): SheetDoc | undefined
  * design chart the table can actually compute (filtered by plottableQuantities, with the
  * metadata width scalar so id/w counts), family = L when the table sweeps length.
  */
-export function presetTab(dev: DeviceTable): Tab {
+export function presetTab(dev: AnyTable): Tab {
   const ok = plottableQuantities(dev.grid, SWEEP_AXIS, Object.keys(metaScalars(dev.meta)));
   const resolvable = new Set([...ok.base, ...ok.derived]);
   const fam = dev.grid.axes.some((a) => a.name === LENGTH_AXIS && a.values.length > 1)
@@ -543,7 +544,7 @@ export function presetTab(dev: DeviceTable): Tab {
 }
 
 /** A fresh dashboard around a device: the canonical tab, swept over VGS. */
-export function presetDashboard(dev: DeviceTable): Dashboard {
+export function presetDashboard(dev: AnyTable): Dashboard {
   return {
     tabs: [presetTab(dev)],
     activeTab: 0,
@@ -564,7 +565,7 @@ export function presetDashboard(dev: DeviceTable): Dashboard {
  * re-seeds wherever it sits — and not at all if the user has deleted it (their choice is
  * respected).
  */
-export function reseatDashboard(dash: Dashboard, dev: DeviceTable): Dashboard {
+export function reseatDashboard(dash: Dashboard, dev: AnyTable): Dashboard {
   const san = sanitizeDashboard(dash);
   if (!san) return presetDashboard(dev);
   const fresh = presetTab(dev).panels;

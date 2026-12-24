@@ -12,28 +12,33 @@
 // (it is still newer than what the panel shows, which keeps a slider drag live), and only one
 // still running after it is cancelled.
 //
+// The page holds no values of the tables. Before a job goes to the worker, the page reads each table
+// that the worker does not hold yet and hands it over, one at a time (tablevalues.svelte.ts).
+//
 // When no worker can be started at all, the same jobs run on the page instead. The page is less
 // responsive then, but the answers are the same.
 
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import {
-  pdkOf,
-  namedBindings,
   sameCondition,
   tableAt,
   type CharacterizedDevice,
   type ConditionRun,
+  type AnyTable,
   type DeviceTable,
   type SheetRefHit,
   type SheetRefIndex,
+  type TableHeader,
+  headerOf,
 } from '@gmid/mostab-core';
 import SheetWorker from './sheet.worker.ts?worker&inline';
 import { tableUid } from './dashboard';
-import type { Bench } from './families';
+import { devicesOf, type Bench } from './families';
+import { readValues } from './tablevalues.svelte';
 import {
   jobConditions,
-  jobReply,
-  runJob,
+  jobRunner,
+  type Checked,
   type DeviceOutline,
   type JobKind,
   type JobProgress,
@@ -43,6 +48,7 @@ import {
   type JobStep,
   type JobSteps,
   type SheetJob,
+  type ToWorker,
   type WorkerReady,
 } from './sheetjobs';
 
@@ -102,29 +108,57 @@ interface Pending {
 
 interface Running extends Pending {
   id: number;
+  /** Whether the worker has it. Until then the page reads its tables. */
+  sent: boolean;
   /** When its grace period began: when it was sent, or when the worker loaded if that was later. */
   started: number;
   /** A newer request of the same kind is queued behind it. */
   superseded: boolean;
 }
 
-/** A table as the worker (or anything else that structured-clones it, such as IndexedDB) can
- *  receive it. The bench keeps its tables in Svelte state, whose proxies cannot be cloned; the
- *  bulk columns inside are never proxied, so this copies only the small parts and hands the typed
- *  arrays over as they are. Every field but the grid is copied as it is, so a field a table gains
- *  reaches the worker as it reaches the page. Without `columns`, the table's outline: the same
- *  with no quantity columns (see JobRequest.outlines). */
-export function plainTable(t: DeviceTable, columns = true): DeviceTable {
-  const { grid, ...rest } = t;
+/** What takes the messages of the page: a worker, or the page itself (pagePort). */
+type Port = Pick<Worker, 'postMessage' | 'terminate'>;
+
+/** The work of the worker done on the page, one message in each task, so that the page can redraw
+ *  between them. */
+function pagePort(hear: (m: JobReply | JobProgress | Checked) => void): Port {
+  const run = jobRunner(hear);
+  let open = true;
   return {
-    ...($state.snapshot(rest) as Omit<DeviceTable, 'grid'>),
-    grid: {
-      axes: grid.axes.map((a) => ({ name: a.name, values: a.values })),
-      shape: [...grid.shape],
-      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a copy to be cloned, never state
-      quantities: columns ? new Map(grid.quantities) : new Map(),
-    },
+    postMessage: (m: ToWorker) => void setTimeout(() => open && run(m), 0),
+    terminate: () => (open = false),
   };
+}
+
+/** Send a table to `port` by `message`. Its arrays are handed over, unless the page holds them too. */
+async function sendTable(
+  port: Port,
+  t: AnyTable,
+  message: (t: DeviceTable) => ToWorker,
+): Promise<void> {
+  const { table, kept } = await readValues(t);
+  const buffers = [...table.grid.quantities.values()].map((c) => c.buffer as ArrayBuffer);
+  port.postMessage(message(table), kept ? [] : [...new Set(buffers)]);
+}
+
+/** What the entry of a stored table says of its values, made again off the page's thread. Rejects when
+ *  the table cannot be read or the worker stops. */
+export function checkTable(t: AnyTable): Promise<Checked['checked']> {
+  let port: Port | undefined;
+  return new Promise<Checked['checked']>((resolve, reject) => {
+    const hear = (m: JobReply | JobProgress | Checked | WorkerReady): void => {
+      if ('checked' in m) resolve(m.checked);
+    };
+    try {
+      const w = new SheetWorker();
+      w.onmessage = (e: MessageEvent<Checked | WorkerReady>) => hear(e.data);
+      w.onerror = (e) => reject(new Error(e.message));
+      port = w;
+    } catch {
+      port = pagePort(hear);
+    }
+    sendTable(port, t, (check) => ({ check })).catch(reject);
+  }).finally(() => port?.terminate());
 }
 
 function plainRefs(refs: SheetRefIndex): [string, SheetRefHit][] {
@@ -148,12 +182,12 @@ export class SheetEvaluator {
   /** Which tables the worker keeps between jobs: every table of the devices the sheet reads, or
    *  only the ones the job evaluates. */
   readonly #keeps: 'devices' | 'job';
-  #worker: Worker | null = null;
+  #worker: Port | null = null;
   /** No worker could be started here, so jobs run on the page. */
   #inline = false;
-  /** Table ids the current worker holds. */
+  /** The tables that the current worker holds or is about to get, by id, each with its sending. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
-  #sent = new Set<string>();
+  #given = new Map<string, Promise<void>>();
   /** The sheet library the current worker holds. */
   #refsSent: SheetRefIndex | null = null;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping; #busy is what renders
@@ -246,11 +280,10 @@ export class SheetEvaluator {
   }
 
   /** Withdraw the request of `kind`, because its answer is no longer needed. If that job is
-   *  running, its worker is stopped. On the page a job cannot be running when this is called, so
-   *  it simply never starts. */
+   *  running, its worker is stopped. */
   cancel(kind: JobKind): void {
     this.#queue.delete(kind);
-    if (this.#running?.kind === kind) this.#restart();
+    if (this.#running?.kind === kind) this.#abandon(this.#running);
     this.#settle();
   }
 
@@ -258,8 +291,8 @@ export class SheetEvaluator {
    *  period ends, unless it has finished, or been requested again, by then. */
   #supersede(job: Running): void {
     if (job.superseded) return; // its cancellation is already timed
+    if (!job.sent) return this.#abandon(job);
     job.superseded = true;
-    if (!this.#worker) return; // on the page it cannot be stopped; #runInline skips it if unstarted
     const kill = (): void => {
       if (this.#running !== job || !job.superseded) return;
       // The grace period restarts when a new worker finishes loading, so check it again.
@@ -288,13 +321,20 @@ export class SheetEvaluator {
     this.#mark();
   }
 
-  /** Abandon the running job by terminating the worker it runs in; the next pump starts another. */
+  /** Leave the running job. One that the worker does not have yet costs nothing: the worker keeps the
+   *  tables that it got for it. */
+  #abandon(job: Running): void {
+    if (job.sent) this.#restart();
+    else this.#running = null;
+  }
+
+  /** Stop the running job by terminating the worker it runs in; the next pump starts another. */
   #restart(): void {
     this.#running = null;
     this.#worker?.terminate();
     this.#worker = null;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
-    this.#sent = new Set();
+    this.#given = new Map();
     this.#refsSent = null;
   }
 
@@ -311,15 +351,22 @@ export class SheetEvaluator {
     if (busy.join() !== untrack(() => this.#busy).join()) this.#busy = busy;
   }
 
-  #spawn(): Worker | null {
-    if (this.#inline) return null;
-    if (this.#worker) return this.#worker;
+  #port(): Port {
+    return (this.#worker ??= this.#inline ? this.#onPage() : this.#spawn());
+  }
+
+  #onPage(): Port {
+    const port = pagePort((m) => this.#hear(port, m));
+    return port;
+  }
+
+  #spawn(): Port {
     let w: Worker;
     try {
       w = new SheetWorker();
     } catch {
       this.#inline = true;
-      return null;
+      return this.#onPage();
     }
     // If the worker stops with an error, its job is lost. If it stopped before it finished
     // loading, this browser cannot run the worker, so every later job runs on the page. If it
@@ -327,12 +374,7 @@ export class SheetEvaluator {
     // jobs continue.
     let loaded = false;
     w.onmessage = (e: MessageEvent<JobReply | JobProgress | WorkerReady>) => {
-      if ('progress' in e.data) {
-        const { id, progress } = e.data;
-        if (w === this.#worker && this.#running?.id === id) this.#running.onProgress?.(progress);
-        return;
-      }
-      if (!('ready' in e.data)) return this.#reply(w, e.data);
+      if (!('ready' in e.data)) return this.#hear(w, e.data);
       loaded = true;
       // Start the job's grace period now, so the time spent loading the worker is not counted.
       if (w === this.#worker && this.#running) this.#running.started = performance.now();
@@ -351,14 +393,14 @@ export class SheetEvaluator {
       }
       this.#settle();
     };
-    this.#worker = w;
     return w;
   }
 
-  #reply(w: Worker, r: JobReply): void {
+  #hear(port: Port, m: JobReply | JobProgress | Checked): void {
     const job = this.#running;
-    if (w !== this.#worker || !job || r.id !== job.id) return; // a job since abandoned
-    this.#finish(job, r);
+    if (port !== this.#worker || !job || !('id' in m) || m.id !== job.id) return; // a job since abandoned
+    if ('progress' in m) job.onProgress?.(m.progress);
+    else this.#finish(job, m);
   }
 
   #finish(job: Running, r: JobReply): void {
@@ -377,58 +419,58 @@ export class SheetEvaluator {
     const p = this.#queue.get(kind) as Pending;
     this.#queue.delete(kind);
     const id = ++this.#seq;
-    this.#running = { ...p, id, started: performance.now(), superseded: false };
-    const w = this.#spawn();
-    if (!w) {
-      // On the page, run one job per task, so the panel can redraw between jobs.
-      setTimeout(() => this.#runInline(id), 0);
-      return;
-    }
-    w.postMessage(this.#message(id, p));
+    this.#running = { ...p, id, sent: false, started: performance.now(), superseded: false };
+    void this.#send(this.#running, this.#port());
   }
 
-  #runInline(id: number): void {
-    const job = this.#running;
-    if (!job || job.id !== id) return; // cancelled before it started
-    if (job.superseded) {
-      // This job never started and a newer request of its kind is queued, so skip it.
-      this.#running = null;
-      this.#settle();
+  /** Give the worker the tables that `job` evaluates and it does not hold yet, and then the job. */
+  async #send(job: Running, port: Port): Promise<void> {
+    const { request, evaluated, keep } = this.#message(job);
+    // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
+    // of what it evaluates rather than of the whole bench.
+    for (const uid of [...this.#given.keys()]) if (!keep.has(uid)) this.#given.delete(uid);
+    port.postMessage({ keep: [...keep] } satisfies ToWorker);
+    try {
+      for (const t of evaluated) {
+        await this.#give(port, t);
+        if (this.#running !== job) return; // withdrawn, or replaced by a newer request
+      }
+    } catch (err) {
+      // The bench now leaves that table out, so a caller whose request reads the bench asks again.
+      await tick();
+      if (this.#running === job)
+        this.#finish(job, { id: job.id, ok: false, error: (err as Error).message });
       return;
     }
-    const { primary, refs, runs } = job;
-    const bench = { primary, deviceOf: job.bench.deviceOf, refs, runs };
-    this.#finish(
-      job,
-      jobReply(id, () => runJob(job.job, bench)),
-    );
+    if (this.#refsSent !== job.refs) {
+      request.refs = plainRefs(job.refs);
+      this.#refsSent = job.refs;
+    }
+    job.sent = true;
+    job.started = performance.now();
+    port.postMessage(request);
   }
 
-  /** The request for `p`: its job, an outline of the devices it reads, and whatever the worker
-   *  does not hold yet. */
-  #message(id: number, p: Pending): JobRequest {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message
-    const devices = new Map<string, CharacterizedDevice>([[p.primary.deviceUid, p.primary]]);
-    const bindings: [string, string][] = [];
-    for (const { binding } of namedBindings(p.job.doc, p.refs).bindings) {
-      const d = p.bench.deviceOf(binding);
-      if (!d) continue;
-      bindings.push([binding, d.deviceUid]);
-      devices.set(d.deviceUid, d);
+  #give(port: Port, t: AnyTable): Promise<void> {
+    const given = this.#given;
+    const uid = tableUid(t);
+    let giving = given.get(uid);
+    if (!giving) {
+      giving = sendTable(port, t, (table) => ({ table: [uid, table] }));
+      giving.catch(() => given.delete(uid));
+      given.set(uid, giving);
     }
-    // The devices of each channel type in the primary's process, for a block bound by its declared
-    // type (bindDeclaredPolarity). Only one that answers alone can be bound, so only it is sent.
-    const byType = p.bench.deviceOf.byPolarity;
-    const process = p.primary.conditions[0] ? pdkOf(p.primary.conditions[0]) : '';
-    const byPolarity = byType
-      ? (['n', 'p'] as const).map((t): ['n' | 'p', string[]] => [t, [...byType(t, process)]])
-      : undefined;
-    for (const [, list] of byPolarity ?? []) {
-      const d = list.length === 1 ? p.bench.deviceOf(list[0]) : undefined;
-      if (!d) continue;
-      bindings.push([list[0], d.deviceUid]);
-      devices.set(d.deviceUid, d);
-    }
+    return giving;
+  }
+
+  /** The request for `p`: its job, an outline of the devices it reads, the tables that it evaluates,
+   *  and which tables the worker keeps for it. */
+  #message(p: Running): { request: JobRequest; evaluated: AnyTable[]; keep: Set<string> } {
+    const { devices, bindings, byPolarity } = devicesOf(p.job.doc, {
+      primary: p.primary,
+      deviceOf: p.bench.deviceOf,
+      refs: p.refs,
+    });
     const outlines = [...devices.values()].map((d): DeviceOutline => ({
       // The members the nominal rule set aside are for the bench's own display (the QA list), not for a run.
       ...$state.snapshot({
@@ -440,51 +482,36 @@ export class SheetEvaluator {
       conditions: d.conditions.map(tableUid),
       nominal: d.nominal === undefined ? undefined : tableUid(d.nominal),
     }));
+    // The job evaluates each device's table at each condition it asks about, so a job at one condition
+    // of a nine-condition device reads one table, not nine.
     const conditions = jobConditions(p.job);
     const evaluated = [...devices.values()].flatMap((d) =>
       conditions.flatMap((key) => tableAt(d, key) ?? []),
     );
-    // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
-    // of what it evaluates rather than of the whole bench.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message
-    const kept = new Set(
-      this.#keeps === 'job' ? evaluated.map(tableUid) : outlines.flatMap((o) => o.conditions),
-    );
-    for (const uid of [...this.#sent]) if (!kept.has(uid)) this.#sent.delete(uid);
-    // Of those, it is sent in full only the ones this job evaluates — each device's table at each
-    // condition the job asks about — and an outline of each other one it does not hold: a job at
-    // one condition of a nine-condition device copies one table, not nine.
-    const tables: [string, DeviceTable][] = [];
-    for (const t of evaluated) {
-      const uid = tableUid(t);
-      if (this.#sent.has(uid)) continue;
-      tables.push([uid, plainTable(t)]);
-      this.#sent.add(uid);
-    }
-    const outlined: [string, DeviceTable][] = [];
-    for (const d of devices.values())
-      for (const t of d.conditions) {
+    const full = new Set(evaluated.map(tableUid));
+    const headers = [...devices.values()].flatMap((d) =>
+      [...d.conditions, ...(d.nominal ? [d.nominal] : [])].flatMap((t): [string, TableHeader][] => {
         const uid = tableUid(t);
-        if (!this.#sent.has(uid)) outlined.push([uid, plainTable(t, false)]);
-      }
-    const req: JobRequest = {
-      id,
-      job: p.job,
-      tables,
-      keep: [...kept],
-      outlines: outlined,
-      devices: outlines,
-      primary: p.primary.deviceUid,
-      bindings,
-      ...(byPolarity ? { byPolarity } : {}),
-      ...(p.runs
-        ? { runs: p.runs.filter((r) => conditions.some((k) => sameCondition(k, r.key))) }
-        : {}),
+        return full.has(uid) ? [] : [[uid, $state.snapshot(headerOf(t)) as TableHeader]];
+      }),
+    );
+    return {
+      evaluated,
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message
+      keep: this.#keeps === 'job' ? full : new Set(outlines.flatMap((o) => o.conditions)),
+      request: {
+        id: p.id,
+        job: p.job,
+        headers,
+        devices: outlines,
+        primary: p.primary.deviceUid,
+        bindings: [...bindings],
+        ...(byPolarity ? { byPolarity } : {}),
+        ...(p.runs
+          ? { runs: p.runs.filter((r) => conditions.some((k) => sameCondition(k, r.key))) }
+          : {}),
+      },
     };
-    if (this.#refsSent !== p.refs) {
-      req.refs = plainRefs(p.refs);
-      this.#refsSent = p.refs;
-    }
-    return req;
   }
 }
