@@ -197,9 +197,11 @@ export function touching(d: Drawing): string[] {
     ...d.names,
     // The name of a port reads inwards from its edge, over its line.
     ...d.ports.map((p) => ({ ...p, at: p.side === 'left' ? 'over' : 'before' })),
+    ...d.rails.map((r) => ({ ...r, x: r.x1, at: r.side === 'top' ? 'over' : 'under' })),
   ].map(({ node, x, y, at }): Area => {
     const long = node.length * LETTER;
     if (at === 'over') return { name: node, x1: x, x2: x + long, y1: y - 1.5, y2: y - 0.5 };
+    if (at === 'under') return { name: node, x1: x, x2: x + long, y1: y + 0.5, y2: y + 1.5 };
     if (at === 'before') return { name: node, x1: x - long, x2: x, y1: y - 1.5, y2: y - 0.5 };
     const x1 = at === 'right' ? x + 0.5 : x - 0.5 - long;
     return { name: node, x1, x2: x1 + long, y1: y - 0.5, y2: y + 0.5 };

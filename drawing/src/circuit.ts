@@ -112,15 +112,17 @@ function stateDirections(
 
 /**
  * The nodes that something outside holds and that current only leaves (`starts`), or only enters. Such a
- * node is a rail where bodies and no drains are on it, or where a component, an emitter, or a transistor
- * of an unknown type with its body there joins it to the circuit. An output has only drains, or a
- * component from there to one of the rails `known`.
+ * node is a rail where bodies and no drains are on it, or where one of these joins it to the circuit: a
+ * component, two bipolar transistors that mirror a current, or a transistor of an unknown type with its
+ * body there. A component from there to a node of `silent`, a rail or a node of a box, tells nothing,
+ * because an output has such a load too. An emitter tells nothing either, because the output of a follower
+ * and the tail of a pair are emitters.
  */
 function railsOf(
   starts: boolean,
   stated: readonly Branch<DrawnPart>[],
   outside: ReadonlySet<string>,
-  known: ReadonlySet<string>,
+  silent: ReadonlySet<string>,
   held: (node: string) => boolean,
 ): string[] {
   const near = (b: Branch<DrawnPart>): DrawnPart => (starts ? b.parts[0] : last(b.parts));
@@ -129,13 +131,22 @@ function railsOf(
     return starts ? [a, z] : [z, a];
   };
   const gates = new Set(stated.flatMap((b) => b.parts.map((p) => p.gate)));
+  const emitters = stated.map(near).filter((p) => p.kind === (starts ? 'pnp' : 'npn'));
+  const emitterOf = (p: DrawnPart): string => (starts ? p.upper : p.lower);
+  /** Whether a transistor is one of a mirror: another one shares its emitter and its base, and the circuit
+   *  itself sets that base. */
+  const mirrors = (p: DrawnPart): boolean => {
+    const twins = emitters.filter((q) => q.gate === p.gate && emitterOf(q) === emitterOf(p));
+    const set = !outside.has(p.gate!) || twins.some((q) => drainOf(q) === q.gate);
+    return set && twins.some((q) => drainOf(q) !== drainOf(p));
+  };
   return [...outside].filter((w) => {
     const here = stated.filter((b) => ends(b)[0] === w);
     const joined = here.some((b) =>
       isTransistor(near(b))
-        ? near(b).kind === (starts ? 'pnp' : 'npn') ||
+        ? (emitters.includes(near(b)) && mirrors(near(b))) ||
           (near(b).kind === 'mos' && near(b).body === w)
-        : !(known.has(ends(b)[1]) && !b.parts.some(isTransistor)),
+        : !silent.has(ends(b)[1]) || b.parts.some(isTransistor),
     );
     return (
       here.length > 0 &&
@@ -300,20 +311,23 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
   /** The nodes that a box takes in at the side that the caller gives. */
   const taken = (side: Side): string[] =>
     boxes.flatMap((p) => p.terminals.flatMap((t) => (t.side === side ? [t.node] : [])));
-  // A signal can come in at the top of a box too. It is then also at a gate, at a drain, or at the left
-  // or right of a box.
+  // What is at the left or right of a box is a signal. A signal can come in at the top too. It is then
+  // also at a gate, at a drain, or at the left or right of a box.
+  const beside = new Set([...taken('left'), ...taken('right')]);
   const signals = new Set([
-    ...taken('left'),
-    ...taken('right'),
+    ...beside,
     ...parts.filter(isTransistor).flatMap((p) => [p.gate, drainOf(p)]),
   ]);
   const railsAt = (side: Side): string[] =>
     taken(side).filter((w) => outside.has(w) && !signals.has(w));
-  const up = railsAt('top');
-  const supplies = new Set([...railsOf(true, stated, outside, new Set([GROUND]), held), ...up]);
-  const rails = new Set([GROUND, ...supplies]);
+  const others = new Set([...outside].filter((w) => !beside.has(w)));
+  const supplies = new Set([
+    ...railsOf(true, stated, others, new Set([GROUND, ...boxed]), held),
+    ...railsAt('top'),
+  ]);
+  const silent = new Set([GROUND, ...supplies, ...boxed]);
   const down = railsAt('bottom').filter((w) => !supplies.has(w));
-  const grounds = new Set([GROUND, ...railsOf(false, stated, outside, rails, held), ...down]);
+  const grounds = new Set([GROUND, ...railsOf(false, stated, others, silent, held), ...down]);
   const isRail = (w: string): boolean => supplies.has(w) || grounds.has(w);
   // A body on the only supply or the only ground of the circuit needs no word.
   const used = new Set(circuit.parts.flatMap((p) => terminalsIn(p).map(([, w]) => w)));
@@ -340,16 +354,17 @@ export function circuitToDraw(circuit: Circuit): CircuitToDraw {
     else (run.some(isTransistor) ? runs : bridges).push(run);
   }
 
-  // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. A current
-  // for a mirror comes in at a drain that is joined to its own gate. A part with both ends on
-  // one node, such as a MOS capacitor, passes no current.
+  // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. Where the drain
+  // is on a rail, the transistor is a follower and the signal goes out at the source. A current for a
+  // mirror comes in at a drain that is joined to its own gate. A part with both ends on one node, such as a
+  // MOS capacitor, passes no current.
   const passed = parts.filter((p) => p.upper !== p.lower);
   const enters = (w: string): boolean =>
-    !passed.some((p) =>
-      isTransistor(p) && !p.either
-        ? drainOf(p) === w && p.gate !== w
-        : p.upper === w || p.lower === w,
-    ) && !taken('right').includes(w);
+    !passed.some((p) => {
+      if (p.upper !== w && p.lower !== w) return false;
+      if (!isTransistor(p) || p.either) return true;
+      return drainOf(p) === w ? p.gate !== w : isRail(drainOf(p));
+    }) && !taken('right').includes(w);
   const columns = columnsOf(runs, isRail);
   markBias(columns, bridges, boxed, isRail, new Set([...outside].filter((w) => !enters(w))));
 

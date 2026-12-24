@@ -30,6 +30,8 @@ const picture = svgOf(drawing);
 
 Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
 
+Nothing is known about the inside of a box, so a port that has only boxes on it is drawn as a signal. To draw it as a supply, give its terminal the side `top`.
+
 ## Output
 
 All places are whole steps of the grid, and `y` grows downwards.

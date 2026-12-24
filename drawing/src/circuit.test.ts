@@ -140,6 +140,15 @@ describe('the boxes beside the columns', () => {
     expect(c.boxes.map((b) => b.name)).toEqual(['X1', 'X2']);
     expect(columns(c)).toEqual(['C1', 'R1 R2']);
   });
+  it('leave their output a signal, also where it has a load', () => {
+    const sides = 'box opamp in:INP:left fb:INN:left out:OUT:right vdd:VDD:top gnd:GND:bottom';
+    for (const parts of [amplifier, { ...amplifier, X1: sides }]) {
+      const c = draw(parts, ['vdd', 'in', 'out']);
+      expect(c.supplies.has('out')).toBe(false);
+      expect(c.ports.get('out')).toEqual({ input: false });
+      expect(c.supplies.has('vdd')).toBe(parts.X1 === sides);
+    }
+  });
   it('make a supply of a port that they take in at the top', () => {
     const block = { X1: 'box ota in:IN:left out:OUT:right vdd:VDD:top gnd:GND:bottom' };
     const c = draw(block, ['in', 'out', 'vdd']);
@@ -206,6 +215,34 @@ describe('the nodes that something outside connects to', () => {
       ['in', { input: true }],
       ['out', { input: false }],
     ]);
+  });
+
+  it('are signals at an emitter, and rails at the emitters of a mirror', () => {
+    const loads = { R1: 'R vcc a', R2: 'R vcc b' };
+    const pair = { ...loads, Q1: 'npn a inp e', Q2: 'npn b inn e' };
+    const mirror = { ...loads, Q1: 'npn a a e', Q2: 'npn b a e' };
+    const ports = ['vcc', 'inp', 'inn', 'a', 'b', 'e'];
+    expect([...draw(pair, ports).grounds]).toEqual(['gnd']);
+    expect(draw(pair, ports).ports.get('e')).toEqual({ input: true });
+    expect([...draw(mirror, ports).grounds]).toEqual(['gnd', 'e']);
+    const above = { Q1: 'pnp a a e', Q2: 'pnp b a e', R1: 'R a gnd', R2: 'R b gnd' };
+    expect([...draw(above, ports).supplies]).toEqual(['e']);
+    // An amplifier can set the base too. A base that comes from outside is a signal, as in a pair where
+    // each side has two outputs.
+    const split = { ...loads, Q1: 'npn a x e', Q2: 'npn b x e' };
+    expect([...draw({ ...split, X1: 'box opamp a b x' }, ports).grounds]).toEqual(['gnd', 'e']);
+    expect([...draw(split, [...ports, 'x']).grounds]).toEqual(['gnd']);
+  });
+
+  it('are an output at the emitter or the source of a follower', () => {
+    for (const follower of ['npn vcc x out', 'n vcc x out gnd']) {
+      const c = draw({ T1: follower, Q2: 'npn x in gnd', RC: 'R vcc x' }, ['vcc', 'in', 'out']);
+      expect([...c.grounds]).toEqual(['gnd']);
+      expect([...c.ports]).toEqual([
+        ['in', { input: true }],
+        ['out', { input: false }],
+      ]);
+    }
   });
 
   it('are no supply where a resistor only takes the current of an output to ground', () => {

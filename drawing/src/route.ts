@@ -116,6 +116,8 @@ export function route(input: ToRoute): Routed | undefined {
   const pins = new Map<number, Pin[]>();
   const lines: Line[] = [];
   const rails: Rail[] = [];
+  /** Where the name of each short bar starts. */
+  const bars: Dot[] = [];
   const names: NameTag[] = [];
   for (const p of parts) {
     for (const [x, y] of bodyOf(p)) if (inside(b, x, y)) b.blocked[at(x, y)] = 1;
@@ -209,6 +211,9 @@ export function route(input: ToRoute): Routed | undefined {
         line(node, x, y, x, to);
         rail(node, up, to, x - 1, x + 1);
         for (const c of bar) b.blocked[c] = 1;
+        if (!inside(b, x - 1, to + step)) continue;
+        bars.push({ node, x: x - 1, y: to + step });
+        write(b, x - 1, to + step, Math.ceil(node.length * LETTER), 1);
       }
     }
     if (!reached.length) return;
@@ -453,16 +458,20 @@ export function route(input: ToRoute): Routed | undefined {
       }
     }
     const out = [...ends.values()].map((e) => ({ ...e, x: e.x + left, y: e.y + top }));
-    // The name of a port reads inwards from its edge, over its line.
-    for (const { node, x, y, side } of ends.values()) {
+    /** Ask for more room where a name that starts at a point has too little of it. */
+    const measure = (node: string, x: number, y: number, dir: 1 | -1): void => {
       const long = Math.ceil(node.length * LETTER);
-      const dir = side === 'left' ? 1 : -1;
       const free = (i: number): boolean =>
-        inside(b, i, y - 1) && !b.blocked[at(i, y - 1)] && b.text[at(i, y - 1)] <= 1;
+        inside(b, i, y) && !b.blocked[at(i, y)] && b.text[at(i, y)] <= 1;
       let n = 0;
       while (n <= long && free(x + dir * n)) n++;
       if (n <= long) tight.push({ x: x + left, by: long + 1 - n });
-    }
+    };
+    // The name of a port reads inwards from its edge, over its line. The one of a bar stands on the other
+    // side of the bar than the part.
+    for (const { node, x, y, side } of ends.values())
+      measure(node, x, y - 1, side === 'left' ? 1 : -1);
+    for (const { node, x, y } of bars) measure(node, x, y, 1);
     for (const { node, x, y, at } of tags) names.push({ node, x: x + left, y: y + top, at });
     return { lines, dots, ports: out, names, rails, cost, crossings, tight };
   }

@@ -132,6 +132,16 @@ export const CIRCUITS: Record<string, TestCircuit> = {
       M6: 'p ib in vddl vddl',
     },
   },
+  'two grounds, with a gate line that passes the name of one': {
+    ports: ['vdd', 'vssio', 'a', 'b', 'c'],
+    parts: {
+      M1: 'p b b vdd vdd',
+      M2: 'n d c gnd gnd',
+      M3: 'n a c vssio vssio',
+      M4: 'n a b vssio vssio',
+      M5: 'p e c vdd vdd',
+    },
+  },
   'gates on the rails, and a transistor used as a capacitor': {
     ports: ['vdd', 'in', 'out'],
     parts: {

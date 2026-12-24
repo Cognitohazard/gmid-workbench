@@ -48,7 +48,9 @@ function partOf(p: PlacedPart): string {
     const labels = pins.map((q) => {
       if (q.side === 'left') return text(x - w + 0.4, y + q.y, q.name, 'start', 'small');
       if (q.side === 'right') return text(x + w - 0.4, y + q.y, q.name, 'end', 'small');
-      return text(x + q.x, y + Math.sign(q.y) * (h - 0.7), q.name, 'middle', 'small');
+      // Some letters reach under the line that they stand on, so a name at the bottom stands higher.
+      const at = q.side === 'top' ? 0.7 - h : h - 0.9;
+      return text(x + q.x, y + at, q.name, 'middle', 'small');
     });
     return group(
       `<path d="M${x - w} ${y - h}h${2 * w}v${2 * h}h${-2 * w}z${stubs.join('')}"/>` +
