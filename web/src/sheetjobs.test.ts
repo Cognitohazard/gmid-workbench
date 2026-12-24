@@ -153,7 +153,7 @@ describe('jobRunner', () => {
     id: { device: t.id.device, condition: { ...conditionOf(t.id), corner: 'ss' } },
   });
   const tables = [nmos, pmos, ss(nmos), ss(pmos)];
-  const [n, p] = groupDevices(tables, { uidOf: tableContentHash });
+  const [n, p] = groupDevices(tables);
   const uid = (t: AnyTable): string => tableContentHash(t);
   const keyAt = (corner: string) => ({ ...at, corner });
   const job = (...corners: string[]): SheetJob => ({
@@ -175,7 +175,6 @@ describe('jobRunner', () => {
     devices: [n, p].map((d) => ({
       ...d,
       conditions: d.conditions.map(uid),
-      nominal: d.nominal && uid(d.nominal),
     })),
     primary: n.deviceUid,
     bindings: [['pmos', p.deviceUid]],

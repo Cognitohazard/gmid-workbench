@@ -262,8 +262,8 @@ export function untied(file: FileSheet, indices: readonly number[]): FileSheet {
     const { placed, ...own } = transistorsOf(file)[i];
     const { first, factors } = rootOf(file, i);
     const from = transistorsOf(file)[first];
-    const { device, region, headroom, simplifications } = from;
-    const shared = placed === undefined ? {} : { device, region, headroom, simplifications };
+    const { device, Wf, region, headroom, simplifications } = from;
+    const shared = placed === undefined ? {} : { device, Wf, region, headroom, simplifications };
     const { W, L, ...rest } = own;
     const kept = {
       ...(lengthTie(file, i) === undefined ? { L } : {}),

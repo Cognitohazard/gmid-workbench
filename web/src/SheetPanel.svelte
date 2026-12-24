@@ -4,13 +4,10 @@
   // It holds no numerics — the core does all evaluation and never throws, in this panel's
   // evaluation worker (sheetEvaluator.svelte.ts), off the page's thread.
   import {
-    conditionOf,
     cloneDoc,
     aggregateConditionRuns,
-    canProjectAt,
     sameCondition,
     conditionKeyId,
-    conditionKeyOf,
     conditionLabelIn,
     conditionPartText,
     CONDITION_SEP,
@@ -147,7 +144,6 @@
     spiceNameClashes,
     type NetlistDevice,
     type SizedNetlist,
-    tableAt,
     tableLines,
     type TableLines,
     incompleteText,
@@ -170,11 +166,12 @@
     listedBinding,
     devicePdk,
     modelFactsOf,
+    shownAt,
     type Bench,
   } from './families';
   import type { Imported } from './netlistimport.svelte';
   import Remarks from './Remarks.svelte';
-  import { EMPTY_FILE, tableUid, verdictLoss, type CornersBefore } from './dashboard';
+  import { EMPTY_FILE, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
     LINE,
@@ -596,7 +593,7 @@
     const out: string[] = [];
     for (const u of rr.doc.blocks ?? []) {
       const d = u.device && bench.deviceOf(u.device);
-      const t = d && refKey && !canProjectAt(d, refKey) ? tableAt(d, refKey) : undefined;
+      const t = d && shownAt(d, refKey, undefined);
       if (!t) continue;
       // The parser's RECORDED polarity is authoritative and never overridden; the
       // axis shape is only a fallback for tables that declared none — and then only
@@ -652,7 +649,7 @@
       ? `${primary.device} has one condition, ${condText(conditions[0])}`
       : undefined,
   );
-  const nominalKey = $derived(primary?.nominal ? conditionKeyOf(primary.nominal.id) : undefined);
+  const nominalKey = $derived(primary?.nominal);
   /** The bench's corner selection: which conditions, operating axes and named range ends every
    *  panel asks about, and where the design is sized. Bench state, never written into the sheet. */
   const selection = $derived(bench.corners);
@@ -2884,11 +2881,11 @@
   /** The process that those tables declare (their `# pdk:` header). */
   const spicePdk = (d: NetlistDevice): string | undefined =>
     spiceDevice(d)?.conditions.find((t) => t.meta.pdk)?.meta.pdk;
-  /** What the table that a device is written from says of its card and its models. It is the table at
-   *  the condition on screen, because each table loads the models at its own corner. */
+  /** What the table that a device is written from says of its card and its models. It is a table at the
+   *  condition on screen, because each table loads the models at its own corner. */
   const spiceLines = (d: NetlistDevice): TableLines | undefined => {
     const dev = spiceDevice(d);
-    const at = dev && refKey && tableAt(dev, refKey);
+    const at = dev && shownAt(dev, refKey, d.W0);
     return at && tableLines(at);
   };
   /** Why the SPICE export cannot be opened at all, or undefined. */
@@ -5009,9 +5006,9 @@
           condition, so it needs one named.
         </p>
         <div class="snomctl">
-          {#each primary.conditions as t (tableUid(t))}
-            <button onclick={() => bench.designate(primary.deviceUid, tableUid(t))}
-              >designate {condText(conditionOf(t.id))}</button
+          {#each conditions as key (conditionKeyId(key))}
+            <button onclick={() => bench.designate(primary.deviceUid, key)}
+              >designate {condText(key)}</button
             >
           {/each}
         </div>

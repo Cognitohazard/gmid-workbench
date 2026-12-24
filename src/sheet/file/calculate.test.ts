@@ -129,8 +129,8 @@ describe('a circuit with the choices of its designer and nothing more', () => {
     );
     expect(ideal.verdict?.verdict).toBe('undetermined');
     expect(ideal.warnings.find((w) => w.severity === 'error')!.message).toContain(
-      'This is not a proof. Current source I0 can take node tail below the other nodes. A solution ' +
-        'can then have V(tail) outside the range that was searched.',
+      'Current source I0 can take node tail below the other nodes. A solution can then have V(tail) ' +
+        'outside the range that was searched.',
     );
   });
 
@@ -302,6 +302,30 @@ describe('the statement that sizes a transistor', () => {
     // The table is read along one curve for gm and along another one for gm/ID.
     for (const n of Object.keys(was).filter((k) => k.startsWith('V(')))
       expect(apart(was[n], is[n]), n).toBeLessThan(5e-4);
+  });
+});
+
+describe('a transistor that states only its length and its current', () => {
+  const follower = (reader: object): SheetResult =>
+    calculated({
+      formatVersion: 3,
+      title: 'source follower',
+      ports: ['vdd', 'in', 'vb', 'y'],
+      imposed: { vdd: 0.9, in: 0.9, vb: 0.7, y: 0.5 },
+      transistors: [
+        { ...wired('M1', 'n', 'vdd in out gnd'), L: 5e-7, W: 1e-5, id: 2e-5 },
+        { ...wired('M2', 'n', 'out vb gnd gnd'), L: 5e-7 },
+        { ...wired('M3', 'n', 'y out gnd gnd'), L: 5e-7, ...reader },
+      ],
+    } as FileSheet);
+
+  it('gets its width from its gate node, also where a search finds that node', () => {
+    const res = follower({ id: 1e-6 });
+    const { vgs, W, id } = sizesOf(res).get('M3')!;
+    expect(id).toBe(1e-6);
+    expect(vgs).toBeCloseTo(res.values['V(out)'], 9);
+    // With that width in place of the current, it has the same current.
+    expect(sizesOf(follower({ W })).get('M3')!.id! / 1e-6).toBeCloseTo(1, 6);
   });
 });
 
@@ -666,7 +690,7 @@ describe('something in a file that its lines leave out', () => {
     const { verdict, items, values } = calculated(ota(over));
     expect(verdict?.verdict).toBe('undetermined');
     expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
-    expect(values.Av).toBeGreaterThan(20);
+    expect(values).toEqual(calculated(ota(gain(20))).values);
   });
 
   it('can be a second key of one name in the text', () => {
@@ -677,19 +701,78 @@ describe('something in a file that its lines leave out', () => {
     expect(errors).toEqual(['The key title is written twice. Keep one of the two.']);
   });
 
+  /** Expects the numbers of the whole sheet where the current of a part at the output changes nothing, and
+   *  none for what follows from that current. */
+  const expectWithheld = (file: FileSheet, message: string): void => {
+    const [whole, res] = [calculated(ota()), calculated(file)];
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(verdictReason(res.verdict!, res.items).map(lineText)).toEqual([message]);
+    for (const v of ['V(tail)', 'V(x)', 'V(vb)'])
+      expect(res.values[v]).toBeCloseTo(whole.values[v], 9);
+    const [sizes, all] = [res, whole].map(sizesOf);
+    expect(sizes.get('M5')!.W / all.get('M5')!.W).toBeCloseTo(1, 9);
+    for (const name of ['M1', 'M2', 'M3', 'M4']) expect(sizes.get(name)?.ok).not.toBe(true);
+    for (const v of ['V(out)', 'Av']) expect(res.values).not.toHaveProperty([v]);
+  };
+
   it.each([
     ['M1', 'Entry 1 of transistors and entry 6 of transistors both have the name M1. Rename one.'],
     ['M 1', "M 1 can't be a name, because a space is not allowed in one. Write M_1, for example."],
-  ])('can be a transistor by the name %s, and the others have their numbers', (name, message) => {
-    const second = { ...wired(name, 'n', 'out inn tail gnd'), L: 5e-7, gm_id: 10 };
+  ])('can be a transistor by the name %s, whose current is not known', (name, message) => {
+    const second = { ...wired(name, 'n', 'out inn gnd gnd'), L: 5e-7, gm_id: 10 };
     const f = ota(gain(20));
-    const { verdict, items, values } = calculated({
-      ...f,
-      transistors: [...f.transistors!, second],
-    });
-    expect(verdict?.verdict).toBe('undetermined');
-    expect(verdictReason(verdict!, items).map(lineText)).toEqual([message]);
-    expect(values.Av).toBeGreaterThan(20);
+    expectWithheld({ ...f, transistors: [...f.transistors!, second] }, message);
+  });
+
+  it.each<[string, object, string]>([
+    [
+      'a wrong name',
+      { name: 'R-1' },
+      "R-1 can't be a name, because a dash is not allowed in one. Write R_1, for example.",
+    ],
+    ['no value', { value: undefined }, 'component R1 needs the key value.'],
+    [
+      'an empty value',
+      { value: '' },
+      'value of component R1 is empty. It takes a number or an expression.',
+    ],
+    [
+      'one node',
+      { between: ['out'] },
+      'between of component R1 is a list. It takes a list of two nodes.',
+    ],
+    ['no nodes', { between: undefined }, 'component R1 needs the key between.'],
+    [
+      'a wrong kind',
+      { kind: 'Q' },
+      'kind of component R1 is Q. It takes R, C, I, V or unsupported.',
+    ],
+  ])('can be a resistor with %s, whose current is not known', (_what, over, message) => {
+    const elements = [{ ...R1, value: 2e5, ...over }];
+    const file = { ...ota(gain(20)), elements } as unknown as FileSheet;
+    expectWithheld(JSON.parse(JSON.stringify(file)) as FileSheet, message);
+  });
+
+  it('can be a transistor that the sheet reads', () => {
+    const f = ota({ checks: [{ id: 'c', kind: 'critical', lhs: 'M4.gds', op: '<=', rhs: 1 }] });
+    const transistors = f.transistors!.map((t) => (t.name === 'M4' ? { ...t, type: 'q' } : t));
+    const res = calculated({ ...f, transistors } as unknown as FileSheet);
+    const message = 'type of transistor M4 is q. It takes n or p.';
+    expect(res.warnings.map((w) => w.message)).toEqual([message]);
+    expect(res.checks.map((c) => [c.id, c.status])).toEqual([['c', 'na']]);
+    expect(res.values['V(tail)']).toBeCloseTo(calculated(ota()).values['V(tail)'], 9);
+    expect(res.values).not.toHaveProperty(['V(out)']);
+  });
+
+  it('can be a capacitor, which carries no direct current', () => {
+    const Rz = { name: 'Rz', kind: 'R', between: ['out', 'z'], value: 1e3 };
+    const Cz = { name: 'Cz', kind: 'C', between: ['z', 'x'] };
+    const f = { ...ota(gain(20)), elements: [Rz, Cz] } as unknown as FileSheet;
+    const { verdict, items, values } = calculated(f);
+    expect(verdictReason(verdict!, items).map(lineText)).toEqual([
+      'component Cz needs the key value.',
+    ]);
+    expect(values).toMatchObject(calculated(ota(gain(20))).values);
   });
 });
 
@@ -763,6 +846,40 @@ describe('a gm/ID that the tool finds', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.values.g).toBe(9);
     expect(res.values.M3__gm_id).toBeCloseTo(9, 9);
+  });
+});
+
+describe('a value that is found outside the range of its choice', () => {
+  /** What the result says about a choice to find, with a required value that gives it. */
+  const said = (choice: object, over: Parameters<typeof ota>[0]) => {
+    const find = { owner: 'choice', value: 'find', ...choice } as FileParam;
+    const params = [...ota().params!.filter((p) => p.name !== find.name), find];
+    const res = calculated(ota({ ...over, params }));
+    expect(Number.isFinite(res.values[find.name])).toBe(true);
+    return res.warnings.filter((w) => w.rule === 'sheet-range' && w.severity === 'warning');
+  };
+  const tail = (range: object) =>
+    said({ name: 'I_tail', unit: 'A', range }, { required: { 'M1.id': 2e-5 } });
+
+  it('is named with the line that gives it and the end of the range', () => {
+    const needs = 'M1.id = 20\u00a0µA needs I_tail = 40\u00a0µA. The range of I_tail';
+    const above = { location: 'I_tail', message: `${needs} ends at 10\u00a0µA.` };
+    expect(tail({ min: 1e-6, max: 1e-5 })).toEqual([expect.objectContaining(above)]);
+    expect(tail({ min: 5e-5 }).map((w) => w.message)).toEqual([`${needs} starts at 50\u00a0µA.`]);
+    expect(tail({ max: 3e-5 }).map((w) => w.message)).toEqual([`${needs} ends at 30\u00a0µA.`]);
+  });
+
+  it('is inside at an end of the range', () => {
+    expect(tail({ min: 4e-5, max: 1e-4 })).toEqual([]);
+    expect(tail({ min: 1e-6, max: 4e-5 })).toEqual([]);
+  });
+
+  it('is named where it is the voltage of a node', () => {
+    const gate = (range: object) =>
+      said({ name: 'V_b', unit: 'V', range }, { imposed: { ...ota().imposed!, vb: 'V_b' } });
+    const [{ message }] = gate({ min: 0.05, max: 0.15 });
+    expect(message).toMatch(/^V_b = 0\.5\d+\u00a0V\. The range of V_b ends at 0\.15\u00a0V\.$/);
+    expect(gate({ min: 0.05, max: 1.5 })).toEqual([]);
   });
 });
 
@@ -873,6 +990,47 @@ describe('a sheet with a mistake', () => {
     const { unknowns, relations } = treeOf(readSheet(ota(over)).lines!).graph;
     const ids = new Set(unknowns.map((u) => u.id));
     expect(relations.flatMap((x) => x.reads).filter((id) => !ids.has(id))).toEqual([]);
+  });
+
+  /** Two diode-connected transistors in series, with no source for their current yet. */
+  const stacked = (over: object = {}): SheetResult =>
+    calculated(
+      ota({
+        ...{ params: [], ports: ['x'], imposed: {}, equations: [], checks: [] },
+        transistors: [
+          { ...wired('M1', 'n', 'y y gnd gnd'), L: 1e-6, gm_id: 10 },
+          { ...wired('M2', 'n', 'x x y gnd'), L: 1e-6, gm_id: 10 },
+        ],
+        ...over,
+      }),
+    );
+
+  it('is calculated beside a voltage of a node that no part is on yet', () => {
+    const unused = ota({ imposed: { ...ota().imposed, vcc: 1.2 } });
+    const { 'V(vcc)': vcc, ...values } = calculated(unused).values;
+    expect(vcc).toBe(1.2);
+    expect(values).toEqual(calculated(ota()).values);
+    // No number depends on that voltage, so the verdict stays and the check gives a warning.
+    const res = runSheet(readSheet(unused).lines!, table, undefined, undefined, { settings });
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.warnings.filter(({ message }) => message.includes('vcc'))).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message:
+          'Nothing connects to node vcc, so its voltage has no effect. Connect a part to the node, ' +
+          'correct the name vcc, or remove its voltage.',
+      }),
+    ]);
+    const [first, second] = [stacked(), stacked({ imposed: { vdd: 1.8 } })].map((r) => r.values);
+    expect(first.M2__vsb).toBeCloseTo(first.M1__vgs, 9);
+    expect(second['V(x)']).toBe(first['V(x)']);
+  });
+
+  it('has no operating point where the wiring that gives the body voltage has a mistake', () => {
+    const wrong = { name: 'R1', kind: 'R', between: ['x', 'gnd'], value: -1 };
+    const res = stacked({ elements: [wrong] });
+    expect(res.verdict?.verdict).toBe('undetermined');
+    for (const v of ['V(x)', 'M2__vgs', 'M2__vsb']) expect(res.values).not.toHaveProperty([v]);
   });
 });
 

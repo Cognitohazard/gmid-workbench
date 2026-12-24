@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet } from './index';
-import { REFS, sheet, table } from './library.fixtures';
+import { REFS, sheet, table, wideTable } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { describe as describeItem, fixOf, lineText, standardProblems, textOf } from './describe';
 import { chain, follower, twoNodes } from './followers.fixtures';
@@ -237,10 +237,11 @@ describe('the structure graph of a circuit', () => {
 describe('a relation with a peak', () => {
   /** A column that is 0 everywhere but a 3 V peak at a body bias of 0.45 V: it moves with the
    *  node, and the relation crosses its target on either side of the peak. */
+  const wide = wideTable();
   const bumped = (name: string): DeviceTable => {
-    const vsb = table.grid.quantities.get('vsb') as Float64Array;
+    const vsb = wide.grid.quantities.get('vsb') as Float64Array;
     const col = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
-    const out = withColumns(table, { [name]: col });
+    const out = withColumns(wide, { [name]: col });
     return name === 'bump' ? { ...out, passthrough: new Set([name]) } : out;
   };
 

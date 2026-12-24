@@ -90,9 +90,9 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
         ...bindDeclaredPolarity(
           written,
           'n',
-          channelLookup(resolve, valuesOf(tableAt(primary, key))),
+          channelLookup(resolve, valuesOf(tableAt(primary, key, undefined))),
         ),
-        table: valuesOf(tableAt(primary, key)),
+        table: valuesOf(tableAt(primary, key, undefined)),
         resolveDevice: resolve,
       });
       rows.design = atDesign(circuit, sized.result!, written);

@@ -2,7 +2,7 @@
 // SPICE export writes for it, and the circuit that the reader makes of an edited copy.
 
 import { lineText, type Line } from '../sheet/describe';
-import { REFS, sheet, table } from '../sheet/library.fixtures';
+import { REFS, sheet, wideTable } from '../sheet/library.fixtures';
 import { resolveSheetRefs, runSheet, type NetlistElement, type SheetDoc } from '../sheet';
 import { sizedNetlist, spiceText, type SizedNetlist } from '../sheet/spice';
 import { compareNetlist, type CompareOptions, type Comparison } from './compare';
@@ -13,6 +13,8 @@ export interface Case {
   readonly doc: SheetDoc;
   readonly net: SizedNetlist;
 }
+
+const table = wideTable();
 
 export function caseOf(raw: SheetDoc): Case {
   const { doc } = resolveSheetRefs(raw, REFS);

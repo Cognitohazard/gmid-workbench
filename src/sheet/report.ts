@@ -14,7 +14,8 @@ import { calculatedAt } from './calculated';
 import { capacitancesIn } from './capacitance';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
-import { structureMessage } from './describe';
+import { lineText, outsideRangeText, structureMessage } from './describe';
+import { lawBehind } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
 import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
@@ -43,6 +44,7 @@ import {
   type LinedSheet,
   type Member,
   type TransistorLine,
+  isBeforeSizing,
 } from './lines';
 import { capacitanceId } from './voltages';
 import { withWiring, withoutWiring } from './wiring';
@@ -81,7 +83,6 @@ import {
   type SolveFailure,
   type SolveRange,
   type Unsearched,
-  META_PUBLISHED,
 } from './types';
 import type { Sized } from './transistor';
 
@@ -399,9 +400,7 @@ export class Report {
     const from =
       kind === 'param' || kind === 'equation' || kind === 'capacitance'
         ? cell !== undefined && this.originOf(cell)
-        : place.line &&
-          (kind === 'device' || META_PUBLISHED.has(own)) &&
-          this.originOfDevice(place);
+        : place.line && (kind === 'device' || isBeforeSizing(own)) && this.originOfDevice(place);
     return from || this.failedBelow(at.path, level.path);
   }
 
@@ -1161,7 +1160,32 @@ export class Report {
         : []),
     ];
     if (items.length) out = { ...out, items };
-    return solving ? withRanges(out, path === '', solving) : out;
+    if (solving) out = withRanges(out, path === '', solving);
+    const beyond = this.outsideAccepted(level, out);
+    return beyond.length ? { ...out, warnings: [...out.warnings, ...beyond] } : out;
+  }
+
+  /** A warning for each choice of a sheet file that is found outside the values that the designer
+   *  accepts for it (SheetVar.range). Its number stays, because the circuit gives it. At another
+   *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. */
+  private outsideAccepted({ at, path, place }: CircuitLevel, res: SheetResult): QAWarning[] {
+    const { circuit, held } = this.pass.of;
+    const { at: top } = circuit.top;
+    if (isLine(at) || !at.fromFile || isLine(top) || top.sized) return [];
+    const { imposed = {} } = held;
+    return place.params.flatMap((p): QAWarning[] => {
+      const x = own(res.values, p.name);
+      if (x === undefined || !p.range || !p.open || own(imposed, path + p.name) !== undefined)
+        return [];
+      const { min = -Infinity, max = Infinity } = p.range;
+      // A search ends beside its root, and a value at an end of the range is inside.
+      const slack = (end: number, other: number): number =>
+        FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
+      if (x >= min - slack(min, max) && x <= max + slack(max, min)) return [];
+      const law = lawBehind(circuit.tree, path, p.name);
+      const message = outsideRangeText(p, x, p.range, law).map(lineText).join(' ');
+      return [{ rule: 'sheet-range', severity: 'warning', message, location: p.name }];
+    });
   }
 
   /** A level's result with its held expressions, its items and its verdict, and each param that the
@@ -1634,6 +1658,9 @@ function withImposedMarks(
  */
 const BALANCE_TOL_REL = 1e-6;
 
+/** How far beyond an end of its range a found value still counts as that end. */
+const FOUND_AT_END = 1e-4;
+
 /** A sheet's result with the range each of its searched params may be searched in (SheetResult.ranges),
  *  and a `sheet-range` note for each that is a wire's level, saying where its range came from, and
  *  where it landed if that is outside its author's range. None for one that is refused, whose range
@@ -1649,7 +1676,7 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
     message,
     location: s.p.name,
   });
-  /** What a note says of a value outside the range that the author typed for it. */
+  /** What a note says of a value outside the range that the author typed for its search. */
   const beyond = (s: Solved): string | undefined => {
     const x = own(res.values, s.p.name);
     const author = s.range.author;
@@ -1664,9 +1691,11 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
       : {
           ...u.range,
           outside: res.values[u.p.name],
-          note:
-            `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
-            `are several, and do not bound the answer`,
+          // The choice of a sheet file has a range that it must keep, and a warning says so.
+          note: u.p.range
+            ? u.range.note
+            : `${u.range.note} — it landed at ${landed}: min/max pick which root is meant where there ` +
+              `are several, and do not bound the answer`,
         };
   });
   const notes = [
@@ -1677,7 +1706,7 @@ function withRanges(res: SheetResult, top: boolean, solving: Solving): SheetResu
       return said && !refused.includes(u) ? [note(u, ranges[i].note)] : [];
     }),
     ...calculated.flatMap((c) => {
-      const at = beyond(c);
+      const at = c.p.range ? undefined : beyond(c);
       return at === undefined ? [] : [note(c, `${c.what} is ${at}`)];
     }),
   ];

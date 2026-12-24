@@ -3,7 +3,6 @@
 // row is one search over the second choice (ChoiceSearch), so an edge is a value at which the complete
 // design was checked. Pure; zero DOM.
 
-import { conditionKeyOf } from '../condition';
 import {
   groupDevices,
   pointProbe,
@@ -203,7 +202,7 @@ export function choiceMap(
   { onRow, ...opts }: MapOptions = {},
 ): ChoiceMap {
   const primary = 'conditions' in device ? device : groupDevices([device])[0];
-  const asked = keys ?? primary.conditions.map((t) => conditionKeyOf(t.id));
+  const asked = keys ?? primary.keys;
   const probe = pointProbe(doc, primary, asked, deviceOf, refs, base, opts);
   const [x, y] = names.map((name) => movable(probe.doc, name));
   const places = x && y && x !== y ? placesOf(probe, [x, y]) : [undefined, undefined];

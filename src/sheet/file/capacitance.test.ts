@@ -436,6 +436,21 @@ describe('a node without a number', () => {
     expect(quantity(run(reading('C(vdd)', over)), 'c')).toBe(0);
   });
 
+  it('is not known at a capacitor whose entry has a mistake', () => {
+    const at = (node: string, C1: object) => {
+      const { elements = [] } = mirror();
+      const part = { name: 'C1', kind: 'C', between: ['mir', 'gnd'], value: 1e-15, ...C1 };
+      const file = reading(`C(${node})`, { elements: [...elements, part] } as Partial<FileSheet>);
+      return evaluateLines(readSheet(file).lines!, charged);
+    };
+    const res = at('mir', { value: '' });
+    expect(itemIn(res, 'c')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });
+    expect(res.values.c).toBeUndefined();
+    expect(quantity(at('vdd', { value: '' }), 'c')).toBe(0);
+    // Without its nodes, the capacitor can be on the supply too.
+    expect(itemIn(at('vdd', { between: 'mir' }), 'c').status).toBe('withheld');
+  });
+
   it('names the table and the column that it lacks', () => {
     const bare = run(reading('C(mir)'), table);
     expect(messagesOf(bare)).toEqual([

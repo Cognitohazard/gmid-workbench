@@ -38,7 +38,7 @@ export interface EkvOptions extends EkvCondition {
   vds?: { min: number; max: number; step: number };
   /** Source-body sweep [V], inclusive. Default 0 to 1 V in 50 mV steps. */
   vsb?: { min: number; max: number; step: number };
-  /** Characterization width [m]. Default 10 µm. */
+  /** Characterization width [m]. Default 0.5 µm. */
   W?: number;
 }
 
@@ -48,7 +48,7 @@ export const EKV_DEFAULT_VDS = { min: 0, max: 1.8, step: 0.05 } as const;
 // The body-bias sweep reaches 1 V because a library sheet asks for more than 0.9 V on this
 // device: the two-stage cascode-compensated OTA's cascode solves its source node to about 0.902 V.
 export const EKV_DEFAULT_VSB = { min: 0, max: 1, step: 0.05 } as const;
-const DEFAULT_W = 10e-6;
+const DEFAULT_W = 0.5e-6;
 
 /** Slope factor n. With the pinch-off voltage vp = (vgs + vsb − VT)/n it is also the body
  *  effect: the threshold referred to the source rises (n − 1) per volt of vsb. */

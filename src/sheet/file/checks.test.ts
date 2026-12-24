@@ -278,7 +278,8 @@ describe('the checks of a sheet file', () => {
     const q1 = { name: 'Q1', kind, nodes: { c: 'out', b: 'bias', e: 'nc' } };
     expect(said(withParts(q1))).toEqual([]);
     expect(said(withParts({ ...q1, nodes: { ...q1.nodes, b: 'bais' } }))).toEqual([
-      'levels: levels holds node bias, which no terminal, component or port of this sheet names',
+      'levels: Nothing connects to node bias, so its voltage has no effect. Connect a part to the node, ' +
+        'correct the name bias, or remove its voltage.',
     ]);
     expect(readSheet({ ...file(), elements: [q1, q1] }).findings).toMatchObject([
       {
