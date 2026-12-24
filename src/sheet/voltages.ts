@@ -9,7 +9,9 @@ import { axisPoly, givenPlace, sourceOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
 import type { Level } from './structure';
-import { GROUND, PROVIDE_SEP } from './types';
+import { inNamesOfSheet } from './lines';
+import { nodeVoltageName } from '../expr';
+import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
 
 /** The canonical order of the kinds of statement: the reference first. */
 export const STATEMENT_KINDS = { ground: 0, placement: 1, element: 2, anchor: 3 } as const;
@@ -39,6 +41,8 @@ export interface VoltageStatement {
     readonly post: boolean;
     readonly place: string;
   };
+  /** What it says, where that is read already. */
+  readonly said?: Written;
   /** The level of the transistor whose V_GS the sizing gives. */
   readonly gate?: Level;
   /** For a resistor, the unknown that stands for its current. `expr` is then its resistance, and the
@@ -111,6 +115,8 @@ export function statementsOf(
     const { states } = line;
     const signs = signsAt(dev);
     if (!signs) continue;
+    // The nodes alone give a voltage that such a line doesn't state.
+    const isOpen = inNamesOfSheet(line);
     const { m, k, axis } = signs;
     ids.set(`${prefixAt(at)}vgs`, `d:${at.path}vgs`);
     // The drain of a transistor connected as a diode is at the voltage of its gate.
@@ -118,6 +124,7 @@ export function statementsOf(
     dev.wires.forEach((n, i) => {
       const state = (a: string, pair: TerminalPair, key: string, sign: 1 | -1): void => {
         const src = states[key]?.written;
+        if (isOpen && (pair === 'gs' ? false : src === undefined || line.diode)) return;
         say({
           a,
           b: n.s,
@@ -198,12 +205,17 @@ export interface Written {
 /** The unknown that stands for the voltage of a node. */
 export const nodeId = (wire: string): string => `n:${wire}`;
 
+/** The value that a search gives a node, by its path in the tree. */
+const SEARCHED_NODE = /^(.*)V\((\w+)\)$/;
+
 /** The name that an expression reads an unknown by: a quantity of a block as its parent reads it, the
  *  voltage of a node as V_ and its name, and the current of a component as I_ and its name. `taken` holds
  *  the names that stand for something else. */
 export function nameFor(id: string, taken: { has(name: string): boolean }): string {
   const own = id.slice(2);
   const symbol = { 'n:': 'V', 'i:': 'I' }[id.slice(0, 2)];
+  const searched = SEARCHED_NODE.exec(own);
+  if (searched) return nodeVoltageName(searched[1].split(PATH_SEP).join(PROVIDE_SEP) + searched[2]);
   let name = symbol ? `${symbol}_${own.replace(/\W/g, '_')}` : own.split('.').join(PROVIDE_SEP);
   while (taken.has(name)) name += '_';
   return name;
@@ -299,9 +311,10 @@ export function zeroOf(
 
 /** What a statement says, as an expression: V(a) - V(b), without its sign. */
 export function saidBy(
-  { expr, gate, through }: VoltageStatement,
+  { expr, gate, through, said: known }: VoltageStatement,
   read: (src: string, at: Level, post: boolean) => Written,
 ): Written {
+  if (known) return known;
   if (expr) {
     const said = read(expr.src, expr.at, expr.post);
     if (through === undefined) return said;

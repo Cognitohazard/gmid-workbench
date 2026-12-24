@@ -616,6 +616,7 @@ function linesOfFile(
       blocks.some((b) => b.ports);
     return {
       ...rest,
+      fromFile: true,
       title: sheet.title ?? '',
       ...(circuit ? {} : { nodes: 'none' }),
       params: params.map(valueLine),

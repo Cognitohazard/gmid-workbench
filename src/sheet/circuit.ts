@@ -470,7 +470,22 @@ export function openCircuit(asked: Asked): Circuit {
     });
     byNames.set(key, tree);
   }
+  addSearches(levels.levels, tree);
   return { ...levels, tree, graph: tree.graph };
+}
+
+/** Puts the values that the wiring of a sheet needs a search for (SheetTree.searches) with the other
+ *  values of each level. */
+function addSearches(levels: ReadonlyMap<string, CircuitLevel>, { searches }: SheetTree): void {
+  for (const [path, found] of searches) {
+    const lv = levels.get(path);
+    if (!lv || isLine(lv.at)) continue;
+    const others = lv.place.params.filter((p) => !found.some(({ name }) => name === p.name));
+    const params = [...others, ...found];
+    const at = { ...lv.at, params };
+    sameStructure(at, lv.at);
+    Object.assign(lv, { at, place: { ...lv.place, params } });
+  }
 }
 const TREES = new WeakMap<
   LinedSheet,

@@ -119,6 +119,8 @@ export interface UnsupportedPart {
 
 /** A sheet with each of its transistors as a line. */
 export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params'> {
+  /** The sheet is from a sheet file. Its wiring says what is searched for, and no value does. */
+  readonly fromFile?: true;
   params: LinedVar[];
   readonly transistors: readonly TransistorLine[];
   readonly blocks: readonly LinedBlock[];

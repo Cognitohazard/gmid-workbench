@@ -24,7 +24,7 @@ import { gapsMessage, noTableMessage, outsideMessage } from './describe';
 import type { TransistorLine } from './lines';
 import { msg } from './scalar';
 import { widthInvariant } from './structure';
-import { BIAS_AXES, OWN_DEVICE, sheetScalars, statesDrain, type SizingReport } from './types';
+import { BIAS_AXES, OWN_DEVICE, sheetScalars, type SizingReport } from './types';
 
 /** How far a diode-connected device's drain voltage may sit from its gate voltage, relative to
  *  the gate voltage, before the difference is the table's hull rather than interpolation. */
@@ -177,7 +177,7 @@ export type Stated = (quantity: string) => number | undefined;
 function biased(
   line: TransistorLine,
   table: DeviceTable,
-  { stated, bySimplification = false, wired = false }: BiasInput,
+  { states, stated, bySimplification = false }: BiasInput,
   lacking: AxisGap[],
   outside: OutsideTable[],
 ): Biased | Refusal {
@@ -221,7 +221,7 @@ function biased(
   // vds cannot be collapsed without one, and a table taken at one drain voltage, or with no vds
   // column, would size the device from whatever point it happens to hold. So the omission is the
   // author's to fix on all three, and `vds` is asked for like any other axis left to declare.
-  const drain = !statesDrain({ vds: line.states.vds?.expr, diode: line.diode });
+  const drain = line.diode !== true && !states.has('vds');
 
   for (const axis of BIAS_AXES) {
     // The connection already fixed it — or nothing states it, which is said below.
@@ -229,7 +229,7 @@ function biased(
     const own = t.grid.axes.find((a) => a.name === axis);
     const live = own && own.values.length > 1 ? own : undefined;
     const def = AXIS_DEFAULT_BIAS.get(axis);
-    if (line.states[axis] !== undefined || (wired && axis === 'vsb')) {
+    if (states.has(axis)) {
       const v = stated(axis);
       if (v === undefined) {
         unread ??= axis;
@@ -338,19 +338,19 @@ export interface RegionPoint {
 }
 
 /** What sets the voltages of a transistor beside its line. */
-type BiasInput = Pick<TransistorInput, 'stated' | 'bySimplification' | 'wired'>;
+type BiasInput = Pick<TransistorInput, 'states' | 'stated' | 'bySimplification'>;
 
 /** What a transistor is calculated from beside its line. */
 export interface TransistorInput {
   readonly table: DeviceTable | undefined;
+  /** What gives it its point and its size: what its line states, and what its circuit gives instead. */
+  readonly states: { has(quantity: string): boolean };
   readonly stated: Stated;
   /** One small-signal property taken larger, everything else about the device held. */
   readonly perturb?: SizeQuery['perturb'];
   /** The device is read on its diode diagonal because a declared simplification says so, not
    *  because it is diode-connected. */
   readonly bySimplification?: boolean;
-  /** The netlist places the device, so it gives V_SB where the line states none. */
-  readonly wired?: boolean;
   /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
   readonly unresolved?: SizingReport['unresolved'];
   /** The name the sheet reads each pass-through column by (TableNames.columns); absent, the one the
@@ -411,7 +411,7 @@ function readOn(
         ? { error: noTableMessage(undefined, unresolved), unresolved }
         : { error: 'no device to size against' },
     );
-  const problem = bindProblem(boundBy(line));
+  const problem = bindProblem(boundBy(bias));
   if (problem) return refuse({ error: `givens ${problem}` });
 
   const at = placed(line, table, bias);
@@ -463,9 +463,9 @@ function readOn(
   return { table, at, res };
 }
 
-/** The two quantities a line binds, in the order the sizer names them. */
-const boundBy = (line: TransistorLine): (typeof BINDABLE)[number][] =>
-  BINDABLE.filter((k) => line.states[k] !== undefined);
+/** The two quantities that a transistor is sized from, in the order the sizer names them. */
+const boundBy = ({ states }: Pick<TransistorInput, 'states'>): (typeof BINDABLE)[number][] =>
+  BINDABLE.filter((k) => states.has(k));
 
 /** Size one transistor from what its line states: the one path for a sheet's own and for each named
  *  one. */
@@ -475,7 +475,7 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
   if (capacitor) return capacitor;
   const read = readOn(line, input, () => {
     const q: Partial<SizeQuery> = {};
-    for (const k of boundBy(line)) {
+    for (const k of boundBy(input)) {
       const v = stated(k);
       if (v === undefined) return unreadGiven(k);
       q[k] = v;
@@ -524,7 +524,10 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     // (a stated drain voltage it does not hold was refused above). On a diode diagonal the folded
     // table's own column is the drain voltage.
     point: {
-      vds: line.diode !== true && line.states.vds ? stated('vds') : at.diode && res.quantities.vds,
+      vds:
+        line.diode !== true && input.states.has('vds')
+          ? stated('vds')
+          : at.diode && res.quantities.vds,
       vdsat: res.quantities.vdsat,
     },
     notes: res.warnings.filter((m) => !fellBack.has(m)),
@@ -558,7 +561,7 @@ function capacitorOn(line: TransistorLine, input: TransistorInput): Sized | unde
   const [W, vgs, W0] = [stated('W'), stated('vgs'), table?.meta.W];
   if (!table || !W || W < 0 || !W0 || W0 < 0 || vgs === undefined) return undefined;
   const at = placed(line, table, input);
-  if ('error' in at || at.outside.length || bindProblem(boundBy(line))) return undefined;
+  if ('error' in at || at.outside.length || bindProblem(boundBy(input))) return undefined;
   const keys = [...BASE_KEYS].filter((k) => at.table.grid.quantities.has(k));
   const { values } = lookup(at.table, { l: at.L, vgs }, keys);
   const quantities: Record<string, number> = {};
@@ -602,7 +605,7 @@ function placed(
   // stated bias beyond its sweep: refused before anything is sized on the table's edge.
   const outside = [
     ...pastTable(table, 'l', L),
-    ...pastTable(table, 'vgs', line.states.vgs && input.stated('vgs')),
+    ...pastTable(table, 'vgs', input.states.has('vgs') ? input.stated('vgs') : undefined),
   ];
   const at = biased(line, table, input, lacking, outside);
   return 'error' in at ? at : { ...at, L };
@@ -612,11 +615,12 @@ function placed(
  *  such as gm/ID or V_GS, or its current or its gm for each metre of width. */
 export type Placement = { readonly [quantity: string]: number } | undefined;
 
-/** What places the operating point that a line states: the one quantity it binds that does not scale
+/** What places the operating point of a transistor: the one of its two quantities that does not scale
  *  with the width, or the ratio of the two that do. The circuit can give the current density of a
- *  transistor whose line states its current and its width. */
-export function placement(line: TransistorLine, stated: Stated): Placement {
-  const free = boundBy(line).find(widthInvariant);
+ *  transistor that its current and its width place. */
+export function placement(input: Pick<TransistorInput, 'states' | 'stated'>): Placement {
+  const { stated } = input;
+  const free = boundBy(input).find(widthInvariant);
   if (free !== undefined) {
     const v = stated(free);
     return v === undefined ? undefined : { [free]: v };
@@ -624,7 +628,7 @@ export function placement(line: TransistorLine, stated: Stated): Placement {
   const density = stated('id_w');
   if (density !== undefined) return { id_w: density };
   const W = stated('W');
-  const scaled = boundBy(line).find((k) => k !== 'W');
+  const scaled = boundBy(input).find((k) => k !== 'W');
   const v = scaled === undefined ? undefined : stated(scaled);
   return W === undefined || v === undefined ? undefined : { [`${scaled}_w`]: v / W };
 }

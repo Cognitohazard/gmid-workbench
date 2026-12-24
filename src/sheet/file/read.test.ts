@@ -83,6 +83,7 @@ describe('the lines of a file', () => {
   it('writes each entry with the keys of the calculation', () => {
     expect(linesOfSheet(small())).toEqual({
       formatVersion: 2,
+      fromFile: true,
       title: 'amplifier',
       params: [
         { name: 'VDD', role: 'spec', class: 'independent', value: 1.8, unit: 'V' },

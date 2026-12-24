@@ -94,7 +94,7 @@ describe('the currents of a pair with a mirror', () => {
     W: `W_${name}`,
     density: `J_${name}`,
     ...(width ? { width: new Map([[width, 1]]) } : {}),
-    isPlaced: name === 'ino',
+    placed: name === 'ino' ? ('size' as const) : ('point' as const),
   });
   const lines = [line('in'), line('ino', 'W_in'), line('ld'), line('ldo', 'W_ld')];
   const ids = new Map(lines.map(({ W }) => [W, W]));

@@ -62,8 +62,12 @@ export interface SizedLine {
   readonly density: string;
   /** Its width as its line states it, as a form. */
   readonly width?: Poly;
-  /** Whether its line states nothing else, so that its current over its width places it. */
-  readonly isPlaced: boolean;
+  /** What places it: its current over its width where its line states nothing else (`size`), or another
+   *  quantity (`point`). A line that leaves this to the circuit is `open`: its nodes place it where they
+   *  give its V_GS, and else its size does. */
+  readonly placed: 'size' | 'point' | 'open';
+  /** Whether the circuit gives its current, because its line leaves that out. */
+  readonly isAsked?: boolean;
 }
 
 /** A sum: the coefficient of each current and of each width, and under `''` what has none. */
@@ -94,6 +98,8 @@ export class FlowSystem {
   readonly sums = new Sums();
   /** The currents and the widths. */
   readonly columns: ReadonlySet<string>;
+  /** The current densities that a current over a width gives. */
+  private readonly bySize: Set<string>;
   private readonly laws: readonly Row[];
   private readonly widths: ReadonlySet<string>;
   /** The last result of sumsFrom, by the currents that it is from. */
@@ -106,8 +112,14 @@ export class FlowSystem {
   ) {
     this.laws = laws.map((row) => new Map([...row].map(([id, c]) => [id, productOf([], c)])));
     this.widths = new Set(lines.map((l) => l.W));
+    this.bySize = new Set(lines.flatMap((l) => (l.placed === 'size' ? [l.density] : [])));
     const currents = [...laws.flatMap((row) => [...row.keys()]), ...lines.map((l) => l.id)];
     this.columns = new Set([...currents, ...this.widths]);
+  }
+
+  /** Notes that the size of a transistor places it. */
+  placeBySize(density: string): void {
+    this.bySize.add(density);
   }
 
   /** The currents that Kirchhoff's current law alone gives from the `known` ones, each as their sum.
@@ -143,8 +155,8 @@ export class FlowSystem {
       found,
     );
     const densities = new Map<string, Row>();
-    for (const { id, W, density, isPlaced } of this.lines) {
-      if (!isPlaced || known.has(density)) continue;
+    for (const { id, W, density, placed } of this.lines) {
+      if (placed === 'point' || known.has(density)) continue;
       const [current, width] = [id, W].map((x) => all.get(x) ?? new Map([[x, ONE]]));
       const ratio = this.ratioOf(current, width);
       if (!ratio) continue;
@@ -174,6 +186,27 @@ export class FlowSystem {
     return this.laws.every((row) => this.valueOf(this.put(row, found)).k === 0);
   }
 
+  /**
+   * The balances of the nodes that what gives the currents does not meet by itself. Each says something
+   * that the ones before it don't, so a search has to meet it. `known` says what gives each width.
+   */
+  unmet(
+    known: { by(id: string): string | undefined },
+    amounts: ReadonlyMap<string, Poly>,
+    said: Flows['currents'],
+  ): Poly[] {
+    const all: Known = { has: () => true };
+    const isTied = (l: SizedLine): boolean => known.by(l.W)?.startsWith('g:') === true;
+    const rank = (x: string): string => this.rank(x, all);
+    let found = this.solve(this.rows(all, amounts, said, isTied), rank);
+    return this.laws.flatMap((law) => {
+      const row = this.put(law, found);
+      if (!row.size) return [];
+      found = this.solve([row], rank, found);
+      return [new Map([...law].map(([id, { k }]) => [id, k]))];
+    });
+  }
+
   /** The order in which a row gives one of its values: one that is not known, then a width, so that what
    *  stays is a known current. */
   private rank(x: string, known: Known): string {
@@ -181,7 +214,12 @@ export class FlowSystem {
   }
 
   /** The rows of the transistors, and those of the currents that something gives already. */
-  private rows(known: Known, amounts: ReadonlyMap<string, Poly>, said: Flows['currents']): Row[] {
+  private rows(
+    known: Known,
+    amounts: ReadonlyMap<string, Poly>,
+    said: Flows['currents'],
+    isTied = (_: SizedLine): boolean => true,
+  ): Row[] {
     /** What says that a current or a width is a form. The graph reads no typed number, so one that is a
      *  number is a known value like any other. */
     const equal = (x: string, form: Poly | undefined): Row[] => {
@@ -189,10 +227,10 @@ export class FlowSystem {
       return row && !row.has(x) ? [new Map([...row, [x, productOf([], -1)]])] : [];
     };
     return [
-      ...this.lines.flatMap(({ W, width }) => equal(W, width)),
+      ...this.lines.filter(isTied).flatMap(({ W, width }) => equal(W, width)),
       // The current density of a transistor that its current and its width place says nothing more.
-      ...this.lines.flatMap(({ id, W, density, isPlaced }) =>
-        !isPlaced && known.has(density)
+      ...this.lines.flatMap(({ id, W, density }) =>
+        !this.bySize.has(density) && known.has(density)
           ? [
               new Map([
                 [id, ONE],

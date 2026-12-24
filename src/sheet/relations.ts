@@ -46,6 +46,9 @@ export interface StatementPlace extends LineEntry {
 export interface Said {
   readonly expr: string;
   readonly binds: Readonly<Record<string, string>>;
+  /** The path of the level that it is read at, and whether after the sizing there (SheetTree.meaning). */
+  readonly at: string;
+  readonly post: boolean;
 }
 
 export interface Relation {
@@ -193,7 +196,7 @@ export class Relations {
       // The size of a gate or a drain voltage is that voltage, because the transistor conducts.
       (name) => (Object.hasOwn(binds, name) && isPositive(binds[name]) ? 1 : undefined),
     );
-    return { reads: ids, form, said: { expr, binds } };
+    return { reads: ids, form, said: { expr, binds, at: path, post } };
   }
 
   /** The relation that an unknown is what an expression says. */

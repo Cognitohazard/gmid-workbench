@@ -203,7 +203,8 @@ function makeOrder({ graph, levels, tree }: Circuit): Order {
   };
   for (const x of graph.relations) {
     const id = x.determines;
-    if (id === null || (x.kind === 'value' && kind.has(id))) param(id ?? `p:${x.about}`);
+    if (id === null || (x.kind === 'value' && x.expr === undefined && kind.has(id)))
+      param(id ?? `p:${x.about}`);
     else if (x.kind === 'given') {
       const name = x.about.slice(x.level.length);
       const s = statement(x.level, name);
@@ -643,9 +644,9 @@ export class Calculation {
     const { perturb, unresolved, withheld, loops } = this.held;
     const input = {
       table,
+      states: step.states,
       stated,
       bySimplification,
-      wired: step.states.has('vsb'),
       ...(names ? { columns: names.columns } : {}),
       ...(perturb?.level === step.level
         ? { perturb: { key: perturb.key, factor: perturb.factor } }
@@ -664,7 +665,7 @@ export class Calculation {
     // The point needs neither the width nor the current, so it is read also where one of the two is
     // missing and the transistor has no size.
     if (step.part === 'point' || (step.part === 'whole' && (!size || size.report.given))) {
-      const at = placement(line, stated);
+      const at = placement(input);
       if (at) points.set(step.level, operatingPoint(line, at, input));
       else points.delete(step.level);
     } else if (step.part === 'whole') points.delete(step.level);
