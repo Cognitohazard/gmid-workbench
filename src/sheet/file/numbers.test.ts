@@ -570,9 +570,8 @@ describe('a transistor that waits on a voltage that is not found', () => {
       equations: [{ name: 'P1', expr: 'V(vdd)*M1.id' }],
     });
     expect(withoutNumber(r)).toMatchObject({
-      P1: 'P1 is not calculated, because the engine found no solution for V(o).',
-      'M1.givens':
-        'Transistor M1 is not calculated, because the engine found no solution for V(o).',
+      P1: 'P1 is not calculated, because no value was found for V(o).',
+      'M1.givens': 'Transistor M1 is not calculated, because no value was found for V(o).',
     });
   });
 });

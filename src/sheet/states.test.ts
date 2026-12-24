@@ -1508,6 +1508,19 @@ group('the texts of the data an item now carries', () => {
         field: { name: 'op', value: '~~', problem: 'operator' },
       },
     });
+    // An equation is no check.
+    const column = failed('value', 'p_mir', {
+      kind: 'cannot-evaluate',
+      data: {
+        why: 'no-column',
+        name: 'cdd',
+        reason: '',
+        by: { kind: 'device', path: ['M1'], name: 'givens' },
+      },
+    });
+    expect(rowReason(column)).toBe(
+      'Not calculated, because the table of transistor M1 holds no column for cdd.',
+    );
     expect(rowReason(compares)).toBe(
       'Not calculated, because the check compares its two sides with ~~. A check compares with ' +
         '>=, <= or ==.',

@@ -7,14 +7,16 @@ import { currentsAt } from './balances';
 import { componentId } from './currents';
 import { REF, type FlatCircuit } from './flat';
 import type { Same } from './halves';
-import type { LinedSheet } from './lines';
+import { isLine, type LinedSheet } from './lines';
 import type { Law } from './states';
-import type { SheetTree } from './structure';
+import { relationsOf, restsOn, type SheetTree } from './structure';
 import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
 import type { VoltageStatement } from './voltages';
 
+type LineLaw = Extract<Law, { kind: 'line' }>;
+
 /** That two expressions are equal. The lines have `M1__gm` for what the file writes as `M1.gm`. */
-export function lineLaw(left: string, right: string): Law & { readonly kind: 'line' } {
+export function lineLaw(left: string, right: string): LineLaw {
   const [x, y] = [left, right].map((side) => side.replaceAll(PROVIDE_SEP, PATH_SEP));
   return { kind: 'line', left: x, right: y };
 }
@@ -72,7 +74,27 @@ export function balanceLaws(
 /** What a value of a sheet file has to meet, by its path. `doc` is the sheet that it is in. */
 export function lawIn(tree: SheetTree, doc: LinedSheet, id: string): Law | undefined {
   const law = tree.lawOf(`p:${id}`);
-  if (law?.kind !== 'line') return law;
+  return law?.kind === 'line' ? withUnit(doc, law) : law;
+}
+
+/** The line that a value of a sheet file follows from, for a message that says what to change: the one
+ *  line of `required` behind the value, and else what the value itself has to meet. */
+export function lawBehind(tree: SheetTree, doc: LinedSheet, id: string): Law | undefined {
+  const by = relationsOf(tree.graph).get(`p:${id}`);
+  const behind = by ? restsOn(tree.graph, by) : new Set();
+  const lines = [...tree.levels.values()].flatMap(({ at, path }) =>
+    isLine(at)
+      ? []
+      : Object.entries(at.required ?? {}).flatMap((sides) => {
+          const reads = sides.flatMap((side) => tree.reads(side, path).ids);
+          const isBehind = reads.length > 0 && reads.every((x) => behind.has(x));
+          return isBehind ? [withUnit(at, lineLaw(...sides))] : [];
+        }),
+  );
+  return lines.length === 1 ? lines[0] : lawIn(tree, doc, id);
+}
+
+function withUnit(doc: LinedSheet, law: LineLaw): LineLaw {
   const unit = [law.left, law.right].map((side) => unitOfSum(doc, side)).find(Boolean);
   return unit === undefined ? law : { ...law, unit };
 }

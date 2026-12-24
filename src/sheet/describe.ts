@@ -832,6 +832,30 @@ function taskOf(law: Law, d: Pick<SearchData, 'path' | 'unknown'>): { verb: stri
     : { verb: 'give', what: t`${nm(law.parts[0] ?? '')} the current that KCL needs` };
 }
 
+/** That a choice is found outside the values that the designer accepts for it, with the end of its range
+ *  that it misses, and with the line or the law that gives it: "M1.id = 20 µA needs I_tail = 40 µA." */
+export function outsideRangeText(
+  { name, unit }: { readonly name: string; readonly unit?: string },
+  value: number,
+  range: { readonly min?: number; readonly max?: number },
+  law: Law | undefined,
+): Line[] {
+  const end = range.min !== undefined && value < range.min ? range.min : (range.max ?? NaN);
+  const is = t`${nm(name)} = ${apartText(value, end, unit)}`;
+  // A line that only sets another quantity to the choice says nothing about its value.
+  const isCopy = law?.kind === 'line' && [law.left, law.right].includes(name);
+  const by =
+    law?.kind !== 'currents'
+      ? law && !isCopy && lawLine(law)
+      : law.node !== undefined
+        ? t`KCL at node ${nm(law.node)}`
+        : t`KCL for ${currentsOf(law)}`;
+  return [
+    by ? t`${by} needs ${is}.` : t`${is}.`,
+    t`Its range ${end === range.min ? 'starts' : 'ends'} at ${quantityText(end, unit)}.`,
+  ];
+}
+
 const currentsOf = ({ parts }: CurrentLaw): Line =>
   t`the ${parts.length > 1 ? 'currents' : 'current'} of ${andLines(parts.map((p) => [nm(p)]))}`;
 
@@ -1409,11 +1433,13 @@ function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
 function notCalculableLines(m: SearchData, law: Law, at: UnevaluableAt): Line[] {
   const U = unknownName(m);
   const { verb, what } = taskOf(law, m);
-  const range = spanText(m.searched[0], m.searched[1], m.unit);
-  const searched = t`The tool searched for a value of ${U} ${range} to ${verb} ${what}.`;
+  const searched = [
+    t`${U} has to ${verb} ${what}.`,
+    t`The tool searched ${spanText(m.searched[0], m.searched[1], m.unit)}.`,
+  ].map(setting);
   if (at.where === 'nowhere')
     return [
-      setting(searched),
+      ...searched,
       t`It cannot calculate the circuit at any value that it tried.`,
       ...nestedLines(m),
       ...stoppedBy(m, at.points),
@@ -1424,7 +1450,7 @@ function notCalculableLines(m: SearchData, law: Law, at: UnevaluableAt): Line[] 
     const why = outside ? outsideTableText(outside, by) : cause ? linesOf(cause, by) : [];
     const past = at.stepped[0]?.side === 'below' ? 'Below' : 'Above';
     return [
-      setting(searched),
+      ...searched,
       t`It can calculate the circuit only at ${U} = ${x}.`,
       ...(why.length ? [t`${past} ${x}, ${lowerFirst(why[0])}`, ...why.slice(1, 2)] : []),
       ...nestedLines(m),
@@ -3739,13 +3765,16 @@ export function rowReason(item: Item, list?: readonly Item[]): string {
   const NAME = '\u0000';
   const own = (r: ItemRef | undefined): boolean =>
     r?.kind === item.kind && r.name === item.name && r.path.join('.') === item.path.join('.');
-  const [first = '', ...rest] = describe(item, [], { list }).body.map((l) =>
+  const lines = describe(item, [], { list }).body.map((l) =>
     lineText(l.map((seg) => (own(seg.ref) ? { ...seg, text: NAME } : seg)))
       .replace(new RegExp(`[Tt]he ${NAME}`), NAME)
       .replace(` of ${NAME}`, '')
       .replace(`${NAME} is not calculated`, 'Not calculated')
-      .replace(NAME, 'The check'),
+      .replace(NAME, item.kind === 'requirement' ? 'The check' : 'The value'),
   );
+  // The row says which item gives no number, so only the cause is new.
+  const isKnown = lines.length > 1 && /^The (check|value) gives no number\.$/.test(lines[0]);
+  const [first = '', ...rest] = isKnown ? lines.slice(1) : lines;
   // The text of an entry the engine cannot read names the check itself ("Check gain compares …").
   const named = `Check ${item.name} `;
   const said = first.startsWith(named) ? `The check ${first.slice(named.length)}` : first;

@@ -837,8 +837,10 @@ function tablesOf(b: Builder, { lv, line, wired, bound, placed }: Sizing): Struc
     say('vgs', [...bias, ...(placed === 'open' ? ['id_w'] : placers).map(d)]);
   if (byCircuit && selector === undefined)
     out.push(relationOf(`g:${P}vgs`, 'given', P, `${P}vgs`, d('vgs'), between(b, wired.ends.vgs)));
-  // A line that states its gm and no width is also placed by that gm over its current.
-  if (byCircuit && selector === undefined && placed === 'point' && placers.length === 1)
+  // A line that states its gm and no width is also placed by that gm over its current. A current alone
+  // places nothing.
+  const isByGm = placed === 'point' && placers.length === 1 && placers[0] !== 'id';
+  if (byCircuit && selector === undefined && isByGm)
     say('vgs', [...bias, ...[...placers, 'id'].map(d)]);
   const extensive =
     bound.find((k) => k !== 'W' && EXTENSIVES.has(k)) ?? (byCircuit ? 'id' : undefined);

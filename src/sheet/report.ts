@@ -12,7 +12,8 @@ import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
 import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
-import { structureMessage } from './describe';
+import { lineText, outsideRangeText, structureMessage } from './describe';
+import { lawBehind } from './laws';
 import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
 import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
@@ -44,7 +45,7 @@ import {
 } from './lines';
 import { withWiring, withoutWiring } from './wiring';
 import { noNumberIn, type NoNumber } from './nonumber';
-import { apartText, quantityText, rangeText } from './quantity';
+import { quantityText, rangeText } from './quantity';
 import { readersOf } from './reads';
 import { NO_WARN, evalFinite, evalScalar, sheetScope } from './scalar';
 import { problemAt } from './units';
@@ -1152,10 +1153,13 @@ export class Report {
   }
 
   /** A warning for each choice of a sheet file that is found outside the values that the designer
-   *  accepts for it (SheetVar.range). Its number stays, because the circuit gives it. */
+   *  accepts for it (SheetVar.range). Its number stays, because the circuit gives it. At another
+   *  condition, the sizes stay and a node voltage or a gm/ID moves, so the range says nothing there. */
   private outsideAccepted({ at, path, place }: CircuitLevel, res: SheetResult): QAWarning[] {
-    if (isLine(at) || !at.fromFile) return [];
-    const { imposed = {} } = this.pass.of.held;
+    const { circuit, held } = this.pass.of;
+    const { at: top } = circuit.top;
+    if (isLine(at) || !at.fromFile || isLine(top) || top.sized) return [];
+    const { imposed = {} } = held;
     return place.params.flatMap((p): QAWarning[] => {
       const x = own(res.values, p.name);
       if (x === undefined || !p.range || !p.open || own(imposed, path + p.name) !== undefined)
@@ -1165,21 +1169,9 @@ export class Report {
       const slack = (end: number, other: number): number =>
         FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
       if (x >= min - slack(min, max) && x <= max + slack(max, min)) return [];
-      const [lo, hi] = [min, max].map((end) => quantityText(end, p.unit));
-      const range =
-        max === Infinity
-          ? `starts at ${lo}`
-          : min === -Infinity
-            ? `ends at ${hi}`
-            : `is from ${lo} to ${hi}`;
-      return [
-        {
-          rule: 'sheet-range',
-          severity: 'warning',
-          message: `${p.name} is ${apartText(x, x < min ? min : max, p.unit)}. Its range ${range}.`,
-          location: p.name,
-        },
-      ];
+      const law = lawBehind(circuit.tree, at, `${path}${p.name}`);
+      const message = outsideRangeText(p, x, p.range, law).map(lineText).join(' ');
+      return [{ rule: 'sheet-range', severity: 'warning', message, location: p.name }];
     });
   }
 
