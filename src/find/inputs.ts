@@ -1,10 +1,10 @@
 // The lengths that a sheet gives to the search: the edits that give one, take it back or write what was
 // found, and the inputs that a found length depends on. Pure; zero DOM.
 
-import { DESCRIPTIVE_KEYS, PATH_SEP } from '../sheet/types';
+import { PATH_SEP } from '../sheet/types';
 import type { ConditionKey, DeviceTable } from '../types';
 import { conditionKeyId } from '../condition';
-import { ContentHash, tableContentHash } from '../content';
+import { ContentHash, contentText, tableContentHash, withoutWords } from '../content';
 import {
   pointProbe,
   type CharacterizedDevice,
@@ -15,7 +15,6 @@ import {
   choiceKnobs,
   finds,
   holds,
-  isObject,
   settingsFrom,
   DEFAULT_SETTINGS,
   type RunOptions,
@@ -105,27 +104,11 @@ export function withFindPlace<D extends Choices>(doc: D, name: string, at: numbe
 
 // --- what a found length was found for -----------------------------------------------------------
 
-/** `o` without its words, which move no number. A block's parameter or a node can have the name of
- *  such a key, so only the objects that hold words are read this way. */
-const withoutWords = (o: object): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(o).filter(([k]) => !DESCRIPTIVE_KEYS.has(k)));
-
 /** What a transistor line says of its transistor. Its small sheet says the same in other words, and a
  *  file without small sheets has none. */
 function statedBy({ entries: _e, block: _b, params: _p, states, ...rest }: TransistorLine): object {
   const said = Object.entries(states).map(([k, s]) => [k, s && { ...s, written: undefined }]);
   return { ...rest, states: Object.fromEntries(said) };
-}
-
-/** `v` as text that is the same for the same content, with the keys of every object in one order. */
-function contentText(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(contentText).join(',')}]`;
-  if (!isObject(v)) return JSON.stringify(v) ?? 'null';
-  return `{${Object.keys(v)
-    .filter((k) => v[k] !== undefined)
-    .sort()
-    .map((k) => `${JSON.stringify(k)}:${contentText(v[k])}`)
-    .join(',')}}`;
 }
 
 /**
