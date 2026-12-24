@@ -384,38 +384,6 @@ export function evaluateSheet(
   resolveDevice?: DeviceResolver,
   opts: EvaluateOptions = {},
 ): SheetResult {
-  // A document in a format this app does not read is not evaluated: rebuilding its meaning from
-  // keys this engine does not know would report on a design nobody wrote.
-  if (formatOf(authored) === 'unknown') {
-    const warnings = formatProblems(authored);
-    // The version the document declares, beside the finding the format check raised.
-    const items = withFindings(
-      [{ kind: 'sheet', path: [], name: '', status: 'ok' }],
-      warnings,
-      undefined,
-      'evaluation',
-    ).map((i) =>
-      i.status === 'failed' && i.cause.kind === 'not-read' && i.cause.data.why === 'format'
-        ? {
-            ...i,
-            cause: {
-              ...i.cause,
-              data: {
-                ...i.cause.data,
-                declared: (authored as { formatVersion?: unknown }).formatVersion,
-              },
-            },
-          }
-        : i,
-    );
-    return {
-      values: {},
-      checks: [],
-      warnings,
-      items,
-      ...runVerdict(undefined, items),
-    };
-  }
   // A choice given to the search is evaluated at the value found for it (withFound).
   return evaluateLines(openedSheet(authored).doc, table, resolveDevice, opts);
 }
@@ -430,6 +398,38 @@ export function evaluateLines(
   resolveDevice?: DeviceResolver,
   opts: EvaluateOptions = {},
 ): SheetResult {
+  // A document in a format this app does not read is not evaluated: rebuilding its meaning from
+  // keys this engine does not know would report on a design nobody wrote.
+  if (formatOf(sheet) === 'unknown') {
+    const warnings = formatProblems(sheet);
+    // The version the document declares, beside the finding the format check raised.
+    const items = withFindings(
+      [{ kind: 'sheet', path: [], name: '', status: 'ok' }],
+      warnings,
+      undefined,
+      'evaluation',
+    ).map((i) =>
+      i.status === 'failed' && i.cause.kind === 'not-read' && i.cause.data.why === 'format'
+        ? {
+            ...i,
+            cause: {
+              ...i.cause,
+              data: {
+                ...i.cause.data,
+                declared: (sheet as { formatVersion?: unknown }).formatVersion,
+              },
+            },
+          }
+        : i,
+    );
+    return {
+      values: {},
+      checks: [],
+      warnings,
+      items,
+      ...runVerdict(undefined, items),
+    };
+  }
   // A block that declares its channel type and would inherit a table of the other type is bound
   // to the one loaded device of its type, or withheld where none or several are, wherever the
   // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
