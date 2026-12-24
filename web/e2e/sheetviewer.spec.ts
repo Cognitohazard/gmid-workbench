@@ -138,6 +138,32 @@ test('the way back opens the row of the transistor on the canvas, and beside the
   await expect(design.locator('[data-curves="M3"]')).toBeFocused();
 });
 
+/** A number as the screen writes it, such as `−1.11 V`, `461.6 M` or `959 mA/m`. */
+function numberIn(text: string): number {
+  const [, sign, digits, prefix] = /([−-]?)([\d.]+)\s*([afpnµmkMGT]?)/.exec(text)!;
+  const exponent = { a: -18, f: -15, p: -12, n: -9, µ: -6, m: -3, k: 3, M: 6, G: 9, T: 12 }[prefix];
+  return Number(`${sign ? '-' : ''}${digits}e${exponent ?? 0}`);
+}
+
+for (const { name, channel, others } of [
+  { name: 'M3', channel: 'p', others: 'M3, M4' },
+  { name: 'M6', channel: 'n', others: 'M6, M5' },
+]) {
+  test(`the charts read a diode-connected ${channel}-channel transistor where the sheet does`, async ({
+    page,
+  }) => {
+    // Its drain is at its gate voltage, and not at the V_DS in the middle of the table.
+    await view(page, name);
+    await expect(list(page).locator('option:checked')).toHaveText(`${others} · OTA with a circuit`);
+    await expect(number(page, 'vds')).toHaveText(await number(page, 'vgs').innerText());
+    for (const [chart, q] of ['id_w', 'ft', 'gm_gds', 'vgs'].entries()) {
+      const { label } = await pointOnCurve(charts(page).nth(chart), q);
+      const inSheet = numberIn(await number(page, q).innerText());
+      expect(Math.abs(numberIn(label) / inSheet - 1), `${q}: ${label}`).toBeLessThan(0.005);
+    }
+  });
+}
+
 test('the curves are those of the finger width that the sheet names', async ({ page }) => {
   const wide = (text: string): string => text.replace(/^# W: .*$/m, '# W: 2e-6');
   const { params } = whole();

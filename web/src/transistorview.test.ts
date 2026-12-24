@@ -117,4 +117,26 @@ describe('a value', () => {
     expect(value('M6', 'W')).toMatchObject({ number: 1e-6 });
     expect(value('M6', 'gm_id').setBy).toBe('L, W and ID set it');
   });
+
+  it('names the gate voltage where the row states only the length', () => {
+    // The n-channel transistor of an inverter sets the voltage of the common gate.
+    const { value } = opened((file) => {
+      const lengthOnly = stating('M3', { gm_id: undefined })(file);
+      const [M1, , M3] = lengthOnly.transistors!;
+      return {
+        ...file,
+        imposed: { vdd: 'VDD' },
+        required: { 'V(out)': 0.9 },
+        transistors: [
+          { ...M1, d: 'out', g: 'in', s: 'gnd', id: 'IB' },
+          { ...M3, d: 'out', g: 'in' },
+        ],
+        elements: [],
+        equations: [],
+        checks: [],
+      };
+    });
+    expect(value('M3', 'gm_id').setBy).toBe('L and VGS set it');
+    expect(value('M3', 'W').setBy).toBe('L, VGS and ID set it');
+  });
 });

@@ -127,7 +127,10 @@ export function viewedValue(
   // What the row states sets the rest, with the current that the circuit gives.
   const others = stated.map((s) => s.quantity);
   const by = [...(point.length || !width ? [] : ['W']), ...others];
-  const all = by.length > 1 || by.includes('id') ? by : [...by, 'id'];
+  // Without another statement, the nodes give the point. gm/ID then follows without the current.
+  if (by.every((q) => q === 'id'))
+    return setBy(['L', qPlain('vgs'), ...(quantity === GM_ID ? [] : [qPlain('id')])]);
+  const all = by.length > 1 ? by : [...by, 'id'];
   return setBy(['L', ...all.map((q) => (q === 'W' ? q : qPlain(q)))]);
 }
 
