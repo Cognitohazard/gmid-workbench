@@ -1125,11 +1125,11 @@ the first transistor.
 
 **The numbers are those of the sheet.** The table, its condition, V_DS and V_SB come from the result of
 the sheet, and the charts are held there. The point then lies on the curve, because both are one read of
-the table. The name of the table stands beside the list, with its one condition, and with
-its finger width where the device has several. The device that the
-header selects stays as it is, because a change of it would change the sheets. The line under the title of
-the sheet stands above the charts too (`verdictLine` in `SheetPanel.svelte`), so you see what a change does
-to the requirements.
+the table. The charts of a diode-connected transistor are held at its V_GS, because its drain is there. The
+name of the table stands beside the list, with its one condition, and with its finger width where the
+device has several. The device that the header selects stays as it is, because a change of it would change
+the sheets. The line under the title of the sheet stands above the charts too (`verdictLine` in
+`SheetPanel.svelte`), so you see what a change does to the requirements.
 
 **Only a choice has a field** (`transistorview.ts`). Each other value is sunk. When you point at it, it
 names what sets it, for example `V(net1) and V(tail) set it.` A click on it leads there in the sheet. The
