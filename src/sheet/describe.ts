@@ -483,6 +483,7 @@ const QUANTITY_WORDS: Record<string, { one: string; many: string; unit?: string 
   id: { one: 'drain current', many: 'drain currents', unit: 'A' },
   gm: { one: 'transconductance', many: 'transconductances', unit: 'S' },
   gm_id: { one: 'gm/ID', many: 'values of gm/ID', unit: 'S/A' },
+  vstar: { one: 'V*', many: 'values of V*', unit: 'V' },
 };
 const quantityWords = (q: string): { one: string; many: string; unit?: string } =>
   QUANTITY_WORDS[q] ?? { one: q, many: `values of ${q}` };
