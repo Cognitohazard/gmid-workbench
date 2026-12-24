@@ -52,6 +52,8 @@ To update the sheet, add `"formatVersion": 2` and write the nodes of each transi
 
 **Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
 
+**A transistor is named by its path.** `typedAxisReads(doc)` lists the typed values that a transistor reads from its table. The `path` of an entry holds the names from the top sheet down to the transistor, such as `['bias', 'ref']`. An earlier script reads the index of each block there.
+
 **Functions that say what a value depends on have new names.** Call `typedVoltages(doc)` in place of `dcInputs(doc)`. It lists the voltages classed `assumed` and the voltages with no class, each with every transistor that they feed. Call `exprProvenance(doc, level, expr)` in place of `exprRoots`. Its `cycles` list only the loops that no search closes, so an entry has no `closed`. Read the field `solvedReads` of `devicePropertySensitivities` in place of the function `solvedReads`. Call `namesOf(expr)` in place of `identifiersOf` and `expressionReads`.
 
 **Load a sheet file with `sanitizeSheet` from the core.** It brings earlier key names up to date. It names a check that has no id `check-<n>` by default.

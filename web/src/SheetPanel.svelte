@@ -83,7 +83,6 @@
     type SelectorSource,
     selectorText,
     type SheetCheck,
-    type SheetBlock,
     type SweepWindow,
     type BlockOver,
     type SheetBlockReport,
@@ -229,7 +228,7 @@
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
-  import { updateBlockAt } from './processswitch';
+  import { partAt, partsIn, reportAt, withDevice, withPart, type PartPath } from './parts';
   import { outsideText } from './correct';
 
   let {
@@ -995,18 +994,7 @@
   /** Bind each block at a path (block names joined by PATH_SEP) to one device, in one edit. */
   function bindBlocks(paths: readonly string[], binding: string): void {
     let doc = cfg;
-    for (const p of paths) {
-      const at: number[] = [];
-      let d: SheetDoc | undefined = cfg;
-      for (const name of p.split(PATH_SEP)) {
-        const j: number = (d?.blocks ?? []).findIndex((b) => b.name === name);
-        if (j < 0) break;
-        at.push(j);
-        d = d!.blocks![j].doc;
-      }
-      if (at.length === p.split(PATH_SEP).length)
-        doc = updateBlockAt(doc, at, (u) => ({ ...u, device: binding }));
-    }
+    for (const p of paths) doc = withDevice(doc, p.split(PATH_SEP), binding);
     onChange(doc);
   }
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
@@ -2729,19 +2717,12 @@
     return f ? `${deviceLabel(f)} · stored by table` : `${describeBinding(binding)} (not loaded)`;
   };
 
-  // Point the composed block at `path` — []=top sheet is never one, [i]=child i, [i,j]=grandchild
-  // — at a specific loaded device (a device binding), or '' to inherit its parent's. The binding
-  // lives in the block entry of the doc that holds the block, so any block whose entry is local
-  // can be rebound; one inside a by-reference sheet belongs to that library sheet and has no
-  // control (detach the reference to make it local).
-  function setBlockDevice(path: number[], uid: string): void {
-    onChange(
-      updateBlockAt(cfg, path, (u) => {
-        const { device: _drop, ...rest } = u;
-        return uid ? { ...rest, device: uid } : rest;
-      }),
-    );
-  }
+  // Point the composed block at `path` at a specific loaded device (a device binding), or '' to
+  // inherit its parent's. The binding lives in the block entry of the doc that holds the block, so
+  // any block whose entry is local can be rebound; one inside a by-reference sheet belongs to that
+  // library sheet and has no control (detach the reference to make it local).
+  const setBlockDevice = (path: PartPath, uid: string): void =>
+    onChange(withDevice(cfg, path, uid));
 
   // ── Per-block operating point. A sheet sizes each device at its OWN vds/vsb; a
   // shared dashboard slider can't speak for a stack whose devices sit at different drains.
@@ -2765,9 +2746,9 @@
   // Editable here only when absent or a plain number: an expression (a param reference) stays
   // param-controlled, so writing a literal would silently sever the knob. Those show read-only.
   const isLiteral = (s: string | undefined): boolean => s === undefined || Number.isFinite(+s);
-  // Write (or clear, on empty) a bias literal into the givens at `path` — []=top sheet, [i]=child
-  // i, [i,j]=grandchild — and emit a fresh doc down the same immutable onChange path as setParam.
-  function setBias(path: number[], axis: string, value: number | null): void {
+  // Write (or clear, on empty) a bias literal into the givens at `path`, and emit a fresh doc down
+  // the same immutable onChange path as setParam.
+  function setBias(path: PartPath, axis: string, value: number | null): void {
     const edit = (doc: SheetDoc): SheetDoc => {
       if (!doc.givens) return doc;
       const givens = { ...doc.givens } as SheetGivens & Record<string, string | undefined>;
@@ -2779,7 +2760,7 @@
     // rendered for those, so this is just the fail-safe.
     onChange(
       path.length
-        ? updateBlockAt(cfg, path, (u) => (u.doc ? { ...u, doc: edit(u.doc) } : u))
+        ? withPart(cfg, path, (u) => (u.doc ? { ...u, doc: edit(u.doc) } : u))
         : edit(cfg),
     );
   }
@@ -2789,13 +2770,13 @@
   // detached block's own nested refs stay live and a nested pinned snapshot stays
   // pinned, by construction. Local and editable from then on. cloneDoc: the index
   // holds library objects that must never alias into the panel's cfg.
-  function detachRef(path: number[]): void {
-    const ref = cfgBlockAt(path)?.ref;
+  function detachRef(path: PartPath): void {
+    const ref = partAt(cfg, path)?.ref;
     const hit = ref !== undefined ? refs.get(ref) : undefined;
     if (!hit || !('doc' in hit)) return; // unresolved — the button is not rendered here
     const inline = cloneDoc(hit.doc);
     onChange(
-      updateBlockAt(cfg, path, (c) => {
+      withPart(cfg, path, (c) => {
         const { ref: _drop, ...rest } = c;
         return { ...rest, doc: inline };
       }),
@@ -2806,22 +2787,6 @@
   const docHasRefs = (d: SheetDoc): boolean =>
     (d.blocks ?? []).some((u) => u.ref !== undefined || (u.doc ? docHasRefs(u.doc) : false));
   const hasRefs = $derived(docHasRefs(cfg));
-
-  // `doc` with the block at `path` (a non-empty index path from the top sheet) replaced by
-  // `fn(block)`, copying each doc on the way down; every block control edits the sheet this way. A
-  // path through a block with no local doc (a live reference) changes nothing past that block.
-  // The AUTHORED block at `path` (childCard renders the resolved tree, which cannot tell
-  // a live materialized ref from a hand-authored pinned ref+doc snapshot — only the raw
-  // cfg can). Undefined once the path crosses into a referenced sheet's interior.
-  function cfgBlockAt(path: number[]): SheetBlock | undefined {
-    let u: SheetBlock | undefined;
-    let d: SheetDoc | undefined = cfg;
-    for (const i of path) {
-      u = d?.blocks?.[i];
-      d = u?.doc;
-    }
-    return u;
-  }
 
   // A resolution error means flatten cannot inline every ref — the "self-contained"
   // promise would be silently broken, so the flat export is blocked (the same errors
@@ -3406,14 +3371,14 @@
     return form === 'bare' ? [name] : form === 'typed' ? [{ name, vds }] : undefined;
   }
   /** The document with the declaration list at a place set; an absent list where none. */
-  function withList(path: number[] | null, list: SheetSimplification[] | undefined): SheetDoc {
+  function withList(path: PartPath, list: SheetSimplification[] | undefined): SheetDoc {
     const put = <T extends { simplifications?: SheetSimplification[] }>(o: T): T => {
       const { simplifications: _drop, ...rest } = o;
       return (list ? { ...rest, simplifications: list } : rest) as T;
     };
-    return path === null ? put(cfg) : updateBlockAt(cfg, path, put);
+    return path.length ? withPart(cfg, path, put) : put(cfg);
   }
-  function setSimplification(path: number[] | null, form: Form, vds = ''): void {
+  function setSimplification(path: PartPath, form: Form, vds = ''): void {
     onChange(withList(path, listOf(form, vds)));
   }
   /** The drain voltage a block's typed form starts at: the one its device was last sized at. */
@@ -3424,7 +3389,7 @@
   /** How a block's device is read on the simplified circuit, from the engine's field. */
   function readAs(
     s: NonNullable<SheetBlockReport['simplification']>,
-    within: string[],
+    within: PartPath,
   ): { cls: string; text: string } {
     if (s.diode) return { cls: 'dio', text: 'diode-connected: the same on both circuits' };
     const r = s.read;
@@ -3487,7 +3452,7 @@
   const selectorOf = (name: string): SelectorSource | undefined =>
     result?.selectors?.find((x) => x.name === name);
   function declareFromOffer(): void {
-    const after = withList(null, listOf('bare', ''));
+    const after = withList([], listOf('bare', ''));
     declaredHere = { before: cfg, after: JSON.stringify(after) };
     onChange(after);
   }
@@ -4245,7 +4210,7 @@
 {#snippet biasCtl(
   givens: SheetGivens | undefined,
   report: SizingReport | undefined,
-  path: number[],
+  path: PartPath,
 )}
   {@const axes = biasAxesFor(report)}
   {#if givens && axes.length}
@@ -4300,33 +4265,29 @@
 
 <!-- One composed block as a self-contained card: its sizing, the operating point it's sized at,
      the scalars it hands up, its failing constraints, and — recursively — its own children, so the
-     composition tree reads as nested modules. `block` is this card's entry from the RESOLVED tree
-     (a by-reference child carries its materialized doc plus the ref as provenance); `path` is its
-     index path from the top sheet; `inRef` marks a card living INSIDE a referenced sheet, whose
-     internals belong to the library sheet and are read-only here. -->
-{#snippet childCard(
-  c: SheetBlockReport | undefined,
-  block: SheetBlock | undefined,
-  path: number[],
-  inRef: boolean = false,
-  names: string[] = [],
-)}
+     composition tree reads as nested modules. `inRef` marks a card living INSIDE a referenced sheet,
+     whose internals belong to the library sheet and are read-only here. -->
+{#snippet childCard(path: PartPath, inRef: boolean = false)}
+  {@const c = reportAt(result, path)}
+  <!-- From the RESOLVED tree: a by-reference child carries its materialized doc plus the ref as
+       provenance. -->
+  {@const block = partAt(rr.doc, path)}
+  {@const name = path[path.length - 1]}
   <!-- An authored ref+doc pair is a PINNED snapshot: the embedded copy wins (core rule),
        so the block is local and editable — only its badge differs. A ref WITHOUT a local
        doc is live: its internals belong to the library sheet and render read-only. -->
-  {@const authored = inRef ? undefined : cfgBlockAt(path)}
+  {@const authored = inRef ? undefined : partAt(cfg, path)}
   {@const pinned = authored?.ref !== undefined && authored?.doc !== undefined}
   {@const isRef = inRef || (block?.ref !== undefined && !pinned)}
   <!-- The block's verdict is the core's (blockOver). A block with none was not
        calculated, and says why in its own item's words. It still renders — its device control is
        how a refusal is fixed. -->
-  {@const within = [...names, c?.name ?? block?.name ?? '']}
-  {@const over = cardOver(within)}
+  {@const over = cardOver(path)}
   {@const bv = over?.verdict}
   {@const look = lookOf(bv)}
-  {@const why = blockLines(over, c, within)}
-  {@const bkey = `block:${within.join('.')}`}
-  {@const at = within.join('.')}
+  {@const why = blockLines(over, c, path)}
+  {@const at = path.join(PATH_SEP)}
+  {@const bkey = `block:${at}`}
   <!-- The width is held while the error is estimated, so only the current can carry a mark. -->
   {@const blockMark = (k: string, v: number | undefined, place = k) =>
     errors.value(`block:${at}.${place}`, shownPoint, `${at}.${k}`, v, {
@@ -4337,8 +4298,8 @@
   <div
     class="suse"
     data-verdict={bv ?? 'not-calculated'}
-    data-block={within.join('.')}
-    data-item={itemKey({ kind: 'sheet', path: within, name: '' })}
+    data-block={at}
+    data-item={itemKey({ kind: 'sheet', path: [...path], name: '' })}
   >
     <!-- One row per block: its verdict, its name, the device it is bound to, its sizing, the
          marks of where it comes from, and a column kept free for the sheet's edit controls. -->
@@ -4347,12 +4308,11 @@
         type="button"
         class="btoggle"
         aria-expanded={opened.has(bkey)}
-        data-block-toggle={within.join('.')}
+        data-block-toggle={at}
         onclick={() => toggleOpen(bkey)}
         ><span class="g {wordClass(bv)}" title={VERDICT_WORDS[bv ?? 'not-calculated']}
           >{look.glyph}</span
-        ><span class="vh">{VERDICT_WORDS[bv ?? 'not-calculated']}</span><b class="bname"
-          >{c?.name ?? block?.name}</b
+        ><span class="vh">{VERDICT_WORDS[bv ?? 'not-calculated']}</span><b class="bname">{name}</b
         ></button
       >
       <span class="bdev">
@@ -4363,18 +4323,18 @@
           <span class="dsl" title={CONTROL_HELP.blockDevice}>device</span>
           <select
             class="dsel sel"
-            aria-label="device of block {c?.name ?? block?.name}"
+            aria-label="device of block {name}"
             title={`${blockDeviceLabel(authored.device, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
             value={authored.device ?? ''}
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
             <option value=""
-              >{boundAt(within.join('.'))
-                ? `↳ ${boundAt(within.join('.'))!.name} · the one ${boundAt(within.join('.'))!.polarity}-channel device`
-                : openAt(within.join('.'))
-                  ? openAt(within.join('.'))!.candidates.length
-                    ? `↳ choose a ${openAt(within.join('.'))!.polarity}-channel device`
-                    : `↳ no ${openAt(within.join('.'))!.polarity}-channel device loaded`
+              >{boundAt(at)
+                ? `↳ ${boundAt(at)!.name} · the one ${boundAt(at)!.polarity}-channel device`
+                : openAt(at)
+                  ? openAt(at)!.candidates.length
+                    ? `↳ choose a ${openAt(at)!.polarity}-channel device`
+                    : `↳ no ${openAt(at)!.polarity}-channel device loaded`
                   : path.length === 1
                     ? `↳ ${primary?.device ?? 'active device'}`
                     : '↳ parent block’s device'}</option
@@ -4385,13 +4345,13 @@
             {#each bench.options as o}<option value={o.binding}>{o.label}</option>{/each}
           </select>
           <!-- Several devices of the type the block declares: one click binds it to one. -->
-          {@const choice = openAt(within.join('.'))}
+          {@const choice = openAt(at)}
           {#if choice && choice.candidates.length > 1}
             <span class="spick" data-polarity-choice
               >{#each choice.candidates as b, k (b)}{k ? ' · ' : ''}<button
                   type="button"
                   class="spickb"
-                  title="bind block {within.join('.')} to {describeBinding(b)}"
+                  title="bind block {at} to {describeBinding(b)}"
                   onclick={() => setBlockDevice(path, b)}>{describeBinding(b)}</button
                 >{/each}</span
             >
@@ -4430,7 +4390,7 @@
       </span>
       <span class="bfree" data-slot="block">
         {#if c?.simplification}
-          {@const ra = readAs(c.simplification, within)}
+          {@const ra = readAs(c.simplification, path)}
           <span class="mk {ra.cls}" data-read-as={ra.cls}>{ra.text}</span>
         {/if}
         <!-- The declaration on this block's entry: it covers the block and the blocks below it. -->
@@ -4438,9 +4398,9 @@
           {@const bf = formOf(authored.simplifications)}
           <select
             class="sel bsimpl"
-            aria-label="simplification declared on block {c?.name ?? block?.name}"
+            aria-label="simplification declared on block {name}"
             title={CONTROL_HELP.blockSimplification}
-            data-block-simplification={within.join('.')}
+            data-block-simplification={at}
             value={bf.form}
             onchange={(e) => {
               const f = (e.currentTarget as HTMLSelectElement).value as Form;
@@ -4458,7 +4418,7 @@
               ><input
                 value={bf.vds}
                 size={Math.max(3, bf.vds.length)}
-                aria-label="drain voltage for block {c?.name ?? block?.name}"
+                aria-label="drain voltage for block {name}"
                 onchange={(e) => {
                   // An empty drain voltage is not a declaration: the field keeps the last one.
                   const v = e.currentTarget.value.trim();
@@ -4516,13 +4476,7 @@
     </div>
     {#if c?.blocks?.length}
       <div class="skids">
-        {#each c.blocks as gc, k}{@render childCard(
-            gc,
-            block?.doc?.blocks?.[k],
-            [...path, k],
-            isRef,
-            within,
-          )}{/each}
+        {#each c.blocks as part}{@render childCard([...path, part.name], isRef)}{/each}
       </div>
     {/if}
   </div>
@@ -4947,7 +4901,7 @@
                     // The typed form is declared once its drain voltage is typed: until then the field
                     // waits, and nothing is written.
                     sheetTypedPending = f === 'typed' && sheetForm.form !== 'typed';
-                    if (!sheetTypedPending) setSimplification(null, f, sheetForm.vds);
+                    if (!sheetTypedPending) setSimplification([], f, sheetForm.vds);
                   }}
                 >
                   <option value="none">none declared</option>
@@ -4967,7 +4921,7 @@
                         const v = e.currentTarget.value.trim();
                         if (v) {
                           sheetTypedPending = false;
-                          setSimplification(null, 'typed', v);
+                          setSimplification([], 'typed', v);
                         } else e.currentTarget.value = sheetForm.vds;
                       }}
                     /><span class="u">V</span></label
@@ -5120,9 +5074,7 @@
                   class="x">· each sized on the device it is bound to</span
                 >
               </div>
-              {#each cfg.blocks as _u, i}
-                {@render childCard(result?.blocks?.[i], rr.doc.blocks?.[i], [i], false)}
-              {/each}
+              {#each partsIn(cfg) as name}{@render childCard([name])}{/each}
             </div>
           {/if}
         </div>

@@ -12,7 +12,7 @@ import type { DeviceTable, OutsideTable } from '../types';
 import { chainOf, setterOf, statedBy } from './depends';
 import { asLines, type LinedSheet } from './lines';
 import { meantLength, type MeantLength } from './quantity';
-import { treeOf, type Level } from './structure';
+import { treeOf } from './structure';
 import {
   PATH_SEP,
   engineSolved,
@@ -33,9 +33,8 @@ const AXIS_OF_GIVEN: Readonly<Record<string, string>> = {
 export interface AxisRead {
   /** The top sheet's param, as the designer typed it. */
   readonly param: string;
-  /** The block that reads it: indices into `blocks` at each level; `[]` for the sheet's own
-   *  givens. */
-  readonly path: readonly number[];
+  /** The names from the top sheet down to the transistor that reads it: `[]` for the sheet's own. */
+  readonly path: readonly string[];
   /** The table axis the value is read on (`l`, `vgs`, `vds`, `vsb`). */
   readonly axis: string;
 }
@@ -53,7 +52,7 @@ export function typedAxisReads(doc: SheetDoc | LinedSheet): AxisRead[] {
       const by = axis && statedBy(tree, lv, given);
       const typed = by && !by.at.parent && by.at.params.find((p) => p.name === by.param);
       return typed && !engineSolved(typed)
-        ? [{ param: typed.name, path: placeOfLevel(lv), axis }]
+        ? [{ param: typed.name, path: chainOf(lv).map((m) => m.name), axis }]
         : [];
     }),
   );
@@ -114,10 +113,6 @@ export function typedOutside(
   walk(res, []);
   return [...found.values()];
 }
-
-/** The place of a level in the file: its index in the `blocks` of each sheet on the way down. */
-const placeOfLevel = (lv: Level): number[] =>
-  lv.parent ? [...placeOfLevel(lv.parent), lv.member?.at as number] : [];
 
 /** The span an axis of `table` holds, or `undefined` when the table has no such axis. */
 export function axisSpan(table: DeviceTable, axis: string): [number, number] | undefined {
