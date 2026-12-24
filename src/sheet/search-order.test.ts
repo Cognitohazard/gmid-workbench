@@ -78,7 +78,7 @@ describe('the full circuit searches in the structural analysis order', () => {
     // A current that does not scale with the tail current leaves a pair, or a larger set.
     ['otas/telescopic-cascode-ota.json', 'x', [['V_a'], ['V_b'], ['V_br'], ['V_tail', 'V_ar']]],
     ['otas/telescopic-cascode-ota.json', 'br', [['V_a'], ['V_b'], ['V_tail', 'V_ar', 'V_br']]],
-  ])('%s, loaded at %s: searches one at a time what reads no other', (path, node, sets) => {
+  ])('%s (loaded node: %s): searches one at a time what reads no other', (path, node, sets) => {
     const doc = node ? loadedAt(node, sheet(path)) : sheet(path);
     expect(ownSets(evaluated(doc))).toEqual(sets);
     expect(searchOrder(evaluated(doc))).toEqual(sets);
