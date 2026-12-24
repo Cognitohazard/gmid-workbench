@@ -42,13 +42,17 @@ export function terminalsOf({ part, x, y, side, turned }: PlacedPart): Pin[] {
 }
 
 /** The points that no line may use: the body of a part, and both sides of the drain and the source, so
- *  that a line reaches these from straight above or below. */
-export function bodyOf({ x, y, turned }: PlacedPart): [number, number][] {
+ *  that a line reaches these from straight above or below. A part that lies down has its name over it,
+ *  where a line from its terminals would pass, so the name is closed too. */
+export function bodyOf(p: PlacedPart): [number, number][] {
+  const { x, y, turned } = p;
   const out: [number, number][] = [];
   for (let along = 1 - REACH; along < REACH; along++)
     for (let over = -1; over <= 1; over++)
       out.push(turned ? [x + along, y + over] : [x + over, y + along]);
-  if (!turned) for (const j of [-REACH, REACH]) out.push([x - 1, y + j], [x + 1, y + j]);
+  const { x1, x2, y1 } = nameBox(p);
+  if (turned) for (let i = Math.ceil(x1); i <= x2; i++) out.push([i, y1]);
+  else for (const j of [-REACH, REACH]) out.push([x - 1, y + j], [x + 1, y + j]);
   return out;
 }
 

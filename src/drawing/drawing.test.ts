@@ -12,7 +12,7 @@ import { treeOf } from '../sheet/structure';
 import type { SheetDoc } from '../sheet/types';
 import { CIRCUITS } from './circuits.fixtures';
 import type { PlacedPart } from './symbols';
-import { bodiesOf, nodesOf, readBack, unclear } from './readback.fixtures';
+import { bodiesOf, nodesOf, readBack, touching, unclear } from './readback.fixtures';
 
 const flatOfSheet = (doc: SheetDoc): FlatCircuit =>
   flatCircuit(treeOf(linesOf(resolveSheetRefs(doc, REFS).doc)).levels.values());
@@ -43,6 +43,10 @@ describe.each(circuits)('$name', ({ flat }) => {
     expect(drawing.undrawn).toEqual([...flat.unwired, ...flat.halfWired]);
   });
 
+  it('has room for each name', () => {
+    expect(touching(drawing)).toEqual([]);
+  });
+
   it('ends each port at an edge, unless it is a rail', () => {
     const shown = new Set([...drawing.ports, ...drawing.rails].map((e) => e.node));
     const [top] = flat.sheets;
@@ -61,6 +65,21 @@ describe.each(circuits)('$name', ({ flat }) => {
   it('is the same drawing each time', () => {
     expect(drawCircuit(flat)).toEqual(drawing);
   });
+});
+
+// Parts that find no row in their gap go to a free place, and long names have no room of their own there.
+const { 'more parts between two nodes than there are rows': _full, ...roomy } = CIRCUITS;
+it.each(Object.entries(roomy))('%s has room for long names', (_, { parts, ports }) => {
+  const long = (w: string): string => (w === 'gnd' ? w : `${w}_node`);
+  const longer = (entry: string): string => {
+    const [kind, ...nodes] = entry.split(' ');
+    return [kind, ...nodes.map((w) => (w === 'idle' ? w : long(w)))].join(' ');
+  };
+  const all = Object.entries(parts).map(([name, part]) => [`${name}_long`, longer(part)]);
+  const flat = flatOf(Object.fromEntries(all), ports.map(long));
+  const d = drawCircuit(flat);
+  expect(touching(d)).toEqual([]);
+  expectShows(d, flat);
 });
 
 describe('the places', () => {
@@ -218,7 +237,7 @@ describe('the check that reads a drawing', () => {
     const d = {
       parts: [resistor('R1', 5), resistor('R2', 15)],
       ...{ lines: [line], dots: [], ports: [], names: [], rails: [], undrawn: [] },
-      ...{ left: 0, top: 0, width: 21, height: 11, cost: 0, crossings: [] },
+      ...{ left: 0, top: 0, width: 21, height: 11, cost: 0, crossings: [], tight: [] },
     };
     expect(terminals(d)).toEqual([['R1'], ['R1', 'R2'], ['R2']]);
     expect(terminals({ ...d, lines: [] })).toEqual([['R1'], ['R1'], ['R2'], ['R2']]);

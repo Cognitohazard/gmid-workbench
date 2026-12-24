@@ -38,6 +38,12 @@ export interface Rail {
   readonly x2: number;
 }
 
+/** A place where a name has too little room, and how many steps are missing there. */
+export interface Tight {
+  readonly x: number;
+  readonly by: number;
+}
+
 export interface Routed {
   readonly lines: readonly Line[];
   readonly dots: readonly Dot[];
@@ -49,6 +55,8 @@ export interface Routed {
   /** The points where a line across passes over a line down of another node without joining it. A
    *  screen can draw a jump there. */
   readonly crossings: readonly Point[];
+  /** Where names have too little room. */
+  readonly tight: readonly Tight[];
 }
 
 export interface ToRoute {
@@ -82,6 +90,12 @@ const OTHER_EDGE = 20;
 const PORT_GAP = 2;
 /** The length of the line at a port that only its name joins to the circuit. */
 const STUB = 2;
+
+/** A name on the grid, the end of its room, and how much room is missing there. */
+interface Tag extends NameTag {
+  readonly end: number;
+  readonly short: number;
+}
 
 /** The points that the lines of a node join. A node has more than one group where names join them. */
 type Group = Set<number>;
@@ -149,6 +163,13 @@ export function route(input: ToRoute): Routed | undefined {
   for (let k = 0, better = true; better && k < input.again; k++) {
     better = false;
     for (const id of order) if (improve(id)) better = true;
+  }
+  let tags = nameAll();
+  // Where a name has too little room, each line that runs through it looks for another way.
+  if (tags.some((t) => t.short) && input.again) {
+    for (const id of order) improve(id);
+    for (const t of tags) writeTag(t, -1);
+    tags = nameAll();
   }
   return drawn();
 
@@ -376,6 +397,7 @@ export function route(input: ToRoute): Routed | undefined {
   function drawn(): Routed {
     const dots: Dot[] = [];
     const crossings: Point[] = [];
+    const tight = tags.flatMap(({ end, short }) => (short ? [{ x: end + left, by: short }] : []));
     let cost = 0;
     for (let c = 0; c < across.length; c++)
       if (across[c] && down[c] && across[c] !== down[c])
@@ -398,37 +420,59 @@ export function route(input: ToRoute): Routed | undefined {
           if (to !== c) line(node, x, y, x, yOf[to]);
         }
       }
-      for (const g of named(id)) names.push(tag(id, g));
     }
     const out = [...ends.values()].map((e) => ({ ...e, x: e.x + left, y: e.y + top }));
-    return { lines, dots, ports: out, names, rails, cost, crossings };
+    // The name of a port reads inwards from its edge, over its line.
+    for (const { node, x, y, side } of ends.values()) {
+      const long = Math.ceil(node.length * LETTER);
+      const dir = side === 'left' ? 1 : -1;
+      const free = (i: number): boolean =>
+        inside(b, i, y - 1) && !b.blocked[at(i, y - 1)] && b.text[at(i, y - 1)] <= 1;
+      let n = 0;
+      while (n <= long && free(x + dir * n)) n++;
+      if (n <= long) tight.push({ x: x + left, by: long + 1 - n });
+    }
+    for (const { node, x, y, at } of tags) names.push({ node, x: x + left, y: y + top, at });
+    return { lines, dots, ports: out, names, rails, cost, crossings, tight };
   }
 
-  /** Where the name of a group stands: where the most of it is clear. A name on a crossing would name
+  function nameAll(): Tag[] {
+    return [...groups].flatMap(([id]) => named(id).map((g) => tag(id, g)));
+  }
+  /** Write a name on the grid, or take it away with `by` -1. */
+  function writeTag({ node, x, y, at }: NameTag, by: 1 | -1): void {
+    const long = Math.ceil(node.length * LETTER);
+    if (at === 'over') write(b, x, y - 1, long, by);
+    else write(b, at === 'right' ? x + 1 : x - long, y, long, by);
+  }
+
+  /** Where the name of a group stands: where it has the most room. A name on a crossing would name
    *  both lines, so it stands beside one. */
-  function tag(id: number, group: Group): NameTag {
+  function tag(id: number, group: Group): Tag {
     const node = nodes[id];
     const long = Math.ceil(node.length * LETTER);
     const clear = (x: number, y: number): boolean => {
       const c = at(x, y);
       return inside(b, x, y) && !b.blocked[c] && !across[c] && !down[c] && !b.pin[c] && !b.text[c];
     };
-    let best = { c: [...group][0], at: 'right' as NameTag['at'], n: -1 };
+    let best = { c: [...group][0], at: 'right' as NameTag['at'], end: 0, short: long + 1 };
     const offer = (c: number, side: NameTag['at'], dir: 1 | -1): void => {
       if ((across[c] && across[c] !== id) || (down[c] && down[c] !== id)) return;
       const [x, y] = side === 'over' ? [xOf[c], yOf[c] - 1] : [xOf[c] + dir, yOf[c]];
+      // A name over a line starts right at the point, so it takes one step more.
+      const need = side === 'over' ? long + 1 : long;
       let n = 0;
-      while (n < long && clear(x + dir * n, y)) n++;
-      if (n > best.n) best = { c, at: side, n };
+      while (n < need && clear(x + dir * n, y)) n++;
+      if (need - n < best.short) best = { c, at: side, end: x + dir * (n - 1), short: need - n };
     };
     for (const p of pins.get(id)!)
       if (p.out && group.has(at(p.x, p.y)))
         offer(at(p.x, p.y), p.out === 1 ? 'right' : 'left', p.out);
     for (const c of group) if (across[c] === id) offer(c, 'over', 1);
     for (const c of group) offer(c, 'right', 1);
-    const [x, y] = [xOf[best.c], yOf[best.c]];
-    if (best.at === 'over') write(b, x, y - 1, long, 1);
-    else write(b, best.at === 'right' ? x + 1 : x - long, y, long, 1);
-    return { node, x: x + left, y: y + top, at: best.at };
+    const { c, ...found } = best;
+    const own = { node, x: xOf[c], y: yOf[c], ...found };
+    writeTag(own, 1);
+    return own;
   }
 }

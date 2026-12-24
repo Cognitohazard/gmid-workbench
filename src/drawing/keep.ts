@@ -21,18 +21,19 @@ export interface Placed {
 const PORT_ROOM = 2;
 
 /** The parts with the edges around them, and with room for a port at each of `rows`. The left and the
- *  upper edge are 0 unless a part or a port lies beyond. */
+ *  upper edge are 0 unless a part or a port lies beyond, and the others are at least at `right` and
+ *  `lower`. */
 export function framed(
   parts: readonly PlacedPart[],
-  width = 0,
-  height = 0,
+  right = 0,
+  lower = 0,
   rows: readonly number[] = [],
 ): Placed {
   const over = (p: PlacedPart): number => (p.turned ? REACH : EDGE);
   const left = Math.min(0, ...parts.map((p) => p.x - MARGIN));
   const top = Math.min(0, ...parts.map((p) => p.y - over(p)), ...rows.map((y) => y - PORT_ROOM));
   const bottom = Math.max(
-    height - 1,
+    lower - 1,
     ...parts.map((p) => p.y + over(p)),
     ...rows.map((y) => y + PORT_ROOM),
   );
@@ -40,7 +41,7 @@ export function framed(
     parts,
     left,
     top,
-    width: Math.max(width, ...parts.map((p) => p.x + MARGIN + 1)) - left,
+    width: Math.max(right, ...parts.map((p) => p.x + MARGIN + 1)) - left,
     height: bottom + 1 - top,
   };
 }
@@ -106,8 +107,8 @@ export function keepPlaces(l: Placed, { parts: kept, ports }: Kept): Placed {
   );
   return framed(
     all,
-    l.width,
-    l.height,
+    l.left + l.width,
+    l.top + l.height,
     [...(ports?.values() ?? [])].map((p) => p.y),
   );
 }
