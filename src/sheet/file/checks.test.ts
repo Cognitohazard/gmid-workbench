@@ -244,10 +244,10 @@ describe('the checks of a sheet file', () => {
     const least = (min: string) => ({ min, kind: 'critical' as const });
     const own = 'so it compares the headroom with itself. Write another voltage';
     expect(wrong((s) => (s.headroom = least('M1.headroom')))).toEqual([
-      `least headroom: the least headroom reads M1.headroom, ${own}`,
+      `least headroom: the headroom asked of each transistor reads M1.headroom, ${own}`,
     ]);
     expect(wrong((s) => (s.transistors[0].headroom = least('2*M1.headroom')))).toEqual([
-      `M1.givens: the least headroom of M1 reads M1.headroom, ${own}`,
+      `least headroom of M1: the headroom asked of M1 reads M1.headroom, ${own}`,
     ]);
     // Through an equation.
     expect(
@@ -255,11 +255,11 @@ describe('the checks of a sheet file', () => {
         s.equations.push({ name: 'V_m', expr: 'M1.headroom + 10m', unit: 'V' });
         s.headroom = least('V_m');
       }),
-    ).toEqual([`least headroom: the least headroom reads M1.headroom, ${own}`]);
+    ).toEqual([`least headroom: the headroom asked of each transistor reads M1.headroom, ${own}`]);
     expect(wrong((s) => (s.headroom = least('M1.vov/4')))).toEqual([]);
     // It is a voltage.
     expect(wrong((s) => (s.headroom = least('I1')))).toEqual([
-      'least headroom: least headroom is in A, needs V',
+      'least headroom: headroom is in A, needs V',
     ]);
   });
 

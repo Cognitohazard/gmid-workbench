@@ -48,15 +48,16 @@ import {
 } from './nodes';
 import { flattened, gateNodesOf, resistorsWithoutDcCurrent } from './flat';
 import {
-  LEAST_HEADROOM,
   asLines,
   balancedBy,
   belowOf,
   blockWires,
+  coveredBy,
   deviceWires,
   idealBiasOf,
   inNamesOfSheet,
   isLine,
+  leastHeadroomsOf,
   membersOf,
   namesProvided,
   ownLine,
@@ -66,7 +67,6 @@ import {
   solvedRelation,
   transistorOf,
   wiredDiode,
-  type LeastHeadroom,
   type LinedSheet,
   type Member,
   type Place,
@@ -1029,30 +1029,45 @@ function sheetProblems(
 
 /** A least headroom that reads the headroom of a transistor that it is for, also through an equation. It
  *  compares that headroom with itself. The one that a sheet states is for every transistor in it and in
- *  its blocks. */
+ *  its blocks. And one of a transistor that has no headroom, because it need not be in saturation. */
 function headroomProblems(sheet: LinedSheet): QAWarning[] {
   const { levels } = treeOf(sheet);
-  const check = (location: string, least?: LeastHeadroom, of?: string): QAWarning[] =>
-    (least ? exprProvenance(sheet, '', least.min).unresolved : []).flatMap((read) => {
+  return leastHeadroomsOf(sheet).flatMap((least) => {
+    const { id, min, of } = least;
+    const asked = `the headroom asked of ${of?.name ?? 'each transistor'}`;
+    const itself = exprProvenance(sheet, '', min).unresolved.flatMap((read): QAWarning[] => {
       const name = read.replaceAll(PROVIDE_SEP, PATH_SEP);
       const part = name.endsWith('.headroom') ? name.slice(0, -'.headroom'.length) : undefined;
-      if (part === undefined || (of ?? part) !== part) return [];
+      if (part === undefined || (of?.name ?? part) !== part) return [];
       if (!levels.get(levelPrefix(part))?.line) return [];
-      return {
-        rule: of ? 'sheet-givens' : 'sheet-check',
-        severity: 'error',
-        message:
-          `the ${LEAST_HEADROOM}${of ? ` of ${of}` : ''} reads ${name}, so it compares the headroom ` +
-          'with itself. Write another voltage',
-        location,
-      };
+      return [
+        {
+          rule: 'sheet-check',
+          severity: 'error',
+          message:
+            `${asked} reads ${name}, so it compares the headroom with itself. ` +
+            'Write another voltage',
+          location: id,
+        },
+      ];
     });
-  return [
-    ...check(LEAST_HEADROOM, sheet.headroom),
-    ...membersOf(sheet).flatMap((m) =>
-      isLine(m) ? check(`${m.name}.givens`, m.headroom, m.name) : [],
-    ),
-  ];
+    if (!of || coveredBy(sheet, least).length) return itself;
+    return [
+      ...itself,
+      {
+        rule: 'sheet-check',
+        severity: 'warning',
+        message:
+          `${asked} has no effect, because ${of.name} ` +
+          (of.region === undefined
+            ? 'is diode-connected'
+            : of.region === 'none'
+              ? 'can be in any region'
+              : `must be in ${of.region}`),
+        location: id,
+      },
+    ];
+  });
 }
 
 /** The thermal-noise figures that already carry the body effect where the table has gmb (the
@@ -1488,7 +1503,7 @@ function checkProblems(doc: LinedSheet): QAWarning[] {
   // the sweep charts one curve where two checks exist and bindingCheck can name the WRONG
   // worst check. (A child reusing a parent's id is fine — paths disambiguate across levels.)
   const checkIds = new Set<string>();
-  for (const r of doc.checks) {
+  for (const r of [...doc.checks, ...leastHeadroomsOf(doc)]) {
     if (checkIds.has(r.id)) {
       out.push({
         rule: 'sheet-check',

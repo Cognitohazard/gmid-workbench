@@ -1,10 +1,10 @@
-// The checks of a sheet as signed margins: the ones its author wrote, and the ones that the engine adds
-// for the region a transistor must operate in and for the smallest width it can be drawn at. Pure;
-// zero DOM.
+// The checks of a sheet as signed margins: the ones its author wrote, its least headrooms, and the ones
+// that the engine adds for the region a transistor must operate in and for the smallest width it can be
+// drawn at. Pure; zero DOM.
 
 import { MARGIN_SNAP_REL } from '../constants';
 import type { DeviceTable, QAWarning, Scope } from '../types';
-import type { TransistorLine } from './lines';
+import type { HeadroomRequirement, TransistorLine } from './lines';
 import { evalScalar } from './scalar';
 import type { Sized } from './transistor';
 import {
@@ -50,7 +50,10 @@ export function evalCheck(
  *  comparison that authored checks and the engine's own checks share. A pass by a relative margin
  *  under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region' | 'minWidth'>,
+  check: Pick<
+    CheckResult,
+    'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region' | 'minWidth' | 'transistor'
+  >,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -163,6 +166,51 @@ function regionCheck(
   // axis (a reversed device, drain and source the other way round) — never gets here: the device
   // is not sized on it (SizingReport.outside).
   return classify(check, Math.abs(point.vds), point.vdsat, nearMiss);
+}
+
+/** The headroom of a transistor, V_DS - V_DSAT, as its region check gives it. Undefined where that check
+ *  has no number. */
+export function headroomAt(line: TransistorLine, sized: Partial<Sized>): number | undefined {
+  const { region, margin } = regionCheck(line, sized, 0);
+  return region === 'saturation' && Number.isFinite(margin) ? margin : undefined;
+}
+
+/**
+ * The check of a least headroom: the least headroom of the transistors that it covers against its
+ * limit. The result names the transistor that has it. One known transistor below the limit fails the
+ * check. Else one whose headroom is not known leaves the check without an answer, and the result names
+ * that one. Undefined where it covers none.
+ */
+export function headroomCheck(
+  { id, kind, min, of }: HeadroomRequirement,
+  covered: readonly { readonly device: string; readonly headroom: number | undefined }[],
+  limit: number | undefined,
+  nearMiss: number,
+): CheckResult | undefined {
+  const known = covered.flatMap(({ device, headroom }) =>
+    headroom === undefined ? [] : [{ device, headroom }],
+  );
+  const least = known.reduce<(typeof known)[number] | undefined>(
+    (a, b) => (a && a.headroom <= b.headroom ? a : b),
+    undefined,
+  );
+  const unknown = covered.find((c) => c.headroom === undefined);
+  const against = ({ device, headroom }: (typeof covered)[number]): CheckResult =>
+    classify(
+      {
+        id,
+        kind,
+        op: '>=',
+        text: `${of ? `${of.name}.` : ''}headroom >= ${min}`,
+        transistor: device,
+      },
+      headroom,
+      limit,
+      nearMiss,
+    );
+  const result = least && against(least);
+  if (!unknown || result?.status === 'fail') return result;
+  return { ...against(unknown), detail: 'the headroom of a transistor is not known' };
 }
 
 /**

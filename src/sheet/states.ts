@@ -198,6 +198,8 @@ export interface CannotEvaluateData {
     readonly device: string;
     readonly missing: 'device' | 'vds' | 'vdsat';
     readonly byDefault?: true;
+    /** The check is a least headroom, which covers this device. */
+    readonly headroom?: true;
   };
   /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
    *  simplification, not by the device's own connection. */
@@ -472,6 +474,9 @@ export interface FailsData {
   /** The check is that of the smallest width: its left side is the width of the device, its right
    *  side the smallest width of its table, in metres. */
   readonly minWidth?: true;
+  /** The check is a least headroom: its left side is the headroom of this transistor, by its path from
+   *  the sheet that holds the check, and its right side the limit, both in volts. */
+  readonly transistor?: string;
 }
 
 /** The closed list of causes, each with its data. */
@@ -1205,6 +1210,7 @@ export const failsCause = (r: {
   region?: Region;
   regionByDefault?: true;
   minWidth?: true;
+  transistor?: string;
 }): Cause => ({
   kind: 'fails',
   data: {
@@ -1213,6 +1219,7 @@ export const failsCause = (r: {
     ...(r.region !== undefined ? { region: r.region } : {}),
     ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
     ...(r.minWidth ? { minWidth: true as const } : {}),
+    ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
     lhs: r.lhsValue,
     rhs: r.rhsValue,
     margin: r.margin,

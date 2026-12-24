@@ -115,10 +115,12 @@ const deviceAt = (end: InputEnd): string | undefined =>
 /** The input voltages at which the tail transistor and the pair of `pair` have V_DS = V_DSAT, by hand.
  *  `drain` is the drain voltage of the transistor above the node: the pair's own, or that of another
  *  one with the same gm/ID and current. The widths and the currents stay from the design, so V_GS
- *  moves only with the term 1 + V_DS/V_A of the current. */
+ *  moves only with the term 1 + V_DS/V_A of the current. `least` is the headroom that both must keep,
+ *  at a voltage of the node between them. */
 const byHand = (
   typed: Partial<typeof TYPED> = {},
   drain = { ...TYPED, ...typed }.V_out,
+  least = (_node: number): number => 0,
 ): { tail: number; above: number } => {
   const { V_out, CM } = { ...TYPED, ...typed };
   const VA = VA_PER_L * L;
@@ -130,8 +132,8 @@ const byHand = (
   let [low, high] = [0.2, drain - 0.2];
   // V_DSAT moves far less than the voltage it is read at, so each pass is closer than the last.
   for (let i = 0; i < 40; i++) {
-    low = vdsatDemo(held(VGS_GMID10_L05, node, low), L);
-    high = drain - vdsatDemo(held(VGS_GMID12_L05, drain - node, drain - high), L);
+    low = vdsatDemo(held(VGS_GMID10_L05, node, low), L) + least(low);
+    high = drain - vdsatDemo(held(VGS_GMID12_L05, drain - node, drain - high), L) - least(high);
   }
   return { tail: input(low), above: input(high) };
 };
@@ -226,6 +228,71 @@ describe('the input range of a differential pair', () => {
     expect(valueOf(r.high)).toBeCloseTo(hand.above, 3);
     expect(r.status).toBe('fail');
     expect(r.margin).toBeLessThan(0);
+  });
+});
+
+describe('a least headroom', () => {
+  /** `doc` with a least headroom for the whole sheet, which only its lines can state. */
+  const withLeast = (min: string, kind: 'spec' | 'advisory' = 'spec', doc = pair()): SheetDoc =>
+    Object.assign(doc, { headroom: { min, kind } });
+
+  it('sets both ends where it is critical', () => {
+    const r = rangeOf(withLeast('60m'));
+    const hand = byHand({}, TYPED.V_out, () => 0.06);
+    expect(valueOf(r.low)).toBeCloseTo(hand.tail, 4);
+    expect(valueOf(r.high)).toBeCloseTo(hand.above, 4);
+    expect(r.low).toMatchObject({ by: { kind: 'transistor', device: 'tail', least: 0.06 } });
+    expect(r.high).toMatchObject({ by: { kind: 'transistor', device: 'in', least: 0.06 } });
+  });
+
+  it('leaves the ends as they are where it is advisory', () => {
+    expect(rangeOf(withLeast('60m', 'advisory'))).toEqual(rangeOf(pair()));
+  });
+
+  it('is read at the end itself where it moves with the input voltage', () => {
+    const r = rangeOf(withLeast('V_tail/5'));
+    const hand = byHand({}, TYPED.V_out, (node) => node / 5);
+    expect(valueOf(r.low)).toBeCloseTo(hand.tail, 4);
+    expect(valueOf(r.high)).toBeCloseTo(hand.above, 4);
+  });
+
+  it('is read in the names of the block that states it, and the larger one counts', () => {
+    const m = transistor(
+      'm',
+      { id: '2e-5', gm_id: 10, vds: 'V' },
+      { d: 'd', g: 'g', s: 'gnd', b: 'gnd' },
+    );
+    const block = (min: string): Block => ({
+      name: 'source',
+      params: { V: 'V_tail' },
+      ports: { d: 'tail', g: 'vb' },
+      doc: withLeast(min, 'spec', {
+        title: 'Source',
+        formatVersion: 2,
+        params: [{ name: 'V', value: 0.4, unit: 'V' }],
+        ports: ['d', 'g'],
+        blocks: [m],
+        equations: [],
+        checks: [],
+      }),
+    });
+    const at = (min: string): InputEnd =>
+      rangeOf(withLeast('20m', 'spec', { ...pair(), blocks: [block(min), pair().blocks![1]] })).low;
+    const hand = (least: (node: number) => number): number => byHand({}, TYPED.V_out, least).tail;
+    expect(deviceAt(at('V/5'))).toBe('source.m');
+    expect(valueOf(at('V/5'))).toBeCloseTo(
+      hand((node) => node / 5),
+      4,
+    );
+    expect(valueOf(at('5m'))).toBeCloseTo(
+      hand(() => 0.02),
+      4,
+    );
+  });
+
+  it('leaves no end where its limit has no number', () => {
+    const why = { kind: 'no-answer', stop: { failed: [{ name: 'least headroom' }] } };
+    expect(rangeOf(withLeast('nosuch'))).toMatchObject({ low: { why }, high: { why } });
   });
 });
 

@@ -38,9 +38,12 @@ import { validateSheet } from './validate';
 import {
   isLine,
   belowOf,
+  coveredBy,
   formatOf,
+  leastHeadroomsOf,
   linesOf,
   placeOf,
+  type HeadroomRequirement,
   type LinedSheet,
   type TransistorLine,
 } from './lines';
@@ -312,7 +315,9 @@ function collectTreeChecks(
   prefix: string,
   into: SheetSweepCheck[],
 ): void {
-  for (const r of isLine(at) ? [] : at.checks) {
+  const covers = (h: HeadroomRequirement): boolean => !isLine(at) && coveredBy(at, h).length > 0;
+  const stated = isLine(at) ? [] : [...at.checks, ...leastHeadroomsOf(at).filter(covers)];
+  for (const r of stated) {
     if (prefix === '' || isHardCheck(r.kind))
       into.push({ id: prefix + r.id, kind: r.kind, marginPct: [] });
   }
