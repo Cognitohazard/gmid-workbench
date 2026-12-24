@@ -14,7 +14,6 @@ import { libraryEntries, table } from '../library.fixtures';
 import type { LinedSheet } from '../lines';
 import { rootParts, type Part } from '../stretches';
 import { outsideSpans } from '../stretches.fixtures';
-import { searchSets } from '../structure';
 import { solvedValuesIn, type SheetResult } from '../types';
 import { validateSheet } from '../validate';
 import { rename, typeEquation } from './change';
@@ -117,7 +116,7 @@ describe('the capacitance of a node over a stretch of a searched voltage', () =>
       const asked = { doc: lines, table: allCharged, resolveDevice: undefined };
       const circuit = openCircuit(asked);
       const pass = new Calculation(circuit).run(solvedValuesIn(withSearches(asked), res));
-      const names = searchSets(circuit.graph).flat();
+      const names = circuit.graph.searched.flat();
       if (names.some((n) => pass.trial[n] === undefined)) continue;
       for (const { param, range } of res.ranges ?? []) {
         if (!names.includes(param)) continue;

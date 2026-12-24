@@ -47,7 +47,7 @@ import {
 } from './coverage';
 import { openCapacitances } from './capacitance';
 import { countedIn } from './count';
-import { givenBy, searchSets, treeOf, type CircuitGraph } from './structure';
+import { givenBy, treeOf, type CircuitGraph } from './structure';
 import { valuesAt, type Pass } from './calculate';
 import {
   openCircuit,
@@ -784,7 +784,7 @@ function simplifiedReport(full: Run): Simplified {
     options: Object.keys(held).length ? { imposed: held } : {},
   };
   const own = doc.params.map((p) => p.name).filter((n) => !refused.includes(n));
-  const sets = searchSets(circuit.graph).map((s) => s.filter((n) => own.includes(n)));
+  const sets = circuit.graph.searched.map((s) => s.filter((n) => own.includes(n)));
   const order = sets.flat();
   const together = sets.filter((s) => s.length > 1);
   if (together.length) {
@@ -938,7 +938,7 @@ function withFullCircuit(
       ...(read?.unsized ? { unsized: read.unsized } : {}),
       // A pair is a search inside a search, which starts from neither member's value: only a
       // member of a larger set is held while another is searched.
-      grouped: searchSets(run.circuit.graph)
+      grouped: run.circuit.graph.searched
         .map((set) => set.filter((n) => own.includes(n)))
         .filter((set) => set.length > 2)
         .flat(),

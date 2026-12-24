@@ -17,7 +17,6 @@ import { resolveSheetRefs } from './resolve';
 import type { Range } from './span';
 import { outsideAt, rangeOfRoot, rootParts, type StretchReason } from './stretches';
 import { outsideSpans } from './stretches.fixtures';
-import { searchSets } from './structure';
 import { solvedValuesIn, type SheetDoc, type SheetResult } from './types';
 
 const DEVICES: [string, () => DeviceTable][] = [
@@ -35,7 +34,7 @@ function landed(doc: SheetDoc, on: DeviceTable): { pass: Pass; names: string[]; 
     resolveDevice: undefined,
   });
   const pass = new Calculation(circuit).run(solvedValuesIn(written, r));
-  return { pass, names: searchSets(circuit.graph).flat(), r };
+  return { pass, names: circuit.graph.searched.flat(), r };
 }
 
 /** The range in which a search of a result looked. */

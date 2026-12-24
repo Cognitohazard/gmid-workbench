@@ -14,18 +14,11 @@ vi.mock('./circuit', async (importOriginal) => {
     ...real,
     openCircuit: (...a: Parameters<typeof real.openCircuit>) => {
       const circuit = real.openCircuit(...a);
-      if (a[0].circuit === 'simplified') simplified.add(circuit.graph);
+      const { graph } = circuit;
+      if (a[0].circuit !== 'simplified' || simplified.has(graph)) return circuit;
+      simplified.add(graph);
+      graph.searched = [graph.searched.flat()];
       return circuit;
-    },
-  };
-});
-vi.mock('./structure', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./structure')>();
-  return {
-    ...real,
-    searchSets: (...a: Parameters<typeof real.searchSets>) => {
-      const sets = real.searchSets(...a);
-      return simplified.has(a[0]) ? [sets.flat()] : sets;
     },
   };
 });

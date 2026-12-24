@@ -253,7 +253,12 @@ export interface CircuitGraph {
   /** Free unknowns: a coordinate nothing places (a device with no drain voltage stated), then the
    *  solved params in the under-determined part, which no solved relation is left to pin. */
   under: string[];
-  /** The well-determined part in the order the inversions run, dependencies first. */
+  /** The solved params by path, in the order that the engine searches them. Those of one group read one
+   *  another, so they are found together, and each group comes after the groups that it reads. It is made
+   *  once for a circuit, and everything that asks what is searched together reads it. Each param is searched
+   *  with its own relation (relationsOf), and `depends` has what that one reads. */
+  searched: readonly (readonly string[])[];
+  /** The groups of `searched` that are well determined, with their relations. */
   sets: StructureSet[];
   /** Each solved relation → the param it is paired with, or its loop joined with `+`. */
   pairing: Record<string, string>;
@@ -1487,7 +1492,9 @@ function toMeet(
   return { values, said, relations };
 }
 
-/** How many values have to be searched for together in the largest group of a choice. */
+/** How many values have to be searched for together in the largest group of a choice. It compares choices
+ *  before one of them is written as statements, so it leaves out what a current that the table gives reads.
+ *  The groups of the circuit that is chosen are in CircuitGraph.searched. */
 function largestGroup(
   netlist: Netlist,
   chosen: Chosen,
@@ -1534,6 +1541,8 @@ function searches(b: Builder, netlist: Netlist, chosen: Chosen): void {
       return [{ balance: id, value, moves: Math.max(sum / by.length, LEAST) }];
     });
   });
+  // This only gives each value the statement that its search meets. Which values are found together follows
+  // from the statements that are written here (CircuitGraph.searched).
   const { matching, over } = decomposeGraph({ unknowns: values, relations }, strongestPairs(pairs));
   // Where there are more statements than values to find, no search would meet one of them. None of these
   // values then has a number, because it could be one that the statement rules out.
@@ -2362,10 +2371,15 @@ function analyse(b: Builder): Analysed {
   const prefer = new Map<string, string>();
   for (const r of b.relations) if (r.determines === null) prefer.set(r.id, `p:${r.about}`);
   const { graph, d } = reduce(fanin, solved, prefer);
-  const sets = setsOf(graph, d);
 
   const depends: Record<string, string[]> = {};
   for (const r of graph.relations) depends[r.id] = [...r.reads];
+  const searched = searchGroups({ relations: b.relations, depends });
+  const well = new Set(d.components.flat());
+  const sets = searched
+    .map((names) => names.map((n) => `p:${n}`))
+    .filter((params) => params.every((id) => well.has(id)))
+    .map((params) => ({ params, relations: params.map((id) => d.matching.get(id)!) }));
   const pairing: Record<string, string> = {};
   for (const set of sets) for (const r of set.relations) pairing[r] = set.params.join('+');
   const assumed: string[] = [];
@@ -2380,6 +2394,7 @@ function analyse(b: Builder): Analysed {
       depends,
       over: d.over,
       under: [...unplaced, ...d.under],
+      searched,
       sets,
       pairing,
       cycles,
@@ -2439,26 +2454,27 @@ function calculate(b: Builder, { sets }: Analysed): boolean {
   return found.size > 0;
 }
 
-/**
- * The solved params of a circuit in the order that the engine searches them, one set per step,
- * dependencies first, each param by its path in the tree (`V_x`, `amp.V_x`). Each well-determined
- * set of the structural analysis is one step. A param that the analysis places in no set (in an
- * over- or under-determined part) is a step of its own, read through its own relation, and is
- * ordered among the sets by what it reads like any other, so a step never comes before one it
- * reads. Steps that read each other become one.
- */
-export function searchSets(graph: CircuitGraph): readonly (readonly string[])[] {
-  let sets = SEARCH_SETS.get(graph);
-  if (!sets) SEARCH_SETS.set(graph, (sets = stepsOf(searchReads(graph))));
-  return sets;
+/** The solved params that a search finds, in the order of their searches: those of `among`, by path, or all
+ *  of them. Every other value counts as known, so a group can fall apart where one of its params is. */
+function searchGroups(
+  { relations, depends }: Pick<CircuitGraph, 'relations' | 'depends'>,
+  among?: readonly string[],
+): string[][] {
+  const own = relations.filter((x) => x.determines === null && (among?.includes(x.about) ?? true));
+  const names = own.map((x) => x.about);
+  const reads = own.map(({ id, about }): [string, string[]] => {
+    const read = new Set(depends[id]);
+    return [about, names.filter((n) => n !== about && read.has(`p:${n}`))];
+  });
+  return tarjan(names, new Map(reads));
 }
-const SEARCH_SETS = new WeakMap<CircuitGraph, string[][]>();
 
-/** searchSets of a document alone, under `assume`: no table gives its transistors any column. */
+/** The groups of a document alone (CircuitGraph.searched), under `assume`: no table gives its transistors
+ *  any column. */
 export const searchOrder = (
   doc: SheetDoc | LinedSheet,
   assume: readonly StructureAssumption[] = [],
-): readonly (readonly string[])[] => searchSets(circuitGraph(asLines(doc), { assume }));
+): readonly (readonly string[])[] => circuitGraph(asLines(doc), { assume }).searched;
 
 /** Solved params that are found together. */
 export interface SearchStep {
@@ -2476,8 +2492,8 @@ export interface SearchInside {
 }
 
 /**
- * The searches that find the params `among` of a circuit, with every other one known: the sets of
- * searchSets, one step each.
+ * The searches that find the params `among` of a circuit, with every other one known: one step for each
+ * group of CircuitGraph.searched.
  *
  * A set of three or more that spans sheets is cut. Those of its params in the sheet nearest the top
  * are searched. At each of their trials the ones in the blocks below are found again
@@ -2490,16 +2506,14 @@ export function searchPlan(graph: CircuitGraph, among: readonly string[]): reado
   const key = among.join();
   let steps = plans.get(key);
   if (!steps) {
-    const all = searchReads(graph);
-    const plan = (names: readonly string[]): SearchStep[] => {
-      const relations = all.filter((x) => names.includes(x.own));
-      return stepsOf(relations).map((set) => {
+    const plan = (names: readonly string[]): SearchStep[] =>
+      searchGroups(graph, names).map((set) => {
         const depth = (id: string): number => id.split(PATH_SEP).length;
         const least = Math.min(...set.map(depth));
         const path = sheetOf(set.find((n) => depth(n) === least) as string);
         const below = set.filter((n) => sheetOf(n) !== path);
         if (set.length < 3 || !below.length) return { names: set };
-        const read = relations.filter((x) => below.includes(x.own)).flatMap((x) => x.reads);
+        const read = below.flatMap((n) => solvedReadBy(graph, n));
         return {
           names: set.filter((n) => sheetOf(n) === path),
           inside: {
@@ -2508,9 +2522,8 @@ export function searchPlan(graph: CircuitGraph, among: readonly string[]): reado
           },
         };
       });
-    };
     // Anything the analysis has no relation for is searched last, alone.
-    const placed = new Set(all.map((x) => x.own));
+    const placed = new Set(graph.searched.flat());
     steps = [...plan(among), ...among.filter((n) => !placed.has(n)).map((n) => ({ names: [n] }))];
     plans.set(key, steps);
   }
@@ -2521,83 +2534,11 @@ const SEARCH_PLAN = new WeakMap<CircuitGraph, Map<string, SearchStep[]>>();
 /** The path of the sheet that holds a quantity, as a prefix of its own path. */
 export const sheetOf = (id: string): string => id.slice(0, id.lastIndexOf(PATH_SEP) + 1);
 
-/** A solved relation as the search order reads it. */
-interface SearchRelation {
-  readonly id: string;
-  /** The param it is about, by its path in the tree. */
-  readonly own: string;
-  /** The solved params it reads, by path. */
-  readonly reads: readonly string[];
-}
-
-/** The solved relations of a graph, in document order. */
-function searchReads(r: CircuitGraph): SearchRelation[] {
-  const solved = r.unknowns.filter((u) => u.solved);
-  return r.relations
-    .filter((x) => x.determines === null)
-    .map((x) => {
-      const depends = new Set(r.depends[x.id]);
-      const reads = solved.filter((u) => depends.has(u.id)).map((u) => pathOf(u.id));
-      return { id: x.id, own: x.about, reads };
-    });
-}
-
-/** The solved params that the relation of the solved param `id` reads, itself among them, by path. */
-export const solvedReadBy = (graph: CircuitGraph, id: string): readonly string[] =>
-  searchReads(graph).find((x) => x.own === id)?.reads ?? [];
-
-/** A solved param's path in the tree, from its unknown's id. */
-const pathOf = (id: string): string => id.slice('p:'.length);
-
-/** The steps that find the params some solved relations are about, by path: their graph decomposed,
- *  each well-determined set one step and each param outside them one more, in the order they read
- *  each other. */
-function stepsOf(relations: readonly SearchRelation[]): string[][] {
-  // A solved relation is tried against its own param first, as the analysis tries it.
-  const ownParam = new Map(relations.map((x) => [x.id, x.own]));
-  // In the order the document lists them, which the searches of a set take.
-  const solved = [...new Set(ownParam.values())];
-  const graph = relations.map((x) => {
-    const reads = new Set(x.reads);
-    return { id: x.id, reads: solved.filter((u) => reads.has(u)) };
-  });
-  const d = decomposeGraph({ unknowns: solved, relations: graph }, ownParam);
-  // The steps before ordering: the sets, then each param left out, each by its first param.
-  const steps: string[][] = [...d.components];
-  const placed = new Set(steps.flat());
-  const left = solved.filter((u) => !placed.has(u));
-  // Nothing left out: the analysis's own order, which already reads dependencies first.
-  if (!left.length) return steps;
-  for (const u of left) steps.push([u]);
-  const rank = new Map(solved.map((u, i) => [u, i]));
-  const first = (s: readonly string[]): number => Math.min(...s.map((u) => rank.get(u) as number));
-  steps.sort((a, b) => first(a) - first(b));
-  const stepOf = new Map<string, string>();
-  steps.forEach((s, i) => s.forEach((u) => stepOf.set(u, `s${i}`)));
-  // A relation belongs to the step of the param it is matched to, else of its own param.
-  const edges = new Map<string, string[]>();
-  const matchedTo = new Map<string, string>();
-  for (const [u, rel] of d.matching) matchedTo.set(rel, u);
-  for (const x of graph) {
-    const at = stepOf.get(matchedTo.get(x.id) ?? ownParam.get(x.id) ?? '');
-    if (at === undefined) continue;
-    const to = edges.get(at) ?? [];
-    for (const u of x.reads) {
-      const s = stepOf.get(u);
-      if (s !== undefined && !to.includes(s)) to.push(s);
-    }
-    edges.set(at, to);
-  }
-  const byName = new Map(steps.map((s, i) => [`s${i}`, s]));
-  return tarjan(
-    steps.map((_, i) => `s${i}`),
-    edges,
-  ).map((c) =>
-    c
-      .flatMap((n) => byName.get(n) as string[])
-      .sort((a, b) => (rank.get(a) as number) - (rank.get(b) as number)),
-  );
-}
+/** The solved params that the relation of the solved param `name` reads, itself among them, by path. */
+export const solvedReadBy = (graph: CircuitGraph, name: string): readonly string[] => {
+  const own = relationsOf(graph).get(`p:${name}`);
+  return own?.determines === null ? graph.depends[own.id].map((id) => id.slice('p:'.length)) : [];
+};
 
 /** Everything that a relation of a graph follows from without a search: what it reads, and what the
  *  relations that determine those read. */

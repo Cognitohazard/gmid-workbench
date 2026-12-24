@@ -13,7 +13,6 @@ import { linesOf, type LinedSheet } from '../sheet/lines';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import { resolveSheetRefs } from '../sheet/resolve';
 import { rootParts } from '../sheet/stretches';
-import { searchSets } from '../sheet/structure';
 import { solvedValuesIn, withParams, type SheetDoc, type SheetResult } from '../sheet/types';
 import { SLOW, TYPICAL, deviceOf, devices } from './conditions.fixtures';
 import { circuitOf, heldAt } from './held';
@@ -28,7 +27,7 @@ const atFixedSizes = (circuit: Circuit): string => {
 /** What shows, at the design point, that each search of a circuit has one root. It is read over the
  *  range that the circuit allows, or the range of the sheet where the circuit gives none. */
 function atDesign(circuit: Circuit, result: SheetResult, sheet: LinedSheet): string {
-  const searched = searchSets(circuit.graph).flat();
+  const searched = circuit.graph.searched.flat();
   if (!searched.length) return 'no search';
   const solved = solvedValuesIn(sheet, result);
   const pass = new Calculation(circuit).run(solved);

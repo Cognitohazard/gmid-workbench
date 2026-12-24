@@ -28,7 +28,6 @@ import {
   relationsOf,
   restsOn,
   searchPlan,
-  searchSets,
   sheetOf,
   solvedReadBy,
   type SearchInside,
@@ -154,7 +153,7 @@ export function separatedBy(doc: LinedSheet, names: readonly string[]): Simplifi
   if (names.length < 2 || doc.fromFile) return [];
   const own = (set: readonly string[]): string[] => set.filter((n) => sheetOf(n) === '');
   return SIMPLIFICATION_NAMES.filter((s) => {
-    const sets = searchSets(circuitGraph(doc, { assume: [s] })).map(own);
+    const sets = circuitGraph(doc, { assume: [s] }).searched.map(own);
     // One that its relation gives directly is in no set.
     return names.every((n) => !sets.some((set) => set.length > 1 && set.includes(n)));
   });
