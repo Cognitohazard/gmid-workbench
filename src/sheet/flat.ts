@@ -351,9 +351,10 @@ export function circuitOfSheet(flat: FlatCircuit): CircuitOfSheet {
       between: [from, to],
     });
   const open = sheets.flatMap((s) => s.open);
+  const toFind = sheets.flatMap(({ doc, rename }) => (doc.toFind ?? []).map(rename));
   return {
     parts,
-    ports: [...portsOf(sheets[0]), ...open, ...levels.map((l) => l.wire)],
+    ports: [...portsOf(sheets[0]), ...open, ...levels.map((l) => l.wire), ...toFind],
     undrawn: [...unwired, ...halfWired],
   };
 }

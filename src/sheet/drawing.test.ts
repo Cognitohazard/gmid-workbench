@@ -92,6 +92,12 @@ describe('the plain list', () => {
     expect(circuit.undrawn).toEqual([]);
   });
 
+  it('has each node whose voltage the tool finds', () => {
+    const doc = { ...sheet.doc, toFind: ['tail'] };
+    const circuit = circuitOfSheet({ ...flat, sheets: [{ ...sheet, doc, open: [] }] });
+    expect(circuit.ports).toEqual(['inp', 'inn', 'out', 'tail']);
+  });
+
   it('has a transistor whose table states no channel type, without a type', () => {
     const devices = flat.devices.map((d) =>
       d.name === 'load' ? { ...d, line: { ...d.line, polarity: undefined } } : d,
