@@ -63,6 +63,7 @@
     onGo,
     before,
     after,
+    tools,
     tableError,
     values = NO_VALUES,
     effects,
@@ -81,6 +82,8 @@
     /** What stands above the requirements, and below the equations. */
     before?: Snippet;
     after?: Snippet;
+    /** What stands after `Undo` in the bar over the rows. */
+    tools?: Snippet;
     /** What the heading of a section says about the table errors of its numbers. */
     tableError?: Snippet<[Section]>;
     /** The numbers of the design. Without them the places of the numbers are hatched. */
@@ -717,6 +720,7 @@
         data-file-undo
         onclick={() => host.undo()}>Undo</button
       >
+      {@render tools?.()}
     </div>
     {#if isOnCanvas}
       <div class="drawing">
@@ -1014,7 +1018,10 @@
     gap: 0 var(--s-3);
   }
   .tools {
+    position: relative;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: var(--s-2);
     margin-bottom: var(--s-3);
   }

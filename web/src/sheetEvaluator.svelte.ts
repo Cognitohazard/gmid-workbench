@@ -274,8 +274,9 @@ export class SheetEvaluator {
       this.#mark();
       return;
     }
-    if (this.#queue.get(job.kind)?.key === key) return;
+    const isQueued = this.#queue.get(job.kind)?.key === key;
     this.#queue.set(job.kind, p);
+    if (isQueued) return;
     if (running?.kind === job.kind) this.#supersede(running);
     this.#settle();
   }

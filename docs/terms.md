@@ -338,6 +338,12 @@ or a requirement. A value is a parameter or an equation, and a search is one sol
 requirement item is any check, of any check kind. Its status is `ok`, `failed` or `withheld`. See
 [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
 
+## Kept design
+
+A kept design is a stored copy of a sheet, to compare a later design with it. It holds the sheet with the
+copies of its blocks and the time, and no results. The button `Keep` stores one, and the screen names it
+by its time, as in `kept 14:20`. See [Two designs side by side](ui.md#two-designs-side-by-side).
+
 ## Left to set
 
 A value is left to set while its field is empty and the design needs it. The same holds for a missing
@@ -363,7 +369,7 @@ millivolts for the saturation of a transistor. See
 
 The app matches the parts of a sheet with the parts of a SPICE netlist by type and connections, and
 lists what differs. The result never changes the verdict of the sheet. The screen calls the action
-`compare with a netlist`. See
+`compare with a netlist`, or `a netlist…` in the list of `Compare`. See
 [The comparison with a netlist](ui.md#the-comparison-with-a-netlist).
 
 ## Nominal condition

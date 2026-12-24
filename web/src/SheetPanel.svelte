@@ -174,7 +174,13 @@
   } from './families';
   import type { Imported } from './netlistimport.svelte';
   import Remarks from './Remarks.svelte';
-  import { EMPTY_FILE, verdictLoss, type CornersBefore } from './dashboard';
+  import {
+    EMPTY_FILE,
+    verdictLoss,
+    type CornersBefore,
+    type KeptDesign,
+    type Panel as DashPanel,
+  } from './dashboard';
   import {
     SERIES,
     LINE,
@@ -240,7 +246,7 @@
   import Equation from './Equation.svelte';
   import FileDesign from './FileDesign.svelte';
   import { fileHost } from './fileHost.svelte';
-  import { inWords, type Known } from './filerows';
+  import { inWords, openEntries, type Known } from './filerows';
   import { checkAt as checkAtPoint, fileValues, NO_VALUES } from './filevalues';
   import OpenItems from './OpenItems.svelte';
   import ErrorMark from './ErrorMark.svelte';
@@ -249,6 +255,8 @@
   import { disabledWhy } from './disabled';
   import InputRangeBar from './InputRangeBar.svelte';
   import { inputRangeHost } from './inputRangeHost.svelte';
+  import type { OpenSheet } from './Compare.svelte';
+  import KeepAndCompare from './KeepAndCompare.svelte';
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
@@ -269,6 +277,8 @@
     styleVersion = 0,
     onChange,
     onFile,
+    kept = [],
+    onKept,
     onSweep,
     open,
     onSweep2,
@@ -299,10 +309,21 @@
     styleVersion?: number;
     onChange: (s: SheetDoc) => void;
     onFile: (file: sheetFile.FileSheet) => void;
+    /** The designs of the open sheet file that the designer kept. */
+    kept?: readonly KeptDesign[];
+    onKept?: (kept: readonly KeptDesign[]) => void;
     onSweep: (s: string) => void;
     /** The bench's open sheets, by title, the one this is, and how to show another: the header's
      *  one picker lists them after the library. */
-    open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    open?: {
+      titles: readonly string[];
+      active: number;
+      onOpen: (i: number) => void;
+      /** Opens another sheet beside this one. */
+      onNew: (content: Pick<DashPanel, 'sheet' | 'file'>) => void;
+      /** The other open sheets that are sheet files, which a design can be compared with. */
+      files: readonly OpenSheet[];
+    };
     onSweep2: (s: string) => void;
     onDismissCornersBefore?: () => void;
     /** Close the panel: its button ends the header row. */
@@ -1259,15 +1280,7 @@
   // describe); the panel only lays them out.
   // While the numbers wait for a length they are not the design's, so there is no verdict.
   /** What is wrong in the sheet file, else what it leaves open. While there is one, it has no result. */
-  const openItems = $derived<Omit<ComponentProps<typeof OpenItems>, 'onGo'> | undefined>(
-    rows?.toCorrect.length
-      ? { items: rows.toCorrect, kind: 'to correct' }
-      : rows?.left.length
-        ? { items: rows.left, kind: 'left to set' }
-        : rows?.choices.count
-          ? { ...rows.choices, kind: 'choice open' }
-          : undefined,
-  );
+  const openItems = $derived(rows && openEntries(rows));
   const sheetVerdict = $derived(
     waiting ? undefined : openItems ? 'undetermined' : agg.verdict?.verdict,
   );
@@ -2924,13 +2937,23 @@
       open?.onOpen(Number(value.slice(5)));
       return;
     }
+    // A sheet file stays open with its kept designs, because `Undo` can't bring back a sheet that gave
+    // its place to another one. An empty sheet has nothing to lose.
+    const isWorkedOn =
+      file && (!!kept?.length || JSON.stringify(file) !== JSON.stringify(EMPTY_FILE));
+    const beside = isWorkedOn ? open?.onNew : undefined;
     if (value === 'empty') {
-      onFile(EMPTY_FILE);
+      if (beside) beside({ file: EMPTY_FILE });
+      else onFile(EMPTY_FILE);
       return;
     }
     const [gi, si] = value.split(':').map(Number);
     const src = menu[gi]?.sheets[si];
     if (!src) return;
+    if (beside) {
+      beside({ sheet: cloneDoc(src) });
+      return;
+    }
     sheetSlot += 1;
     opened.clear();
     openedWith = valuesOf(src);
@@ -3169,7 +3192,12 @@
     },
   );
   let netlistOpen = $state(false);
-  let netlistFrom: HTMLElement | undefined = $state();
+  /** The button that opened it, which gets the cursor back. */
+  let netlistFrom: HTMLElement | undefined;
+  function openNetlist(from: HTMLElement | undefined): void {
+    netlistFrom = from;
+    netlistOpen = true;
+  }
   $effect(() => {
     if (netlist.stale) netlist.close();
   });
@@ -4932,6 +4960,24 @@
     />{/if}
 {/snippet}
 
+<!-- What stands after `Undo` in the bar over the rows of a sheet file. -->
+{#snippet keepAndCompare()}
+  <KeepAndCompare
+    counted={host.counted!}
+    rows={rows!}
+    runs={answeredRun?.runs ?? []}
+    isCalculating={!answeredRun && evaluator.busy('run')}
+    before={host.before}
+    {kept}
+    onKept={onKept!}
+    sheets={open?.files ?? []}
+    {bench}
+    {refs}
+    onUse={(design) => host.make({ file: design, path: [] })}
+    onNetlist={wiring ? openNetlist : undefined}
+  />
+{/snippet}
+
 <!-- What stands below the equations of a sheet file: each point that is checked, and what the result
      rests on. -->
 {#snippet belowEquations()}
@@ -5041,18 +5087,20 @@
       <span class="wireb {wiring.cls}" title={CONTROL_HELP.wiringState} data-wiring
         >{wiring.text}</span
       >
-      <button
-        class={netlist.outcome
-          ? `wireb nlres ${netlist.outcome.same ? 'ok' : 'skip'}`
-          : 'spickb nlact'}
-        title={CONTROL_HELP.netlistCompare}
-        bind:this={netlistFrom}
-        onclick={() => (netlistOpen = true)}
-        data-netlist-compare={netlist.outcome ? (netlist.outcome.same ? 'same' : 'open') : 'none'}
-        >{netlist.outcome
-          ? `${netlist.outcome.same ? '✓ ' : ''}${netlist.outcome.text}`
-          : 'compare with a netlist'}</button
-      >
+      <!-- A sheet file opens the comparison from the list of `Compare`, and only its result stands here. -->
+      {#if netlist.outcome || !file}
+        <button
+          class={netlist.outcome
+            ? `wireb nlres ${netlist.outcome.same ? 'ok' : 'skip'}`
+            : 'spickb nlact'}
+          title={CONTROL_HELP.netlistCompare}
+          onclick={(e) => openNetlist(e.currentTarget)}
+          data-netlist-compare={netlist.outcome ? (netlist.outcome.same ? 'same' : 'open') : 'none'}
+          >{netlist.outcome
+            ? `${netlist.outcome.same ? '✓ ' : ''}${netlist.outcome.text}`
+            : 'compare with a netlist'}</button
+        >
+      {/if}
     {/if}
     {#if refKey && !multi}
       <span class="scond" data-condition={condLabel(refKey)} title={CONTROL_HELP.cornerSelection}
@@ -5606,6 +5654,7 @@
           }}
           before={cornerControl}
           after={openItems ? undefined : belowEquations}
+          tools={onKept && keepAndCompare}
         />{:else}
         <div class="sside seg" role="group" aria-label="Show" data-side-switch>
           <button

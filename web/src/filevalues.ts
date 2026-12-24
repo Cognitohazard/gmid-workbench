@@ -186,11 +186,22 @@ export function checkAt(
 }
 
 /** The id of the check that a requirement of the file is. Absent for what the design must reach exactly. */
-function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['path'], of: string) {
+export function checkOf({ lines }: CountedFile, [list, index]: RequirementRow['path'], of: string) {
   if (list === 'checks') return lines.checks[Number(index)]?.id;
   if (list === 'required') return undefined;
   const name = list === 'transistors' ? of.split('.')[0] : undefined;
   return leastHeadroomsOf(lines).find((h) => h.of?.name === name)?.id;
+}
+
+/** The number of an expression of the file, or undefined where `values` has no number for a name in it. */
+export function numberIn(expr: unknown, values: SheetResult['values']): number | undefined {
+  if (typeof expr === 'number') return expr;
+  try {
+    const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function fileValues(calculated: CalculatedFile): FileValues {
@@ -233,16 +244,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { unit: unit ?? rows.reader.unitOf(name) ?? inBlock, displayUnit };
   }
 
-  /** The number of an expression of the file. */
-  function evaluated(expr: unknown): number | undefined {
-    if (typeof expr === 'number') return expr;
-    try {
-      const v = engine.evaluate(sheetFile.withJoinedNames(String(expr)), scalarScope(values));
-      return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-    } catch {
-      return undefined;
-    }
-  }
+  const evaluated = (expr: unknown): number | undefined => numberIn(expr, values);
 
   function numberFor(name: string): string | undefined {
     const v = numberOf(name);
@@ -422,6 +424,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
       display,
     });
     return {
+      value: check.lhsValue,
       valueHtml: valueHtml(row, check),
       marginHtml: escapeHtml(marks.within?.margin ?? checkMarginText(check)),
       // A margin that is smaller than its table error decides nothing.
@@ -446,7 +449,7 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     if (asked === undefined) return { html };
     const isReached = Math.abs(v - asked) <= REACHED * Math.max(Math.abs(v), Math.abs(asked));
     return {
-      atDesign: { valueHtml: html, marginHtml: '', status: isReached ? 'pass' : 'fail' },
+      atDesign: { value: v, valueHtml: html, marginHtml: '', status: isReached ? 'pass' : 'fail' },
     };
   }
 
