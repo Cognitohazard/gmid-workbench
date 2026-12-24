@@ -181,13 +181,14 @@ export function viewedPoint(viewed: () => Viewed | undefined, table: () => AnyTa
     return { L, gm_id: tried ?? statedGmId ?? numberOf(GM_ID), id: sized.id };
   });
 
-  /** The value of each axis that the table holds, from the sheet. */
+  /** The value of each axis that the table holds. It is the number that the sheet has for the quantity, so
+   *  the curves are held where the transistor was sized. */
   const bias = $derived.by((): Record<string, number> | undefined => {
     if (!now) return undefined;
     return Object.fromEntries(
       (table()?.grid.axes ?? [])
         .filter((a) => a.name !== LENGTH_AXIS && a.name !== SWEEP_AXIS)
-        .map((a) => [a.name, sized?.bias?.[a.name] ?? defaultBias(a)]),
+        .map((a) => [a.name, (sized && numberOf(a.name)) ?? defaultBias(a)]),
     );
   });
 
