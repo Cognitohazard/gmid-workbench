@@ -582,7 +582,8 @@ equations. The right column has these groups:
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
   `current mirror` or the like. A row then says `as M1` in place of a field. `untie` gives each of them
-  a length and a size of its own.
+  a length and a size of its own. Where the circuit already gives the gm/ID, that size is a width, which
+  is then left to set or follows from the rest.
 - `Outside the circuit` has the supply, the inputs, the bias currents and the loads. The word for each
   one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
   another. `design point` is the value at which the design is sized, and `must work over` is its

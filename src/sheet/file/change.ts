@@ -16,6 +16,7 @@
 import { LOGIC_WORDS } from '../../expr';
 import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
+import { countStatements, type StatementPlace } from '../count';
 import { GROUND, IDENTIFIER, idSepProblem, PROVIDE_SEP } from '../types';
 import {
   appended,
@@ -61,6 +62,7 @@ import {
   type FileParam,
   type FilePlaced,
   type FileSheet,
+  type FileSized,
 } from './form';
 import { reads, type NameKind } from './names';
 import { readSheet } from './read';
@@ -324,9 +326,40 @@ export function add<K extends keyof Lists>(
 export const remove = (file: FileSheet, path: EntryPath): Change =>
   at(file, path) === undefined ? GONE : changed(file, without(file, path), path.slice(0, -1));
 
-/** Gives each transistor of `indices` that takes its sizes from another one sizes of its own (ties.ts). */
-export const untie = (file: FileSheet, indices: readonly number[]): Change =>
-  changed(file, untied(file, indices), ['transistors']);
+/** The statements of each conflict in the sheet. */
+const conflictsIn = (file: FileSheet): (readonly StatementPlace[])[] => {
+  const { lines } = readSheet(file);
+  return lines ? countStatements(lines).tooMany.map(({ statements }) => statements) : [];
+};
+
+/**
+ * Gives each transistor of `indices` that takes its sizes from another one sizes of its own (ties.ts).
+ *
+ * Without the tie, the circuit can already set what a transistor gets from the other one. The output of a
+ * mirror has its gate voltage from the diode and its current from KCL, so its gm/ID would say the same
+ * thing twice. Such a quantity stays out, and the width follows from the others.
+ */
+export function untie(file: FileSheet, indices: readonly number[]): Change {
+  const before = conflictsIn(file).length;
+  let next = untied(file, indices);
+  for (const i of indices) {
+    const own = at(file, ['transistors', i]) as Partial<FileSized> | undefined;
+    const kept = ['L', 'W', ...keysOf(own)];
+    /** What the transistor got from the other one, where it is part of a new conflict. */
+    const twice = (): string | undefined => {
+      const conflicts = conflictsIn(next);
+      if (conflicts.length <= before) return undefined;
+      return conflicts
+        .flat()
+        .find(
+          ({ sheet, list, name, key }) =>
+            !sheet && list === 'transistors' && name === own?.name && key && !kept.includes(key),
+        )?.key;
+    };
+    for (let key = twice(); key; key = twice()) next = without(next, ['transistors', i, key]);
+  }
+  return changed(file, next, ['transistors']);
+}
 
 /**
  * Renames a value or an equation, a part or a node everywhere in the sheet, also in the expressions and

@@ -2,6 +2,7 @@
 // touches the file that it was given.
 
 import { describe, expect, it } from 'vitest';
+import { countStatements } from '../count';
 import { standardProblems } from '../describe';
 import {
   add,
@@ -11,6 +12,7 @@ import {
   typeEquation,
   typeRequirement,
   typeValue,
+  untie,
   type Change,
 } from './change';
 import { EXAMPLES, example, numbersFrom } from './file.fixtures';
@@ -1063,6 +1065,86 @@ it('finds a transistor that states its drain current by its name', () => {
     { name: 'I_x' },
     { name: 'id_M1', value: 2e-6, unit: 'A' },
   ]);
+});
+
+describe('a transistor that is untied', () => {
+  /** The OTA with an ideal tail current, and with the voltage that is typed for each input. */
+  const pair = (
+    inputs: Record<string, number | string>,
+    required?: FileSheet['required'],
+  ): FileSheet => {
+    const { transistors = [], elements = [], blocks: _, ...rest } = ota();
+    return sheet({
+      ...rest,
+      params: [
+        ...rest.params!,
+        {
+          name: 'V_vinn',
+          owner: 'choice',
+          value: 'find',
+          range: { min: 0.5, max: 1.5 },
+          unit: 'V',
+        },
+      ],
+      imposed: { vdd: 'VDD', ...inputs },
+      required,
+      transistors: transistors.filter(({ name }) => name !== 'tail'),
+      elements: [
+        ...elements,
+        { name: 'Itail', kind: 'I', between: ['tail', 'gnd'], value: 'I_tail' },
+      ],
+    });
+  };
+  const byOutput = pair({ vinp: 1.1, vinn: 'V_vinn' }, { 'V(out)': 'V_out_dc' });
+  const byInputs = pair({ vinp: 1.1, vinn: 1.1 });
+
+  /** What is one too many in a sheet, and what is left to set. */
+  const countOf = (file: FileSheet) => {
+    const { tooMany, left } = countStatements(readSheet(file).lines!);
+    return { tooMany: tooMany.length, left: left.map(({ at }) => `${at.name}.${at.key}`) };
+  };
+  const indexOf = (file: FileSheet, name: string): number =>
+    file.transistors!.findIndex((t) => t.name === name);
+  /** The sheet with one transistor untied, and what that transistor states then. */
+  const without = (file: FileSheet, name: string) => {
+    const next = made(untie(file, [indexOf(file, name)]));
+    const { L, W, gm_id } = next.transistors![indexOf(next, name)] as FileSized;
+    return { file: next, states: { L, W, gm_id } };
+  };
+
+  it('has no gm/ID where a mirror gives its gate voltage and KCL its current', () => {
+    const { file: next, states } = without(byOutput, 'ld');
+    expect(states).toEqual({ L: 'L_ld_2', W: undefined, gm_id: undefined });
+    expect(next.params!.map((p) => p.name).filter((name) => /_ld/.test(name!))).toEqual([
+      'gm_id_ld',
+      'L_ld',
+      'L_ld_2',
+    ]);
+    expect([countOf(byOutput), countOf(next)]).toEqual([
+      { tooMany: 0, left: [] },
+      { tooMany: 0, left: [] },
+    ]);
+  });
+
+  it('has its width left to set where both gates of a pair are typed', () => {
+    const { file: next, states } = without(byInputs, 'inr');
+    expect(states).toEqual({ L: 'L_inr', W: undefined, gm_id: undefined });
+    expect([countOf(byInputs), countOf(next)]).toEqual([
+      { tooMany: 0, left: [] },
+      { tooMany: 0, left: ['inr.W'] },
+    ]);
+  });
+
+  it('keeps the gm/ID that sets its width, also beside a fault from before', () => {
+    const twice = made(setKey(byOutput, ['imposed', 'vinn'], 1.1));
+    expect(countOf(twice).tooMany).toBe(1);
+    for (const sheet of [byOutput, twice])
+      expect(without(sheet, 'inr').states).toEqual({
+        L: 'L_inr',
+        W: undefined,
+        gm_id: 'gm_id_inr',
+      });
+  });
 });
 
 describe('renaming', () => {
