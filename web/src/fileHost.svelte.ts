@@ -26,6 +26,8 @@ export interface FileHost {
   make(change: sheetFile.Change): string | undefined;
   /** Puts a typed text into the field at `path`, or gives the reason why it can't be there. */
   type(path: Path, text: string): string | undefined;
+  /** Puts numbers in SI units in the place of values, by the names that the file has for them. */
+  setValues(values: Readonly<Record<string, number>>): void;
   /** Shows the field of `to` in the row of a transistor. What `from` states goes. */
   pick(transistor: number, from: string, to: string): void;
   /** Shows the field or the fields of a place that states nothing yet. */
@@ -103,6 +105,18 @@ export function fileHost({ file: opened, store }: FileHostOpts): FileHost {
       if ('file' in change && sheetFile.at(change.file, range) === undefined)
         places.delete(idOf(range));
       return refused;
+    },
+    setValues(values) {
+      if (!file) return;
+      let next = file;
+      let path: Path = [];
+      for (const [name, value] of Object.entries(values)) {
+        const entry = sheetFile.entryOf(file, 'value', name);
+        if (entry?.[0] !== 'params') continue;
+        path = [...entry, 'value'];
+        next = sheetFile.withEntry(next, path, value);
+      }
+      make({ file: next, path });
     },
     pick(transistor, from, to) {
       if (!file) return;

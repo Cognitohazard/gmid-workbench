@@ -32,6 +32,7 @@
     setByText,
     withFindPlace,
     withFound,
+    withParams,
     withPreferred,
     PREFERRED,
     type FindWords,
@@ -77,6 +78,7 @@
     joinProvide,
     BIAS_AXES,
     SWEEP_POINTS,
+    type LinedSheet,
     type SheetDoc,
     type SheetGivens,
     type SheetVar,
@@ -318,9 +320,12 @@
   const acceptRestore = (): void => onChange(stored);
   const host = fileHost({ file: () => file, store: (changed) => onFile(changed) });
   const rows = $derived(host.rows);
-  const cfg = $derived<SheetDoc>(
+  /** The stored sheet, which every edit of it changes. It is empty where a sheet file is open. */
+  const storedDoc = $derived<SheetDoc>(
     refusal ? REFUSED : file ? { ...REFUSED, title: file.title } : stored,
   );
+  /** The sheet as it is written: a stored sheet, or the lines of a sheet file. */
+  const cfg = $derived<SheetDoc | LinedSheet>(host.counted?.lines ?? storedDoc);
 
   // The live sheet library (curated ∪ user-imported) and its by-reference index.
   const menu = $derived(sheetMenu());
@@ -388,10 +393,10 @@
   // other evaluation on this panel reads it with the lengths that belong to it now (lengths.doc).
   const lengths = lengthSearch({
     evaluator,
-    sheet: () => cfg,
+    sheet: () => storedDoc,
     question: () => {
-      if (!primary || refusal) return undefined;
-      const run = selectionRun(primary, cfg, selection);
+      if (!primary || refusal || file) return undefined;
+      const run = selectionRun(primary, storedDoc, selection);
       return run.keys.length
         ? { doc: run.doc, keys: run.keys, base: run.base, settings: solver, bench, primary, refs }
         : undefined;
@@ -420,8 +425,7 @@
     answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
     about?: A,
   ): void {
-    // A sheet file is not calculated yet.
-    if (!job || !primary || refusal || file) {
+    if (!job || !primary || refusal || (file && !host.counted)) {
       evaluator.cancel(kind);
       answered(kind);
       answer(null);
@@ -553,7 +557,7 @@
   const widthsNote = $derived.by(() =>
     result?.widthsNotChecked ? widthsNotCheckedText(result.widthsNotChecked) : undefined,
   );
-  const namesIn = (d: SheetDoc): string[] => [
+  const namesIn = (d: SheetDoc | LinedSheet): string[] => [
     ...[...d.params, ...d.equations].map((x) => x.name),
     ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
   ];
@@ -599,7 +603,14 @@
   // cards all read the resolved tree, while every edit keeps targeting the raw cfg (so
   // a ref stays a ref in the persisted doc — that is what makes it live). Each length given to the
   // search is at the value the panel shows for it.
-  const rr = $derived(resolveSheetRefs(withFound(lengths.doc), refs));
+  const resolved = $derived(resolveSheetRefs(withFound(lengths.doc), refs));
+  /** The sheet as every text on the panel reads it. A sheet file has no reference to resolve here. */
+  const rr = $derived<{ doc: SheetDoc | LinedSheet; warnings: QAWarning[] }>(
+    host.counted ? { doc: host.counted.lines, warnings: [] } : resolved,
+  );
+  /** The sheet that every question is asked of: with the lengths that belong to it now, and with its
+   *  whole operating range. */
+  const sheet = $derived(host.counted?.lines ?? lengths.doc);
   /** A param as every evaluation reads it: a length given to the search is at the value the panel
    *  shows for it, and at no number where none was found. */
   const shownParam = (name: string): SheetVar | undefined =>
@@ -639,12 +650,14 @@
    *  the selection, the conditions named, and the base the design is sized at. A named condition
    *  that is no longer loaded stays in the list: it is answered as its own not-evaluated row,
    *  where pruning it would silently narrow the question. */
-  const asked = $derived(primary ? selectionRun(primary, lengths.doc, selection) : undefined);
+  const asked = $derived(
+    primary ? selectionRun<SheetDoc | LinedSheet>(primary, sheet, selection) : undefined,
+  );
   const keys = $derived<readonly ConditionKey[]>(asked?.keys ?? []);
   /** Where the design is sized. */
   const baseKey = $derived(asked?.base);
   /** The sheet as every evaluation reads it: its operating range cut to the selection. */
-  const cut = $derived(asked?.doc ?? lengths.doc);
+  const cut = $derived(asked?.doc ?? sheet);
   /** Several conditions asked about: one design, sized at the base, held at the rest. */
   const multi = $derived(keys.length > 1);
   /** The one condition asked about, when there is one. */
@@ -950,7 +963,7 @@
   /** The blocks the core binds by their declared channel type (bindDeclaredPolarity), and the
    *  ones the loaded devices of the primary's process do not settle: the same call the run makes,
    *  so the panel names exactly the bindings the result was evaluated with. */
-  const boundBy = (doc: SheetDoc) => {
+  const boundBy = (doc: SheetDoc | LinedSheet) => {
     const first = primary?.conditions[0];
     const byType = bench.deviceOf.byPolarity;
     if (!primary || !first || !byType) return { doc, bound: [], open: [] };
@@ -1007,7 +1020,7 @@
   });
   /** Bind each block at a path (block names joined by PATH_SEP) to one device, in one edit. */
   function bindBlocks(paths: readonly string[], binding: string): void {
-    let doc = cfg;
+    let doc = storedDoc;
     for (const p of paths) doc = withDevice(doc, p.split(PATH_SEP), binding);
     onChange(doc);
   }
@@ -2001,7 +2014,7 @@
   const axisPlan = $derived(axisOrder(cfg));
   const ownPoints = $derived(rangePoints(cfg).length);
   function setAxes(axes: readonly SheetAxis[]): void {
-    const next: SheetDoc = { ...cfg, operatingAxes: [...axes] };
+    const next: SheetDoc = { ...storedDoc, operatingAxes: [...axes] };
     if (!axes.length) delete next.operatingAxes;
     onChange(next);
   }
@@ -2361,7 +2374,7 @@
     inputs: () => asking,
     axes: () => (twoD ? [active, active2] : undefined),
     sheet: () => cfg,
-    store: (doc) => onChange(doc),
+    write: typeValues,
     failed: (kind, e) => failed(kind, e),
     answered: (kind) => answered(kind),
   });
@@ -2689,7 +2702,7 @@
   // until the sheet is saved (exported) or another is picked. Taken from the first document the
   // panel shows, and again whenever a sheet is picked.
   let openedWith = $state<ReadonlyMap<string, number> | null>(null);
-  const valuesOf = (d: SheetDoc): ReadonlyMap<string, number> =>
+  const valuesOf = (d: SheetDoc | LinedSheet): ReadonlyMap<string, number> =>
     new Map(d.params.map((p) => [p.name, p.value]));
   $effect(() => {
     if (openedWith === null && !refusal) openedWith = valuesOf(untrack(() => cfg));
@@ -2708,17 +2721,38 @@
   function setRange(name: string, range: { min?: number; max?: number }): void {
     const set = range.min !== undefined || range.max !== undefined;
     onChange({
-      ...cfg,
-      params: cfg.params.map((p) => {
+      ...storedDoc,
+      params: storedDoc.params.map((p) => {
         if (p.name !== name) return p;
         const { range: _range, ...rest } = p;
         return set ? { ...rest, range } : rest;
       }),
     });
   }
+  /** Types numbers in place of values of the sheet, and gives what puts back the ones before. */
+  function typeValues(values: Readonly<Record<string, number>>): () => void {
+    const before = cfg.params.filter((p) => p.name in values);
+    if (file) {
+      host.setValues(values);
+      return () => host.setValues(Object.fromEntries(before.map((p) => [p.name, p.value])));
+    }
+    const { findOrder } = storedDoc;
+    onChange(withParams(storedDoc, values));
+    return () =>
+      onChange({
+        ...storedDoc,
+        params: storedDoc.params.map((p) => before.find((q) => q.name === p.name) ?? p),
+        ...(findOrder ? { findOrder } : {}),
+      });
+  }
   function setParam(name: string, value: number): void {
     if (!Number.isFinite(value)) return;
-    onChange({ ...cfg, params: cfg.params.map((p) => (p.name === name ? { ...p, value } : p)) });
+    if (file) host.setValues({ [name]: value });
+    else
+      onChange({
+        ...storedDoc,
+        params: storedDoc.params.map((p) => (p.name === name ? { ...p, value } : p)),
+      });
   }
   /** A menu entry's label: a sheet in a format this app does not read is named by that alone. */
   const menuLabel = (s: SheetDoc): string =>
@@ -2763,7 +2797,7 @@
   // any block whose entry is local can be rebound; one inside a by-reference sheet belongs to that
   // library sheet and has no control (detach the reference to make it local).
   const setBlockDevice = (path: PartPath, uid: string): void =>
-    onChange(withDevice(cfg, path, uid));
+    onChange(withDevice(storedDoc, path, uid));
 
   // ── Per-block operating point. A sheet sizes each device at its OWN vds/vsb; a
   // shared dashboard slider can't speak for a stack whose devices sit at different drains.
@@ -2801,8 +2835,8 @@
     // rendered for those, so this is just the fail-safe.
     onChange(
       path.length
-        ? withPart(cfg, path, (u) => (u.doc ? { ...u, doc: edit(u.doc) } : u))
-        : edit(cfg),
+        ? withPart(storedDoc, path, (u) => (u.doc ? { ...u, doc: edit(u.doc) } : u))
+        : edit(storedDoc),
     );
   }
 
@@ -2812,12 +2846,12 @@
   // pinned, by construction. Local and editable from then on. cloneDoc: the index
   // holds library objects that must never alias into the panel's cfg.
   function detachRef(path: PartPath): void {
-    const ref = partAt(cfg, path)?.ref;
+    const ref = partAt(storedDoc, path)?.ref;
     const hit = ref !== undefined ? refs.get(ref) : undefined;
     if (!hit || !('doc' in hit)) return; // unresolved — the button is not rendered here
     const inline = cloneDoc(hit.doc);
     onChange(
-      withPart(cfg, path, (c) => {
+      withPart(storedDoc, path, (c) => {
         const { ref: _drop, ...rest } = c;
         return { ...rest, doc: inline };
       }),
@@ -2827,7 +2861,7 @@
   // Any by-reference block anywhere in the authored tree? Gates the flatten button.
   const docHasRefs = (d: SheetDoc): boolean =>
     (d.blocks ?? []).some((u) => u.ref !== undefined || (u.doc ? docHasRefs(u.doc) : false));
-  const hasRefs = $derived(docHasRefs(cfg));
+  const hasRefs = $derived(docHasRefs(storedDoc));
 
   // A resolution error means flatten cannot inline every ref — the "self-contained"
   // promise would be silently broken, so the flat export is blocked (the same errors
@@ -3031,11 +3065,15 @@
     }
     // While a restore loss is recorded the stored copy is the user's document, so that is what is
     // written — never the restored copy without the pieces it lost.
-    const doc = restoreLost?.length ? restoreStored : flat ? flattenSheetDoc(cfg, refs).doc : cfg;
+    const doc = restoreLost?.length
+      ? restoreStored
+      : flat
+        ? flattenSheetDoc(storedDoc, refs).doc
+        : storedDoc;
     const title = (doc as { title?: unknown } | undefined)?.title;
     saveText(typeof title === 'string' ? title : cfg.title, JSON.stringify(doc, null, 2) + '\n');
     // Saved: the values written are the ones a later change is measured from.
-    if (!flat && !restoreLost?.length) openedWith = valuesOf(cfg);
+    if (!flat && !restoreLost?.length) openedWith = valuesOf(storedDoc);
   }
 
   const fmt = (v: number | undefined): string =>
@@ -3241,8 +3279,8 @@
   );
   const markCritical = (id: string, critical: boolean): void =>
     onChange({
-      ...cfg,
-      checks: cfg.checks.map((c) =>
+      ...storedDoc,
+      checks: storedDoc.checks.map((c) =>
         c.id === id ? { ...c, kind: critical ? ('spec' as const) : ('advisory' as const) } : c,
       ),
     });
@@ -3425,7 +3463,7 @@
       const { simplifications: _drop, ...rest } = o;
       return (list ? { ...rest, simplifications: list } : rest) as T;
     };
-    return path.length ? withPart(cfg, path, put) : put(cfg);
+    return path.length ? withPart(storedDoc, path, put) : put(storedDoc);
   }
   function setSimplification(path: PartPath, form: Form, vds = ''): void {
     onChange(withList(path, listOf(form, vds)));
@@ -3484,7 +3522,7 @@
    *  opened, retires it. */
   let declaredHere = $state<{ before: SheetDoc; after: string } | null>(null);
   const declaredUndo = $derived(
-    declaredHere && JSON.stringify(cfg) === declaredHere.after ? declaredHere : null,
+    declaredHere && JSON.stringify(storedDoc) === declaredHere.after ? declaredHere : null,
   );
   /** Whether the sheet's own solved params still did not settle on the full circuit: after a
    *  declaration, the outcome the offer did not promise. */
@@ -3502,7 +3540,7 @@
     result?.selectors?.find((x) => x.name === name);
   function declareFromOffer(): void {
     const after = withList([], listOf('bare', ''));
-    declaredHere = { before: cfg, after: JSON.stringify(after) };
+    declaredHere = { before: storedDoc, after: JSON.stringify(after) };
     onChange(after);
   }
   function undoDeclared(): void {
@@ -3707,7 +3745,7 @@
           value={p.prefer ?? ''}
           onchange={(e) => {
             const v = e.currentTarget.value;
-            onChange(withPreferred(cfg, p.name, v === 'min' || v === 'max' ? v : undefined));
+            onChange(withPreferred(storedDoc, p.name, v === 'min' || v === 'max' ? v : undefined));
           }}
         >
           <option value="">typed</option>
@@ -3869,7 +3907,7 @@
       authored={cfg.params}
       words={findWords}
       onRange={(range) => setRange(p.name, range)}
-      onPlace={(at) => onChange(withFindPlace(cfg, p.name, at))}
+      onPlace={(at) => onChange(withFindPlace(storedDoc, p.name, at))}
       onStart={setParam}
     />
   {/if}
@@ -4313,12 +4351,12 @@
   {@const c = reportAt(result, path)}
   <!-- From the RESOLVED tree: a by-reference child carries its materialized doc plus the ref as
        provenance. -->
-  {@const block = partAt(rr.doc, path)}
+  {@const block = partAt(resolved.doc, path)}
   {@const name = path[path.length - 1]}
   <!-- An authored ref+doc pair is a PINNED snapshot: the embedded copy wins (core rule),
        so the block is local and editable — only its badge differs. A ref WITHOUT a local
        doc is live: its internals belong to the library sheet and render read-only. -->
-  {@const authored = inRef ? undefined : partAt(cfg, path)}
+  {@const authored = inRef ? undefined : partAt(storedDoc, path)}
   {@const pinned = authored?.ref !== undefined && authored?.doc !== undefined}
   {@const isRef = inRef || (block?.ref !== undefined && !pinned)}
   <!-- The block's verdict is the core's (blockOver). A block with none was not
@@ -5222,7 +5260,7 @@
                     >
                   {/if}
                 {/if}
-                {@render biasCtl(cfg.givens, result.sizing, [])}
+                {@render biasCtl(storedDoc.givens, result.sizing, [])}
               </div>
               {#if result.sizing.ok}
                 <ErrorReason mark={ownMark('vgs', result.sizing.vgs)} />
@@ -5238,7 +5276,7 @@
                     class="x">· each sized on the device it is bound to</span
                   >
                 </div>
-                {#each partsIn(cfg) as name}{@render childCard([name])}{/each}
+                {#each partsIn(storedDoc) as name}{@render childCard([name])}{/each}
               </div>
             {/if}
           </div>
