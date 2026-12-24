@@ -4,44 +4,20 @@
 // what the sheet states, and not on a process.
 
 import { describe, expect, it } from 'vitest';
-import { scaleQuantities, signedMirrorDemo } from '../demo';
 import { Calculation } from '../sheet/calculate';
 import { openCircuit, type Circuit } from '../sheet/circuit';
 import { onePointOf } from '../sheet/driven';
 import { channelLookup } from '../sheet/eval';
-import { REFS, loadLibrary, table } from '../sheet/library.fixtures';
+import { REFS, loadLibrary } from '../sheet/library.fixtures';
 import { linesOf, type LinedSheet } from '../sheet/lines';
 import { bindDeclaredPolarity } from '../sheet/polarity';
 import { resolveSheetRefs } from '../sheet/resolve';
 import { rootParts } from '../sheet/stretches';
 import { searchSets } from '../sheet/structure';
 import { solvedValuesIn, withParams, type SheetDoc, type SheetResult } from '../sheet/types';
-import type { ConditionKey, DeviceTable } from '../types';
+import { SLOW, TYPICAL, deviceOf, devices } from './conditions.fixtures';
 import { circuitOf, heldAt } from './held';
-import {
-  groupDevices,
-  projectingResolver,
-  runConditions,
-  tableAt,
-  valuesOf,
-  type DeviceLookup,
-} from './index';
-
-const TYPICAL: ConditionKey = { corner: 'tt', temp: 27 };
-const SLOW: ConditionKey = { corner: 'ss', temp: 27 };
-const slower = scaleQuantities(table, { id: 0.8, gm: 0.8, gds: 0.8, gmb: 0.8 });
-const device = (name: string, channel: (t: DeviceTable) => DeviceTable) =>
-  groupDevices(
-    [[table, TYPICAL] as const, [slower, SLOW] as const].map(([t, condition]) => ({
-      ...channel(t),
-      id: { device: name, condition },
-    })),
-  )[0];
-const devices = { n: device('n', (t) => t), p: device('p', signedMirrorDemo) };
-const deviceOf: DeviceLookup = Object.assign((name: string) => devices[name as 'n' | 'p'], {
-  byPolarity: (q: 'n' | 'p') => [q],
-  nameOf: (x: string) => x,
-});
+import { projectingResolver, runConditions, tableAt, valuesOf } from './index';
 
 /** What shows at most one operating point at fixed sizes, or why nothing does. */
 const atFixedSizes = (circuit: Circuit): string => {

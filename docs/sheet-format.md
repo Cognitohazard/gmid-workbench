@@ -140,6 +140,43 @@ Three things leave a condition's points without a verdict:
 A point without a verdict leaves the sheet undetermined, unless a requirement fails at a different
 point. Nothing shows that the design complies there.
 
+**The table of every corner (`cornerTable`).** It takes what `runConditions` returns, and it gives
+the design at every corner as one table:
+
+```js
+const runs = runConditions(sheet, device, device.keys, () => undefined, undefined, device.nominal);
+const { columns, rows } = cornerTable(runs);
+rows[0].cells[0]; // { key, rangeEnd, index, verdict, check, fails }
+```
+
+Each row is a condition, in the order of the runs. Each column is a point of the operating range, from
+the low end to the high end, with the design point between them. The ends of a second range stand
+inside each end of the first one. A named range end comes last.
+
+| Field of a cell | Meaning |
+|-|-|
+| `key`, `rangeEnd` | The corner: its condition, and the name of its range end. The design point has no `rangeEnd`. |
+| `index` | The place of the corner in the `points` of its run. |
+| `verdict` | The verdict of the point. It is absent where the engine did not calculate the corner. |
+| `check` | One check, with its margin. Where the corner does not comply, it is the critical check that fails worst. Where the corner complies, it is the tightest requirement. |
+| `fails` | The number of critical checks that fail at the corner. |
+
+**Every number at one corner (`resultAt`).** A run keeps every value of the sheet at the design point
+of each condition. At a range end it keeps only the checks and the values that the engine found.
+`resultAt` calculates one corner again, with the sizes of the design, and it gives the full result
+there:
+
+```js
+const [, slow] = device.keys;
+const corner = { key: slow, rangeEnd: 'VDD=lo' };
+const there = resultAt(sheet, device, corner, () => undefined, undefined, device.nominal, { runs });
+there.values.GBW;
+```
+
+Take the gm/ID of a transistor there from `there.values`, for example `M1__gm_id`. The gm/ID that you
+typed sized the transistor at the design point, and it is another one at the corner. `resultAt` gives
+nothing where the engine did not calculate the corner, and `pointReason` says why.
+
 ## The document model
 
 A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:

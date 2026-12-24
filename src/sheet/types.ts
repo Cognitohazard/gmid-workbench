@@ -1841,7 +1841,7 @@ export interface NamedMargin extends CheckMargin {
 }
 
 /** The margin of an outcome as text reads it. */
-export const marginOf = (c: CheckResult): CheckMargin => ({
+export const marginOf = (c: CheckMargin): CheckMargin => ({
   marginPct: c.marginPct,
   ...(c.region ? { region: c.region } : {}),
   ...(c.transistor !== undefined ? { transistor: c.transistor } : {}),
