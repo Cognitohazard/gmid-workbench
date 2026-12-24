@@ -6,6 +6,7 @@
   // except which ones read a part at a place that differs. The cells and the sentences come from the
   // core (src/netlist/describe.ts), so a script reads the same ones.
   import {
+    channelInName,
     componentName,
     componentText,
     deviceTypeText,
@@ -36,7 +37,7 @@
   import Dialog from './Dialog.svelte';
   import { disabledWhy } from './disabled';
   import { CONTROL_HELP } from './help';
-  import { channelInName, PASTED, type NetlistCompare } from './netlistcompare.svelte';
+  import { PASTED, type NetlistCompare } from './netlistcompare.svelte';
 
   let { compare, onclose }: { compare: NetlistCompare; onclose: () => void } = $props();
 

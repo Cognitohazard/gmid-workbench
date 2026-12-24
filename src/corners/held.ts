@@ -7,7 +7,6 @@
 import type { ConditionKey, DeviceTable } from '../types';
 import {
   OWN_DEVICE,
-  resolvedSheet,
   withParams,
   withoutRange,
   type RunOptions,
@@ -18,8 +17,9 @@ import {
 import { cornerCheckDoc } from '../sheet/coverage';
 import { openCircuit, type Circuit } from '../sheet/circuit';
 import { channelLookup, evaluateLines } from '../sheet/eval';
-import { belowOf, isLine, linesOf, mapMembers, type LinedSheet } from '../sheet/lines';
-import { bindLinesByPolarity } from '../sheet/polarity';
+import { belowOf, isLine, mapMembers, type LinedSheet } from '../sheet/lines';
+import { bindDeclaredPolarity } from '../sheet/polarity';
+import { openedSheet } from '../sheet/resolve';
 import { hasDesign } from '../sheet/states';
 import { childPath } from '../sheet/types';
 import { sameCondition } from '../condition';
@@ -56,14 +56,14 @@ export interface HeldDesign {
 }
 
 function holdDesign(
-  doc: SheetDoc,
+  doc: LinedSheet,
   sized: SheetResult,
   primary: DeviceTable | undefined,
   resolve: ReturnType<typeof projectingResolver>,
   settings: HeldOptions['settings'],
 ): HeldDesign {
-  const held = cornerCheckDoc(linesOf(doc), sized);
-  const bound = bindLinesByPolarity(
+  const held = cornerCheckDoc(doc, sized);
+  const bound = bindDeclaredPolarity(
     withoutRange(held.doc),
     primary?.meta.polarity?.device,
     channelLookup(resolve, primary),
@@ -119,7 +119,7 @@ export const answered = (res: SheetResult | undefined): SheetResult | undefined 
 /** The sized design of a sheet, held for its evaluation at `key`, with the condition's own run and
  *  the run that sized the design. Undefined design: there is none. */
 export function heldAt(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
@@ -137,7 +137,7 @@ export function heldAt(
     run,
     sized,
     design: holdDesign(
-      resolvedSheet(doc, refs).doc,
+      openedSheet(doc, refs).doc,
       sized.result,
       tableAt(primaryDevice, key),
       projectingResolver(deviceOf, key),

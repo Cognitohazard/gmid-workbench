@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import type { DeviceTable } from '../types';
-import { REFS, loadLibrary, sheet, table } from './library.fixtures';
+import { REFS, loadLibrary, loadedAt, sheet, table } from './library.fixtures';
 import { unwired } from './lines.fixtures';
 import {
   evaluateSheet,
@@ -204,6 +204,8 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     vsb: { min: 0, max: 0.9, step: 0.3 },
   });
   const run = (path: string): SheetResult => runSheet(sheet(path), short, undefined, REFS);
+  /** The telescopic amplifier with three node voltages that are found together. */
+  const grouped = loadedAt('br', sheet('otas/telescopic-cascode-ota.json'));
   /** The first item, in the design point's list or a range end's, that is not ok and matches,
    *  with the list it is read in. */
   const find = (
@@ -251,16 +253,15 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
 
   it('a set whose members read each other: the simplification that finds them apart', () => {
     expect(
-      fixOfItem(run('otas/telescopic-cascode-ota.json'), failed('cannot-evaluate', 'V_tail')),
+      fixOfItem(runSheet(grouped, short, undefined, REFS), failed('cannot-evaluate', 'V_tail')),
     ).toBe(
       'Declare drain effects ignored and V_DS held at V_GS on the sheet, so that the engine solves that circuit first.',
     );
   });
 
   it('never asks the designer to declare a simplification the sheet already declares', () => {
-    const doc = sheet('otas/telescopic-cascode-ota.json');
     const declared = runSheet(
-      { ...doc, simplifications: ['no-channel-length-modulation'] },
+      { ...grouped, simplifications: ['no-channel-length-modulation'] },
       short,
       undefined,
       REFS,
@@ -277,7 +278,6 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
   it('names no declaration for a set inside a block, where none changes how the set is solved', () => {
     // A block's searches never start from the simplified circuit, and a declaration on the parent
     // or on the block's entry may already cover it: the fix names none, wherever one is declared.
-    const ota = sheet('otas/telescopic-cascode-ota.json');
     const top = (over: object, entry: object = {}) =>
       runSheet(
         {
@@ -286,7 +286,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
           params: [{ name: 'k', value: 1 }],
           equations: [],
           checks: [],
-          blocks: [{ name: 'ota', doc: ota, ...entry }],
+          blocks: [{ name: 'ota', doc: grouped, ...entry }],
           ...over,
         },
         short,
@@ -313,7 +313,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
 
   it('names no table where the points a search tried fail on different transistors: no one table is shown to clear them', () => {
     const { item, items } = find(
-      run('otas/telescopic-cascode-ota.json'),
+      runSheet(grouped, short, undefined, REFS),
       failed('cannot-evaluate', 'V_tail'),
     );
     const text = describeItem(item, [], { list: items });

@@ -1919,14 +1919,18 @@ function pairNames(outer: Unknown, inner: Unknown): PairNames {
 }
 
 /**
- * Which member of a pair is searched outside, and which inside at each of its trial values. A
- * designer selects the voltage of one node and calculates what follows from it, so a member that
- * is a node voltage goes outside, then a member in volts. Between two of a kind, the first in the
- * search order goes outside.
+ * Which member of a pair is searched outside, and which inside at each of its trial values. Of two in
+ * different sheets, the one in the sheet nearest the top goes outside, so that the block below it is
+ * found again for each of its values. A designer selects the voltage of one node and calculates what
+ * follows from it, so in one sheet a member that is a node voltage goes outside, then a member in
+ * volts. Between two of a kind, the first in the search order goes outside.
  */
 function pairRoles(set: readonly Unknown[]): { outer: Unknown; inner: Unknown } {
-  const rank = (u: Unknown): number => (u.range.wires?.length ? 0 : u.p.unit === 'V' ? 1 : 2);
-  const [outer, inner] = rank(set[1]) < rank(set[0]) ? [set[1], set[0]] : [set[0], set[1]];
+  const depth = (u: Unknown): number => u.id.split(PATH_SEP).length;
+  const kind = (u: Unknown): number => (u.range.wires?.length ? 0 : u.p.unit === 'V' ? 1 : 2);
+  const [first, second] = set;
+  const isSwapped = (depth(second) - depth(first) || kind(second) - kind(first)) < 0;
+  const [outer, inner] = isSwapped ? [second, first] : [first, second];
   return { outer, inner };
 }
 

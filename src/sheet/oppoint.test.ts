@@ -127,10 +127,11 @@ describe('the current delivered at each imposed node', () => {
     const balance = runSheet(doc, table, undefined, REFS).nodes?.balance ?? [];
     const delivered = balance.filter((b) => b.delivered !== undefined);
     expect(delivered.map((b) => b.wire).sort()).toEqual(['bo', 'gnd', 'vdd']);
-    for (const b of balance) if (b.delivered === undefined) expect(b.residual, b.wire).toBe(0);
+    // Up to rounding.
+    const zero = 1e-12 * Math.max(...delivered.map((b) => Math.abs(b.delivered!)));
+    for (const b of balance)
+      if (b.delivered === undefined) expect(Math.abs(b.residual), b.wire).toBeLessThan(zero);
     const sum = delivered.reduce((t, b) => t + b.delivered!, 0);
-    expect(Math.abs(sum)).toBeLessThan(
-      1e-12 * Math.max(...delivered.map((b) => Math.abs(b.delivered!))),
-    );
+    expect(Math.abs(sum)).toBeLessThan(zero);
   });
 });

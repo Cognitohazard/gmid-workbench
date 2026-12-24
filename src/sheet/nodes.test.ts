@@ -81,10 +81,19 @@ const NO_FORMS = formsOf({ meaning: () => ({ kind: 'nothing' }) as never });
 /** The check of a circuit with these statements only. */
 function checked(all: readonly Said[]) {
   const plan: NodePlan = chooseGivers(
-    { voltages: all, currents: [], laws: [], ids: new Map(), amounts: new Map(), sym: NO_FORMS },
+    {
+      voltages: all,
+      currents: [],
+      lines: [],
+      shares: [],
+      laws: [],
+      ids: new Map(),
+      amounts: new Map(),
+      sym: NO_FORMS,
+    },
     () => ({ expr: '0', at: '', binds: {} }),
     new Set<string>(),
-  );
+  )!;
   const valueOf = (s: VoltageStatement): number => (s as Said).value;
   const at = (w: string): number => {
     const g = plan.givers.get(w);

@@ -138,6 +138,27 @@ describe('the row of the input range', () => {
     });
   });
 
+  it('names the least headroom where the sheet asks for more than saturation', () => {
+    const least = 0.05;
+    const inr = { kind: 'transistor', device: 'inr', least } as const;
+    const row = rangeRow({ ...unasked, high: { value: 1.345, by: inr } });
+    expect(row.within).toBe('has the headroom that the sheet asks for');
+    expect(row.limits.map(plain)).toEqual([
+      'Transistor tail leaves saturation below 0.958 V.',
+      'Transistor inr has less than 50 mV of headroom above 1.345 V.',
+    ]);
+    const inside: InputGap = { kind: 'inside', device: 'in', at: 1.2, least };
+    expect(rangeRow({ ...unasked, high: { why: inside } }).why.map(plain)).toEqual([
+      'Transistor in has less than 50 mV of headroom at 1.2 V, and the voltage where it has just that was not found.',
+    ]);
+    const why: InputGap = { kind: 'out', device: 'casc', least };
+    const out = rangeRow({ ...unasked, low: { why }, high: { why } });
+    expect(out.why.map(plain)).toEqual([
+      'Transistor casc has less than 50 mV of headroom at 1.1 V, and no input voltage was found where it has more.',
+    ]);
+    expect(plain(out.bar!.labels[0].title)).toBe('less than 50 mV of headroom at 1.1 V');
+  });
+
   it('gives the end that is known where the other one was not found', () => {
     const why: InputGap = { kind: 'inside', device: 'in', at: 1.2 };
     const row = rangeRow({ ...unasked, high: { why } });

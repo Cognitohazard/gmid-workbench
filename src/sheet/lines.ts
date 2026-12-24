@@ -3,10 +3,9 @@
 // carry what the parent sets. Here each of these is one line of the sheet that holds it: the nodes
 // the transistor sits on, and what the designer states about it, in the names of that sheet.
 //
-// linesOf converts a document, and writtenOf gives the document back. The modules that calculate
-// read the lines. The checks of what the designer wrote (validation, the comparison with a
-// schematic) read the document. A line keeps the values of its small sheet under their own names
-// (`entries`), because the results and the messages name them.
+// linesOf converts a document, and everything that calculates or checks reads the lines. A line keeps
+// the values of its small sheet under their own names (`entries`), because the results and the
+// messages name them.
 //
 // Pure: no conversion changes its document. Zero DOM.
 
@@ -17,6 +16,7 @@ import {
   FORMAT_VERSION,
   GIVENS_KEYS,
   META_PUBLISHED,
+  PATH_SEP,
   constrained,
   engineSolved,
   givenIsExpression,
@@ -25,6 +25,7 @@ import {
   isObject,
   joinProvide,
   parses,
+  regionRequirement,
   sameStructure,
   splitProvide,
   structureOrigin,
@@ -60,8 +61,19 @@ export interface LeastHeadroom {
   readonly min: string;
   readonly kind: SheetCheck['kind'];
 }
-/** Where a finding places the one of a sheet. An equation or a check can have the name `headroom`. */
+/** The id of the one of a sheet. An equation or a check can have the name `headroom`. */
 export const LEAST_HEADROOM = 'least headroom';
+const ofTransistor = (name: string): string => `${LEAST_HEADROOM} of ${name}`;
+/** The transistor that a least headroom is for, by the id of the requirement. Empty for the one of a
+ *  whole sheet, and undefined for any other requirement. */
+export function leastHeadroomFor(id: string): string | undefined {
+  if (id === LEAST_HEADROOM) return '';
+  return id.startsWith(ofTransistor('')) ? id.slice(ofTransistor('').length) : undefined;
+}
+/** A least headroom as a reader sees it, by the blocks down to it and the transistor that it is for:
+ *  `headroom of bias.M9`. */
+export const headroomLabel = (names: readonly string[]): string =>
+  names.length ? `headroom of ${names.join(PATH_SEP)}` : 'headroom';
 
 /** One transistor of a sheet. */
 export interface TransistorLine extends Pick<
@@ -127,8 +139,15 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
-  /** For every transistor in the sheet and in its blocks. */
+  /** For every transistor in the sheet and in its blocks (coveredBy). */
   readonly headroom?: LeastHeadroom;
+}
+
+/** A least headroom as the requirement that it is, of the sheet that states it. */
+export interface HeadroomRequirement extends LeastHeadroom {
+  readonly id: string;
+  /** The transistor that it is for. Absent for the one of the whole sheet. */
+  readonly of?: TransistorLine;
 }
 
 /** An entry of a sheet as the lines name it, or a key of one. */
@@ -143,8 +162,10 @@ export interface LineEntry {
     | 'equations'
     | 'checks'
     | 'imposed'
-    | 'required';
-  /** The name of the entry, the `id` of a check, or the left side of a `required` entry. */
+    | 'required'
+    | 'headroom';
+  /** The name of the entry, the `id` of a check, or the left side of a `required` entry. Empty for the
+   *  `headroom` of the sheet, which has no name. */
   readonly name: string;
   /** The key of the entry. For a transistor, the quantity, and for a block, the value that it
    *  sets. */
@@ -293,6 +314,60 @@ export function placeOf(at: LinedSheet | TransistorLine): Place {
 /** What is below a member: the line itself, or the block's sheet where it has one. */
 export const belowOf = (member: Member): LinedSheet | TransistorLine | undefined =>
   isLine(member) ? member : member.doc;
+
+/** The least headrooms that a sheet states: the one of the whole sheet, then those of its transistors. */
+export const leastHeadroomsOf = (at: LinedSheet | TransistorLine): HeadroomRequirement[] =>
+  isLine(at)
+    ? []
+    : [
+        ...(at.headroom ? [{ ...at.headroom, id: LEAST_HEADROOM }] : []),
+        ...at.transistors.flatMap((of) =>
+          of.headroom ? [{ ...of.headroom, id: ofTransistor(of.name), of }] : [],
+        ),
+      ];
+
+/** A transistor that must be in saturation, by its path from the sheet that is asked: `bias.M3`, and
+ *  empty for the sheet's own transistor. A block whose sheet is not there has no `line`, because its
+ *  transistors are not known. */
+export interface InSaturation {
+  readonly device: string;
+  readonly line?: TransistorLine;
+}
+
+const isInSaturation = (line: TransistorLine): boolean =>
+  regionRequirement(line)?.region === 'saturation';
+
+/** The transistors of a sheet and of its blocks that must be in saturation, by path from the sheet that
+ *  `path` starts at (`''`, `amp.`). */
+export function inSaturation(sheet: LinedSheet, path = ''): InSaturation[] {
+  const own = ownLine(sheet);
+  return [
+    ...(own && isInSaturation(own) ? [{ device: path.slice(0, -PATH_SEP.length), line: own }] : []),
+    ...membersOf(sheet).flatMap((m): InSaturation[] => {
+      const device = path + m.name;
+      if (isLine(m)) return isInSaturation(m) ? [{ device, line: m }] : [];
+      if (m.placed !== undefined) return [];
+      return m.doc ? inSaturation(m.doc, device + PATH_SEP) : [{ device }];
+    }),
+  ];
+}
+
+/**
+ * The transistors that a least headroom of `sheet` covers. The one of a transistor covers that
+ * transistor. The one of the whole sheet covers each other transistor of the sheet, and every
+ * transistor of its blocks, also one with a least headroom of its own there: a block can ask for more
+ * than the sheet that holds it, and never for less. `path` is that of the sheet, as for inSaturation.
+ */
+export function coveredBy(
+  sheet: LinedSheet,
+  { of }: HeadroomRequirement,
+  path = '',
+): InSaturation[] {
+  const own = new Set(sheet.transistors.filter((t) => t.headroom));
+  return inSaturation(sheet, path).filter(({ line }) =>
+    of ? line === of : line === undefined || !own.has(line),
+  );
+}
 
 /** Whether a line states its quantities in the names of the sheet that holds it. The line of a small
  *  sheet states them in the names of its entries. */
@@ -589,11 +664,10 @@ function statementsOf(
 const polarityOf = (doc: SheetDoc): Pick<TransistorLine, 'polarity'> =>
   doc.polarity === 'n' || doc.polarity === 'p' ? { polarity: doc.polarity } : {};
 
-/** A document's form, and the text of the givens and the blocks it was read from. No text: the
- *  engine wrote the document from the form (writtenOf). */
+/** A document's form, and the text of the givens and the blocks it was read from. */
 interface Kept {
   readonly form: LinedSheet;
-  readonly from?: string;
+  readonly from: string;
 }
 
 /** The forms of each document: as it stands alone, and as a block whose nodes connect the gate or the
@@ -606,7 +680,6 @@ const textOf = (doc: SheetDoc): string => JSON.stringify([doc.givens, doc.blocks
 /** Whether a document still reads as it did when it was converted. A script can edit a document in
  *  place, and the form shares every other key with it. */
 function unedited(doc: SheetDoc, { form, from }: Kept): boolean {
-  if (from === undefined) return true;
   const { givens: _givens, blocks: _blocks, ...rest } = doc;
   const { transistors: _transistors, blocks: _lined, ...kept } = form;
   const keys = Object.keys(rest) as (keyof typeof rest)[];
@@ -739,10 +812,8 @@ export function smallSheetOf(line: TransistorLine): LinedSheet | undefined {
 export const openedOf = (member: Member): LinedSheet | TransistorLine | undefined =>
   isLine(member) ? (smallSheetOf(member) ?? member) : member.doc;
 
-const WRITTEN = new WeakMap<LinedSheet | TransistorLine, SheetDoc>();
-
 /** The givens that say what a line states. */
-const givensOf = (t: TransistorLine): SheetGivens =>
+export const givensOf = (t: TransistorLine): SheetGivens =>
   ({
     ...Object.fromEntries(Object.entries(t.states).map(([k, s]) => [k, s?.written])),
     ...(t.region !== undefined ? { region: t.region } : {}),
@@ -760,48 +831,6 @@ export function restated(
   const { states: _states, region: _region, diode: _diode, ...rest } = line;
   const { block } = line;
   return { ...rest, ...statementsOf(givens, (w) => (block ? inParent(w, block) : w)) };
-}
-
-/**
- * The document that says what the lines say, as the file writes it: each line as the sheet's givens
- * or as its block again. It is what the items and the refusals of an evaluation read, because they
- * name the entries of the file. It states each diode connection, also one the nodes make. It leaves
- * out the ceiling check of a line (isCeilingCheck).
- */
-export function writtenOf(at: LinedSheet | TransistorLine): SheetDoc {
-  let doc = WRITTEN.get(at);
-  if (doc) return doc;
-  if (isLine(at)) {
-    const small = at.block?.doc as SheetDoc;
-    doc = { ...small, params: [...at.entries], givens: givensOf(at), checks: [] };
-  } else {
-    const { transistors: _transistors, blocks: _blocks, ...rest } = at;
-    const own = ownLine(at);
-    const blocks = membersOf(at).map(writtenBlock);
-    doc = {
-      ...rest,
-      ...(own ? { givens: givensOf(own) } : {}),
-      ...(blocks.length ? { blocks } : {}),
-    };
-    // The lines of this document are these lines.
-    FORMS.set(doc, new Map([[tiedBy(), { form: at }]]));
-  }
-  WRITTEN.set(at, doc);
-  return doc;
-}
-
-function writtenBlock(member: Member): SheetBlock {
-  if (isLine(member)) {
-    const { device, channel, block } = member;
-    return {
-      ...(block as SheetBlock),
-      ...(device !== undefined ? { device } : {}),
-      ...(channel !== undefined ? { channel } : {}),
-      doc: writtenOf(member),
-    };
-  }
-  const { at: _at, doc, ...rest } = member;
-  return { ...rest, ...(doc ? { doc: writtenOf(doc) } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------

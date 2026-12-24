@@ -11,18 +11,21 @@
 // statement that needs the value itself gives it only where no other statement can. The graph then has
 // a loop, which its check reports. Pure; zero DOM.
 
-import { currentsFrom, type CurrentStatement } from './currents';
+import { FlowSystem, type CurrentStatement, type Row, type SizedLine } from './currents';
 import { REF } from './flat';
 import type { Forms } from './forms';
 import { add, atomPoly, factorsOf, mul, scale, type Poly } from './linear';
+import { productOf, type Product } from './products';
 import type { Level } from './structure';
 import {
   STATEMENT_KINDS,
   byStatement,
   nameFor,
+  namer,
   nodeId,
   plainVoltage,
   saidBy,
+  zeroOf,
   type VoltageStatement,
   type Written,
 } from './voltages';
@@ -49,8 +52,11 @@ export const isVoltage = (s: Statement): s is VoltageStatement => 'kind' in s;
 /** What gives each node its voltage and each branch its current, and what is left over. */
 export interface NodePlan {
   readonly givers: ReadonlyMap<string, NodeGiver>;
-  /** What gives each current that a line states, and the current of each resistor, by its unknown. */
+  /** What gives each current that a line states, the current of each resistor, and each current density
+   *  that other ones give, by its unknown. */
   readonly currents: ReadonlyMap<string, Written>;
+  /** What gives each share that the currents say (Share), by its unknown. */
+  readonly shares: ReadonlyMap<string, Written>;
   /** The statements of the sheet that give nothing: those about voltages in the order of byStatement,
    *  then those about currents. */
   readonly left: readonly Statement[];
@@ -58,10 +64,25 @@ export interface NodePlan {
   readonly ids: ReadonlyMap<string, string>;
 }
 
+/** A value that a sheet searches for, so that a sum of currents is zero, and that a typed current reads.
+ *  An example is the error of a mirror, `m1__id == mpm__id`, in the current `mpd__id*(1 + mir_err)`. The
+ *  sum can be zero whatever the value is, because Kirchhoff's current law gives the currents. The value
+ *  then follows from the typed current. */
+export interface Share {
+  /** The value, by its unknown and by its term in a form. */
+  readonly id: string;
+  readonly term: string;
+}
+
 /** What the statements of a circuit are chosen from. */
 export interface Stated {
   readonly voltages: readonly VoltageStatement[];
   readonly currents: readonly CurrentStatement[];
+  /** The current and the width of each transistor. */
+  readonly lines: readonly SizedLine[];
+  /** The values to be read from the currents. None of them is known, and the sum of each is one of
+   *  `laws`. */
+  readonly shares: readonly Share[];
   /** Kirchhoff's current law (currentLaws). */
   readonly laws: readonly Poly[];
   /** The unknown that each plain term of a form stands for. */
@@ -91,10 +112,11 @@ const RANK = {
   law: 2,
   named: 3,
   sized: 4,
-  current: 5,
-  copied: 6,
-  typed: 7,
-  assumed: 8,
+  share: 5,
+  current: 6,
+  copied: 7,
+  typed: 8,
+  assumed: 9,
 } as const;
 
 /** A value that a statement can give. */
@@ -109,12 +131,14 @@ interface Choice {
  * Chooses what gives each node its voltage and each branch its current. `known` holds the unknowns that
  * have a value so far, and works out what follows when one is added. A statement can give a value when
  * all that it reads is known. For a voltage between two nodes, this includes the other node.
+ *
+ * The result is undefined where the currents don't give each of `shares`.
  */
 export function chooseGivers(
-  { voltages, currents, laws, ids, amounts: fixed, sym }: Stated,
+  { voltages, currents, lines, shares, laws, ids, amounts: fixed, sym }: Stated,
   read: (src: string, at: Level, post: boolean) => Written,
   known: { has(id: string): boolean; add(id: string): void },
-): NodePlan {
+): NodePlan | undefined {
   const all = [...voltages].sort(byStatement);
   const givers = new Map<string, NodeGiver>();
   const branches = new Map<string, Written>();
@@ -140,10 +164,20 @@ export function chooseGivers(
     });
   const resistors = all.filter((s) => s.through !== undefined);
   const asked = new Set([...typed.map(({ s }) => s.id), ...resistors.map((s) => s.through!)]);
-  const carry = (id: string, how: Written, form: Poly): void => {
+  const flows = new FlowSystem(laws, lines, ids);
+  /** What Kirchhoff's current law and ratios of current densities say about each current that they give. */
+  const said = new Map<string, Row>();
+  const product = (p: Product): Written => {
+    const { binds, nameOf } = namer();
+    return { expr: flows.sums.write(p, nameOf), at: '', binds };
+  };
+  const give = (id: string, how: Written): void => {
     branches.set(id, how);
-    amounts.set(id, form);
     known.add(id);
+  };
+  const carry = (id: string, how: Written, form: Poly): void => {
+    amounts.set(id, form);
+    give(id, how);
   };
   const currentChoices = (): Choice[] => [
     ...resistors.flatMap((s): Choice[] => {
@@ -158,7 +192,7 @@ export function chooseGivers(
       // Two nodes that the sheet puts at one voltage leave out the voltage drop, so they give no current.
       return [{ how, order: [apart?.size === 0 ? RANK.assumed : RANK.ground], use }];
     }),
-    ...[...currentsFrom(laws, (id) => known.has(id))].flatMap(([id, sum]): Choice[] => {
+    ...[...flows.sumsFrom(known)].flatMap(([id, sum]): Choice[] => {
       if (!asked.has(id) || branches.has(id)) return [];
       // The sum is written over what gives its currents, so it has a number also where a transistor that
       // carries one of them is outside its table.
@@ -168,7 +202,10 @@ export function chooseGivers(
       // What gives one of its currents can read the current itself, which makes a loop of the two.
       const isLoop = !!full && Object.values(full.binds).includes(id);
       const how = full && !isLoop ? full : (plainVoltage(plain, ids) as Written);
-      const use = (): void => carry(id, how, isLoop ? plain : form);
+      const use = (): void => {
+        said.set(id, new Map([...sum].map(([by, c]) => [by, productOf([], c)])));
+        carry(id, how, isLoop ? plain : form);
+      };
       return [{ how, order: [RANK.law, sum.size], use }];
     }),
     ...typed.flatMap(({ s, how, order }): Choice[] => {
@@ -197,6 +234,37 @@ export function chooseGivers(
       expr: `(${volts.expr})/(${ohms.expr})`,
       binds: { ...ohms.binds, ...volts.binds },
     };
+  };
+
+  /** The transistors that wait for their current density. */
+  const waiting = (): SizedLine[] => lines.filter((l) => l.isPlaced && !known.has(l.density));
+  /** What the currents and the widths give together from what is known now: each current that is asked
+   *  for, and each current density that a current and a width place. */
+  const shareChoices = (): Choice[] => {
+    if (!waiting().length && ![...asked].some((id) => !branches.has(id))) return [];
+    const { currents: found, densities } = flows.given(known, amounts, said);
+    return [...found, ...densities].flatMap(([id, row]): Choice[] => {
+      if (branches.has(id) || !(asked.has(id) || densities.has(id))) return [];
+      const how = product(flows.valueOf(row));
+      const use = (): void => {
+        if (densities.has(id)) return give(id, how);
+        said.set(id, row);
+        carry(id, how, atomPoly(terms.get(id)!));
+      };
+      return [{ how, order: [RANK.share, reads(how)], use }];
+    });
+  };
+  /** Gives each transistor whose current and width are known its current density: from the current
+   *  densities of others where it can be, and else as the ratio of the two, which its sizing reads. */
+  const placeSized = (): void => {
+    const now = waiting().filter(({ id, W }) => known.has(id) && known.has(W));
+    if (!now.length) return;
+    const { densities } = flows.given(known, amounts, said);
+    for (const { density } of now) {
+      const row = densities.get(density);
+      if (row) give(density, product(flows.valueOf(row)));
+      else known.add(density);
+    }
   };
 
   // The voltages ----------------------------------------------------------------------------------
@@ -280,22 +348,27 @@ export function chooseGivers(
     );
   const wires = [...new Set(all.flatMap((s) => [s.a, s.b]))].filter((w) => w !== REF).sort(cmp);
   for (;;) {
+    placeSized();
     const flowing = currentChoices();
     const nodes = all.flatMap((s) => (used.has(s) ? [] : (choiceOf(s) ?? [])));
-    const next = first([
+    const ready = first([
       ...flowing.filter(({ how }) => has(how)),
       ...nodes.filter(
         ({ giver }) =>
           has(giver) && (giver.by?.kind === STATEMENT_KINDS.anchor || !held.has(giver.wire)),
       ),
     ]);
+    const isLate = !ready || ready.order[0] > RANK.share;
+    const next = (isLate && first(shareChoices())) || ready;
     if (next) {
       next.use();
       continue;
     }
     // What is left reads a name that nothing defines, or it waits on itself, which the check of the
     // graph reports as a loop, or it belongs to a part of the circuit that no source holds.
+    // The currents then don't give the shares.
     const open = [...nodes, ...flowing];
+    if (open.length && shares.length) return undefined;
     const forced = first(open.filter(({ how }) => isRead(how))) ?? first(open);
     if (forced) {
       forced.use();
@@ -324,11 +397,25 @@ export function chooseGivers(
       );
     }
   }
-  const left = [
-    ...all.filter((s) => !used.has(s) && !assumed(s)),
-    ...typed.flatMap(({ s }) => (used.has(s) ? [] : [s])),
-  ];
-  return { givers, currents: branches, left, ids };
+  const over = typed.flatMap(({ s }) => (used.has(s) ? [] : [s]));
+  const left = [...all.filter((s) => !used.has(s) && !assumed(s)), ...over];
+  const sharesBy = new Map<string, Written>();
+  if (shares.length && !flows.isBalanced(amounts, said)) return undefined;
+  for (const { id, term } of shares) {
+    for (const { id: of, expr } of over) {
+      const form = add(
+        sym.srcIn(expr.src, expr.at, expr.place, false),
+        atomPoly(terms.get(of)!),
+        -1,
+      );
+      const how = zeroOf(form, term, ids);
+      if (!how || !has(how) || sharesBy.has(id)) continue;
+      sharesBy.set(id, how);
+      known.add(id);
+    }
+  }
+  if (sharesBy.size < shares.length) return undefined;
+  return { givers, currents: branches, shares: sharesBy, left, ids };
 }
 
 /** How many quantities an expression reads. */

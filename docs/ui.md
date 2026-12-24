@@ -436,7 +436,9 @@ The second line of the row is a bar from ground to the supply (`InputRangeBar.sv
 marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
 from `BarTrack.svelte`:
 
-- The clear part is the input range. In the grey part a transistor is out of saturation.
+- The clear part is the input range. In the grey part a transistor is out of saturation. Where the
+  sheet makes a headroom critical, the grey part starts where a transistor has less than that headroom.
+  The text then says so, for example `Transistor inr has less than 50 mV of headroom above 1.345 V.`
 - The hatched part was not calculated, because a table ends there or because the design gives no
   answer.
 - A bracket is an end of the range. The name of the transistor that sets it stands outside the
@@ -1032,8 +1034,8 @@ quantity shows in a solved field. To type in a solved field, you first clear one
 quantities.
 
 Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
-same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
-(`widthCopies`). A width is never split into copies below the smallest width of the table. The line
+layout that the SPICE export writes for a transistor that no other one has to match: m copies of
+W/m, so the total is the sized width (`widthCopies`). A width is never split into copies below the smallest width of the table. The line
 also shows how far each copy is from the table width, because the table describes a device at that
 width.
 

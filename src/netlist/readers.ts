@@ -4,7 +4,7 @@
 
 import { namesOf } from '../expr';
 import { DERIVED_QUANTITIES } from '../namespace';
-import { isLine, linesOf } from '../sheet/lines';
+import { asLines, isLine, type LinedSheet } from '../sheet/lines';
 import {
   givenBy,
   partsOf,
@@ -98,17 +98,20 @@ function entriesOf(tree: SheetTree): Entry[] {
   return visit(tree.levels.get('') as Level);
 }
 
-/** The sheet of a block, by the names of the blocks that lead to it. */
-export const sheetAt = (doc: SheetDoc, blocks: readonly string[]): SheetDoc | undefined =>
-  blocks.reduce<SheetDoc | undefined>((d, b) => d?.blocks?.find((x) => x.name === b)?.doc, doc);
+/** The path of a level, by the names of the blocks that lead to it. */
+export const pathOfBlocks = (blocks: readonly string[]): string =>
+  blocks.map((b) => b + PATH_SEP).join('');
 
 /** The quantities that an element of the sheet takes its value from. A value that a block is given as
  *  one name of its parent is that quantity too. */
-function valuesOf(doc: SheetDoc, tree: SheetTree, element: string): ReadonlySet<string> {
+function valuesOf(tree: SheetTree, element: string): ReadonlySet<string> {
   const { blocks, name } = blocksOfComponent(element);
-  const value = sheetAt(doc, blocks)?.elements?.find((e) => e.name === name)?.value;
+  const path = pathOfBlocks(blocks);
+  const at = tree.levels.get(path)?.at;
+  const elements = at && !isLine(at) ? at.elements : undefined;
+  const value = elements?.find((e) => e.name === name)?.value;
   const relations = relationsOf(tree.graph);
-  return reach(tree.reads(value, blocks.map((b) => b + PATH_SEP).join('')).ids, (id) => {
+  return reach(tree.reads(value, path).ids, (id) => {
     const given = relations.get(id);
     const from = given?.kind === 'override' ? Object.values(given.binds ?? {}) : [];
     return from.length === 1 ? from : undefined;
@@ -119,12 +122,12 @@ function valuesOf(doc: SheetDoc, tree: SheetTree, element: string): ReadonlySet<
  * The expressions of `doc` that read a part at a node, where `at` lists the terminals of the sheet
  * there. A sheet that reads none of them gives an empty list, which is an answer of its own.
  */
-export function equationsAt(doc: SheetDoc, at: readonly TerminalAt[]): Readers {
-  const tree = treeOf(linesOf(doc));
+export function equationsAt(doc: SheetDoc | LinedSheet, at: readonly TerminalAt[]): Readers {
+  const tree = treeOf(asLines(doc));
   const entries = entriesOf(tree);
   const tests = at.map(({ part, terminal }): ((id: string) => boolean) => {
     if (terminal === 'end') {
-      const values = valuesOf(doc, tree, part);
+      const values = valuesOf(tree, part);
       return (id) => values.has(id);
     }
     const device = deviceOfName(part);

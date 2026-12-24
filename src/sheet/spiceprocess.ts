@@ -123,6 +123,16 @@ export function spiceProcessOf(pdk: string | undefined): SpiceProcess | undefine
   return undefined;
 }
 
+/** The channel type that the name of a model states, as in `nmos`, `pch_lvt` and `sg13_lv_nmos`. The word
+ *  stands at the start, after a character that is no letter, or after a voltage or a threshold such as
+ *  `hv` and `lvt`. It is a guess, so a program that uses it lets the designer correct it. A name with both
+ *  types, or with a letter alone as in `n18`, states none. */
+export function channelInName(model: string): 'n' | 'p' | undefined {
+  const words = model.matchAll(/(?:^|[^a-z]|[lhm]v|[a-z]vt|rf)([np])(?:mos|ch|fet)/gi);
+  const [type, ...others] = new Set([...words].map((m) => m[1].toLowerCase() as 'n' | 'p'));
+  return others.length ? undefined : type;
+}
+
 /**
  * What the known processes say of a model name in a netlist, or undefined for a name of none of them.
  * In both, W is the total of all fingers, as their model files pass it to the transistor model.

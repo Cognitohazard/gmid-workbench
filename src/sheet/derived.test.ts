@@ -8,7 +8,7 @@ import { generateDemoDevice } from '../demo';
 import { evaluateSheet, runSheet, withParams } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
-import { causeFits, sizedVerdictOf, isComplete, setOf, verdictOf, type Item } from './states';
+import { causeFits, sizedVerdictOf, isComplete, setOf, type Item } from './states';
 import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText } from './describe';
 import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -28,6 +28,7 @@ import {
   shortTable,
   table,
   twoWayVgs,
+  unwiredSheet,
   REFS,
 } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
@@ -577,14 +578,15 @@ describe('a block that is not evaluated', () => {
 
 describe('a pair found by a search inside a search, with no solution in its range', () => {
   it('fails on the outer member with its own cause, says how it searched, and the inner member waits on it', () => {
-    const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
+    // With no netlist, no law gives the current of each half, so the amplifier has a pair.
+    const d = withParams(unwiredSheet(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
     const res = runSheet(d, table, undefined, REFS);
     const search = (n: string): Item | undefined =>
       res.items?.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === n);
     const tail = search('V_tail');
     expect(tail?.status).toBe('failed');
-    if (tail?.status !== 'failed' || tail.cause.kind !== 'no-crossing') {
-      expect(tail).toMatchObject({ cause: { kind: 'no-crossing' } });
+    if (tail?.status !== 'failed' || tail.cause.kind !== 'none-in-range') {
+      expect(tail).toMatchObject({ cause: { kind: 'none-in-range' } });
       return;
     }
     expect(setOf(tail.cause)).toBeUndefined();
@@ -592,7 +594,7 @@ describe('a pair found by a search inside a search, with no solution in its rang
     expect(tail.cause.data.nested).toEqual({ inner: 'mir_err', swapped: true });
     expect(search('mir_err')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'search', name: 'V_tail', cause: 'no-crossing' }],
+      on: [{ kind: 'search', name: 'V_tail', cause: 'none-in-range' }],
     });
     const lines = describeItem(tail).lines;
     expect(lines).toContain('V_tail and mir_err depend on each other.');
@@ -602,24 +604,6 @@ describe('a pair found by a search inside a search, with no solution in its rang
     expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_tail' });
     expect(res.verdict?.verdict).toBe('undetermined');
     expectSound(res);
-  });
-
-  it('is not a proof where the inner member has no physical range', () => {
-    // mir_err is a current ratio, not a node voltage, so the engine searched only its range on the
-    // sheet. A root of the pair outside that range is not ruled out.
-    const d = withParams(namedEnds(atHalfMicron('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
-    const res = runSheet(d, table, undefined, REFS);
-    const tail = res.items?.find((i) => i.name === 'V_tail' && i.status === 'failed');
-    expect(tail).toMatchObject({
-      cause: {
-        kind: 'no-crossing',
-        data: {
-          notProof: 'not-monotonic',
-          direction: { shown: false, reason: { kind: 'nested', inner: 'mir_err', step: 'range' } },
-        },
-      },
-    });
-    expect(verdictOf(tail ? [tail] : []).verdict).toBe('undetermined');
   });
 });
 
@@ -1214,10 +1198,8 @@ describe('the items of the second audit', () => {
       status: 'withheld',
       on: [{ kind: 'value', name: 'I_tail', cause: 'not-read' }],
     });
-    expect(top(ra, 'search', 'V_tail')).toMatchObject({
-      status: 'withheld',
-      on: [{ name: 'I_tail' }],
-    });
+    // The tail node does not wait on the tail current: every current of its loop is a share of it.
+    expect(top(ra, 'search', 'V_tail')).toMatchObject({ status: 'ok' });
     expectSound(ra);
     const b = clone(ota);
     (b.blocks![0] as { ref?: string }).ref = 'nope/nope';
@@ -1242,7 +1224,7 @@ describe('the items of the second audit', () => {
       expect.objectContaining({ kind: 'value', name: 'CM_in' }),
     ]);
     expectSound(res);
-    // On the EKV table the first part to fail is the tail, whose sizing derives no transconductance.
+    // On the EKV table the first part to fail is the input transistor, whose drain sits at 5 V.
     const ekv = runSheet(withParams(ota, { VDD: 5.9, V_out_dc: 5 }), ekvTable(), undefined, REFS);
     const v = top(ekv, 'search', 'V_tail');
     expect(v).toMatchObject({
@@ -1261,8 +1243,8 @@ describe('the items of the second audit', () => {
         : undefined;
     const first = at?.where === 'nowhere' ? at.points[0]?.failed[0] : undefined;
     expect(first).toMatchObject({
-      ref: { kind: 'device', path: ['tail'], name: 'givens' },
-      cause: { kind: 'cannot-evaluate', data: { sizing: { quantity: 'gm' } } },
+      ref: { kind: 'device', path: ['in'], name: 'givens' },
+      cause: { kind: 'outside-table', data: { quantity: 'vds', asked: 5 } },
     });
     expectSound(ekv);
   });

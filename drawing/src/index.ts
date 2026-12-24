@@ -8,6 +8,7 @@ import { layoutsOf, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
+export { sidesOf } from './circuit';
 export type { Kept, KeptPlace, KeptPort } from './keep';
 export { grouped, isMirror, isPair, matchesOf, type Match, type PlacedTransistor } from './matched';
 export { GROUND, currentInto, idleResistors, isSupply } from './parts';
@@ -28,6 +29,9 @@ export interface Drawing extends Routed {
 /** How many orders of the columns get their lines found: at first those with the lowest estimates, and then
  *  in each round the best neighbours of the best one. */
 const TRIES = { first: 16, near: 8 } as const;
+/** How many points of the grid the search for the best places may cover, each layout with all of its own.
+ *  Only a circuit with more than about 50 transistors comes to it. */
+const EFFORT = { orders: 8e5, sides: 4e5 } as const;
 /** How many times the lines of the best one are found again, each with the others in place. */
 const AGAIN = 3;
 /** How many times the gaps can grow for the names in them. */
@@ -52,8 +56,10 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}): Drawing {
   const [first, ...others] = layouts.best(TRIES.first);
   let best = first;
   let least = Infinity;
+  let effort = 0;
   /** Find the lines of a layout, and keep it where it costs less than the best one. */
   const offer = (l: Layout): boolean => {
+    effort += l.width * l.height;
     const under = least - l.cost;
     const r = route({ ...l, ...nodes, crossing: CROSSING.places, again: 0, under });
     if (!r || l.cost + r.cost >= least) return false;
@@ -61,11 +67,18 @@ export function drawCircuit(circuit: Circuit, kept: Kept = {}): Drawing {
     least = l.cost + r.cost;
     return true;
   };
-  for (const l of [first, ...others]) offer(l);
-  for (let better = true; better;) better = layouts.near(best, TRIES.near).filter(offer).length > 0;
+  offer(first);
+  for (const l of others) if (effort < EFFORT.orders) offer(l);
+  for (let better = true; better && effort < EFFORT.orders;)
+    better = layouts.near(best, TRIES.near).filter(offer).length > 0;
   // A gate on its other side can make room for the next one to turn as well, so each has up to two tries.
   const { mirrored } = layouts;
-  for (let i = 0, still = 0; still < mirrored.length && i < 2 * mirrored.length; i++)
+  effort = 0;
+  for (
+    let i = 0, still = 0;
+    still < mirrored.length && i < 2 * mirrored.length && effort < EFFORT.sides;
+    i++
+  )
     still = offer(mirrored[i % mirrored.length](best)) ? 0 : still + 1;
 
   const finish = (l: Placed, keptPorts?: Kept['ports']): Routed =>
