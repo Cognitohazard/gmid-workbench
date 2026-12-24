@@ -11,6 +11,7 @@ import {
   type CircuitQuestion,
   type Comparison,
   type NetlistDevice,
+  type LinedSheet,
   type SheetDoc,
   type SpiceCircuit,
   type SizedNetlist,
@@ -21,7 +22,7 @@ import {
 /** The sheet as the comparison reads it. */
 export interface SheetSide {
   readonly title: string;
-  readonly doc: SheetDoc;
+  readonly doc: SheetDoc | LinedSheet;
   readonly net: SizedNetlist;
   /** The table that a device is sized on, by the name of its device. */
   readonly table: (d: NetlistDevice) => string | undefined;
@@ -29,13 +30,6 @@ export interface SheetSide {
 
 /** What a netlist that was pasted is called. */
 export const PASTED = 'the pasted netlist';
-
-/** The channel type that the name of a model states, as in `nmos`, `pch` and `sg13_lv_nmos`. The
- *  reader never uses it: the screen offers it as an answer, and the designer confirms it. */
-export function channelInName(model: string): 'n' | 'p' | undefined {
-  const m = /(?:^|[^a-z]|[lh]v|mv|rf)([np])(?:mos|ch|fet)/i.exec(model);
-  return m ? (m[1].toLowerCase() as 'n' | 'p') : undefined;
-}
 
 type Pair = readonly [string, string];
 /** The pairs with one more, or without it where `to` is empty. A part or a port has one pair. */

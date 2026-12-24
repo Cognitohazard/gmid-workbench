@@ -19,6 +19,7 @@ import {
   rangeEndFinished,
   treeCheckResults,
   type CheckResult,
+  type LinedSheet,
   type SheetBlockReport,
   type SheetDoc,
   type SheetRefIndex,
@@ -329,7 +330,7 @@ const nothing = (why: 'no-design' | 'no-answer'): PointTableErrors => ({
  * that voltage moves. Pure.
  */
 export function tableErrors(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
@@ -375,7 +376,7 @@ export type TableErrorOf =
  * read between stored points of the axis. `errors` is what tableErrors returned for the point.
  */
 export function tableErrorDevice(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,

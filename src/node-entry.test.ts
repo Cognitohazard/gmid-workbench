@@ -63,7 +63,7 @@ describe('the core runs under plain Node, as the README says', () => {
     const blocks = scriptingExamples();
     // Each block continues from the ones before it, as the README says: the later ones read the
     // `table` and the imports of the first.
-    expect(blocks.length).toBe(6);
+    expect(blocks.length).toBe(7);
     expect(blocks[0]).toContain("from './dist/index.js'");
     const script = [...blocks, "console.log('example finished');"]
       .join('\n')
@@ -80,6 +80,8 @@ describe('the core runs under plain Node, as the README says', () => {
     // The transistor of the netlist, with every line read and nothing to ask.
     expect(out).toContain("XM1 { d: 'out', g: 'in', s: 'vss', b: 'vss' } 0.000002 5e-7");
     expect(out).toContain('[] [] []');
+    // Its drawing, with the transistor in it.
+    expect(readFileSync(join(dir, 'amp.svg'), 'utf8')).toContain('<g data-part="XM1">');
     // The first example's sheet is the circuit of that netlist.
     expect(out).toContain('same circuit as amp.spice');
   });

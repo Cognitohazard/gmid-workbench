@@ -1,11 +1,13 @@
 // Each public function that takes a design sheet takes it as a script holds it: the document that a
 // sheet file parses to. The table below calls each of them once with a sheet of the library. The
-// compiler checks the arguments, and the first test finds a function that the table does not list.
+// compiler checks the arguments, and the first test finds a function that the table does not list. A
+// function that calculates from a sheet also takes the transistor lines of it, and answers the same.
 
 import { describe, expect, it } from 'vitest';
 import * as core from './index';
-import type { ConditionKey, SheetDoc } from './index';
+import type { ConditionKey, LinedSheet, SheetDoc } from './index';
 import { REFS, sheet, table } from './sheet/library.fixtures';
+import { linesOf } from './sheet/lines';
 
 const file: SheetDoc = sheet('otas/five-transistor-ota.json');
 /** The same sheet with each referenced block in it, for a function that takes no library. */
@@ -24,10 +26,55 @@ const compared = core.compareNetlist(doc, net, circuit);
 const [errors] = core.tableErrors(file, device, key, none, REFS, key);
 const gain = 'gain-spec';
 
+/** The functions that calculate from a sheet. Each takes the document, or the transistor lines that the
+ *  calculation reads. */
+const questionsOf = (asked: SheetDoc | LinedSheet): Record<string, () => unknown> => ({
+  analyzeStructure: () => core.analyzeStructure(asked, { refs: REFS, givensAt: (_path, g) => g }),
+  bindDeclaredPolarity: () =>
+    core.bindDeclaredPolarity(asked, 'n', core.channelLookup(none, table)),
+  compareNetlist: () => core.compareNetlist(asked, net, circuit),
+  devicePropertySensitivities: () =>
+    core.devicePropertySensitivities(asked, table, undefined, { refs: REFS }),
+  equationsAt: () => core.equationsAt(asked, []),
+  evaluateSheet: () => core.evaluateSheet(asked, table),
+  findLengths: () => core.findLengths(asked, device, [key], none, REFS, key),
+  findableLengths: () => core.findableLengths(asked),
+  foundFor: () => core.foundFor(asked, device, [key], none, REFS, key),
+  inputRanges: () => core.inputRanges(asked, device, key, none, REFS),
+  inputVoltage: () => core.inputVoltage(asked, REFS),
+  namedBindings: () => core.namedBindings(asked, REFS),
+  namedResults: () => core.namedResults(asked, res),
+  pointProbe: () => core.pointProbe(asked, device, [key], none, REFS, key).doc,
+  preflightCondition: () => core.preflightCondition(asked, device, key, none, REFS),
+  runCondition: () => core.runCondition(asked, device, key, none, REFS),
+  runConditions: () => core.runConditions(asked, device, [key], none, REFS, key),
+  runSheet: () => core.runSheet(asked, table, undefined, REFS),
+  searchLengths: () => core.searchLengths(asked, device, [key], none, REFS, key).result,
+  searchOrder: () => core.searchOrder(asked),
+  sheetSensitivities: () => core.sheetSensitivities(asked, table, undefined, { refs: REFS }),
+  sizedDevices: () => core.sizedDevices(asked, res),
+  sizedNetlist: () => core.sizedNetlist(asked, res),
+  sweepAtCondition: () =>
+    core.sweepAtCondition(asked, 'gm_id_in', device, key, none, REFS, { points: 3 }),
+  sweepOf: () => {
+    const sample = (d: LinedSheet) => {
+      const at = core.evaluateSheet(d, table);
+      return { res: at, verdict: at.verdict?.verdict ?? null, complete: core.isComplete(at) };
+    };
+    return core.sweepOf(asked, 'gm_id_in', 3, REFS, sample, undefined, 'not-checked');
+  },
+  sweepSheet: () => core.sweepSheet(asked, 'gm_id_in', table, 3, undefined, REFS),
+  tableErrorDevice: () =>
+    core.tableErrorDevice(asked, device, key, none, REFS, key, errors, { value: 'Av' }),
+  tableErrors: () => core.tableErrors(asked, device, key, none, REFS, key),
+  typedAxisReads: () => core.typedAxisReads(asked),
+  choiceMap: () => core.choiceMap(['gm_id_in', 'L_in'], asked, table, undefined, none, REFS),
+  differenceTexts: () => core.differenceTexts(compared, asked),
+});
+
 const CALLS: Record<string, () => unknown> = {
-  analyzeStructure: () => core.analyzeStructure(file, { refs: REFS, givensAt: (_path, g) => g }),
+  ...questionsOf(file),
   axisOrder: () => core.axisOrder(doc),
-  bindDeclaredPolarity: () => core.bindDeclaredPolarity(doc, 'n', core.channelLookup(none, table)),
   checkDisplayUnit: () => core.checkDisplayUnit(doc, doc.checks[0]),
   checkLabelOf: () => core.checkLabelOf(doc, gain),
   checkSideText: () => core.checkSideText(doc, gain, 20),
@@ -35,65 +82,29 @@ const CALLS: Record<string, () => unknown> = {
   checkUnitOf: () => core.checkUnitOf(doc, gain),
   choiceKnobs: () => core.choiceKnobs(doc),
   cloneDoc: () => core.cloneDoc(doc),
-  compareNetlist: () => core.compareNetlist(doc, net, circuit),
   composedWiringProblems: () => core.composedWiringProblems(doc),
   configEligibility: () => core.configEligibility(doc, '', 'VDD'),
   cornersOf: () => core.cornersOf(device, doc, core.ALL_CORNERS),
   declarationWhy: () => core.declarationWhy(doc, ['VDD']),
-  devicePropertySensitivities: () =>
-    core.devicePropertySensitivities(file, table, undefined, { refs: REFS }),
   docExpressions: () => core.docExpressions(doc),
-  equationsAt: () => core.equationsAt(doc, []),
-  evaluateSheet: () => core.evaluateSheet(doc, table),
   exprProvenance: () => core.exprProvenance(doc, '', 'VDD'),
   expressionSites: () => core.expressionSites(doc),
-  findLengths: () => core.findLengths(file, device, [key], none, REFS, key),
   findOrderOf: () => core.findOrderOf(doc),
-  findableLengths: () => core.findableLengths(doc),
   flattenSheetDoc: () => core.flattenSheetDoc(file, REFS),
   formatOf: () => core.formatOf(doc),
-  foundFor: () => core.foundFor(file, device, [key], none, REFS, key),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
   gateArea: () => core.gateArea(doc, res),
-  inputRanges: () => core.inputRanges(file, device, key, none, REFS),
-  inputVoltage: () => core.inputVoltage(file, REFS),
   levelEligibility: () => core.levelEligibility(doc, '', 'VDD'),
   markTargets: () => core.markTargets(doc, ['GBW_target'], { GBW_target: false }),
-  namedBindings: () => core.namedBindings(file, REFS),
-  namedResults: () => core.namedResults(doc, res),
   paramLabelOf: () => core.paramLabelOf(doc, 'VDD'),
-  pointProbe: () => core.pointProbe(file, device, [key], none, REFS, key),
-  preflightCondition: () => core.preflightCondition(file, device, key, none, REFS),
   rangeEndNames: () => core.rangeEndNames(doc, res.rangeEnds ?? []),
   rangePoints: () => core.rangePoints(doc),
   requirementOf: () => core.requirementOf(doc, 'GBW_target'),
   resolveSheetRefs: () => core.resolveSheetRefs(file, REFS),
   resolvedSheet: () => core.resolvedSheet(file, REFS),
-  runCondition: () => core.runCondition(file, device, key, none, REFS),
-  runConditions: () => core.runConditions(file, device, [key], none, REFS, key),
-  runSheet: () => core.runSheet(file, table, undefined, REFS),
-  searchLengths: () => core.searchLengths(file, device, [key], none, REFS, key),
-  searchOrder: () => core.searchOrder(doc),
   selectedRange: () => core.selectedRange(doc, core.ALL_CORNERS),
   selectionRun: () => core.selectionRun(device, doc, core.ALL_CORNERS),
-  sheetSensitivities: () => core.sheetSensitivities(file, table, undefined, { refs: REFS }),
-  sizedDevices: () => core.sizedDevices(doc, res),
-  sizedNetlist: () => core.sizedNetlist(doc, res),
   solvedValuesIn: () => core.solvedValuesIn(doc, res),
-  sweepAtCondition: () =>
-    core.sweepAtCondition(file, 'gm_id_in', device, key, none, REFS, { points: 3 }),
-  sweepOf: () => {
-    const sample = (d: SheetDoc) => {
-      const at = core.evaluateSheet(d, table);
-      return { res: at, verdict: at.verdict?.verdict ?? null, complete: core.isComplete(at) };
-    };
-    return core.sweepOf(file, 'gm_id_in', 3, REFS, sample, undefined, 'not-checked');
-  },
-  sweepSheet: () => core.sweepSheet(file, 'gm_id_in', table, 3, undefined, REFS),
-  tableErrorDevice: () =>
-    core.tableErrorDevice(file, device, key, none, REFS, key, errors, { value: 'Av' }),
-  tableErrors: () => core.tableErrors(file, device, key, none, REFS, key),
-  typedAxisReads: () => core.typedAxisReads(doc),
   typedOutside: () => core.typedOutside(doc, res),
   typedVoltages: () => core.typedVoltages(doc),
   unitOfSides: () => core.unitOfSides(doc, 'VDD'),
@@ -108,8 +119,6 @@ const CALLS: Record<string, () => unknown> = {
   withPreferred: () => core.withPreferred(doc, 'L_in', 'min'),
   withoutRange: () => core.withoutRange(doc),
   // These take the sheet after another argument.
-  choiceMap: () => core.choiceMap(['gm_id_in', 'L_in'], file, table, undefined, none, REFS),
-  differenceTexts: () => core.differenceTexts(compared, doc),
   inWordsOfCause: () => core.inWordsOfCause(res.warnings[0], doc),
   runCaveats: () => core.runCaveats(res),
   sameStructure: () => core.sameStructure(core.cloneDoc(doc), doc),
@@ -119,9 +128,11 @@ const CALLS: Record<string, () => unknown> = {
 
 describe('the public functions that take a sheet', () => {
   it('are all in the table of this test', () => {
-    // A function that takes a sheet first names that argument `doc`.
+    // A function that takes a sheet first names that argument `doc`, `authored` or `from`.
     const takesDoc = Object.entries(core)
-      .filter(([, f]) => typeof f === 'function' && /^[^(]*\(\s*(doc|authored)\b/.test(String(f)))
+      .filter(
+        ([, f]) => typeof f === 'function' && /^[^(]*\(\s*(doc|authored|from)\b/.test(String(f)),
+      )
       .map(([name]) => name);
     expect(takesDoc.length).toBeGreaterThan(50);
     expect(takesDoc.filter((name) => !(name in CALLS))).toEqual([]);
@@ -130,4 +141,13 @@ describe('the public functions that take a sheet', () => {
   it.each(Object.keys(CALLS))('%s takes a sheet of the library', (name) => {
     expect(CALLS[name]).not.toThrow();
   });
+
+  // The map asks the same questions at each of its places, so it is left out for its time.
+  it.each(Object.keys(questionsOf(doc)).filter((name) => name !== 'choiceMap'))(
+    '%s gives the same answer from the transistor lines',
+    (name) => {
+      const answer = questionsOf(doc)[name]();
+      expect(questionsOf(linesOf(doc))[name]()).toEqual(answer);
+    },
+  );
 });

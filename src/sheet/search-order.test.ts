@@ -107,7 +107,35 @@ describe('the full circuit searches in the structural analysis order', () => {
     expect(ownSets(typed)).toEqual([]);
   });
 
-  it('searches the fewest of the node voltages that depend on one another', () => {
+  it('finds two values that read each other in each order, and under each pair of names', () => {
+    // From 0 to 1, the relation of the second value has two solutions, so its search finds none of them.
+    // The first value has one solution there.
+    for (const [first, second] of [
+      ['a', 'b'],
+      ['b', 'a'],
+    ]) {
+      const params = [
+        [first, `${second}*${second} + 0.1`],
+        [second, `${first}*0.9 + 0.02`],
+      ].map(([name, rhs]) => ({
+        name,
+        value: 0.5,
+        min: 0,
+        max: 1,
+        designConstraint: { lhs: name, rhs },
+      }));
+      for (const listed of [params, [...params].reverse()]) {
+        const doc: SheetDoc = { title: 'pair', params: listed, equations: [], checks: [] };
+        expect(ownSets(doc).flat().sort()).toEqual(['a', 'b']);
+        const r = runSheet(doc, table);
+        expect(r.solve).toEqual({ kind: 'settled' });
+        expect(r.values[first]).toBeCloseTo(0.115324, 5);
+        expect(r.values[second]).toBeCloseTo(0.123792, 5);
+      }
+    }
+  });
+
+  it('calculates a node voltage that no other node voltage depends on', () => {
     // The output follows from V(net1) alone, so it is calculated. V(net3) is found again at each trial
     // of V(net1).
     expect(ownSets(ldo)).toEqual([['V_net1', 'V_net3']]);

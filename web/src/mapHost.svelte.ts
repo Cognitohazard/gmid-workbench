@@ -17,6 +17,7 @@ import {
   type ConditionKey,
   type ConditionRun,
   type Settings,
+  type LinedSheet,
   type SheetDoc,
   type SheetRefIndex,
 } from '@gmid/mostab-core';
@@ -58,7 +59,7 @@ export interface MapHost {
   /** The map as far as it is calculated. */
   readonly map: ChoiceMap | undefined;
   /** The sheet that it was calculated for. */
-  readonly doc: SheetDoc | undefined;
+  readonly doc: SheetDoc | LinedSheet | undefined;
   readonly running: boolean;
   draw(): void;
   stop(): void;

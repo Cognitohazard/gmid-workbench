@@ -108,7 +108,8 @@ describe('the circuits of a file', () => {
       { name: 'amp', ports: ['VDD', 'inp', 'inn', 'out', 'VSS'], transistors: 2, calls: [] },
     ]);
     expect(f.proposed).toBe('amp');
-    expect(f.files).toEqual([{ line: 8, path: '/pdk/models/process.lib', library: true }]);
+    const path = '/pdk/models/process.lib';
+    expect(f.files).toEqual([{ line: 8, text: `.lib ${path} tt`, path, library: true }]);
     // .lib, .save, the four lines from .control to .endc, and .end.
     expect(f.unused).toBe(7);
     expect(checked(f)).toEqual([]);

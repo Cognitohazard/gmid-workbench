@@ -56,6 +56,8 @@ export interface RangeRow {
   readonly fails: boolean;
   /** Why a number is missing, a sentence for each reason. */
   readonly why: readonly string[];
+  /** What every transistor does within the range. */
+  readonly within: string;
   /** What sets each end, a sentence for each. */
   readonly limits: readonly string[];
   readonly bar?: RangeBar;
@@ -74,16 +76,24 @@ const ofDevice = (device: string, does: string): string =>
 const tableEnd = ({ quantity, asked, held: [first, last] }: OutsideTable): string =>
   `the table ends at ${axisWord(quantity)} = ${axisText(asked < first ? first : last, quantity)}`;
 
-const outAt = (at: number): string => `out of saturation at ${withUnit(volts(at))}`;
-const leaves = (side: Side, at: number): string =>
-  `leaves saturation ${side === 'low' ? 'below' : 'above'} ${withUnit(volts(at))}`;
+/** What a transistor needs above saturation, where the sheet asks for more. */
+type Needs = { readonly least?: number };
+const lessThan = (least: number): string => `less than ${millivoltText(least)} of headroom`;
+const outAt = ({ least }: Needs, at: number): string =>
+  `${least ? lessThan(least) : 'out of saturation'} at ${withUnit(volts(at))}`;
+const leaves = ({ least }: Needs, side: Side, at: number): string =>
+  `${least ? `has ${lessThan(least)}` : 'leaves saturation'} ${side === 'low' ? 'below' : 'above'} ${withUnit(volts(at))}`;
 
 /** Why an end has no number. `side` is absent where both ends have none for the same reason. */
 function gapText(gap: InputGap, side: Side | undefined, typed: number): string {
-  if (gap.kind === 'out')
-    return `${ofDevice(gap.device, `is ${outAt(typed)}`)}, and no input voltage was found where it enters saturation`;
-  if (gap.kind === 'inside')
-    return `${ofDevice(gap.device, `is ${outAt(gap.at)}`)}, and the voltage where it leaves saturation was not found`;
+  if (gap.kind !== 'no-answer') {
+    const { device, least } = gap;
+    const isOut = gap.kind === 'out';
+    const out = ofDevice(device, `${least ? 'has' : 'is'} ${outAt(gap, isOut ? typed : gap.at)}`);
+    return isOut
+      ? `${out}, and no input voltage was found where it ${least ? 'has more' : 'enters saturation'}`
+      : `${out}, and the voltage where it ${least ? 'has just that' : 'leaves saturation'} was not found`;
+  }
   const clause = stopClause(gap.stop);
   const place = side ? `the ${side} end` : 'either end';
   return `the design gives no answer at ${place}${clause ? `: ${lineText(clause)}` : ''}`;
@@ -94,7 +104,7 @@ function limitText(end: InputEnd & { readonly value: number }, side: Side): stri
   if (end.by.kind === 'table') return tableEnd(end.by.outside);
   if (end.by.kind === 'rail')
     return `no transistor leaves saturation ${side === 'low' ? 'down to ground' : 'up to the supply'}`;
-  return ofDevice(end.by.device, leaves(side, end.value));
+  return ofDevice(end.by.device, leaves(end.by, side, end.value));
 }
 
 const known = (end: InputEnd): end is InputEnd & { readonly value: number } =>
@@ -145,7 +155,7 @@ function barOf(range: InputRange, limits: readonly string[]): RangeBar | undefin
       side: 'right',
       x: at(Math.max(out, typed, asked?.[1] ?? typed)),
       device,
-      title: outAt(out),
+      title: outAt(both, out),
     };
     return { ...common, spans: [all], brackets: [], labels: [label] };
   }
@@ -166,10 +176,11 @@ function barOf(range: InputRange, limits: readonly string[]): RangeBar | undefin
     if (!known(end)) {
       if (end.why.kind === 'no-answer') span('open', at(typed));
       else {
-        const { device, at: out } = end.why as Extract<InputGap, { kind: 'inside' }>;
+        const why = end.why as Extract<InputGap, { kind: 'inside' }>;
+        const { device, at: out } = why;
         span('removed', at(out));
         span('open', at(typed), at(out));
-        label({ text: deviceName(device), x: at(out), device, title: outAt(out) });
+        label({ text: deviceName(device), x: at(out), device, title: outAt(why, out) });
       }
       continue;
     }
@@ -178,7 +189,7 @@ function barOf(range: InputRange, limits: readonly string[]): RangeBar | undefin
       const { device } = end.by;
       span('removed', x);
       brackets.push({ x, opens: isLow ? 'right' : 'left' });
-      label({ text: deviceName(device), x, device, title: leaves(side, end.value) });
+      label({ text: deviceName(device), x, device, title: leaves(end.by, side, end.value) });
     } else if (end.by.kind === 'table') {
       span('open', x);
       label({ text: 'table', x, title: limitText(end, side) });
@@ -201,6 +212,7 @@ export function rangeRow(range: InputRange): RangeRow {
     known(end) && end.by.kind === 'table' ? [tableEnd(end.by.outside)] : [],
   );
   const value = valueText(range);
+  const least = ends.some(({ end }) => 'least' in (known(end) ? end.by : end.why));
   const why = gaps.length ? gaps : asked && margin === undefined ? beyond : [];
   return {
     value,
@@ -210,6 +222,7 @@ export function rangeRow(range: InputRange): RangeRow {
       : {}),
     fails: status === 'fail',
     why: why.map(sentence),
+    within: least ? 'has the headroom that the sheet asks for' : 'stays in saturation',
     limits: limits.map(sentence),
     bar: barOf(range, [...limits, ...gaps]),
   };

@@ -7,7 +7,15 @@ import { OP_SELECTORS } from '../device';
 import { nodeVoltageName } from '../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
-import { apartText, checkMarginText, meantLength, quantityText, sideText } from './quantity';
+import { headroomLabel, leastHeadroomFor } from './lines';
+import {
+  apartText,
+  checkMarginText,
+  meantLength,
+  millivoltText,
+  quantityText,
+  sideText,
+} from './quantity';
 
 export {
   checkMarginText,
@@ -21,6 +29,7 @@ import {
   AXES_LOCATION,
   FORMAT_VERSION,
   MIN_WIDTH_CHECK_ID,
+  OWN_DEVICE,
   PATH_SEP,
   SIMPLIFICATION_NAMES,
   splitProvide,
@@ -506,8 +515,28 @@ const itemName = (r: ItemRef): Line => {
     const own = r.name === '' || r.name === 'givens';
     return own && r.path.length ? partName(r.path.join('.')) : partName(r.name);
   }
-  return inBlock(r.name, r.path, { kind: r.kind, path: r.path, name: r.name });
+  const ref: ItemRef = { kind: r.kind, path: r.path, name: r.name };
+  const of = headroomFor(r);
+  if (of) return t`the ${nm(headroomLabel([...r.path, ...of]), ref)}`;
+  return inBlock(r.name, r.path, ref);
 };
+
+/** For a least headroom: the transistor that it is for, or none where it is for a whole sheet. */
+const headroomFor = (r: ItemRef): readonly string[] | undefined => {
+  const of = r.kind === 'requirement' ? leastHeadroomFor(r.name) : undefined;
+  return of === undefined ? undefined : of ? [of] : [];
+};
+
+/** What the expression of an item belongs to, as the subject of a sentence: the item itself, and the
+ *  limit of a least headroom. */
+const writtenName = (r: ItemRef): Line => {
+  const of = headroomFor(r);
+  if (!of) return itemName(r);
+  const whose = of.length ? [nm([...r.path, ...of].join(PATH_SEP))] : inEach(r.path);
+  return t`the headroom asked of ${whose}`;
+};
+const inEach = (path: readonly string[]): Line =>
+  path.length ? t`each transistor in block ${blockSegment(path)}` : t`each transistor`;
 
 /** The first letter of a sentence made capital where the engine's own word opens it ("Transistor in",
  *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
@@ -2286,7 +2315,7 @@ function gapsFix(gaps: readonly AxisGap[], why: 'no-sweep' | 'no-bias'): Line {
 }
 
 function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
-  const subject: Line = ref ? itemName(ref) : [nm(d.name)];
+  const subject: Line = ref ? writtenName(ref) : [nm(d.name)];
   if (ref?.kind === 'device') {
     const sized = t`${subject} cannot be sized.`;
     if (d.why === 'no-sweep' || d.why === 'no-bias')
@@ -2391,7 +2420,14 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     ];
   // A region check: the engine wrote its two sides from the region the device must operate in.
   if (d.region) {
-    const device = checkedPart(ref);
+    const device = checkedPart(ref, d.region.device);
+    if (d.region.headroom) {
+      const why =
+        d.region.missing === 'device'
+          ? t`${device} is not sized`
+          : t`its ${QUANTITY_WORDS[d.region.missing]?.one ?? nm(d.region.missing)} gives no number`;
+      return [t`The headroom of ${device} is not calculated, because ${why}.`];
+    }
     return d.region.missing === 'device'
       ? [t`The engine cannot test the region of ${device}, because ${device} is not sized.`]
       : [
@@ -2612,9 +2648,12 @@ export const defaultRegionText = (ref: ItemRef, cause?: Cause): readonly Line[] 
   return [defaultRegionLine(part), (cause && fixOf(cause, ref)) ?? defaultRegionFix(part)];
 };
 
-/** The part that a check of the engine tests. */
-const checkedPart = (ref: Pick<ItemRef, 'path'> | undefined): Line =>
-  ref?.path.length ? partName(ref.path.join('.')) : t`the device of this sheet`;
+/** The part that a check of a device tests: `device` in the sheet that holds the check, or the sheet's
+ *  own. */
+const checkedPart = (ref: Pick<ItemRef, 'path'> | undefined, device = OWN_DEVICE): Line => {
+  const own = device === OWN_DEVICE || device === '';
+  return partName([...(ref?.path ?? []), ...(own ? [] : [device])].join(PATH_SEP));
+};
 
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
   // The check of a region requirement: its sides are the engine's, from the region, so the text
@@ -2634,6 +2673,14 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
       t`${upperFirst(checkedPart(ref))} is too narrow to be drawn.`,
       t`It is ${quantityText(d.lhs, d.unit)} wide, and the smallest width of its table is ${quantityText(d.rhs, d.unit)}.`,
       ...marginLine(d),
+    ];
+  }
+  // Two headrooms that round to the same number of millivolts are written with more digits.
+  if (d.transistor !== undefined) {
+    const [here, least] = [millivoltText(d.lhs), millivoltText(d.rhs)];
+    const text = here === least ? apartText(d.lhs, d.rhs, 'V') : here;
+    return [
+      t`The headroom of ${checkedPart(ref, d.transistor)} is ${text}, and it must be ${requires(d.text.op)} ${least}.`,
     ];
   }
   const check: Line = ref ? itemName(ref) : t`the check`;
@@ -2965,7 +3012,7 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.rangeEnd && d.why === 'not-defined')
     return t`${defineLine([d.name])}, or change the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
   if (d.region?.byDefault && d.region.missing === 'vdsat')
-    return t`Load a table that holds a column for ${nm('vdsat')}, or set ${nm('region')} of ${checkedPart(ref)} to none.`;
+    return t`Load a table that holds a column for ${nm('vdsat')}, or set ${nm('region')} of ${checkedPart(ref, d.region.device)} to none.`;
   if (d.rangeEnd || d.region) return undefined;
   if (d.sides && (d.sides.lhs || d.sides.rhs)) {
     const undefinedNames = [d.sides.lhs, d.sides.rhs].filter((n): n is string => !!n);
@@ -3347,6 +3394,7 @@ export function rowReason(item: Item, list?: readonly Item[]): string {
     r?.kind === item.kind && r.name === item.name && r.path.join('.') === item.path.join('.');
   const [first = '', ...rest] = describe(item, [], { list }).body.map((l) =>
     lineText(l.map((seg) => (own(seg.ref) ? { ...seg, text: NAME } : seg)))
+      .replace(new RegExp(`[Tt]he ${NAME}`), NAME)
       .replace(` of ${NAME}`, '')
       .replace(`${NAME} is not calculated`, 'Not calculated')
       .replace(NAME, 'The check'),

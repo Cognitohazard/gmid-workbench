@@ -1844,6 +1844,12 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   and each copy is the sized width over `m`, so the total is the sized width. Where the table gives
   a smallest width (`min_width`), `m` is never so large that a copy is below it. A header line
   states this rule;
+- matched transistors with copies of one width, because two transistors carry currents in the ratio
+  of their widths only where their copies are equally wide. Transistors of one model and one length
+  match when they share a gate node or have the same width. Their `m` are chosen together: the
+  copies are as equal as the sized widths allow, and still near the table width. In a mirror with a
+  whole ratio, such as 1 to 4, the copies are exactly equal. Where the copies of matched transistors
+  still differ by more than 1 %, a header line names the transistors and the widths of their copies;
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);

@@ -67,7 +67,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 ### Model limits
 
-**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The sizer and the SPICE export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. A table can also state the smallest width that the process draws, in its `# min_width:` line. Then m is never so large that a copy is below that width, and a design with a narrower transistor is non-compliant. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
+**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The sizer and the SPICE export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. In the export, transistors that match, such as the two sides of a mirror, get copies of one width, as nearly as their widths allow. Copies of different widths would put the ratio of their currents off. A table can also state the smallest width that the process draws, in its `# min_width:` line. Then m is never so large that a copy is below that width, and a design with a narrower transistor is non-compliant. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
 **Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA of the library reads 24.3 nV/√Hz, as in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS has an effective γ of about 1.6 at a gm/ID of 12 and a length of 0.5 µm. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
@@ -206,6 +206,19 @@ The reader knows the transistors of sky130 and gf180mcu by their model names. A 
 const known = (model) => (model === 'nch' ? { polarity: 'n', unit: 1, width: 'one-finger' } : undefined);
 spiceCircuit(file, file.proposed, known);
 ```
+
+**Draw a SPICE netlist.** `circuitFromNetlist` reads one circuit of a netlist as a plain list of parts and ports. `drawCircuit` finds the places of the parts and the lines between them, and `svgOf` gives the schematic as an SVG picture.
+
+```js
+import { circuitFromNetlist, drawCircuit, svgOf } from './dist/index.js';
+import { writeFileSync } from 'node:fs';
+
+const circuit = circuitFromNetlist(readFileSync('amp.spice', 'utf8'));
+writeFileSync('amp.svg', svgOf(drawCircuit(circuit)));
+console.log(circuit.untyped, circuit.notes, circuit.unread);
+```
+
+The drawing needs no sizes and no process. Where no `.model` line and no known process states the channel type of a model, `untyped` lists the model. A clear name, such as `nch_lvt`, gives a guess, and the drawing uses it. A transistor of any other model has no arrow until you pass the type, `{ facts: known }` as the second argument. A call of a subcircuit that the file does not define is a box. A circuit of more than 30 transistors would be too wide to read, so each call in it is a box too. The text of such a box is the name of a circuit in the file, and the second argument `{ circuit: 'ota' }` gives the drawing of that circuit. The [README of the drawing](drawing/README.md) describes the parts, the places and the lines.
 
 **Compare a sheet with a netlist.** `compareNetlist` matches the transistors of a sheet with those of a circuit by channel type and connections. It takes the sheet, the circuit of the evaluated sheet and the circuit of the netlist. This example uses `sheet` and `table` of the first example, `sizedNetlist` of the library example and `amp` of the reader example:
 

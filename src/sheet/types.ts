@@ -904,13 +904,21 @@ function typedAt<D extends Pick<SheetDoc, 'params' | 'findOrder'>>(
   return { ...rest, params, ...(order.length ? { findOrder: order } : {}) } as D;
 }
 
+/** What a sheet and the sheets of its blocks set, in a document as in its lines (LinedSheet). */
+interface ValueTree extends Pick<SheetDoc, 'params' | 'findOrder'> {
+  readonly blocks?: readonly ValueBlock[];
+}
+interface ValueBlock extends Pick<SheetBlock, 'params'> {
+  readonly doc?: ValueTree;
+}
+
 /**
- * The document as it is evaluated: each choice given to the search, on this sheet and in its blocks,
+ * The sheet as it is evaluated: each choice given to the search, on this sheet and in its blocks,
  * at the value found for it, and at no number where none was found (see `not-found` in states.ts).
  * A choice a parent sets is the parent's, so nothing is found for it there. Applying it twice changes
- * nothing. The document is returned as it is where no choice is given to the search.
+ * nothing. The sheet is returned as it is where no choice is given to the search.
  */
-export function withFound(doc: SheetDoc): SheetDoc {
+export function withFound<D extends ValueTree>(doc: D): D {
   const list: unknown = doc.params;
   if (!Array.isArray(list)) return doc;
   let changed = false;
@@ -922,8 +930,8 @@ export function withFound(doc: SheetDoc): SheetDoc {
     return { ...p, value };
   });
   const blocks = Array.isArray(doc.blocks)
-    ? doc.blocks.map((b) => {
-        if (!isObject(b) || !b.doc) return b;
+    ? doc.blocks.map((b: ValueBlock) => {
+        if (!b?.doc) return b;
         const own = b.doc.params;
         const set = Array.isArray(own)
           ? own.filter((p) => isObject(p) && finds(p) && blockOverride(b, p.name) !== undefined)
@@ -968,7 +976,7 @@ export function sweepable(
  * not a param the engine solves — a solved param's value is the engine's answer whatever the
  * parent writes. Undefined where there is none.
  */
-export function blockOverride(block: SheetBlock, name: string): string | undefined {
+export function blockOverride(block: ValueBlock, name: string): string | undefined {
   const over = block.params;
   if (!over || !Object.prototype.hasOwnProperty.call(over, name)) return undefined;
   const src: unknown = over[name];
@@ -982,7 +990,7 @@ export function blockOverride(block: SheetBlock, name: string): string | undefin
  *  through it can never disagree about which params are in play. Not filtered by `sweepable`:
  *  a knob with no authored range is still a choice, and only a caller that needs a slider
  *  range (a sweep, a scan) adds that filter. */
-export function choiceKnobs(doc: SheetDoc): SheetVar[] {
+export function choiceKnobs(doc: Pick<SheetDoc, 'params'>): SheetVar[] {
   return doc.params.filter((p) => p.role === 'choice' && !engineSolved(p));
 }
 
@@ -1760,15 +1768,25 @@ export interface CheckResult {
   /** This is the check of the smallest width that the engine adds. Its left side is the width of the
    *  device, its right side the smallest width that its table gives, in metres. */
   minWidth?: true;
+  /** This is a least headroom that the sheet states. Its left side is the headroom of this transistor,
+   *  by its path from the sheet that holds the check: the least of the transistors that it covers, or
+   *  the first one whose headroom is not known. Both sides are voltages, as for a region. */
+  transistor?: string;
 }
 
-/** The margin of a check as text reads it: relative to its limit, and, for the check of a device's
- *  region requirement, the region and the margin in volts. */
+/** The margin of a check as text reads it: relative to its limit, and, for a check that compares
+ *  the headroom of a transistor (`region`, `transistor`), also the margin in volts. */
 export interface CheckMargin {
   marginPct: number;
   margin?: number;
   region?: Region;
+  transistor?: string;
 }
+
+/** The margin in volts of a check whose margin is read so, because both its sides are voltages of a
+ *  transistor. */
+export const voltsOf = (m: CheckMargin): number | undefined =>
+  m.region !== undefined || m.transistor !== undefined ? m.margin : undefined;
 
 /** A check by its tree key (treeCheckResults), with its margin. */
 export interface NamedMargin extends CheckMargin {
@@ -1778,7 +1796,9 @@ export interface NamedMargin extends CheckMargin {
 /** The margin of an outcome as text reads it. */
 export const marginOf = (c: CheckResult): CheckMargin => ({
   marginPct: c.marginPct,
-  ...(c.region ? { region: c.region, margin: c.margin } : {}),
+  ...(c.region ? { region: c.region } : {}),
+  ...(c.transistor !== undefined ? { transistor: c.transistor } : {}),
+  ...(voltsOf(c) !== undefined ? { margin: c.margin } : {}),
 });
 
 /**
