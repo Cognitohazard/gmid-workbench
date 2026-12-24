@@ -384,8 +384,8 @@
     </div>{/if}{/snippet}
 
 <!-- What stands under the row of a field: between which values the tool looks for it, and its message. -->
-{#snippet under({ id, range, unit }: FieldView, isSetBy = false)}
-  {#if range}<div class="below between" class:ofsetby={isSetBy} data-range>
+{#snippet under({ id, range, unit }: FieldView, isUnderField = false)}
+  {#if range}<div class="below between" class:underfield={isUnderField} data-range>
       between {@render field(range.min, { hasUnit: false })} and
       {@render field(range.max, { hasUnit: false })}
       <span class="unit">{unit}</span>
@@ -422,7 +422,7 @@
           onclick={() => open(row.rangePath!, [...row.rangePath!, 'min'])}>+ range</button
         >{/if}
     </span>
-    {@render under(row.field)}
+    {@render under(row.field, true)}
     {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
     {#if editing === id}
       <div class="below">
@@ -849,7 +849,10 @@
   .trow .below {
     grid-column: 2 / -1;
   }
-  .trow .ofsetby {
+  .orow .underfield {
+    grid-column: 2 / -1;
+  }
+  .trow .underfield {
     grid-column: 3 / -1;
   }
   .fieldcell {
@@ -938,7 +941,7 @@
       --field-width: 4.25rem;
       grid-template-columns: 2.5rem minmax(0, 1fr) minmax(0, 1.4fr);
     }
-    .trow .ofsetby {
+    .trow .underfield {
       grid-column: 2 / -1;
     }
     /* The numbers come after everything that belongs to a field. */
@@ -959,7 +962,8 @@
     .orow {
       grid-template-columns: minmax(0, 1fr) auto;
     }
-    .orow .range {
+    .orow .range,
+    .orow .underfield {
       grid-column: 1 / -1;
     }
   }
