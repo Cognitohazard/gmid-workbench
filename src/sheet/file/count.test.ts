@@ -305,3 +305,75 @@ describe('the parts of a circuit', () => {
     expect(countOf(file).left).toEqual(['transistors/M1/W']);
   });
 });
+
+describe('a small circuit with a typed current', () => {
+  type Drawn = [name: string, d: string, g: string, s: string, keys: object];
+  /** N-channel transistors between nodes, and resistors as `[from, to, value]`. */
+  const circuit = (
+    imposed: object,
+    drawn: Drawn[],
+    resistors: [string, string, number][] = [],
+  ) => ({
+    formatVersion: 3,
+    title: 'small circuit',
+    ports: ['vdd', 'g1', 'g2', 'g3', 's'],
+    imposed: { vdd: 1.8, ...imposed },
+    transistors: drawn.map(([name, d, g, s, keys]) => ({
+      ...{ name, type: 'n', d, g, s, b: 'gnd', L: 5e-7 },
+      ...keys,
+    })),
+    elements: resistors.map(([from, to, value], i) => ({
+      ...{ name: `R${i + 1}`, kind: 'R', between: [from, to], value },
+    })),
+    equations: [],
+    checks: [],
+  });
+  const POINT = { gm_id: 12, id: 2e-5 };
+
+  it('counts right in series with another transistor, a resistor or a tail', () => {
+    const m1: Drawn = ['m1', 'x', 'g1', 'gnd', { W: 1e-6 }];
+    const follower: Drawn = ['m1', 'vdd', 'g1', 'x', POINT];
+    const right = [
+      circuit({ g1: 0.6 }, [m1, ['m2', 'vdd', 'g2', 'x', POINT]]),
+      circuit({ g1: 0.6 }, [m1, ['m2', 'vdd', 'g2', 'x', { ...POINT, id: '(1.8 - V(x))/5e4' }]]),
+      circuit({}, [follower], [['x', 'gnd', 1e4]]),
+      circuit({}, [['m1', 'x', 'g1', 'gnd', POINT]], [['vdd', 'x', 3e4]]),
+      circuit({ g1: 0.6 }, [m1, ['a', 'vdd', 'g2', 'x', POINT], ['b', 'vdd', 'g3', 'x', POINT]]),
+      circuit({ g1: 0.6, g2: 0.95 }, [
+        m1,
+        ['m2', 'y', 'g2', 'x', { W: 2e-6 }],
+        ['m3', 'vdd', 'g3', 'y', POINT],
+      ]),
+    ];
+    for (const file of right) expect(countOf(file)).toEqual(RIGHT);
+  });
+
+  it('names what disagrees where the rest of the circuit gives the current', () => {
+    const [onResistor] = countOf(
+      circuit({ g1: 0.8 }, [['m1', 'vdd', 'g1', 'x', POINT]], [['x', 'gnd', 1e4]]),
+    ).tooMany;
+    expect(onResistor.slice(0, 2)).toEqual(['transistors/m1/id', 'transistors/m1/gm_id']);
+    expect(onResistor).toEqual(expect.arrayContaining(['imposed/g1', 'elements/R1/value']));
+    const inSeries = (m1: object, m2: object, imposed = {}) =>
+      countOf(
+        circuit(imposed, [
+          ['m1', 'x', 'g1', 'gnd', m1],
+          ['m2', 'vdd', 'g2', 'x', m2],
+        ]),
+      );
+    const sized = inSeries({ W: 1e-6 }, { W: 1e-6, id: 2e-5 }, { g1: 0.6, g2: 0.95 });
+    expect(sized.tooMany.map(([first]) => first)).toEqual(['transistors/m2/id']);
+    const typed = inSeries(POINT, POINT);
+    expect(typed.tooMany.map((conflict) => conflict.sort())).toEqual([
+      ['transistors/m1/id', 'transistors/m2/id'],
+    ]);
+    expect(typed.left).toHaveLength(1);
+  });
+
+  it('gets the voltage of a port from a required voltage of its transistor', () => {
+    const file = circuit({ g1: 1.4 }, [['m1', 'vdd', 'g1', 's', { W: 1e-6 }]]);
+    expect(countOf(file).left).toEqual(['imposed/s']);
+    for (const left of ['V(s)', 'V(g1) - V(s)', 'm1.vgs', 'm1.vds', 'm1.vsb'])
+      expect(countOf({ ...file, required: { [left]: 0.6 } }), left).toEqual(RIGHT);
+  });
+});

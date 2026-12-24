@@ -159,6 +159,7 @@ export class Relations {
     const isCircuit = statesWiring(sheet) && sheet.nodes !== 'none';
     if (isCircuit) this.circuit(levels);
     for (const lv of levels) if (lv.line) this.transistor(lv, lv.line, isCircuit);
+    this.sources();
     for (const [lv, all] of this.quantities) this.table(lv, all);
     this.pointsAround(levels);
   }
@@ -325,13 +326,15 @@ export class Relations {
         if (i) this.current(device.at, device.line, of);
       });
     }
-    // No law gives the voltage of a node that is fed from outside, so a statement has to name it.
-    const read = new Set(this.laws.flatMap(({ reads }) => reads));
-    const named = new Set([...this.statements, ...this.known].flatMap(({ reads }) => reads));
-    // An older sheet can state it as the voltage of a transistor.
-    for (const { line, wires } of flat.devices)
-      if (line.states.vds || line.states.vsb)
-        for (const { d, s, b } of wires) for (const w of [d, s, b]) named.add(nodeId(w));
+  }
+
+  /** What each node that is fed from outside still needs. No law gives its voltage, so a statement has to
+   *  name it, by itself or as an end of a transistor voltage. */
+  private sources(): void {
+    const read = new Set(this.laws.flatMap((law) => law.reads));
+    const named = new Set([...this.statements, ...this.known].flatMap((r) => r.reads));
+    for (const { id, reads } of this.laws)
+      if (id.startsWith('w:') && named.has(reads[0])) for (const end of reads) named.add(end);
     for (const [w, { kind, sheet, name }] of this.nodes) {
       const id = nodeId(w);
       if (kind !== 'fed' || !read.has(id) || named.has(id)) continue;
