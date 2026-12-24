@@ -335,7 +335,7 @@ class Mapping {
   #rowAt(n: number): { row: MapRow; decided: number } {
     const x = this.#xs.value(n);
     const search = this.#searchAt(x);
-    const got = search.around(this.#start(n), true);
+    const got = search.around(this.#start(n), 'every');
     const { value } = this.#ys;
     const end = ({ at, by }: End, way: Way): MapEnd => {
       const beyond = search.outside(at, way);

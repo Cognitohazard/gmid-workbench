@@ -208,6 +208,8 @@ export interface LinedSheet extends Omit<SheetDoc, 'givens' | 'blocks' | 'params
   /** What the design must reach exactly: the two sides of each entry are equal. */
   readonly required?: Readonly<Record<string, string>>;
   readonly unsupported?: readonly UnsupportedPart[];
+  /** The components that stand outside the circuit, by their names. */
+  readonly testbench?: readonly string[];
   /** For the top sheet of a file, what the lines leave out of the whole file: each mistake in it, and then
    *  what the tool does not calculate with yet. The lines are then not the design of the file. */
   readonly leftOut?: readonly LeftOut[];

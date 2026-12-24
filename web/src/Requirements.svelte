@@ -6,11 +6,11 @@
   import FileValue from './FileValue.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import {
+    MARKS,
     idOf,
     lineValue,
     type FieldView,
     type FileRows,
-    type RequirementPoint,
     type RequirementResult,
     type RequirementRow,
   } from './filerows';
@@ -64,12 +64,6 @@
     else void focus(id === NEW || line === undefined ? NEW : id);
   }
 
-  const SIGNS: Readonly<Record<RequirementPoint['status'], [string, string, string]>> = {
-    pass: ['ok', '✓', 'met'],
-    amber: ['near', '!', 'met, close to the limit'],
-    fail: ['fail', '✗', 'not met'],
-  };
-
   const lineId = (row: RequirementRow): string => `${idOf(row.path)}.line`;
 
   /** The point that decides about a requirement. A requirement that fails only away from the design point
@@ -111,7 +105,7 @@
       {@const shown = result && shownPoint(result)}
       <div class="row requirement" data-row={id}>
         {#if shown}
-          {@const [look, glyph, words] = SIGNS[shown.point.status]}
+          {@const [look, glyph, words] = MARKS[shown.point.status]}
           <span class="g {look}" role="img" aria-label={words}>{glyph}</span>
         {:else}<span class="g und" role="img" aria-label={VERDICT_WORDS['not-calculated']}>?</span
           >{/if}

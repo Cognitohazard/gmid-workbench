@@ -117,8 +117,12 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'What this design keeps fixed in a corner check, at a range end or another condition. For a node under a transistor’s gate (a cascode’s source, a pair’s tail) it is the gate voltage that puts the node where the sheet states it, and the node is re-solved under it. For a current the design point types (an inverter’s bias), it is the balance of the two currents it sets, zero here, and the current is re-solved to keep it. A gate fixed this way stands in for a bias line that never moves, where a real bias branch would move it with the corner, so every such run says its figures are approximate there (the ≈ on a range-end chip or on the row of a condition checked with hardware sized elsewhere).',
   feasBadge: `The verdict of the sheet follows the worst point that is checked: the design point, each corner of the operating range, and each condition that you check at. The sheet is ${VERDICT_WORDS.feasible} where every critical requirement and every physical limit holds at all of them. It is ${VERDICT_WORDS['non-compliant']} where one fails at any point, or where the sized design has ${VERDICT_WORDS['no-operating-point']} at a corner. It is ${VERDICT_WORDS.undetermined} where nothing fails and the tool has no answer at some point.`,
   analysisUndetermined: `The verdict is ${VERDICT_WORDS.undetermined}, so no design stands to measure here. The lines under the verdict say why, and what to change.`,
+  voltages:
+    'Each column is a branch from the supply to ground, drawn to scale. A box is a transistor from its source to its drain. The filled part is its V_DSAT, and the open part is its headroom. The branches that only set gate voltages come last. Click a transistor to see the choices that move its headroom.',
   findRanges:
     'Finds, for each choice, the values at which every critical requirement holds while the other choices stay as they are.',
+  findReach:
+    'Finds, for each value from outside the circuit, how far it can go with the present sizes while every critical requirement holds. The other values stay as they are.',
   decisionsView:
     'How each result of the sheet moves with each choice you made. Each cell is the percent change of the result for a 1\u00a0% larger choice, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
   propertiesView:

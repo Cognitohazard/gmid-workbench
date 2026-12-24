@@ -540,9 +540,10 @@ and at every condition.
 The margin of a saturation check is the [headroom](terms.md#headroom) of the transistor, in volts.
 `headroomOf` reads it from a result for each transistor that must be in saturation, blocks included,
 with the least headroom first. Each entry gives the headroom at the design point (`here`), and the
-least headroom over the design point and the range ends with its place (`worst`). `headroomOfRuns`
-does the same over several conditions. A transistor in triode and a diode-connected transistor are
-not in the list.
+least headroom over the design point and the range ends with its place (`worst`). A point counts where
+the saturation check has a number, also where a different requirement has none. `without` lists the
+points where the headroom is not known. `headroomOfRuns` does the same over several conditions. A
+transistor in triode and a diode-connected transistor are not in the list.
 
 Sometimes the check fails, or gives no number, on a sheet that states no region. The result then says
 that saturation is the default, and names the key that changes it. So a sheet that omits `region`

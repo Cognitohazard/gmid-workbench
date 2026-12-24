@@ -479,8 +479,9 @@ of 1 % or less. These places have no marks:
 - The estimate does not cover the node voltages and the delivered currents. Their lines say
   `table error not calculated`, and `why` gives the reason. A summary can't hold a `why`, so the one
   for the node voltages is under the open list.
-- The charts, the point on a chart, the map, the Sensitivity tab and the simplified circuit never show a table error, so a
-  missing mark says nothing there.
+- The charts, the point on a chart, the map, the Sensitivity tab and the simplified circuit never show a
+  table error, so a missing mark says nothing there. The same holds for
+  [two designs side by side](#two-designs-side-by-side).
 
 A copied result writes the error as text, for example `± 1.1 % table error`.
 
@@ -594,6 +595,10 @@ these groups:
   one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
   another. `design point` is the value at which the design is sized, and `must work over` is its
   operating range. `+ range` opens the two fields of that range, and it comes back when both are empty.
+  `works over, with these sizes` shows [how far the value can go](#how-far-a-value-from-outside-can-go).
+  The two inputs of a pair have one row where one value holds both, for example `vinp and vinn to GND`.
+  `untie` gives the second input a value of its own, with the same number. In the row of the second
+  input, `tie` gives it the value of the first one, so the two have one row again.
 - `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
 
 A name opens the form with the connections of its part, and the cursor returns to the name when the form
@@ -677,11 +682,11 @@ then the equations. In a narrow group, the numbers of a transistor stand under i
 
 ### The canvas of a sheet with a circuit
 
-The switch `Rows | Canvas` stands above the right column of the
+The switch `Rows | Canvas | Voltages` stands above the right column of the
 [Design tab](#the-design-tab-of-a-sheet-with-a-circuit). `Canvas` draws the circuit from its
 connections, in place of the groups (`Canvas.svelte`). A sheet opens in `Rows`, and the switch keeps its place while
-the sheet is open. Below 760 px there is no switch, because the letters of a drawing are too small
-there.
+the sheet is open. Below 760 px the switch has no `Canvas`, because the letters of a drawing are too
+small there.
 
 **A click on a part or on the name of a node opens its row under the drawing.** There you type its
 values. Only this one row stands there, and a transistor brings those that take their sizes from one
@@ -715,6 +720,95 @@ be drawn, so a line under the drawing names it and leads to its row.
 
 One component draws every schematic of the app (`Schematic.svelte`), so the canvas and the
 [drawing of a netlist](#a-new-sheet) look and scroll alike.
+
+### The voltages of a sheet with a circuit
+
+`Voltages` in the switch above the right column shows each branch of the circuit from the supply to
+ground as a column drawn to scale (`Voltages.svelte`). It answers two questions: how the branches divide the
+supply, and which transistor has the least room. Every number is one of the result. The scale is
+the same in every branch, and no box is drawn higher than its voltage.
+
+**A box is a transistor from its source to its drain.** The filled part is V_DSAT, and the open part is
+the headroom. The number beside the name is the headroom. Other parts look different, so that only the
+boxes with a headroom stand out:
+
+- A diode-connected transistor has no fill and no headroom, because it is always in saturation. It
+  says what it is for, for example `diode, gate bias of M5`.
+- A resistor is a plain box with its voltage. An ideal current source is a line with an arrow, its
+  current and its voltage. A capacitor is not drawn, because it carries no direct current.
+- A transistor that must be in triode says how far inside it is, for example `triode, 120 mV inside`. It does not
+  count for the least headroom.
+- A transistor below V_DSAT is red, and red dots cover the voltage that is missing. With less headroom
+  than the sheet requires, only its number is red.
+- A transistor without V_DSAT in its table is an open box with `V_DSAT not in table`.
+- A part with unknown currents, such as a part that is not supported and has three terminals, stands in no
+  branch. A line under the picture names it.
+- Parts at a node whose voltage is not known are one hatched box, between the next two voltages that are known. A
+  click on it says what the voltage waits for.
+
+**The branches of the signal path stand first, in the order of the canvas.** The branches that only set gate
+voltages come last. A transistor that carries the current of two branches is drawn once, across both, so these
+two stand side by side. Where they can't, a thin line leads to the node.
+
+**The names stay readable at any height.** The smallest text has 11.5 px. A box that is too low has its
+name and its number beside it, with a thin line to it. The names of two nodes at almost the same voltage move
+apart, and a thin line leads from each name to its voltage.
+
+**The line over the picture names the transistor with the least headroom,** for example `least headroom tail
+32 mV, 17 mV at 0.95 V`. The second number is the least one of all points that are checked, and it is
+left out where it reads the same as the first. A number is red where the transistor has less headroom at that
+point than it needs. A point where the headroom of a transistor is not known is named too, as in
+`not calculated at 0.95 V`. The verdict line under the title takes its headroom from the same function.
+
+**A click on a transistor shows what moves its headroom.** Each choice stands there as its own field,
+with the change under `if it rises 1 %`. The five choices with the largest changes come first, and `more` shows
+the others. A choice that moves nothing is left out. The changes are calculated after the click. After an edit, the
+old ones stay in grey until the new ones are there. They are hatched where nothing can be calculated. A number typed there is
+the same edit as in the row, with the same undo. A link to a field that is not there goes to `Rows`.
+
+The picture takes the width that it has, up to 9.25 rem for each branch of the signal path. In `Voltages` the
+right column of the tab is wider than in the other two views, so a folded cascode OTA fits at 1280 px. Where not
+all branches fit, those that only set gate voltages go below, under `Bias branches`, with their own
+scale. A picture that is still too wide scrolls sideways in its own frame with the scale in view, as on a
+phone.
+
+Tab goes from transistor to transistor down a branch, and then to the next branch. A screen reader reads the
+picture as a table with the branch, the transistor, V_DS, V_DSAT and the headroom.
+
+### How far a value from outside can go
+
+The last column of `Outside the circuit` shows, for each supply, input, bias current and load, the
+[range over which the design works](terms.md#works-over) with its present sizes (`WorksOver.svelte`). The
+two ends stand above a bar, and the requirement that fails beyond each end stands below it. The bar has the
+marks of `BarTrack.svelte`:
+
+- The clear part is what works. It always takes the same part of the bar, so you see how close the design
+  point is to each end. Two bars have different scales for this reason.
+- A bracket is an end. An end with no bracket goes to the edge of the bar and reads `> 2.7 V` or `< 200 fF`
+  in grey, because nothing failed up to there. When you point at it, it says `nothing fails up to 2.7 V`.
+- The diamond is the design point. It is open, because you typed the value.
+- The thick line is the range in `must work over`. Its part beyond an end is red, and a red ✗ stands before
+  the value of that end.
+
+A click on the name of a requirement opens its row, as in the
+[feasible range of a choice](#the-feasible-range-of-each-choice). Below an end, `no answer` means that
+the tool found no operating point beyond it. A click on it opens the reason. These texts take the place of
+the ends:
+
+- `none found` means that no value that was tried works while the other rows stay. Below it stand the
+  requirements that fail at every one of these values. They tell you to change another row or a size.
+- `none found · ≤ 7.87 µA, ≥ 12.3 µA` gives two ends that cross, and the bar shows the gap between them.
+- `no answer` stands below `none found` where no value gives an operating point. A click opens the reason.
+- `no range given` means that the value is zero and has no range to work over, so nothing says where to look.
+
+**The ranges start with a click on `Find how far each can go`,** because one range takes seconds. The button
+stands in the first row that has no range yet, where the next answer appears. It reads `Stop` while the
+search runs, and the ranges that are found stay after a stop. The keyboard focus moves with the button, and
+it stays in the last row when the search ends. An edit clears the column and brings the button back. The
+verdict checks the range in `must work over` without this button.
+
+In a panel narrower than 36rem, the three parts of a row stand below one another, and each part has the name
+of its column.
 
 ### A length found from the requirements
 
@@ -1364,8 +1458,13 @@ and the name on the right sets the highest. The bar (`FeasibleBar.svelte`) has t
   one, because a designer thinks of it in equal steps.
 
 **A limit says where it fails when you point at it,** for example
-`swing ≥ 2·swing_target · CM_dc = 950 mV`. A click opens the requirement in the Design tab. On a
-touch screen, the first tap shows these words, and a tap on them opens the requirement.
+`swing ≥ 2·swing_target · CM_dc = 950 mV`. A sheet with a circuit shows no names of targets, so there it
+says the number, as in `Av ≥ 60`. A click opens the requirement in the Design tab. On a touch screen, the
+first tap shows these words, and a tap on them opens the requirement.
+
+**The limit `no answer` opens its reason,** because no requirement ends the range there. It has a dotted
+underline. A click, Enter or a tap shows the place and the reason under it, with each sentence on its own
+line, and Escape closes them.
 
 **The numbers of the range follow the bar.** They have one unit where both ends share it, for example
 `180 to 515 nm`. These texts take their place where there is no range:
@@ -1567,14 +1666,78 @@ button that declares the simplification on the sheet. The engine never declares 
 itself. After the declaration, an `info` banner says what changed and offers Undo. Undo stays only
 until the next change to the sheet.
 
+### Two designs side by side
+
+A sheet with a circuit has the buttons `Keep` and `Compare` beside `Undo`, in the bar over its rows
+(`KeepAndCompare.svelte`). `Keep` stores the present design, which is the sheet with the copies of its
+blocks and the time. The button then says `Kept` until the next change, so no design is stored two times.
+A kept design has no results. Both designs are calculated with the tables that are loaded now, so a
+difference never comes from a table.
+
+`Compare` opens a panel under the bar (`Compare.svelte`). It is not a dialog, and it stays open while you
+change a row beside it. Escape in the panel or on the button closes it, and the cursor returns to the
+button. The list `Compare with` has these entries:
+
+- `before the last change` is the design that `Undo` gives back.
+- `kept 14:20` is a kept design with its time, and with its date where that is not today. The panel opens
+  with the design that was kept last, or else with the one before the last change.
+- Each other open sheet with a circuit stands under its title, with `open sheet` beside it.
+- `a netlist…` opens [the comparison with a netlist](#the-comparison-with-a-netlist).
+
+Beside the name of an earlier design stand the choices in which it differs from the present one, for
+example `gm/ID of MP 10, of M1 15`. After three choices the list gives only a count.
+
+The columns of the table are the other design, `now` and `difference`. The rows come in this order:
+
+- `evaluated differently` has the equations, the connections and the blocks with another version. A
+  difference in the results can come from these rows alone. Two expressions that are too wide for their
+  columns stand one below the other.
+- `choices` has everything else that differs, such as a length, a limit or a component. Transistors with
+  the same difference share one row, as in `L of M3, M4`. A tie says `as M1`, as in the rows of the
+  Design tab. Every entry of the two sheets that differs has a row (`differences.ts`).
+- `Verdict` has the word of each design in its colour. It says `calculating` while that design is
+  calculated.
+- `results, each at its worst point` has each requirement with its mark. Its value is the one at the worst
+  point that is checked, and pointing at the value names the point. The supply current and the gate area
+  stand at the design point. `widths` opens the width of each transistor.
+
+These rules hold for the results (`designresults.ts`):
+
+- Both designs are checked at the conditions of the present sheet. A change of a design or of the
+  conditions starts a calculation. The column then keeps its earlier numbers in grey without a mark, and no
+  row has a difference until both designs are calculated.
+- The difference is in percent of the left column. A value in dB or in degrees has it in its own unit, and
+  a headroom has it in millivolts. It never has a colour, because the table does not say which design is
+  better.
+- A limit that both designs have stands beside the name. Two different limits stand under their values.
+- `not calculated` stands in place of a number that a design does not have. It also stands where a
+  critical requirement has no number at one of the points, because the design is undetermined for that
+  reason. The gate area has a number only when each transistor has a size.
+
+Two different sheets have no list of differences. One line says that `each sheet has its own equations`,
+and the head of each column is the title of its sheet. The requirements pair by their names, and only
+where they have one unit. `not asked` stands where one of the sheets does not have the requirement. The
+ranges that each sheet must work over follow, as in `input range, asked`. A range has its unit once, as in
+`1 to 1.3 V`, and an end that is an expression has its calculated value.
+
+Two designs on two processes have the process in the heads of their columns. Each one is sized at the
+nominal condition of its own process, so `tt` can stand beside `typical`. The other conditions pair by
+name and temperature. A condition that only one process has is left out of both columns, and a line under
+the table names it.
+
+`Use the kept design` puts a kept design in the place of the present one, and `Undo` takes that back.
+`delete` removes it. The kept designs are stored with their sheet, so they come back after a reload.
+They close with it. Stored data in the settings lists each of them.
+
 ### The comparison with a netlist
 
 The line under the checks that says `wiring clean` also has the action `compare with a netlist`
-(`[data-netlist-compare]`). A sheet that is not a circuit has no such line, so it has no action. The
-action opens the file picker at once, and the dialog behind it also takes pasted text
+(`[data-netlist-compare]`). A sheet with a circuit in format version 3 has this action in the list of
+[`Compare`](#two-designs-side-by-side) instead. A sheet that is not a circuit has no such line, so it has
+no action. The action opens the file picker at once, and the dialog behind it also takes pasted text
 (`NetlistDialog.svelte`).
 
-After a comparison, its result stands on the line in place of the action, and it opens the dialog
+After a comparison, its result stands on the line that says `wiring clean`, and it opens the dialog
 again:
 
 - `✓ same circuit as ota.spice` uses `--ok`. It shows only when nothing differs, each port and each
@@ -1829,8 +1992,9 @@ marked invalid, and the reason stands under the row. The bench applies no row wh
 refused.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
-Appearance and Export. Stored data lists each stored item with its size and its own delete button. The
-lines that you pasted for the netlist export are there under `Lines of your process`.
+Appearance and Export. Stored data lists each stored item with its size and its own delete button.
+The kept designs of a sheet stand under that sheet. The lines that you pasted for the netlist export
+are there under `Lines of your process`.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 When the browser refuses to store a change, a line under the header names what it did not store
 (`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.
@@ -1871,8 +2035,13 @@ with the window, the grid and the font settings.
 The Viewer puts the fields beside the charts above 760 px. In a narrower window, the fields come first,
 then the charts one below the other, and all of it scrolls together. The Viewer holds no sheet.
 
-The Sheets view shows one sheet at a time, which you select by its title. The sheet has its own
-scroll box, so the page itself never scrolls and the tabs of the views stay in place. From a sheet
+The Sheets view shows one sheet at a time, which you select by its title. When a sheet file is open, a
+library sheet or an empty sheet that you pick from that list opens as one more sheet. The file then keeps
+its changes and its kept designs. A picked sheet takes the place of a sheet that is still empty, and of a
+sheet in the earlier format.
+
+The sheet has its own scroll box, so the page itself never scrolls and the tabs of the views stay in
+place. From a sheet
 panel width of 64 rem, the Design tab shows the design column and the result column side by side.
 The result column is sticky under the tabs. When the result is taller than the window, the result column scrolls by
 itself, so the checks stay beside the choices that you change. Below 64 rem, a Design and Result

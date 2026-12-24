@@ -211,9 +211,12 @@ export const assumedLevelRefusal = (assumed: readonly string[]): string =>
  * Nodes are matched by INDEX, never by block name: the evaluator pushes exactly one child report
  * per block — including the ones it killed — so the indices align, while names can duplicate on a
  * document that reached the engine without validation.
+ *
+ * `moves` names a value of the sheet that the caller then gives other numbers (sizedDesign). Only a sheet
+ * from a file keeps its currents and components there.
  */
-export function cornerCheckDoc(doc: LinedSheet, base: SizingTree): SizedHardware {
-  if (doc.fromFile) return sizedDesign(doc, base);
+export function cornerCheckDoc(doc: LinedSheet, base: SizingTree, moves?: string): SizedHardware {
+  if (doc.fromFile) return sizedDesign(doc, base, moves);
   const out: SizedHardware = { doc, assumedSource: [], unrecorded: [] };
   out.doc = holdNode(doc, base, '', out);
   return out;

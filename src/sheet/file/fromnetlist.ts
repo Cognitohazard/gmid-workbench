@@ -45,6 +45,8 @@ import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
 import { GROUND, isConstantName, TERMINALS } from '../types';
 import { biasSources } from './bias';
 import { add } from './change';
+import { listOf, readsOf, withEntry } from './entries';
+import { withoutUnread } from './fields';
 import {
   FILE_VERSION,
   type Expression,
@@ -56,6 +58,7 @@ import {
   type FileUnsupported,
 } from './form';
 import { legalName } from './names';
+import { inputPairs } from './outside';
 import { readSheet } from './read';
 import {
   componentField,
@@ -678,6 +681,23 @@ function withBiasSources(file: FileSheet): FileSheet {
   return next;
 }
 
+/** The sheet in which the two inputs of a differential pair have one value where the netlist has two sources
+ *  with the same number. A designer then moves both inputs together. */
+function withInputsTied(file: FileSheet): FileSheet {
+  const { lines } = readSheet(file);
+  const { imposed = {} } = file;
+  const paramAt = (node: string): FileParam | undefined =>
+    listOf(file, 'params').find(({ name }) => name === imposed[node]) as FileParam | undefined;
+  let next = file;
+  for (const [first, second] of lines ? inputPairs(lines) : []) {
+    const [a, b] = [first, second].map(paramAt);
+    if (!a || !b || typeof a.value !== 'number' || a.value !== b.value) continue;
+    if (a.owner === b.owner && readsOf(next, b.name) === 1)
+      next = withoutUnread(withEntry(next, ['imposed', second], a.name), b.name);
+  }
+  return next;
+}
+
 /** The new sheet of a circuit without open questions. */
 function sheetOf(
   drawing: Drawing,
@@ -719,7 +739,7 @@ function sheetOf(
     checks: [],
   };
   return {
-    file: withBiasSources(file),
+    file: withInputsTied(withBiasSources(file)),
     stated,
     otherFingers: otherFingers(file, stated, (_, model) => loaded(model)),
   };

@@ -2407,12 +2407,19 @@ export const rangeEndFinished = (e: Pick<RangeEndReport, 'verdict' | 'error'>): 
   e.verdict !== undefined && e.error === undefined;
 
 /** The same doc with its operating range dropped, so an evaluation of it answers for the
- *  design point alone and never enters the range-end runs. Structural. */
+ *  design point alone and never enters the range-end runs. With `param`, only the range of that param
+ *  is dropped, and the ends of every other one stay. Structural. */
 export function withoutRange<D extends Pick<SheetDoc, 'operatingRange' | 'operatingAxes'>>(
   doc: D,
+  param?: string,
 ): D {
-  const { operatingRange: _range, operatingAxes: _axes, ...rest } = doc;
-  return rest as D;
+  const { operatingRange: range, operatingAxes: axes, ...rest } = doc;
+  if (param === undefined) return rest as D;
+  return {
+    ...rest,
+    ...(range ? { operatingRange: range.filter((e) => !Object.hasOwn(e.set, param)) } : {}),
+    ...(axes ? { operatingAxes: axes.filter((a) => a.param !== param) } : {}),
+  } as D;
 }
 
 /** Every read beyond a table anywhere in one evaluation's tree (see SizingReport.outside) — or,

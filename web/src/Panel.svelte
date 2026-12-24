@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ComponentProps } from 'svelte';
   import {
     conditionOf,
     overlayCurvesXY,
@@ -125,7 +126,7 @@
     onChange: (patch: Partial<Panel>) => void;
     onRemove: () => void;
     /** A sheet panel's open sheets, passed to its header's picker. */
-    open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    open?: ComponentProps<typeof SheetPanel>['open'];
     /** What came with a sheet from a netlist. */
     imported?: Imported;
     /** The other loaded tables a chart can draw against this one, grouped by device. */
@@ -1283,6 +1284,8 @@
         {styleVersion}
         onChange={(s) => onChange({ sheet: s })}
         onFile={(file) => onChange({ file })}
+        kept={cfg.kept}
+        onKept={(kept) => onChange({ kept: [...kept] })}
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}
