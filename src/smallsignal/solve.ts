@@ -17,6 +17,35 @@ export interface SmallSignalCircuit {
   readonly uncharged: readonly { readonly part: string; readonly quantity: string }[];
 }
 
+/** The held nodes with those that a voltage source ties to one of them, and the node that each tied node
+ *  follows. `ties` has the two nodes of each source. Two free nodes with a source between them move
+ *  together. */
+export function withTies(
+  ties: readonly (readonly [string, string])[],
+  still: ReadonlySet<string>,
+): Pick<SmallSignalCircuit, 'held' | 'follows'> {
+  const held = new Set(still);
+  const follows = new Map<string, string>();
+  for (let before = 0; before !== held.size;) {
+    before = held.size;
+    for (const [from, to] of ties) {
+      if (held.has(from) === held.has(to)) continue;
+      const [other, node] = held.has(from) ? [from, to] : [to, from];
+      follows.set(node, other);
+      held.add(node);
+    }
+  }
+  const rootOf = (node: string): string => {
+    const other = follows.get(node);
+    return other === undefined ? node : rootOf(other);
+  };
+  for (const [from, to] of ties) {
+    const [a, b] = [rootOf(from), rootOf(to)];
+    if (!held.has(from) && a !== b) follows.set(b, a);
+  }
+  return { held, follows };
+}
+
 /** A complex number: its real and its imaginary part. */
 export type Complex = readonly [number, number];
 
