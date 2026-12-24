@@ -350,7 +350,7 @@ export function chooseGivers(
       return [{ how, order: [RANK.law, sum.size], use }];
     }),
     ...typed.flatMap(({ s, how, order }): Choice[] => {
-      if (branches.has(s.id)) return [];
+      if (branches.has(s.id) || (left && used.has(s))) return [];
       const { src, at, place } = s.expr;
       const use = (): void => {
         used.add(s);
@@ -392,10 +392,11 @@ export function chooseGivers(
     const { currents: found, densities } = flows.given(known, amounts, said);
     return [...found, ...densities].flatMap(([id, row]): Choice[] => {
       if (branches.has(id) || known.has(id) || !(asked.has(id) || densities.has(id))) return [];
-      const how = product(flows.valueOf(row));
+      const by = flows.valueOf(row);
+      const how = product(by);
       const use = (): void => {
         if (densities.has(id)) {
-          flows.placeBySize(id);
+          flows.placeBySize(id, by);
           return give(id, how);
         }
         said.set(id, row);
@@ -412,8 +413,9 @@ export function chooseGivers(
     const { densities } = flows.given(known, amounts, said);
     for (const { density } of now) {
       const row = densities.get(density);
-      flows.placeBySize(density);
-      if (row) give(density, product(flows.valueOf(row)));
+      const by = row ? flows.valueOf(row) : null;
+      flows.placeBySize(density, by);
+      if (by) give(density, product(by));
       else known.add(density);
     }
   };
@@ -591,11 +593,13 @@ export function chooseGivers(
     }
   }
   if (left) {
-    // The table then gives such a current, and a search has to meet what Kirchhoff's current law says
-    // about it.
+    // The table then gives such a current, and a search has to meet what the circuit says about it. Other
+    // currents can follow from what the circuit says, so the balances alone don't show it.
+    const tabled = new Map<string, Row>();
     for (const { id, density } of lines.filter(isByNodes)) {
       const own = said.get(id);
       if (!own || flows.sums.termsOf(flows.valueOf(own)).has(density)) continue;
+      tabled.set(id, own);
       for (const of of [amounts, said, branches]) of.delete(id);
     }
     // The nodes give the V_GS of such a transistor, so its statement gives nothing more.
@@ -616,7 +620,7 @@ export function chooseGivers(
           return equalityOf(differenceOf(s, said), { ...said, expr });
         }),
         ...equalities.flatMap(({ s, sides }) => (used.has(s) ? [] : [equalityOf(...sides)])),
-        ...flows.unmet(known, amounts, said).flatMap((x) => balanced(x) ?? []),
+        ...flows.unmet(known, amounts, said, tabled).flatMap((x) => balanced(x) ?? []),
       ],
       waits: [
         ...wires.filter((w) => !givers.has(w)).map(nodeId),

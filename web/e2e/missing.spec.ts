@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, expressionField, pickQuantity, typeExpression } from './helpers';
+import {
+  confirmImport,
+  expressionField,
+  pickQuantity,
+  selectTable,
+  typeExpression,
+} from './helpers';
 
 // A table that lacks a column says, where the reader looks, which quantity it costs and which
 // column it needs: at import, in the quantity picker, in a chart of it, and in the sizer. A table
@@ -172,4 +178,33 @@ test('a table without the slope of the flicker noise says so where the corner is
   // It is a stand-in and no warning.
   await expect(sizer.locator('.warns', { hasText: 'slope' })).toHaveCount(0);
   await page.screenshot({ path: 'e2e/__screens__/flicker-slope-sizer.png', fullPage: true });
+});
+
+test('a chart of a slope of gm is marked where the table has a wide step of vgs', async ({
+  page,
+}) => {
+  const lines = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8').split('\n');
+  const header = lines.findIndex((l) => l !== '' && !l.startsWith('#'));
+  const vgs = lines[header].split(',').indexOf('VGS');
+  const onStep = (l: string): boolean => Math.round(Number(l.split(',')[vgs]) * 1e3) % 100 === 0;
+  await page.goto('/');
+  const wide = lines.filter((l, i) => i <= header || onStep(l)).join('\n');
+  await page.locator('.load input[type=file]').setInputFiles(
+    [
+      { name: 'demo.mostab.csv', text: lines.join('\n') },
+      { name: 'wide-step.mostab.csv', text: wide.replaceAll('nmos_demo', 'nmos_wide') },
+    ].map(({ name, text }) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) })),
+  );
+  await confirmImport(page);
+
+  await selectTable(page, 'nmos_demo');
+  await pickQuantity(page.locator('.grid .panel .qpick').first(), 'd2gm');
+  const chart = page.locator('.grid .panel', { hasText: 'Second slope of gm' });
+  const note = chart.locator('[data-reader-note]');
+  await expect(chart.locator('.ylabel')).toContainText('gm″');
+  await expect(note).toHaveCount(0);
+
+  await selectTable(page, 'nmos_wide');
+  await expect(note).toHaveText('≈ gm′ and gm″ from a VGS step of 100 mV');
+  await expect(note).toHaveAttribute('title', /Load a table with a V_GS step of 50.mV or less\.$/);
 });

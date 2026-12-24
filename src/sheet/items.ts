@@ -4,7 +4,7 @@
 
 import { checkUnit } from './labels';
 import { DERIVED_FORMS } from '../derive';
-import { BASE_KEYS } from '../namespace';
+import { BASE_KEYS, SLOPES_OF_GM } from '../namespace';
 import {
   CHECK_OPS,
   engineSolved,
@@ -733,6 +733,8 @@ function readerOf(
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
     const { kind, name, blocks } = meaning(n);
+    // A read calculates a slope of gm, so a table lacks no column for it.
+    if (SLOPES_OF_GM.has(name)) return undefined;
     if (!blocks.length) {
       if (kind !== 'device') return undefined;
       const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
@@ -744,6 +746,18 @@ function readerOf(
       ? { name, by: { kind: 'device', path: blocks, name: OWN_DEVICE } }
       : undefined;
   };
+  /** The end of its table that leaves the slope of gm that `n` names without a number. */
+  const slopeEndOf = (n: string): CannotEvaluateData['slopeEnd'] => {
+    const { kind, name, blocks } = meaning(n);
+    if (!SLOPES_OF_GM.has(name) || (kind !== 'device' && kind !== 'nothing')) return undefined;
+    const { sizing } = blocks.reduce<Partial<Pick<SheetResult, 'sizing' | 'blocks'>>>(
+      (at, b) => at.blocks?.find((x) => x.name === b) ?? {},
+      res,
+    );
+    return sizing?.slopeEnd && sizing.vgs !== undefined
+      ? { ...sizing.slopeEnd, vgs: sizing.vgs, device: blocks.join('.') }
+      : undefined;
+  };
   return {
     undeclared,
     evidence: (exprs) => {
@@ -751,6 +765,8 @@ function readerOf(
         (n) => !has(n) && !(isConstantName(n) && !(n in res.values)),
       );
       for (const n of missing) {
+        const slopeEnd = slopeEndOf(n);
+        if (slopeEnd) return { why: 'not-finite', notFinite: [n], slopeEnd };
         const column = lacking(n);
         if (column) return { why: 'no-column', ...column };
       }
@@ -992,9 +1008,12 @@ function splitCheckText(
 type Reading = Pick<ReturnType<typeof readerOf>, 'undeclared' | 'evidence'>;
 
 /** What leaves an expression without a number where every item it reads is ok, as data: a column
- *  the table of a device it reads lacks, the names it reads that have no number, or the operation
- *  inside it that gives none. */
-type NoNumberEvidence = Pick<CannotEvaluateData, 'why' | 'by' | 'notFinite' | 'operation'> & {
+ *  the table of a device it reads lacks, the names it reads that have no number, with the end of the
+ *  table where that leaves a slope of gm without one, or the operation inside it that gives none. */
+type NoNumberEvidence = Pick<
+  CannotEvaluateData,
+  'why' | 'by' | 'notFinite' | 'slopeEnd' | 'operation'
+> & {
   readonly name?: string;
 };
 
@@ -1537,6 +1556,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-table-temperature': 'never-an-error',
   'sheet-channel-capacitance': 'never-an-error',
   'sheet-flicker-slope': 'never-an-error',
+  'sheet-gm-slope': 'never-an-error',
   'sheet-undeclared': 'never-an-error',
   'sheet-units': 'never-an-error',
 };

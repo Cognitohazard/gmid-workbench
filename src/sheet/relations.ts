@@ -3,6 +3,7 @@
 // them. They hold the wiring and the names in each expression, and no table and no value. An unknown has
 // the name that the graph of the sheet gives it (structure.ts). Pure; zero DOM.
 
+import { isSupply } from '@gmid/circuit-drawing';
 import { nodeOfName, nodeVoltageName } from '../expr';
 import { feedsThroughResistors, nodeRules, type NodeCurrent } from './balances';
 import { componentId } from './currents';
@@ -148,7 +149,8 @@ export class Relations {
   readonly missing: StatementPlace[] = [];
   /** The relations that stand in for the statements in `missing`, by their ids. */
   readonly absent = new Set<string>();
-  /** The nodes that are fed from outside, or that only gates connect to, and that have no voltage yet. */
+  /** The nodes that are fed from outside, or that only gates connect to, and that need a voltage and have
+   *  none yet. */
   readonly empty = new Map<string, StatementPlace>();
   /** The nodes whose voltage the tool finds. */
   readonly toFind = new Map<string, StatementPlace>();
@@ -167,6 +169,9 @@ export class Relations {
   readonly nodes = new Map<string, CircuitNode>();
   /** The nodes that a loop outside the sheet drives. */
   readonly driven: ReadonlySet<string>;
+  /** The nodes that a capacitor joins to a signal. A gate there needs no source, and one would hold it
+   *  still. An example is the summing node of a switched-capacitor amplifier. */
+  private readonly coupled = new Set<string>();
   /** The left sides of `required` that give the voltage which such a loop holds. */
   readonly regulated: ReadonlySet<string>;
   /** Each transistor on the nodes of its first placement. */
@@ -318,6 +323,7 @@ export class Relations {
       this.isPoint(String(expr), path);
     }
     for (const e of flat.elements) this.component(e);
+    this.couplings(flat);
 
     const names = new Map(
       [...flat.sheets]
@@ -437,11 +443,26 @@ export class Relations {
       if (kind === 'balanced' || !read.has(id) || this.toFind.has(w) || this.ofCopies.has(w))
         continue;
       const at: StatementPlace = { sheet, list: 'imposed', name };
+      const isCoupled = kind === 'gates' && this.coupled.has(w);
       if (kind === 'fed' && !named.has(id)) {
         this.missing.push(at);
         this.laws.push({ id: `s:${w}`, reads: [id] });
         this.absent.add(`s:${w}`);
-      } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w)) this.empty.set(w, at);
+      } else if (kind !== 'part' && !stated.has(id) && !this.driven.has(w) && !isCoupled)
+        this.empty.set(w, at);
+    }
+  }
+
+  /** Finds the nodes that a capacitor joins to a signal. One to ground or to a supply only keeps a bias
+   *  voltage quiet, so its node still needs a source. */
+  private couplings({ devices, elements }: FlatCircuit): void {
+    const transistors = devices.flatMap(({ line: { polarity }, wires }) =>
+      wires.map((nodes) => ({ polarity, nodes })),
+    );
+    for (const { element, from, to } of elements) {
+      if (element.kind !== 'C') continue;
+      if (!isSupply(to, transistors)) this.coupled.add(from);
+      if (!isSupply(from, transistors)) this.coupled.add(to);
     }
   }
 

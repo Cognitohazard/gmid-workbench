@@ -26,7 +26,7 @@
     type OverlayCurvesXY,
     type OverlayLine,
   } from '@gmid/mostab-core';
-  import { markedNoiseLabel } from './approx';
+  import { isApproximate, markedNoiseLabel } from './approx';
   import type { Bench } from './families';
   import {
     SERIES,
@@ -1105,7 +1105,7 @@
       {noiseNote}
     </p>{/if}
   {#each tableNotes as { said, name } (`${said.about} ${name}`)}
-    {#if said.about === 'flicker-slope'}<p class="pnote wrap"><ReaderMark {said} {name} /></p>
+    {#if isApproximate(said)}<p class="pnote wrap"><ReaderMark {said} {name} /></p>
     {:else}<p class="pwarn wrap">! <ReaderMark {said} {name} /></p>{/if}
   {/each}
   {#if display}

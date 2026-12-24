@@ -9,8 +9,8 @@ import {
   thermalNoise,
   integratedNoise,
 } from './index';
-import { lookup } from '../lookup';
-import { foldedDemo } from '../lookup/fold.fixtures';
+import { gmIdRange, lookup } from '../lookup';
+import { foldedDemo, leakyDemo } from '../lookup/fold.fixtures';
 import { fixTable } from '../series';
 import { makeGrid } from '../grid';
 import { sliceGrid } from '../read';
@@ -23,6 +23,7 @@ import {
   withoutColumns,
   BODY_FACTOR,
 } from '../demo';
+import { ekvTable } from '../demo/ekv.fixtures';
 import { PHYS, GAMMA_DEFAULT } from '../constants';
 import { compileExpr, evalColumn, fallbackMessage } from '../derive';
 import { validate } from '../qa';
@@ -1209,5 +1210,72 @@ describe('sizeDevice where one gm/ID has several gate voltages', () => {
     }
     // A device in deeper weak inversion that no gm/ID placed there has one bias point.
     expect(sizeDevice({ table, L, W: table.meta.W!, vgs: 0.1 }).warnings).toEqual([]);
+  });
+});
+
+describe('sizeDevice where gm/ID hardly sets W', () => {
+  const table = generateDemoDevice();
+  const [L, id] = [5e-7, 1e-5];
+
+  it('says how much W changes for 1 % more gm/ID, however gm/ID is given', () => {
+    const at = sizeDevice({ table, L, id, gm_id: 28 });
+    expect(at.warnings).toEqual([
+      'At gm/ID 28, 1\u00a0% more gm/ID makes W 33\u00a0% larger. Set W and ID instead.',
+    ]);
+    const W = (gm_id: number): number => sizeDevice({ table, L, id, gm_id }).W;
+    expect((100 * (W(28.028) - W(27.972))) / W(28) / 0.2).toBeCloseTo(33, 0);
+    for (const q of [{ gm: 28 * id }, { vstar: 2 / 28 }])
+      expect(sizeDevice({ table, L, id, ...q }).warnings).toEqual(at.warnings);
+  });
+
+  it('says nothing where the current density, the gate voltage or W is given', () => {
+    const { W, vgs } = sizeDevice({ table, L, id, gm_id: 28 });
+    for (const q of [
+      { W, id },
+      { W, gm: 28 * id },
+      { W, vgs },
+      { id, vgs },
+      { W, gm_id: 28 },
+    ])
+      expect(sizeDevice({ table, L, ...q }).warnings).toEqual([]);
+  });
+
+  it('says nothing up to gm/ID 20 on both synthetic devices', () => {
+    for (const t of [table, fixTable(ekvTable(), { vds: 0.6, vsb: 0 })])
+      for (const l of t.grid.axes[0].values)
+        for (let gm_id = 3; gm_id <= 20; gm_id++)
+          expect(sizeDevice({ table: t, L: l, id, gm_id }).warnings).toEqual([]);
+  });
+
+  it('gives no number at the top of gm/ID, and leaves a turn of gm/ID to its own warning', () => {
+    const leaky = leakyDemo();
+    const short = leaky.grid.axes[0].values[0];
+    const [, top] = gmIdRange(leaky, short);
+    expect(sizeDevice({ table: leaky, L: short, id, gm_id: top }).warnings).toEqual([
+      'At gm/ID 28.8, several widths fit. Set W and ID instead.',
+    ]);
+    const folded = sizeDevice({ table: foldedDemo(), L, id, gm_id: 22.2 }).warnings;
+    expect(folded).toHaveLength(1);
+    expect(folded[0]).toMatch(/at 3 gate voltages/);
+  });
+});
+
+describe('the slopes of gm of a sized device', () => {
+  const table = generateDemoDevice();
+
+  it('go with W, as gm does', () => {
+    const at = (W: number) => sizeDevice({ table, L: 5e-7, W, vgs: 0.6 });
+    const [one, two] = [at(1e-6), at(2e-6)];
+    for (const key of ['gm', 'dgm', 'd2gm'])
+      expect(two.quantities[key] / one.quantities[key]).toBeCloseTo(2, 12);
+    expect(one.slopeEnd).toBeUndefined();
+  });
+
+  it('have no number at an end of the vgs sweep, which the result names', () => {
+    const r = sizeDevice({ table, L: 5e-7, W: 1e-6, vgs: 1.19 });
+    expect([r.quantities.dgm, r.quantities.d2gm]).toEqual([NaN, NaN]);
+    expect(r.quantities.gm).toBeGreaterThan(0);
+    expect(r.slopeEnd).toEqual({ end: 'high', at: 1.2 });
+    expect(r.warnings).toEqual([]);
   });
 });

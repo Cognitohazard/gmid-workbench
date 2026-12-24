@@ -7,7 +7,7 @@
 import { type Axis, type DeviceTable, type Grid, LookupError, LookupRangeError } from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
 import { orient, orientFrom, interp1, offHull, type Fold, type Oriented } from '../grid';
-import { dropBesideGaps, fineGrid, interpolate, sliceGrid } from '../read';
+import { dropBesideGaps, fineGrid, interpolate, quantitiesOf, sliceGrid } from '../read';
 import { formatQuantity, andList } from '../units';
 import {
   DERIVED_FORMS,
@@ -22,14 +22,9 @@ import {
 // default-keys walk allocation-free.
 const DERIVED_KEYS = [...DERIVED_FORMS.keys()];
 
-/** Base quantity keys actually stored as columns in this grid (axes included). */
-function baseKeysPresent(grid: Grid): string[] {
-  const out: string[] = [];
-  for (const key of grid.quantities.keys()) {
-    if (BASE_KEYS.has(key)) out.push(key);
-  }
-  return out;
-}
+/** The base quantities that a read of this grid gives (axes included). */
+const baseKeysPresent = (grid: Grid): string[] =>
+  quantitiesOf(grid).filter((key) => BASE_KEYS.has(key));
 
 /**
  * The first free name of a derived definition that `has` cannot resolve, a derived name counting
