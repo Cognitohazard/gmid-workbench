@@ -157,7 +157,7 @@
     typedOutside,
     sheetFile,
   } from '@gmid/mostab-core';
-  import { markedNoiseLabel } from './approx';
+  import { APPROX, markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
   import { tick, untrack, type ComponentProps } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -506,10 +506,14 @@
       unchosenTypes.some((m) => m.blocks.includes(location))
     );
   };
-  /** Whether a warning sits with the notes and not in the banner: the verdict or the load prompt
-   *  tells it, or it says how much waits on a finding. */
+  /** Whether a warning sits with the notes and not in the banner: the verdict, the load prompt or the
+   *  mark ≈ of a value tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' || w.rule === 'sheet-find' || toldFindings.has(w) || isPrompted(w);
+    w.rule === 'sheet-follow-on' ||
+    w.rule === 'sheet-find' ||
+    (w.rule === 'sheet-node-capacitance' && values.marksAll(w.symbol ?? '')) ||
+    toldFindings.has(w) ||
+    isPrompted(w);
   const restatedWarnings = $derived(
     allWarn.filter(isRestated).map((w) => explainRef(namingRangeEnds(w.message, endNames))),
   );
@@ -898,6 +902,13 @@
   /** A check of this sheet at one point of a run. */
   const checkAt = (at: ErrorPoint, id: string): CheckResult | undefined =>
     checkAtPoint(runs, at, id);
+  /** The value that a requirement of this sheet limits, at a point. It is marked ≈ where it rests on a
+   *  lesser form. */
+  const limitedText = (id: string, v: number, at: ErrorPoint): string => {
+    const lhs = cfg.checks.find((c) => c.id === id)?.lhs;
+    const isLesser = lhs !== undefined && values.isLesser(lhs, at.key);
+    return (isLesser ? APPROX : '') + checkSideText(rr.doc, id, v);
+  };
   type MarkedLine = readonly (Segment & { readonly mark?: Mark; readonly about?: string })[];
   /** A line that quotes a check of this sheet at a point, with the marks of its value and of its
    *  limit after each. A line that quotes them in other words stays as it is. */
@@ -909,21 +920,26 @@
     const label = checkLabelOf(rr.doc, check.id);
     const out: (Segment & { mark?: Mark; about?: string })[] = l.slice(0, k + 1);
     let rest = l.slice(k + 1);
-    for (const [v, mark, about] of [
-      [check.lhsValue, marks.lhs, label],
-      [check.rhsValue, marks.rhs, `the limit of ${label}`],
+    const [value, limit] = [check.lhsValue, check.rhsValue].map((v) =>
+      checkSideText(rr.doc, check.id, v),
+    );
+    for (const [text, shown, mark, about] of [
+      [value, limitedText(check.id, check.lhsValue, point!), marks.lhs, label],
+      [limit, limit, marks.rhs, `the limit of ${label}`],
     ] as const) {
-      const text = checkSideText(rr.doc, check.id, v);
       const i = rest.findIndex((s) => s.kind === 'text' && s.text.includes(text));
       if (i < 0) return l;
-      const end = rest[i].text.indexOf(text) + text.length;
+      const start = rest[i].text.indexOf(text);
       out.push(...rest.slice(0, i), {
         kind: 'text',
-        text: rest[i].text.slice(0, end),
+        text: rest[i].text.slice(0, start) + shown,
         mark,
         about,
       });
-      rest = [{ kind: 'text', text: rest[i].text.slice(end) }, ...rest.slice(i + 1)];
+      rest = [
+        { kind: 'text', text: rest[i].text.slice(start + text.length) },
+        ...rest.slice(i + 1),
+      ];
     }
     return [...out, ...rest];
   };
@@ -4267,7 +4283,7 @@
   {@const id = keyOf(m.ref)}
   {@const label = checkLabelOf(rr.doc, id)}
   {@render lineName(id, label)}
-  {#if m.fails}{checkSideText(rr.doc, id, m.fails.lhs)}<ErrorMark
+  {#if m.fails}{limitedText(id, m.fails.lhs, m.at)}<ErrorMark
       mark={marks.lhs}
       about={label}
     />{` / ${checkSideText(rr.doc, id, m.fails.rhs)}`}<ErrorMark

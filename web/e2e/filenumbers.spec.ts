@@ -271,3 +271,113 @@ test('a requirement that fails at another condition shows its value there', asyn
   await sweep.getByRole('combobox').first().selectOption({ label: 'gm/ID of M1' });
   await expect(sweep).toContainText('for gm/ID of M1 from', { timeout: 60_000 });
 });
+
+/** The OTA with an equation that reads the capacitance of its mirror node, and a requirement on it. */
+const withPole = (min = 1e9) =>
+  whole({
+    equations: [...whole().equations, { name: 'p_mir', expr: 'M3.gm/(2*pi*C(net1))', unit: 'Hz' }],
+    checks: [
+      ...whole().checks,
+      { id: 'pole', label: 'p_mir', kind: 'critical', lhs: 'p_mir', op: '>=', rhs: min },
+    ],
+  });
+/** Tables without a CDG. Their transistor is 0.5 µm wide. */
+const withDrain = () => [N, P].map((name) => table(name, withColumn('CDD', 4e-16)));
+/** The name of the capacitance in the equation, and the list that it opens. */
+const capacitance = (page: Page, { row }: Opened) => ({
+  name: row('equations.3').getByRole('button', { name: 'C(net1)' }),
+  list: page.getByRole('group', { name: 'parts of C(net1)' }),
+});
+
+test('the capacitance of a node opens the list of its parts, the largest first', async ({
+  page,
+}) => {
+  const opened = await open(page, withPole(), withDrain());
+  const { row } = opened;
+  const { name, list } = capacitance(page, opened);
+  await expect(row('equations.3').locator('.number')).toHaveText(/^≈ [\d.]+\sGHz$/);
+  await expect(row('equations.1').locator('.number')).not.toContainText('≈');
+
+  // The pointer opens the list, can go onto it, and closes it when it leaves.
+  await name.hover();
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('row')).toHaveText([
+    /^C\(net1\) other nodes at AC ground\s*≈ 3\.520\sfF$/,
+    /^M3\s*gate, drain.*≈ 1\.484\sfF$/,
+    /^M4\s*gate\s*Cgg\s*1\.427\sfF$/,
+    /^M1\s*drain\s*Cdd\s*0\.6102\sfF$/,
+  ]);
+  await expect(list).toContainText('≈ The table has no Cdg. Cgd stands in its place.');
+  await list.getByText('gate, drain').hover();
+  await page.waitForTimeout(300);
+  await expect(list).toBeVisible();
+  await row('equations.0').hover();
+  await expect(list).toBeHidden();
+
+  // A click keeps it open. A press on the list leaves it, and a press elsewhere closes it.
+  await name.click();
+  await row('equations.0').hover();
+  await page.waitForTimeout(300);
+  await list.getByText('gate, drain').click();
+  await expect(list).toBeVisible();
+  await row('equations.0').locator('.number').click();
+  await expect(list).toBeHidden();
+  await expect(row('equations.3').getByRole('combobox')).toHaveCount(0);
+
+  // The keyboard: the focus opens it, and Escape closes it.
+  await row('equations.3').getByRole('button', { name: 'change p_mir' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(name).toBeFocused();
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
+  await page.keyboard.press('Enter');
+  await expect(list).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(list).toBeHidden();
+
+  // A click elsewhere on the equation opens its text.
+  await row('equations.3').getByText('π').click();
+  await expect(row('equations.3').getByRole('combobox')).toHaveValue(
+    'p_mir = M3.gm/(2*pi*C(net1))',
+  );
+});
+
+test('a value that rests on a lesser form has its mark wherever it shows', async ({ page }) => {
+  const { line, row, panel } = await open(page, withPole(5e9), withDrain());
+  await expect(line).toContainText(/p_mir ≈ 3\.424\sGHz \/ 5\sGHz/);
+  await expect(row('checks.2')).toContainText(/≈ 3\.424\sGHz/);
+  // The mark tells it, so the warning stands with the notes and not with the others.
+  await expect(panel.locator('[data-warnings]')).toContainText('narrower than one finger');
+  await expect(panel.locator('[data-warnings]')).not.toContainText('cdg');
+  await sheetTab(panel, 'details');
+  await panel.locator('[data-range-notes] summary').click();
+  await expect(panel.locator('[data-range-notes]')).toContainText('cdg is read as cgd');
+});
+
+test('a capacitance without a number opens no list, and the value says which column lacks', async ({
+  page,
+}) => {
+  const opened = await open(page, withPole());
+  const { row } = opened;
+  await expect(row('equations.3').getByRole('img')).toHaveAttribute('title', /no column for cdd/);
+  await expect(row('equations.3')).toContainText('C(net1)');
+  await expect(capacitance(page, opened).name).toHaveCount(0);
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 400, height: 800 }, hasTouch: true });
+
+  test('a tap opens the list of a capacitance inside the screen', async ({ page }) => {
+    const opened = await open(page, withPole(), withDrain());
+    const { name, list } = capacitance(page, opened);
+    await name.tap();
+    await expect(list).toBeVisible();
+    const { x, width } = (await list.boundingBox())!;
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x + width).toBeLessThanOrEqual(400);
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await name.tap();
+    await expect(list).toBeHidden();
+  });
+});

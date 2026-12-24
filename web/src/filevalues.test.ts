@@ -1,10 +1,14 @@
 // The numbers of a calculated sheet file as the Design tab shows them: a five-transistor OTA and a
 // common-source stage on the demo table, complete or with something missing.
 
+import type { sheetFile } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
+import { withColumns } from '../../src/demo';
 import { amplifier } from '../../src/sheet/file/file.fixtures';
-import { ota, shown, withSpaces, words, wired } from './filevalues.fixtures';
+import { ota, shown, table, withSpaces, words, wired } from './filevalues.fixtures';
 import { htmlPlain } from './labels';
+
+type FileSheet = sheetFile.FileSheet;
 
 /** A requirement in one line: its mark, its value and its margin, then its worst point. */
 const requirement = ({ rows, values }: ReturnType<typeof shown>, of: string): string => {
@@ -151,6 +155,156 @@ describe('the numbers of a calculated sheet file', () => {
     expect(rows.toCorrect).toEqual([]);
     expect([...rows.unitNotes]).toEqual([['equations.2', 'V plus A.']]);
     expect(words(valueFor('mixed'))).toMatchInlineSnapshot(`"1.179"`);
+  });
+});
+
+describe('the list of the parts of the capacitance of a node', () => {
+  const file = ota({
+    elements: [{ name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 'CL', testbench: true }],
+    equations: [
+      { name: 'p_mir', expr: 'M3.gm/(2*pi*C(x))' },
+      { name: 'GBW', expr: 'M1.gm/(2*pi*C(out))' },
+      { name: 'ratio', expr: 'p_mir/GBW' },
+    ],
+    checks: [],
+  });
+  const W = table.meta.W as number;
+  const drain = { cdd: 1e-9 * W, cgd: 3e-10 * W };
+  const plain = (html: string): string => withSpaces(htmlPlain(html));
+  const listed = ({ values }: ReturnType<typeof shown>, name: string): string[] | undefined => {
+    const list = values.listOf(name);
+    return (
+      list && [
+        [list.nameHtml, list.wordsHtml, list.totalHtml].map(plain).join(' | '),
+        ...list.rows.map((cells) => cells.map(plain).join(' | ')),
+        ...list.notes.map(plain),
+      ]
+    );
+  };
+
+  it('has each transistor and capacitor on the node, the largest first', () => {
+    const now = shown(file, withColumns(table, { ...drain, cdg: 2e-10 * W }));
+    expect(listed(now, 'C(x)')).toMatchInlineSnapshot(`
+      [
+        "C(x) | other nodes at AC ground | 24.98 fF",
+        "M3 | gate, drain | Cgg+Cdd−Cgd−Cdg | 11.98 fF",
+        "M4 | gate | Cgg | 11.41 fF",
+        "M1 | drain | Cdd | 1.587 fF",
+      ]
+    `);
+    expect(listed(now, 'C(out)')).toMatchInlineSnapshot(`
+      [
+        "C(out) | other nodes at AC ground | 1.003 pF",
+        "CL |  |  | 1.000 pF",
+        "M2 | drain | Cdd | 1.587 fF",
+        "M4 | drain | Cdd | 1.141 fF",
+      ]
+    `);
+    expect(words(now.values.valueFor('p_mir'))).toMatchInlineSnapshot(`"637.2 MHz"`);
+  });
+
+  it('marks the numbers that rest on a lesser form, and says what stands in its place', () => {
+    const now = shown(file, withColumns(table, drain));
+    expect(listed(now, 'C(x)')).toMatchInlineSnapshot(`
+      [
+        "C(x) | other nodes at AC ground | ≈ 24.86 fF",
+        "M3 | gate, drain | Cgg+Cdd−2Cgd | ≈ 11.87 fF",
+        "M4 | gate | Cgg | 11.41 fF",
+        "M1 | drain | Cdd | 1.587 fF",
+        "≈ The table has no Cdg. Cgd stands in its place.",
+      ]
+    `);
+    // The value of the equation that reads the node has the mark. What follows from it has none.
+    expect(['C(x)', 'p_mir', 'GBW', 'ratio'].map((n) => words(now.values.valueFor(n))))
+      .toMatchInlineSnapshot(`
+      [
+        "≈ 24.86 fF",
+        "≈ 640.1 MHz",
+        "23.81 MHz",
+        "26.88",
+      ]
+    `);
+  });
+
+  it('has its mark at a requirement too, and a warning about it is told there', () => {
+    const lacking = withColumns(table, drain);
+    const limit = (id: string, lhs: string, op: string, rhs: number) => ({
+      ...{ id, kind: 'critical', lhs, op, rhs },
+    });
+    const now = shown(
+      {
+        ...file,
+        checks: [
+          limit('pole', 'p_mir', '>=', 1e9),
+          limit('node', 'C(x)', '<=', 1e-13),
+          limit('ratio', 'ratio', '>=', 3),
+        ],
+      } as FileSheet,
+      lacking,
+    );
+    expect(['p_mir', 'C(x)', 'ratio'].map((of) => requirement(now, of))).toMatchInlineSnapshot(`
+      [
+        "fail ≈ 640.1 MHz −36 %",
+        "pass ≈ 24.86 fF +75 %",
+        "pass 26.88 +796 %",
+      ]
+    `);
+    const { device } = table.id;
+    expect(now.values.marksAll(device)).toBe(true);
+    // Only a transistor reads this one, so no number on the screen has the mark.
+    const reader = {
+      ...wired('MD', 'p', 'vdd inp vdd vdd'),
+      L: 1e-6,
+      W: '1e8*C(x)',
+      region: 'none',
+    };
+    const transistors = [...file.transistors!, reader];
+    const hidden = shown({ ...file, transistors, equations: [] } as FileSheet, lacking);
+    expect(hidden.values.marksAll(device)).toBe(false);
+  });
+
+  it('is absent where the capacitance has no number, and where a name is no capacitance', () => {
+    const now = shown(file);
+    expect(listed(now, 'C(x)')).toBeUndefined();
+    expect(words(now.values.valueFor('p_mir'))).toMatchInlineSnapshot(
+      `"not calculated, because the table of transistor M1 holds no column for cdd"`,
+    );
+    expect(listed(now, 'V(x)')).toBeUndefined();
+    expect(listed(now, 'p_mir')).toBeUndefined();
+  });
+
+  it('says that the sum leaves out what no column gives', () => {
+    const capacitor = (name: string, nodes: string) => ({
+      ...wired(name, 'p', nodes),
+      ...{ L: 1e-6, W: 1e-6, region: 'none' },
+    });
+    const now = shown(
+      {
+        ...file,
+        transistors: [
+          ...file.transistors!,
+          capacitor('MC', 'x gnd x vdd'),
+          capacitor('MD', 'vdd inp vdd vdd'),
+        ],
+        equations: [
+          { name: 'at_x', expr: 'C(x)' },
+          { name: 'at_vdd', expr: 'C(vdd)' },
+        ],
+      } as FileSheet,
+      withColumns(table, { ...drain, cdg: 2e-10 * W, css: 1e-9 * W }),
+    );
+    expect(listed(now, 'C(x)')).toMatchInlineSnapshot(`
+      [
+        "C(x) | other nodes at AC ground | ≈ 26.98 fF",
+        "M3 | gate, drain | Cgg+Cdd−Cgd−Cdg | 11.98 fF",
+        "M4 | gate | Cgg | 11.41 fF",
+        "MC | drain, source | Cdd+Css | ≈ 2.000 fF",
+        "M1 | drain | Cdd | 1.587 fF",
+        "≈ The table has no Cds. The sum leaves it out.",
+        "≈ The table has no Csd. The sum leaves it out.",
+      ]
+    `);
+    expect(listed(now, 'C(vdd)')).toMatchInlineSnapshot(`undefined`);
   });
 });
 

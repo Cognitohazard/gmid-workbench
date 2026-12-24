@@ -415,6 +415,20 @@ math mtd {
 math .cases mtd + mtd {
   padding-left: 1em;
 }
+/* A name that opens the list of what adds up to it. */
+.eqn .opens {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.eqn .opens[aria-expanded='true'] {
+  background: var(--accent-tint);
+}
 /* Text that is no expression, as typed. */
 .eqn code {
   overflow-wrap: anywhere;

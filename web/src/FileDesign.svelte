@@ -580,6 +580,7 @@
         {below}
         {valueFor}
         numberFor={values.numberFor}
+        listOf={values.listOf}
         onChange={make}
       />
     </section>
