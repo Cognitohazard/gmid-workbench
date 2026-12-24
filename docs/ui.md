@@ -573,6 +573,57 @@ Four tabs divide the rest of the panel:
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
 
+### The Design tab of a sheet with a circuit
+
+A sheet in format version 3 holds its circuit, so its Design tab has one row for each part
+(`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
+equations. The right column has these groups:
+
+- `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
+  Transistors that take their sizes from one another stand together, under `matched pair`,
+  `current mirror` or the like. A row then says `as M1` in place of a field. `untie` gives each of them
+  a length and a size of its own.
+- `Outside the circuit` has the supply, the inputs, the bias currents and the loads. The word for each
+  one follows from its connections (`outsideWords` in `src/sheet/file/outside.ts`), and you can type
+  another. `design point` is the value at which the design is sized, and `must work over` is its
+  operating range.
+- `Nodes` has the voltage of each node, and `Components` has the parts of the circuit itself.
+
+A name opens the form with the connections of its part. Undo takes back each change of the sheet.
+
+A field has one of three states, and one function decides it for every group (`stateOf` in
+`filerows.ts`):
+
+- A typed number or expression stands in a field with an edge.
+- An empty field that the design needs has a dashed blue edge. It is left to set.
+- `find` leaves the value to the tool. It stands on the sunk ground with no edge, and a typed number
+  takes its place. A current, a ratio, a resistance or a capacitance also gets the fields `between …
+  and …`, which are left to set while they are empty. If something else sets the value, that
+  stands under it, for example `V(out) sets it`.
+
+Blue means only what is left to set. A field that you opened yourself and that the design can do without
+is plain. An empty supply that no result needs says `no result needs it`.
+
+The line under the title counts what is left to set and names it, for example `7 left to set: gm/ID of
+M0, M1`. It also counts what is to correct. With more than seven names it gives the first five, and `3
+more` shows the rest. A name leads to its field and puts the cursor there.
+
+A list opens under an empty field after a click in it, or on its name in the line. The first line
+says that nothing sets the value, or what gives it already. Then come one voltage and one current that
+you can type instead, and `find`. An entry writes `find` into the empty field, and the cursor goes to
+the field of that entry. Escape takes both back. Up, Down and Enter work as in the list of a typed
+expression, and a typed character closes the list.
+
+A statement that is one too many has a red field and a message under its row, for example `KCL already
+gives V(out).` The message stands at the value that you typed last. One button clears that value, and
+a second one gives up another value in its place, such as `find V(vinn)`. The list of what sets a
+transistor keeps a quantity that the sheet gives already, with the same reason.
+
+A number that is not calculated is a hatch, and its text for a screen reader says what it waits for.
+
+Below a panel width of 64 rem, the groups stand in one column: the requirements, the right column, and
+then the equations. In a narrow group, the numbers of a transistor stand under its fields.
+
 ### A length found from the requirements
 
 You can give a channel length to a search. It finds the length nearest the end that you prefer at
@@ -1419,6 +1470,9 @@ place of a source, because a source there would fight the circuit. The file hold
 each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
 the sheet, with the extension `.sp`.
+
+`Empty sheet` in the menu of the sheets starts a sheet with a circuit from nothing. You add its
+transistors and components one by one.
 
 An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
 empty bench, an empty tab, the Sheets view and the Picker view use it. The empty bench is the app

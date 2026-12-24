@@ -160,6 +160,13 @@ class Fields {
   byId(id: string): FieldView | undefined {
     return this.shown.get(id);
   }
+
+  /** The items in the order of their fields on the screen. One without a field comes last. */
+  inOrder(items: readonly Item[]): Item[] {
+    const ids = [...this.shown.keys()];
+    const placeOf = ({ to }: Item): number => (this.shown.has(to) ? ids.indexOf(to) : ids.length);
+    return [...items].sort((a, b) => placeOf(a) - placeOf(b));
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -478,10 +485,12 @@ export function fileRows(
     requirements,
     equations,
     values,
-    left: distinct([
-      ...allMissing.map((place) => itemToSet(file, fields, place)),
-      ...equations.filter((row) => !row.equation).map(lineItem),
-    ]),
+    left: fields.inOrder(
+      distinct([
+        ...allMissing.map((place) => itemToSet(file, fields, place)),
+        ...equations.filter((row) => !row.equation).map(lineItem),
+      ]),
+    ),
     notes: notesOf(file, fields, count, outside, places),
     toCorrect: [
       ...toCorrect,
@@ -928,8 +937,7 @@ function notesOf(
       notes.set(field.id, { says: 'no result needs it' });
   for (const { at: place, setBy } of found) {
     const { to } = itemOf(file, fields, place);
-    const by = setBy && itemOf(file, fields, setBy);
-    if (by && by.to !== to) notes.set(to, { by, says: 'sets it' });
+    if (setBy) notes.set(to, { by: itemOf(file, fields, setBy), says: 'sets it' });
   }
   return notes;
 }

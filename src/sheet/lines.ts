@@ -174,6 +174,48 @@ export function membersOf(sheet: LinedSheet): readonly Member[] {
   return members;
 }
 
+const BY_NAME = new Intl.Collator('en', { numeric: true });
+
+/** A list in the order of the names in it, with M2 before M10. */
+const byName = <T>(list: readonly T[], nameOf: (x: T) => string): T[] =>
+  [...list].sort((a, b) => BY_NAME.compare(nameOf(a), nameOf(b)));
+
+const byKey = <T>(map: Readonly<Record<string, T>> | undefined): Record<string, T> | undefined =>
+  isObject(map) ? Object.fromEntries(byName(Object.entries(map), ([key]) => key)) : map;
+
+/** The sheet with every list and every map in the order of the names, and the sheets of its blocks too.
+ *  What reads it gives the same result for every order of the entries in the file. */
+export function inNameOrder(sheet: LinedSheet): LinedSheet {
+  const { ports, toFind, elements, unsupported } = sheet;
+  const transistors = byName(sheet.transistors, (t) => t.name).map((t, at) => {
+    const [first, ...seconds] = Array.isArray(t.nodes) ? (t.nodes as readonly DeviceNodes[]) : [];
+    const nodes = seconds.length
+      ? [first, ...byName(seconds, (on) => JSON.stringify(on))]
+      : t.nodes;
+    return { ...t, nodes, ...(t.at === undefined ? {} : { at }) } as TransistorLine;
+  });
+  const blocks = byName(sheet.blocks, (b) => b.name).map((b, i) => ({
+    ...b,
+    at: transistors.length + i,
+    ports: byKey(b.ports),
+    ...(b.doc ? { doc: inNameOrder(b.doc) } : {}),
+  }));
+  return {
+    ...sheet,
+    params: byName(sheet.params, (p) => p.name),
+    equations: byName(sheet.equations, (e) => e.name),
+    transistors,
+    blocks,
+    ports: ports && byName(ports, String),
+    elements: elements && byName(elements, (e) => e.name),
+    unsupported: unsupported && byName(unsupported, (part) => part.name),
+    levels: byKey(sheet.levels),
+    toFind: toFind && byName(toFind, String),
+    required: byKey(sheet.required),
+    feedback: byKey(sheet.feedback),
+  };
+}
+
 /** The sheet with each member replaced by what `to` gives for it, asked in the file's order: the same
  *  sheet where nothing changes. A transistor gives a transistor, and a block gives a block. */
 export function mapMembers(

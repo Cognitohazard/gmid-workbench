@@ -2187,11 +2187,11 @@ test('design sheet: a format this app does not read is refused at import, and a 
   const future = {
     title: 'From a later build',
     polarity: 'n',
-    formatVersion: 3,
+    formatVersion: 4,
     params: [],
     equations: [],
     checks: [],
-    wires3: { x: 1 },
+    wires4: { x: 1 },
   };
   const load = page.locator('.load input[type=file]');
   const file = (name: string, doc: object) => ({
@@ -2200,7 +2200,7 @@ test('design sheet: a format this app does not read is refused at import, and a 
     buffer: Buffer.from(JSON.stringify(doc)),
   });
   const sentence =
-    'has format version 3. This app reads format version 2 and sheets with no version. Save the ' +
+    'has format version 4. This app reads format version 2 and sheets with no version. Save the ' +
     'sheet in format version 2, or use a version of the app that reads it.';
   await load.setInputFiles(file('future.json', future));
   const refusal = page.locator('.qa.error');
@@ -2239,7 +2239,7 @@ test('design sheet: a format this app does not read is refused at import, and a 
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const stored =
-    'format version 3 is not one this app reads (it reads documents with no format version, and ' +
+    'format version 4 is not one this app reads (it reads documents with no format version, and ' +
     'format version 2)';
   await expect(sp.locator('.shead select.rm option', { hasText: stored })).toHaveCount(1);
   await expect(

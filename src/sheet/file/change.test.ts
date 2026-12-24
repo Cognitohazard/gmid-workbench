@@ -252,14 +252,21 @@ describe('typing a value', () => {
   });
 
   it('refuses the mark where the number is not a choice of the designer', () => {
+    const given = "This value is given, so the tool can't find it. Type a number.";
     const only = 'find stands only as the value of a choice or as the voltage of a node.';
     const file = made(typeRequirement(made(typeValue(two, ['imposed', 'in'], '0.6')), 'A0 >= 40'));
     const equation = made(typeEquation(file, 'A0 = 2*3'));
+    const between: [string, string] = ['x', 'gnd'];
+    const load = { name: 'CL', kind: 'C', between, value: 1e-12, testbench: true } as const;
     for (const change of [
       typeValue(file, ['params', 0, 'value'], 'find'),
       typeValue(file, ['checks', 0, 'rhs'], 'find'),
       typeValue(file, ['required', 'V(out)'], 'find'),
       typeRequirement(file, 'A1 >= find'),
+      typeValue(sheet({ elements: [load] }), ['elements', 0, 'value'], 'find'),
+    ])
+      expect(refused(change)).toBe(given);
+    for (const change of [
       typeEquation(file, 'A1 = 2*find'),
       typeValue(equation, ['equations', 0, 'expr'], 'find'),
     ])
@@ -368,20 +375,21 @@ describe('typing a value', () => {
     expect(made(typeValue(alone, ['params', 1, 'value'], '')).params).toEqual([file.params![0]]);
   });
 
-  it('drops the values that were found when another one is typed', () => {
+  it('keeps the values that were found, and gives them the new names', () => {
+    const found = { for: 'x', values: { gm_id_M1: 13, 'V(in)': 0.6 } };
     const file = sheet({
       params: [{ name: 'gm_id_M1', owner: 'choice', value: 'find', unit: 'S/A' }],
       transistors: [{ ...M1, gm_id: 'gm_id_M1' }],
-      found: { for: 'x', values: { gm_id_M1: 13, 'V(in)': 0.6 } },
+      found,
     });
-    for (const path of [gmId, ['params', 0, 'value']])
-      expect(made(typeValue(file, path, '14'))).toEqual({
-        ...sheet({ transistors: file.transistors }),
-        params: [{ name: 'gm_id_M1', owner: 'choice', value: 14, unit: 'S/A' }],
-      });
-    // They follow a new name.
+    // `for` says that they are of another sheet, so they count again once the number goes.
+    const typed = made(typeValue(file, gmId, '14'));
+    expect(typed.found).toEqual(found);
+    expect(made(typeValue(typed, gmId, 'find'))).toEqual(file);
     const renamed = made(rename(made(rename(file, 'part', 'M1', 'M5')), 'node', 'in', 'vinp'));
     expect(renamed.found!.values).toEqual({ gm_id_M5: 13, 'V(vinp)': 0.6 });
+    // A value that only `found` still names is not read, so it goes with its field.
+    expect(made(typeValue(file, gmId, '')).params).toBeUndefined();
   });
 
   it('takes the headroom as a voltage, and the text of an equation as it is', () => {
