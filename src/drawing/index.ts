@@ -2,9 +2,9 @@
 // ports, rails and names, on one grid. The same circuit always gives the same drawing. Pure; zero DOM.
 
 import type { FlatCircuit } from '../sheet/flat';
-import { circuitToDraw, isTransistor } from './circuit';
-import { keepPlaces, type Kept } from './keep';
-import { layoutsOf, mirrored, type Layout } from './place';
+import { circuitToDraw } from './circuit';
+import { keepPlaces, type Kept, type Placed } from './keep';
+import { layoutsOf, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
@@ -26,6 +26,8 @@ export interface Drawing extends Routed {
 const TRIES = { first: 16, near: 8 } as const;
 /** How many times the lines of the best one are found again, each with the others in place. */
 const AGAIN = 3;
+/** How many times the gaps can grow for the names in them. */
+const WIDER = 3;
 /** What a crossing costs. The parts stand where few lines cross. Once they have their places, a line
  *  may cross others rather than give way to a name, because a jump shows that they do not join. */
 const CROSSING = { places: 12, lines: 6 } as const;
@@ -58,12 +60,19 @@ export function drawCircuit(flat: FlatCircuit, kept: Kept = {}): Drawing {
   for (const l of [first, ...others]) offer(l);
   for (let better = true; better;) better = layouts.near(best, TRIES.near).filter(offer).length > 0;
   // A gate on its other side can make room for the next one to turn as well, so each has up to two tries.
-  const gates = best.parts.map((q) => q.part).filter(isTransistor);
-  for (let i = 0, still = 0; still < gates.length && i < 2 * gates.length; i++)
-    still = offer(mirrored(circuit, best, gates[i % gates.length])) ? 0 : still + 1;
+  const { mirrored } = layouts;
+  for (let i = 0, still = 0; still < mirrored.length && i < 2 * mirrored.length; i++)
+    still = offer(mirrored[i % mirrored.length](best)) ? 0 : still + 1;
 
+  const finish = (l: Placed, keptPorts?: Kept['ports']): Routed =>
+    route({ ...l, ...nodes, crossing: CROSSING.lines, again: AGAIN, under: Infinity, keptPorts })!;
+  // Which nodes show a name is known only now, so a gap grows where one has too little room.
+  let lines = finish(best);
+  for (let i = 0; lines.tight.length && i < WIDER; i++) {
+    best = layouts.wider(best, lines.tight);
+    lines = finish(best);
+  }
   const placed = keepPlaces(best, kept);
-  const keptPorts = kept.ports;
-  const last = { crossing: CROSSING.lines, again: AGAIN, under: Infinity, keptPorts };
-  return { ...placed, ...(route({ ...placed, ...nodes, ...last }) as Routed), undrawn };
+  if (kept.parts || kept.ports) lines = finish(placed, kept.ports);
+  return { ...placed, ...lines, undrawn };
 }

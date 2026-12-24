@@ -16,13 +16,20 @@ import {
   type Order,
   type Prepared,
 } from './order';
+import type { Tight } from './route';
 import { LETTER, REACH, nameBox, type PlacedPart } from './symbols';
 
-/** How wide a gap gets for the names in it. */
+/** How wide a gap gets for names in different rows. Names in one row always have their room. */
 const MOST = 18;
 
 export interface Layout extends Placed {
   readonly order: Order;
+  /** The side of the gate of each part in a column, by the number of the part. */
+  readonly side: readonly (1 | -1)[];
+  /** How much wider than usual each gap is. Gap 0 is on the left of all columns. */
+  readonly room: readonly number[];
+  /** Where the columns of the order stand. */
+  readonly xs: readonly number[];
   /** What the places cost to read beside their lines: an unusual order of the columns, and a
    *  differential pair that is not a mirror image. */
   readonly cost: number;
@@ -48,6 +55,10 @@ interface Lying {
   readonly y: number;
   readonly turned: 1 | -1;
 }
+
+/** How far apart the parts of a run stand: end to end, or as far as their names need. */
+const pitchOf = (run: readonly DrawnPart[]): number =>
+  2 * Math.max(REACH, ...run.map((p) => Math.ceil((p.name.length * LETTER) / 2)));
 
 const yOf = (row: number): number => EDGE + ROW * (row - 1);
 
@@ -102,33 +113,41 @@ function bridgesOf(
 /** What it costs a bridge to lie outside all columns. */
 const OUTSIDE = 4;
 
-/** The places for one order of the columns. */
-function layOut(p: Prepared, order: Order): Layout {
+/** The places for one order of the columns. Each gate is on its usual side and each gap has its usual
+ *  width, unless they are given. */
+function layOut(
+  p: Prepared,
+  { order, side: given, room = [] }: { order: Order } & Partial<Pick<Layout, 'side' | 'room'>>,
+): Layout {
   const { circuit, rows, columns, row } = p;
   const steps = placesOf(p, order);
-  const side = sidesOf(p, steps);
+  const side = given ?? sidesOf(p, steps);
+  const more = (gap: number): number => room[gap] ?? 0;
   const laid = bridgesOf(p, order.length, steps, side);
 
   // Two names in one gap stand side by side, with a bridge between them.
-  const reach = (at: number, s: 1 | -1): number =>
-    Math.max(
-      0,
-      ...columns.flatMap((c, i) =>
-        steps[i] === at ? c.map((q) => reachOf(p, q, side[q], s)) : [],
-      ),
-    );
+  const standing = order.map((_, at) => columns.flatMap((c, i) => (steps[i] === at ? c : [])));
+  const reach = (at: number, s: 1 | -1, inRow?: number): number => {
+    const parts = standing[at].filter((q) => inRow === undefined || row[q] === inRow);
+    return Math.max(0, ...parts.map((q) => reachOf(p, q, side[q], s)));
+  };
   const long = (gap: number): number =>
-    Math.max(0, ...laid.filter((l) => l.gap === gap).map((l) => 2 * REACH * l.run.length));
+    Math.max(0, ...laid.filter((l) => l.gap === gap).map((l) => pitchOf(l.run) * l.run.length));
   const beside = order.map((_, i) => ({ left: reach(i, -1), right: reach(i, 1) }));
   const wide = Array.from({ length: order.length + 1 }, (_, i) => {
     const names = (beside[i - 1]?.right ?? 0) + (beside[i]?.left ?? 0);
     if (long(i)) return Math.ceil(names + long(i) + 1);
-    return i && i < order.length ? Math.ceil(Math.min(MOST, names + 1)) : 0;
+    if (!i || i === order.length) return 0;
+    const inRow = Array.from(
+      { length: rows },
+      (_, r) => reach(i - 1, 1, r + 1) + reach(i, -1, r + 1),
+    );
+    return Math.ceil(Math.max(Math.min(MOST, names + 1), ...inRow.map((n) => n + 1)));
   });
   const xs: number[] = [];
-  let x = MARGIN + (wide[0] ? wide[0] - 2 : 0);
+  let x = MARGIN + (wide[0] ? wide[0] - 2 : 0) + more(0);
   order.forEach((_, i) => {
-    if (i) x += Math.max(COLUMN, wide[i]);
+    if (i) x += Math.max(COLUMN, wide[i]) + more(i);
     xs.push(x);
   });
   const place = (cx: number): number => {
@@ -152,15 +171,18 @@ function layOut(p: Prepared, order: Order): Layout {
       (from + to + (beside[gap - 1]?.right ?? 0) - (beside[gap]?.left ?? 0)) / 2,
     );
     run.forEach((q, i) => {
-      const k = (i - (run.length - 1) / 2) * 2 * REACH * turned;
+      const k = (i - (run.length - 1) / 2) * pitchOf(run) * turned;
       parts.push({ part: q, x: mid + k, y, side: -1, turned });
     });
   }
   const outer = Math.max(x, ...parts.map((q) => q.x));
-  const width = outer + MARGIN + (wide[order.length] ? 2 : 0) + 1;
+  const width = outer + MARGIN + (wide[order.length] ? 2 : 0) + more(order.length) + 1;
   return {
     ...framed(apart([], parts), width, yOf(rows) + EDGE + 1),
     order,
+    side,
+    room,
+    xs,
     cost: unusual(p, steps, order.length) + unevenPairs(circuit, parts),
   };
 }
@@ -171,23 +193,31 @@ export interface Layouts {
   readonly best: (count: number) => Layout[];
   /** Those with the lowest estimates in which one column moves, or two change places. */
   readonly near: (layout: Layout, count: number) => Layout[];
+  /** One for each transistor: the layout with its gate on the other side. */
+  readonly mirrored: ReadonlyArray<(layout: Layout) => Layout>;
+  /** The layout with more room in the gaps where names have too little. */
+  readonly wider: (layout: Layout, tight: readonly Tight[]) => Layout;
 }
 
 export function layoutsOf(circuit: CircuitToDraw): Layouts {
   const p = prepare(circuit);
   const orders = ordersOf(p);
-  const layOutAll = (all: readonly Order[]): Layout[] => all.map((order) => layOut(p, order));
+  const layOutAll = (all: readonly Order[]): Layout[] => all.map((order) => layOut(p, { order }));
   return {
     best: (count) => layOutAll(orders.best(count)),
     near: ({ order }, count) => layOutAll(orders.near(order, count)),
+    mirrored: p.parts.flatMap((part, i) => {
+      const turn = (s: 1 | -1, j: number): 1 | -1 => (j === i ? (-s as 1 | -1) : s);
+      return isTransistor(part) ? [(l) => layOut(p, { ...l, side: l.side.map(turn) })] : [];
+    }),
+    wider: (l, tight) => {
+      const room = Array.from({ length: l.order.length + 1 }, (_, gap) => {
+        const here = tight.filter((t) => l.xs.filter((x) => x <= t.x).length === gap);
+        return (l.room[gap] ?? 0) + Math.max(0, ...here.map((t) => t.by));
+      });
+      return layOut(p, { ...l, room });
+    },
   };
-}
-
-/** The same places with the gate of one part on its other side. */
-export function mirrored(circuit: CircuitToDraw, l: Layout, part: DrawnPart): Layout {
-  const parts = l.parts.map((q) => (q.part === part ? { ...q, side: -q.side as 1 | -1 } : q));
-  const cost = l.cost - unevenPairs(circuit, l.parts) + unevenPairs(circuit, parts);
-  return { ...l, parts, cost };
 }
 
 /** The cost of each differential pair whose two gates look the same way. */
