@@ -651,9 +651,10 @@ export function add<K extends keyof Lists>(
 const OF_ITS_PLACE: ReadonlySet<string> = new Set(['vds', 'vsb']);
 
 /**
- * The sheet without a transistor. The first one that has its size takes over what sizes it: the length,
- * the gm/ID and any other quantity that the removed one states. The other transistors that take a width
- * or a length from the removed one then take it from that one.
+ * The sheet without a transistor. Another one that has its size takes over what sizes it: the length, the
+ * gm/ID and any other quantity that the removed one states. That is the first second placement of it, or
+ * else the first one that is tied to its width and length. The other transistors that take a width or a
+ * length from the removed one then take it from that one.
  *
  * With no such partner, a quantity that is the same as one of the removed transistor keeps what that one
  * states for it, such as the length. Any other statement that reads the removed one goes, so it is open.
@@ -681,14 +682,17 @@ function withoutTransistor(file: FileSheet, index: number): FileSheet {
   };
 
   const all = listOf(next, 'transistors') as Partial<FileSized & FilePlaced>[];
-  const partner = all.findIndex(
+  // A second placement comes first, because it has the region and the headroom of the removed one. If it
+  // followed a tied transistor, it would get those of that one.
+  const second = all.findIndex((t) => t.placed === name);
+  const tied = all.findIndex(
     (t) =>
-      t.placed === name ||
-      (isSame(t.W, 'W') &&
-        (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
-        t.type === type &&
-        t.device === device),
+      isSame(t.W, 'W') &&
+      (isSame(t.L, 'L') || (t.L !== undefined && t.L === gone.L)) &&
+      t.type === type &&
+      t.device === device,
   );
+  const partner = second >= 0 ? second : tied;
   const heir = String(all[partner]?.name);
   const names: NewNames = { part: new Map([[name, heir]]) };
   if (partner >= 0) {

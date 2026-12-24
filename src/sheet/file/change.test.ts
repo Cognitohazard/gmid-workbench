@@ -602,6 +602,21 @@ describe('removing a transistor', () => {
     ]);
   });
 
+  it('gives them to a second placement before one that is tied to its size', () => {
+    const next = withoutM1({
+      transistors: [
+        sized,
+        { ...M3, L: 'M1.L', W: 'M1.W', region: 'triode' },
+        { ...M2, placed: 'M1' },
+      ],
+    });
+    // M2 stays in saturation, as M1 was.
+    expect(next.transistors).toEqual([
+      { ...M3, L: 'M2.L', W: 'M2.W', region: 'triode' },
+      { ...M2, L: 'L_M2', gm_id: 'gm_id_M2' },
+    ]);
+  });
+
   it('leaves the region and the headroom of one that states its own size', () => {
     const next = withoutM1({
       transistors: [
