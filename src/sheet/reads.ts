@@ -45,11 +45,12 @@ export function readersOf(
   return out;
 }
 
-/** The rule of the warning about each kind of noted figure. */
-const RULE: Readonly<Record<NotedFigures, string>> = {
+/** The rule of the warning about each kind of noted figure, and about a lesser form in a node's sum. */
+const RULE: Readonly<Record<NotedFigures | 'node-capacitance', string>> = {
   'gate-capacitance': 'sheet-channel-capacitance',
   'flicker-slope': 'sheet-flicker-slope',
   'gm-slope': 'sheet-gm-slope',
+  'node-capacitance': 'sheet-node-capacitance',
 };
 
 /** A fact about a table, with what reads a figure that rests on it. */
@@ -118,7 +119,7 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
             ? `Load a table with a ${f.missing.join(' or ')} column.`
             : '';
           const said = { note: `table ${table}: ${fallbackMessage(f)}`, fix };
-          say({ rule: 'sheet-node-capacitance', table, said }, lv, readers);
+          say({ rule: RULE['node-capacitance'], table, said }, lv, readers);
         }
     }
   return [...found.values()].map(({ rule, table, said, readers, location }) => ({
