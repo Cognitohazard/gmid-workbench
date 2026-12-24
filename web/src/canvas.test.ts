@@ -45,7 +45,8 @@ const line = (look: CanvasLook | undefined): string =>
         look.value ? words(look.value) : 'no value',
         ...(look.isLeft ? ['blue'] : []),
         ...(look.isOutside ? ['grey'] : []),
-        ...(look.isShort ? ['red'] : []),
+        ...(look.isShort ? ['red number'] : []),
+        ...(look.isWrong ? ['red'] : []),
         look.row ?? 'no row',
       ].join(', ')
     : 'nothing';
@@ -169,19 +170,53 @@ describe('the canvas of a sheet file', () => {
     `);
   });
 
-  it('shows a transistor without enough headroom in red, also where no number is picked', () => {
+  it('shows the number of a transistor without enough headroom in red, also where no number is picked', () => {
     const at = (show: Show) =>
       canvas(withBench({ headroom: { min: 0.4, kind: 'advisory' } }), show).parts.get('M5');
     expect((['headroom', 'id', 'off'] as const).map((s) => line(at(s)))).toMatchInlineSnapshot(`
       [
-        "294 mV, red, transistors.5",
-        "19.67 µA, red, transistors.5",
-        "294 mV, red, transistors.5",
+        "294 mV, red number, transistors.5",
+        "19.67 µA, red number, transistors.5",
+        "294 mV, red number, transistors.5",
       ]
     `);
     expect(at('id')!.notes.map(withSpaces)).toMatchInlineSnapshot(`
       [
         "headroom 294 mV, and it needs 400 mV",
+      ]
+    `);
+  });
+
+  it('shows a part with a value to correct in red, with the message of its row', () => {
+    const { transistors } = withBench();
+    const { parts, nodes } = canvasOf(
+      opened(
+        withBench({
+          imposed: { vdd: 'VDD', inp: 1.1, inn: '2*' },
+          transistors: transistors!.map((t) => (t.name === 'M5' ? { ...t, gm_id: 14 } : t)),
+        }),
+      ),
+    );
+    const looks = { ...Object.fromEntries(parts), ...Object.fromEntries(nodes) };
+    expect(
+      Object.entries(looks)
+        .filter(([, look]) => look.isWrong)
+        .map(([name, look]) => [name, line(look), ...look.notes.map(withSpaces)]),
+    ).toMatchInlineSnapshot(`
+      [
+        [
+          "M5",
+          "not calculated, red, transistors.5",
+          "gm/ID of M6, L of M6 and L of M5 already give gm/ID of M5.",
+          "not calculated",
+        ],
+        [
+          "inn",
+          "not calculated, red, imposed.inn",
+          "Expected expression after *.",
+          "not calculated",
+          "input",
+        ],
       ]
     `);
   });

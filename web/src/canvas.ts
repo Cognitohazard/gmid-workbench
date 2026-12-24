@@ -39,6 +39,8 @@ export interface CanvasLook {
   readonly row?: string;
   /** Whether something of it is left to set. */
   readonly isLeft: boolean;
+  /** Whether something of it is to correct. */
+  readonly isWrong: boolean;
   /** Whether it stands outside the circuit, as a load does. */
   readonly isOutside: boolean;
   /** The number at it. Absent where no number belongs there. */
@@ -180,6 +182,15 @@ export function canvasLooks(
     return { value: typed ?? values.numberFor(view) ?? NOT_CALCULATED };
   };
 
+  /** The messages at the row of a part or a node, each as text. One is empty where its words stand at
+   *  another row. */
+  const mistakesAt = ({ row, fields }: Place): string[] =>
+    [...rows.messages].flatMap(([id, { html }]) =>
+      id === row || id.startsWith(`${row}.`) || fields.some((f) => f?.id === id)
+        ? [htmlPlain(html)]
+        : [],
+    );
+
   const lookOf = (
     place: Place | undefined,
     name: string,
@@ -190,14 +201,17 @@ export function canvasLooks(
     }: Partial<Pick<CanvasLook, 'value' | 'isShort' | 'notes'>>,
   ): CanvasLook => {
     const left = place?.fields.filter((f) => f?.isLeft).map((f) => htmlPlain(f!.labelHtml)) ?? [];
+    const mistakes = place ? mistakesAt(place) : [];
     return {
       row: place?.row,
       isLeft: left.length > 0,
+      isWrong: mistakes.length > 0,
       isOutside: place?.outside?.part !== undefined,
       value,
       isShort,
       name,
       notes: [
+        ...mistakes.filter(Boolean),
         ...(left.length
           ? [`left to set: ${left.join(', ')}`]
           : value && !('html' in value)

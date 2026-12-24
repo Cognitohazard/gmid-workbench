@@ -695,10 +695,11 @@ of the result. `/////` stands for a number that is not calculated.
 **The colours have the same meaning as in the rows:**
 
 - A blue part has something that is left to set.
+- A red part has a value to correct. The pointer on it shows the message of its row.
 - A grey part stands outside the circuit, for example a load. It has the word of its row, such as
   `output capacitor`.
-- A red number tells that the transistor has less headroom than the sheet requires. Without that
-  requirement, it has to be at least 0 V. With `off`, the headroom stands there in red.
+- A red number alone tells that the transistor has less headroom than the sheet requires. Without
+  that requirement, it has to be at least 0 V. With `off`, the headroom stands there in red.
 
 A bias current is no symbol. It stands as the value of its port, for example `IB 5 µA`, and the port
 opens the row of the current. The pointer on a part shows what is left to set, what the number waits

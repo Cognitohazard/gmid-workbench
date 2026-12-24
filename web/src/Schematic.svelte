@@ -3,6 +3,8 @@
   export interface Look {
     /** Blue: something of it is left to set or to answer. */
     readonly isOpen?: boolean;
+    /** Red: something of it is to correct. */
+    readonly isWrong?: boolean;
     /** Grey: it stands outside the circuit. */
     readonly isOutside?: boolean;
     readonly isLit?: boolean;
@@ -110,6 +112,7 @@
   function give(g: SVGGElement, look: Look): void {
     const { value, button } = look;
     g.toggleAttribute('data-is-open', !!look.isOpen);
+    g.toggleAttribute('data-is-wrong', !!look.isWrong);
     g.toggleAttribute('data-is-outside', !!look.isOutside);
     g.toggleAttribute('data-is-lit', !!look.isLit);
     const place = g.querySelector<SVGElement>('[data-value]');
@@ -183,8 +186,12 @@
   .pane :global([data-is-open]) {
     color: var(--accent);
   }
+  .pane :global([data-is-wrong]) {
+    color: var(--fail);
+  }
   /* The small texts are grey by their transparency, and that is too pale in a colour. */
   .pane :global([data-is-open] text),
+  .pane :global([data-is-wrong] text),
   .pane :global([data-is-outside] text),
   .pane :global([data-is-missed]) {
     fill-opacity: 1;

@@ -4,12 +4,10 @@
 // It is data, as the rows are (`filerows.ts`), so a test reads it without a browser.
 
 import {
-  PATH_SEP,
+  askedHeadrooms,
   checkMarginText,
-  coveredBy,
   createEngine,
   formatDisplay,
-  headroomOfRuns,
   leastHeadroomsOf,
   millivoltText,
   noValueText,
@@ -186,22 +184,21 @@ export function fileValues(calculated: CalculatedFile): FileValues {
     return { html: escapeHtml(formatDisplay(v, units.unit, units.displayUnit, false, true)) };
   }
 
-  const headrooms = new Map(headroomOfRuns(runs, key).map((h) => [h.device, h.here?.headroom]));
-  const least = leastByTransistor(counted.lines, treeCheckResults(result));
+  const headrooms = new Map(askedHeadrooms(counted.lines, result).map((h) => [h.device, h]));
 
   function headroomFor(transistor: string): TransistorHeadroom | undefined {
-    if (!headrooms.has(transistor)) return undefined;
-    const headroom = headrooms.get(transistor);
-    if (headroom === undefined) {
+    const asked = headrooms.get(transistor);
+    if (!asked) return undefined;
+    const { here, least, isShort } = asked;
+    if (!here) {
       const [vds, vdsat] = ['vds', 'vdsat'].map((q) => valueFor(`${transistor}.${q}`));
       return {
         value: vds && 'html' in vds ? (vdsat && !('html' in vdsat) ? vdsat : undefined) : vds,
       };
     }
-    const asked = least.get(transistor) ?? 0;
     return {
-      value: { html: escapeHtml(millivoltText(headroom)) },
-      ...(headroom < asked ? { shortOfHtml: escapeHtml(millivoltText(asked)) } : {}),
+      value: { html: escapeHtml(millivoltText(here.headroom)) },
+      ...(isShort ? { shortOfHtml: escapeHtml(millivoltText(least)) } : {}),
     };
   }
 
@@ -294,27 +291,6 @@ export function fileValues(calculated: CalculatedFile): FileValues {
   }
 
   return { valueFor, resultFor, foundFor, numberFor, headroomFor };
-}
-
-/** The least headroom that a sheet and its blocks ask of each transistor, by its path [V]. */
-function leastByTransistor(
-  sheet: CountedFile['lines'],
-  checks: ReadonlyMap<string, CheckResult>,
-  path = '',
-): Map<string, number> {
-  const least = new Map<string, number>();
-  const ask = (transistor: string, v: number): void =>
-    void least.set(transistor, Math.max(v, least.get(transistor) ?? v));
-  for (const h of leastHeadroomsOf(sheet)) {
-    const limit = checks.get(path + h.id)?.rhsValue;
-    if (Number.isFinite(limit))
-      for (const { device } of coveredBy(sheet, h, path)) ask(device, limit!);
-  }
-  for (const { name, doc } of sheet.blocks)
-    if (doc)
-      for (const [transistor, v] of leastByTransistor(doc, checks, path + name + PATH_SEP))
-        ask(transistor, v);
-  return least;
 }
 
 const sentence = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;

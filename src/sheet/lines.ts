@@ -419,6 +419,33 @@ export function coveredBy(
   );
 }
 
+/** A least headroom of a sheet or of a block in it, as the result of the whole sheet has it. */
+export interface PlacedHeadroom extends HeadroomRequirement {
+  /** The blocks down to the sheet that states it. Its limit is in the names of that sheet. */
+  readonly path: readonly string[];
+  /** Its key in the tree of check results (treeCheckResults). */
+  readonly key: string;
+  /** The transistors that it covers, by block path. */
+  readonly devices: readonly string[];
+}
+
+/** The least headrooms of a sheet and of its blocks. */
+export function leastHeadroomsIn(
+  sheet: LinedSheet,
+  path: readonly string[] = [],
+): PlacedHeadroom[] {
+  const prefix = path.map((name) => name + PATH_SEP).join('');
+  return [
+    ...leastHeadroomsOf(sheet).map((h) => ({
+      ...h,
+      path,
+      key: prefix + h.id,
+      devices: coveredBy(sheet, h, prefix).map(({ device }) => device),
+    })),
+    ...sheet.blocks.flatMap((b) => (b.doc ? leastHeadroomsIn(b.doc, [...path, b.name]) : [])),
+  ];
+}
+
 /** Whether a line states its quantities in the names of the sheet that holds it. The line of a small
  *  sheet states them in the names of its entries. */
 export const inNamesOfSheet = (line: TransistorLine): boolean =>
