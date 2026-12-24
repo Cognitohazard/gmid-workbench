@@ -173,6 +173,10 @@ const there = resultAt(sheet, device, corner, () => undefined, undefined, device
 there.values.GBW;
 ```
 
+The verdict of the corner is `there.designPoint.verdict`, which is the verdict of its cell. Do not read
+`there.verdict` for it, because that one uses the words for a whole design. It says `feasible` at a
+corner that is `compliant`.
+
 Take the gm/ID of a transistor there from `there.values`, for example `M1__gm_id`. The gm/ID that you
 typed sized the transistor at the design point, and it is another one at the corner. `resultAt` gives
 nothing where the engine did not calculate the corner, and `pointReason` says why.
