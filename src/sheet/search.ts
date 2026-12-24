@@ -80,7 +80,7 @@ import { evalFinite } from './scalar';
 import { problemAt, unitOfRelation } from './units';
 import { failOn } from './derived';
 import { itemsOf, structureCause, withFindings, withStatements } from './items';
-import { lawIn } from './laws';
+import { lawIn, namesAt } from './laws';
 import { isLine, membersOf, solvedRelation, type LinedSheet, type SolvedStatement } from './lines';
 import { oneWayOf } from './driven';
 import { rangeOf, type Range, type Span } from './span';
@@ -521,7 +521,8 @@ function freeNodeOf(
 ): ProofReason | undefined {
   if (!wiring) return undefined;
   const pass = anyPass(ctx);
-  const flat = flatCircuit(ctx.run.circuit.tree.levels.values());
+  const { levels, top } = ctx.run.circuit.tree;
+  const flat = flatCircuit(levels.values());
   const currentOf = (e: FlatElement): number | undefined => stillValue(pass, componentId(e));
   const [lo, hi] = wiring.range;
   for (const side of ['below', 'above'] as const) {
@@ -538,7 +539,7 @@ function freeNodeOf(
       kind: source.element.kind === 'V' ? ('V' as const) : ('I' as const),
     };
     const what = { ...(by ? { source: by } : {}), ...(part === undefined ? {} : { part }) };
-    return { kind: 'free-node', name: p.name, wire, side, ...what };
+    return { kind: 'free-node', name: p.name, wire: namesAt(top).node(wire), side, ...what };
   }
   return undefined;
 }
@@ -880,7 +881,10 @@ function stageOf(u: Unknown): SearchData['stage'] {
  *  searched, and where each other member of its set stood (`also`, at `ctx.at`). */
 function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): SearchData {
   const unit = unitOfRelation(u.doc, u.lhs, u.rhs);
-  const law = lawIn(ctx.run.circuit.tree, u.doc, u.id);
+  const { tree } = ctx.run.circuit;
+  const law = lawIn(tree, u.path, u.p.name);
+  const { wires } = u.range;
+  const level = tree.levels.get(u.path);
   return {
     path: [],
     unknown: u.p.name,
@@ -893,9 +897,10 @@ function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): 
       field: u.field,
       reads: { lhs: [...namesOf(u.lhs)], rhs: [...namesOf(u.rhs)] },
       ...(unit !== undefined ? { unit } : {}),
-      ...(fixedIn(ctx.run.circuit.tree, u, u.rhs) ? { rhsFixed: true as const } : {}),
+      ...(fixedIn(tree, u, u.rhs) ? { rhsFixed: true as const } : {}),
     },
-    range: u.range,
+    range:
+      wires && level ? { ...u.range, wires: wires.map((w) => namesAt(level).node(w)) } : u.range,
     searched: [u.lo, u.hi],
     stage: stageOf(u),
     ...(ctx.run.asked.circuit ? { circuit: ctx.run.asked.circuit } : {}),

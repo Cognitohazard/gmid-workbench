@@ -4,36 +4,45 @@
 
 import { currentsAt } from './balances';
 import { componentId } from './currents';
-import { REF, type FlatCircuit } from './flat';
+import { prefixAt, REF, wireAt, type FlatCircuit } from './flat';
 import type { Same } from './halves';
-import { isLine, type LinedSheet } from './lines';
+import { isLine } from './lines';
 import type { Law } from './states';
-import { relationsOf, restsOn, type SheetTree } from './structure';
+import { relationsOf, restsOn, type Level, type SheetTree } from './structure';
 import { GROUND, PATH_SEP, PROVIDE_SEP } from './types';
 import { unitOfRelation } from './units';
 import type { VoltageStatement } from './voltages';
 
-type LineLaw = Extract<Law, { kind: 'line' }>;
+export type LineLaw = Extract<Law, { kind: 'line' }>;
 
-/** That two expressions are equal. The lines have `M1__gm` for what the file writes as `M1.gm`. */
-export function lineLaw(left: string, right: string): LineLaw {
+/** That two expressions of the sheet at `path` are equal. The lines have `M1__gm` for what the file
+ *  writes as `M1.gm`. */
+export function lineLaw(left: string, right: string, path: string): LineLaw {
   const [x, y] = [left, right].map((side) => side.replaceAll(PROVIDE_SEP, PATH_SEP));
-  return { kind: 'line', left: x, right: y };
+  return { kind: 'line', left: x, right: y, path };
+}
+
+/** That a quantity of a transistor is what a line of the sheet at `path` says, by its unknown. */
+export function quantityLaw(id: string, right: string, path: string): LineLaw {
+  const name = id.slice('d:'.length);
+  return lineLaw(name.startsWith(path) ? name.slice(path.length) : name, right, path);
 }
 
 const QUANTITY_OF = { gs: 'vgs', ds: 'vds', bs: 'vsb' } as const;
 
 /** What a statement about a voltage says. */
 export function lawOf(s: VoltageStatement): Law {
-  const { a, b, sign, gate, through, terminal, sides, expr } = s;
+  const { a, b, sign, gate, through, terminal, sides, expr, inst } = s;
   const [x, y] = [a, b].map((w) => (w === GROUND || w === REF ? '' : w));
   const nodes = sign === 1 ? ([x, y] as const) : ([y, x] as const);
   if (gate) return { kind: 'gate', part: partOf(`d:${gate.path}vgs`), nodes, sign };
   if (through !== undefined) return { kind: 'drop', part: partOf(through), nodes, sign };
-  if (sides) return lineLaw(...sides);
-  const between = [x, y].flatMap((w) => (w ? [`V(${w})`] : [])).join(' - ');
-  const left = terminal ? `${terminal.path}${QUANTITY_OF[terminal.pair]}` : between;
-  return lineLaw(left, expr?.src ?? '0');
+  if (sides) return lineLaw(...sides, inst);
+  const [right, at] = [expr?.src ?? '0', expr?.at.path ?? ''];
+  if (terminal) return quantityLaw(`d:${terminal.path}${QUANTITY_OF[terminal.pair]}`, right, at);
+  const own = (w: string): string => (expr ? namesAt(expr.at).node(w) : w);
+  const between = [x, y].flatMap((w) => (w ? [`V(${own(w)})`] : [])).join(' - ');
+  return lineLaw(between, right, at);
 }
 
 /** The transistor or the component that an unknown belongs to, by its path from the top sheet. */
@@ -61,26 +70,64 @@ export function balanceLaws(
   });
   return (reads, over) => {
     const parts = [...new Set(reads.filter(isOfPart).map(partOf))];
-    const at = nodes.filter(
+    const found = nodes.filter(
       ({ into }) => into.size === parts.length && parts.every((p) => into.has(p)),
     );
-    if (at.length !== 1) return { kind: 'currents', parts };
-    const [{ node, into, parts: all }] = at;
+    // Where another part takes the place of one, two nodes can have the same currents.
+    const own = found.find((n) => n.parts.every((p) => parts.includes(p)));
+    const at = found.length === 1 ? found[0] : own;
+    if (!at) return { kind: 'currents', parts };
+    const { node, into, parts: all } = at;
     const left = over !== undefined && isOfPart(over) ? into.get(partOf(over)) : undefined;
     return { kind: 'currents', parts: all, node, ...(left && { into: left === 1 }) };
   };
 }
 
-/** What a value of a sheet file has to meet, by its path. `doc` is the sheet that it is in. */
-export function lawIn(tree: SheetTree, doc: LinedSheet, id: string): Law | undefined {
-  const law = tree.lawOf(`p:${id}`);
-  return law?.kind === 'line' ? withUnit(doc, law) : law;
+/** Gives the names of the circuit as the sheet at a level writes them. The flat circuit and its parts are
+ *  named from the sheet at the top. A node that a port of this sheet joins has the name of that port, and
+ *  where it joins several, of the one that the transistor `of` is on. */
+export function namesAt(level: Level): {
+  node(w: string, of?: string): string;
+  part(name: string): string;
+} {
+  const { at, path } = level;
+  const ports = isLine(at) || !Array.isArray(at.ports) ? [] : at.ports;
+  const own = (name: string, before: string): string =>
+    name.startsWith(before) ? name.slice(before.length) : name;
+  const part = (name: string): string => own(name, path);
+  return {
+    node: (w, of) => {
+      const joined = ports.filter((p) => wireAt(level, p) === w);
+      const line = of === undefined ? undefined : level.kids.get(part(of))?.at;
+      const on = Object.values((line && isLine(line) && line.nodes) || {});
+      const port = joined.find((p) => on.includes(p)) ?? joined[0];
+      return port ?? own(w, prefixAt(level)).replaceAll(PROVIDE_SEP, PATH_SEP);
+    },
+    part,
+  };
+}
+
+/** What a value of a sheet file has to meet, by the path of its sheet and its name. */
+export function lawIn(tree: SheetTree, path: string, name: string): Law | undefined {
+  const law = tree.lawOf(`p:${path}${name}`);
+  const level = tree.levels.get(path);
+  if (!law || !level) return undefined;
+  if (law.kind === 'line') return withUnit(tree, law);
+  const { node, part } = namesAt(level);
+  if (law.kind === 'currents')
+    return {
+      ...law,
+      parts: law.parts.map(part),
+      ...(law.node !== undefined && { node: node(law.node) }),
+    };
+  const [high, low] = law.nodes.map((w) => (w ? node(w, law.part) : w));
+  return { ...law, part: part(law.part), nodes: [high, low] };
 }
 
 /** The line that a value of a sheet file follows from, for a message that says what to change: the one
  *  line of `required` behind the value, and else what the value itself has to meet. */
-export function lawBehind(tree: SheetTree, doc: LinedSheet, id: string): Law | undefined {
-  const by = relationsOf(tree.graph).get(`p:${id}`);
+export function lawBehind(tree: SheetTree, path: string, name: string): Law | undefined {
+  const by = relationsOf(tree.graph).get(`p:${path}${name}`);
   const behind = by ? restsOn(tree.graph, by) : new Set();
   const lines = [...tree.levels.values()].flatMap(({ at, path }) =>
     isLine(at)
@@ -88,13 +135,15 @@ export function lawBehind(tree: SheetTree, doc: LinedSheet, id: string): Law | u
       : Object.entries(at.required ?? {}).flatMap((sides) => {
           const reads = sides.flatMap((side) => tree.reads(side, path).ids);
           const isBehind = reads.length > 0 && reads.every((x) => behind.has(x));
-          return isBehind ? [withUnit(at, lineLaw(...sides))] : [];
+          return isBehind ? [withUnit(tree, lineLaw(...sides, path))] : [];
         }),
   );
-  return lines.length === 1 ? lines[0] : lawIn(tree, doc, id);
+  return lines.length === 1 ? lines[0] : lawIn(tree, path, name);
 }
 
-function withUnit(doc: LinedSheet, law: LineLaw): LineLaw {
+function withUnit(tree: SheetTree, law: LineLaw): LineLaw {
+  const doc = tree.levels.get(law.path)?.at;
+  if (!doc || isLine(doc)) return law;
   const inLines = (side: string): string =>
     side.replace(NAMES, (name) => name.replaceAll(PATH_SEP, PROVIDE_SEP));
   const unit = unitOfRelation(doc, inLines(law.left), inLines(law.right));

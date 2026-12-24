@@ -1184,7 +1184,7 @@ export class Report {
       const slack = (end: number, other: number): number =>
         FOUND_AT_END * Math.abs(end || (Number.isFinite(other) ? other : 0));
       if (x >= min - slack(min, max) && x <= max + slack(max, min)) return [];
-      const law = lawBehind(circuit.tree, at, `${path}${p.name}`);
+      const law = lawBehind(circuit.tree, path, p.name);
       const message = outsideRangeText(p, x, p.range, law).map(lineText).join(' ');
       return [{ rule: 'sheet-range', severity: 'warning', message, location: p.name }];
     });

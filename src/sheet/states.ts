@@ -252,7 +252,7 @@ export interface CannotEvaluateData {
 export type RelationField = 'designConstraint' | 'solveFor' | 'hold';
 
 /** What a value that the tool finds has to meet in a sheet file: a law of the circuit or a line of the
- *  file. Nodes and parts have their names in the top sheet, such as `out` and `bias.M1`. */
+ *  file. A result has the names that the sheet of the value uses, such as `out` and `bias.M1`. */
 export type Law =
   /** The voltage from the first node to the second is the V_GS of a transistor, or what a resistor drops. A
    *  node is empty for ground. `sign` is -1 where the relation has the two the other way round. */
@@ -272,10 +272,12 @@ export type Law =
       readonly node?: string;
       readonly into?: boolean;
     }
-  /** Two expressions that a line of the file makes equal, as the file writes them, and their unit where the
-   *  names in them have one. `isRatio` says that the relation has the first one over the second. */
+  /** Two expressions that a line of the file makes equal, as the file writes them, the path of the sheet
+   *  with that line, and their unit where the names in them have one. `isRatio` says that the relation has
+   *  the first one over the second. */
   | {
       readonly kind: 'line';
+      readonly path: string;
       readonly left: string;
       readonly right: string;
       readonly unit?: string;

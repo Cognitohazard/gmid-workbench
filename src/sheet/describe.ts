@@ -837,9 +837,8 @@ export function lawLine(law: Exclude<Law, CurrentLaw>, unknown = ''): Line {
 }
 
 /** What a value has to do to a law, as a verb and its object: "meets KCL at node out". */
-function taskOf(law: Law, d: Pick<SearchData, 'path' | 'unknown'>): { verb: string; what: Line } {
-  if (law.kind !== 'currents')
-    return { verb: 'meet', what: lawLine(law, [...d.path, d.unknown].join(PATH_SEP)) };
+function taskOf(law: Law, d: Pick<SearchData, 'unknown'>): { verb: string; what: Line } {
+  if (law.kind !== 'currents') return { verb: 'meet', what: lawLine(law, d.unknown) };
   if (law.node !== undefined) return { verb: 'meet', what: t`KCL at node ${nm(law.node)}` };
   return law.parts.length > 1
     ? { verb: 'balance', what: currentsOf(law) }
@@ -3064,7 +3063,8 @@ const setterText = (d: OutsideTableData, path: readonly string[]): Line | undefi
       ? t`${nm(d.setBy)} in a parent sheet`
       : inBlock(d.setBy, path.slice(0, path.length - (d.setAbove ?? 0)))
     : d.nodes?.reduce<Line>(
-        (said, w, i) => t`${said}${i ? ' or' : 'the voltage'} of node ${nm(w)}`,
+        (said, w, i) =>
+          t`${said}${i ? ' or' : 'the voltage'} of node ${nm(w.replaceAll(PROVIDE_SEP, PATH_SEP))}`,
         [],
       );
 

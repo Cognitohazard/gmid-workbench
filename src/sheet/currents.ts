@@ -5,6 +5,7 @@
 
 import { nodeRules, type NodeCurrent } from './balances';
 import type { FlatCircuit, FlatElement } from './flat';
+import type { LineLaw } from './laws';
 import { add, constantOf, factorsOf, rankOf, type Poly } from './linear';
 import { ONE, Sums, negative, productOf, times, type Product } from './products';
 import type { Level } from './structure';
@@ -60,9 +61,9 @@ export interface SizedLine {
   readonly id: string;
   readonly W: string;
   readonly density: string;
-  /** Its width as its line states it, as a form and as the line writes it. */
+  /** Its width as its line states it, as a form, and what that line says. */
   readonly width?: Poly;
-  readonly typed?: string;
+  readonly typed?: LineLaw;
   /** What places it: its current over its width where its line states nothing else (`size`), or another
    *  quantity (`point`). A line that leaves this to the circuit is `open`: its nodes place it where they
    *  give its V_GS, and else its size does. */
@@ -86,7 +87,7 @@ interface Known {
 export type Balance =
   | { readonly currents: Poly }
   | { readonly ratio: Product }
-  | { readonly width: { readonly W: string; readonly form: Poly; readonly typed: string } };
+  | { readonly width: { readonly W: string; readonly form: Poly; readonly typed?: LineLaw } };
 
 /** A number between 1 and 2 for each whole number. No sum of them, each with a rational factor, is zero,
  *  because the sines of the whole numbers are linearly independent. Two currents that are not equal
@@ -255,7 +256,7 @@ export class FlowSystem {
           ? [
               {
                 row: this.equal(l.W, l.width, all)[0],
-                own: { width: { W: l.W, form: l.width, typed: l.typed ?? '' } },
+                own: { width: { W: l.W, form: l.width, typed: l.typed } },
               },
             ]
           : [],

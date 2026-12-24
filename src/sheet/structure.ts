@@ -93,7 +93,7 @@ import {
 } from './flat';
 import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
-import { balanceLaws, lineLaw } from './laws';
+import { balanceLaws, lineLaw, quantityLaw } from './laws';
 import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
   chooseGivers,
@@ -1026,7 +1026,7 @@ function table(
     if (stated >= 0) {
       const [{ expr = '', at = '', binds = {}, scalars }] = b.relations.splice(stated, 1);
       const own = nameFor(id, new Set([...Object.keys(binds), ...Object.keys(scalars ?? {})]));
-      const law = lineLaw(id.slice('d:'.length), expr);
+      const law = quantityLaw(id, expr, at);
       if (!widths.has(id))
         b.unmet.push({ lhs: own, rhs: expr, at, binds: { ...binds, [own]: id }, scalars, law });
     }
@@ -1095,7 +1095,10 @@ function netlistOf(b: Builder, shared: Relations | undefined): Netlist | undefin
     const form =
       width === undefined
         ? {}
-        : { width: sym.srcIn(width, widthAt, undefined, false), typed: width };
+        : {
+            width: sym.srcIn(width, widthAt, undefined, false),
+            typed: quantityLaw(W, width, widthAt.path),
+          };
     lines.push({
       id,
       W,
@@ -1184,7 +1187,7 @@ function openOf(
         label,
         expr: { src, at, place: id },
       });
-    } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr) });
+    } else equal.push({ sides: [left, right], form, law: lineLaw(left.expr, right.expr, x.at) });
   }
   const searchOf = (wire: string): Share => {
     const { sheet, name } = shared.nodes.get(wire) ?? { sheet: '', name: wire };

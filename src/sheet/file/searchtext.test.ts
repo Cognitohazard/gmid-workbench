@@ -128,6 +128,76 @@ describe('the reason for a value that is not found', () => {
     ]);
   });
 
+  it('has the names that the sheet of a block uses', () => {
+    const { imposed: _, ...inner } = ota({ ports: ['vdd', 'cmp', 'inp', 'inn', 'vb'] });
+    const ports = { vdd: 'vdd', cmp: 'cm', inp: 'cm', inn: 'cm', vb: 'bias' };
+    const res = run(
+      sheet({
+        imposed: { vdd: 0.9, cm: 0.45, bias: 'find' },
+        blocks: [{ name: 'a', ref: 'ota', ports }],
+        sheets: [{ name: 'ota', sheet: inner }],
+      } as Partial<FileSheet>),
+    );
+    // Three ports are on the node of the gate, and the reason names the one that the gate is on.
+    expect(reasonOf(res)).toEqual([
+      'The tool found no V(tail) that meets V(tail) = V(inp) − V_GS of transistor M1.',
+      expect.stringMatching(
+        /^It is closest at V\(tail\) = 0 V, where M1 needs a V_GS of /,
+      ) as string,
+      'It searched from 0 V to 0.9 V, all that node tail can take.',
+      expect.stringMatching(/, V_DS of transistor M1 is below 0 V, and its table /) as string,
+    ]);
+    const { ports: _ports, imposed: _imposed, ...stage } = loaded(0.45, 1e-3);
+    const lines = reasonOf(
+      run(
+        sheet({
+          imposed: { vdd: 1.8, i: 0.45 },
+          blocks: [{ name: 'a', ref: 'stage', ports: { vdd: 'vdd', in: 'i' } }],
+          sheets: [{ name: 'stage', sheet: { ...stage, ports: ['vdd', 'in'] } }],
+        } as Partial<FileSheet>),
+      ),
+    );
+    expect(lines[0]).toBe('The tool found no V(out) that meets KCL at node out.');
+    expect(lines).toContain('It searched from 0 V to 1.8 V, all that node out can take.');
+    expect(lines).toContain('Change a size or a current at node out.');
+  });
+
+  it('is about a port of a block, or a line of the sheet above it', () => {
+    const { ports: _ports, imposed: _imposed, ...stage } = loaded(0.45, 1e-3);
+    const range = { min: 1e-7, max: 1e-6 };
+    const above = (required: Record<string, number>): SheetResult =>
+      run(
+        sheet({
+          imposed: { vdd: 1.8, i: 0.45 },
+          required,
+          blocks: [{ name: 'a', ref: 'stage', ports: { vdd: 'vdd', in: 'i', out: 'o' } }],
+          sheets: [
+            {
+              name: 'stage',
+              sheet: {
+                ...stage,
+                params: [{ name: 'I_d', owner: 'choice', value: 'find', unit: 'A', range }],
+                ports: ['vdd', 'in', 'out'],
+                provides: ['M1.id'],
+                elements: [{ name: 'I1', kind: 'I', between: ['vdd', 'out'], value: 'I_d' }],
+              },
+            },
+          ],
+        } as Partial<FileSheet>),
+      );
+    expect(reasonOf(above({ 'V(o)': 0.9 }))).toEqual([
+      'The tool found no I_d that meets KCL at node out.',
+      expect.stringMatching(/ times as much current leaves node out as enters it\.$/) as string,
+      'It searched from 0.1 µA to 1 µA, the range of I_d in the sheet.',
+      'Widen the range of I_d.',
+    ]);
+    const [line, closest] = reasonOf(above({ 'a.M1.id*1.5': 2e-5 }));
+    expect(line).toBe('The tool found no V(o) that meets a.M1.id*1.5 = 20 µA.');
+    expect(closest).toMatch(
+      /^It is closest at V\(o\) = 0 V, where a\.M1\.id\*1\.5 is 23\.\d µA\.$/,
+    );
+  });
+
   it('is the limit of the calculations', () => {
     const file = ota({
       required: { 'V(out)': 'V(x)' },

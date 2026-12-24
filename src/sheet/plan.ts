@@ -20,7 +20,7 @@ import {
 } from './currents';
 import { REF, type FlatCircuit } from './flat';
 import type { Forms } from './forms';
-import { lawOf, lineLaw } from './laws';
+import { lawOf, quantityLaw } from './laws';
 import { add, atomPoly, factorsOf, replaced, scale, type Poly } from './linear';
 import { productOf, times, type Product, type Sums } from './products';
 import type { Law } from './states';
@@ -409,7 +409,7 @@ export function chooseGivers(
       lhs: `${own}/(${expr})`,
       rhs: '1',
       binds: { ...rest.binds, [own]: x.width.W },
-      law: { ...lineLaw(x.width.W.slice('d:'.length), x.width.typed), isRatio: true },
+      ...(x.width.typed && { law: { ...x.width.typed, isRatio: true } }),
     };
   };
   const give = (id: string, how: Written): void => {
@@ -528,7 +528,7 @@ export function chooseGivers(
       const { src, at, place } = s.expr;
       const own = atomPoly(terms.get(s.id)!);
       const form = add(own, sym.srcIn(src, at, place, false), -1);
-      const law = lineLaw(s.id.slice('d:'.length), src);
+      const law = quantityLaw(s.id, src, at.path);
       return { s, sides: [plainVoltage(own, ids, namesIn(how))!, how], form, law };
     }),
     ...equal.map((s) => ({ s, ...s })),
