@@ -49,12 +49,14 @@ export type UnresolvedDevice =
   /** The device has tables of several finger widths (`candidates`) and the transistor has none, or the
    *  finger width of the transistor has no value yet. */
   | 'finger-open'
+  /** The same, in a sheet of a format that has no key for a finger width. */
+  | 'several-fingers'
   /** The device has no table of the finger width of the transistor. `candidates` are those it has. */
   | 'finger-not-loaded';
 
-/** The two reasons that are about a finger width. */
+/** The reasons that are about a finger width. */
 export const isFingerProblem = (why: UnresolvedDevice): boolean =>
-  why === 'finger-open' || why === 'finger-not-loaded';
+  why === 'finger-open' || why === 'several-fingers' || why === 'finger-not-loaded';
 
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */

@@ -1815,11 +1815,11 @@
       o.t.table.id.device === here.id.device &&
       pdkOf(o.t.table) === pdkOf(here)
     ) {
-      // What tells it from the table read now: its condition, and its place on the bench where
-      // the two claim the same one.
+      // What tells it from the table read now: its finger width, its condition, and its place on the
+      // bench where the two claim the same one.
       const pdk = pdkOf(here);
       const rest = qaNames[o.i]?.rest ?? '';
-      const own = pdk && rest.startsWith(`${pdk} · `) ? rest.slice(pdk.length + 3) : rest;
+      const own = pdk ? rest.replace(`${pdk} · `, '') : rest;
       return `${own}: ${qaCountText(o.t.warnings)}`;
     }
     return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;

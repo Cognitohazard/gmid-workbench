@@ -19,16 +19,17 @@ export const isSameFinger = (a: number, b: number): boolean =>
 /** A finger width as a reader sees it. */
 export const fingerText = (width: number): string => formatQuantity(width, 'm');
 
-/** The name of a device whose tables of one finger width are meant. It names the width only where the
- *  device has tables of several, the widths in `loaded`. */
+/** The finger width of a table as a part of its name. Empty where its device has tables of one, the widths
+ *  in `loaded`. */
+export const fingerPart = (finger: number | undefined, loaded: readonly number[]): string =>
+  loaded.length > 1 && finger !== undefined ? `${fingerText(finger)}${UNIT_SPACE}finger` : '';
+
+/** The name of a device whose tables of one finger width are meant. */
 export const fingerName = (
   device: string,
   finger: number | undefined,
   loaded: readonly number[],
-): string =>
-  loaded.length > 1 && finger !== undefined
-    ? `${device} · ${fingerText(finger)}${UNIT_SPACE}finger`
-    : device;
+): string => [device, fingerPart(finger, loaded)].filter(Boolean).join(' · ');
 
 /** The width [m] of one finger of the transistor that a table describes: `# finger_width:` where the
  *  header has it, else `# W:`. A table of a transistor with several fingers states both. Undefined

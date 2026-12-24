@@ -37,14 +37,16 @@ const fits = (table: DeviceTable, finger: number | undefined): boolean => {
   return finger === undefined || width === undefined || isSameFinger(width, finger);
 };
 
-/** Why no table is that of a finger width, with the widths that there are. */
+/** Why no table is that of a finger width, with the widths that there are. `hasKey` says whether the
+ *  format of the sheet has a key for a finger width. */
 export const fingerProblem = (
   finger: number | undefined,
   loaded: readonly number[],
+  hasKey: boolean,
 ): Pick<NonNullable<NotReadData['device']>, 'problem' | 'candidates' | 'finger'> => ({
   candidates: loaded.map(fingerText),
   ...(finger === undefined || Number.isNaN(finger)
-    ? { problem: 'finger-open' }
+    ? { problem: hasKey ? 'finger-open' : 'several-fingers' }
     : { problem: 'finger-not-loaded', finger }),
 });
 
@@ -99,16 +101,21 @@ export function deviceFor(
     device === undefined
       ? (resolve?.own?.name ?? around.table?.id.device ?? '')
       : (resolve?.nameOf?.(device) ?? device);
-  const without: NonNullable<NotReadData['device']> = {
-    binding: device ?? '',
-    ...(isFingerProblem(why)
-      ? { name, ...fingerProblem(finger, loaded) }
-      : { name: fingerName(name, finger, loaded), problem: why }),
-  };
+  if (!isFingerProblem(why))
+    return {
+      device,
+      without: {
+        binding: device ?? '',
+        name: fingerName(name, finger, loaded),
+        problem: why,
+      },
+    };
   // Each transistor in a block states its own finger width where the block states none, so only
   // they are without a table.
-  if (isFingerProblem(why) && !transistorOf(member)) return { device };
-  return { device, without };
+  const line = transistorOf(member);
+  if (!line) return { device };
+  const problem = fingerProblem(finger, loaded, inNamesOfSheet(line));
+  return { device, without: { binding: device ?? '', name, ...problem } };
 }
 
 /** The tables of a device that a sheet asks for, those of one finger width. */

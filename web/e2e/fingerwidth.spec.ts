@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { generateDemoDevice, toMostabCsv } from '../../src/demo/index';
 import {
   addSheet,
@@ -42,8 +42,16 @@ const tables = (W: number, device = 'nmos_demo') =>
     return { name: `${device}-${W}-${corner}.csv`, mimeType: 'text/csv', buffer: Buffer.from(csv) };
   });
 
-async function load(page: Page, W: number, device?: string): Promise<void> {
+/** The import screen of the tables of one finger width. */
+async function openImport(page: Page, W: number, device?: string): Promise<Locator> {
   await page.locator('.load input[type=file]').setInputFiles(tables(W, device));
+  const screen = page.locator('[data-import-screen="new"]');
+  await expect(screen).toBeVisible();
+  return screen;
+}
+
+async function load(page: Page, W: number, device?: string): Promise<void> {
+  await openImport(page, W, device);
   await confirmImport(page);
 }
 
@@ -57,7 +65,16 @@ test('finger widths: a device has an entry for each one, and only then is the wi
   await page.goto('/');
   await load(page, 1e-6);
   await expect(deviceOptions(page)).toHaveText(['nmos_demo · 2 conditions']);
-  await load(page, 4e-6);
+  // The import shows the finger width where it tells the new tables from the loaded ones.
+  const screen = await openImport(page, 4e-6);
+  await expect(screen.locator('[data-finger]')).toHaveText(['4\u00a0µm', '4\u00a0µm']);
+  await page.screenshot({ path: `${SCREENS}/finger-widths-import.png` });
+  await screen.locator('[data-cell="device"]').first().fill('nmos_demo_hv');
+  await screen.locator('[data-cell="device"]').last().fill('nmos_demo_hv');
+  await expect(screen.locator('[data-finger]')).toHaveCount(0);
+  await screen.locator('[data-cell="device"]').first().fill('nmos_demo');
+  await screen.locator('[data-cell="device"]').last().fill('nmos_demo');
+  await confirmImport(page);
   const both = [`${NARROW} · 2 conditions`, `${WIDE} · 2 conditions`];
   await expect(deviceOptions(page)).toHaveText(both);
 
@@ -105,7 +122,16 @@ test('finger widths: a sheet that states none is calculated once one is left', a
   await expect(verdict).toContainText(
     /^\s*Undetermined at tt: this sheet and block ref have no finger width, and nmos_demo has tables for 1\u00a0µm and 4\u00a0µm\./,
   );
-  await expect(verdict).toContainText('or remove the tables of the other widths.');
+  // The app has no field for a finger width, so the message asks for none.
+  await expect(verdict).toContainText('Remove the tables of the other widths.');
+  await expect(verdict).not.toContainText('Type');
+
+  // The picker says once why it searches none of its sheets.
+  await showView(page, 'picker');
+  await page.locator('.picker .go .btn.primary').click();
+  await expect(page.locator('[data-unsearched]')).toHaveText(
+    /^\s*No circuit is searched\.\s+The library sheets have no finger width, and nmos_demo has tables for 1\sµm and 4\sµm\. Remove the tables of one of them\.\s*$/,
+  );
 
   await showView(page, 'viewer');
   for (let i = 0; i < 2; i++) await removeTable(page, WIDE);
@@ -135,4 +161,20 @@ test('finger widths: two devices with two finger widths each fit the header', as
     }
     await page.screenshot({ path: `${SCREENS}/finger-widths-header-${width}.png` });
   }
+});
+
+test('finger widths: a phone shows the finger width of a device with a long name', async ({
+  page,
+}) => {
+  const device = 'sky130_fd_pr__nfet_01v8';
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto('/');
+  await load(page, 1e-6, device);
+  await load(page, 4e-6, device);
+  await selectTable(page, `${device} · 4\u00a0µm\u00a0finger`);
+  const line = page.locator('.drest').first();
+  await expect(line).toContainText('4\u00a0µm\u00a0finger · ');
+  // Nothing of it is cut.
+  expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth || !e.clientWidth)).toBe(true);
+  await page.screenshot({ path: `${SCREENS}/finger-widths-long-400.png` });
 });

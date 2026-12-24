@@ -19,9 +19,12 @@
     conditionTextIn,
     conditionWords,
     deviceProblemText,
+    fingerProblemText,
+    fingerText,
     lineText,
     nm,
     SPEC_FIELDS,
+    t,
     checkLabelOf,
     checkSideText,
     formatQuantity,
@@ -137,6 +140,12 @@
    *  the condition being searched. Reported apart from the verdicts, like a crash, because
    *  "this was not searched" is not one of the three answers a candidate gives. */
   let unsearched = $state.raw<{ path: string; why: string }[]>([]);
+  /** Each reason once, with the sheets that it keeps from the search. */
+  const unsearchedFor = $derived(
+    [...new Set(unsearched.map((u) => u.why))].map(
+      (why) => [why, unsearched.filter((u) => u.why === why).map((u) => u.path)] as const,
+    ),
+  );
   /** Sheets whose evaluation threw — only reachable if the core ever breaks its never-throws
    *  contract. Listed by name so a run that is missing a design type says which one and why,
    *  rather than quietly returning 24 answers to a 25-sheet question. */
@@ -182,6 +191,14 @@
     deviceOf: DeviceLookup,
   ): string | undefined {
     const [issue] = preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues;
+    if (issue?.kind === 'finger-width') {
+      // The same for each library sheet, whichever of its transistors lack a table.
+      const candidates = issue.loaded.map(fingerText);
+      const has = t`The library sheets have`;
+      const [what] = fingerProblemText(nm(issue.device), { candidates, has });
+      const rest = candidates.length > 2 ? 'all but one' : 'one';
+      return `${lineText(what)}. Remove the tables of ${rest} of them.`;
+    }
     return (
       issue &&
       conditionIssueText(issue, key, primaryDevice, undefined, deviceOf.nameOf)
@@ -801,8 +818,13 @@
       The search of {titleAt(c.path)} stopped on an error in the app: “{c.why}”. Search again.
     </p>
   {/each}
-  {#each unsearched as u (u.path)}
-    <p class="fail" data-unsearched={u.path}>{titleAt(u.path)} is not searched. {u.why}</p>
+  {#each unsearchedFor as [why, paths] (why)}
+    <p class="fail" data-unsearched={paths.join(' ')}>
+      {paths.length === total
+        ? 'No circuit is searched.'
+        : `${andList(paths.map(titleAt))} ${paths.length > 1 ? 'are' : 'is'} not searched.`}
+      {why}
+    </p>
   {/each}
   {#if opened}
     <p class="hint" data-opened>{opened} — opened in the Sheets view.</p>

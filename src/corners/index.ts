@@ -67,7 +67,15 @@ export {
   extraScalar,
   type WithConditionResult,
 } from '../condition';
-export { byFinger, fingerName, fingerWidthOf, isSameFinger, type FingerTables } from '../finger';
+export {
+  byFinger,
+  fingerName,
+  fingerPart,
+  fingerText,
+  fingerWidthOf,
+  isSameFinger,
+  type FingerTables,
+} from '../finger';
 import {
   DEFAULT_DIMENSIONS,
   conditionKeyId,
@@ -162,7 +170,7 @@ import { openedSheet } from '../sheet/resolve';
 import { unwalkedReport } from '../sheet/wiring';
 import { evaluateLines, loadedFingers, tableWarnings, whyUnmeasured } from '../sheet/eval';
 import { bindDeclaredPolarity } from '../sheet/polarity';
-import { devicesOf, fingerProblem, tablesAsked, type TablesAsked } from '../sheet/devices';
+import { devicesOf, fingerProblem, tablesAsked } from '../sheet/devices';
 import { fingerChoices, fingerOf, withFingers } from '../sheet/fingers';
 import type { LinedSheet } from '../sheet/lines';
 
@@ -681,7 +689,8 @@ export type ConditionIssueKind =
  *  - `ambiguous-condition`: two or more tables of `device` claim this condition.
  *  - `incompatible-table`: the tables of `device` do not sweep the same axes, so none projects.
  *  - `finger-width`: the tables of `device` are for the finger widths `loaded` [m], and none is for
- *    `finger`; without `finger`, there are several and the blocks state none.
+ *    `finger`; without `finger`, there are several and the blocks state none. `hasNoKey`: the format of
+ *    the sheet has no key for a finger width.
  *  - `invalid-sheet-or-ref`: validation found an error; `on` is the item it is on, in the item list
  *    the declined run carries (ConditionRun.items), the same list and cause the sheet shows.
  *  - `runtime-evaluation`: the run did not complete; `on` is the failed items whose number is not
@@ -718,6 +727,7 @@ export type ConditionIssue =
       readonly device: string;
       readonly finger?: number;
       readonly loaded: readonly number[];
+      readonly hasNoKey?: true;
       readonly block?: string;
       readonly blocks?: readonly string[];
     }
@@ -905,7 +915,7 @@ export function preflightCondition(
   refs?: SheetRefIndex,
 ): ConditionPreflight {
   const sheet = openedSheet(doc, refs).doc;
-  return preflightTables(tablesAsked(withFingers(sheet)), primaryDevice, key, deviceOf);
+  return preflightTables(withFingers(sheet), primaryDevice, key, deviceOf);
 }
 
 /** The tables that a calculation of a sheet at some conditions reads, once each: of each of its devices,
@@ -930,13 +940,14 @@ export function tablesRead(
 }
 
 function preflightTables(
-  asked: readonly TablesAsked[],
+  sheet: LinedSheet,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
 ): ConditionPreflight {
   const issues: ConditionIssue[] = [];
   // Each device is asked once for each finger width, and its issue names every block that asks.
+  const asked = tablesAsked(sheet);
   const [own] = asked;
   let isOwnTold = false;
   let primary: AnyTable | undefined;
@@ -960,7 +971,11 @@ function preflightTables(
     if (!issue && !blocks.length) primary = tableAt(device, key, finger);
     // An open finger width is no problem where every transistor has its own.
     if (!issue || (issue.kind === 'finger-width' && !isRead)) continue;
-    issues.push({ ...issue, ...(blocks.length ? { block: blocks[0], blocks } : {}) });
+    issues.push({
+      ...issue,
+      ...(issue.kind === 'finger-width' && !sheet.fromFile ? { hasNoKey: true } : {}),
+      ...(blocks.length ? { block: blocks[0], blocks } : {}),
+    });
     isOwnTold ||= !blocks.length;
   }
   return { primary, issues };
@@ -1137,8 +1152,7 @@ function runSet(
   ): ConditionRun => {
     const here = prepared.blockers.length
       ? prepared.blockers
-      : preflightTables(tablesAsked(withFingers(prepared.doc)), primaryDevice, key, deviceOf)
-          .issues;
+      : preflightTables(withFingers(prepared.doc), primaryDevice, key, deviceOf).issues;
     return here.length
       ? refused(prepared, key, 'checked', here)
       : refused(prepared, key, 'checked', [issue], pointed);
@@ -1478,7 +1492,7 @@ function runPrepared(
   // their declared channel type (boundForRun).
   const toRun = held?.doc ?? prepared.doc;
   const runDoc = boundForRun(toRun, primaryDevice, deviceOf);
-  const preflight = preflightTables(tablesAsked(runDoc), primaryDevice, key, deviceOf);
+  const preflight = preflightTables(runDoc, primaryDevice, key, deviceOf);
   const { issues } = preflight;
   // A device with no single table here, a block's or the sheet's own, does not stop the design
   // from being sized: the engine sizes the rest, withholds what reads that device, and says so in
@@ -1518,7 +1532,7 @@ function runPrepared(
           ownDevice: {
             name: ownName(),
             ...(own.kind === 'finger-width'
-              ? fingerProblem(own.finger, own.loaded)
+              ? fingerProblem(own.finger, own.loaded, !own.hasNoKey)
               : { problem: unresolvedOf(own) }),
           },
         })
@@ -1620,7 +1634,7 @@ const unresolvedOf = (issue: ConditionIssue): UnresolvedDevice => {
     case 'incompatible-table':
       return 'incompatible';
     case 'finger-width':
-      return fingerProblem(issue.finger, issue.loaded).problem;
+      return fingerProblem(issue.finger, issue.loaded, !issue.hasNoKey).problem;
     default:
       return 'not-at-condition';
   }

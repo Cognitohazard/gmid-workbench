@@ -10,8 +10,10 @@ import { validateDeviceConditions } from '../qa';
 import { sliceGrid } from '../read';
 import { tablesAsked } from '../sheet/devices';
 import { conditionIssueText } from './describe';
-import { lineText } from '../sheet/describe';
+import { lineText, verdictText } from '../sheet/describe';
 import { ota, sizesOf } from '../sheet/file/circuits.fixtures';
+import { REFS, sheet as librarySheet } from '../sheet/library.fixtures';
+import { resolvedSheet } from '../sheet/resolve';
 import { withFingers } from '../sheet/fingers';
 import { readSheet, type FileSheet, type FileTransistor } from '../sheet/file';
 import type { AnyTable, DeviceTable } from '../types';
@@ -19,6 +21,7 @@ import {
   aggregateConditionRuns,
   fingersOf,
   groupDevices,
+  preflightCondition,
   runConditions,
   tableAt,
   tablesRead,
@@ -218,6 +221,24 @@ describe('which table a transistor reads', () => {
     const fix =
       'Type the finger width of the sheet or of each transistor, or remove the tables of the other widths.';
     expect(said(r).filter((line) => line === fix)).toHaveLength(1);
+  });
+
+  it('asks a sheet of a format without a key for a finger width only to remove tables', () => {
+    const doc = resolvedSheet(librarySheet('otas/five-transistor-ota.json'), REFS).doc;
+    const { own, deviceOf } = bench(SEVERAL);
+    const what = 'no finger width, and nch has tables for 1 µm and 4 µm';
+    const fix = 'Remove the tables of the other widths.';
+    const [r] = runConditions(doc, own, [TT], deviceOf, undefined, TT);
+    const text = verdictText(r.result!.verdict!)
+      .map((l) => plain(lineText(l)))
+      .join(' ');
+    expect(text).toContain(what);
+    expect(text).toContain(fix);
+    expect(text).not.toContain('Type');
+    const [issue] = preflightCondition(doc, own, TT, deviceOf).issues;
+    const lines = conditionIssueText(issue, TT).lines.map((l) => plain(lineText(l)));
+    expect(lines[0]).toContain(what);
+    expect(lines.at(-1)).toBe(fix);
   });
 
   it('asks for the tables that the transistors read, each once', () => {

@@ -123,9 +123,13 @@ describe('the finger widths of a device in the header', () => {
   });
 
   it('is in the name of a table only where the tables around it have several', () => {
-    const names = (ts: readonly AnyTable[]) => tableNames(ts).map((n) => plain(n.device));
-    expect(names(two)).toEqual(['nfet · 4 µm finger', 'nfet · 4 µm finger', 'nfet · 1 µm finger']);
-    expect(names(two.slice(0, 2))).toEqual(['nfet', 'nfet']);
+    const names = (ts: readonly AnyTable[]) => tableNames(ts).map((n) => plain(n.rest));
+    expect(names(two)).toEqual([
+      '4 µm finger · fab · tt',
+      '4 µm finger · fab · ss',
+      '1 µm finger · fab · tt',
+    ]);
+    expect(names(two.slice(0, 2))).toEqual(['fab · tt', 'fab · ss']);
   });
 
   it('is still there where the values of its tables cannot be read', () => {

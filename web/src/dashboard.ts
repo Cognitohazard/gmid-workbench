@@ -5,7 +5,7 @@
 import {
   byFinger,
   deviceUidOf,
-  fingerName,
+  fingerPart,
   fingerWidthOf,
   plottableQuantities,
   metaScalars,
@@ -126,20 +126,24 @@ export function reduceForSizing(
  *  widths of the device, it names its own. Human-readable but NOT unique (two metadata-less or
  *  same-corner imports can collide), so it is for DISPLAY only. */
 export function deviceKey(t: AnyTable, among: readonly AnyTable[] = []): string {
-  return [deviceText(t, among), tableConditionText(t)].filter(Boolean).join(' · ');
+  const device = deviceNameOf(t, among, assumed(t, 'device', t.id.device));
+  return [device, tableConditionText(t)].filter(Boolean).join(' · ');
 }
 
 /** The name of the device of a table, with the finger width where the tables `among` it are of
  *  several. */
-export function deviceNameOf(t: AnyTable, among: readonly AnyTable[], name = t.id.device): string {
+export const deviceNameOf = (t: AnyTable, among: readonly AnyTable[], name = t.id.device): string =>
+  [name, fingerOf(t, among)].filter(Boolean).join(' · ');
+
+/** The finger width of a table, where the tables `among` it are of several of its device. */
+function fingerOf(t: AnyTable, among: readonly AnyTable[]): string {
   const uid = deviceUidOf(t);
   const loaded = byFinger(among.filter((o) => deviceUidOf(o) === uid));
-  const widths = loaded.flatMap(({ width }) => width ?? []);
-  return fingerName(name, fingerWidthOf(t), widths);
+  return fingerPart(
+    fingerWidthOf(t),
+    loaded.flatMap(({ width }) => width ?? []),
+  );
 }
-
-const deviceText = (t: AnyTable, among: readonly AnyTable[]): string =>
-  deviceNameOf(t, among, assumed(t, 'device', t.id.device));
 
 /** A table as the QA strip names it: its device, the process it declares (`# pdk:`) and its
  *  condition as a reader reads it — `nmos_demo · demo_a · ss · −40 °C`. A field the file did not
@@ -149,15 +153,16 @@ export function tableName(t: AnyTable): string {
   return [device, rest].filter(Boolean).join(' · ');
 }
 
-/** tableName in two parts: the device, and what follows it (the process and the condition), so a
- *  line too narrow for both can let the device give way and keep what tells the tables apart. */
+/** tableName in two parts: the device, and what follows it (the finger width, the process and the
+ *  condition), so a line too narrow for both can let the device give way and keep what tells the tables
+ *  apart. */
 export function tableNameParts(
   t: AnyTable,
   among: readonly AnyTable[] = [],
 ): { device: string; rest: string } {
   return {
-    device: deviceText(t, among),
-    rest: [pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
+    device: assumed(t, 'device', t.id.device),
+    rest: [fingerOf(t, among), pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
   };
 }
 

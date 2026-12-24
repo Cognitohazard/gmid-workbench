@@ -657,12 +657,11 @@ export function conditionIssueText(
         t`so the engine runs none of its conditions`,
       );
     case 'finger-width': {
-      const { blocks = [], loaded, finger } = issue;
+      const { blocks = [], loaded, finger, hasNoKey } = issue;
       const who = blocks.length ? andLines(blocks.map((b) => [nm(b)])) : t`The sheet`;
-      const [what, fix] = fingerProblemText(nm(issue.device), {
-        ...fingerProblem(finger, loaded),
-        has: t`${who} ${blocks.length > 1 ? 'have' : 'has'}`,
-      });
+      const has = t`${who} ${blocks.length > 1 ? 'have' : 'has'}`;
+      const of = { ...fingerProblem(finger, loaded, !hasNoKey), has };
+      const [what, fix] = fingerProblemText(nm(issue.device), of, !hasNoKey);
       return said([t`${what}.`, t`So the engine did not run this condition.`, fix]);
     }
     case 'no-design':
