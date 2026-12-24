@@ -540,9 +540,12 @@ function foundIn(
   for (const { id, r } of pairs.sort(bestFirst))
     if (!setBy.has(id) && ![...setBy.values()].includes(r))
       setBy.set(id, isOpen(r) ? undefined : r);
+  // A part that is left out for a mistake can be what gives one of these, so nothing is to pick before that
+  // part is corrected. No value follows from a capacitor.
+  const isGiver = ({ leftOut }: FlatUnknown): boolean => !!leftOut && leftOut !== 'capacitor';
   return {
     found: marks.map(({ id, at }) => ({ at, setBy: setBy.get(id)?.at })),
-    choices: picked.length,
+    choices: all.unsupported.some(isGiver) ? 0 : picked.length,
   };
 }
 
