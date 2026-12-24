@@ -458,7 +458,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
     // about, and withheld on what it reads otherwise.
     const about = res.structure?.find((q) => q.relations.includes(e.name));
     calculated.set(e.name, () =>
-      isBelow ||
+      (isBelow && !res.structure?.length) ||
       (sheetWritten?.status === 'failed' &&
         sheetWritten.cause.kind === 'not-determined' &&
         sheetWritten.cause.data.structure)
@@ -914,8 +914,8 @@ function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn
   // A withheld item: what it waits on, resolved in turn, as the parent names it. A chain is
   // followed as far as the list goes, never round a loop.
   if (hit.status === 'withheld' && hit.on[0] && fullName(hit.on[0]) !== name) {
-    // This sheet waits on its own parent, whose items are not in this list.
-    if (ownSheet(hit) && hit.on[0].frame === 'parent') return hit.on[0];
+    // An item of this sheet waits on the sheet around it, whose items are not in this list.
+    if (!hit.path.length && hit.on[0].frame === 'parent') return hit.on[0];
     const {
       frame: _frame,
       inputs: _inputs,
@@ -1142,6 +1142,11 @@ function deviceCause(
           ? { why: 'not-defined', name: undeclared, reason, given }
           : { name: s.given, reason, ...reading.evidence([expression]), given },
     };
+  }
+  if (s?.given !== undefined && s.unread) {
+    const given = { quantity: s.given, expression: '' };
+    const data = { why: 'not-finite', name: s.given, reason, given, notFinite: s.unread } as const;
+    return { kind: 'cannot-evaluate', data };
   }
   return { kind: 'cannot-evaluate', data: { why: 'not-finite', name: 'givens', reason } };
 }

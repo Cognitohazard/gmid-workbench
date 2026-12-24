@@ -766,17 +766,18 @@ describe('an equation that sets nothing', () => {
   it('is found in the sheet of a block and in the sheet around it', () => {
     const { imposed: _, ...inner } = series(POINT);
     const nodes = Object.fromEntries(inner.ports.map((port) => [port, port]));
+    const provides = ['m1.id', 'm2.id'];
     const outer = (required: object, within: object) => ({
       ...circuit({ g1: 0.6 }, []),
       imposed: { vdd: 1.8, g1: 0.6, g2: FIND },
       required,
       blocks: [{ name: 'a', ref: 'inner', ports: nodes }],
-      sheets: [{ name: 'inner', sheet: { ...inner, required: within } }],
+      sheets: [{ name: 'inner', sheet: { ...inner, provides, required: within } }],
     });
     expect(countOf(outer({}, {}))).toEqual(RIGHT);
     expect(countOf(outer({ 'a.m1.id/a.m2.id': 1 }, { 'm1.id/m2.id': 1 })).tooMany).toEqual([
-      ['sheets/inner/sheet/required/m1.id/m2.id'],
       ['required/a.m1.id/a.m2.id'],
+      ['sheets/inner/sheet/required/m1.id/m2.id'],
     ]);
   });
 
@@ -816,6 +817,28 @@ describe('a length that is the length of another transistor', () => {
     const typed = pair(1e-6, 5e-7, { required: { 'm1.L': '2*m2.L' } });
     expect(typed.tooMany.map((all) => all.sort())).toEqual([
       ['required/m1.L', 'transistors/m1/L', 'transistors/m2/L'],
+    ]);
+  });
+});
+
+describe('a statement that reads a name which nothing defines', () => {
+  /** The unknown names of a file with the way to the entry of each, and the rest of its count. */
+  const unread = (file: object): [string, string[]][] => {
+    expect(countOf(file)).toEqual(RIGHT);
+    return counted(file).unread.map(({ at, names }) => [wayIn(file)(at), [...names]]);
+  };
+
+  it('is named with that name, and counts as one that sets its value', () => {
+    const file = (value: string | number) =>
+      circuit({ g1: 0.6 }, [['m1', 'x', 'g1', 'gnd', { W: 1e-6 }]], [['vdd', 'x', value]]);
+    expect(unread(file(1e4))).toEqual([]);
+    expect(unread(file('2*r'))).toEqual([['elements/R1', ['r']]]);
+    expect(unread({ ...file(1e4), imposed: { vdd: 1.8, g1: 'low' } })).toEqual([
+      ['imposed/g1', ['low']],
+    ]);
+    // The circuit gives this voltage already, whatever the name is worth.
+    expect(unread({ ...file(1e4), required: { 'V(x)': 'mid' } })).toEqual([
+      ['required/V(x)', ['mid']],
     ]);
   });
 });

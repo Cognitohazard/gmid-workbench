@@ -5,7 +5,7 @@
 // is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
 import { REF, placedName, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
-import { axisPoly, givenPlace, sourceOf, type Forms } from './forms';
+import { axisPoly, givenPlace, sourceOf, typedOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
 import type { Level } from './structure';
@@ -112,7 +112,6 @@ export function statementsOf(
   };
   for (const dev of flat.devices) {
     const { line, at, name } = dev;
-    const { states } = line;
     const signs = signsAt(dev);
     if (!signs) continue;
     // The nodes alone give a voltage that such a line doesn't state.
@@ -123,7 +122,7 @@ export function statementsOf(
     const drain = line.diode === true ? 'vgs' : 'vds';
     dev.wires.forEach((n, i) => {
       const state = (a: string, pair: TerminalPair, key: string, sign: 1 | -1): void => {
-        const src = states[key]?.written;
+        const src = typedOf(line, key, axis);
         if (isOpen && (pair === 'gs' ? false : src === undefined || line.diode)) return;
         say({
           a,

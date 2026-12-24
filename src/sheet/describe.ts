@@ -1810,6 +1810,7 @@ function structureFix(f: StructureFinding): Line {
     );
   switch (f.why) {
     case 'unresolved':
+      if (!f.relations.length) return t`${defineLine(f.names)}.`;
       return f.column && !f.names.some(splitProvide)
         ? t`${defineLine(f.names)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
         : t`${defineLine(f.names)}, or change ${names(f.relations, 'or')}.`;

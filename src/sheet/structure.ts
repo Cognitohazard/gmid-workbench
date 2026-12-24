@@ -77,7 +77,7 @@ import {
   wireAt,
   type FlatElement,
 } from './flat';
-import { formsOf, givenPlace, signsOf } from './forms';
+import { formsOf, givenPlace, signsOf, typedOf } from './forms';
 import { withOneHalf, type Same } from './halves';
 import { add, factorsOf, rankOf, scale, type Poly } from './linear';
 import {
@@ -779,7 +779,7 @@ const levelOfGiven = (b: Builder, lv: Level, { states }: TransistorLine, k: stri
 
 /** What the line of a transistor writes for a quantity. */
 const typedIn = (b: Builder, lv: Level, line: TransistorLine, k: string): Bound =>
-  b.bound(levelOfGiven(b, lv, line, k), line.states[k]?.written, false);
+  b.bound(levelOfGiven(b, lv, line, k), typedOf(line, k, b.opts.axes?.(lv.path)?.axis), false);
 
 /** What places a transistor on its table. A line that states its current and its width is placed by the
  *  two. One that leaves out what places it is placed by its nodes or, where it states its width, by that
@@ -1061,7 +1061,8 @@ function openOf(
   const equal: EqualStatement[] = [];
   const required = { voltages: [...voltages], currents: [...currents] };
   for (const { id, said, at: place } of shared.statements) {
-    if (place?.list !== 'required' || said?.length !== 2) continue;
+    // A requirement that reads an unknown name says nothing about the circuit.
+    if (place?.list !== 'required' || said?.length !== 2 || shared.unread.has(id)) continue;
     const [x, y] = said.map((s) => ({ ...s, lv: b.levelAt(s.at)! }));
     const [left, right] = [x, y].map((s) => b.bound(s.lv, s.expr, s.post));
     const form = add(...([x, y].map((s) => sym.srcIn(s.expr, s.lv)) as [Poly, Poly]), -1);
@@ -1168,7 +1169,14 @@ function nodes(
     component(componentId(e), b.bound(e.sheet.at, String(e.element.value), true));
   for (const giver of plan.givers.values())
     b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));
-  for (const [id, how] of plan.currents) {
+  // A typed current that the choice leaves without a value waits on itself, or on something with no value.
+  // It stays the current, so the report can say what it waits on.
+  const waiting = netlist.currents.flatMap(({ id, expr: { src, at } }): [string, Written][] =>
+    netlist.open && !plan.currents.has(id) && !chosen.known.by(id)
+      ? [[id, b.bound(at, src, false)]]
+      : [],
+  );
+  for (const [id, how] of [...plan.currents, ...waiting]) {
     const { kind, path, name } = partsOf(id);
     if (kind === 'component') component(id, boundOf(how));
     else {
@@ -1923,6 +1931,17 @@ export class SheetTree {
   nodesRead(expr: string): string[] {
     const parts = this.reads(expr, '').ids.map(partsOf);
     return parts.flatMap(({ kind, name }) => (kind === 'node' ? [name] : []));
+  }
+
+  /** The names in an expression of the level at `path` that nothing defines. An output of a block whose
+   *  sheet is missing is none of them, because that is reported for the block. */
+  undefinedIn(expr: unknown, path: string): string[] {
+    const { members } = this.at(path);
+    return this.reads(expr, path).unplaced.flatMap((full) => {
+      const name = full.slice(path.length);
+      const of = splitProvide(name)?.[0];
+      return members.some((m) => m.name === of && !belowOf(m)) ? [] : [name];
+    });
   }
 
   /** What the expression that a parent sets for a param reads, or undefined for an unknown that no

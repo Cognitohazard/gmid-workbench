@@ -4,7 +4,7 @@
 // quantity again. A trial of a search asks for it only where the trial gives no number and the
 // search has to say why. Pure; zero DOM.
 
-import { namesOf, nodeOfName } from '../expr';
+import { namesOf, nodeOfName, nodeVoltageName } from '../expr';
 import { partsOf, relationsOf, sheetOf, type Level, type SheetTree } from './structure';
 import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
@@ -764,7 +764,7 @@ export class Report {
 
   /** The values that the parent of a level sets for it and that give no number, but where one waits on
    *  the level itself: the level then has a failure of its own. So has a transistor whose own statement
-   *  is wrong, where the sheet states it in its own names. A transistor that is sized needs none of
+   *  is wrong, where the sheet states it in its own names, and not only a value that it reads. A transistor that is sized needs none of
    *  them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
@@ -778,9 +778,16 @@ export class Report {
     const none = parent && member && !settled ? this.noValueIn(parent, member) : [];
     return none.filter(({ reading }) => {
       const from = reading && this.originOfReading(reading);
-      if (!from) return !(isLine(level.at) && inNamesOfSheet(level.at));
+      if (!from)
+        return !(isLine(level.at) && inNamesOfSheet(level.at)) || this.readsNoNumber(reading);
       return from !== ITSELF && !from.level.startsWith(path);
     });
+  }
+
+  /** Whether each name in an expression means something, and one of them gives no number. */
+  private readsNoNumber(reading: Reading | undefined): boolean {
+    if (!reading?.compiled || reading.unplaced.length) return false;
+    return [...reading.cells.values()].some((cell) => this.pass.values[cell] === undefined);
   }
 
   /** A structural problem confined to equations leaves the design standing: it is said here, and each
@@ -856,7 +863,7 @@ export class Report {
     const gate = this.on.gates.levels.get(path);
     const pass: SheetResult = {
       values: { ...valuesAt(this.pass, path) },
-      sizing: this.pass.sized.get(path)?.report,
+      sizing: this.sizingOf(level),
       checks,
       warnings,
       ...(place.members.length ? { blocks } : {}),
@@ -864,10 +871,39 @@ export class Report {
       ...(selectors.length ? { selectors: [...selectors] } : {}),
       ...(solving?.unsearched.size ? { unsearched: Object.fromEntries(solving.unsearched) } : {}),
       ...(gate ? { structure: gate.problems } : {}),
+      ...this.requiredAt(level),
     };
     const out = { pass, at, res: this.withReport(level, at, this.withOutcome(level, pass)) };
     this.levels.set(path, out);
     return out;
+  }
+
+  /** What the entries in `required` of a level come to (SheetResult.required). */
+  private requiredAt(level: CircuitLevel): Pick<SheetResult, 'required'> {
+    const { at, path } = level;
+    if (isLine(at) || !at.required) return {};
+    const values = valuesAt(this.pass, path);
+    const scope = sheetScope(this.pass.of.circuit.tree, level, values);
+    const required = Object.entries(at.required).flatMap(([name, right]) => {
+      const [a, b] = [name, right].map((x) => evalScalar(x, values, scope, () => {}, name) ?? NaN);
+      const difference = a - b;
+      return Number.isFinite(difference) ? [{ name, value: a, required: b, difference }] : [];
+    });
+    return { required };
+  }
+
+  /** The sizing of the transistor of a level, with what leaves a quantity from the circuit without a
+   *  number (SizingReport.unread). */
+  private sizingOf({ path, line }: CircuitLevel): SizingReport | undefined {
+    const report = this.pass.sized.get(path)?.report;
+    if (report?.given === undefined || line?.states[report.given]) return report;
+    const { cell } = this.pass.of.order;
+    const read = [...(this.statement(path, report.given)?.cells.values() ?? [])];
+    const missing = new Set(read.filter((c) => this.pass.values[c] === undefined));
+    const unread = [...cell].flatMap(([id, c]) =>
+      !missing.has(c) ? [] : id.startsWith('n:') ? [nodeVoltageName(id.slice(2))] : [id.slice(2)],
+    );
+    return unread.length ? { ...report, unread } : report;
   }
 
   /** The sheet or the line of a level with the values that its parent sets. */
@@ -908,6 +944,7 @@ export class Report {
       ...(res.solve ? { solve: res.solve } : {}),
       ...(Object.keys(solved).length ? { solved } : {}),
       ...(res.imposed ? { imposed: res.imposed } : {}),
+      ...(res.required ? { required: res.required } : {}),
       ...(res.items ? { items: res.items } : {}),
     };
   }
@@ -920,7 +957,10 @@ export class Report {
     const { parent, member } = level;
     const none = this.missingFor(level);
     if (!parent || !none.length) return undefined;
-    const sheet = { kind: 'sheet', path: [], name: '' } as const;
+    const sheet: ItemRef =
+      isLine(level.at) && inNamesOfSheet(level.at)
+        ? { kind: 'device', path: [], name: OWN_DEVICE }
+        : { kind: 'sheet', path: [], name: '' };
     const inputs = { inputs: none.map((x) => x.key) };
     for (const { expr } of none) {
       const syntax = problemAt(this.pass.of.circuit.tree, expr, parent.path);

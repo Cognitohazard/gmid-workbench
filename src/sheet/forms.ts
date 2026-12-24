@@ -21,7 +21,7 @@ import {
   selectorRoot,
   type Poly,
 } from './linear';
-import { AXIS_GIVENS, isSelector, passedTo } from './lines';
+import { AXIS_GIVENS, inNamesOfSheet, isSelector, passedTo, type TransistorLine } from './lines';
 import type { Level, SheetTree } from './structure';
 import { GROUND, META_PUBLISHED } from './types';
 import type { TerminalSigns } from './voltages';
@@ -116,6 +116,20 @@ export function axisPoly(
   if (root && axis)
     return sym.keyed(scale(sym.fromNode(root.inner, at, false), axis * root.sign), place);
   return sym.srcIn(src, at, place, false);
+}
+
+/** What the line of a transistor types for one of its quantities, as its table states it. A sheet file
+ *  gives the gate and drain voltages of a p-channel transistor by their size, with either sign, because
+ *  the transistor never conducts backwards. */
+export function typedOf(
+  line: TransistorLine,
+  key: string,
+  axis: 1 | -1 | undefined,
+): string | undefined {
+  const { written, at } = line.states[key] ?? {};
+  const isSize = line.polarity === 'p' && (key === 'vgs' || key === 'vds') && at === undefined;
+  if (!isSize || !axis || !written?.trim() || !inNamesOfSheet(line)) return written;
+  return `${axis < 0 ? '-' : ''}abs(${written})`;
 }
 
 /** The signs that turn the gate, drain and body voltages of the transistor `who`, as its table states

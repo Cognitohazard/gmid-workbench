@@ -127,6 +127,12 @@ const voltage = (wire: string): Poly => (wire === GROUND ? new Map() : atomPoly(
 const ends = (a: string, b: string): string[] =>
   a === b ? [] : [a, b].filter((w) => w !== GROUND).map((w) => nodeId(w));
 
+/** The names in a statement that nothing defines. */
+export interface Undefined {
+  readonly at: StatementPlace;
+  readonly names: readonly string[];
+}
+
 /** The relations of a sheet with those of its blocks. */
 export class Relations {
   /** What holds in each circuit: the tables, the wiring and Kirchhoff's current law. */
@@ -142,6 +148,9 @@ export class Relations {
   /** What is still to set in any case: each spec without a value, and each node that is fed from outside
    *  and that no statement names. */
   readonly missing: StatementPlace[] = [];
+  /** The relations of the statements that read a name which nothing defines, by their ids. A transistor
+   *  names such a name itself, and so does a value or an equation. */
+  readonly unread = new Map<string, Undefined>();
   /** The relations that stand in for the statements in `missing`, by their ids. */
   readonly absent = new Set<string>();
   /** The nodes that are fed from outside, or that only gates connect to, and that need a voltage and have
@@ -264,6 +273,12 @@ export class Relations {
     return { reads, form: add(a.form, b.form, -1), said: [a.said, b.said] };
   }
 
+  /** Notes the names in the expressions of a statement that nothing defines. */
+  private checkNames(id: string, at: StatementPlace, exprs: unknown[], path: string): void {
+    const names = [...new Set(exprs.flatMap((expr) => this.tree.undefinedIn(expr, path)))];
+    if (names.length) this.unread.set(id, { at, names });
+  }
+
   /** A quantity of a transistor, as an unknown. */
   private quantity(lv: Level, q: string): string {
     const all = this.quantities.get(lv);
@@ -338,7 +353,9 @@ export class Relations {
   private required({ path }: Level, { required = {} }: LinedSheet): void {
     for (const [left, right] of Object.entries(required)) {
       const at: StatementPlace = { sheet: path, list: 'required', name: left };
-      this.statements.push({ id: `r:${path}${left}`, ...this.equal(left, right, path), at });
+      const id = `r:${path}${left}`;
+      this.statements.push({ id, ...this.equal(left, right, path), at });
+      this.checkNames(id, at, [left, right], path);
       if (nodeOfName(left.replace(/\s/g, '')) !== undefined) this.isPoint(right, path);
     }
   }
@@ -351,7 +368,9 @@ export class Relations {
       const { path } = sheet.at;
       const at: StatementPlace = { sheet: path, list: 'imposed', name: written };
       const is = this.is(nodeId(wire), String(expr), path);
-      this.statements.push({ id: `l:${path}${written}`, ...is, at });
+      const id = `l:${path}${written}`;
+      this.statements.push({ id, ...is, at });
+      this.checkNames(id, at, [expr], path);
       this.isPoint(String(expr), path);
     }
     for (const e of flat.elements) this.component(e);
@@ -475,6 +494,7 @@ export class Relations {
     const value = String(element.value);
     const { reads, form, said } = this.read(value, sheet.at.path);
     const { path } = sheet.at;
+    this.checkNames(id, { sheet: path, list: 'elements', name: element.name }, [value], path);
     const at: StatementPlace | undefined =
       typeof element.value === 'number'
         ? { sheet: path, list: 'elements', name: element.name, key: 'value' }
