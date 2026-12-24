@@ -3,6 +3,7 @@ import { generateDemoDevice, signedMirrorDemo } from '../../demo';
 import { generateEkvDevice } from '../../demo/ekv';
 import { groupDevices, runConditions } from '../../corners';
 import type { DeviceTable } from '../../types';
+import { countStatements } from '../count';
 import { describe as textOf, lineText, notSupportedLine, verdictText } from '../describe';
 import { evaluateLines } from '../eval';
 import { sizedNetlist, spiceText } from '../spice';
@@ -203,6 +204,29 @@ describe('a second placement', () => {
   });
 });
 
+describe('a second placement of a block that is not evaluated', () => {
+  it.each(['M1', 'M 1', 'V(x)'])('has no size, also where its transistor is named %s', (name) => {
+    const M1 = { name, ...NMOS, d: 'o', g: 'in', L: 1e-6, gm_id: 10, id: 1e-5 };
+    const ports = { in: 'in', o: 'o' };
+    const r = calculated({
+      imposed: { in: 'find', o: 0.9 },
+      blocks: [
+        // The sheet has no value `g`, so the block is not evaluated.
+        { name: 'a', ref: 'cell', params: { g: 9 }, ports },
+        { name: 'b', placed: 'a', ports },
+      ],
+      sheets: [
+        {
+          name: 'cell',
+          sheet: { formatVersion: 3, title: 'c', ports: ['in', 'o'], transistors: [M1] },
+        },
+      ],
+    });
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(sizeOf(r, `b.${name}`).ok).not.toBe(true);
+  });
+});
+
 describe('a part that is not supported', () => {
   const Q1 = { name: 'Q1', kind: 'unsupported', nodes: { c: 'x', b: 'vb', e: 'gnd' } };
   const M3 = { name: 'M3', ...PMOS, d: 'x', g: 'vbp', L: 1e-6, gm_id: 10 };
@@ -264,6 +288,30 @@ describe('a part that is not supported', () => {
     expect(withoutNumber(r)).toEqual({});
     expect(r.values).toEqual(without.values);
     expect(lineText(notSupportedLine(r.verdict!)!)).toBe('not supported: Q1');
+  });
+
+  it.each([
+    ['collector', { c: 'out', b: 'vb', e: 'gnd' }, 'vdd', 0.8],
+    ['emitter', { c: 'vdd', b: 'vb', e: 'out' }, 'gnd', 1],
+  ])('has a resistor and a load capacitor at its %s', (_, nodes, far, across) => {
+    const load = { name: 'RL', kind: 'R', between: [far, 'out'], value: 1e4 };
+    const CL = { name: 'CL', kind: 'C', between: ['out', 'gnd'], value: 1e-12 };
+    for (const elements of [
+      [{ ...Q1, nodes }, load],
+      [{ ...Q1, nodes }, load, CL],
+    ]) {
+      const imposed = { vdd: 1.8, vb: 1.2 };
+      const open = linesOf({ elements, imposed });
+      expect(countStatements(open).left.map((x) => x.at.name)).toEqual(['V(out)']);
+      expect(calculated({ elements, imposed }).values).not.toHaveProperty(['V(out)']);
+      const set = calculated({
+        ...{ elements, imposed, required: { 'V(out)': 1 } },
+        equations: [{ name: 'I_L', expr: 'abs(V(out) - V(FAR))/1e4'.replace('FAR', far) }],
+      });
+      expect(set.values['V(out)']).toBe(1);
+      expect(set.values.I_L).toBeCloseTo(across / 1e4, 12);
+      expect(withoutNumber(set)).toEqual({});
+    }
   });
 
   it('is named in a comment of the netlist, which leaves it out', () => {

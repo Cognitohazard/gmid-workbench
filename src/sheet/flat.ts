@@ -360,7 +360,7 @@ function read(all: readonly Level[]): FlatCircuit {
 /**
  * The names of the resistors of `doc` that carry no DC current because of how they are wired, such as
  * a nulling resistor in series with a compensation capacitor (idleResistors). The node between the two is
- * no port, has no imposed voltage, and touches no transistor and no block.
+ * no port, has no imposed voltage, and touches no transistor, no block and no part that is not supported.
  */
 export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const out = new Set<string>();
@@ -371,7 +371,7 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const ports: unknown[] = Array.isArray(doc.ports) ? doc.ports : [];
   const outside = new Set<unknown>([GROUND, ...ports, ...outsideIn(doc)]);
   // A block is connected by its nodes, or by the map of its ports where it wires itself.
-  const joined = [...doc.transistors, ...doc.blocks].map((b) => b.nodes);
+  const joined = [...doc.transistors, ...doc.blocks, ...(doc.unsupported ?? [])].map((b) => b.nodes);
   for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
     for (const at of Array.isArray(joins) ? joins : [joins])
       if (isObject(at)) for (const w of Object.values(at)) outside.add(w);

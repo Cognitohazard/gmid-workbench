@@ -616,9 +616,11 @@ export class Report {
     return checks;
   }
 
-  /** The value of an expression, with a finding that says why where it has none. */
+  /** The value of an expression, with a finding that says why where it has none. A second placement reads
+   *  its sizes in the block of the first one, and has none where that block is not evaluated. */
   private explain(reading: Reading, where: string, say: Say): number | undefined {
-    const names = this.levelAt(reading.level) as CircuitLevel;
+    const names = this.levelAt(reading.level);
+    if (!names) return undefined;
     const values = this.readBy(reading);
     const scope = sheetScope(this.pass.of.circuit.tree, names, values);
     return evalScalar(reading.src, values, scope, (w) => say(w, { names }), where);
