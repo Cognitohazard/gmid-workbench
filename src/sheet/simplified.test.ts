@@ -29,6 +29,7 @@ import {
 import { atHalfMicron, loadLibrary, REFS, sheet, shortTable, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { runVerdict } from './items';
+import { linesOf } from './lines';
 import { OPEN_RULINGS, withSimplifiedProof, type Cause } from './states';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
@@ -707,13 +708,13 @@ describe.each(DEVICES)(
       const { notProof: _n, endsRead: _e, ...data } = full.cause.data;
       const cause: Cause = { kind: 'no-solution', data: { ...data, shown: 'monotonic' } };
       const proved: Item = { ...full, cause };
-      const before = runVerdict(doc, r.items!);
+      const before = runVerdict(linesOf(doc), r.items!);
       expect(OPEN_RULINGS.simplifiedProof).toBe('undetermined');
-      expect(runVerdict(doc, r.items!, { simplified: [proved] })).toEqual(before);
+      expect(runVerdict(linesOf(doc), r.items!, { simplified: [proved] })).toEqual(before);
       const ruling = OPEN_RULINGS as { simplifiedProof: 'undetermined' | 'infeasible' };
       try {
         ruling.simplifiedProof = 'infeasible';
-        expect(runVerdict(doc, r.items!, { simplified: [proved] }).verdict).toEqual({
+        expect(runVerdict(linesOf(doc), r.items!, { simplified: [proved] }).verdict).toEqual({
           verdict: 'infeasible',
           decidedBy: [{}],
           failed: [{ kind: 'search', path: [], name: 'V_tail', cause }],
@@ -723,8 +724,8 @@ describe.each(DEVICES)(
         expect(withSimplifiedProof(own, r.items!, [proved])).toBe(own);
         // Where the full circuit has a design, it decides.
         const designed = runSheet(fiveT(), tableOf(), undefined, REFS);
-        expect(runVerdict(fiveT(), designed.items!, { simplified: [proved] })).toEqual(
-          runVerdict(fiveT(), designed.items!),
+        expect(runVerdict(linesOf(fiveT()), designed.items!, { simplified: [proved] })).toEqual(
+          runVerdict(linesOf(fiveT()), designed.items!),
         );
       } finally {
         ruling.simplifiedProof = 'undetermined';

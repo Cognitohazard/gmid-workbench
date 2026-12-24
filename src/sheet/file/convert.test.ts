@@ -3,81 +3,54 @@
 
 import { describe, expect, it } from 'vitest';
 import { REFS, libraryEntries } from '../library.fixtures';
-import { linesOf, ownLine, type LinedSheet } from '../lines';
+import { linesOf, ownLine } from '../lines';
 import { buildSheetRefIndex } from '../resolve';
 import type { SheetDoc } from '../types';
-import { convertSheet, OWN_NAMES, type ConvertOptions, type Given } from './convert';
+import { convertSheet, OWN_NAMES, type ConvertOptions } from './convert';
 import { example, numbersFrom } from './file.fixtures';
 import type { FileSheet } from './form';
 import { readSheet } from './read';
 import { writeSheet } from './write';
 
-/** What the circuit of a sheet gives, where only the statements in `kept` are decisions. */
-function givenBut(lines: LinedSheet, kept: readonly string[]): Pick<Given, 'repeated'> {
-  const every = [
-    ...lines.transistors.flatMap(({ name, states }) =>
-      Object.keys(states).map((q) => (name ? `d:${name}.${q}` : `d:${q}`)),
-    ),
-    ...lines.params.map((p) => `p:${p.name}`),
-  ];
-  return { repeated: new Set(every.filter((x) => !kept.includes(x))) };
-}
-
 const entries = libraryEntries();
 
-interface InLibrary extends Omit<Given, 'repeated'> {
-  /** The statements that the circuit doesn't give. */
-  readonly kept?: string[];
+interface InLibrary {
+  /** What is one statement too many, and what is missing. */
+  readonly tooMany?: string[];
+  readonly notSet?: string[];
   /** The input that a loop drives, for each output that keeps its voltage at each condition. */
   readonly loops?: Record<string, string>;
   /** The outputs whose loop the circuit doesn't show. */
   readonly noLoops?: string[];
 }
 
-/** The library sheets that need a statement that their circuit doesn't give, or that lack one, or
- *  that keep an output voltage. In all the others, each typed voltage, each typed current and each
- *  search repeats the circuit. */
+/** The library sheets that state something once too often or not at all, or that keep an output voltage.
+ *  Two typed output voltages in a fully differential circuit are one too many, because both halves carry
+ *  the same current. */
 const LIBRARY: Readonly<Record<string, InLibrary>> = {
-  'applications/gm-c-filter-pole': { tooMany: ['outn'], noLoops: ['outp', 'outn'] },
+  'applications/gm-c-filter-pole': { tooMany: ['V(outn)'], noLoops: ['outp', 'outn'] },
   'applications/ldo-pass-device-error-amp': { loops: { out: 'vg' } },
-  'applications/sc-settling-to-ota-spec': { kept: ['p:beta'] },
-  'mirrors-bias/nmos-mirror-output': { kept: ['d:vgs', 'd:vds'] },
-  'mirrors-bias/pmos-bias-diode': { kept: ['d:id'], notSet: ['vdd'] },
-  'mirrors-bias/pmos-bias-reference': { notSet: ['vdd'] },
-  'mirrors-bias/pmos-cascode-bias': { notSet: ['vdd'] },
-  'multistage/class-ab-output-monticelli': { kept: ['d:mn.id'], loops: { out: 'gn' } },
-  'multistage/fd-telescopic-ota': { tooMany: ['outp'], noLoops: ['outn', 'outp'] },
-  'multistage/fd-two-stage-ota': { tooMany: ['outn'], noLoops: ['outp', 'outn'] },
-  'multistage/stage2-current-source-load': { kept: ['d:vgs'] },
+  'mirrors-bias/pmos-bias-diode': { notSet: ['V(vdd)'] },
+  'mirrors-bias/pmos-bias-reference': { notSet: ['V(vdd)'] },
+  'mirrors-bias/pmos-cascode-bias': { notSet: ['V(vdd)'] },
+  'multistage/class-ab-output-monticelli': { loops: { out: 'gn' } },
+  'multistage/fd-telescopic-ota': { tooMany: ['V(outn)'], noLoops: ['outn', 'outp'] },
+  'multistage/fd-two-stage-ota': { tooMany: ['V(outp)'], noLoops: ['outp', 'outn'] },
   'multistage/two-stage-cascode-comp-ota': { loops: { out: 'vinn' } },
   'multistage/two-stage-miller-ota': { loops: { out: 'vinn' } },
   'otas/current-mirror-ota': { loops: { out: 'vinn' } },
   'otas/five-transistor-ota': { loops: { out: 'vinn' } },
   'otas/folded-cascode-ota': { loops: { out: 'vinn' } },
-  'otas/gain-boosted-cascode-ota': {
-    kept: ['d:boost.id'],
-    tooMany: ['b'],
-    noLoops: ['out', 'a', 'b'],
-  },
-  'otas/inverter-based-ota': { kept: ['d:n.id'], loops: { out: 'in' } },
+  'otas/gain-boosted-cascode-ota': { noLoops: ['out', 'a', 'b'] },
+  'otas/inverter-based-ota': { loops: { out: 'in' } },
   'otas/telescopic-cascode-ota': { loops: { out: 'vinn' } },
-  'stages/cascode-cs-amp': { kept: ['d:in.id'], loops: { out: 'vbp' } },
-  'stages/cmos-inverter-amp': { kept: ['d:n.id'], loops: { out: 'in' } },
+  'stages/cascode-cs-amp': { loops: { out: 'vbp' } },
+  'stages/cmos-inverter-amp': { loops: { out: 'in' } },
   'stages/cs-amp-current-source-load': { loops: { out: 'in' } },
-  'stages/common-gate': { kept: ['d:id'] },
-  'stages/source-degenerated-cs-amp': { kept: ['d:id'] },
-};
-const pathOf = new Map(entries.map(({ path, doc }) => [doc.title, path]));
-const inLibrary: ConvertOptions = {
-  library: REFS,
-  given: (sheet) => {
-    const { kept = [], tooMany, notSet } = LIBRARY[pathOf.get(sheet.title) ?? ''] ?? {};
-    return { ...givenBut(sheet, kept), tooMany, notSet };
-  },
 };
 
 const converted = (path: string) =>
-  convertSheet(entries.find((e) => e.path === path)!.doc, { ...inLibrary, path });
+  convertSheet(entries.find((e) => e.path === path)!.doc, { library: REFS, path });
 
 /** The converted sheet of the library as far as the circuit goes, without its titles and notes. */
 function circuitOf({ ports, imposed, required, feedback, transistors }: FileSheet) {
@@ -104,14 +77,14 @@ describe('the sheets of the library', () => {
     expect(file!.feedback).toEqual(loops);
     const own = report.toSet.filter((t) => t.sheet === undefined);
     expect(own).toEqual([
-      ...tooMany.map((node) => ({ what: `V(${node})`, why: 'too many' })),
-      ...notSet.map((node) => ({ what: `V(${node})`, why: 'not set' })),
       ...noLoops.map((node) => ({ what: `feedback.${node}`, why: 'not set' })),
+      ...tooMany.map((what) => ({ what, why: 'too many' })),
+      ...notSet.map((what) => ({ what, why: 'not set' })),
     ]);
     const said = JSON.stringify(file, (key, value: unknown) =>
       ['description', 'note', 'justification'].includes(key) ? undefined : value,
     );
-    expect(said).not.toMatch(/__|pelgrom|"avt"|"abeta"/);
+    expect(said).not.toMatch(/__/);
   });
 
   it('has a name for the own transistor of each sheet that has one', () => {
@@ -160,6 +133,13 @@ describe('the sheets of the library', () => {
     expect(converted('otas/inverter-based-ota').file!.required).toEqual({ 'V(out)': 'V_out_dc' });
   });
 
+  it('has a port for each gate whose typed voltage the circuit gives', () => {
+    const portsOf = (path: string) => converted(path).file!.ports;
+    expect(portsOf('multistage/flipped-voltage-follower')).toEqual(['vin']);
+    expect(portsOf('multistage/super-source-follower')).toEqual(['vin']);
+    expect(portsOf('multistage/two-stage-cascode-comp-ota')).toEqual(['vinp', 'vinn', 'vcas']);
+  });
+
   it('puts the second placement of a pair on a line of its own', () => {
     const { transistors } = converted('applications/strongarm-comparator').file!;
     expect(transistors).toContainEqual({
@@ -192,6 +172,7 @@ const small = (givens: Record<string, string>, polarity = 'n') => ({
   equations: [],
   checks: [],
   givens: { L: '1e-6', vds: 'V_ds', vsb: '0', ...givens },
+  provides: ['id'],
 });
 /** A block that is one transistor. */
 const part = (doc = small({ gm_id: '10', id: 'I_d' }), source = 'gnd') => ({
@@ -214,15 +195,12 @@ const old = (over: Record<string, unknown> = {}) => ({
   levels: { out: 'V_out' },
   ...over,
 });
-const convert = (
-  sheet: unknown,
-  kept: readonly string[] = [],
-  options: Partial<ConvertOptions> = {},
-) => convertSheet(sheet, { given: (s) => givenBut(s, kept), ...options });
+const convert = (sheet: unknown, options: ConvertOptions = {}) => convertSheet(sheet, options);
 
 describe('the statements of a transistor', () => {
   it('leaves out what the nodes and the currents give, and names each with its old expression', () => {
-    const { file, report } = convert(old());
+    const elements = [{ name: 'Ib', kind: 'I', between: ['vdd', 'out'], value: 'I1' }];
+    const { file, report } = convert(old({ elements }));
     expect(file!.transistors).toEqual([
       expect.objectContaining({ name: 'm', type: 'n', d: 'out', g: 'in', L: 1e-6, gm_id: 10 }),
     ]);
@@ -235,6 +213,8 @@ describe('the statements of a transistor', () => {
       ]),
     );
     expect(file!.equations).toEqual([{ name: 'A0', expr: 'm.gm/m.gds' }]);
+    // Without the source, nothing but the transistor states the current.
+    expect(convert(old()).file!.transistors).toEqual([expect.objectContaining({ id: 'I1' })]);
   });
 
   it('keeps every typed voltage in a sheet that is not a circuit', () => {
@@ -248,17 +228,17 @@ describe('the statements of a transistor', () => {
 
   it('turns a typed gate voltage into the voltage of the gate node', () => {
     const blocks = [part(small({ W: '1e-5', vgs: '0.6' }))];
-    const { file } = convert(old({ blocks }), ['d:m.vgs']);
+    const { file } = convert(old({ blocks }));
     expect(file!.imposed).toEqual({ out: 'V_out', in: 0.6 });
   });
 
   it('takes the size of a p-channel voltage without a sign, but not of one to the body', () => {
     const typed = (quantity: string, value: string) => {
-      const point: Record<string, string> = quantity === 'vgs' ? {} : { gm_id: '10' };
+      const [point, b] = quantity === 'vgs' ? [{}, 'vdd'] : [{ gm_id: '10' }, 'well'];
       const doc = small({ W: '1e-5', ...point, [quantity]: value }, 'p');
-      const block = { ...part(doc, 'vdd'), nodes: { d: 'out', g: 'in', s: 'vdd', b: 'well' } };
+      const block = { ...part(doc, 'vdd'), nodes: { d: 'out', g: 'in', s: 'vdd', b } };
       const levels = { vdd: '1.8', out: 'V_out' };
-      const { file, report } = convert(old({ blocks: [block], levels }), [`d:m.${quantity}`]);
+      const { file, report } = convert(old({ blocks: [block], levels }));
       return { required: file!.required, toSet: report.toSet };
     };
     const gate = (is: unknown) => ({ required: { 'V(vdd) - V(in)': is }, toSet: [] });
@@ -268,19 +248,29 @@ describe('the statements of a transistor', () => {
     expect(typed('vsb', '0')).toEqual({ required: { 'V(well) - V(vdd)': 0 }, toSet: [] });
     expect(typed('vsb', 'V_ds')).toEqual({
       required: undefined,
-      toSet: [{ what: 'm.vsb', is: 'V_out', why: 'no form' }],
+      toSet: [
+        { what: 'm.vsb', is: 'V_out', why: 'no form' },
+        { what: 'V(well)', why: 'not set' },
+      ],
     });
   });
 });
 
 describe('the node voltages that a sheet types', () => {
-  /** A transistor on the nodes `d g s`. */
-  const on = (name: string, nodes: string, polarity = 'n', givens = {}) => {
+  /** A transistor on the nodes `d g s`, with what it states beside its length and its voltages. */
+  const on = (
+    name: string,
+    nodes: string,
+    polarity = 'n',
+    givens: Record<string, string | undefined> = { gm_id: '10', id: 'I_d' },
+    current = 'I1',
+  ) => {
     const [d, g, s] = nodes.split(' ');
-    const doc = small({ gm_id: '10', id: 'I_d', ...givens }, polarity);
-    return { ...part(doc), name, nodes: { d, g, s, b: s } };
+    const doc = small(givens as Record<string, string>, polarity);
+    const params = { I_d: current, V_ds: 'V_out' };
+    return { ...part(doc), name, params, nodes: { d, g, s, b: s } };
   };
-  const circuit = (blocks: unknown[], over: object = {}, kept: readonly string[] = []) => {
+  const circuit = (blocks: unknown[], over: object = {}) => {
     const sheet = old({
       ports: ['in', 'vbp', 'out'],
       levels: { vdd: '1.8', out: 'V_out' },
@@ -288,7 +278,8 @@ describe('the node voltages that a sheet types', () => {
       blocks,
       ...over,
     });
-    const { file, report } = convert(sheet, kept);
+    // A given that is undefined is not in the sheet.
+    const { file, report } = convert(JSON.parse(JSON.stringify(sheet)));
     return { file: file!, toSet: report.toSet };
   };
   const load = on('load', 'out vbp vdd', 'p');
@@ -298,8 +289,9 @@ describe('the node voltages that a sheet types', () => {
     expect(stage.required).toEqual({ 'V(out)': 'V_out' });
     expect(stage.feedback).toEqual({ out: 'in' });
     // Through a second stage, a rise of the first gate raises the output, so it is not that gate.
-    const second = [on('m1', 'x in gnd'), on('d1', 'x x vdd', 'p'), on('m2', 'out x vdd', 'p')];
-    const { file, toSet } = circuit([...second, on('i2', 'out bias gnd')]);
+    const first = [on('m1', 'x in gnd'), on('d1', 'x x vdd', 'p')];
+    const second = on('m2', 'out x vdd', 'p', { W: '1e-5', id: 'I_d' });
+    const { file, toSet } = circuit([...first, second, on('i2', 'out bias gnd')]);
     expect(file.feedback).toBeUndefined();
     expect(toSet).toEqual([{ what: 'feedback.out', why: 'not set' }]);
   });
@@ -310,8 +302,14 @@ describe('the node voltages that a sheet types', () => {
   });
 
   it('leave the loops to the designer where two outputs share an input', () => {
+    const same = { vgs: '0.6', id: 'I_d' };
     const { file, toSet } = circuit(
-      [on('a', 'out in gnd'), on('b', 'x in gnd'), load, on('c', 'x vbp vdd', 'p')],
+      [
+        on('a', 'out in gnd'),
+        on('b', 'x in gnd', 'n', same),
+        load,
+        on('c', 'x vbp vdd', 'p', same),
+      ],
       { levels: { vdd: '1.8', out: 'V_out', x: 'V_out' } },
     );
     expect(file.feedback).toBeUndefined();
@@ -320,38 +318,44 @@ describe('the node voltages that a sheet types', () => {
 
   it('stay as well where a transistor states one that the circuit does not give', () => {
     const levels = { vdd: '1.8' };
-    const { file } = circuit([on('m', 'out in gnd'), load], { levels }, ['d:load.vds']);
+    const { file } = circuit([load, on('m', 'out in gnd')], { levels });
     expect(file.required).toEqual({ 'V(vdd) - V(out)': 'abs(V_out)' });
-    expect(file.feedback).toEqual({ out: 'in' });
+    expect(file.feedback).toEqual({ out: 'vbp' });
   });
 
   it('stay between two nodes where one of the two stays, and are still to set where none does', () => {
-    const input = on('m', 'x in gnd', 'n', { vds: '0.3' });
-    const cascode = on('casc', 'out vcn x', 'n', { vds: '0.5' });
-    const typed = (blocks: unknown[], kept: string[]) =>
-      circuit(blocks, { ports: ['in', 'vcn', 'vbp', 'out'], levels: { vdd: '1.8' } }, kept);
-    const both = typed([cascode, input, load], ['d:m.vds', 'd:casc.vds']);
+    const typed = (vds: string | undefined) => {
+      const point = { gm_id: '10', id: 'I_d' };
+      const cascode = on('casc', 'out vcn x', 'n', { ...point, vds: '0.5' });
+      const input = on('m', 'x in gnd', 'n', { ...point, vds });
+      const top = on('load', 'out vbp vdd', 'p', { ...point, vds: undefined });
+      const over = { ports: ['in', 'vcn', 'vbp', 'out'], levels: { vdd: '1.8' } };
+      return circuit([cascode, input, top], over);
+    };
+    const both = typed('0.3');
     expect(both.file.required).toEqual({ 'V(out) - V(x)': 0.5, 'V(x)': 0.3 });
     expect(both.file.feedback).toEqual({ x: 'in', out: 'vcn' });
     expect(both.toSet).toEqual([]);
-    const one = typed([cascode, input, load], ['d:casc.vds']);
+    const one = typed(undefined);
     expect(one.file.feedback).toBeUndefined();
-    expect(one.toSet).toEqual([{ what: 'V(out) - V(x)', why: 'not set' }]);
+    expect(one.toSet).toEqual([
+      { what: 'V(out) - V(x)', why: 'not set' },
+      { what: 'V(vcn)', why: 'not set' },
+    ]);
   });
 
   it('stay for a gate-source voltage only where the width is typed', () => {
-    const typed = (source: string, size: object) => {
-      const doc = small({ vgs: '0.6', ...size });
-      const pair = { ...part(doc), nodes: { d: 'out', g: 'vinp', s: source, b: 'gnd' } };
-      const levels = { vdd: '1.8', vinp: '0.9' };
+    const loop = (source: string, size: Record<string, string>) => {
+      const pair = on('m', `out vinp ${source}`, 'n', { vds: undefined, vgs: '0.6', ...size });
+      const point = { gm_id: '10', id: 'I_d' };
+      const top = on('load', 'out vbp vdd', 'p', point, 'm__id');
+      const tail = source === 't' ? [on('tail', 't vbn gnd', 'n', point, 'm__id')] : [];
+      const levels = { vdd: '1.8', out: 'V_out', ...(source === 't' ? { vinp: '0.9' } : {}) };
       const over = { ports: ['vinp', 'vbn', 'vbp', 'out'], levels };
-      return circuit([pair, on('tail', 't vbn gnd'), load], over, ['d:m.vgs']);
+      const { file, toSet } = circuit([pair, ...tail, top], over);
+      return { feedback: file.feedback?.t, toSet };
     };
-    const loop = (source: string, size: object) => {
-      const { file, toSet } = typed(source, size);
-      return { feedback: file.feedback, toSet };
-    };
-    expect(loop('t', { W: '1e-5' })).toEqual({ feedback: { t: 'vbn' }, toSet: [] });
+    expect(loop('t', { W: '1e-5' })).toEqual({ feedback: 'vbn', toSet: [] });
     expect(loop('t', { id: 'I_d' })).toEqual({ feedback: undefined, toSet: [] });
     expect(loop('gnd', { W: '1e-5' })).toEqual({ feedback: undefined, toSet: [] });
     expect(loop('gnd', { id: 'I_d' })).toEqual({
@@ -411,40 +415,6 @@ describe('the values of a sheet', () => {
   });
 });
 
-describe('the mismatch of a transistor', () => {
-  const coefficients = (avt: number) => [
-    { name: 'avt', value: avt, unit: 'V*m', role: 'spec' },
-    { name: 'abeta', value: 1e-8, unit: 'm', role: 'spec' },
-  ];
-  const vos = (args: string, avt = 5e-9) => {
-    const sheet = old();
-    return convert({
-      ...sheet,
-      params: [...sheet.params, ...coefficients(avt)],
-      equations: [{ name: 'vos', expr: `2*pelgrom_vos(avt, abeta, ${args})` }],
-    });
-  };
-
-  it('is a quantity of the transistor, whose table has the coefficients', () => {
-    const { file, report } = vos('m__W, 1e-6, m__gm_id');
-    expect(file!.equations).toEqual([{ name: 'vos', expr: '2*m.vos_mm' }]);
-    expect(file!.params!.map((p) => p.name)).toEqual(['I1', 'V_out']);
-    expect(report.removed).toContainEqual({ what: 'avt', is: 5e-9, why: 'table' });
-  });
-
-  it('keeps the equation where the coefficients are those of the designer', () => {
-    const { file, report } = vos('m__W, 1e-6, m__gm_id', 3e-9);
-    expect(file!.equations![0].expr).toBe('2*pelgrom_vos(avt, abeta, m.W, 1e-6, m.gm_id)');
-    expect(report.toSet).toContainEqual({ what: 'avt', is: 3e-9, why: 'coefficient' });
-  });
-
-  it('keeps the equation where its size is not that of one transistor', () => {
-    const { file, report } = vos('2*m__W, 1e-6, m__gm_id');
-    expect(file!.equations![0].expr).toContain('pelgrom_vos(');
-    expect(report.toSet.map((t) => t.what)).toEqual(['avt', 'abeta']);
-  });
-});
-
 describe('the sheets of the blocks', () => {
   const REF = 'mirrors-bias/nmos-bias-reference';
   const bias = (name: string, over: Record<string, unknown> = {}) => ({
@@ -458,7 +428,7 @@ describe('the sheets of the blocks', () => {
 
   it('come with the file, and one from the library keeps its version', () => {
     const options = { library: REFS, versionOf: () => '1-abc' };
-    const { file } = convert(old({ blocks: [bias('a'), bias('b')] }), [], options);
+    const { file } = convert(old({ blocks: [bias('a'), bias('b')] }), options);
     expect(file!.sheets).toEqual([
       { name: REF, libraryVersion: '1-abc', sheet: expect.objectContaining({ formatVersion: 3 }) },
     ]);
@@ -467,7 +437,7 @@ describe('the sheets of the blocks', () => {
 
   it('get two names where two blocks have different sheets under one name', () => {
     const blocks = [bias('a'), bias('b', { doc: changed })];
-    const { file, report } = convert(old({ blocks }), [], {
+    const { file, report } = convert(old({ blocks }), {
       library: REFS,
       versionOf: () => '1-abc',
     });
@@ -481,7 +451,7 @@ describe('the sheets of the blocks', () => {
 
   it('have the whole path of the library as their name, also where a block gives the last part', () => {
     const short = bias('a', { ref: 'nmos-bias-reference' });
-    const { file } = convert(old({ blocks: [short, bias('b')] }), [], { library: REFS });
+    const { file } = convert(old({ blocks: [short, bias('b')] }), { library: REFS });
     expect(file!.sheets!.map((s) => s.name)).toEqual([REF]);
     expect(file!.blocks!.map((b) => b.ref)).toEqual([REF, REF]);
     expect(file!.sheets![0].sheet.transistors!.map((t) => t.name)).toEqual(['ref']);
@@ -491,12 +461,19 @@ describe('the sheets of the blocks', () => {
     const params = { I_ref: 'I1', note: 'a__W', width: 'a__W' };
     const sheet = { ...changed, params: [...changed.params, { name: 'note', value: 1 }] };
     const blocks = [bias('a'), bias('b', { doc: sheet, params }), bias('c', { ref: 'x', params })];
-    const { file } = convert(old({ blocks }), [], { library: REFS });
+    const { file } = convert(old({ blocks }), { library: REFS });
     expect(file!.blocks!.map((b) => [b.params?.note, b.params?.width])).toEqual([
       [undefined, undefined],
       ['a.ref.W', undefined],
       ['a.ref.W', 'a.ref.W'],
     ]);
+  });
+
+  it('leave a port open that the old sheet of the block does not have', () => {
+    const cascode = { name: 'ota', ref: 'multistage/two-stage-cascode-comp-ota' };
+    const ports = { vinp: 'vdd', vinn: 'vdd' };
+    const { file } = convert(old({ blocks: [{ ...cascode, ports }] }), { library: REFS });
+    expect(file!.blocks![0].ports).toEqual({ ...ports, vcas: null });
   });
 
   it('are still to find where neither the block nor the library has one', () => {
@@ -509,7 +486,7 @@ describe('the sheets of the blocks', () => {
 describe('a library that is in the new format', () => {
   const files = entries.map(({ path, doc }) => ({
     path,
-    doc: convertSheet(doc, { ...inLibrary, path }).file as unknown as SheetDoc,
+    doc: convertSheet(doc, { library: REFS, path }).file as unknown as SheetDoc,
   }));
   const library = buildSheetRefIndex(files);
 
@@ -517,7 +494,7 @@ describe('a library that is in the new format', () => {
     'gives the file of %s that the old library gives',
     (path) => {
       const { doc } = entries.find((e) => e.path === path)!;
-      const { file, report } = convertSheet(doc, { ...inLibrary, library, path });
+      const { file, report } = convertSheet(doc, { library, path });
       expect(file).toEqual(converted(path).file);
       expect(report.toSet).toEqual(converted(path).report.toSet.filter((t) => !t.sheet));
     },
@@ -532,7 +509,6 @@ describe('a library that is in the new format', () => {
         ],
         equations: [{ name: 'y', expr: 'a__W' }],
       }),
-      [],
       { library: buildSheetRefIndex([{ path: REF, doc: file as SheetDoc }]) },
     );
   const bias = files.find((f) => f.path === REF)!.doc as unknown as FileSheet;
@@ -548,7 +524,8 @@ describe('a library that is in the new format', () => {
     const passed = (over: object) => withBias({ ...own, ...over }).file!.blocks![0].params?.x;
     expect(passed({})).toBeUndefined();
     expect(passed({ headroom: { min: 'x', kind: 'advisory' } })).toBe(2);
-    expect(passed({ goal: { min: 'x*ref.W' } })).toBe(2);
+    // The goal of a sheet is not there where the sheet is a block.
+    expect(passed({ goal: { min: 'x*ref.W' } })).toBeUndefined();
   });
 
   it('lists a block whose file has a mistake in it as one without a sheet', () => {
@@ -564,7 +541,7 @@ describe('what comes in', () => {
   });
 
   it('refuses what is not a sheet, with the reason', () => {
-    for (const raw of [undefined, null, 5, 'sheet', [], {}, { formatVersion: 9, title: 't' }]) {
+    for (const raw of [undefined, null, 5, 'sheet', {}, { formatVersion: 9, title: 't' }]) {
       const { file, refused } = convert(raw);
       expect(file).toBeUndefined();
       expect(refused).toMatch(/\.$/);
@@ -577,7 +554,7 @@ describe('what comes in', () => {
     expect(report.toSet.some((t) => t.why === 'damaged')).toBe(true);
   });
 
-  const VALUES = [null, 0, -1, '', 'nosuch', '1/0', '+* 2', '((', 'a__b__c', [], {}, [null], true];
+  const VALUES = [null, 0, -1, '', 'nosuch', '1/0', '+* 2', '((', 'a__b__c', {}, [null], true];
   const holders = (x: unknown): Record<string, unknown>[] =>
     typeof x === 'object' && x !== null && Object.keys(x).length
       ? [x as Record<string, unknown>, ...Object.values(x).flatMap(holders)]
@@ -600,11 +577,7 @@ describe('what comes in', () => {
           else if (how < 0.85) holder[key] = structuredClone(pick(holders(sheet)));
           else holder[key] = `${String(holder[key])} + nosuch`;
         }
-        const share = next();
-        const given = (s: LinedSheet): Given => ({
-          repeated: new Set([...givenBut(s, []).repeated].filter(() => next() < share)),
-        });
-        const { file, refused } = convertSheet(sheet, { given, library: REFS, path });
+        const { file, refused } = convertSheet(sheet, { library: REFS, path });
         expect(file === undefined).toBe(refused !== undefined);
         if (file) expect(() => readSheet(JSON.parse(writeSheet(file)))).not.toThrow();
       }

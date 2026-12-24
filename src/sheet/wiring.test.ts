@@ -251,7 +251,7 @@ describe("a child that connects itself joins its parent's walk through its ports
   });
 
   it('refuses a child that connects itself and declares ports when the block maps none, and a block with both maps', () => {
-    const unmapped = nodesProblems(withSink(undefined));
+    const unmapped = nodesProblems(linesOf(withSink(undefined)));
     expect(
       unmapped.some(
         (w) =>
@@ -262,9 +262,11 @@ describe("a child that connects itself joins its parent's walk through its ports
       ),
     ).toBe(true);
     const both = nodesProblems(
-      withSink(
-        { o: 'out', bias: 'ga', sx: 'gnd' },
-        { nodes: { d: 'out', g: 'ga', s: 'gnd', b: 'gnd' } },
+      linesOf(
+        withSink(
+          { o: 'out', bias: 'ga', sx: 'gnd' },
+          { nodes: { d: 'out', g: 'ga', s: 'gnd', b: 'gnd' } },
+        ),
       ),
     );
     expect(both.some((w) => w.message.startsWith('block "k": carries both nodes and ports'))).toBe(
@@ -989,12 +991,12 @@ describe('a node only gates touch', () => {
       equations: [],
       checks: [],
     };
-    expect(nodesProblems(doc).map((w) => `${w.severity}: ${w.message}`)).toContain(
+    expect(nodesProblems(linesOf(doc)).map((w) => `${w.severity}: ${w.message}`)).toContain(
       'warning: Only gates connect to node vb, so nothing sets its voltage. Impose a voltage on it, ' +
         'make it a port, or connect the device that drives it.',
     );
     expect(
-      nodesProblems({ ...doc, ports: ['vb'] }).some((w) =>
+      nodesProblems(linesOf({ ...doc, ports: ['vb'] })).some((w) =>
         w.message.includes('Only gates connect'),
       ),
     ).toBe(false);

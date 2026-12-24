@@ -6,7 +6,7 @@
 import type { FlatCircuit } from '../sheet/flat';
 import { GROUND, childPath } from '../sheet/types';
 import type { Drawing } from '.';
-import { REACH, terminalsOf, type PlacedPart } from './symbols';
+import { LETTER, REACH, nameBox, terminalsOf, type PlacedPart } from './symbols';
 
 /** The terminals that one node joins, such as `M1.d`, and the names that the drawing shows on it. The two
  *  ends of a resistor or a capacitor have one name, because its symbol does not tell them apart. */
@@ -165,6 +165,54 @@ export function unclear(d: Drawing): string[] {
         out.push(`${a.part.name} on ${b.part.name}`);
   });
   return out;
+}
+
+interface Box {
+  readonly name: string;
+  readonly x1: number;
+  readonly x2: number;
+  readonly y1: number;
+  readonly y2: number;
+}
+
+/** The names that stand on another name, on a part or on the line of another node. A letter is one step
+ *  high. */
+export function touching(d: Drawing): string[] {
+  const nodes = [
+    ...d.names,
+    // The name of a port reads inwards from its edge, over its line.
+    ...d.ports.map((p) => ({ ...p, at: p.side === 'left' ? 'over' : 'before' })),
+  ].map(({ node, x, y, at }): Box => {
+    const long = node.length * LETTER;
+    if (at === 'over') return { name: node, x1: x, x2: x + long, y1: y - 1.5, y2: y - 0.5 };
+    if (at === 'before') return { name: node, x1: x - long, x2: x, y1: y - 1.5, y2: y - 0.5 };
+    const x1 = at === 'right' ? x + 0.5 : x - 0.5 - long;
+    return { name: node, x1, x2: x1 + long, y1: y - 0.5, y2: y + 0.5 };
+  });
+  const names = d.parts.map((p): Box => {
+    const { x1, x2 } = nameBox(p);
+    const y = p.turned ? p.y - 2 : p.y;
+    return { name: p.part.name, x1, x2, y1: y - 0.5, y2: y + 0.5 };
+  });
+  const bodies = d.parts.map(({ part, x, y, side, turned }): Box => {
+    const { name, gate } = part;
+    const [x1, x2] =
+      turned || gate === undefined ? [x - 1, x + 1] : side === 1 ? [x, x + 1.5] : [x - 1.5, x];
+    return { name: `the body of ${name}`, x1, x2, y1: y - 1, y2: y + 1 };
+  });
+  const lines = d.lines.map((l): Box => {
+    const [x1, x2] = [Math.min(l.x1, l.x2), Math.max(l.x1, l.x2)];
+    return { name: l.node, x1, x2, y1: Math.min(l.y1, l.y2), y2: Math.max(l.y1, l.y2) };
+  });
+  const over = (a: Box, b: Box): boolean =>
+    a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+  const all = [...nodes, ...names];
+  return all.flatMap((a, i) => {
+    const others = lines.filter((l) => i >= nodes.length || l.name !== a.name);
+    return [...all.slice(i + 1), ...bodies, ...others]
+      .filter((b) => over(a, b))
+      .map((b) => `${a.name} on ${b.name}`);
+  });
 }
 
 /** The body node of each transistor: what the drawing says, or ground and the supply where it says

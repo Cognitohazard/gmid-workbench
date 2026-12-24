@@ -8,7 +8,7 @@ import type { Circuit } from './circuit';
 import { deviceName, engineSolved, ranged, type SheetVar, type SolveRange } from './types';
 import { REF, flatCircuit } from './flat';
 import { add, atomPoly, canon, type Poly } from './linear';
-import { solvedRelation, writtenOf, type LinedSheet } from './lines';
+import { solvedRelation, type LinedSheet } from './lines';
 import { quantityText, rangeText } from './quantity';
 import type { Level } from './structure';
 import { openRanges, paramsOfTree, spelled } from './validate';
@@ -291,9 +291,9 @@ export function rangesOfTree(
   circuit: Circuit,
   imposed: Readonly<Record<string, number>> = {},
 ): ReadonlyMap<string, FoundRange> {
-  const written = writtenOf(circuit.top.at as LinedSheet);
-  const params = paramsOfTree(written);
-  const open = new Map(openRanges(written, params).map((x) => [x.id, x]));
+  const sheet = circuit.top.at as LinedSheet;
+  const params = paramsOfTree(sheet);
+  const open = new Map(openRanges(sheet, params).map((x) => [x.id, x]));
   const values = new Map<string, number>();
   const reach = new Map<string, [number, number]>();
   const asked = params.filter(({ p, id, atom }) => {

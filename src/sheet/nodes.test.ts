@@ -17,6 +17,7 @@ import { chooseGivers, type NodePlan } from './plan';
 import { STATEMENT_KINDS, type VoltageStatement } from './voltages';
 import { NO_ANSWER_NOTE, blocksOf, dofOf, nodeVoltages } from './wiring';
 import { linesOf } from './lines';
+import { oldFormProblems } from './oldform';
 import { asRead, heldDocument } from './lines.fixtures';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
 import {
@@ -1255,7 +1256,7 @@ describe('placements of one sizing', () => {
   it('refuses, structurally, a list that mixes a diode-connected placement with one that is not', () => {
     const doc = pair({ d: 'i2', g: 'i2', s: 't', b: 'gnd' }, { i1: 'V_cm', o1: 'V_o' });
     expect(
-      nodesProblems(doc).some(
+      nodesProblems(linesOf(doc)).some(
         (w) =>
           w.severity === 'error' &&
           w.message.includes('some placements put the gate on the drain node'),
@@ -1328,7 +1329,9 @@ describe('the netlist lints', () => {
     ...extra,
   });
   const lints = (d: SheetDoc): string[] =>
-    nodesProblems(d).map((w) => `${w.severity}: ${w.message}`);
+    [...oldFormProblems(linesOf(d)), ...nodesProblems(linesOf(d))].map(
+      (w) => `${w.severity}: ${w.message}`,
+    );
 
   it('names a missing terminal, an unknown key, a misspelt node and the flattening separator', () => {
     const msgs = lints(

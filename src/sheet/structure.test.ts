@@ -60,7 +60,24 @@ describe('decomposeGraph', () => {
       ],
     });
     expect(d.over).toEqual(['r1', 'r2', 'r3']);
+    expect(d.left).toEqual(['r2', 'r3']);
     expect(d.components).toEqual([['b']]);
+  });
+
+  it('leaves out the last relation in the list that can go, also where an earlier one moves', () => {
+    // r2 can only set a, so r1 moves to b, and nothing is left for r3.
+    const relations = [
+      { id: 'r1', reads: ['a', 'b'] },
+      { id: 'r2', reads: ['a'] },
+      { id: 'r3', reads: ['b'] },
+    ];
+    const left = (...ids: string[]) =>
+      decomposeGraph({
+        unknowns: ['a', 'b'],
+        relations: ids.map((id) => relations.find((r) => r.id === id)!),
+      }).left;
+    expect(left('r1', 'r2', 'r3')).toEqual(['r3']);
+    expect(left('r3', 'r2', 'r1')).toEqual(['r1']);
   });
 
   it('under-determined: two unknowns sharing one relation are both free', () => {

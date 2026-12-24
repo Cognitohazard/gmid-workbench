@@ -24,10 +24,10 @@ import type { DeviceTable } from '../types';
 import { runSheet, validateSheet, withParams } from './index';
 import { NODE_TOL, placementsOf, wiringRefusal } from './nodes';
 import { resolveSheetRefs } from './resolve';
+import { docExpressions } from './sites';
 import { sizedNetlist, spiceText } from './spice';
 import {
   outsideIn,
-  docExpressions,
   isHardCheck,
   type SizingReport,
   type SheetBlockReport,

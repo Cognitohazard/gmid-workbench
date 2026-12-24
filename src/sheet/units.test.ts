@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { resolvedSheet, runSheet, validateSheet } from './index';
 import { cloneDoc, type SheetDoc } from './types';
+import { linesOf } from './lines';
 import { unitsNotChecked, unitsNotCheckedText } from './units';
 import { describe as describeItem, standardProblems } from './describe';
 
@@ -41,7 +42,7 @@ describe('the units of the library', () => {
   it.each(library)('agree in every expression of %s', (_file, authored) => {
     const doc = resolvedSheet(authored, REFS).doc;
     expect(warned(doc)).toEqual([]);
-    expect(unitsNotChecked(doc)).toEqual([]);
+    expect(unitsNotChecked(linesOf(doc))).toEqual([]);
   });
 });
 
@@ -154,6 +155,46 @@ describe('units that do not agree', () => {
   });
 });
 
+describe('a requirement with decibels on one side and a ratio on the other', () => {
+  /** A gain in V/V and the same gain in dB, beside a target, with the requirement `lhs >= rhs`. */
+  const gain = (lhs: string, rhs: string, unit?: string): SheetDoc => ({
+    ...plain(
+      { name: 'Av', expr: 'V1/(I1*1e5)', unit: 'V/V' },
+      { name: 'Av_dB', expr: '20*log10(Av)' },
+      { name: 'Av_least', expr: 'Av_min - 3', unit: 'V/V' },
+    ),
+    params: [
+      ...plain().params,
+      { name: 'R1', value: 1e5, unit: 'Ω' },
+      { name: 'Av_min', value: 45, ...(unit ? { unit } : {}) },
+    ],
+    checks: [{ id: 'gain', kind: 'spec', lhs, op: '>=', rhs }],
+  });
+
+  it.each<[string, SheetDoc, string]>([
+    ['a target that is a ratio', gain('Av_dB', 'Av_min', 'V/V'), 'gain compares dB with a ratio'],
+    ['a target in decibels', gain('V1/(I1*R1)', 'Av_min', 'dB'), 'gain compares a ratio with dB'],
+    ['an expression', gain('dB(Av)', '10*Av', 'V/V'), 'gain compares dB with a ratio'],
+    [
+      'a target that another equation reads',
+      gain('Av_dB', 'Av_least', 'V/V'),
+      'gain compares dB with a ratio',
+    ],
+  ])('is named for %s', (_case, doc, message) => {
+    const own = warned(doc).filter(([at]) => at === 'gain');
+    expect(own).toEqual([['gain', message]]);
+  });
+
+  it.each<[string, SheetDoc]>([
+    ['both sides are in decibels', gain('dB(Av)', 'Av_min', 'dB')],
+    ['both sides are ratios', gain('Av', 'Av_min', 'V/V')],
+    ['the target is a typed number', gain('Av_dB', '45')],
+    ['the target states no unit', gain('Av_dB', 'Av_min')],
+  ])('is not named where %s', (_case, doc) => {
+    expect(warned(doc).filter(([at]) => at === 'gain')).toEqual([]);
+  });
+});
+
 describe('a unit that is not stated', () => {
   it('leaves the expression that it matters to not checked, and names the value', () => {
     const doc = ota((d) => void delete param(d, 'CL').unit);
@@ -171,7 +212,7 @@ describe('a unit that is not stated', () => {
   it('is not needed where the units agree without it', () => {
     const doc = plain({ name: 'a', expr: 'k1*V1', unit: 'V' });
     expect(warned(doc)).toEqual([]);
-    expect(unitsNotChecked(doc)).toEqual([]);
+    expect(unitsNotChecked(linesOf(doc))).toEqual([]);
   });
 
   it('is calculated for an equation, so a later equation is still checked', () => {
@@ -182,7 +223,7 @@ describe('a unit that is not stated', () => {
   it('is the case for a unit that the check does not know', () => {
     const doc = plain({ name: 'a', expr: 'V1', unit: 'widgets' });
     expect(warned(doc)).toEqual([]);
-    expect(unitsNotChecked(doc)).toEqual([{ name: 'a', path: '', without: ['a'] }]);
+    expect(unitsNotChecked(linesOf(doc))).toEqual([{ name: 'a', path: '', without: ['a'] }]);
   });
 
   it('gives the path of the block that writes the expression', () => {
@@ -191,7 +232,7 @@ describe('a unit that is not stated', () => {
       small.params.push({ name: 'n', value: 1 });
       small.equations.push({ name: 'x', expr: 'gm*n', unit: 'A' });
     });
-    expect(unitsNotChecked(doc)).toEqual([{ name: 'x', path: 'in', without: ['n'] }]);
+    expect(unitsNotChecked(linesOf(doc))).toEqual([{ name: 'x', path: 'in', without: ['n'] }]);
   });
 
   it('is told in one line, which names three expressions at most', () => {
