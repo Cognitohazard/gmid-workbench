@@ -294,6 +294,18 @@ export function partsIn({ parts, ports }: Circuit): { passed: DrawnPart[]; idle:
   };
 }
 
+/** The side of a box for each port of a circuit that the box stands for: a supply at the top, a ground at
+ *  the bottom, an input at the left and any other port at the right. */
+export function sidesOf(circuit: Circuit): Map<string, Side> {
+  const { supplies, grounds, ports } = circuitToDraw(circuit);
+  const side = (w: string): Side => {
+    if (grounds.has(w)) return 'bottom';
+    if (supplies.has(w)) return 'top';
+    return ports.get(w)?.input === false ? 'right' : 'left';
+  };
+  return new Map(circuit.ports.map((w) => [w, side(w)]));
+}
+
 export function circuitToDraw(circuit: Circuit): CircuitToDraw {
   const outside = new Set(circuit.ports.filter((w) => w !== GROUND));
   const { passed: parts, idle } = partsIn(circuit);
