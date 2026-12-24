@@ -70,9 +70,9 @@
   function onKey(e: KeyboardEvent): void {
     if (!input) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (list && step) {
-      chosen = (chosen + step + list.offers.length) % list.offers.length;
-    } else if (list && e.key === 'Enter') pick(chosen);
+    const count = list?.offers.length;
+    if (count && step) chosen = (chosen + step + count) % count;
+    else if (count && e.key === 'Enter') pick(chosen);
     else if (list && e.key === 'Escape') closeList();
     else if (e.key === 'Enter' && view.isLeft) {
       if (accept()) onNext?.();

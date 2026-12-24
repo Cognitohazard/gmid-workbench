@@ -230,6 +230,12 @@
   const followers = (group: FileRows['groups'][number]): number[] =>
     group.rows.filter((r) => r.width).map((r) => r.index);
 
+  /** Gives transistors sizes of their own, and goes to the first field that they get. */
+  function untie(indices: readonly number[]): void {
+    make(sheetFile.untie(file, indices));
+    void focusField(idOf(['transistors', indices[0], 'L']));
+  }
+
   const optionsFor = (row: TransistorRow, quantity: string) => () =>
     setByOptions(file, row, quantity).map((o) => ({
       value: o.quantity,
@@ -301,10 +307,7 @@
               type="button"
               class="open"
               title="Give {row.name} a length of its own"
-              onclick={() => {
-                make(sheetFile.untie(file, [row.index]));
-                void focusField(idOf([...row.path, 'L']));
-              }}>as {row.length}</button
+              onclick={() => untie([row.index])}>as {row.length}</button
             >{/if}</span
         >{:else}{@render field(row.length, { hasUnit: false })}{/if}</span
     >
@@ -533,7 +536,7 @@
                 type="button"
                 class="link"
                 title="Give each transistor a length and a size of its own"
-                onclick={() => make(sheetFile.untie(file, followers(group)))}>untie</button
+                onclick={() => untie(followers(group))}>untie</button
               >
             </p>
           {/if}

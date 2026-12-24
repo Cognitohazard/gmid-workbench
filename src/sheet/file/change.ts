@@ -66,6 +66,7 @@ import {
   type FileSized,
 } from './form';
 import { reads, type NameKind } from './names';
+import { canBeFound, outsideWords } from './outside';
 import { readSheet } from './read';
 import { without } from './remove';
 import type { EntryPath } from './text';
@@ -226,6 +227,29 @@ const TYPED_KEYS: readonly string[] = ['name', 'owner', 'value', 'unit', 'displa
 const IS_GIVEN: Refused = {
   refused: "This value is given, so the tool can't find it. Type a number.",
 };
+const MUST_COVER: Refused = { refused: 'It must work over a range, so type it.' };
+
+const NOT_A_RATIO: Refused = { refused: 'The ratio must be above 0.' };
+
+/** Whether a value is the factor of a width that a transistor takes from another one. */
+const isRatio = (file: FileSheet, name: unknown): boolean =>
+  listOf(file, 'transistors').some((t) => widthFrom(at(t, ['W']))?.times === name);
+
+/** Why the tool can't find a value that stands outside the circuit, or undefined where it can. */
+function notToFind(
+  file: FileSheet,
+  [list, key]: EntryPath,
+  param?: FileParam,
+): Refused | undefined {
+  const { lines } = readSheet(file);
+  const words = lines && outsideWords(file, lines);
+  const word =
+    list === 'imposed'
+      ? words?.ofVoltage(String(key))
+      : words?.ofElement(at(file, [list, key]) as FileElement);
+  if (!word || !canBeFound(word)) return IS_GIVEN;
+  return param && 'operatingRange' in param ? MUST_COVER : undefined;
+}
 
 /** The sheet with a typed text in the field at `path`, or why it can't be there. */
 function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
@@ -249,8 +273,16 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
 
   const isComponent = list === 'elements';
   const own = definition && ownName(file, path, field);
-  if (isMark && path[0] === 'imposed') return withoutUnread(withEntry(file, path, FIND), own);
-  if (isMark && (param ?? field).owner === 'spec') return IS_GIVEN;
+  const isSpec = (param ?? field).owner === 'spec';
+  if (isMark && (isSpec || list === 'imposed')) {
+    const why = isComponent || list === 'imposed' ? notToFind(file, path, param) : IS_GIVEN;
+    if (why) return why;
+    if (!isComponent) return withoutUnread(withEntry(file, path, FIND), own);
+    // The value of a component is a choice once the tool finds it.
+    return param
+      ? withEntry(file, definition!, { ...withNumber(param, { value: FIND }), owner: 'choice' })
+      : withNamed(file, path, { ...field, owner: 'choice' }, { value: FIND });
+  }
   const isKept =
     own !== undefined &&
     (isComponent ||
@@ -309,11 +341,17 @@ function withoutName(file: FileSheet, path: EntryPath, text: string): FileSheet 
       ? withExpression(file, path.slice(0, 2), expression)
       : withEntry(file, path, expression);
   }
+  if (path[0] === 'params' && typed.value <= 0 && isRatio(file, at(file, [...param, 'name'])))
+    return NOT_A_RATIO;
   const next = withEntry(file, path, typed.value);
   if (path[0] !== 'params') return next;
   const { value } = at(next, param) as { value?: number };
   const number = withNumber(at(next, param) as FileParam, { value, units: typed.units });
-  return withEntry(next, param, number);
+  if (path[2] !== 'operatingRange' || number.owner === 'spec')
+    return withEntry(next, param, number);
+  // A value that the design must work over is given, so the tool has no range to look for it in.
+  const { range: _, ...given } = number;
+  return withEntry(next, param, { ...given, owner: 'spec' });
 }
 
 /** Adds an entry to a list, at its end or before the entry `index`. A number in a field of it gets a
@@ -368,6 +406,7 @@ export function typeFactor(file: FileSheet, index: number, text: string): Change
   const typed = factor === FIND ? { value: FIND } : readTyped(factor, unitsIn(param));
   if ('refused' in typed) return typed;
   if (param && 'value' in typed) return typeValue(file, [...definition!, 'value'], text);
+  if ('value' in typed && Number(typed.value) <= 0) return NOT_A_RATIO;
   if (factor === FIND) {
     const field = factorField(String(at(file, ['transistors', index, 'name'])));
     const named = namedValue(field, FIND, new Set(namesIn(file, 'value').map(String)));
