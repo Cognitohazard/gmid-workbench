@@ -590,9 +590,6 @@ reads it, for example a length of 0.5 m. The line under the title counts these v
 `typedOutside`. In a sheet with a circuit, a mistake in the file and a statement that is one too many
 also count. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
 
-In a sheet file, a requirement or an equation with a mistake is also a line to correct. Its message
-stands under the line.
-
 ## Undetermined
 
 Undetermined is a verdict of a sheet and of one point. A point that the engine did not calculate

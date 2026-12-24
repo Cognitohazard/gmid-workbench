@@ -577,7 +577,8 @@ Each tab label shows the state of its tab after a dot, for example "Sweep · inp
 
 A sheet in format version 3 holds its circuit, so its Design tab has one row for each part
 (`FileDesign.svelte`). The left column has the conditions to check at, the requirements and the
-equations. The right column has these groups:
+equations, which are [typed as lines](#the-lines-of-a-sheet-with-a-circuit). The right column has
+these groups:
 
 - `Transistors` has the length of each transistor, what else sets it, and its W, I_D, V_GS and V_DS.
   Transistors that take their sizes from one another stand together, under `matched pair`,
@@ -1044,7 +1045,7 @@ field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversion
 
 A designer types an expression in one line, and `ExpressionField.svelte` reads it while it is still a
 text. The Viewer uses this field for the custom quantity of a chart axis, and the Design tab uses it for
-the [lines of a sheet file](#the-lines-of-a-sheet-file).
+the [lines of a sheet with a circuit](#the-lines-of-a-sheet-with-a-circuit).
 
 A list completes the name at the cursor. It opens at the second letter of a name, or directly after a
 dot. Each entry gives the name, its meaning and its unit. The meaning is the label of the quantity in
@@ -1082,10 +1083,10 @@ doubled letter, then one that is one or two letters away. If two names are equal
 has no button. The brackets for `||` are the ones that put resistances in parallel, by the units of
 the names. If more than two places for them do, the message has no button.
 
-### The lines of a sheet file
+### The lines of a sheet with a circuit
 
-In the Design tab of a sheet in format version 3, the designer types each requirement and each
-equation as one line (`Requirements.svelte`, `Equations.svelte`). The field is the one of a typed
+In the [Design tab of a sheet with a circuit](#the-design-tab-of-a-sheet-with-a-circuit), the designer
+types each requirement and each equation as one line (`Requirements.svelte`, `Equations.svelte`). The field is the one of a typed
 expression, with the same list, keys, messages and buttons (`SheetLine.svelte`). Each list ends in an
 empty line, with an example in grey: `gain >= 40 dB` and `gain = M1.gm*Rout`.
 
