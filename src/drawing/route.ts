@@ -125,22 +125,26 @@ export function route(input: ToRoute): Routed | undefined {
   }
   // Nodes that can fall back on a name come last, then the ports, and the short lines come first.
   const span = (xs: readonly number[]): number => Math.max(...xs) - Math.min(...xs);
-  const order = [...pins]
+  const sized = [...pins]
     .map(([id, ps]) => ({
       id,
       rank: Number(byName.has(nodes[id])) * 2 + Number(ports.has(nodes[id])),
       size: span(ps.map((p) => p.x)) + span(ps.map((p) => p.y)),
       toEdge: Math.min(...ps.map((p) => Math.min(p.x, width - 1 - p.x))),
     }))
-    .sort((p, q) => p.rank - q.rank || p.size - q.size || p.toEdge - q.toEdge)
-    .map(({ id }) => id);
+    .sort((p, q) => p.rank - q.rank || p.size - q.size || p.toEdge - q.toEdge);
+  const order = sized.map(({ id }) => id);
   for (const id of order) straight(id);
-  let spent = 0;
-  for (const id of order) {
-    connect(id);
-    spent += costOf(id);
+  // The lines of a node are at least as long as the node is wide and high, or two names stand in place of
+  // them.
+  const least = (size: number): number => Math.min(size, 2 * NAME_COST);
+  let spent = sized.reduce((n, { size }) => n + least(size), 0);
+  for (const { id, size } of sized) {
     if (spent >= input.under) return undefined;
+    connect(id);
+    spent += costOf(id) - least(size);
   }
+  if (spent >= input.under) return undefined;
   // The first lines were laid without the later ones, so each node looks again for its way.
   for (let k = 0, better = true; better && k < input.again; k++) {
     better = false;
