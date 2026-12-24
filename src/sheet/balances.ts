@@ -27,7 +27,7 @@ export type NodeCurrent = {
 );
 
 /** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
- *  with one, or a transistor with its drain and its source on one node. */
+ *  with one, or a transistor that is a capacitor. */
 export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
   const out = new Map<string, NodeCurrent[]>();
   const put = (w: string, c: NodeCurrent): void => {
@@ -35,9 +35,8 @@ export function currentsAt({ devices, elements }: FlatCircuit): Map<string, Node
     if (list) list.push(c);
     else out.set(w, [c]);
   };
-  for (const device of devices)
+  for (const device of devices.filter((d) => !d.line.capacitor))
     device.wires.forEach((on, i) => {
-      if (on.d === on.s) return;
       const placed = `${device.name}${device.wires.length > 1 ? `[${i}]` : ''}`;
       for (const end of ['d', 's'] as const) {
         const into = currentInto(device.line.polarity, end);

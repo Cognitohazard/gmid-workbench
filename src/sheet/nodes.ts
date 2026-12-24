@@ -37,7 +37,7 @@ import {
 } from './types';
 import {
   formatOf,
-  isCapacitorPlacement,
+  isCapacitor,
   isDiodePlacement,
   AXIS_GIVENS,
   isSelector,
@@ -385,13 +385,6 @@ function placementProblems(
     );
     return;
   }
-  // The size of a capacitor is typed. Its gate voltage follows from the nodes, and it conducts no
-  // current that could size it.
-  const statesCapacitor =
-    list.every(isCapacitorPlacement) &&
-    givens?.region === 'none' &&
-    givens.W !== undefined &&
-    givens.vgs !== undefined;
   list.forEach((placement, i) => {
     const p = placement as unknown as Record<string, unknown>;
     const at = list.length > 1 ? `${who}, placement ${i}` : who;
@@ -419,7 +412,7 @@ function placementProblems(
         location,
         placed({ fault: 'intent', value: p.intent, ...index }),
       );
-    if (typeof p.d === 'string' && p.d === p.s && !(isCapacitorPlacement(p) && statesCapacitor))
+    if (typeof p.d === 'string' && p.d === p.s && !isCapacitor(givens, raw))
       err(`${at}: drain and source are both on node ${p.d}, which shorts the device`, location, {
         problem: 'short',
         wires: [p.d],
