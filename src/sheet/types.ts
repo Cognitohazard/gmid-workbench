@@ -28,6 +28,7 @@ import {
 } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
+import type { SlopeEnd } from '../read';
 import { additiveCoefficient, namesOf } from '../expr';
 import { CONSTANTS } from '../constants';
 import { UNIT_SPACE, andList, formatQuantity } from '../units';
@@ -1884,6 +1885,8 @@ export interface SizingReport {
    *  readerNotes). A run says each one once for each table, where something reads such a figure
    *  (readerWarnings). Absent where the table owes nothing. */
   readerNotes?: { table: string; notes: ReaderNote[] };
+  /** The end of its table that the device is too close to for a slope of gm (SizeResult.slopeEnd). */
+  slopeEnd?: SlopeEnd & { readonly table: string };
   /** The smallest width that the table this device was sized on gives (TableMeta.minWidth), with the
    *  table. `smallest` is absent where the table gives none: the width of the device is then not
    *  checked, and a run says so (SheetResult.widthsNotChecked). Present on a sizing that succeeded. */

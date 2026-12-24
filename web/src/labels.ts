@@ -55,6 +55,8 @@ const SUBSCRIPTED: Readonly<Record<string, string>> = {
   vdsat: 'V<sub>dsat</sub>',
   id: 'I<sub>D</sub>',
   gm: 'g<sub>m</sub>',
+  dgm: 'g<sub>m</sub>′',
+  d2gm: 'g<sub>m</sub>″',
   gds: 'g<sub>ds</sub>',
   gmb: 'g<sub>mb</sub>',
   sth: 'S<sub>th</sub>',

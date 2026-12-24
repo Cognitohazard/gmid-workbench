@@ -4,7 +4,7 @@
 // these in one place (describe.ts), never written by the code that produces them.
 
 import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
-import type { CheckKind, CheckOp, Region, SolveRange } from './types';
+import type { CheckKind, CheckOp, Region, SizingReport, SolveRange } from './types';
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
 import type { NoNumber } from './nonumber';
@@ -213,6 +213,12 @@ export interface CannotEvaluateData {
   /** For an equation that gives no number: the names it reads that have no number themselves.
    *  Absent where each has one, so its own arithmetic gives none. */
   readonly notFinite?: readonly string[];
+  /** For the slope of gm in `notFinite`: the end of its table that the device is too close to, and the
+   *  gate voltage of the device [V]. `device` is its path, empty for the device of this sheet. */
+  readonly slopeEnd?: NonNullable<SizingReport['slopeEnd']> & {
+    readonly device: string;
+    readonly vgs: number;
+  };
   /** For an expression that gives no number though every name it reads has one: the operation
    *  inside it that gives none. */
   readonly operation?: NoNumber;

@@ -32,6 +32,7 @@ import {
   OWN_DEVICE,
   PATH_SEP,
   SIMPLIFICATION_NAMES,
+  PROVIDE_SEP,
   splitProvide,
   type CheckOp,
   type SimplificationName,
@@ -1867,6 +1868,13 @@ export function placeLine({ sheet, list, name, key }: StatementPlace): Line {
   return of(parts.length ? quantity(last) : [nm(last)], [...inside, ...parts]);
 }
 
+/** What another name of the slope of gm stands for, where `names` holds one that is read of a
+ *  transistor. Some texts call the slope gm2, which is also the gm of a second transistor. */
+export const meantSlope = (names: readonly string[]): Line[] =>
+  names.some((n) => n.endsWith(`${PROVIDE_SEP}gm2`))
+    ? [t`${nm('dgm')} of a transistor is the slope of gm along V_GS.`]
+    : [];
+
 /** One problem the structure gate found: what it is, then its fix. */
 function structureLines(p: StructureFinding): Line[] {
   const names = andLines(p.names.map((n) => [nm(n)]));
@@ -1912,11 +1920,13 @@ function structureLines(p: StructureFinding): Line[] {
         return t`The sheet requires ${places}, and the tool does not calculate yet what keeps ${several ? 'them' : 'it'} there at another condition.`;
     }
   })();
-  // The loop's statements, on a line of their own: what closes it, and why no search can help.
+  // A line of its own: what closes a loop and why no search can help, or what a name may stand for.
   const how =
     p.why === 'wiring'
       ? [t`${read} close the loop, and no value that the tool solves can make them agree.`]
-      : [];
+      : p.why === 'unresolved'
+        ? meantSlope(p.names)
+        : [];
   return [what, ...how, advice(structureFix(p))];
 }
 
@@ -2386,13 +2396,16 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
         ...(d.why === 'syntax'
           ? syntaxLines(given, d.syntax)
           : d.why === 'not-defined'
-            ? [t`${given} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
+            ? [
+                t`${given} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`,
+                ...meantSlope([d.name]),
+              ]
             : d.why === 'no-column'
               ? [
                   t`The table of ${d.by ? itemName(d.by) : subject} holds no column for ${nm(d.name)}.`,
                 ]
               : d.notFinite?.length
-                ? [readsNoNumber(given, d.notFinite)]
+                ? [readsNoNumber(given, d.notFinite, d.slopeEnd)]
                 : d.operation
                   ? [operationLine(given, d.operation)]
                   : []),
@@ -2491,6 +2504,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
       return n
         ? [
             t`The ${SIDE_WORD[s]} side of ${subject} reads ${nm(n)}, and the sheet does not define ${nm(n)}.`,
+            ...meantSlope([n]),
           ]
         : [];
     });
@@ -2505,9 +2519,12 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
         : t`${subject} gives no number.`;
   switch (d.why) {
     case 'not-defined':
-      return ref && ref.name !== d.name
-        ? [t`${subject} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
-        : [head, t`The sheet does not define ${nm(d.name)}.`];
+      return [
+        ...(ref && ref.name !== d.name
+          ? [t`${subject} reads ${nm(d.name)}, and the sheet does not define ${nm(d.name)}.`]
+          : [head, t`The sheet does not define ${nm(d.name)}.`]),
+        ...meantSlope([d.name]),
+      ];
     case 'syntax':
       return [
         head,
@@ -2530,7 +2547,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     case 'illegal-pair':
       return [head, t`The two quantities bound on the device do not determine its size.`];
     case 'not-finite':
-      if (d.notFinite?.length) return [head, readsNoNumber(subject, d.notFinite)];
+      if (d.notFinite?.length) return [head, readsNoNumber(subject, d.notFinite, d.slopeEnd)];
       return [head, ...(d.operation ? [operationLine(subject, d.operation)] : [])];
   }
 }
@@ -2552,9 +2569,24 @@ const syntaxLines = (subject: Line, s: CannotEvaluateData['syntax']): Line[] => 
   ];
 };
 
-/** The names an expression reads that have no number themselves. */
-const readsNoNumber = (subject: Line, names: readonly string[]): Line =>
-  t`${subject} reads ${andLines(names.map((n) => nameText(n)))}, which ${names.length > 1 ? 'give' : 'gives'} no number.`;
+/** The names an expression reads that have no number themselves, with the end of the table that leaves a
+ *  slope of gm without one. */
+const readsNoNumber = (
+  subject: Line,
+  names: readonly string[],
+  end: CannotEvaluateData['slopeEnd'],
+): Line => {
+  const read = t`${subject} reads ${andLines(names.map((n) => nameText(n)))}`;
+  if (!end) return t`${read}, which ${names.length > 1 ? 'give' : 'gives'} no number.`;
+  const vgs = quantityWords('vgs').one;
+  const at = quantityText(end.vgs, 'V');
+  const whose = end.device ? t`its ${vgs} of ${at}` : t`the ${vgs} of ${partName('')}, ${at},`;
+  return t`${read}, and ${whose} is too close to the ${end.end === 'high' ? 'end' : 'start'} of table ${nm(end.table)} at ${quantityText(end.at, 'V')}.`;
+};
+
+/** The table to load where a device is too close to an end of its own for a slope of gm. */
+const slopeEndFix = (d: NonNullable<CannotEvaluateData['slopeEnd']>): Line =>
+  t`Load a table of ${partName(d.device)} that holds a ${quantityWords('vgs').one} ${d.end === 'high' ? 'above' : 'below'} ${quantityText(d.at, 'V')}.`;
 
 /** What to change where an operation gives no number: the name it fails on, or what reads it. */
 const operationFix = (subject: Line, o: NoNumber): Line =>
@@ -3020,6 +3052,7 @@ function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
 function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefined {
   // The line that says why an expression is refused says what to write.
   if (d.syntax?.refused) return undefined;
+  if (d.slopeEnd) return slopeEndFix(d.slopeEnd);
   const subject: Line = ref ? itemName(ref) : [nm(d.name)];
   const sweeps = (): Line =>
     t`Load a table that sweeps ${andLines(d.name.split(', ').map((a) => [nm(a)]))}.`;
