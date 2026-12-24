@@ -9,7 +9,7 @@ import type { Definition, PartLine, SpiceCircuitSummary, SpiceFile, Statement } 
 
 /** The statements that describe no circuit: analyses, outputs, starting values and options. */
 const UNUSED =
-  /^\.(ac|dc|tran|op|noise|tf|sens|disto|pz|sp|hb|pss|save|print|plot|probe|four|fourier|meas|measure|ic|nodeset|temp|width|step|data|enddata|title|end|csparam|func|option|options|opt|include|inc|incl|lib)$/;
+  /^\.(ac|dc|tran|op|noise|tf|sens|disto|pz|sp|hb|pss|save|print|plot|probe|four|fourier|meas|measure|ic|nodeset|temp|width|step|data|enddata|title|end|csparam|func|option|options|opt|include|inc|incl|lib|backanno)$/;
 
 /** The directories in which an installed open process keeps its models and its standard cells. */
 const PROCESS_FILES = /\/libs\.(tech|ref)\//;
@@ -168,7 +168,7 @@ export function readSpice(text: string): SpiceFile {
         const [, name, section] = wordsOf(st.text) ?? [];
         const path = (name?.text ?? '').replace(/^["']|["']$/g, '');
         const library = section !== undefined || PROCESS_FILES.test(path);
-        file.files.push({ line: st.line, path, ...(library ? { library } : {}) });
+        file.files.push({ ...st, path, ...(library ? { library } : {}) });
         // Inside a subcircuit, a file that is no library adds parts to it.
         if (open.length && !library)
           unread('This line reads parts from another file. Paste them in its place.');

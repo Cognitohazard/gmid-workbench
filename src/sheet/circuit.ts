@@ -14,7 +14,6 @@ import {
   isSelector,
   namesProvided,
   placeOf,
-  writtenOf,
   type LinedSheet,
   type Member,
   type Place,
@@ -24,6 +23,7 @@ import {
 import { axesOf, axisDirection } from './forms';
 import { statesWiring } from './flat';
 import { formatProblems, selectorReads } from './nodes';
+import { docExpressions } from './sites';
 import { type CircuitGraph, treeOf, type Level, SheetTree } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
@@ -61,7 +61,7 @@ export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
    *  sizing then names that device and the fix, rather than that there is no device. */
   readonly ownDevice?: { readonly name: string; readonly problem: UnresolvedDevice };
   /** The binding of each loaded device of a channel type, of the process the run is about: what a
-   *  block that declares its type and names no device is bound by (bindLinesByPolarity). */
+   *  block that declares its type and names no device is bound by (bindDeclaredPolarity). */
   readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
 };
 
@@ -135,7 +135,7 @@ function blockRead(
     own: true,
   });
   // A block that declares a channel type no single loaded device of the process has (see
-  // bindLinesByPolarity): not sized on the other type's table, but withheld, with the fix.
+  // bindDeclaredPolarity): not sized on the other type's table, but withheld, with the fix.
   if (block.device === undefined && block.channel) {
     const { polarity, candidates, process } = block.channel;
     return noTable({
@@ -516,14 +516,6 @@ export function providesOf(parent: LinedSheet, block: Member): string[] {
   if (at && (isLine(at) || (formatOf(at) !== 'unknown' && Array.isArray(at.provides))))
     return [...placeOf(at).provides];
   const prefix = joinProvide(block.name, '');
-  const found = new Set<string>();
-  const visit = (v: unknown): void => {
-    if (typeof v === 'string') {
-      for (const n of namesOf(v)) if (n.startsWith(prefix)) found.add(n.slice(prefix.length));
-    } else if (Array.isArray(v)) v.forEach(visit);
-    else if (v && typeof v === 'object')
-      for (const [k, x] of Object.entries(v)) if (k !== 'doc') visit(x);
-  };
-  visit(writtenOf(parent));
-  return [...found];
+  const read = docExpressions(parent).flatMap(namesOf);
+  return [...new Set(read.filter((n) => n.startsWith(prefix)).map((n) => n.slice(prefix.length)))];
 }

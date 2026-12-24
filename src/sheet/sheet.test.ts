@@ -1249,6 +1249,15 @@ describe('sweepSheet — feasibility curve', () => {
     expect(sweepSheet(doc, 'CL', dev).x).toEqual([]); // CL has no min/max → not sweepable
     expect(sweepSheet(doc, 'no_such_param', dev).x).toEqual([]);
   });
+
+  it('gives no number for a sheet in a format that this app does not read', () => {
+    const doc = { ...structuredClone(EXAMPLES[0]), formatVersion: 99 } as unknown as SheetDoc;
+    const { x, checks, values, verdicts } = sweepSheet(doc, 'gm_id', devBias, 3);
+    expect(x).toHaveLength(3);
+    expect(verdicts).toEqual(Array(3).fill('undetermined'));
+    const numbers = [...checks.map((c) => c.marginPct), ...values.map((v) => v.y)].flat();
+    expect(numbers.filter((v) => v !== null)).toEqual([]);
+  });
 });
 
 describe('composition — blocks and the scalars they provide', () => {

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  channelInName,
   sameSpiceTransistor,
   spiceModelFacts,
   spiceProcessCard,
@@ -132,6 +133,17 @@ describe('what a model name of a netlist stands for', () => {
       'sky130_fd_sc_hd__inv_1',
     ])
       expect(spiceModelFacts(name), name).toBeUndefined();
+  });
+});
+
+describe('the channel type in the name of a model', () => {
+  it.each([
+    ['n', 'nmos NCH nfet nch_lvt nch_lvt_mac lvtnfet hvnmos N_nch.1 sky130_fd_pr__nfet_01v8_lvt'],
+    ['n', 'sky130_fd_pr__esd_nfet_01v8 nfet_03v3 nmos_6p0_nat sg13_lv_nmos sg13_hv_rfnmos'],
+    ['p', 'pmos pch_25 PFET ulvtpfet sky130_fd_pr__pfet_g5v0d10v5 pfet_06v0 sg13_hv_pmos'],
+    [undefined, 'n18 p18 nlvt plvt power_sw sw_up launch_sw opamp1 enhance core_n nmos_or_pmos'],
+  ])('is %s', (type, names) => {
+    for (const name of names.split(' ')) expect([name, channelInName(name)]).toEqual([name, type]);
   });
 });
 
@@ -329,11 +341,14 @@ describe('each transistor as copies of its table’s width', () => {
   it('writes one narrow copy below the table width, and rounds at half a table width', () => {
     const net = on(1e-6);
     const ws = [0.3e-6, 1.49e-6, 1.5e-6];
-    const text = spiceText({ ...net, devices: net.devices.map((d, i) => ({ ...d, W: ws[i] })) });
+    // Three lengths, so that no two of them match and each one is rounded alone.
+    const ls = [0.5e-6, 0.6e-6, 0.7e-6];
+    const devices = net.devices.map((d, i) => ({ ...d, W: ws[i], L: ls[i] }));
+    const text = spiceText({ ...net, devices });
     expect(cardLines(text)).toEqual([
       'Mbias vbn vbn 0 0 nmos W=0.3u L=0.5u m=1',
-      'Mtail tail vbn 0 0 nmos W=1.49u L=0.5u m=1',
-      'Min out vinn tail 0 nmos W=0.75u L=0.5u m=2',
+      'Mtail tail vbn 0 0 nmos W=1.49u L=0.6u m=1',
+      'Min out vinn tail 0 nmos W=0.75u L=0.7u m=2',
     ]);
   });
 

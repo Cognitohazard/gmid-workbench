@@ -286,7 +286,7 @@ const failedClauses = (failed: Verdict<string>['failed']): Line =>
   andLines(distinct(failed.map((f) => withheldClause(pointerTo(f)))));
 
 /** What a range end sets, in words: "sets CM_dc to 1 V", with the unit the sheet gives the param. */
-function setsText(set: Readonly<Record<string, number>>, doc?: SheetDoc): Line {
+function setsText(set: Readonly<Record<string, number>>, doc?: Pick<SheetDoc, 'params'>): Line {
   const unit = (n: string): string | undefined => doc?.params.find((p) => p.name === n)?.unit;
   const parts = Object.entries(set).map(([n, v]) => {
     return t`${nm(n)} to ${quantityText(v, unit(n))}`;
@@ -324,7 +324,7 @@ export interface PointPlace {
   /** The device whose conditions name the place (conditionWords). */
   readonly device?: CharacterizedDevice;
   /** The sheet, for the units of what a range end sets. */
-  readonly doc?: SheetDoc;
+  readonly doc?: Pick<SheetDoc, 'params'>;
   /** How a device binding a block names is written (conditionIssueText); as stored without one. */
   readonly nameBinding?: BindingNamer;
   /** The items of the run that sized the design, for why a checked point waits on it

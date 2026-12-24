@@ -6,14 +6,13 @@
 import type { DeviceTable, QAWarning } from '../types';
 import { MAX_BLOCK_DEPTH, PATH_SEP, sameStructure, type SheetDoc } from './types';
 import {
+  asLines,
   belowOf,
   formatOf,
   isLine,
-  linesOf,
   mapMembers,
   membersOf,
   transistorOf,
-  writtenOf,
   type LinedSheet,
 } from './lines';
 
@@ -49,26 +48,15 @@ export interface OpenPolarity {
 /**
  * Bind each block that declares a channel type, names no device, sizes a device of its own, and
  * would inherit a table of the other type, to the one loaded device of its type, where there is
- * exactly one. The document is returned unchanged where nothing is bound. Blocks are walked at
- * every depth, each reading the type of the table it would inherit.
+ * exactly one. Blocks are walked at every depth, each reading the type of the table it would inherit.
+ * The result has the lines of the sheet, unchanged where nothing is bound.
  */
 export function bindDeclaredPolarity(
-  doc: SheetDoc,
-  parent: ChannelType | undefined,
-  lookup: ChannelLookup,
-): { doc: SheetDoc; bound: PolarityBinding[]; open: OpenPolarity[] } {
-  const sheet = linesOf(doc);
-  const out = bindLinesByPolarity(sheet, parent, lookup);
-  return { ...out, doc: out.doc === sheet ? doc : writtenOf(out.doc) };
-}
-
-/** bindDeclaredPolarity for a sheet whose transistors are lines, which is what the evaluation
- *  reads. */
-export function bindLinesByPolarity(
-  sheet: LinedSheet,
+  from: SheetDoc | LinedSheet,
   parent: ChannelType | undefined,
   lookup: ChannelLookup,
 ): { doc: LinedSheet; bound: PolarityBinding[]; open: OpenPolarity[] } {
+  const sheet = asLines(from);
   const bound: PolarityBinding[] = [];
   const open: OpenPolarity[] = [];
   const walk = (

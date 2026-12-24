@@ -10,9 +10,10 @@ import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
-import { addedChecks, evalCheck } from './checks';
+import { addedChecks, evalCheck, headroomAt, headroomCheck } from './checks';
 import { providesOf, type Circuit, type CircuitLevel, type UnreadBlock } from './circuit';
 import { structureMessage } from './describe';
+import { levelPrefix } from './depends';
 import { solveFailureOf } from './derived';
 import { STRUCTURE, type Origin, type StructureFinding, type StructureGates } from './gate';
 import {
@@ -29,7 +30,10 @@ import {
 import {
   balancedBy,
   belowOf,
+  coveredBy,
+  inNamesOfSheet,
   isLine,
+  leastHeadroomsOf,
   placeOf,
   solvedRelation,
   type SolvedStatement,
@@ -553,12 +557,20 @@ export class Report {
     const { nearMiss } = this.on.settings;
     const sized = this.pass.sized.get(path);
     const checks: CheckResult[] = [];
-    if (!isLine(at)) {
-      const scope = sheetScope(this.pass.of.circuit.tree, level, values);
-      const warn = (w: QAWarning): void => say(w, names);
+    const scope = sheetScope(this.pass.of.circuit.tree, level, values);
+    const warn = (w: QAWarning): void => say(w, names);
+    if (!isLine(at))
       for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
-    }
     if (place.line) checks.push(...addedChecks(place.line, table, sized ?? {}, nearMiss));
+    for (const least of leastHeadroomsOf(at)) {
+      const covered = coveredBy(at as LinedSheet, least).map(({ device, line }) => ({
+        device,
+        headroom: line && headroomAt(line, this.pass.sized.get(path + levelPrefix(device)) ?? {}),
+      }));
+      const limit = evalScalar(least.min, values, scope, warn, least.id);
+      const check = headroomCheck(least, covered, limit, nearMiss);
+      if (check) checks.push(check);
+    }
 
     // A temperature the table did not state, read by this sheet's own math. A device sized on the
     // table carries the note on its sizing (SizingReport.fallbacks). A sheet that sizes none here
@@ -604,7 +616,8 @@ export class Report {
     return out;
   }
 
-  /** The values that a parent sets for one of its blocks and that give no number. */
+  /** The values that a parent sets for one of its blocks, or states for one of its transistors, and that
+   *  give no number. */
   private noValueIn(parent: CircuitLevel, member: Member): readonly NoValue[] {
     const path = `${parent.path}${member.name}${PATH_SEP}`;
     const known = this.noValues.get(path);
@@ -612,13 +625,25 @@ export class Report {
     const { order } = this.pass.of;
     const at = belowOf(member);
     const out: NoValue[] = [];
-    for (const [key, expr] of Object.entries(member.params ?? {})) {
-      if (!at || !placeOf(at).params.some((p) => p.name === key)) continue;
+    const passed = (key: string): Reading | undefined => {
       const step = order.givenBy.get(order.cell.get(`p:${path}${key}`) as number);
-      const reading =
-        step?.kind === 'expression' && step.reading.level === parent.path
-          ? step.reading
-          : undefined;
+      return step?.kind === 'expression' && step.reading.level === parent.path
+        ? step.reading
+        : undefined;
+    };
+    const said =
+      isLine(member) && inNamesOfSheet(member)
+        ? Object.keys(member.states).flatMap((key) => {
+            // The nodes of a transistor can give the voltage that its line states.
+            const reading = this.statement(path, key);
+            return reading ? [{ key, expr: reading.src, reading }] : [];
+          })
+        : Object.entries(member.params ?? {}).flatMap(([key, expr]) =>
+            at && placeOf(at).params.some((p) => p.name === key)
+              ? [{ key, expr, reading: passed(key) }]
+              : [],
+          );
+    for (const { key, expr, reading } of said) {
       const values = reading ? this.readBy(reading) : { ...valuesAt(this.pass, parent.path) };
       // The name of a param is that param in a value that is set for a block, and not the quantity
       // of the parent's own transistor.
@@ -735,15 +760,17 @@ export class Report {
   }
 
   /** The values that the parent of a level sets for it and that give no number, but where one waits on
-   *  the level itself: the level then has a failure of its own. A transistor that is sized needs none
-   *  of them, and one read beyond its table fails without them. */
+   *  the level itself: the level then has a failure of its own. So has a transistor whose own statement
+   *  is wrong, where the sheet states it in its own names. A transistor that is sized needs none of
+   *  them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
     const settled = this.isSized(level) || !!this.pass.sized.get(path)?.report.outside?.length;
     const none = parent && member && !settled ? this.noValueIn(parent, member) : [];
     return none.filter(({ reading }) => {
       const from = reading && this.originOfReading(reading);
-      return !from || (from !== ITSELF && !from.level.startsWith(path));
+      if (!from) return !(isLine(level.at) && inNamesOfSheet(level.at));
+      return from !== ITSELF && !from.level.startsWith(path);
     });
   }
 

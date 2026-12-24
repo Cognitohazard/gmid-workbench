@@ -42,12 +42,14 @@ export interface BoxShape {
 
 /** The least half height of a box. It has room for its name, a second line, and the name of a terminal over
  *  and under these. */
-const BOX = 3;
+export const BOX = 3;
 
-/** A box with its terminals at the given sides. Those at one side stand in the order of `rank`. */
+/** A box with its terminals at the given sides, and at least the half height `least`. The terminals at one
+ *  side stand in the order of `rank`. */
 export function boxShape(
   { name, text = '', terminals }: Box,
   sides: readonly Side[],
+  least = BOX,
   rank: (terminal: number) => number = (i) => i,
 ): BoxShape {
   const at = (side: Side): number[] =>
@@ -58,14 +60,14 @@ export function boxShape(
   /** How far apart the terminals of an upper or lower side stand. An even number of them has its middle
    *  between two, so the distance is even too. */
   const pitch = (is: readonly number[]): number => {
-    const least = Math.max(2, Math.ceil(long(is)) + 1);
-    return least + (is.length % 2 ? 0 : least % 2);
+    const room = Math.max(2, Math.ceil(long(is)) + 1);
+    return room + (is.length % 2 ? 0 : room % 2);
   };
   const row = (is: readonly number[]): number => (is.length - 1) * pitch(is) + long(is);
   const middle = Math.max(name.length * LETTER, text.length * SMALL, row(top), row(bottom)) / 2;
   const beside = Math.max(long(left), long(right));
   const w = Math.max(BOX, Math.ceil(middle + beside + (beside ? 1 : 0.5)));
-  const h = Math.max(BOX, left.length, right.length);
+  const h = Math.max(least, left.length, right.length);
   const place = (i: number): { x: number; y: number } => {
     const side = sides[i];
     const own = at(side);

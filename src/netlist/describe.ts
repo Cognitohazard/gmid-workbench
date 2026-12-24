@@ -4,6 +4,8 @@
 
 import { namesOf } from '../expr';
 import { andLines, lineText, nm, quantityText, t, upperFirst, type Line } from '../sheet/describe';
+import { asLines, inNamesOfSheet, type LinedSheet } from '../sheet/lines';
+import { treeOf } from '../sheet/structure';
 import { PATH_SEP, splitProvide, type SheetDoc } from '../sheet/types';
 import {
   blocksOfComponent,
@@ -22,7 +24,7 @@ import {
   type SizeDifference,
   type TerminalAt,
 } from './compare';
-import { equationsAt, sheetAt, type Reader } from './readers';
+import { equationsAt, pathOfBlocks, type Reader } from './readers';
 
 /** One difference as a row of short cells, so that a reader sees both sides at once. */
 export interface DifferenceRow {
@@ -181,7 +183,7 @@ function readerNames(readers: readonly Reader[]): Line[] {
 
 /** Which expressions read a part at these terminals, in sentences and as the short line of a row. */
 function lookAgain(
-  doc: SheetDoc,
+  doc: LinedSheet,
   at: readonly TerminalAt[],
   where: string,
 ): { look: Line[]; short?: Line } {
@@ -210,21 +212,22 @@ function lookAgain(
 
 /** The expression that ties a size of a transistor to the size of another one, where the sheet writes
  *  it so: `K*bias__W`. It is that of the device, or the one that the sheet above passes to its block. */
-function tieOf(doc: SheetDoc, part: string, of: 'W' | 'L', to: string): string | undefined {
+function tieOf(doc: LinedSheet, part: string, of: 'W' | 'L', to: string): string | undefined {
   const path = deviceOfName(part).split(PATH_SEP).filter(Boolean);
   const above = path.slice(0, -1);
-  const own = sheetAt(doc, path)?.givens?.[of];
-  const block = sheetAt(doc, above)?.blocks?.find((b) => b.name === path[path.length - 1]);
-  const passed = own === undefined ? undefined : block?.params?.[own];
+  const { line, member } = treeOf(doc).levels.get(pathOfBlocks(path)) ?? {};
+  const own = line?.states[of];
+  const passed = line && inNamesOfSheet(line) ? own?.expr : own && member?.params?.[own.written];
   const reads = namesOf(passed).map((n) => splitProvide(n)?.[0]);
   return reads.some((b) => b && [...above, b].join(PATH_SEP) === deviceOfName(to))
     ? passed
     : undefined;
 }
 
-/** The sentence for each difference of a comparison, in the order to read them. `doc` is the sheet
+/** The sentence for each difference of a comparison, in the order to read them. `from` is the sheet
  *  that was compared. */
-export function differenceTexts(c: Comparison, doc: SheetDoc): DifferenceText[] {
+export function differenceTexts(c: Comparison, from: SheetDoc | LinedSheet): DifferenceText[] {
+  const doc = asLines(from);
   const byId = <T extends { id: string }>(xs: readonly T[]): ReadonlyMap<string, T> =>
     new Map(xs.map((x) => [x.id, x]));
   const sheet = byId(c.sheet);

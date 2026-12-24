@@ -53,9 +53,8 @@ export const subcircuit = ({ net }: Case, ports: string): string =>
     '.ends',
   ].join('\n');
 
-/** The two-stage OTA as a designer draws it: the second-stage load is three of the bias transistor. */
-export const twoStageText = (c: Case): string =>
-  edited(subcircuit(c, 'vinp vinn out vdd'), ['W=3.09426u L=0.5u m=1', 'W=1.03142u L=0.5u m=3']);
+/** The two-stage OTA. Its second-stage load is three copies of the bias transistor. */
+export const twoStageText = (c: Case): string => subcircuit(c, 'vinp vinn out vdd');
 
 /** The circuit of a netlist text. */
 export function circuitOf(text: string, facts = plainFacts): SpiceCircuit {

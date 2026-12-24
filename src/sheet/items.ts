@@ -45,6 +45,7 @@ import {
   assignments,
   belowOf,
   isLine,
+  leastHeadroomsOf,
   membersOf,
   openedOf,
   placeOf,
@@ -284,7 +285,7 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
       reading.noNumber(ref, [expr], () =>
         withSyntax(
           valueCause(
-            what,
+            `${what} "${ref.name}"`,
             ref.name,
             res.warnings,
             reading.undeclared(expr),
@@ -536,19 +537,38 @@ export function itemsOf(at: At, res: SheetResult, place: SheetPlace): Item[] {
             : added === MIN_WIDTH_CHECK_ID
               ? { unit: 'm', minWidth: true as const }
               : {
+                  ...(r.transistor !== undefined ? { transistor: r.transistor } : {}),
                   unit: checkUnit(placeOf(at), {
                     lhs,
                     rhs,
-                    unit: checks.find((c) => c.id === r.id)?.unit,
+                    unit:
+                      r.transistor !== undefined ? 'V' : checks.find((c) => c.id === r.id)?.unit,
                   }),
                 }),
         }),
       });
       continue;
     }
+    const ref: ItemRef = { kind: 'requirement', path: [], name: r.id };
+    // A least headroom that gave no number: its limit has none, or a transistor that it covers.
+    const least = leastHeadroomsOf(at).find((h) => h.id === r.id);
+    if (least && r.transistor !== undefined) {
+      const { id, min } = least;
+      out.push(
+        Number.isFinite(r.rhsValue)
+          ? reading.onTransistor(ref, r.transistor.split(PATH_SEP))
+          : reading.noNumber(ref, [min], () =>
+              withSyntax(
+                valueCause(id, id, res.warnings, reading.undeclared(min), reading.evidence([min])),
+                ref,
+                at,
+              ),
+            ),
+      );
+      continue;
+    }
     // A check that gave no number. One that the engine adds reads the device.
     const check = checks.find((c) => c.id === r.id);
-    const ref: ItemRef = { kind: 'requirement', path: [], name: r.id };
     const added = engineCheck(r.id, line);
     const cause = (): Cause =>
       requirementCause(
@@ -595,6 +615,8 @@ function readerOf(
   evidence: (exprs: readonly string[]) => NoNumberEvidence;
   noNumber: (ref: ItemRef, exprs: readonly string[], cause: () => Cause) => Item;
   onDevice: (ref: ItemRef, cause: () => Cause) => Item;
+  /** `ref`, a least headroom, without a number because the transistor at `path` gives no headroom. */
+  onTransistor: (ref: ItemRef, path: readonly string[]) => Item;
   /** `ref` withheld on the equation that `expr` reads and that has no number, where there is one. */
   onEquation: (ref: ItemRef, expr: string | undefined) => Item | undefined;
 } {
@@ -714,6 +736,28 @@ function readerOf(
       return d && d.status !== 'ok'
         ? { ...ref, status: 'withheld', on: [dependency(d)] }
         : { ...ref, status: 'failed', cause: cause() };
+    },
+    // The region check of the transistor says why. One that is not calculated has none: a block on the
+    // way to it says why, or the transistor itself.
+    onTransistor: (ref, path) => {
+      const region = find({ kind: 'requirement', path, name: REGION_CHECK_ID });
+      if (region?.status === 'withheld') return { ...ref, status: 'withheld', on: region.on };
+      const data =
+        region?.status === 'failed' && region.cause.kind === 'cannot-evaluate'
+          ? region.cause.data
+          : undefined;
+      if (data?.region) {
+        const of = { ...data.region, device: path.join(PATH_SEP), headroom: true as const };
+        const cause: Cause = {
+          kind: 'cannot-evaluate',
+          data: { ...data, name: ref.name, region: of },
+        };
+        return { ...ref, status: 'failed', cause };
+      }
+      const block = path
+        .map((_, k) => find({ kind: 'sheet', path: path.slice(0, k + 1), name: '' }))
+        .find((i) => i && i.status !== 'ok');
+      return { ...ref, status: 'withheld', on: block ? [dependency(block)] : [] };
     },
   };
 }
@@ -906,17 +950,17 @@ function missingColumn(key: string, has: (name: string) => boolean): string | un
   return undefined;
 }
 
-/** Why an equation, or a param that its relation gives, has no number, from what its evaluation
- *  found: a syntax error, a name it reads that no entry declares (that name, as data), or what leaves
- *  it without a number. */
+/** Why an equation, a param that its relation gives or the limit of a least headroom has no number, from
+ *  what its evaluation found: a syntax error, a name it reads that no entry declares (that name, as
+ *  data), or what leaves it without a number. `where` is what the evaluation calls it. */
 function valueCause(
-  what: 'param' | 'equation',
+  where: string,
   name: string,
   warnings: readonly QAWarning[],
   undeclared: string | undefined,
   evidence: NoNumberEvidence,
 ): Cause {
-  const parse = warnings.find((w) => w.severity === 'error' && w.location === `${what} "${name}"`);
+  const parse = warnings.find((w) => w.severity === 'error' && w.location === where);
   if (parse)
     return { kind: 'cannot-evaluate', data: { why: 'syntax', name, reason: parse.message } };
   if (undeclared !== undefined)
@@ -1120,12 +1164,13 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
     return { kind: 'sheet', path: [''], name: '' };
   const parts = (location ?? '').split('.').filter(Boolean);
   const path: string[] = [];
-  let at = sheet && placeOf(sheet);
+  let below = sheet;
+  let at = below && placeOf(below);
   for (;;) {
     const member = at?.members.find((m) => parts.length && m.name === parts[0]);
     if (!member) break;
     path.push(parts.shift() as string);
-    const below = openedOf(member);
+    below = openedOf(member);
     at = below && placeOf(below);
   }
   const name = parts.join('.');
@@ -1135,6 +1180,8 @@ function locate(sheet: At | undefined, location: string | undefined): ItemRef {
   if (p) return { kind: paramKind(p), path, name };
   if (at.equations.some((e) => e.name === name)) return { kind: 'value', path, name };
   if (at.checks.some((c) => c.id === name)) return { kind: 'requirement', path, name };
+  if (below && leastHeadroomsOf(below).some((h) => h.id === name))
+    return { kind: 'requirement', path, name };
   return { kind: 'sheet', path, name: '' };
 }
 
@@ -1156,10 +1203,14 @@ export function entryOfItem(
     [at, within] = [member.doc, `${within}${part}${PATH_SEP}`];
   }
   if (kind === 'sheet' || kind === 'device') return undefined;
-  if (kind === 'requirement')
-    return at.checks.some((c) => c.id === name)
-      ? { sheet: within, list: 'checks', name }
-      : undefined;
+  if (kind === 'requirement') {
+    if (at.checks.some((c) => c.id === name)) return { sheet: within, list: 'checks', name };
+    const least = leastHeadroomsOf(at).find((h) => h.id === name);
+    if (!least) return undefined;
+    return least.of
+      ? { sheet: within, list: 'transistors', name: least.of.name, key: 'headroom' }
+      : { sheet: within, list: 'headroom', name: '' };
+  }
   const list = (['params', 'equations'] as const).find((k) => at[k].some((x) => x.name === name));
   return list && { sheet: within, list, name };
 }
@@ -1264,7 +1315,10 @@ function withSyntax(cause: Cause, ref: ItemRef, sheet: At | undefined): Cause {
   const { checks, equations } = placeOf(sheet);
   const sources =
     ref.kind === 'requirement'
-      ? checks.filter((c) => c.id === ref.name).flatMap((c) => [c.lhs, c.rhs])
+      ? [
+          ...checks.filter((c) => c.id === ref.name).flatMap((c) => [c.lhs, c.rhs]),
+          ...leastHeadroomsOf(sheet).flatMap((h) => (h.id === ref.name ? [h.min] : [])),
+        ]
       : equations.filter((e) => e.name === ref.name).map((e) => e.expr);
   for (const expression of sources) {
     if (typeof expression !== 'string') continue;
@@ -1866,13 +1920,14 @@ export function givesValue(
 }
 
 /** The equations of a sheet that something reads, directly or through other equations: a value that
- *  the sheet provides, one of `checks`, or any other expression of the sheet (expressionSites). */
-function readEquations(sheet: LinedSheet, checks: readonly SheetCheck[]): ReadonlySet<string> {
+ *  the sheet provides, a requirement, or any other expression of the sheet (expressionSites).
+ *  `deciding` leaves out what only an advisory requirement reads. */
+function readEquations(sheet: LinedSheet, deciding = false): ReadonlySet<string> {
   const tree = treeOf(sheet);
   const asked = [
     ...(Array.isArray(sheet.provides) ? sheet.provides : []),
-    ...expressionSites(sheet).flatMap(({ exprs, equation, check }) =>
-      equation || (check && !checks.includes(check)) ? [] : exprs,
+    ...expressionSites(sheet).flatMap(({ exprs, equation, requirement }) =>
+      equation || (deciding && requirement?.kind === 'advisory') ? [] : exprs,
     ),
   ];
   const own = (id: string): boolean => partsOf(id).kind === 'equation' && partsOf(id).path === '';
@@ -1884,8 +1939,13 @@ function readEquations(sheet: LinedSheet, checks: readonly SheetCheck[]): Readon
   return new Set([...read].filter(own).map((id) => partsOf(id).name));
 }
 
-const checksOf = (sheet: LinedSheet): readonly SheetCheck[] =>
-  Array.isArray(sheet.checks) ? sheet.checks : [];
+/** The advisory requirements that a sheet states, by id. */
+const advisoryIn = (sheet: LinedSheet): ReadonlySet<string> =>
+  new Set(
+    [...(Array.isArray(sheet.checks) ? sheet.checks : []), ...leastHeadroomsOf(sheet)].flatMap(
+      (c) => (c?.kind === 'advisory' ? [c.id] : []),
+    ),
+  );
 
 /**
  * The equations of a sheet that no requirement and no output reads, directly or through other
@@ -1895,7 +1955,7 @@ const checksOf = (sheet: LinedSheet): readonly SheetCheck[] =>
  */
 export function unreadValues(at: At | undefined): ReadonlySet<string> {
   if (!at || isLine(at) || !Array.isArray(at.equations)) return new Set();
-  const read = readEquations(at, checksOf(at));
+  const read = readEquations(at);
   return new Set(at.equations.map((e) => e?.name).filter((n) => !read.has(n)));
 }
 
@@ -1907,11 +1967,9 @@ const unreadIn = (at: At | undefined, items: readonly Item[]): ReadonlySet<strin
  *  equations. Where one gives no number, it decides nothing, as those requirements decide nothing
  *  (Status.advisory). */
 export function advisoryValues(sheet: LinedSheet): ReadonlySet<string> {
-  const checks = checksOf(sheet);
-  const deciding = checks.filter((c) => c?.kind !== 'advisory');
-  if (deciding.length === checks.length) return new Set();
-  const read = readEquations(sheet, deciding);
-  return new Set([...readEquations(sheet, checks)].filter((n) => !read.has(n)));
+  if (!advisoryIn(sheet).size) return new Set();
+  const read = readEquations(sheet, true);
+  return new Set([...readEquations(sheet)].filter((n) => !read.has(n)));
 }
 
 /** A sheet's own items with each one that decides nothing marked (Status.advisory): an advisory
@@ -1928,7 +1986,7 @@ function markAdvisory(at: At, items: readonly Item[]): Item[] {
       (i.cause.kind === 'cannot-evaluate' && i.cause.data.why === 'syntax'));
   const open = items.filter((i) => i.path.length === 0 && i.status !== 'ok' && !malformed(i));
   if (!open.some((i) => i.kind === 'requirement' || i.kind === 'value')) return [...items];
-  const advisory = new Set(checksOf(at).flatMap((c) => (c?.kind === 'advisory' ? [c.id] : [])));
+  const advisory = advisoryIn(at);
   const values = open.some((i) => i.kind === 'value') ? advisoryValues(at) : new Set<string>();
   const byRule = open.filter((i) => (i.kind === 'requirement' ? advisory : values).has(i.name));
   const quiet = new Set(byRule.filter((i) => i.kind === 'value').map((i) => i.name));

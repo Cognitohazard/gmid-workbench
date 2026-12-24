@@ -11,7 +11,7 @@ import { onePointOf } from '../sheet/driven';
 import { channelLookup } from '../sheet/eval';
 import { REFS, loadLibrary, table } from '../sheet/library.fixtures';
 import { linesOf, type LinedSheet } from '../sheet/lines';
-import { bindLinesByPolarity } from '../sheet/polarity';
+import { bindDeclaredPolarity } from '../sheet/polarity';
 import { relationDirection } from '../sheet/proof';
 import { resolveSheetRefs } from '../sheet/resolve';
 import { searchSets } from '../sheet/structure';
@@ -88,7 +88,7 @@ function rowsOf(doc: SheetDoc): Record<string, string> {
       const written = linesOf(resolveSheetRefs(doc, REFS).doc);
       const resolve = projectingResolver(deviceOf, key);
       const circuit = openCircuit({
-        ...bindLinesByPolarity(written, 'n', channelLookup(resolve, tableAt(primary, key))),
+        ...bindDeclaredPolarity(written, 'n', channelLookup(resolve, tableAt(primary, key))),
         table: tableAt(primary, key),
         resolveDevice: resolve,
       });

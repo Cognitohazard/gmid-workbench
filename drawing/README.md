@@ -4,6 +4,8 @@ This package draws the schematic of an analog circuit from its connections alone
 
 It is pure TypeScript with no dependency. Bundle it with your program, for example with esbuild or Vite, because its files import each other without an extension. The bundle runs in a browser and in Node.
 
+![The schematic of a bandgap reference, drawn from its connections](pictures/bandgap.svg)
+
 ## Input
 
 A circuit is plain data, so you can also send it as JSON:
@@ -30,7 +32,7 @@ const picture = svgOf(drawing);
 
 Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
 
-Nothing is known about the inside of a box, so a port that has only boxes on it is drawn as a signal. To draw it as a supply, give its terminal the side `top`.
+Nothing is known about the inside of a box, so a port that has only boxes on it is drawn as a signal. To draw it as a supply, give its terminal the side `top`. Where the box stands for a circuit that you have, `sidesOf` gives the side of each of its ports.
 
 ## Output
 
@@ -60,7 +62,7 @@ drawCircuit(circuit, { parts: new Map([['M1', { x: 12, y: 8, side: 1 }]]) });
 ## Method
 
 1. Parts that one current passes from the supply down to ground form a column.
-2. The columns get the order from left to right in which the lines are short and cross rarely. The search builds the order one column at a time and keeps the 30 best beginnings.
+2. The columns get the order from left to right in which the lines are short and cross rarely. The search builds the order one column at a time and keeps up to 30 of the best beginnings. A circuit with more than about 50 transistors gets a shorter search, so its drawing can have longer lines than it needs.
 3. A search on the grid finds the lines of the best orders. The order with the lowest cost is the drawing.
 4. Where a line would be too long, the name of the node stands at both ends.
 

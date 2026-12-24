@@ -13,6 +13,7 @@ import {
   pickText,
   planSwitch,
   processDeviceChips,
+  slotName,
   type Slot,
 } from './processswitch';
 
@@ -128,11 +129,10 @@ describe('planSwitch', () => {
   const cp = held('demo_c', 'pmos_demo', 'p', [tt27]);
   const from = { key: 'demo_a', label: 'demo_a' };
   const to = { key: 'demo_b', label: 'demo_b' };
-  const slot = (block: string, binding: string): Slot => ({
+  const slot = (name: string, binding: string): Slot => ({
     panelId: 'p',
     sheet: 'S',
-    path: [0],
-    block,
+    path: [name],
     binding,
   });
   // A binding to one table names its device, as the bench's lookup reads it.
@@ -155,7 +155,7 @@ describe('planSwitch', () => {
       [tt27],
     );
     const row = plan.rows.find((r) => r.source === ap);
-    expect(row?.slots.map((s) => s.block)).toEqual(['ld']);
+    expect(row?.slots.map(slotName)).toEqual(['ld']);
     expect(row?.pick).toBe(bp);
     expect(plan.stays).toEqual([]);
   });
@@ -171,7 +171,9 @@ describe('planSwitch', () => {
       {},
       [tt27],
     );
-    expect(plan.stays.map((s) => [s.slot.block, s.on, s.warns])).toEqual([['ld', 'demo_c', true]]);
+    expect(plan.stays.map((s) => [slotName(s.slot), s.on, s.warns])).toEqual([
+      ['ld', 'demo_c', true],
+    ]);
   });
 
   it('does not claim a warning for a device whose tables declare no process', () => {

@@ -8,7 +8,7 @@
 
 import type { DeviceTable, QAWarning } from '../types';
 import {
-  bindLinesByPolarity,
+  bindDeclaredPolarity,
   polarityBindingNote,
   processOf,
   type ChannelLookup,
@@ -28,7 +28,6 @@ import {
   solveFailedIn,
   stands,
   splitProvide,
-  withFound,
   withParams,
   rangePoints,
   type SimplificationCost,
@@ -81,13 +80,13 @@ import {
   belowOf,
   formatOf,
   isLine,
-  linesOf,
   membersOf,
   placeOf,
   type LinedSheet,
   type TransistorLine,
 } from './lines';
 import { formatProblems } from './nodes';
+import { openedSheet } from './resolve';
 import { rangesOfTree } from './ranges';
 import { expressionProblem } from './units';
 import { repeatedStatements, unwalkedReport } from './wiring';
@@ -117,7 +116,7 @@ import {
 
 export type { BindingNamer, DeviceResolver } from './circuit';
 
-/** A resolver as bindLinesByPolarity reads it: a binding's type is its table's. */
+/** A resolver as bindDeclaredPolarity reads it: a binding's type is its table's. */
 export const channelLookup = (
   resolve: DeviceResolver | undefined,
   table: DeviceTable | undefined,
@@ -152,9 +151,9 @@ export function inheritedPolarityWarnings(
   resolveDevice?: DeviceResolver,
 ): QAWarning[] {
   // Read on the lines the engine evaluates: a block bound or withheld by its declared type is
-  // not sized on its parent's table (bindLinesByPolarity).
+  // not sized on its parent's table (bindDeclaredPolarity).
   const own = table?.meta.polarity?.device;
-  const bound = bindLinesByPolarity(doc, own, channelLookup(resolveDevice, table)).doc;
+  const bound = bindDeclaredPolarity(doc, own, channelLookup(resolveDevice, table)).doc;
   return polarityMismatches(bound, table, resolveDevice, 0);
 }
 
@@ -381,15 +380,29 @@ export const SOLVE_SWEEPS = DEFAULT_SETTINGS.solveSweeps;
  * gives the tolerances and caps the whole evaluation runs under (see EvaluateOptions).
  */
 export function evaluateSheet(
-  authored: SheetDoc,
+  authored: SheetDoc | LinedSheet,
+  table?: DeviceTable,
+  resolveDevice?: DeviceResolver,
+  opts: EvaluateOptions = {},
+): SheetResult {
+  // A choice given to the search is evaluated at the value found for it (withFound).
+  return evaluateLines(openedSheet(authored).doc, table, resolveDevice, opts);
+}
+
+/**
+ * evaluateSheet for a sheet whose transistors are lines (linesOf), which is what every calculation
+ * reads: the one a document gives, or one a corner check rewrote (cornerCheckDoc).
+ */
+export function evaluateLines(
+  sheet: LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   opts: EvaluateOptions = {},
 ): SheetResult {
   // A document in a format this app does not read is not evaluated: rebuilding its meaning from
   // keys this engine does not know would report on a design nobody wrote.
-  if (formatOf(authored) === 'unknown') {
-    const warnings = formatProblems(authored);
+  if (formatOf(sheet) === 'unknown') {
+    const warnings = formatProblems(sheet);
     // The version the document declares, beside the finding the format check raised.
     const items = withFindings(
       [{ kind: 'sheet', path: [], name: '', status: 'ok' }],
@@ -404,7 +417,7 @@ export function evaluateSheet(
               ...i.cause,
               data: {
                 ...i.cause.data,
-                declared: (authored as { formatVersion?: unknown }).formatVersion,
+                declared: (sheet as { formatVersion?: unknown }).formatVersion,
               },
             },
           }
@@ -418,25 +431,11 @@ export function evaluateSheet(
       ...runVerdict(undefined, items),
     };
   }
-  // A choice given to the search is evaluated at the value found for it (withFound).
-  return evaluateLines(linesOf(withFound(authored)), table, resolveDevice, opts);
-}
-
-/**
- * evaluateSheet for a sheet whose transistors are lines (linesOf), which is what every calculation
- * reads: the one a document gives, or one a corner check rewrote (cornerCheckDoc).
- */
-export function evaluateLines(
-  sheet: LinedSheet,
-  table?: DeviceTable,
-  resolveDevice?: DeviceResolver,
-  opts: EvaluateOptions = {},
-): SheetResult {
   // A block that declares its channel type and would inherit a table of the other type is bound
   // to the one loaded device of its type, or withheld where none or several are, wherever the
-  // resolver says which are loaded (bindLinesByPolarity). Every evaluation of a sheet passes
+  // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
   // here, so the design point, a checked condition, a sweep and a sensitivity read the same binding.
-  const polar = bindLinesByPolarity(
+  const polar = bindDeclaredPolarity(
     sheet,
     table?.meta.polarity?.device,
     channelLookup(resolveDevice, table),

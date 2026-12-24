@@ -38,13 +38,16 @@ import { validateSheet } from './validate';
 import {
   isLine,
   belowOf,
+  coveredBy,
   formatOf,
-  linesOf,
+  leastHeadroomsOf,
   placeOf,
+  type HeadroomRequirement,
   type LinedSheet,
   type TransistorLine,
 } from './lines';
 import {
+  evaluateLines,
   evaluateSheet,
   inheritedPolarityWarnings,
   mixedProcessWarnings,
@@ -72,7 +75,7 @@ import {
   type SampleStop,
 } from './states';
 import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
-import { resolvedSheet, type SheetRefIndex } from './resolve';
+import { openedSheet, type SheetRefIndex } from './resolve';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
 
@@ -83,8 +86,10 @@ export * from './load';
 export * from './overrides';
 export * from './labels';
 export * from './headroom';
-// Named rather than `export *`: these modules, and structure.ts below, also export what takes a
-// sheet with its transistors as lines (see lines.ts), a form that is not public API.
+// Named rather than `export *`: these modules, and structure.ts below, also export what only the engine
+// calls. A public function takes a sheet as its document or as its lines (LinedSheet), and a script needs
+// nothing more of the lines.
+export type { LinedSheet } from './lines';
 export {
   AMBER_BAND,
   SOLVE_SWEEPS,
@@ -139,7 +144,19 @@ export {
   wiredDiode,
   wiringRefusal,
 } from './nodes';
-export * from './resolve';
+export {
+  MAX_REF_EXPANSION,
+  buildSheetRefIndex,
+  flattenSheetDoc,
+  namedBindings,
+  resolveSheetRefs,
+  resolvedSheet,
+  type NamedBinding,
+  type ResolveResult,
+  type SheetRefEntry,
+  type SheetRefHit,
+  type SheetRefIndex,
+} from './resolve';
 export * from './states';
 export * from './describe';
 export * from './sensitivity';
@@ -190,7 +207,7 @@ export function sampleValue(res: SheetResult | undefined, name: string): number 
  *  same way. The result also carries the assumed DC inputs the design
  *  was sized under (SheetResult.assumptions). */
 export function runSheet(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   table?: DeviceTable,
   resolveDevice?: DeviceResolver,
   refs?: SheetRefIndex,
@@ -199,13 +216,13 @@ export function runSheet(
   // A document in a format this app does not read is opened with that reason and not evaluated —
   // nor resolved, since its blocks are written in terms this engine does not know.
   if (formatOf(doc) === 'unknown') return evaluateSheet(doc);
-  // A block bound by its declared channel type is bound by evaluateSheet (bindLinesByPolarity),
+  // A block bound by its declared channel type is bound by evaluateSheet (bindDeclaredPolarity),
   // which every evaluation passes through, and noted on its result.
-  const r = resolvedSheet(doc, refs);
-  const sheet = linesOf(r.doc);
+  const r = openedSheet(doc, refs);
+  const sheet = r.doc;
   const pre = [...r.warnings, ...validateSheet(sheet)];
   const assumptions = typedVoltages(sheet).assumed;
-  const res = evaluateSheet(r.doc, table, resolveDevice, {
+  const res = evaluateLines(sheet, table, resolveDevice, {
     assumed: assumptions,
     settings: opts.settings,
     ...(opts.operatingPoint ? { operatingPoint: true } : {}),
@@ -312,7 +329,9 @@ function collectTreeChecks(
   prefix: string,
   into: SheetSweepCheck[],
 ): void {
-  for (const r of isLine(at) ? [] : at.checks) {
+  const covers = (h: HeadroomRequirement): boolean => !isLine(at) && coveredBy(at, h).length > 0;
+  const stated = isLine(at) ? [] : [...at.checks, ...leastHeadroomsOf(at).filter(covers)];
+  for (const r of stated) {
     if (prefix === '' || isHardCheck(r.kind))
       into.push({ id: prefix + r.id, kind: r.kind, marginPct: [] });
   }
@@ -465,16 +484,16 @@ export interface SweepSample {
  * validation, is the same for both. Structural validation runs once (its result is constant across
  * the sweep), and `sample` receives its findings, so a sheet that does not validate gives each
  * sample the verdict that `runSheet` gives it. Returns an empty sweep when `param` is not a
- * finitely-bounded slider variable. `sample` receives the resolved document with the sample's value
- * written in.
+ * finitely-bounded slider variable. `sample` receives the resolved sheet with the sample's value
+ * written in, its transistors as lines.
  */
 export function sweepOf(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   param: string,
   n: number,
   refs: SheetRefIndex | undefined,
-  sample: (doc: SheetDoc, findings: readonly QAWarning[]) => SweepSample,
-  probe: ((doc: SheetDoc, findings: readonly QAWarning[]) => SweepSample) | undefined,
+  sample: (doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample,
+  probe: ((doc: LinedSheet, findings: readonly QAWarning[]) => SweepSample) | undefined,
   range: SheetSweep['range'],
 ): SheetSweep {
   const v = doc.params.find((p) => p.name === param);
@@ -497,7 +516,7 @@ export function sweepOf(
   const pts = Math.max(2, Math.min(401, Math.floor(n)));
   // Resolve refs ONCE — the tree is constant across the sweep, only param values move —
   // so ref'd children's hard checks ride the sweep like embedded ones.
-  const r = resolvedSheet(doc, refs);
+  const r = openedSheet(doc, refs);
   // Validate the doc AS SWEPT: the swept param's stored default is overridden at every
   // sample, so validating it (e.g. a NaN default with a finite [min,max]) would leave
   // every sample undetermined for a value no sample ever uses. Any finite stand-in works
@@ -507,7 +526,7 @@ export function sweepOf(
     (s.verdict === 'feasible' || s.verdict === 'compliant') && s.complete;
   const checks: SheetSweepCheck[] = [];
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
-  collectTreeChecks(linesOf(r.doc), '', checks);
+  collectTreeChecks(r.doc, '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. Held
   // in a parallel array (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no
@@ -703,7 +722,7 @@ function windowsOf(
  * check's relative margin plus its verdict (see sweepOf). Pure; never throws.
  */
 export function sweepSheet(
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   param: string,
   table?: DeviceTable,
   n = SWEEP_POINTS,
@@ -716,9 +735,9 @@ export function sweepSheet(
   const range = opts.range ?? 'not-checked';
   const swept = range === 'checked' ? doc : withoutRange(doc);
   const whole = asksEveryPoint(doc, range);
-  const sample = (d: SheetDoc, findings: readonly QAWarning[]): SweepSample => {
-    const res = evaluateSheet(d, table, resolveDevice, { settings: opts.settings });
-    const { items, rangeEnds, verdict, designPoint } = judged(linesOf(d), res, findings);
+  const sample = (d: LinedSheet, findings: readonly QAWarning[]): SweepSample => {
+    const res = evaluateLines(d, table, resolveDevice, { settings: opts.settings });
+    const { items, rangeEnds, verdict, designPoint } = judged(d, res, findings);
     return {
       res: rangeEnds ? { ...res, rangeEnds } : res,
       verdict: (whole ? verdict : designPoint)?.verdict ?? null,

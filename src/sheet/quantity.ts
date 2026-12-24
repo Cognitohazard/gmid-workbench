@@ -3,7 +3,7 @@
 
 import { MARGIN_SNAP_REL } from '../constants';
 import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
-import type { CheckMargin } from './types';
+import { voltsOf, type CheckMargin } from './types';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
  *  joined to the unit. A value from a tenth up to one reads without a prefix (0.45 V, not
@@ -125,10 +125,12 @@ export function millivoltText(v: number, signed = false): string {
   return `${v < 0 ? '−' : signed ? '+' : ''}${text}${UNIT_SPACE}mV`;
 }
 
-/** The margin of a check as text gives it: a percentage of its limit (marginText), and, for the
- *  check of a device's region requirement, millivolts, because both its sides are voltages. */
-export const checkMarginText = (m: CheckMargin): string =>
-  m.region && m.margin !== undefined ? millivoltText(m.margin, true) : marginText(m.marginPct);
+/** The margin of a check as text gives it: a percentage of its limit (marginText), and millivolts
+ *  for a check that compares the headroom of a transistor (voltsOf). */
+export function checkMarginText(m: CheckMargin): string {
+  const volts = voltsOf(m);
+  return volts !== undefined ? millivoltText(volts, true) : marginText(m.marginPct);
+}
 
 /** A percentage as a message quotes it: three significant digits, and "under 0.001%" for less,
  *  where an SI prefix on a percent would read as a unit. */

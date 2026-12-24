@@ -6,11 +6,12 @@
 
 import { namespaceUnit } from '../namespace';
 import {
-  LEAST_HEADROOM,
   asLines,
   belowOf,
   inNamesOfSheet,
   isLine,
+  headroomLabel,
+  leastHeadroomsOf,
   membersOf,
   ownLine,
   placeOf,
@@ -55,14 +56,14 @@ export interface ExpressionSite {
   readonly beforeSizing?: true;
   /** Whether no result says that it gives no number, so validation says so. */
   readonly unsaid?: true;
-  /** The equation or the check that the place is, where it is one. */
+  /** The equation or the requirement that the place is of, where it is of one. */
   readonly equation?: SheetEquation;
-  readonly check?: SheetCheck;
+  readonly requirement?: Pick<SheetCheck, 'id' | 'kind'>;
 }
 
 /**
  * Every place of a sheet that holds an expression which is written in the names of that sheet: what it
- * states about its own transistor and about each transistor of a file that has no small sheets, the
+ * states about its own transistor and about each transistor of a file that has no small sheets, each
  * least headroom, the params that an expression gives, the constrained and solved ones, the equations,
  * both sides of every check and of what the design must reach, what it sets for each member, each
  * setting of a range end, the two ends of each axis, each imposed level, and each element value and
@@ -97,7 +98,11 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
   };
   const own = ownLine(sheet);
   if (own) stated(own, 'givens', (k) => k);
-  if (sheet.headroom) add(LEAST_HEADROOM, LEAST_HEADROOM, needed('V'), sheet.headroom.min);
+  for (const requirement of leastHeadroomsOf(sheet)) {
+    const { id, min, of } = requirement;
+    const what = headroomLabel(of ? [of.name] : []);
+    out.push({ exprs: [min], location: id, what, unit: needed('V'), requirement });
+  }
   for (const p of entries<LinedVar>(sheet.params)) {
     if (p.expr !== undefined) add(p.name, `value of ${p.name}`, needed(p.unit), p.expr);
     const relation = `relation of ${p.name}`;
@@ -111,10 +116,10 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
     const declared: SiteUnit = { kind: 'declared', unit };
     out.push({ exprs: [expr], location: name, what: name, unit: declared, equation });
   }
-  for (const check of entries(sheet.checks)) {
-    const { id, label, unit, lhs, rhs } = check;
+  for (const requirement of entries(sheet.checks)) {
+    const { id, label, unit, lhs, rhs } = requirement;
     const sides: SiteUnit = { kind: 'sides', unit };
-    out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
+    out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, requirement });
   }
   for (const [left, right] of Object.entries(sheet.required ?? {}))
     add(left, `required ${left}`, { kind: 'sides' }, left, right);
@@ -125,10 +130,7 @@ export function expressionSites(from: SheetDoc | LinedSheet): ExpressionSite[] {
       const [what, unit] = [`${k} of ${m.name}`, ofParam(at && placeOf(at).params, k)];
       out.push({ exprs: [v], location: m.name, what, unit, beforeSizing });
     }
-    if (!isLine(m) || !inNamesOfSheet(m)) continue;
-    const own = `${m.name}.givens`;
-    stated(m, own, (k) => `${k} of ${m.name}`);
-    if (m.headroom) add(own, `least headroom of ${m.name}`, needed('V'), m.headroom.min);
+    if (isLine(m) && inNamesOfSheet(m)) stated(m, `${m.name}.givens`, (k) => `${k} of ${m.name}`);
   }
   for (const e of entries(sheet.operatingRange))
     for (const [k, v] of Object.entries(e.set ?? {}))

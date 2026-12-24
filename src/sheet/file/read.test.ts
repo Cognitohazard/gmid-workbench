@@ -50,7 +50,7 @@ describe('the examples', () => {
   it('reads both without a finding, and names what is not calculated yet', () => {
     const ota = readText(EXAMPLES['five-transistor-ota']);
     expect(ota.findings).toEqual([]);
-    expect(ways(ota.notYet)).toEqual(['headroom', 'required/V(out)']);
+    expect(ways(ota.notYet)).toEqual(['required/V(out)']);
     const twoStage = readText(EXAMPLES['two-stage-ota']);
     expect(twoStage.findings).toEqual([]);
     expect(ways(twoStage.notYet).sort()).toEqual(['required/V(out)']);

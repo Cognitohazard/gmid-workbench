@@ -220,7 +220,11 @@ function unitsOf(sheet: LinedSheet): SheetUnits {
       wrong ??= against(own, statedUnit(what, unit.unit), (a) => `${isIn(a)}, ${word}`);
     } else if (unit.kind === 'needed') against(first, statedUnit(what, undefined), () => '');
     // A typed number has the scale of the other side.
-    if (site.check && !sides.some((r) => r.unit?.number !== undefined)) {
+    if (
+      unit.kind === 'sides' &&
+      site.requirement &&
+      !sides.some((r) => r.unit?.number !== undefined)
+    ) {
       const [a, b] = exprs.map((e) => scale(e, ''));
       if (a === 'dB' && b === 'plain') wrong ??= `${what} compares dB with a ratio`;
       if (a === 'plain' && b === 'dB') wrong ??= `${what} compares a ratio with dB`;

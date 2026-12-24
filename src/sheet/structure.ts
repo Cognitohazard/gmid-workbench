@@ -47,12 +47,12 @@ import {
   type SheetVar,
 } from './types';
 import {
+  asLines,
   assignments,
   belowOf,
   inNamesOfSheet,
   isLine,
   isQuantity,
-  linesOf,
   passedTo,
   placeOf,
   restated,
@@ -64,7 +64,7 @@ import {
   type Member,
   type TransistorLine,
 } from './lines';
-import { resolvedSheet, type SheetRefIndex } from './resolve';
+import { openedSheet, type SheetRefIndex } from './resolve';
 import { componentId, currentLaws, type CurrentStatement, type SizedLine } from './currents';
 import {
   REF,
@@ -1760,9 +1760,12 @@ function suggestions(
  * a block left unresolved contributes nothing, and names read into it resolve to nothing. Pure:
  * reads the document, returns a report.
  */
-export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): StructureReport {
+export function analyzeStructure(
+  doc: SheetDoc | LinedSheet,
+  opts: StructureOptions = {},
+): StructureReport {
   const { refs, givensAt, ...rest } = opts;
-  const resolved = linesOf(resolvedSheet(doc, refs).doc);
+  const resolved = openedSheet(doc, refs).doc;
   const b = build(levelsOf(resolved), {
     ...rest,
     ...(givensAt ? { lineAt: (path, line) => restated(line, (g) => givensAt(path, g)) } : {}),
@@ -2013,9 +2016,9 @@ function analyse(b: Builder): Analysed {
 /**
  * Turns solved relations that are assignments into relations that determine their params: the param
  * stands alone on one side, and nothing on the other side depends on it without a search. Such a value
- * is calculated, and nothing searches for it. Of assignments that read each other, the ones that leave
- * the fewest params to search are turned. A relation that a corner check holds stays a search. Whether
- * it turned any.
+ * is calculated, and nothing searches for it. Assignments that read each other stay searches, because
+ * a choice of one of them could miss the solution that a search of the other finds. A relation that a
+ * corner check holds stays a search too. Whether it turned any.
  */
 function calculate(b: Builder, { sets }: Analysed): boolean {
   const { reads } = forward(b.relations);
@@ -2033,21 +2036,15 @@ function calculate(b: Builder, { sets }: Analysed): boolean {
         .find((v) => !v.unplaced.length && !reach(v.ids, (x) => reads.get(x)).has(id));
       if (value) found.set(id, value);
     }
-  // Each value that is still in a ring of such values, in document order.
+  // Values that read one another are found together, each by its own search.
   const edges = new Map(
-    [...found].map(([id, { ids }]) => [id, [...reach(ids, (v) => reads.get(v))]]),
+    [...found].map(([id, { ids }]) => [
+      id,
+      [...reach(ids, (v) => reads.get(v))].filter((v) => found.has(v)),
+    ]),
   );
-  const ringed = (ids: readonly string[]): string[] => {
-    const own = new Set(ids);
-    const within = new Map(ids.map((id) => [id, edges.get(id)!.filter((v) => own.has(v))]));
-    const rings = new Set(tarjan(ids, within).flatMap((ring) => (ring.length > 1 ? ring : [])));
-    return ids.filter((id) => rings.has(id));
-  };
-  for (let left = ringed([...found.keys()]); left.length; left = ringed([...found.keys()])) {
-    const without = (id: string): number => ringed(left.filter((v) => v !== id)).length;
-    const searched = left.reduce((best, id) => (without(id) < without(best) ? id : best));
-    found.delete(searched);
-  }
+  for (const ring of tarjan([...found.keys()], edges))
+    if (ring.length > 1) for (const id of ring) found.delete(id);
   for (const [id, value] of found) {
     const at = relations.get(`c:${id.slice('p:'.length)}`) as number;
     b.relations[at] = {
@@ -2078,9 +2075,9 @@ const SEARCH_SETS = new WeakMap<CircuitGraph, string[][]>();
 
 /** searchSets of a document alone, under `assume`: no table gives its transistors any column. */
 export const searchOrder = (
-  doc: SheetDoc,
+  doc: SheetDoc | LinedSheet,
   assume: readonly StructureAssumption[] = [],
-): readonly (readonly string[])[] => searchSets(circuitGraph(linesOf(doc), { assume }));
+): readonly (readonly string[])[] => searchSets(circuitGraph(asLines(doc), { assume }));
 
 /** Solved params that are found together. */
 export interface SearchStep {
