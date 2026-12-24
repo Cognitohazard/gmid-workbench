@@ -48,7 +48,6 @@ def deck(pdk, subckt, dev_type, vdd, corner, L_um, W_um, vsb):
     outputs = op_vectors(pdk, subckt, CAP_PARAMS)
     lines = [
         f"* {subckt} L={L_um}u: operating-point capacitances against AC",
-        *(f".param {p}" for p in pdk.pre_params),
         *pdk.corner_lines(corner),
         ".temp 27",
         f"XM1 d g s b {subckt} L={L_um}{u} W={W_um}{u} nf=1 {diffusion(pdk, W_um, 1)}",

@@ -42,19 +42,6 @@ const BY_HAND: Readonly<Record<string, (file: FileSheet) => FileSheet>> = {
       (file: FileSheet): FileSheet => ({ ...file, imposed: { vdd: 'VDD', ...file.imposed } }),
     ]),
   ),
-  ...Object.fromEntries(
-    [
-      'applications/gm-c-filter-pole',
-      'multistage/fd-telescopic-ota',
-      'multistage/fd-two-stage-ota',
-    ].map((path) => [
-      path,
-      (file: FileSheet): FileSheet => ({
-        ...file,
-        required: { '(V(outp) + V(outn))/2': Object.values(file.required!)[0] },
-      }),
-    ]),
-  ),
 };
 
 const converted = (path: string, doc: SheetDoc): FileSheet => {

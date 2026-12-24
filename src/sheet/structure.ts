@@ -1890,6 +1890,12 @@ export class SheetTree {
     return boundAt(this.at(path), expr, { ...this.opts, post });
   }
 
+  /** The nodes whose voltage an expression of the top sheet reads. */
+  nodesRead(expr: string): string[] {
+    const parts = this.reads(expr, '').ids.map(partsOf);
+    return parts.flatMap(({ kind, name }) => (kind === 'node' ? [name] : []));
+  }
+
   /** What the expression that a parent sets for a param reads, or undefined for an unknown that no
    *  parent sets. */
   passed(id: string): Pick<Bound, 'ids' | 'binds' | 'unplaced'> | undefined {

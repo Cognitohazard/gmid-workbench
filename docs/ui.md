@@ -348,7 +348,7 @@ each end of the operating range, and each condition that `Check at` selects. The
 applies decides:
 
 | What the engine found | Badge | Line |
-|-|-|-|
+| ---------------------------------------------------- | ----------------- | ------------------------------------------------------------------------ |
 | No design exists where the design is sized. | `⊘ infeasible` | the proof, in the words of the engine |
 | A critical requirement fails at a point. | `✗ non-compliant` | `Non-compliant at tt · ✗ offset 12.8 mV / 10 mV −28 % at CM_dc = 1.35 V` |
 | The sized design has no operating point at a corner. | `✗ non-compliant` | `Non-compliant at tt · ✗ no operating point at VDD = 1.62 V` |
@@ -382,7 +382,7 @@ after a dot. Each name in the line opens its row.
   row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A sheet that is checked at several conditions** counts them, as in `Feasible at 5 of 5
-  conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
+conditions` or `Non-compliant at 4 of 9 conditions`. Each value then has its corner, because the
   corners differ in condition. A width has no corner, because it is the same at every one. A design
   that is sized at one condition and checked at another counts as two conditions.
 - **A corner where the sized design has no operating point** has the corner after the ✗. The proof
@@ -1085,7 +1085,7 @@ The message has a button for each clear correction, two at most. The app never c
 itself, because only the designer knows what the line means. These are the messages:
 
 | Typed                | Message                                              | Buttons                    |
-| -------------------- | ---------------------------------------------------- | -------------------------- |
+| ------------------- | ------------------------------------------------ | ----------------------- |
 | `2 gm`               | A \* is missing.                                     | `add it`                   |
 | `gmm`                | gmm is not defined.                                  | `use gm`                   |
 | `log(av0)`           | log has two meanings.                                | `use log10`, `use ln`      |
@@ -1505,6 +1505,60 @@ The foot of the dialog says that the sheet does not change and that the netlist 
 It shows where you open a file, answer about models or pair the parts of another circuit. A result has
 no foot.
 
+### A new sheet
+
+`+ sheet` opens a menu (`AddSheetMenu.svelte`). `From a netlist…` and `Empty` come first, because a
+designer starts from their own circuit. The sheets that the designer imported follow under
+`My library`, and that group is left out while there are none. `Examples` then names three sheets that
+the app ships, and a last entry such as `all 48` lists every one in its place. The menu closes when
+you press Escape or when the focus leaves it.
+
+`From a netlist…` opens the file picker at once, and the screen behind it also takes pasted text. When
+the netlist and the loaded tables say everything, the sheet opens in the Design tab without a
+question. The lengths, the pairs, the mirrors, the components and the sources of the testbench are then
+filled in, and the line under the title names what is left to set. The input of a mirror that has no
+source gets a bias current without a value, because a designer has a current there and not a voltage.
+
+The screen of the import stays (`NetlistScreen.svelte`) when the netlist leaves something to the
+designer:
+
+- The file has several circuits that the sheet can be of.
+- A model has no table, or the file does not say whether it is an NMOS or a PMOS.
+- The unit of L and W is not clear, or W can be the width of one finger or of all fingers. The unit
+  is not asked when only one unit puts each length inside its table.
+- A line that can hold a part or a value was not read. `Make the sheet` works at once, because the
+  screen only has to show the line. Commands of a simulation never open the screen.
+
+The focus goes to the first question without an answer, and to `Make the sheet` when none is open. It goes
+to the title of a new sheet, and back to `+ sheet` after Cancel and after Undo of the import.
+
+The text of the netlist stands beside the questions, and below 760 px above them. The text that no part
+of the sheet comes from is grey. The lines of a model light up while the pointer or the focus is on
+the row of that model.
+
+Each model has one list of the loaded tables, grouped by NMOS and PMOS. A model takes the table with its
+name without a question. A type that only the name of the model tells is used, and
+`type guessed from the name` stands under it. `no table` leaves the transistors without results. A table
+with the name of the model that is loaded later gives them, where its type and its process agree and no
+other table can be meant. A model that the file calls as a subcircuit also has the entry
+`not a transistor`. A field without an answer has the dashed edge of an open field, and the reason of the
+disabled `Make the sheet` names it.
+
+The browser keeps the table that you picked for a model, so the next netlist takes it too. Settings
+lists these tables under Stored data, each with its own delete button. The browser keeps nothing of
+the netlist.
+
+These things go with the new sheet until the page loads again:
+
+- Undo takes the sheet back after the last change is taken back, and it shows the sheet from before.
+- `take W from the netlist` stands beside `+ transistor` while no transistor has a size. It fills in
+  the widths, so the sheet calculates the circuit as the netlist has it.
+- Details lists the lines that were not read under `Not read`. What the reader says about the other lines
+  follows under the name of the file, and the label of the tab counts both. These notes never open the
+  screen of the import, because no answer to them is needed.
+- One note covers all transistors with the same cause. A note also tells each name that the sheet had to
+  change, such as `q_2` for a node `q`, because `q` means the elementary charge in an equation.
+
 ### Export, empty screens, import and settings
 
 Copy results and the SPICE export share one Export menu in the head row of the sheet panel
@@ -1520,8 +1574,9 @@ and the refusal shows as their reason.
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
 `src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
-place of a source, because a source there would fight the circuit. The file holds ASCII only, and
-each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
+place of a source, because a source there would fight the circuit. The file holds ASCII only, except in a
+line that a table gives to load its models. Each comment wraps at 80 columns, because a simulator reads
+the file. A box adds the operating
 point of each transistor as comments under its card. Download saves the file under the title of
 the sheet, with the extension `.sp`.
 
@@ -1530,7 +1585,8 @@ transistors and components one by one.
 
 An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
 empty bench, an empty tab, the Sheets view and the Picker view use it. The empty bench is the app
-with no tables loaded, and it offers only Load tables.
+with no tables loaded, and it offers only Load tables. The Sheets view has two actions,
+`From a netlist…` and `Examples`, and the second one opens the menu of a new sheet at that group.
 
 The import screen (`ImportScreen.svelte`) asks for the device and the condition of each table. The
 process corner and the temperature have defaults, and you can change them. A value that the importer

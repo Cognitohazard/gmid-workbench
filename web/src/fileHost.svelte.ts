@@ -26,6 +26,9 @@ export interface FileHostOpts {
   readonly store: (file: FileSheet) => void;
   /** What the tables and the calculation tell of the file. */
   readonly known?: () => Known;
+  /** The file as it was made and what takes it back, such as the import of a netlist. `undo` does that
+   *  after the last change is taken back. */
+  readonly made?: () => { readonly file: FileSheet; readonly undo: () => void } | undefined;
 }
 
 export interface FileHost {
@@ -51,7 +54,7 @@ export interface FileHost {
   undo(): void;
 }
 
-export function fileHost({ file: opened, store, known }: FileHostOpts): FileHost {
+export function fileHost({ file: opened, store, known, made }: FileHostOpts): FileHost {
   // The bench keeps its state in proxies, and the functions of the core read a file many times.
   const file = $derived.by(() => {
     const now = opened();
@@ -65,6 +68,11 @@ export function fileHost({ file: opened, store, known }: FileHostOpts): FileHost
   const lastChange = $derived.by(() => {
     const change = changes.at(-1);
     return change?.after === text ? change : undefined;
+  });
+  /** What takes the whole sheet back, while it is as it was made. */
+  const unmake = $derived.by(() => {
+    const start = lastChange ? undefined : made?.();
+    return start && JSON.stringify(start.file) === text ? start.undo : undefined;
   });
   /** The place that the designer changed last. Of two statements that disagree, it is the one to
    *  correct. */
@@ -154,10 +162,13 @@ export function fileHost({ file: opened, store, known }: FileHostOpts): FileHost
       return from;
     },
     get canUndo() {
-      return lastChange !== undefined;
+      return !!(lastChange ?? unmake);
     },
     undo() {
-      if (!lastChange) return;
+      if (!lastChange) {
+        unmake?.();
+        return;
+      }
       takeBack(lastChange);
       quantities.clear();
       places.clear();
