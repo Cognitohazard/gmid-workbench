@@ -321,6 +321,9 @@ describe('typing a value', () => {
     expect(node.required).toEqual({ 'V(out)': 'V_out' });
     expect(node.params).toEqual([{ name: 'V_out', owner: 'spec', value: 0.9, unit: 'V' }]);
     expect(writeSheet(made(typeValue(node, ['required', 'V(out)'], '')))).toBe(writeSheet(two));
+    // Another quantity that the design must reach has a unit of its own.
+    const current = made(typeValue(two, ['required', 'M1.id'], '5u'));
+    expect(current.params).toMatchObject([{ owner: 'spec', value: 5e-6, unit: 'A' }]);
 
     const block = {
       name: 'bias',
@@ -575,9 +578,17 @@ describe('a line', () => {
     expect(refused(typeEquation(next, 'beta = 5*a', ['equations', 0]))).toBe(
       'beta is defined already.',
     );
-    expect(refused(typeEquation(next, 'M1.gm = 5'))).toMatch(/M1\.gm can't be a name/);
+    expect(refused(typeEquation(next, 'M7.gm = 5'))).toMatch(/M7\.gm can't be a name/);
     expect(refused(typeEquation(next, 'M1__gm = 5'))).toMatch(/M1__gm can't be a name/);
     expect(refused(typeEquation(next, 'T0'))).toMatch(/Write a name/);
+  });
+
+  it('sends a quantity of the circuit to its own place', () => {
+    const next = made(add(sheet({}), 'transistors', M1));
+    expect(refused(typeEquation(next, 'M1 = 3'))).toBe('M1 is a transistor.');
+    expect(refused(typeEquation(next, 'M1.gm = 2*x'))).toBe('Type it in the row of M1.');
+    expect(refused(typeEquation(next, `V(${M1.d}) = 1.5`))).toBe('Type the voltage at the node.');
+    expect(refused(typeEquation(next, 'V(nosuch) = 1.5'))).toBe('This sheet has no node nosuch.');
   });
 
   it('puts an equation in the place of a value that is open', () => {

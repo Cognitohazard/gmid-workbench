@@ -148,6 +148,8 @@ describe('a line', () => {
     ['45 dB <= T0', 'T0', '>=', '45 dB'],
     ['1 mA > M1.id', 'M1.id', '<=', '1 mA'],
     ['gain ≥ 40', 'gain', '>=', '40'],
+    ['gain => 40', 'gain', '>=', '40'],
+    ['40 =< gain', 'gain', '>=', '40'],
     ['gain', 'gain', '>=', undefined],
     ['gain >=', 'gain', '>=', undefined],
     ['min(a >= b, 2)*x <= y', 'min(a >= b, 2)*x', '<=', 'y'],
@@ -164,7 +166,7 @@ describe('a line', () => {
   it('reads an equation', () => {
     expect(readEquation(' T0 = beta*A_ea ')).toEqual({ name: 'T0', expr: 'beta*A_ea' });
     expect(readEquation('ok = a >= b')).toEqual({ name: 'ok', expr: 'a >= b' });
-    for (const line of ['', 'T0', 'T0 =', '= 5', 'T0 >= 5', 'a == b'])
+    for (const line of ['', 'T0', 'T0 =', '= 5', 'T0 >= 5', 'a => 5', 'a == b'])
       expect(readEquation(line)).toHaveProperty('refused');
   });
 });

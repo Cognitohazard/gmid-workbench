@@ -326,7 +326,7 @@
 {/snippet}
 
 <!-- The message of a row or a field, on a line of its own under the row. -->
-{#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.has(id)}<div
+{#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.get(id)?.html}<div
       class="below"
     >
       {@render message(id)}

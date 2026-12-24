@@ -8,20 +8,28 @@
 // Pure; zero DOM.
 
 import { isAlike, mistakeIn, namesOn, nearName, type Mistake } from '../../expr/typing';
-import { unitSpelling, type UnitClash, type UnitRead } from '../../expr/units';
-import { nodeOfName, nodeVoltageName } from '../../expr';
+import {
+  compareUnits,
+  statedUnit,
+  unitSpelling,
+  type UnitClash,
+  type UnitRead,
+} from '../../expr/units';
+import { nodeOfName, nodeVoltageName, parse } from '../../expr';
 import { CONSTANTS } from '../../constants';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
-import { spellUnit } from '../../units';
+import { andList, spellUnit } from '../../units';
+import { loopedEquations } from '../depends';
 import { nodesIn } from '../flat';
 import { membersOf, namesProvided, type LinedSheet } from '../lines';
 import { DEVICE_NAMES, IDENTIFIER, PROVIDE_SEP } from '../types';
 import { unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
-import { fieldsOf, ownName } from './fields';
-import { expressionsOf, type FileEquation, type FileParam, type FileSheet } from './form';
+import { fieldAt, fieldsOf, ownName, unitsOfNumber } from './fields';
+import { FIND, expressionsOf, type FileEquation, type FileParam, type FileSheet } from './form';
 import { withDots, withJoinedNames } from './names';
 import { readSheet } from './read';
+import type { EntryPath } from './text';
 import { readEquation, readRequirement, readTyped } from './typed';
 
 /** A name that a line can read. */
@@ -52,6 +60,10 @@ export interface LineReader {
   /** The first mistake of a line. Undefined for a line that can be read, and for a text that is no line
    *  of this kind, because `typeEquation` and `typeRequirement` say what is wrong with that one. */
   mistakeIn(line: string, of: LineKind): Mistake | undefined;
+  /** The first mistake of the expression in the field at `path`, with the corrected expression as the
+   *  line of each correction. Undefined for a number, and for the name of an equation that has a line of
+   *  its own, because that line has the mistake. */
+  mistakeAt(path: EntryPath): Mistake | undefined;
   /** The names that nothing defines, in the order in which their lines stand. */
   readonly missing: readonly MissingName[];
   /** What an expression waits for, directly or through equations: the names that nothing defines, the
@@ -70,21 +82,27 @@ const OFFERED: readonly string[] = [
 ];
 const HEADROOM = 'headroom';
 
-/** The parts of a line that are expressions, with the place of each one in the line. */
-function expressionsIn(line: string, of: LineKind): { text: string; from: number }[] {
+/** The parts of a line that are no plain number, with the place of each one in the line. */
+function partsIn(line: string, of: LineKind): { text: string; from: number }[] {
   const read = of === 'equation' ? readEquation(line) : readRequirement(line);
   if ('refused' in read) return [];
   const start = line.length - line.trimStart().length;
   const sides = 'expr' in read ? [read.expr] : [read.lhs, read.limit];
   return sides.flatMap((text) => {
-    if (!text || isNumber(text)) return [];
+    if (!text || 'value' in readTyped(text)) return [];
     const isFirst = !('expr' in read) && line.startsWith(text, start);
     return [{ text, from: isFirst ? start : line.trimEnd().length - text.length }];
   });
 }
 
-/** Whether a side of a line is a number, or a number in a unit that nobody knows. */
-const isNumber = (text: string): boolean => !('expression' in readTyped(text));
+/** What the number in the field at `path` is, as an expression reads it: `M1.L`, `R1` or `V(out)`. */
+function quantityAt(file: FileSheet, path: EntryPath): string {
+  const [list, i, key, param] = path;
+  if (list === 'imposed') return nodeVoltageName(String(i));
+  if (list === 'required') return String(i);
+  const name = String(at(file, [list, i, 'name']));
+  return list === 'transistors' || list === 'blocks' ? `${name}.${param ?? key}` : name;
+}
 
 const spelled = (u: UnitRead): string => spellUnit(unitSpelling(u)) || 'a pure number';
 
@@ -112,10 +130,12 @@ export function lineReader(
   file: FileSheet,
   lines: LinedSheet | undefined = readSheet(file).lines,
 ): LineReader {
-  const own = new Set(
-    fieldsOf(file).flatMap(({ path, field }) =>
-      path[0] === 'elements' ? [] : (ownName(file, path, field) ?? []),
-    ),
+  /** The quantity in the field of each typed value, by the name that the value has from its field. */
+  const own = new Map(
+    fieldsOf(file).flatMap(({ path, field }): [string, string][] => {
+      const name = path[0] === 'elements' ? undefined : ownName(file, path, field);
+      return name === undefined ? [] : [[name, quantityAt(file, path)]];
+    }),
   );
   const values = namesIn(file, 'value').filter((n) => typeof n === 'string');
   const parts = new Set(namesIn(file, 'part'));
@@ -158,6 +178,8 @@ export function lineReader(
       !name.includes(PROVIDE_SEP) &&
       !parts.has(name) &&
       !nodes.has(name) &&
+      // The parser has its own reading of `this` and `true`.
+      parse(name).type === 'Identifier' &&
       !likely.some((n) => isAlike(n, name))
     );
   }
@@ -165,6 +187,15 @@ export function lineReader(
   function unitOf(name: string): string | undefined {
     const { unit } = lines ? unitsOfExpression(lines, withJoinedNames(name)) : {};
     return unit && !unit.unstated.length ? unitSpelling(unit) : undefined;
+  }
+
+  /** The mistake of a name such as `M9.gm`, where no part is M9. It can mean the same quantity of another
+   *  part, or a name that has `_` in place of the dot. */
+  function ofNoPart(found: Mistake, part: string): Mistake {
+    const quantity = found.word.slice(part.length).toLowerCase();
+    const isNear = (use: string): boolean =>
+      isAlike(use, found.word) || use.toLowerCase().endsWith(quantity);
+    return { ...found, word: part, fixes: found.fixes.filter(({ use }) => isNear(use)) };
   }
 
   /** The mistake of an expression, with a name of a part that has no such quantity told apart. */
@@ -176,10 +207,69 @@ export function lineReader(
     }
     if (found.kind !== 'unknown-name') return found;
     const [part, ...quantity] = found.word.split('.');
-    if (!parts.has(part)) return found;
+    if (!parts.has(part)) return known.has(part) ? found : ofNoPart(found, part);
     if (quantity.length) return { ...found, kind: 'unknown-quantity' };
     const example = offered.find((n) => n.name.startsWith(`${part}.`))?.name;
     return example === undefined ? found : { ...found, kind: 'part', word: example, fixes: [] };
+  }
+
+  /** The mistake of an expression, or of a number with a word after it: `2 pi` lacks a sign, and `10 mega` is no number. */
+  function mistakeOfText(text: string, names: readonly string[]): Mistake | undefined {
+    const found = mistakeOf(text, names);
+    if (!('refused' in readTyped(text))) return found;
+    const isProduct = found?.fixes.some(({ line }) =>
+      namesOn(line, known).every((name) => known.has(name) || !isNew(name)),
+    );
+    return found && (found.kind !== 'missing-times' || isProduct)
+      ? found
+      : { kind: 'not-number', at: [{ from: 0, to: text.length }], word: text, fixes: [] };
+  }
+
+  /** The equations that read each other, from the first one on the screen. */
+  const loops = (lines ? loopedEquations(lines) : []).flatMap((names) => {
+    const loop = names.slice(1);
+    const places = loop.map((name) => entryOf(file, 'value', name)?.[1] as number | undefined);
+    const here = places.filter((place) => place !== undefined);
+    const first = places.indexOf(Math.min(...here));
+    return here.length ? [[...loop.slice(first), ...loop.slice(0, first)]] : [];
+  });
+  /** The mistake of an equation as the sheet has it, where it reads itself through others. */
+  function mistakeOfLoop(line: string): Mistake | undefined {
+    const read = readEquation(line);
+    if ('refused' in read) return undefined;
+    const loop = loops.find((names) => names.includes(read.name));
+    const place = entryOf(file, 'value', read.name);
+    if (!loop || !place || at(file, [...place, 'expr']) !== read.expr) return undefined;
+    const names = andList(loop.map((name) => own.get(name) ?? withDots(name)));
+    const says = loop.length > 1 ? `${names} read each other` : `${names} reads itself`;
+    return { kind: 'loop', at: [], word: loop[0] === read.name ? says : '', fixes: [] };
+  }
+
+  function mistakeAt(path: EntryPath): Mistake | undefined {
+    const said = at(file, path);
+    const field = fieldAt(file, path);
+    const definition = entryOf(file, 'value', said);
+    const isEquation = definition?.[0] === 'equations';
+    if (isEquation && !(field && ownName(file, path, field))) return undefined;
+    const text = definition ? at(file, [...definition, isEquation ? 'expr' : 'value']) : said;
+    if (typeof text !== 'string' || text === FIND) return undefined;
+    const quantity = quantityAt(file, path);
+    if (namesOn(text, known).includes(quantity))
+      return { kind: 'loop', at: [], word: `${quantity} reads itself`, fixes: [] };
+    const names = [...known].filter((name) => name !== quantity);
+    const found = mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`);
+    if (found || !lines) return found;
+    const { unit } = unitsOfExpression(lines, withJoinedNames(text));
+    const stated = (field ?? unitsOfNumber(file, path))?.unit;
+    const needed = statedUnit(quantity, stated ?? unitOf(quantity));
+    return unit && compareUnits(unit, needed) === 'differ'
+      ? {
+          kind: 'units',
+          at: [],
+          word: `${spelled(unit)} in place of ${spelled(needed)}`,
+          fixes: [],
+        }
+      : undefined;
   }
 
   const places = placesOf(file, known, isNew);
@@ -193,8 +283,8 @@ export function lineReader(
 
   function firstMistake(line: string, of: LineKind): Mistake | undefined {
     const names = [...known, ...(of === 'requirement' ? headroom : [])];
-    for (const { text, from } of expressionsIn(line, of)) {
-      const found = mistakeOf(text, names);
+    for (const { text, from } of partsIn(line, of)) {
+      const found = mistakeOfText(text, names);
       if (!found) continue;
       const [before, after] = [line.slice(0, from), line.slice(from + text.length)];
       return {
@@ -207,7 +297,7 @@ export function lineReader(
         })),
       };
     }
-    return undefined;
+    return of === 'equation' ? mistakeOfLoop(line) : undefined;
   }
 
   const waits = new Map<string, readonly string[]>();
@@ -236,6 +326,7 @@ export function lineReader(
         : [...headroom.map((name) => ({ name, of: 'quantity' }) as const), ...offered],
     unitOf,
     mistakeIn: firstMistake,
+    mistakeAt,
     missing,
     waitsFor,
   };

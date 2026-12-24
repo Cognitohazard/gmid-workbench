@@ -149,6 +149,9 @@
             /></label
           >
         {/if}
+        {#if shown?.point.partHtml}
+          <span class="note" data-part>{@html shown.point.partHtml} has the least</span>
+        {/if}
         {#if shown?.isElsewhere}
           <span class="note" data-worst
             >at {@html result!.worst!.whereHtml}<span class="own"

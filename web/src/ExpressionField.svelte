@@ -271,7 +271,7 @@
     aria-controls="{id}-names"
     aria-activedescendant={offer ? `${id}-names-${chosen}` : undefined}
     aria-invalid={wrong ? 'true' : undefined}
-    aria-describedby={wrong ? `${id}-wrong` : undefined}
+    aria-describedby={wrong?.text ? `${id}-wrong` : undefined}
     autocomplete="off"
     autocapitalize="off"
     spellcheck="false"
@@ -306,7 +306,7 @@
     />
   {/if}
 </span>
-{#if wrong}
+{#if wrong?.text}
   <span class="wrong" id="{id}-wrong" role="alert">
     {wrong.text}
     {#each wrong.fixes as fix, i (i)}

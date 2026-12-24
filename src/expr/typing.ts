@@ -4,6 +4,7 @@
 // sheet. A name with a dot (`M1.gm`) is one word, and so is the voltage of a node, `V(out)`.
 
 import {
+  countRefusal,
   functionNames,
   nameRefusal,
   nodeOfName,
@@ -35,7 +36,7 @@ const NUMBER = String.raw`(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`;
 const NAME = String.raw`[\p{L}_$][\p{L}\d_$]*(?:\.[\p{L}\d_$]*)*`;
 const VOLTAGE = String.raw`V\s*\(\s*([A-Za-z_]\w*)\s*\)`;
 const TOKEN = new RegExp(
-  `(${NUMBER})|(?!(?:and|or|not)\\b)(${VOLTAGE}|${NAME})|\\w+|\\|\\||&&|[<>=!]=|\\S`,
+  `(${NUMBER})|(?!(?:and|or|not)\\b)(${VOLTAGE}|${NAME})|\\w+|\\|\\||&&|[=!]==|=[<>]|[<>=!]=|<<|>>|\\*\\*|\\S`,
   'gu',
 );
 
@@ -62,13 +63,17 @@ function tokensOf(line: string, known?: ReadonlySet<string>): Token[] {
 }
 
 /** The names of quantities on a line, each one time in the order of the line. A name before a bracket
- *  is one only where `known` has it, because any other is a call. */
+ *  is one only where `known` has it, because any other is a call. The same holds for a word directly
+ *  after a number, such as `mega` in `10 mega`, because the line is wrong there. */
 export function namesOn(line: string, known: ReadonlySet<string>): string[] {
   const tokens = tokensOf(line, known);
   const functions = functionNames();
   const isName = ({ kind, text }: Token, i: number): boolean =>
     kind === 'name' &&
-    (known.has(text) || (tokens[i + 1]?.text !== '(' && !functions.includes(text)));
+    (known.has(text) ||
+      (tokens[i + 1]?.text !== '(' &&
+        tokens[i - 1]?.kind !== 'number' &&
+        !functions.includes(text)));
   return [...new Set(tokens.filter(isName).map((t) => t.text))];
 }
 
@@ -151,8 +156,8 @@ function lettersApart(a: string, b: string): number {
 }
 
 /**
- * The one name of `names` that a wrong name can mean, or undefined where none or several can. A
- * name that differs only in case, `_` or `.` goes before one with a doubled letter, and that one
+ * The one name of `names` that a wrong name can mean, or undefined where none or several can. The
+ * voltage of a node with exactly this name comes first. A name that differs only in case, `_` or `.` goes before one with a doubled letter, and that one
  * before a name that is one letter away, then two. A word of four letters or fewer allows one
  * letter, and one of two letters none, because most short names are that close to each other. After
  * the dot of a part, such as `M1.gmm`, only the quantities of that part count.
@@ -168,6 +173,7 @@ export function meantName(wrong: string, names: readonly string[]): string | und
   const w = bare(wrong);
   const single = (s: string): string => s.replace(/(.)\1+/g, '$1');
   const steps: ((name: string) => boolean)[] = [
+    (n) => nodeOfName(n) === wrong,
     (n) => bare(n) === w,
     (n) => single(bare(n)) === single(w),
     (n) => w.length > 2 && lettersApart(w, bare(n)) === 1,
@@ -205,16 +211,36 @@ export interface Fix {
  *
  *  - `unknown-quantity`: a transistor or a block without the quantity, such as `M1.gmm`;
  *  - `part`: a transistor or a block without a quantity, where `word` is one that it has;
- *  - `units`: units that don't fit, where `word` says which, such as `V plus A`. */
-export type MistakeOfLine = 'unknown-quantity' | 'part' | 'units';
+ *  - `not-number`: a number with a word after it that is no unit and no name, such as `10 mega`;
+ *  - `units`: units that don't fit, where `word` says which, such as `V plus A`;
+ *  - `loop`: equations that read each other, where `word` says which, such as `a and b read each other`.
+ *    It is empty in each of them but the first one, which has the message. */
+export type MistakeOfLine = 'unknown-quantity' | 'part' | 'not-number' | 'units' | 'loop';
+
+/** The mistakes that an expression has beside the forms that the parser refuses:
+ *
+ *  - `missing-times`: two values with nothing between them;
+ *  - `function-input`: a function without its brackets, or with nothing in them;
+ *  - `unknown-name`: a name that nothing defines;
+ *  - `decimal-comma`: a number such as `2,5`;
+ *  - `power`: a power written `**`;
+ *  - `sign`: any other sign that the engine doesn't calculate, such as `%`;
+ *  - `syntax`: a fault that the parser or the evaluator describes in `word`. */
+export type MistakeOfExpression =
+  | 'missing-times'
+  | 'function-input'
+  | 'unknown-name'
+  | 'decimal-comma'
+  | 'power'
+  | 'sign'
+  | 'syntax';
 
 /** What keeps a line from being read: where, and each correction that is clear enough to offer. */
 export interface Mistake {
-  readonly kind:
-    'missing-times' | 'function-input' | 'unknown-name' | 'syntax' | RefusedForm | MistakeOfLine;
+  readonly kind: MistakeOfExpression | RefusedForm | MistakeOfLine;
   /** The parts of the line that the mistake is about. */
   readonly at: readonly TextSpan[];
-  /** The text of the first part, or the parser's description of a fault of syntax. */
+  /** The text of the first part, or the description of a fault of syntax. */
   readonly word: string;
   readonly fixes: readonly Fix[];
 }
@@ -248,6 +274,100 @@ function rewritten(line: string, { at, to, refused, use }: Refusal, i: number): 
   return left?.refused === refused && left.use?.[i] === use![i]
     ? { line: rewritten(next, left as Refusal, i).line, use: put }
     : { line: next, use: put };
+}
+
+// The signs that the engine calculates, and `&&` and `!`, which the parser refuses with its own reason.
+const SIGNS: ReadonlySet<string> = new Set([
+  ...['+', '-', '−', '*', '/', '^', '(', ')', ',', '?', ':', '<', '>', '>=', '<=', '==', '!='],
+  ...['||', '&&', '!', 'and', 'or', 'not'],
+]);
+
+/** A pair of brackets, or the whole line, with the places of its commas among the tokens. */
+interface Group {
+  /** The function that reads what stands in the brackets. */
+  readonly fn?: Token;
+  readonly commas: number[];
+  readonly isEmpty: boolean;
+}
+
+function groupsIn(tokens: readonly Token[], isCalled: (t: Token) => boolean): Group[] {
+  const groups: Group[] = [{ commas: [], isEmpty: false }];
+  const open = [groups[0]];
+  for (const [i, { text }] of tokens.entries()) {
+    if (text === ',') open.at(-1)!.commas.push(i);
+    else if (text === ')' && open.length > 1) open.pop();
+    else if (text === '(') {
+      const fn = i > 0 && isCalled(tokens[i - 1]) ? tokens[i - 1] : undefined;
+      const group = { fn, commas: [], isEmpty: tokens[i + 1]?.text === ')' };
+      groups.push(group);
+      open.push(group);
+    }
+  }
+  return groups;
+}
+
+/** Whether a comma can stand between the values of a function. */
+const takesSeveral = (fn: string): boolean =>
+  countRefusal(fn, 1) !== undefined || countRefusal(fn, 2) === undefined;
+
+/** Whether `1,000` is a thousand or one, which only the designer knows. */
+const isThousand = (whole: string, rest: string): boolean =>
+  /^[1-9]\d{0,2}$/.test(whole) && /^\d{3}(?!\d)/.test(rest);
+
+/** The first sign of a line that the engine doesn't calculate, with each later one of the same kind. A
+ *  comma between two numbers is the point of a decimal, unless it stands between the values of a
+ *  function. */
+function wrongSign(
+  line: string,
+  tokens: readonly Token[],
+  groups: readonly Group[],
+): Mistake | undefined {
+  const commas = new Set(
+    groups.flatMap(({ fn, commas }) => (fn && takesSeveral(fn.text) ? [] : commas)),
+  );
+  const around = (i: number): readonly (Token | undefined)[] => [tokens[i - 1], tokens[i + 1]];
+  const isDecimal = (i: number): boolean =>
+    around(i).every((t) => t?.kind === 'number') &&
+    around(i)[0]!.to === tokens[i].from &&
+    around(i)[1]!.from === tokens[i].to;
+  const kindAt = (i: number): 'decimal-comma' | 'power' | 'sign' | undefined => {
+    const { kind, text } = tokens[i];
+    if (kind !== 'sign') return undefined;
+    if (commas.has(i)) return isDecimal(i) ? 'decimal-comma' : 'sign';
+    return text === '**' ? 'power' : SIGNS.has(text) ? undefined : 'sign';
+  };
+  const first = tokens.findIndex((_, i) => kindAt(i));
+  if (first < 0) return undefined;
+  const kind = kindAt(first)!;
+  if (kind === 'sign') return { kind, at: [tokens[first]], word: tokens[first].text, fixes: [] };
+
+  const all = [...tokens.keys()].filter((i) => kindAt(i) === kind);
+  const isPower = kind === 'power';
+  const put = isPower ? '^' : '.';
+  const [before, after] = around(first);
+  const isBetween = [before, after].every((t) => t && t.kind !== 'sign');
+  const fixed = replaced(
+    line,
+    all.map((i) => tokens[i]),
+    put,
+  );
+  const isClear = isPower || !all.some((i) => isThousand(tokens[i - 1].text, tokens[i + 1].text));
+  return {
+    kind,
+    at: all.map((i) => (isPower ? tokens[i] : { from: tokens[i - 1].from, to: tokens[i + 1].to })),
+    word: tokens[first].text,
+    fixes:
+      isClear && isRead(fixed)
+        ? [{ line: fixed, use: isBetween ? before!.text + put + after!.text : put }]
+        : [],
+  };
+}
+
+/** Whether the parser reads a corrected line, or refuses it only for a mistake that has its own
+ *  message. */
+function isRead(line: string): boolean {
+  const left = syntaxAt(line);
+  return !left || left.refused !== undefined;
 }
 
 /** The unit of a name as text, or undefined where it is not known. */
@@ -383,8 +503,9 @@ function bracketed(line: string, tokens: readonly Token[], sign: number, unitOf:
  * resistances only. `isNew` tells whether a name that is not in `names` can be one that the designer
  * defines later, and is then no mistake.
  *
- * A place where a `*` is missing comes first, because the parser takes the two values there for two
- * expressions. Then come what the parser refuses, the names that nothing defines, and the units.
+ * A sign that the engine doesn't calculate comes first. Then comes a place where a `*` is missing,
+ * because the parser takes the two values there for two expressions. After these come what the parser
+ * refuses, the names that nothing defines, the number of values that a function reads, and the units.
  */
 export function mistakeIn(
   line: string,
@@ -398,6 +519,10 @@ export function mistakeIn(
   const isFunction = (t: Token): boolean =>
     t.kind === 'name' && !known.has(t.text) && functions.includes(t.text);
 
+  const groups = groupsIn(tokens, (t) => t.kind === 'name' && !known.has(t.text));
+  const sign = wrongSign(line, tokens, groups);
+  if (sign) return sign;
+
   const gaps: TextSpan[] = [];
   for (const [i, t] of tokens.entries()) {
     const next = tokens[i + 1];
@@ -408,16 +533,18 @@ export function mistakeIn(
     // A name before a bracket is a call, unless it is a quantity.
     if (next.text === '(' && t.kind === 'name' && !known.has(t.text)) continue;
     gaps.push({ from: t.to, to: next.from });
+    // `4kT` is 4*k*T, because `kT` has no value and each of its letters has one.
+    if (next.kind === 'name' && !known.has(next.text) && [...next.text].every((c) => known.has(c)))
+      for (let at = next.from + 1; at < next.to; at++) gaps.push({ from: at, to: at });
   }
   if (gaps.length) {
     const fixed = replaced(line, gaps, '*');
-    const left = syntaxAt(fixed);
     return {
       kind: 'missing-times',
       // A gap without a space shows on the two characters beside it.
       at: gaps.map((g) => (g.from < g.to ? g : { from: g.from - 1, to: g.to + 1 })),
       word: '*',
-      fixes: left && !left.refused ? [] : [{ line: fixed, use: '*' }],
+      fixes: isRead(fixed) ? [{ line: fixed, use: '*' }] : [],
     };
   }
 
@@ -465,6 +592,15 @@ export function mistakeIn(
       fixes: meant === undefined ? [] : [{ line: replaced(line, at, meant), use: meant }],
     };
   }
+
+  for (const { fn, commas, isEmpty } of groups) {
+    const wrong = fn && countRefusal(fn.text, isEmpty ? 0 : commas.length + 1);
+    if (!wrong) continue;
+    return isEmpty
+      ? { kind: 'function-input', at: [fn], word: fn.text, fixes: [] }
+      : { kind: 'syntax', at: [fn], word: wrong, fixes: [] };
+  }
+
   const units = unitRefusal(line, unitOf);
   return units && refusal(units);
 }

@@ -91,5 +91,5 @@ export const RESULTS: Readonly<Record<string, RequirementResult>> = {
     worst: { ...point('10.35 mV', '+31 %'), whereHtml: 'load current 100 µA' },
   },
   I_q: { atDesign: point('60.84 µA', '+24 %') },
-  headroom: { atDesign: point('3.859 mV', '−46 mV', false) },
+  headroom: { atDesign: { ...point('3.859 mV', '−46 mV', false), partHtml: 'M9' } },
 };

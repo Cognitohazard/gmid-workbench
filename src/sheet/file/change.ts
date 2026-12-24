@@ -62,7 +62,7 @@ import {
   type FilePlaced,
   type FileSheet,
 } from './form';
-import { reads, type NameKind } from './names';
+import { nodeOfVoltage, reads, type NameKind } from './names';
 import { readSheet } from './read';
 import { lineReader } from './reads';
 import { without } from './remove';
@@ -536,6 +536,8 @@ export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Ch
   if ('refused' in read) return read;
   if (row && at(file, row) === undefined) return GONE;
   const { name, expr } = read;
+  const refused = ofCircuit(file, name);
+  if (refused) return { refused };
   const present = row && (at(file, row) as Partial<FileEquation>);
   if (present?.name !== undefined && present.name !== name && present.expr === expr)
     return rename(file, 'value', present.name, name);
@@ -554,6 +556,20 @@ export function typeEquation(file: FileSheet, line: string, row?: EntryPath): Ch
   if (isOpen) return changed(file, withEquation(file, name, expr), ['equations', end]);
   const place = lineReader(file).missing.find((m) => m.name === name);
   return add(file, 'equations', { name, expr }, place?.index ?? end);
+}
+
+/** Why no equation can define `name`: it belongs to the circuit, which has its own place for it. */
+function ofCircuit(file: FileSheet, name: string): string | undefined {
+  const node = nodeOfVoltage(name);
+  if (node)
+    return nodesOf(file).has(node)
+      ? 'Type the voltage at the node.'
+      : `This sheet has no node ${node}.`;
+  const [part, quantity] = name.split('.');
+  const list = entryOf(file, 'part', part)?.[0];
+  if (list !== 'transistors' && list !== 'blocks') return undefined;
+  if (quantity !== undefined) return `Type it in the row of ${part}.`;
+  return `${name} is a ${list === 'blocks' ? 'block' : 'transistor'}.`;
 }
 
 /** Puts the name `to` in place of a name that nothing defines, everywhere that the sheet reads it. */

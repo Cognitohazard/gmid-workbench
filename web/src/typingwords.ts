@@ -8,6 +8,7 @@ export interface MistakeWords {
   /** Two lines with the same mistake have the same one. */
   readonly kind: string;
   readonly at: readonly TextSpan[];
+  /** Empty where the message stands at another line that has a part in the mistake. */
   readonly text: string;
   readonly fixes: readonly LineFix[];
 }
@@ -25,6 +26,9 @@ const TEXT: Readonly<Record<Mistake['kind'], (word: string) => string>> = {
   'missing-times': () => 'A * is missing.',
   'function-input': (fn) => `Put what ${fn} reads in brackets.`,
   'unknown-name': (name) => `${name} is not defined.`,
+  'decimal-comma': () => 'A decimal has a point.',
+  power: () => 'A power is written ^.',
+  sign: (sign) => `${sign} can't be used here.`,
   syntax: (problem) => `${problem}.`,
   log: () => 'log has two meanings.',
   kelvin: (number) => `${number} has two meanings.`,
@@ -43,7 +47,9 @@ const TEXT: Readonly<Record<Mistake['kind'], (word: string) => string>> = {
     return `${name.slice(0, dot)} has no ${name.slice(dot + 1)}.`;
   },
   part: (name) => `${name.split('.')[0]} needs a quantity, such as ${name}.`,
+  'not-number': (text) => `${text} is not a number.`,
   units: (clash) => `${clash}.`,
+  loop: (names) => names && `${names}.`,
 };
 
 /** A reason as a sentence. A name at its start keeps its letters. */

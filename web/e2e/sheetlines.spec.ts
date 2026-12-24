@@ -130,6 +130,19 @@ const MISTAKES: readonly {
     button: 'use log10',
     gives: 'a = log10(Rout)',
   },
+  { line: 'a = log(Rout)', says: 'log has two meanings.', button: 'use ln', gives: 'a = ln(Rout)' },
+  {
+    line: 'a = VIN/2',
+    says: 'VIN is not defined.',
+    button: 'use V(VIN)',
+    gives: 'a = V(VIN)/2',
+  },
+  { line: 'a = 4kT', says: 'A * is missing.', button: 'add it', gives: 'a = 4*k*T' },
+  { line: 'a = 2,5*R1', says: 'A decimal has a point.', button: 'use 2.5', gives: 'a = 2.5*R1' },
+  { line: 'a = R1**2', says: 'A power is written ^.', button: 'use R1^2', gives: 'a = R1^2' },
+  { line: 'a = 3 % 2', says: "% can't be used here." },
+  { line: 'a = 10 mega', says: '10 mega is not a number.' },
+  { line: 'a = 2*a', says: 'a reads itself.' },
   {
     line: 'a = 2*10 pF',
     says: 'A unit stands only beside a single number.',
@@ -139,6 +152,9 @@ const MISTAKES: readonly {
   { line: 'a = M1*2', says: 'M1 needs a quantity, such as M1.ro.' },
   { line: 'a = V(VOUT) + M0.id', says: 'V plus A.' },
   { line: 'Rout = MP.ro/2', says: 'Rout is defined already.' },
+  { line: 'M8 = 3', says: 'M8 is a transistor.' },
+  { line: 'M1.gm = 3', says: 'Type it in the row of M1.' },
+  { line: 'V(VOUT) = 1.5', says: 'Type the voltage at the node.' },
   { line: 'CL = 10 pF', says: 'CL is 4.7 µF already.', button: 'use 10 pF' },
 ];
 
@@ -169,7 +185,8 @@ for (const by of ['keyboard', 'mouse'] as const)
       const fix = page.getByRole('button', { name: button, exact: true });
       if (by === 'mouse') await fix.click();
       else {
-        await page.keyboard.press('Tab');
+        const buttons = await message(page).getByRole('button').allTextContents();
+        for (let i = 0; i <= buttons.indexOf(button); i++) await page.keyboard.press('Tab');
         await expect(fix).toBeFocused();
         await page.keyboard.press('Enter');
       }
@@ -186,6 +203,51 @@ for (const by of ['keyboard', 'mouse'] as const)
       while ((await rows(page)).length > steps.length) await undo.click();
     }
   });
+
+test('equations that read each other have one message, at the first one', async ({ page }) => {
+  await openLdo(page);
+  await typeLines(page, newEquation(page), ['a1 = b1 + 1', 'b1 = 2*a1', 'c1 = 3*a1']);
+  await expect(message(page)).toHaveText('a1 and b1 read each other.');
+  for (const name of ['a1', 'b1'])
+    await expect(field(page, `equation of ${name}`)).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('[data-to-correct] [data-to]')).toHaveText(['a1']);
+  // An equation that only reads them waits.
+  await expect(typeset(page, 'c1')).toBeVisible();
+  await expect(equations(page).getByRole('img', { name: 'c1 waits for a1' })).toBeVisible();
+  await field(page, 'equation of b1').fill('b1 = 2*R1');
+  await page.keyboard.press('Enter');
+  await expect(message(page)).toHaveCount(0);
+  await expect(typeset(page, 'a1')).toBeVisible();
+});
+
+test('an expression in a field has its message under the row', async ({ page }) => {
+  await openLdo(page);
+  const supply = page.getByRole('textbox', { name: 'V(VIN)', exact: true });
+  await supply.fill('2*VOUT');
+  await supply.press('Enter');
+  await expect(message(page)).toContainText('VOUT is not defined.');
+  await expect(supply).toHaveClass(/wrong/);
+  await page.getByRole('button', { name: 'use V(VOUT)' }).click();
+  await expect(message(page)).toHaveCount(0);
+  await expect(supply).toHaveValue('2*V(VOUT)');
+  // A new name gets its empty line in the equations.
+  await supply.fill('V_sup');
+  await supply.press('Enter');
+  expect(await rows(page)).toEqual(['V_sup?']);
+});
+
+test('a limit has its prefix, and its unit when an equation gives one', async ({ page }) => {
+  await openLdo(page);
+  await typeLines(page, newRequirement(page), ['GBW => 10M']);
+  const limit = requirements(page).getByRole('textbox', { name: 'GBW' });
+  await expect(limit).toHaveValue('10 M');
+  const row = requirements(page).locator('.requirement');
+  const unit = row.filter({ hasText: 'GBW' }).locator('.unit');
+  await expect(unit).toHaveCount(0);
+  await typeLines(page, newEquation(page), ['GBW = M1.gm/(2*pi*C1)']);
+  await expect(limit).toHaveValue('10 M');
+  await expect(unit).toHaveText('Hz');
+});
 
 test('a requirement says which way its limit goes, and headroom has only a lower one', async ({
   page,
@@ -324,6 +386,7 @@ for (const width of [1280, 400])
       'worst +31 % at load current 100 µA',
     );
     await expect(row('PM').locator('[data-worst]')).toHaveCount(0);
+    await expect(requirements(page).locator('[data-part]')).toHaveText('M9 has the least');
 
     // A line stays inside the window, with its list and its message.
     const inWindow = async (part: Locator): Promise<void> => {

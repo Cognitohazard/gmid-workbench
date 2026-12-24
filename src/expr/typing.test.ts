@@ -131,6 +131,43 @@ describe('the first mistake of a line', () => {
     expect(read(line)).toEqual(['missing-times', marked, fixed]);
   });
 
+  it.each([
+    ['2,5', 'decimal-comma', ['2,5'], '2.5'],
+    ['1,5*gm + 0,25 V', 'decimal-comma', ['1,5', '0,25 V'], '1.5*gm + 0.25 V'],
+    // One value alone goes into the brackets, so the comma belongs to it.
+    ['sqrt(2,5)*gm', 'decimal-comma', ['2,5'], 'sqrt(2.5)*gm'],
+    // This can be a thousand too, so only the designer knows the number.
+    ['1,000*gm', 'decimal-comma', ['1,000']],
+    ['gm**2 + ro**2', 'power', ['**', '**'], 'gm^2 + ro^2'],
+    ['3 % 2', 'sign', ['%']],
+    ['gm*5 %', 'sign', ['%']],
+    ['gm = ro', 'sign', ['=']],
+    ['gm => ro', 'sign', ['=>']],
+    ['gm === ro', 'sign', ['===']],
+    ['gm << 2', 'sign', ['<<']],
+    ['gm & ro', 'sign', ['&']],
+    ['gm, ro', 'sign', [',']],
+    ['abs(gm, ro)', 'sign', [',']],
+    ['[gm]', 'sign', ['[']],
+    ['"gm"', 'sign', ['"']],
+    ['2; gm', 'sign', [';']],
+  ])('is a sign that is not calculated in %s', (line, ...found) => {
+    expect(read(line)).toEqual(found);
+  });
+
+  it('is none for a comma between the values of a function', () => {
+    for (const line of ['max(2,5)', 'min(gm, 2)', 'par(ro, ro, 10k)', 'max((gm), ro)'])
+      expect(read(line)).toBeUndefined();
+  });
+
+  it('is a missing * between the constants of 4kT too', () => {
+    const at = (line: string): unknown =>
+      mistakeIn(line, ['gm', 'k', 'T'])?.fixes.map((f) => f.line);
+    expect(at('4kT*gm')).toEqual(['4*k*T*gm']);
+    expect(at('4 kT/gm')).toEqual(['4*k*T/gm']);
+    expect(mistakeIn('4kT', ['gm', 'k', 'T', 'kT'])?.fixes[0].line).toBe('4*kT');
+  });
+
   it('is a missing * also where the corrected line has another mistake', () => {
     expect(read('2log(x)')).toEqual(['missing-times', ['2l'], '2*log(x)']);
     expect(read('2 gm/(')).toEqual(['missing-times', [' ']]);
@@ -200,6 +237,13 @@ describe('the first mistake of a line', () => {
 
   it('is a function without its brackets', () => {
     expect(read('sqrt gm')).toEqual(['function-input', ['sqrt']]);
+    expect(read('sqrt()*gm')).toEqual(['function-input', ['sqrt']]);
+  });
+
+  it('is a function with too few values', () => {
+    const word = 'par() requires at least 2 arguments';
+    expect(mistakeIn('2*par(ro)', NAMES)).toMatchObject({ kind: 'syntax', word, fixes: [] });
+    expect(read('2*par(ro)')).toEqual(['syntax', ['par']]);
   });
 
   it('is where the parser stops', () => {

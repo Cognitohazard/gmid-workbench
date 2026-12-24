@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { REFS, loadLibrary } from '../library.fixtures';
 import { replaceMissing, typeEquation, typeRequirement, typeValue, type Change } from './change';
+import { convertSheet } from './convert';
+import { fieldsOf } from './fields';
 import { example } from './file.fixtures';
 import type { FileSheet } from './form';
+import type { EntryPath } from './text';
 import { ldoSheet } from './fromnetlist.fixtures';
 import { lineReader, type LineKind } from './reads';
 
@@ -62,6 +66,10 @@ describe('the names that nothing defines', () => {
       expect(lineReader(example(name)).missing).toEqual([]);
   });
 
+  it('are no word after a number, because the line is wrong there', () => {
+    expect(shown(typed('x = 4kT*y', 'z = 10 mega'))).toEqual(['x=', 'y', 'z=']);
+  });
+
   it('can stand beside a constant or a node of another case', () => {
     expect(shown(typed('x = Q*K*vout'))).toEqual(['x=', 'Q', 'K', 'vout']);
   });
@@ -101,6 +109,17 @@ describe('the first mistake of a line', () => {
     ['A = log(R1/R2)', 'log', 'log', ['A = log10(R1/R2)', 'A = ln(R1/R2)']],
     ['A = 2*10 pF', 'unit', '10 pF', ['A = 2*10p']],
     ['A = V(VOUT) + M1.id', 'units', 'V plus A', []],
+    // The node has exactly this name, and the source Vin is only near it.
+    ['A = VIN/2', 'unknown-name', 'VIN', ['A = V(VIN)/2']],
+    ['A = bias.gm*R1', 'unknown-name', 'bias', []],
+    ['A = 2 pi', 'missing-times', '*', ['A = 2*pi']],
+    ['A = 4kT', 'missing-times', '*', ['A = 4*k*T']],
+    ['A = 2 M1', 'missing-times', '*', ['A = 2*M1']],
+    ['A = 10 mega', 'not-number', '10 mega', []],
+    ['A = 2,5 V', 'decimal-comma', ',', ['A = 2.5 V']],
+    ['A = 2**3', 'power', '**', ['A = 2^3']],
+    ['A = 3 % 2', 'sign', '%', []],
+    ['A = this', 'unknown-name', 'this', []],
     ['A = V(VOUT) - n', undefined, undefined, undefined],
   ])('%s', (line, kind, word, lines) => {
     const found = mistake(line);
@@ -112,6 +131,36 @@ describe('the first mistake of a line', () => {
     expect(mistake('M1_gm >= 1m', 'requirement')?.at).toEqual(['M1_gm']);
     expect(mistake('1 mS <= M1_gm', 'requirement')?.lines).toEqual(['1 mS <= M1.gm']);
     expect(mistake('R1 >= 2*M1_ro', 'requirement')?.lines).toEqual(['R1 >= 2*M1.ro']);
+  });
+
+  it('is an equation that reads itself, directly or through others', () => {
+    const read = (file: FileSheet) =>
+      file.equations!.map(({ name, expr }) => {
+        const { kind, word } = lineReader(file).mistakeIn(`${name} = ${expr}`, 'equation') ?? {};
+        return kind && [kind, word];
+      });
+    expect(read(typed('x = 2*x', 'y = 3*x'))).toEqual([['loop', 'x reads itself'], undefined]);
+    // The first equation has the message, and the other ones of the loop only the mistake.
+    expect(read(typed('a1 = b1 + 1', 'b1 = 2*a1'))).toEqual([
+      ['loop', 'a1 and b1 read each other'],
+      ['loop', ''],
+    ]);
+    expect(read(typed('a1 = b1 + 1', 'b1 = 2*c1', 'c1 = a1/3', 'd1 = a1'))).toEqual([
+      ['loop', 'a1, b1 and c1 read each other'],
+      ['loop', ''],
+      ['loop', ''],
+      undefined,
+    ]);
+    // Another text of the line is not in the sheet yet.
+    expect(mistake('x = 3*x', 'equation', typed('x = 2*x'))).toBeUndefined();
+  });
+
+  it('is none in a loop through a transistor, because the calculation can search there', () => {
+    const file = typed('Wx = 1e-6*M5.gm/M5.id');
+    const M5 = file.transistors!.findIndex((t) => t.name === 'M5');
+    const next = fileOf(typeValue(file, ['transistors', M5, 'W'], 'Wx'));
+    expect(next.transistors![M5]).toMatchObject({ W: 'Wx' });
+    expect(mistake('Wx = 1e-6*M5.gm/M5.id', 'equation', next)).toBeUndefined();
   });
 
   it('is none in a line that is a value, a new name or no line yet', () => {
@@ -129,6 +178,65 @@ describe('the first mistake of a line', () => {
   it('is none for what a block reads whose sheet is not there', () => {
     expect(mistake('A = 2*bias.ref.W', 'equation', example('five-transistor-ota'))).toBeUndefined();
   });
+});
+
+describe('the first mistake in a field', () => {
+  const inField = (path: EntryPath, text: string, file = ldoSheet()): unknown => {
+    const found = lineReader(fileOf(typeValue(file, path, text))).mistakeAt(path);
+    return found && [found.kind, found.word, ...found.fixes.map((f) => f.line)];
+  };
+  const M9 = ldoSheet().transistors!.findIndex((t) => t.name === 'M9');
+  const [L, gm_id, VIN] = [
+    ['transistors', M9, 'L'],
+    ['transistors', M9, 'gm_id'],
+    ['imposed', 'VIN'],
+  ];
+
+  it.each([
+    [L, 'bias.L', 'unknown-name', 'bias'],
+    [L, '2*M9.L', 'loop', 'M9.L reads itself'],
+    [L, '2*R1', 'units', 'Ω in place of m'],
+    [gm_id, 'M9.gm/2', 'units', 'S in place of 1/V'],
+    [gm_id, '2,5', 'decimal-comma', ',', '2.5'],
+    [VIN, 'M9.gm*', 'syntax', 'Expected expression after *'],
+    [VIN, 'VOUT', 'unknown-name', 'VOUT', 'V(VOUT)'],
+    // V(VIN) would read itself, so it is no correction here.
+    [VIN, 'V(VIN)', 'loop', 'V(VIN) reads itself'],
+  ])('%s: %s', (path, text, ...found) => {
+    expect(inField(path as EntryPath, text)).toEqual(found);
+  });
+
+  it('offers no field its own name', () => {
+    const file = { ...ldoSheet(), params: [], imposed: {} };
+    expect(inField(VIN, 'VIN', file)).toEqual(['unknown-name', 'VIN']);
+  });
+
+  it('is none for a number, a name that a line gives, and an expression that can be read', () => {
+    for (const text of ['12', '6*sqrt(4)', 'x', '1.2*M8.gm_id', 'find'])
+      expect(inField(gm_id, text, typed('x = 2*M1_gm'))).toBeUndefined();
+  });
+
+  it('is that of an equation with the name of the field', () => {
+    const file = fileOf(typeValue(ldoSheet(), ['elements', 0, 'value'], '2*x'));
+    const next = fileOf(typeEquation(file, 'x = R1 + 1'));
+    const { mistakeAt, mistakeIn } = lineReader(next);
+    expect(mistakeAt(['elements', 0, 'value'])?.word).toBe('R1 and x read each other');
+    expect(mistakeIn('x = R1 + 1', 'equation')?.word).toBe('');
+  });
+});
+
+it('finds no mistake in the sheets of the library', () => {
+  const wrong = loadLibrary().flatMap(({ file: path, doc }) => {
+    const file = convertSheet(doc, { library: REFS, path }).file!;
+    const reader = lineReader(file);
+    const lines = [
+      ...(file.equations ?? []).map((e) => reader.mistakeIn(`${e.name} = ${e.expr}`, 'equation')),
+      ...(file.checks ?? []).map((c) => reader.mistakeIn(`${c.lhs} ${c.op} 1`, 'requirement')),
+      ...fieldsOf(file).map((f) => reader.mistakeAt(f.path)),
+    ];
+    return lines.flatMap((m) => (m ? [`${path}: ${m.kind} ${m.word}`] : []));
+  });
+  expect(wrong).toEqual([]);
 });
 
 describe('the names that a line can read', () => {
@@ -173,7 +281,8 @@ it('tells what an expression waits for', () => {
   const { waitsFor } = lineReader(file);
   expect(waitsFor('T0')).toEqual(['R2', 'R1', 'gm_in', 'R_ea']);
   expect(waitsFor('Vin + M1.gm + pi')).toEqual([]);
-  expect(lineReader(typed('a = 2*b', 'b = 2*a')).waitsFor('a')).toEqual([]);
+  // An equation of a loop waits for a change of itself, and what reads it waits for that equation.
+  expect(lineReader(typed('a = 2*b', 'b = 2*a', 'c = 3*b')).waitsFor('c')).toEqual(['b']);
 });
 
 describe('a line in place of an equation', () => {

@@ -23,7 +23,7 @@ export {
 } from '../count';
 export type { LinedSheet } from '../lines';
 export { at, entryOf, listOf, nodesOf, readsOf, withEntry } from './entries';
-export { fieldAt, ownName, unitsIn, unitsOfNumber } from './fields';
+export { fieldAt, fieldsOf, ownName, unitsIn, unitsOfNumber } from './fields';
 export {
   FILE_VERSION,
   QUANTITIES,
