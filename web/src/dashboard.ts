@@ -21,6 +21,7 @@ import {
   type ConditionKey,
   type CornerSelection,
   sanitizeSheet as loadSheet,
+  sheetFile,
   tableContentHash,
 } from '@gmid/mostab-core';
 
@@ -228,6 +229,8 @@ export interface Panel {
   // four values spread over the family (openingValues).
   slots?: (number | null)[];
   sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
+  // render === 'sheet': a sheet file (format version 3) in place of `sheet`. A panel has one of the two.
+  file?: sheetFile.FileSheet;
   sheetSweep?: string; // render === 'sheet': the param the feasibility view sweeps; '' = card only
   sheetSweep2?: string; // render === 'sheet': the second (×) param; with sheetSweep set ⇒ a 2-D map
   // render === 'sheet', restored from storage with a loss: the document exactly as it was stored,
@@ -244,6 +247,16 @@ export interface Panel {
   auto?: boolean; // an auto-generated canonical panel — regenerated per device on a swap, not
   // user-authored; absent on every panel the user adds, so user work survives a device swap.
 }
+
+/** A sheet file with nothing in it, to start from. */
+export const EMPTY_FILE: sheetFile.FileSheet = {
+  formatVersion: sheetFile.FILE_VERSION,
+  title: 'untitled sheet',
+};
+
+/** The title of the sheet in a panel. */
+export const sheetTitle = ({ file, sheet }: Panel): string =>
+  (file ?? sheet)?.title || 'untitled sheet';
 
 /** A named starting point for a panel, so the user picks a canonical plot instead of
  *  typing expressions. `family` absent ⇒ the device's default family (L when present). */
@@ -561,6 +574,10 @@ export function reseatDashboard(dash: Dashboard, dev: DeviceTable): Dashboard {
   return san;
 }
 
+/** Whether a stored value is a sheet file. What is wrong inside it is said on the screen of the sheet. */
+const isSheetFile = (stored: unknown): stored is sheetFile.FileSheet =>
+  sheetFile.readSheet(stored).file !== undefined;
+
 /**
  * A sheet panel's document restored from what was stored, with what the restore lost. The stored
  * copy is the panel's own while it carries one (a live panel re-validated on a device swap), so
@@ -609,18 +626,50 @@ export const UNRESTORED_SHEET: SheetDoc = {
 };
 
 /** The dashboard as it is written to storage: a sheet panel restored with a loss writes back the
- *  document as it was stored (Panel.sheetStored), not the restored copy, until the user edits it. */
+ *  document as it was stored (Panel.sheetStored), not the restored copy, until the user edits it.
+ *  The sheet files are not in it, because a build that doesn't know them would save the layout back
+ *  without them. They are stored by themselves (persistedFiles). */
 export function persistedDashboard(d: Dashboard): Dashboard {
   const asStored = (p: Panel): Panel => {
     if (!p.sheetLost) return p;
     const { sheetStored, sheetLost: _lost, ...rest } = p;
     return { ...rest, sheet: sheetStored as SheetDoc };
   };
+  const documents = d.sheets.filter((p) => !p.file);
   return {
     ...d,
     tabs: d.tabs.map((t) => ({ ...t, panels: t.panels.map(asStored) })),
-    sheets: d.sheets.map(asStored),
+    sheets: documents.map(asStored),
+    activeSheet: Math.max(0, documents.indexOf(d.sheets[d.activeSheet])),
   };
+}
+
+/** A sheet file as it is stored: its panel, its place among the sheets, and whether it is the one that
+ *  is shown. */
+interface StoredFile {
+  readonly at: number;
+  readonly isShown: boolean;
+  readonly panel: Panel;
+}
+
+/** The sheet files of the dashboard as they are written to storage. */
+export const persistedFiles = (d: Dashboard): StoredFile[] =>
+  d.sheets.flatMap((panel, at) =>
+    panel.file ? [{ at, isShown: at === d.activeSheet, panel }] : [],
+  );
+
+/** A stored layout with the stored sheet files in their places. Neither is checked here: the whole
+ *  goes through sanitizeDashboard. */
+export function withStoredFiles(layout: unknown, files: unknown): unknown {
+  if (!layout || typeof layout !== 'object' || !Array.isArray(files)) return layout;
+  const { sheets: documents, activeSheet } = layout as { sheets?: unknown; activeSheet?: unknown };
+  const sheets: unknown[] = Array.isArray(documents) ? [...documents] : [];
+  let shown = sheets[Number(activeSheet)];
+  for (const stored of files as (Partial<StoredFile> | null)[]) {
+    sheets.splice(typeof stored?.at === 'number' ? stored.at : sheets.length, 0, stored?.panel);
+    if (stored?.isShown) shown = stored.panel;
+  }
+  return { ...layout, sheets, activeSheet: sheets.indexOf(shown) };
 }
 
 /**
@@ -669,7 +718,13 @@ export function sanitizeDashboard(
     const legend = sanitizeLegend(pp.legend);
     const slots = sanitizeSlots(pp.slots);
     const render = pp.render === 'table' ? 'table' : pp.render === 'sheet' ? 'sheet' : 'chart';
-    const restored: ReturnType<typeof restoredSheet> = render === 'sheet' ? restoredSheet(pp) : {};
+    if (pp.file !== undefined && !isSheetFile(pp.file)) {
+      lost?.push(`${at}.file`);
+      return undefined;
+    }
+    const file = render === 'sheet' ? pp.file : undefined;
+    const restored: ReturnType<typeof restoredSheet> =
+      render === 'sheet' && !file ? restoredSheet(pp) : {};
     const { sheet, sheetStored, sheetLost } = restored;
     const sheetSweep =
       render === 'sheet' && typeof pp.sheetSweep === 'string' ? pp.sheetSweep : undefined;
@@ -697,6 +752,7 @@ export function sanitizeDashboard(
       ...(pp.yScale === 'log' || pp.yScale === 'lin' ? { yScale: pp.yScale } : {}),
       ...(legend ? { legend } : {}),
       ...(slots ? { slots } : {}),
+      ...(file ? { file } : {}),
       ...(sheet ? { sheet } : {}),
       ...(sheetLost ? { sheetStored, sheetLost } : {}),
       ...(sheetSweep ? { sheetSweep } : {}),

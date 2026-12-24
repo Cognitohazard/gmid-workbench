@@ -8,6 +8,7 @@
 import {
   buildSheetRefIndex,
   formatQuantity,
+  sheetFile,
   sheetFormat,
   sheetRefusal,
   inWordsOfCause,
@@ -152,6 +153,21 @@ export function droppedUserSheets(): readonly DroppedEntry[] {
 export function withheldSheet(ref: string): UserSheet | undefined {
   const name = ref.startsWith('user/') ? ref.slice('user/'.length) : ref;
   return store.sheets.find((s) => s.lost && s.name === name);
+}
+
+/**
+ * Reads a sheet file (format version 3) from the text of a JSON file, or gives the reason why it can't
+ * be read. Undefined for a text in another format, which goes to the library (importSheetJSON).
+ */
+export function readSheetFile(
+  text: string,
+): { readonly file: sheetFile.FileSheet } | { readonly refused: string } | undefined {
+  if (text.length > MAX_SHEET_JSON_BYTES) return undefined;
+  const { file, findings } = sheetFile.readText(text);
+  if (!file) return undefined;
+  // The mistakes of the text alone come last: a key that is written twice. The file no longer has it.
+  const twice = findings[sheetFile.readSheet(file).findings.length];
+  return twice ? { refused: twice.message } : { file };
 }
 
 /**

@@ -21,7 +21,7 @@ import { FUNCTIONS } from './typingwords';
 import type { TypedName } from './ExpressionField.svelte';
 
 /** A label inside a list, where only a name starts with a capital. */
-const inList = (label: string | undefined): string | undefined =>
+export const inList = (label: string | undefined): string | undefined =>
   label && label.charAt(0).toLowerCase() + label.slice(1);
 
 /**

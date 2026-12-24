@@ -37,10 +37,18 @@ export {
   type FileTransistor,
   type FileUnsupported,
 } from './form';
+export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
 export { nodeOfVoltage, withJoinedNames } from './names';
 export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
 export type { EntryPath } from './text';
-export { lengthTie, tiedGroups, widthTie, type TiedGroup, type TiedKind } from './ties';
+export {
+  lengthTie,
+  tiedGroups,
+  widthTie,
+  type TiedGroup,
+  type TiedKind,
+  type WidthTie,
+} from './ties';
 export { readTyped } from './typed';
 export { writeSheet } from './write';

@@ -1,0 +1,787 @@
+<script lang="ts">
+  // The Design tab of a sheet file. The requirements and the equations stand on the left. On the right
+  // stand the transistors with their fields, what is outside the circuit, the nodes and the components.
+  import { GROUND, nodeVoltageName, quantityLabel, sheetFile } from '@gmid/mostab-core';
+  import type { Snippet } from 'svelte';
+  import Equation from './Equation.svelte';
+  import FileField from './FileField.svelte';
+  import FileMessage from './FileMessage.svelte';
+  import FileValue from './FileValue.svelte';
+  import type { FileHost } from './fileHost.svelte';
+  import {
+    idOf,
+    nodeName,
+    setByOptions,
+    typeFactor,
+    type FieldView,
+    type FileRows,
+    type OutsideRow,
+    type TransistorRow,
+  } from './filerows';
+  import { escapeHtml, qLabel } from './labels';
+  import PartForm, { type PartField } from './PartForm.svelte';
+  import QuantityPicker from './QuantityPicker.svelte';
+  import { inList } from './viewernames';
+
+  let {
+    host,
+    rows,
+    before,
+    after,
+  }: {
+    host: FileHost;
+    rows: FileRows;
+    /** What stands above the requirements, and below the equations. */
+    before?: Snippet;
+    after?: Snippet;
+  } = $props();
+
+  type Path = sheetFile.EntryPath;
+
+  const file = $derived(host.counted!.file);
+  const nodes = $derived(
+    [...sheetFile.nodesOf(file)]
+      .map(nodeName)
+      .concat(nodeName(GROUND))
+      .filter((n, i, all) => all.indexOf(n) === i),
+  );
+
+  /** The row whose form is open, by its id, or the list that gets a new part. */
+  let editing = $state<string>();
+  const close = (): void => void (editing = undefined);
+  const make = (change: sheetFile.Change): string | undefined => host.make(change);
+
+  // ── The forms of the parts
+  /** The node that a typed name stands for. */
+  const nodeOf = (text: string): string => (text === nodeName(GROUND) ? GROUND : text);
+  const TERMINALS = [
+    ['d', 'drain'],
+    ['g', 'gate'],
+    ['s', 'source'],
+    ['b', 'body'],
+  ] as const;
+  const TYPES = [
+    ['n', 'n-channel'],
+    ['p', 'p-channel'],
+  ] as const;
+  const KINDS = [
+    ['R', 'resistor'],
+    ['C', 'capacitor'],
+    ['I', 'current source'],
+    ['V', 'voltage source'],
+  ] as const;
+
+  const transistorFields = (t: Partial<Record<string, unknown>>): PartField[] => [
+    { key: 'name', label: 'name', value: String(t.name) },
+    { key: 'type', label: 'type', value: String(t.type), options: TYPES },
+    ...TERMINALS.map(([key, label]) => ({
+      key,
+      label,
+      value: typeof t[key] === 'string' ? nodeName(t[key]) : '',
+      isNode: true,
+    })),
+  ];
+  const endsOf = (path: Path): readonly string[] =>
+    (sheetFile.at(file, [...path.slice(0, 2), 'between']) ?? []) as string[];
+  const endFields = ([a, b]: readonly string[]): PartField[] => [
+    { key: '0', label: 'from', value: a && nodeName(a), isNode: true },
+    { key: '1', label: 'to', value: b && nodeName(b), isNode: true },
+  ];
+
+  /** The first name with this letter that no part has. */
+  function freeName(letter: string): string {
+    const taken = new Set(
+      (['transistors', 'elements', 'blocks'] as const).flatMap((list) =>
+        sheetFile.listOf(file, list).map(({ name }) => name),
+      ),
+    );
+    let i = 1;
+    while (taken.has(`${letter}${i}`)) i++;
+    return `${letter}${i}`;
+  }
+
+  function setTransistor(row: TransistorRow, key: string, text: string): string | undefined {
+    if (key === 'name') return make(sheetFile.rename(file, 'part', row.name, text));
+    const value = key === 'type' ? text : nodeOf(text);
+    return make(sheetFile.setKey(file, [...row.path, key], value));
+  }
+
+  function setElement(path: Path, name: string, key: string, text: string): string | undefined {
+    if (key === 'name') return make(sheetFile.rename(file, 'part', name, text));
+    return make(sheetFile.setKey(file, [...path, 'between', Number(key)], nodeOf(text)));
+  }
+
+  function setOutside(row: OutsideRow, key: string, text: string): string | undefined {
+    if (key !== 'word') return setElement(row.path.slice(0, 2), row.part!, key, text);
+    return make(sheetFile.setKey(file, row.wordPath!, text || undefined));
+  }
+
+  const addTransistor = ({ name, type, d, g, s, b }: Readonly<Record<string, string>>) =>
+    make(
+      sheetFile.add(file, 'transistors', {
+        name,
+        type: type === 'p' ? 'p' : 'n',
+        d: nodeOf(d),
+        g: nodeOf(g),
+        s: nodeOf(s),
+        b: nodeOf(b),
+      }),
+    );
+  const addComponent = ({ name, kind, 0: from, 1: to, place }: Readonly<Record<string, string>>) =>
+    make(
+      sheetFile.add(file, 'elements', {
+        name,
+        kind: kind as sheetFile.FileElement['kind'],
+        between: [nodeOf(from), nodeOf(to)],
+        ...(place === 'outside' ? { testbench: true } : {}),
+      }),
+    );
+
+  function removePart(path: Path): void {
+    close();
+    make(sheetFile.remove(file, path));
+  }
+
+  const rename =
+    (kind: 'node', from: string) =>
+    (_key: string, to: string): string | undefined =>
+      make(sheetFile.rename(file, kind, from, to));
+
+  /** The indices of a tied group that take their size from another transistor. */
+  const followers = (group: FileRows['groups'][number]): number[] =>
+    group.rows.filter((r) => r.width).map((r) => r.index);
+
+  const optionsFor = (row: TransistorRow, quantity: string) => () =>
+    setByOptions(file, row, quantity).map((o) => ({
+      value: o.quantity,
+      label: o.quantity,
+      meaning: inList(quantityLabel(o.quantity.toLowerCase())),
+      unavailableHtml: o.givenHtml,
+    }));
+</script>
+
+{#snippet message(id: string)}{@const wrong = rows.messages.get(id)}{#if wrong}<FileMessage
+      message={wrong}
+      onMake={(change) => void make(change)}
+    />{/if}{/snippet}
+
+{#snippet field(view: FieldView, options: { hint?: string; hasUnit?: boolean } = {})}<span
+    class="fieldbox"
+    ><FileField
+      {view}
+      hint={options.hint}
+      isWrong={rows.messages.has(view.id)}
+      onType={(text) => host.type(view.path, text)}
+    />{#if view.unit && options.hasUnit !== false}<span class="unit">{view.unit}</span>{/if}</span
+  >{/snippet}
+
+{#snippet nameButton(id: string, nameHtml: string, title: string)}<button
+    type="button"
+    class="name"
+    {title}
+    aria-expanded={editing === id}
+    onclick={() => (editing = editing === id ? undefined : id)}>{@html nameHtml}</button
+  >{/snippet}
+
+{#snippet transistor(row: TransistorRow)}
+  {@const id = idOf(row.path)}
+  <div class="row trow" data-row={id}>
+    {@render nameButton(id, escapeHtml(row.name), row.circuit)}
+    <span class="length"
+      ><span class="narrow">L</span>
+      {#if typeof row.length === 'string'}<span class="tie">as {row.length}</span
+        >{:else}{@render field(row.length, { hasUnit: false })}{/if}</span
+    >
+    <span class="setby">
+      {#if row.width}
+        {@const { of, factor, canScale } = row.width}
+        <span class="tie">
+          {#if factor}W is <FileField
+              view={factor}
+              size="short"
+              isWrong={rows.messages.has(factor.id)}
+              onType={(text) => make(typeFactor(file, row.width!, text))}
+            /> × {of}{:else if canScale}<button
+              type="button"
+              class="open"
+              title="Type a multiple of the width of {of}"
+              onclick={() => host.open([...row.path, 'W'])}>W as {of}</button
+            >{:else}W as {of}{/if}</span
+        >
+      {/if}
+      {#each row.setBy as { quantity, field: view } (quantity)}
+        <span class="by">
+          <QuantityPicker
+            value={quantity}
+            heading="What sets {row.name}, beside L"
+            options={optionsFor(row, quantity)}
+            onPick={(to) => to !== quantity && host.pick(row.index, quantity, to)}
+          />
+          {@render field(view)}
+        </span>
+      {/each}
+      {#if !row.width && !row.setBy.length}<span class="tie">the circuit</span>{/if}
+    </span>
+    {#each ['W', 'id', 'vgs', 'vds'] as q (q)}
+      <span class="value {q}"
+        ><span class="narrow">{@html qLabel(q)}</span>
+        <FileValue what={`${q} of ${row.name}`} value={undefined} /></span
+      >
+    {/each}
+    {#if typeof row.length !== 'string'}{@render below(row.length.id)}{/if}
+    {#each row.setBy as { field: view } (view.id)}{@render below(view.id)}{/each}
+    {@render below(
+      idOf([...row.path, 'W']),
+      row.setBy.some((s) => s.quantity === 'W'),
+    )}
+    {@render below(id)}
+    {#if editing === id}
+      <div class="below">
+        <PartForm
+          label={row.name}
+          fields={transistorFields(row.entry)}
+          {nodes}
+          onSet={(key, text) => setTransistor(row, key, text)}
+          onRemove={() => removePart(row.path)}
+          onClose={close}
+        />
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+<!-- The message of a field, on a line of its own under the row. -->
+{#snippet below(id: string, isSaid = false)}{#if !isSaid && rows.messages.has(id)}<div
+      class="below"
+    >
+      {@render message(id)}
+    </div>{/if}{/snippet}
+
+{#snippet outsideRow(row: OutsideRow)}
+  {@const id = `outside.${idOf(row.path)}`}
+  <div class="row orow" data-row={idOf(row.path.slice(0, 2))}>
+    <span class="what">
+      {#if row.wordPath || row.part}
+        {@render nameButton(
+          id,
+          `${escapeHtml(row.word)}${row.nameHtml ? ` ${row.nameHtml}` : ''}`,
+          row.part ? `${row.part} in the netlist` : 'Type another word',
+        )}
+      {:else}<span class="name plain">{row.word}</span>{/if}
+      <span class="ends">{row.between}</span>
+    </span>
+    {@render field(row.field)}
+    <span class="range">
+      <span class="narrow">must work over</span>
+      {#if row.range}
+        {@render field(row.range.min, { hint: row.field.text, hasUnit: false })} to
+        {@render field(row.range.max, { hint: row.field.text })}
+      {:else if row.rangePath}<button
+          type="button"
+          class="link"
+          onclick={() => host.open(row.rangePath!)}>+ range</button
+        >{/if}
+    </span>
+    {@render below(row.field.id)}
+    {#if row.range}{@render below(row.range.min.id)}{@render below(row.range.max.id)}{/if}
+    {#if editing === id}
+      <div class="below">
+        <PartForm
+          label={row.word}
+          fields={[
+            ...(row.wordPath ? [{ key: 'word', label: 'what it is', value: row.word }] : []),
+            ...(row.part ? [{ key: 'name', label: 'name', value: row.part }] : []),
+            ...(row.part ? endFields(endsOf(row.path)) : []),
+          ]}
+          {nodes}
+          onSet={(key, text) => setOutside(row, key, text)}
+          onRemove={row.part ? () => removePart(row.path.slice(0, 2)) : undefined}
+          onClose={close}
+        />
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+<div class="design" data-file-design>
+  <div class="left">
+    {#if before}<div class="before">{@render before()}</div>{/if}
+    <section class="requirements" aria-label="Requirements">
+      <h3>Requirements</h3>
+      {#each rows.requirements as row (idOf(row.path))}
+        <div class="row rrow" data-row={idOf(row.path)}>
+          <span class="g und" aria-hidden="true">?</span>
+          <span class="rname">{@html row.nameHtml}</span>
+          <span class="op">{row.op}</span>
+          {@render field(row.field)}
+          <span class="value"><FileValue what="The result" value={undefined} /></span>
+          {#if row.kind}
+            {@const { path, isCritical } = row.kind}
+            <label class="critical" title="critical"
+              ><input
+                type="checkbox"
+                checked={isCritical}
+                aria-label="critical"
+                onchange={(e) =>
+                  make(
+                    sheetFile.setKey(file, path, e.currentTarget.checked ? 'critical' : 'advisory'),
+                  )}
+              /></label
+            >
+          {/if}
+          {@render below(row.field.id)}
+          {@render below(idOf(row.path), row.field.id === idOf(row.path))}
+        </div>
+      {/each}
+    </section>
+    <section class="equations" aria-label="Equations">
+      <h3>Equations</h3>
+      {#each rows.equations as row (idOf(row.path))}
+        <div class="row erow" data-row={idOf(row.path)}>
+          <span class="equation"
+            ><span class="ename">{@html qLabel(row.name)}</span> =
+            <Equation expr={sheetFile.withJoinedNames(row.expr)} /></span
+          >
+          <span class="value"><FileValue what={row.name} value={undefined} /></span>
+          {@render below(idOf(row.path))}
+        </div>
+      {/each}
+      {#if rows.values.length}
+        <h4>Other values</h4>
+        {#each rows.values as view (view.id)}
+          <div class="row vrow" data-row={idOf(view.path.slice(0, 2))}>
+            <span class="ename">{@html view.labelHtml}</span>
+            {@render field(view)}
+            {@render below(view.id)}
+          </div>
+        {/each}
+      {/if}
+    </section>
+    {#if after}<div class="after">{@render after()}</div>{/if}
+  </div>
+
+  <div class="right">
+    <div class="tools">
+      <button
+        type="button"
+        class="btn"
+        aria-disabled={!host.canUndo}
+        data-file-undo
+        onclick={() => host.undo()}>Undo</button
+      >
+    </div>
+    <section aria-label="Transistors">
+      <h3>
+        Transistors
+        <button type="button" class="link" onclick={() => (editing = 'transistors')}
+          >+ transistor</button
+        >
+      </h3>
+      {#if rows.groups.length}
+        <div class="row trow head" aria-hidden="true">
+          <span></span><span>L m</span><span>set by</span>
+          {#each ['W', 'id', 'vgs', 'vds'] as q (q)}<span class="value">{@html qLabel(q)}</span
+            >{/each}
+        </div>
+      {/if}
+      {#each rows.groups as group (group.rows[0].index)}
+        <div class="group">
+          {#if group.kind}
+            <p class="kind">
+              {group.kind}
+              <button
+                type="button"
+                class="link"
+                title="Give each transistor a length and a size of its own"
+                onclick={() => make(sheetFile.untie(file, followers(group)))}>untie</button
+              >
+            </p>
+          {/if}
+          {#each group.rows as row (row.index)}{@render transistor(row)}{/each}
+        </div>
+      {/each}
+      {#if editing === 'transistors'}
+        <PartForm
+          label="New transistor"
+          fields={transistorFields({ name: freeName('M'), type: 'n', s: GROUND, b: GROUND })}
+          {nodes}
+          onAdd={addTransistor}
+          onClose={close}
+        />
+      {/if}
+    </section>
+
+    {#if rows.outside.length}
+      <section aria-label="Outside the circuit">
+        <h3>Outside the circuit</h3>
+        <div class="row orow head" aria-hidden="true">
+          <span></span><span>design point</span><span>must work over</span>
+        </div>
+        {#each rows.outside as row (idOf(row.path))}{@render outsideRow(row)}{/each}
+      </section>
+    {/if}
+
+    <div class="pair">
+      <section aria-label="Nodes">
+        <h3>Nodes</h3>
+        {#each rows.nodes as row (row.name)}
+          {@const id = `node.${row.name}`}
+          {@const voltage = nodeVoltageName(nodeName(row.name))}
+          <div class="row nrow" data-row={id}>
+            {@render nameButton(id, escapeHtml(row.name), 'Rename')}
+            {#if row.field}{@render field(row.field)}
+            {:else if row.outside}
+              <span class="value"
+                >{#if row.outside.field.text}{row.outside.field.text}
+                  {row.outside.field.unit}{:else}<FileValue
+                    what={voltage}
+                    value={undefined}
+                  />{/if}</span
+              >
+            {:else}
+              <span class="value"
+                ><FileValue
+                  what={voltage}
+                  value={undefined}
+                  onOpen={row.path && (() => host.open(row.path!))}
+                /></span
+              >
+            {/if}
+            <span class="gives">{row.outside?.word ?? ''}</span>
+            {#if row.field}{@render below(row.field.id)}{/if}
+            {#if editing === id}
+              <div class="below">
+                <PartForm
+                  label={row.name}
+                  fields={[{ key: 'name', label: 'name', value: row.name }]}
+                  nodes={[]}
+                  onSet={rename('node', row.name)}
+                  onClose={close}
+                />
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </section>
+      <section aria-label="Components">
+        <h3>
+          Components
+          <button type="button" class="link" onclick={() => (editing = 'elements')}
+            >+ component</button
+          >
+        </h3>
+        {#each rows.components as row (idOf(row.path))}
+          {@const id = idOf(row.path)}
+          <div class="row crow" data-row={id}>
+            {@render nameButton(id, escapeHtml(row.name), 'Rename, connect or remove')}
+            {#if row.field}{@render field(row.field)}{:else}<span class="gives">not supported</span
+              >{/if}
+            <span class="gives">{row.between}</span>
+            {#if row.field}{@render below(row.field.id)}{/if}
+            {@render below(id)}
+            {#if editing === id}
+              <div class="below">
+                <PartForm
+                  label={row.name}
+                  fields={[
+                    { key: 'name', label: 'name', value: row.name },
+                    ...(row.field ? endFields(endsOf(row.path)) : []),
+                  ]}
+                  {nodes}
+                  onSet={(key, text) => setElement(row.path, row.name, key, text)}
+                  onRemove={() => removePart(row.path)}
+                  onClose={close}
+                />
+              </div>
+            {/if}
+          </div>
+        {/each}
+        {#if editing === 'elements'}
+          <PartForm
+            label="New component"
+            fields={[
+              { key: 'name', label: 'name', value: freeName('R') },
+              { key: 'kind', label: 'kind', value: 'R', options: KINDS },
+              ...endFields(['', GROUND]),
+              {
+                key: 'place',
+                label: 'it is',
+                value: 'inside',
+                options: [
+                  ['inside', 'in the circuit'],
+                  ['outside', 'outside the circuit'],
+                ],
+              },
+            ]}
+            {nodes}
+            onAdd={addComponent}
+            onClose={close}
+          />
+        {/if}
+      </section>
+    </div>
+
+    {#if rows.blocks.length}
+      <section aria-label="Blocks">
+        <h3>Blocks</h3>
+        {#each rows.blocks as row (idOf(row.path))}
+          <div class="row brow" data-row={idOf(row.path)}>
+            <span class="what"
+              ><span class="name plain">{row.name}</span>
+              <span class="ends">{[row.sheet, row.ports].filter(Boolean).join(', ')}</span></span
+            >
+            <span class="params">
+              {#each row.fields as view (view.id)}
+                <span class="param">{@html qLabel(String(view.path[3]))} {@render field(view)}</span
+                >
+                {@render below(view.id)}
+              {/each}
+            </span>
+          </div>
+        {/each}
+      </section>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .design {
+    display: grid;
+    gap: var(--s-4) var(--s-5);
+    align-items: start;
+    padding-top: var(--s-2);
+  }
+  .left,
+  .right {
+    display: contents;
+  }
+  section {
+    container-type: inline-size;
+    min-width: 0;
+    margin-bottom: var(--s-4);
+  }
+  /* In one column the order is the corners, the requirements, the circuit, and then the equations with
+     what stands below them. */
+  .equations {
+    order: 1;
+  }
+  .after {
+    order: 2;
+  }
+  @container (min-width: 64rem) {
+    .design {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    }
+    .left,
+    .right {
+      display: block;
+      min-width: 0;
+    }
+  }
+
+  h3 {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin: 0;
+    padding-bottom: var(--s-1);
+    font: var(--t-head);
+    font-size: calc(0.8125rem * var(--text-scale));
+    border-bottom: 1px solid var(--muted);
+  }
+  h4 {
+    margin: var(--s-3) 0 0;
+    font: var(--t-head);
+    color: var(--muted);
+  }
+  .tools {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--s-2);
+    margin-bottom: var(--s-3);
+  }
+  .link {
+    padding: 0;
+    font: var(--t-row);
+    font-size: calc(0.8125rem * var(--text-scale));
+    color: var(--accent);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  /* A name opens the form of its part, so it reads as text until it is pointed at. */
+  .name {
+    padding: 0;
+    font: var(--t-row);
+    font-size: calc(0.8125rem * var(--text-scale));
+    font-weight: 650;
+    text-align: left;
+    color: inherit;
+    background: none;
+    border: 0;
+  }
+  button.name {
+    cursor: pointer;
+  }
+  button.name:hover {
+    color: var(--accent);
+  }
+  .orow .name {
+    font-weight: 400;
+  }
+
+  /* ---------- The rows */
+  .row {
+    display: grid;
+    align-items: center;
+    column-gap: var(--s-2);
+    min-height: 1.75rem;
+    padding: var(--s-0) 0;
+  }
+  .row + .row,
+  .group + .group,
+  .head + * {
+    border-top: 1px solid var(--rule);
+  }
+  .group .row + .row {
+    border-top: 0;
+  }
+  .group {
+    padding: var(--s-1) 0;
+  }
+  .head {
+    min-height: 0;
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .kind {
+    display: flex;
+    gap: var(--s-2);
+    margin: 0;
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .kind .link {
+    font: inherit;
+  }
+  .trow {
+    grid-template-columns: 2.75rem 5.5rem minmax(11rem, 1fr) repeat(4, 4.5rem);
+  }
+  .orow {
+    grid-template-columns: minmax(8rem, 1.2fr) 7rem minmax(12rem, 2fr);
+  }
+  .rrow {
+    grid-template-columns: 1rem minmax(4rem, 1fr) 1rem minmax(8rem, auto) minmax(4rem, 1fr) 1rem;
+  }
+  .erow,
+  .vrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .nrow {
+    grid-template-columns: minmax(3rem, 1fr) minmax(4.5rem, auto) minmax(4rem, 1fr);
+  }
+  .crow {
+    grid-template-columns: minmax(3rem, 1fr) minmax(7rem, auto) minmax(5rem, 1.5fr);
+  }
+  .brow {
+    grid-template-columns: minmax(6rem, 1fr) 2fr;
+  }
+  .below {
+    grid-column: 1 / -1;
+  }
+  .trow .below {
+    padding-left: 3.25rem;
+  }
+  .value {
+    text-align: right;
+  }
+  .setby {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-3);
+  }
+  .by,
+  .fieldbox {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+  }
+  .by {
+    gap: var(--s-2);
+  }
+  .tie,
+  .ends,
+  .unit,
+  .op,
+  .gives {
+    color: var(--muted);
+  }
+  .open {
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .open:hover {
+    color: var(--accent);
+  }
+  .ends {
+    display: block;
+    font: var(--t-note);
+  }
+  .critical input {
+    margin: 0;
+  }
+  .narrow {
+    display: none;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    column-gap: var(--s-5);
+    align-items: start;
+  }
+
+  /* A narrow row stacks what stands beside it in a wide one, and each number has its label. */
+  @container (width < 36rem) {
+    .head {
+      display: none;
+    }
+    .narrow {
+      display: inline;
+      color: var(--muted);
+    }
+    .trow {
+      grid-template-columns: 2.75rem repeat(2, minmax(0, 1fr));
+    }
+    .trow .setby {
+      grid-column: 2 / -1;
+    }
+    .trow .value {
+      grid-column: auto;
+      text-align: left;
+    }
+    .trow .W {
+      grid-column: 2;
+    }
+    .trow .vgs,
+    .trow .vds {
+      display: none;
+    }
+    .trow .length {
+      grid-column: 2 / -1;
+    }
+    .orow {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .orow .range {
+      grid-column: 1 / -1;
+    }
+  }
+</style>

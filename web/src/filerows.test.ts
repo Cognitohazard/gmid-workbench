@@ -41,7 +41,7 @@ const transistors = ({ groups }: FileRows): string[] =>
       [
         name,
         typeof length === 'string' ? `as ${length}` : inField(length),
-        ...(width ? [`W is ${width.times ?? 1} x ${width.of}`] : []),
+        ...(width ? [`W is ${width.factor?.text ?? 1} x ${width.of}`] : []),
         ...setBy.map(({ quantity, field }) => `${quantity} ${inField(field)}`),
       ].join(', '),
     ),

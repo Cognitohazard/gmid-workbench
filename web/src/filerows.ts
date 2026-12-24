@@ -32,8 +32,11 @@ const between = ([a, b]: readonly string[]): string => `${nodeName(a)} to ${node
 // A field
 // ---------------------------------------------------------------------------------------------
 
-/** `typed` holds what the designer typed, and `empty` is left to set. */
-export type FieldState = 'typed' | 'empty';
+/** `typed` holds what the designer typed, `empty` is left to set, and `find` leaves the value to the
+ *  tool. */
+export type FieldState = 'typed' | 'empty' | 'find';
+const stateOf = (text: string): FieldState =>
+  text === '' ? 'empty' : text === 'find' ? 'find' : 'typed';
 
 export interface FieldView {
   readonly path: Path;
@@ -81,7 +84,7 @@ class Fields {
       path,
       id: idOf(path),
       labelHtml,
-      state: text === '' ? 'empty' : 'typed',
+      state: stateOf(text),
       text,
       unit: shownUnit(units.unit, units.displayUnit),
     };
@@ -113,12 +116,22 @@ export interface TransistorRow {
   readonly name: string;
   /** Its type and its nodes, such as "n-channel, drain net2, gate VFB, source net1, body GND". */
   readonly circuit: string;
+  readonly entry: AnyTransistor;
   /** Its length, or the name of the transistor that it takes the length from. */
   readonly length: FieldView | string;
   /** The transistor that it takes the width from, with the factor. */
-  readonly width?: { readonly of: string; readonly times?: string };
-  /** What sets it beside the length: each quantity with its field. */
+  readonly width?: WidthView;
+  /** What sets it beside the length: each quantity with its field. None where the rest of the sheet
+   *  gives all of it. */
   readonly setBy: readonly { readonly quantity: string; readonly field: FieldView }[];
+}
+
+export interface WidthView {
+  readonly of: string;
+  /** The field of the factor. Absent where the two widths are equal. */
+  readonly factor?: FieldView;
+  /** Whether the width can be a multiple. A second placement always has the width of the first one. */
+  readonly canScale: boolean;
 }
 
 export interface TransistorGroup {
@@ -183,6 +196,9 @@ export interface EquationRow {
   readonly name: string;
   readonly expr: string;
 }
+
+/** What stands at the place of a number: the number with its unit, or the names of what it waits for. */
+export type ShownValue = { readonly html: string } | { readonly waitsFor: readonly string[] };
 
 /** A field that is left to set or to correct. Items of one quantity stand together in the line under
  *  the title, such as "gm/ID of M0, M1". */
@@ -264,7 +280,7 @@ export function fileRows(
 
   const groups = sheetFile.tiedGroups(file).map(({ members, kind }): TransistorGroup => ({
     kind,
-    rows: members.map((i) => transistorRow(file, fields, missing, quantities, i)),
+    rows: members.map((i) => transistorRow(file, fields, missing, i, { quantities, places })),
   }));
   const outside = outsideRows(file, lines, fields, missing, places);
   const nodes = nodeRows(file, lines, fields, outside, isShown);
@@ -344,12 +360,13 @@ function transistorRow(
   file: FileSheet,
   fields: Fields,
   missing: readonly Place[],
-  quantities: Opened['quantities'],
   index: number,
+  { quantities, places }: Opened,
 ): TransistorRow {
   const t = listOf(file, 'transistors')[index] as AnyTransistor;
   const [path, name] = [['transistors', index], String(t.name)];
-  const width = sheetFile.widthTie(file, index);
+  const tie = sheetFile.widthTie(file, index);
+  const width = tie && widthOf(tie, [...path, 'W'], name, t.placed === undefined, places);
   const stated = QUANTITIES.filter((q) => q !== 'L' && t[q] !== undefined && !(q === 'W' && width));
   const open = missing.flatMap(({ sheet, list, name: of, key }) =>
     !sheet && list === 'transistors' && of === name && key !== 'L' && !stated.includes(key!)
@@ -361,19 +378,50 @@ function transistorRow(
   // A picked quantity takes the place of the one that the count names.
   const picked = quantities?.get(name);
   const isPicked = picked !== undefined && !stated.includes(picked);
-  const shown = isPicked ? [picked, ...open.slice(1).filter((q) => q !== picked)] : open;
-  const setBy = [...stated, ...shown].map((quantity) => ({ quantity, field: field(quantity) }));
+  const opened = QUANTITIES.filter((q) => places?.has(idOf([...path, q])));
+  const shown = new Set([...(isPicked ? [picked, ...open.slice(1)] : open), ...opened]);
+  const setBy = [...new Set([...stated, ...shown])]
+    .filter((q) => q !== 'L' && !(q === 'W' && width))
+    .map((quantity) => ({ quantity, field: field(quantity) }));
   if (isPicked && open.length) fields.show([...path, open[0]], fields.at([...path, picked])!);
   return {
     index,
     path,
     name,
     circuit: circuitOf(t),
+    entry: t,
     length: sheetFile.lengthTie(file, index) ?? field('L'),
     width,
     setBy,
   };
 }
+
+/** The width that a transistor takes from another one, with the field of a factor that is typed or
+ *  opened. */
+function widthOf(
+  { of, times }: sheetFile.WidthTie,
+  path: Path,
+  name: string,
+  canScale: boolean,
+  places: Opened['places'],
+): WidthView {
+  if (times === undefined && !places?.has(idOf(path))) return { of, canScale };
+  const labelHtml = `Width of ${escapeHtml(name)} over that of ${escapeHtml(of)}`;
+  const text = times ?? '1';
+  return {
+    of,
+    canScale,
+    factor: { path, id: idOf(path), labelHtml, state: 'typed', text, unit: '' },
+  };
+}
+
+/** The change for a typed factor of a width that is taken from another transistor. */
+export const typeFactor = (file: FileSheet, { factor, of }: WidthView, text: string): Change => {
+  const times = text.trim();
+  const isOne = times === '' || Number(times) === 1;
+  const whole = /^[\w.]+$/.test(times) ? times : `(${times})`;
+  return sheetFile.typeValue(file, factor!.path, isOne ? `${of}.W` : `${whole}*${of}.W`);
+};
 
 function outsideRows(
   file: FileSheet,
@@ -669,4 +717,22 @@ export function setByOptions(
   });
   const order = (q: string): number => [...SET_BY, q].indexOf(q);
   return options.sort((a, b) => order(a.quantity) - order(b.quantity));
+}
+
+/** The place of a statement at `path`, as the count names it. */
+export function placeAt(file: FileSheet, path: Path): Place | undefined {
+  const [list, index, key, param] = path;
+  if (list === 'imposed' || list === 'required') return { sheet: '', list, name: String(index) };
+  const name = at(file, [list, index, 'name']);
+  if (typeof name !== 'string') return undefined;
+  if (list === 'blocks')
+    return { sheet: '', list, name, key: param === undefined ? param : String(param) };
+  if (list === 'transistors')
+    return { sheet: '', list, name, key: key === undefined ? key : String(key) };
+  if (list !== 'elements' && list !== 'params') return undefined;
+  const said = at(file, path);
+  const isNamed = list === 'elements' && entryOf(file, 'value', said)?.[0] === 'params';
+  return isNamed
+    ? { sheet: '', list: 'params', name: String(said), key: 'value' }
+    : { sheet: '', list, name, key: 'value' };
 }
