@@ -1,0 +1,67 @@
+# Circuit drawing
+
+This package draws the schematic of an analog circuit from its connections alone. You give it the parts and the ports. It gives you the place of each part, the line of each node, and the ports and names, on one grid. The same list of parts and ports always gives the same drawing.
+
+It is pure TypeScript with no dependency. Bundle it with your program, for example with esbuild or Vite, because its files import each other without an extension. The bundle runs in a browser and in Node.
+
+## Input
+
+A circuit is plain data, so you can also send it as JSON:
+
+```ts
+import { drawCircuit, svgOf } from '@gmid/circuit-drawing';
+
+const drawing = drawCircuit({
+  parts: [
+    { name: 'M1', kind: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+    { name: 'R1', kind: 'R', between: ['vdd', 'out'] },
+  ],
+  ports: ['vdd', 'in', 'out'],
+});
+const picture = svgOf(drawing);
+```
+
+- A MOS transistor has the kind `n` or `p`, and its nodes `d`, `g`, `s` and `b`. Where you don't know the channel type, the kind is `mos`, and its symbol has no arrow.
+- A bipolar transistor has the kind `npn`, `pnp` or `bipolar`, its nodes `c`, `b` and `e`, and its substrate `s` where you want to state it.
+- A resistor `R`, an inductor `L`, a capacitor `C`, a diode `D`, a current source `I` and a voltage source `V` stand between two nodes, in the order of a SPICE line.
+- Any other part has the kind `box`. It has a list of `terminals`, each with its `name` and its `node`, and an optional `text` under the name of the part. A terminal can also have a `side`: `left`, `right`, `top` or `bottom`.
+- The ports are the nodes that something outside connects to.
+- The reference node has the name `gnd`.
+
+Nothing else is needed. The connections tell which port is a supply, an input or an output, and which transistors form a pair or a mirror. They also tell the side of each terminal of a box that states none.
+
+Nothing is known about the inside of a box, so a port that has only boxes on it is drawn as a signal. To draw it as a supply, give its terminal the side `top`.
+
+## Output
+
+All places are whole steps of the grid, and `y` grows downwards.
+
+| Field | Content |
+|---|---|
+| `parts` | Each part with the middle of its symbol, and the side of its gate. A part with `turned` lies down. A box has a `shape`, with its size and the places of its terminals. |
+| `lines` | The straight pieces of each node |
+| `dots` | The points where lines of one node join |
+| `crossings` | The points where two nodes cross without a connection. You can draw a jump there. |
+| `rails` | The lines of the supplies and of ground |
+| `ports` | The end of each port at the left or the right edge |
+| `names` | The names that stand in place of a long line |
+| `left`, `top`, `width`, `height` | The edges of the drawing |
+| `cost` | How hard the lines are to read: their length, corners and crossings, and each name in place of a line |
+| `tight` | The points where a name still has too little room |
+
+`svgOf` gives the drawing as SVG text. It takes the colour of the text around it, so it fits a light or a dark page. Each part is a group with the name of the part in `data-part`. To draw the symbols yourself, use `SHAPES`, which has each of them as SVG path data, and `transformOf`, which brings one to its place.
+
+You can keep parts and ports at places of your own. Give them as the second argument, and the other parts keep their usual places:
+
+```ts
+drawCircuit(circuit, { parts: new Map([['M1', { x: 12, y: 8, side: 1 }]]) });
+```
+
+## Method
+
+1. Parts that one current passes from the supply down to ground form a column.
+2. The columns get the order from left to right in which the lines are short and cross rarely. The search builds the order one column at a time and keeps the 30 best beginnings.
+3. A search on the grid finds the lines of the best orders. The order with the lowest cost is the drawing.
+4. Where a line would be too long, the name of the node stands at both ends.
+
+`@gmid/circuit-drawing/readback` reads a drawing back into its connections, as a person reads it. The tests use it to compare each drawing with its circuit.

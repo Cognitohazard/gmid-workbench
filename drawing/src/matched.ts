@@ -1,7 +1,8 @@
 // Which transistors of a circuit are drawn to match: the two sides of a differential pair with what
 // stands on them, and the outputs of a current mirror. The rule reads only the type and the nodes of
 // each transistor. The caller tells how the sizes compare, so a netlist, a sheet and a drawing can
-// all use it. Pure and deterministic; zero DOM.
+// all use it. The comparison with a netlist and the reading of a sheet from one ask this rule too, so a
+// change here can alter a result there. Pure and deterministic; zero DOM.
 
 /** A transistor as the rule reads it. */
 export interface PlacedTransistor {

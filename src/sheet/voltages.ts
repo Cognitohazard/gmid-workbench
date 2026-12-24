@@ -4,7 +4,7 @@
 // V_SB and V_GS of each transistor are then differences of node voltages. A statement that gives no node
 // is left over, and the check of the wiring compares it with the two nodes. Pure; zero DOM.
 
-import { REF, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
+import { REF, placedName, prefixAt, type FlatCircuit, type FlatDevice } from './flat';
 import { axisPoly, givenPlace, sourceOf, type Forms } from './forms';
 import { componentId } from './currents';
 import { add, atomPoly, constPoly, factorsOf, mul, scale, type Poly } from './linear';
@@ -116,7 +116,6 @@ export function statementsOf(
     // The drain of a transistor connected as a diode is at the voltage of its gate.
     const drain = line.diode === true ? 'vgs' : 'vds';
     dev.wires.forEach((n, i) => {
-      const tag = dev.wires.length > 1 ? `[${i}]` : '';
       const state = (a: string, pair: TerminalPair, key: string, sign: 1 | -1): void => {
         const src = states[key]?.written;
         say({
@@ -131,7 +130,7 @@ export function statementsOf(
           kind: STATEMENT_KINDS.placement,
           inst: dev.inst,
           tie: `${name}#${String(i).padStart(4, '0')}:${pair}`,
-          label: `${name}${tag}.${pair}`,
+          label: `${placedName(dev, i)}.${pair}`,
           terminal: { device: name, path: at.path, pair, axis },
         });
       };

@@ -2,68 +2,44 @@
 // parts and nodes that it was made from.
 
 import { describe, expect, it } from 'vitest';
-import { drawCircuit, type Drawing, type KeptPlace, type KeptPort } from '.';
-import { flatOf } from '../sheet/circuit.fixtures';
-import { flatCircuit, type FlatCircuit } from '../sheet/flat';
-import { REFS, loadLibrary } from '../sheet/library.fixtures';
-import { linesOf } from '../sheet/lines';
-import { resolveSheetRefs } from '../sheet/resolve';
-import { treeOf } from '../sheet/structure';
-import type { SheetDoc } from '../sheet/types';
-import { CIRCUITS } from './circuits.fixtures';
+import {
+  drawCircuit,
+  type Circuit,
+  type Drawing,
+  type KeptPlace,
+  type KeptPort,
+  type Part,
+} from '.';
+import { CIRCUITS, circuitOf } from './circuits.fixtures';
+import { terminalsIn } from './parts';
+import { faultsOf, readBack, touching } from './readback';
 import type { PlacedPart } from './symbols';
-import { bodiesOf, nodesOf, readBack, touching, unclear } from './readback.fixtures';
 
-const flatOfSheet = (doc: SheetDoc): FlatCircuit =>
-  flatCircuit(treeOf(linesOf(resolveSheetRefs(doc, REFS).doc)).levels.values());
-const library = loadLibrary().map(({ file, doc }) => ({ name: file, flat: flatOfSheet(doc) }));
-const others = Object.entries(CIRCUITS).map(([name, { parts, ports }]) => ({
+const circuits = Object.entries(CIRCUITS).map(([name, { parts, ports }]) => ({
   name,
-  flat: flatOf(parts, ports),
+  circuit: circuitOf(parts, ports),
 }));
-const circuits = [...library, ...others];
 
 const terminals = (d: Drawing): (readonly string[])[] => readBack(d).map((n) => n.terminals);
 
-/** The drawing shows each part once, each node as it is, and each name on the node that has it. */
-function expectShows(d: Drawing, flat: FlatCircuit): void {
-  const nodes = nodesOf(flat);
-  expect(terminals(d)).toEqual(nodes.map((n) => n.terminals));
-  readBack(d).forEach(({ names }, i) => {
-    for (const name of names) expect(name).toBe(nodes[i].names[0]);
-  });
-  expect(unclear(d)).toEqual([]);
-}
+const expectShows = (d: Drawing, circuit: Circuit): void => {
+  expect(d.parts.length).toBe(circuit.parts.length);
+  expect(faultsOf(d, circuit)).toEqual([]);
+};
 
-describe.each(circuits)('$name', ({ flat }) => {
-  const drawing = drawCircuit(flat);
+describe.each(circuits)('$name', ({ circuit }) => {
+  const drawing = drawCircuit(circuit);
 
   it('reads back as the same circuit', () => {
-    expectShows(drawing, flat);
-    expect(drawing.undrawn).toEqual([...flat.unwired, ...flat.halfWired]);
+    expectShows(drawing, circuit);
   });
 
   it('has room for each name', () => {
     expect(touching(drawing)).toEqual([]);
   });
 
-  it('ends each port at an edge, unless it is a rail', () => {
-    const shown = new Set([...drawing.ports, ...drawing.rails].map((e) => e.node));
-    const [top] = flat.sheets;
-    const used = new Set(nodesOf(flat).flatMap((n) => n.names));
-    for (const port of top?.doc.ports ?? []) if (used.has(port)) expect(shown).toContain(port);
-  });
-
-  it('shows the body of each transistor', () => {
-    const bodies = bodiesOf(drawing);
-    for (const { name, wires } of flat.devices)
-      wires.forEach(({ b }, i) => {
-        expect(bodies.get(wires.length > 1 ? `${name}[${i}]` : name)).toBe(b);
-      });
-  });
-
   it('is the same drawing each time', () => {
-    expect(drawCircuit(flat)).toEqual(drawing);
+    expect(drawCircuit(circuit)).toEqual(drawing);
   });
 });
 
@@ -71,21 +47,26 @@ describe.each(circuits)('$name', ({ flat }) => {
 const { 'more parts between two nodes than there are rows': _full, ...roomy } = CIRCUITS;
 it.each(Object.entries(roomy))('%s has room for long names', (_, { parts, ports }) => {
   const long = (w: string): string => (w === 'gnd' ? w : `${w}_node`);
-  const longer = (entry: string): string => {
-    const [kind, ...nodes] = entry.split(' ');
-    return [kind, ...nodes.map((w) => (w === 'idle' ? w : long(w)))].join(' ');
+  const circuit: Circuit = {
+    parts: circuitOf(parts).parts.map((p): Part => {
+      const name = `${p.name}_long`;
+      if (p.kind === 'box')
+        return { ...p, name, terminals: p.terminals.map((t) => ({ ...t, node: long(t.node) })) };
+      if ('between' in p) return { ...p, name, between: [long(p.between[0]), long(p.between[1])] };
+      const nodes = terminalsIn(p).map(([t, w]) => [t, long(w)]);
+      return { ...p, name, ...Object.fromEntries(nodes) };
+    }),
+    ports: ports.map(long),
   };
-  const all = Object.entries(parts).map(([name, part]) => [`${name}_long`, longer(part)]);
-  const flat = flatOf(Object.fromEntries(all), ports.map(long));
-  const d = drawCircuit(flat);
+  const d = drawCircuit(circuit);
   expect(touching(d)).toEqual([]);
-  expectShows(d, flat);
+  expectShows(d, circuit);
 });
 
 describe('the places', () => {
   const placesOf = (name: string): Map<string, PlacedPart> => {
     const { parts, ports } = CIRCUITS[name];
-    return new Map(drawCircuit(flatOf(parts, ports)).parts.map((p) => [p.part.name, p]));
+    return new Map(drawCircuit(circuitOf(parts, ports)).parts.map((p) => [p.part.name, p]));
   };
 
   it('put the two sides of a differential circuit around one axis', () => {
@@ -121,7 +102,7 @@ describe('the places', () => {
 
   it('take a bias current in at the left', () => {
     const { parts, ports } = CIRCUITS['an LDO with its bias'];
-    const d = drawCircuit(flatOf(parts, ports));
+    const d = drawCircuit(circuitOf(parts, ports));
     const first = d.parts.reduce((a, b) => (b.x < a.x ? b : a));
     expect(first.part.name).toBe('MB');
     expect(d.ports.find((p) => p.node === 'ib')!.side).toBe('left');
@@ -135,10 +116,10 @@ function numbers(seed: number): () => number {
 }
 
 describe('kept places', () => {
-  it.each(circuits)('leave $name as it is, wherever its parts go', ({ flat }) => {
-    const auto = drawCircuit(flat);
+  it.each(circuits)('leave $name as it is, wherever its parts go', ({ circuit }) => {
+    const auto = drawCircuit(circuit);
     const next = numbers(auto.parts.length + 1);
-    for (const far of [3, 15]) {
+    for (const far of [2, 3, 6, 10, 15, 25]) {
       const move = (v: number): number => v + Math.round((next() - 0.5) * 2 * far);
       const kept = { parts: new Map<string, KeptPlace>(), ports: new Map<string, KeptPort>() };
       for (const { part, x, y, side } of auto.parts)
@@ -146,12 +127,12 @@ describe('kept places', () => {
       for (const { node, y } of auto.ports)
         if (next() < 0.5)
           kept.ports.set(node, { side: next() < 0.5 ? 'left' : 'right', y: move(y) });
-      expectShows(drawCircuit(flat, kept), flat);
+      expectShows(drawCircuit(circuit, kept), circuit);
     }
   });
 
   const { parts, ports } = CIRCUITS['an LDO with its bias'];
-  const ldo = flatOf(parts, ports);
+  const ldo = circuitOf(parts, ports);
   const auto = drawCircuit(ldo);
   const placeOf = (d: Drawing, name: string): KeptPlace => {
     const { x, y, side } = d.parts.find((p) => p.part.name === name)!;
@@ -170,7 +151,7 @@ describe('kept places', () => {
 
   it('stay when the circuit gets a new part, which takes a free place', () => {
     const { R2, ...before } = parts;
-    const old = drawCircuit(flatOf(before, ports));
+    const old = drawCircuit(circuitOf(before, ports));
     const kept = new Map(old.parts.map((p) => [p.part.name, placeOf(old, p.part.name)]));
     const now = drawCircuit(ldo, { parts: kept });
     expect(R2).toBeDefined();
@@ -222,10 +203,27 @@ describe('kept places', () => {
 describe('the check that reads a drawing', () => {
   it('finds each line that is missing', () => {
     const { parts, ports } = CIRCUITS['an LDO with its bias'];
-    const d = drawCircuit(flatOf(parts, ports));
+    const d = drawCircuit(circuitOf(parts, ports));
     const right = readBack(d);
     for (const line of d.lines)
       expect(readBack({ ...d, lines: d.lines.filter((l) => l !== line) })).not.toEqual(right);
+  });
+
+  const base = { Q1: 'npn vcc in e sub', RE: 'R e gnd', RC: 'R vcc in' };
+  it.each([
+    ['a diode the other way round', { D1: 'D e gnd' }, { D1: 'D gnd e' }],
+    ['a voltage source the other way round', { V1: 'V e gnd' }, { V1: 'V gnd e' }],
+    ['another substrate', {}, { Q1: 'npn vcc in e gnd' }],
+    ['the emitter and the collector exchanged', {}, { Q1: 'npn e in vcc sub' }],
+    ['the terminals of a box exchanged', { X1: 'box x e in' }, { X1: 'box x in e' }],
+  ])('finds %s', (_, more, other) => {
+    const ports = ['vcc', 'in', 'sub'];
+    const [right, wrong] = [
+      { ...base, ...more },
+      { ...base, ...more, ...other },
+    ].map((parts) => circuitOf(parts, ports));
+    expect(faultsOf(drawCircuit(right), right)).toEqual([]);
+    expect(faultsOf(drawCircuit(right), wrong)).not.toEqual([]);
   });
 
   it('takes a line over the terminal of another node as a connection', () => {
@@ -236,7 +234,7 @@ describe('the check that reads a drawing', () => {
     const line = { node: 'a', x1: 0, y1: 3, x2: 20, y2: 3 };
     const d = {
       parts: [resistor('R1', 5), resistor('R2', 15)],
-      ...{ lines: [line], dots: [], ports: [], names: [], rails: [], undrawn: [] },
+      ...{ lines: [line], dots: [], ports: [], names: [], rails: [] },
       ...{ left: 0, top: 0, width: 21, height: 11, cost: 0, crossings: [], tight: [] },
     };
     expect(terminals(d)).toEqual([['R1'], ['R1', 'R2'], ['R2']]);

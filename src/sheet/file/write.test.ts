@@ -40,6 +40,21 @@ describe('writeSheet', () => {
     expect(names([{ name: 'c' }, 5, { name: 'a' }])).toEqual(['c', 'a']);
   });
 
+  it('writes the marks and what was found for them back as they were read', () => {
+    const text = `{
+  "formatVersion": 3,
+  "title": "t",
+  "params": [{ "name": "L1", "owner": "choice", "value": "find", "unit": "m" }],
+  "ports": ["vinn"],
+  "imposed": { "vinn": "find" },
+  "found": { "for": "a1", "values": { "L1": 6.15e-7, "V(vinn)": 1.096 } }
+}
+`;
+    const { file, findings } = readText(text);
+    expect(findings).toEqual([]);
+    expect(writeSheet(file!)).toBe(text);
+  });
+
   it('keeps what it does not know, after what it knows', () => {
     const text = written({
       odd: [1, { a: null }],
