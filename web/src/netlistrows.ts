@@ -5,7 +5,7 @@
 import {
   axisSpan,
   conditionOf,
-  cornerOfModels,
+  cornerNamed,
   loadedFile,
   modelsAtCorner,
   processLines,
@@ -103,7 +103,9 @@ export interface ProcessRow extends RowTables {
   readonly left: readonly string[];
   readonly fault?: LinesFault;
   readonly isComplete: boolean;
-  /** What the netlist says of models that were given for another corner. */
+  /** The lines that load the models name no corner, so they are used as they are at this one. */
+  readonly isAsGiven: boolean;
+  /** What the netlist says of the corner of the models. */
   readonly aboutModels?: string;
 }
 
@@ -196,11 +198,10 @@ export function processRow(
   // The lines can be for another corner than that of the netlist: the kept ones, or those of a text that
   // names one.
   const given = modelsAt(kept, corner);
-  const loadsFor = cornerOfModels(
-    read.models,
-    corner,
-    row.tables.flatMap((t) => t.corners),
-  );
+  const named = cornerNamed(read.models, [corner, ...row.tables.flatMap((t) => t.corners)]);
+  // Nothing can be said against a line where the tables name no corner.
+  const loadsFor = corner ? (named ?? corner) : corner;
+  const isAsGiven = !!corner && row.needsModels && read.models.length > 0 && named === undefined;
   const loads =
     loadsFor === corner ? read.models : (modelsAtCorner(read.models, loadsFor, corner) ?? []);
   const from =
@@ -220,7 +221,9 @@ export function processRow(
   ];
   const aboutModels =
     from === undefined
-      ? undefined
+      ? isAsGiven
+        ? `the lines that load the models name no corner, so they are used as given, for ${corner}`
+        : undefined
       : loads.length
         ? `the lines that load the models are for ${from}, and here they have ${corner} in the place of ${from}`
         : `no models are loaded: the line that loads them is for ${orNone(from)}, and it does not show how to load them for ${orNone(corner)}`;
@@ -237,6 +240,7 @@ export function processRow(
     })),
     loads,
     loadsFor,
+    isAsGiven,
     ...(all.length ? { models: filesOf(all) } : {}),
     left,
     ...(left.length && read.fault ? { fault: read.fault } : {}),
@@ -305,6 +309,10 @@ export function exampleOf({ asks, needsModels, simulator, corner }: ProcessRow):
     ...(needsModels ? [loadExample(corner || 'tt')] : []),
   ];
 }
+
+/** What a row says of lines that name no corner. */
+export const asGivenText = ({ corner }: ProcessRow): string =>
+  `used as given for ${corner}, because no line names a corner`;
 
 /** Why the text of a field can't be used, in one sentence without its full stop. */
 export function faultText(fault: LinesFault): string {

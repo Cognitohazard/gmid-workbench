@@ -247,11 +247,18 @@ test('process lines: the models follow the corner by its name, and are asked for
   expect(text).toMatch(/^include "\/pdk\/mypdk\/models\/top\.scs" section=ss$/m);
   expect(text.replace(/\n\/\/ +/g, ' ')).toContain('have ss in the place of tt');
 
-  // The name of the corner is no word of its own in this line, so it says nothing of tt.
+  // This line names no corner, so it is used at ss as it is and says nothing of tt.
+  const SLOW = [...SPECTRE.slice(0, 2), SPECTRE[2].replace('tt', 'slow')];
   await dlg.locator('[data-lines-edit]').click();
-  await paste(dlg, [...SPECTRE.slice(0, 2), 'include "/pdk/mypdk/models_ss.scs"']);
+  await paste(dlg, SLOW);
   await expect(dlg.locator('[data-lines-edit]')).toBeFocused();
-  await expect(dlg.locator('[data-lines-facts]')).toContainText('models from models_ss.scs');
+  expect(await words(dlg.locator('[data-lines-facts]'))).toContain(
+    'models from top.scs, slow used as given for ss, because no line names a corner',
+  );
+  expect((await textOf(dlg)).replace(/\n\/\/ +/g, ' ')).toContain(
+    'the lines that load the models name no corner, so they are used as given, for ss',
+  );
+  await dlg.screenshot({ path: `${SCREENS}/process-lines-as-given.png` });
   await page.keyboard.press('Escape');
   await designateNominal(page, 'tt');
   dlg = await openExport(page);
@@ -264,7 +271,7 @@ test('process lines: the models follow the corner by its name, and are asked for
 
   await designateNominal(page, 'ss');
   dlg = await openExport(page);
-  await paste(dlg, [...SPECTRE.slice(0, 2), 'include "/pdk/mypdk/models_ss.scs"']);
+  await paste(dlg, SLOW);
   await expect(dlg.locator('[data-lines-edit]')).toBeFocused();
   await page.keyboard.press('Escape');
   await designateNominal(page, 'tt');

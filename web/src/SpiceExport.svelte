@@ -21,6 +21,7 @@
   import { disabledWhy } from './disabled';
   import { copyText, download } from './export';
   import {
+    asGivenText,
     draftOf,
     keptAfter,
     linesOf,
@@ -101,6 +102,7 @@
     [
       ...row.facts.flatMap((f) => (f.model ? [`${f.table} is ${f.model}`] : [])),
       ...(row.models ? [`models from ${row.models}`] : []),
+      ...(row.isAsGiven ? [asGivenText(row)] : []),
       ...(row.read.asked.length ? [`which model is ${row.read.asked.join(', ')}`] : []),
       ...(row.left.length ? [`left to set: ${row.left.join(', ')}`] : []),
     ].join(', ');

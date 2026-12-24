@@ -1,6 +1,7 @@
 import type { Simulator } from '@gmid/mostab-core';
 import { describe, expect, it } from 'vitest';
 import {
+  asGivenText,
   draftOf,
   exampleOf,
   faultText,
@@ -174,7 +175,7 @@ describe('the models at another corner', () => {
   });
 
   it('are left to set where the lines do not show how to load them', () => {
-    const kept = entered([...LINES.slice(0, 2), 'include "/pdk/models_tt.scs"']);
+    const kept = entered([...LINES.slice(0, 2), 'include "/pdk/top.scs" section=typ']);
     const ss = at('ss', kept);
     expect(ss).toMatchObject({ isComplete: false, left: ['models at ss'] });
     expect(ss.models).toBeUndefined();
@@ -184,13 +185,13 @@ describe('the models at another corner', () => {
         'no models are loaded: the line that loads them is for tt, and it does not show how to load them for ss',
     });
     // Each corner then has its own line.
-    const both = entered([...LINES.slice(0, 2), 'include "/pdk/models_ss.scs"'], {
+    const both = entered([...LINES.slice(0, 2), 'include "/pdk/top.scs" section=slow'], {
       kept,
       corner: 'ss',
     });
     expect([at('tt', both).models, at('ss', both).models]).toEqual([
-      'models_tt.scs',
-      'models_ss.scs',
+      'top.scs, typ',
+      'top.scs, slow',
     ]);
   });
 
@@ -220,6 +221,26 @@ describe('the models at another corner', () => {
     expect(linesOf(N, 'spectre', [row]).models).toBeUndefined();
     expect(linesOf(N, 'spectre', [row]).aboutModels).toContain('is for tt');
     expect(rowsAt([N, P], 'spectre', undefined, draft(text))[0].isComplete).toBe(true);
+  });
+
+  it('are used as given where no line names a corner, and the row and the netlist say so', () => {
+    const typ = [...LINES.slice(0, 2), LOAD.replace('tt', 'typ')];
+    const [row] = rowsAt([N, P], 'spectre', undefined, draft(typ), 'ss');
+    expect(row).toMatchObject({ isComplete: true, isAsGiven: true, models: 'top.scs, typ' });
+    expect(asGivenText(row)).toBe('used as given for ss, because no line names a corner');
+    expect(linesOf(N, 'spectre', [row])).toMatchObject({
+      models: typ[2],
+      aboutModels:
+        'the lines that load the models name no corner, so they are used as given, for ss',
+    });
+    expect(at('ss', entered(typ, { corner: 'ss' })).isAsGiven).toBe(true);
+    // Nothing is said where one line names the corner, or where the tables name none.
+    const [named] = rowsAt([N, P], 'spectre', undefined, draft([...typ, LOAD]));
+    const [none] = rowsAt([N, P], 'spectre', undefined, draft(LINES), '');
+    for (const r of [named, none]) {
+      expect(r).toMatchObject({ isComplete: true, isAsGiven: false });
+      expect(r.aboutModels).toBeUndefined();
+    }
   });
 
   it('are for the corner that a table names in its own words', () => {

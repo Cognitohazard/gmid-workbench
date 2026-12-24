@@ -69,7 +69,7 @@ export type { DifferenceRow, DifferenceText } from './describe';
 export { equationsAt } from './readers';
 export { tableLines, tableModelFacts, type TableLines } from './tablelines';
 export {
-  cornerOfModels,
+  cornerNamed,
   loadedFile,
   modelsAtCorner,
   processLines,

@@ -2,7 +2,7 @@
   // The row of a process in the netlist export: a field for lines of a netlist that runs, and what they
   // give. Once nothing is missing, the row is one line with the names, and `edit` opens the field again.
   import { SIMULATORS, type Simulator } from '@gmid/mostab-core';
-  import { exampleOf, faultText, type ProcessRow } from './netlistrows';
+  import { asGivenText, exampleOf, faultText, type ProcessRow } from './netlistrows';
 
   let {
     row,
@@ -69,6 +69,7 @@
       {:else if model}<span>{table} is <b>{model}</b></span>{/if}
     {/each}
     {#if row.models}<span>models from <b>{row.models}</b></span>{/if}
+    {#if row.isAsGiven}<span>{asGivenText(row)}</span>{/if}
     {#if !row.asks.length && !row.needsModels}<span>from the tables</span>
     {:else if !isOpen}
       <button

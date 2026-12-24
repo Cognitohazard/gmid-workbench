@@ -226,39 +226,43 @@ function loadOf(line: string): { path: string; section?: string } {
 /** The usual names of the process corners. */
 const USUAL_CORNERS = ['tt', 'ff', 'ss', 'sf', 'fs'];
 
-/** The name of a corner as a word of its own. */
+/** The name of a corner as a word of its own, also between `_` or `-` as in `mos_tt`. */
 const wordOf = (corner: string): RegExp =>
   new RegExp(
-    `(?<![A-Za-z0-9_])${corner.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_])`,
+    `(?<![A-Za-z0-9])${corner.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`,
     'gi',
   );
+const hasWord = (text: string, corner: string): boolean => text.search(wordOf(corner)) >= 0;
 
-/** Whether a line has the name of a corner: as its section, or in a line without one as a word of the
- *  path. */
-function namesCorner(line: string, corner: string): boolean {
+/** The part of a line that can name a corner: its section, or in a line without one the last folder and
+ *  the file name. The folders before them say where a site keeps its files. */
+function cornerPart(line: string): string {
   const { path, section } = loadOf(line);
-  return section !== undefined ? same(section, corner) : path.search(wordOf(corner)) >= 0;
+  return section ?? /[^\\/]*[\\/]?[^\\/]*$/.exec(path)![0];
 }
 
 /**
- * The corner that lines which load models are for. It is the corner that they name, of `corners` and the
- * usual names. Lines that name none are for `at`, the corner that they were given at, and so are lines that
- * name it.
+ * The corner that lines which load models name: the first one of `corners` and the usual names that is in a
+ * line, or undefined where they name none. In `ss_hot` that is `ss_hot` and not `ss`, where both are corners.
  */
-export function cornerOfModels(
+export function cornerNamed(
   lines: readonly string[],
-  at: string,
-  corners: readonly string[] = [],
-): string {
-  if (!at) return at;
-  const names = [at, ...corners, ...USUAL_CORNERS];
-  return names.find((name) => name && lines.some((line) => namesCorner(line, name))) ?? at;
+  corners: readonly string[],
+): string | undefined {
+  const names = [...corners.filter(Boolean), ...USUAL_CORNERS];
+  const inLines = new Set(
+    lines.flatMap((line) => {
+      const inLine = names.filter((name) => hasWord(cornerPart(line), name));
+      return inLine.filter((n) => !inLine.some((m) => m.length > n.length && hasWord(m, n)));
+    }),
+  );
+  return names.find((name) => inLines.has(name));
 }
 
 /**
  * The lines that load the models at the corner `from`, for the corner `to`, or undefined where they don't
- * show how. The name of the corner has to be the section, or a word of its own in the path of a file that
- * has no section. A line without a section stays as it is where nothing in it reads as the corner.
+ * show how. The name of the corner has to be a word of its own in the section, or in a line without one in
+ * the last folder or the file name. Such a line stays as it is where nothing there reads as the corner.
  */
 export function modelsAtCorner(
   lines: readonly string[],
@@ -275,12 +279,15 @@ export function modelsAtCorner(
   let moved = false;
   const out: string[] = [];
   for (const line of lines) {
-    const { path, section } = loadOf(line);
-    if (namesCorner(line, from)) {
-      const at = section === undefined ? 0 : line.lastIndexOf(section);
-      out.push(line.slice(0, at) + swap(line.slice(at)));
+    const part = cornerPart(line);
+    if (hasWord(part, from)) {
+      const at = line.lastIndexOf(part);
+      out.push(line.slice(0, at) + swap(part) + line.slice(at + part.length));
       moved = true;
-    } else if (section !== undefined || path.toLowerCase().includes(from.toLowerCase()))
+    } else if (
+      loadOf(line).section !== undefined ||
+      part.toLowerCase().includes(from.toLowerCase())
+    )
       return undefined;
     else out.push(line);
   }

@@ -8,7 +8,7 @@ import { SIMULATORS, type Simulator } from '../sheet/simulators';
 import { sizedNetlist, spiceText, type SpiceTextOptions } from '../sheet/spice';
 import {
   loadedFile,
-  cornerOfModels,
+  cornerNamed,
   modelsAtCorner,
   processLines,
   type ProcessLines,
@@ -267,12 +267,17 @@ describe('the models at another corner', () => {
     expect(at(".include '/pdk/corners/tt.spice'")).toEqual([".include '/pdk/corners/ss.spice'"]);
     // The section is the corner, so a folder with the same name stays.
     expect(at(".lib '/home/tt/top.l' tt")).toEqual([".lib '/home/tt/top.l' ss"]);
+    expect(at(".include '/home/tt/corners/tt.spice'")).toEqual([
+      ".include '/home/tt/corners/ss.spice'",
+    ]);
+    expect(at(".lib '/pdk/top.l' mos_tt")).toEqual([".lib '/pdk/top.l' mos_ss"]);
+    expect(at('include "/pdk/models_tt.scs"')).toEqual(['include "/pdk/models_ss.scs"']);
     expect(at(SPECTRE[2], 'TT')).toEqual([SPECTRE[2]]);
   });
 
   it('are not known where the corner is no word of its own', () => {
-    expect(at(".lib '/pdk/top.l' mos_tt")).toBeUndefined();
-    expect(at('include "/pdk/models_tt.scs"')).toBeUndefined();
+    expect(at(".lib '/pdk/top.l' mostt")).toBeUndefined();
+    expect(at('include "/pdk/tt25.scs"')).toBeUndefined();
     expect(at('include "/pdk/models.scs"')).toBeUndefined();
     // A table can name no corner.
     expect(at(SPECTRE[2], '')).toBeUndefined();
@@ -281,7 +286,7 @@ describe('the models at another corner', () => {
 
   it('are not known where one of several lines may be of the first corner only', () => {
     expect(at([HSPICE[2], ".lib '/pdk/top.l' res_typ"])).toBeUndefined();
-    expect(at([HSPICE[2], ".include '/pdk/models_tt.inc'"])).toBeUndefined();
+    expect(at([HSPICE[2], ".include '/pdk/tt25.inc'"])).toBeUndefined();
     // A file without a section and without the corner in its name is the same at each corner.
     expect(at([".include '/pdk/design.inc'", HSPICE[2]])).toEqual([
       ".include '/pdk/design.inc'",
@@ -290,27 +295,34 @@ describe('the models at another corner', () => {
   });
 });
 
-describe('the corner of lines that load models', () => {
-  const at = (line: string | string[], given = 'ss', corners: string[] = []): string =>
-    cornerOfModels([line].flat(), given, corners);
+describe('the corner that lines which load models name', () => {
+  const at = (line: string | string[], ...corners: string[]): string | undefined =>
+    cornerNamed([line].flat(), corners);
 
-  it('is the one that they name', () => {
+  it('is in the section, and otherwise in the last folder or the file name', () => {
     expect(at(SPECTRE[2])).toBe('tt');
     expect(at('.LIB "/pdk/top.l" FF')).toBe('ff');
+    expect(at(".lib 'cornerMOSlv.lib' mos_tt")).toBe('tt');
+    expect(at('include "/pdk/top.scs" section=top-ss')).toBe('ss');
     expect(at('include "/pdk/corners/tt.scs"')).toBe('tt');
-    expect(at('include "/pdk/top.scs" section=cold')).toBe('ss');
-    expect(at('include "/pdk/top.scs" section=cold', 'ss', ['Cold'])).toBe('Cold');
+    expect(at('include "/pdk/models_tt.scs"')).toBe('tt');
+    expect(at('include "/fs/pdk/tt/top.scs"')).toBe('tt');
   });
 
-  it('is the one that they were given at, where they name it or no other one', () => {
+  it('is none for a word inside another one, for a folder before the last one, and beside a section', () => {
+    expect(at('include "/pdk/top.scs"')).toBeUndefined();
+    expect(at('include "/pdk/top.scs" section=typ')).toBeUndefined();
+    expect(at('include "/pdk/attic.scs"')).toBeUndefined();
+    expect(at('include "/fs/pdk/top.scs"')).toBeUndefined();
+    expect(at('include "/pdk/ff/top.scs" section=mos')).toBeUndefined();
+  });
+
+  it('is the first of the given corners, and as it is written there', () => {
     expect(at(SPECTRE[2], 'TT')).toBe('TT');
-    expect(at([SPECTRE[2], 'include "/pdk/top.scs" section=ss'])).toBe('ss');
-    expect(at('include "/pdk/top.scs"')).toBe('ss');
-    expect(at('include "/pdk/models_tt.scs"')).toBe('ss');
-    // The section is the corner, so a folder with the name of one says nothing.
-    expect(at('include "/home/ff/top.scs" section=mos')).toBe('ss');
-    // A table can name no corner, and then no line is wrong for it.
-    expect(at(SPECTRE[2], '')).toBe('');
+    expect(at('include "/pdk/top.scs" section=cold', '', 'Cold')).toBe('Cold');
+    expect(at([SPECTRE[2], 'include "/pdk/top.scs" section=ss'], 'ss')).toBe('ss');
+    // A longer name is another corner.
+    expect(at('include "/pdk/top.scs" section=ss_hot', 'ss', 'ss_hot')).toBe('ss_hot');
   });
 });
 

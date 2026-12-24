@@ -1942,10 +1942,12 @@ the netlist. A line with a mistake makes the field red, with the line and the re
 `Line 2: M9 has no length l.` A word of another simulator makes it red too. The line under it then says
 `.lib is HSPICE or ngspice`, and `use HSPICE` takes the text there.
 
-The models line belongs to the corner that it names, because you can paste the lines of a `tt` netlist
-while the design is at `ss`. A line names a corner by its section, or by a word in its path if it has no
-section. The app compares them with the corners of the loaded tables of the device, and with `tt`, `ff`,
-`ss`, `sf` and `fs`. A line that names none of these belongs to the corner that you pasted it at.
+The models line belongs to the corner that it names, because you can paste the lines of a `tt` netlist while
+the design is at `ss`. A line names a corner by its section, as in `tt` or `mos_tt`. If it has no section,
+it does so by a word in the file name or in the last folder. The app compares them with the corners of the
+loaded tables of the device, and with `tt`, `ff`, `ss`, `sf` and `fs`. Lines that name none of these belong
+to the corner that you pasted them at. The row and the header of the netlist then say that they are used as
+given, because the app cannot tell which models they load.
 
 For another corner, the app puts the name of that corner in its place. The row then says
 `models from top.scs, ss`, and the header of the netlist says that `ss` stands in the place of `tt`. If the
