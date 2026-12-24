@@ -1,0 +1,20 @@
+{
+  "name": "@gmid/circuit-drawing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Draws the schematic of an analog circuit from its connections: where each part stands, the line of each node, and the ports and names. Zero DOM imports.",
+  "keywords": [
+    "analog design",
+    "schematic",
+    "circuit drawing",
+    "netlist",
+    "MOSFET",
+    "SPICE"
+  ],
+  "license": "GPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./readback": "./src/readback.ts"
+  }
+}
