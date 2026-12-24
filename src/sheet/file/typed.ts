@@ -35,6 +35,13 @@ export const quantityField = (transistor: string, quantity: string): Field => ({
   unit: namespaceUnit(quantity),
 });
 
+/** The factor of a width that a transistor takes from another one, such as `m_M5` in `m_M5*M6.W`. */
+export const factorField = (transistor: string): Field => ({
+  name: `m_${transistor}`,
+  owner: 'choice',
+  unit: '1',
+});
+
 /** The value of a component. It has the name of the component, so an equation can read `R1`. */
 export const componentField = ({
   name,

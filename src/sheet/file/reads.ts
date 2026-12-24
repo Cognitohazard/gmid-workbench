@@ -25,7 +25,7 @@ import { TRANSISTOR_NAMES, membersOf, namesProvided, type LinedSheet } from '../
 import { IDENTIFIER, PROVIDE_SEP } from '../types';
 import { unitsOfExpression } from '../units';
 import { at, entryOf, listOf, namesIn } from './entries';
-import { fieldAt, fieldsOf, ownName, unitsOfNumber } from './fields';
+import { fieldAt, fieldsOf, ownName, unitsOfNumber, widthFrom } from './fields';
 import { FIND, expressionsOf, type FileEquation, type FileParam, type FileSheet } from './form';
 import { withDots, withJoinedNames } from './names';
 import { readSheet } from './read';
@@ -248,18 +248,31 @@ export function lineReader(
   }
 
   function mistakeAt(path: EntryPath): Mistake | undefined {
-    const said = at(file, path);
+    const inFile = at(file, path);
+    const width = path[0] === 'transistors' && path[2] === 'W' ? widthFrom(inFile) : undefined;
+    // The field of a width such as `k*M6.W` holds the factor.
+    if (width?.times === undefined) return mistakeOfField(path, inFile);
+    const found = mistakeOfField(path, width.times);
+    const fixes = found?.fixes.map((f) => ({ ...f, line: `${f.line}*${width.of}.W` }));
+    return found && { ...found, fixes: fixes! };
+  }
+
+  /** The mistake of what the field at `path` says. */
+  function mistakeOfField(path: EntryPath, said: unknown): Mistake | undefined {
     const field = fieldAt(file, path);
     const definition = entryOf(file, 'value', said);
-    const isEquation = definition?.[0] === 'equations';
-    if (isEquation && !(field && ownName(file, path, field))) return undefined;
-    const text = definition ? at(file, [...definition, isEquation ? 'expr' : 'value']) : said;
+    // What another name gives has its message where that name stands, so here only its unit counts.
+    const isOther = definition && !(field && ownName(file, path, field));
+    const key = definition?.[0] === 'equations' ? 'expr' : 'value';
+    const text = definition && !isOther ? at(file, [...definition, key]) : said;
     if (typeof text !== 'string' || text === FIND) return undefined;
     const quantity = quantityAt(file, path);
     if (namesOn(text, known).includes(quantity))
       return { kind: 'loop', at: [], word: `${quantity} reads itself`, fixes: [] };
     const names = [...known].filter((name) => name !== quantity);
-    const found = mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`);
+    const found = isOther
+      ? undefined
+      : (mistakeOfText(text, names) ?? mistakeOfLoop(`${String(said)} = ${text}`));
     if (found || !lines) return found;
     const { unit } = unitsOfExpression(lines, withJoinedNames(text));
     const stated = (field ?? unitsOfNumber(file, path))?.unit;

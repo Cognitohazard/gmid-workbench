@@ -2,7 +2,7 @@
 // set. Pure; zero DOM.
 
 import type { Edge } from './board';
-import { REACH, terminalsOf, type PlacedPart } from './symbols';
+import { REACH, extentOf, terminalsOf, type PlacedPart } from './symbols';
 
 /** The room beside the outer columns for the ports, and over the first and under the last row. */
 export const MARGIN = 8;
@@ -29,8 +29,9 @@ export function framed(
   lower = 0,
   rows: readonly number[] = [],
 ): Placed {
-  const over = (p: PlacedPart): number => (p.turned ? REACH : EDGE);
-  const left = Math.min(0, ...parts.map((p) => p.x - MARGIN));
+  const over = (p: PlacedPart): number => extentOf(p)[1] + (p.turned ? 0 : EDGE - REACH);
+  const beside = (p: PlacedPart): number => extentOf(p)[0] + MARGIN - REACH;
+  const left = Math.min(0, ...parts.map((p) => p.x - beside(p)));
   const top = Math.min(0, ...parts.map((p) => p.y - over(p)), ...rows.map((y) => y - PORT_ROOM));
   const bottom = Math.max(
     lower - 1,
@@ -41,7 +42,7 @@ export function framed(
     parts,
     left,
     top,
-    width: Math.max(right, ...parts.map((p) => p.x + MARGIN + 1)) - left,
+    width: Math.max(right, ...parts.map((p) => p.x + beside(p) + 1)) - left,
     height: bottom + 1 - top,
   };
 }
@@ -66,14 +67,21 @@ export interface Kept {
   readonly ports?: ReadonlyMap<string, KeptPort>;
 }
 
-/** The distance of a part that moves out of the way to the parts around it. */
-const ROOM = 6;
+/** The room between a part that moves out of the way and the parts around it. */
+const ROOM = 2;
+
+/** How far apart the middles of two parts are that touch, side by side and under one another. */
+const roomOf = (a: PlacedPart, b: PlacedPart): [number, number] => {
+  const [[aw, ah], [bw, bh]] = [extentOf(a), extentOf(b)];
+  return [aw + bw, ah + bh];
+};
 
 /** Whether two parts stand on each other, or terminals of two nodes meet. */
 function clash(a: PlacedPart, b: PlacedPart): boolean {
   const [dx, dy] = [Math.abs(a.x - b.x), Math.abs(a.y - b.y)];
-  if (dx > 2 * REACH || dy > 2 * REACH) return false;
-  if (dx < 2 * REACH && dy < 2 * REACH) return true;
+  const [w, h] = roomOf(a, b);
+  if (dx > w || dy > h) return false;
+  if (dx < w && dy < h) return true;
   // Side by side or under one another, two parts in series share a terminal.
   const ends = terminalsOf(b);
   return (
@@ -126,7 +134,10 @@ function nearestFree(p: PlacedPart, others: readonly PlacedPart[]): PlacedPart {
     for (let dx = -far; dx <= far; dx++)
       for (const dy of new Set([far - Math.abs(dx), Math.abs(dx) - far])) {
         const at = { ...p, x: p.x + dx, y: p.y + dy };
-        if (others.every((q) => Math.abs(q.x - at.x) >= ROOM || Math.abs(q.y - at.y) >= ROOM))
-          return at;
+        const free = (q: PlacedPart): boolean => {
+          const [w, h] = roomOf(p, q);
+          return Math.abs(q.x - at.x) >= w + ROOM || Math.abs(q.y - at.y) >= h + ROOM;
+        };
+        if (others.every(free)) return at;
       }
 }

@@ -261,6 +261,9 @@ describe('a choice that the tool finds', () => {
     expect(open('I_tail', bandwidth)).toEqual({ ...RIGHT, noRange: ['params/I_tail/value'] });
     const range = { min: 1e-6, max: 1e-4 };
     expect(open('I_tail', bandwidth, { range })).toEqual(RIGHT);
+    // A search needs both ends.
+    for (const half of [{ min: 1e-6 }, { max: 1e-4 }])
+      expect(open('I_tail', bandwidth, { range: half }).noRange).toEqual(['params/I_tail/value']);
     expect(open('L_in', bandwidth)).toEqual(RIGHT);
     expect(open('I_tail', { 'not in.gm': 0 }).noRange).toEqual(['params/I_tail/value']);
   });
@@ -497,6 +500,16 @@ describe('a value that the tool finds', () => {
   it('is set by the goal where nothing on the way to it states a value', () => {
     expect(foundIn(withKeys(ota, 'params', 'I_tail', { value: FIND, range }))).toEqual({
       'params/I_tail/value': undefined,
+    });
+    // A gate voltage follows from the gm/ID that is still to pick, and not from the length beside it.
+    const tail = {
+      ...circuit({}, [['m1', 'vdd', 'vb', 'gnd', { ...POINT, gm_id: 'gm_id_tail' }]]),
+      params: [{ name: 'gm_id_tail', owner: 'choice', value: FIND }],
+    };
+    expect(countOf(tail)).toEqual({ ...RIGHT, choices: 1 });
+    expect(foundIn(tail as unknown as FileSheet)).toEqual({
+      'params/gm_id_tail/value': undefined,
+      'imposed/vb': undefined,
     });
   });
 

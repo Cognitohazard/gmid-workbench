@@ -10,6 +10,7 @@ export {
   setKey,
   typeEquation,
   typeRequirement,
+  typeFactor,
   typeValue,
   untie,
   type Change,
@@ -40,6 +41,7 @@ export {
 } from './form';
 export { sheetFromNetlist, type FromNetlist, type FromNetlistOptions } from './fromnetlist';
 export { nodeOfVoltage, withJoinedNames } from './names';
+export { rangeFaults, type RangeFault } from './ranges';
 export { outsideWords, type OutsideWord, type OutsideWords } from './outside';
 export { pathOf, readSheet, readText, type FileFinding, type FileRead } from './read';
 export type { EntryPath } from './text';

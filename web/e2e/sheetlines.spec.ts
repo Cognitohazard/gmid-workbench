@@ -236,6 +236,13 @@ test('an expression in a field has its message under the row', async ({ page }) 
   await supply.fill('V_sup');
   await supply.press('Enter');
   expect(await rows(page)).toEqual(['V_sup?']);
+  // The ratio of a mirror is a field like the others.
+  await typeLines(page, newEquation(page), ['N_out = M9.gm/M0.gm']);
+  const ratio = page.getByRole('textbox', { name: 'width ratio of M5 to M3', exact: true });
+  await ratio.fill('n_out');
+  await ratio.press('Enter');
+  await page.getByRole('button', { name: 'use N_out' }).click();
+  await expect(ratio).toHaveValue('N_out');
 });
 
 test('a limit has its prefix, and its unit when an equation gives one', async ({ page }) => {

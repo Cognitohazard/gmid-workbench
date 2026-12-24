@@ -16,6 +16,7 @@
 import { LOGIC_WORDS } from '../../expr';
 import type { Fix } from '../../expr/typing';
 import { formatDisplay } from '../../units';
+import { countStatements, type StatementPlace } from '../count';
 import { GROUND, IDENTIFIER, idSepProblem, PROVIDE_SEP } from '../types';
 import {
   appended,
@@ -43,6 +44,7 @@ import {
   resultsOf,
   unitsIn,
   unitsOfNumber,
+  widthFrom,
   withEquation,
   withExpression,
   withFieldNames,
@@ -61,17 +63,20 @@ import {
   type FileParam,
   type FilePlaced,
   type FileSheet,
+  type FileSized,
 } from './form';
 import { nodeOfVoltage, reads, type NameKind } from './names';
 import { readSheet } from './read';
 import { lineReader } from './reads';
 import { without } from './remove';
 import type { EntryPath } from './text';
-import { untied } from './ties';
+import { lengthTie, untied, widthTie, withLengthsTied } from './ties';
 import {
   componentField,
+  factorField,
   freeName,
   limitField,
+  namedValue,
   readEquation,
   readRequirement,
   readTyped,
@@ -110,6 +115,10 @@ const illegal = (name: string): string =>
     ? reservedName(name)
     : `${name} can't be a name. Use letters, digits and single _, and start with a letter.`;
 
+/** Whether a name stands for the reference node in a netlist, which reads `GND` as `gnd`. */
+const isGround = (node: string): boolean => node.toLowerCase() === GROUND;
+const SECOND_GROUND = `${GROUND} is the node at 0 V, and no other node can have its name.`;
+
 const TAKEN: Readonly<Record<Entries | 'node', (name: string) => string>> = {
   value: (name) => `${name} is defined already.`,
   part: (name) => `${name} is a part of the circuit already.`,
@@ -130,7 +139,9 @@ function nameProblem(before: FileSheet, after: FileSheet): string | undefined {
     }
   }
   const nodes = nodesOf(before);
-  const wrong = [...nodesOf(after)].find((node) => !nodes.has(node) && !isLegal(node));
+  const added = [...nodesOf(after)].filter((node) => !nodes.has(node));
+  if (added.some((node) => node !== GROUND && isGround(node))) return SECOND_GROUND;
+  const wrong = added.find((node) => !isLegal(node));
   return wrong === undefined ? undefined : illegal(wrong);
 }
 
@@ -199,7 +210,8 @@ export const setKey = (file: FileSheet, path: EntryPath, value: unknown): Change
  * a value of its own. `find` stands where the number would stand, and at a node that is fed from outside
  * it stands in `imposed` itself.
  *
- * A quantity of a transistor that is cleared is no longer stated, and neither is a required voltage.
+ * A quantity of a transistor that is cleared is no longer stated, and neither is a required voltage. A
+ * length that others take from this transistor stays theirs too, so it is open for all of them.
  *
  * An expression takes the place of the number in the field. The name of the number stays, as an
  * equation, where something else reads it, such as a transistor that is tied to this one. It also stays
@@ -230,6 +242,13 @@ const IS_GIVEN: Refused = {
 function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | Refused {
   const field = fieldAt(file, path);
   if (!field) return withoutName(file, path, text);
+  const [list, index, key] = path;
+  if (list === 'transistors' && key === 'W' && widthFrom(at(file, path))) {
+    // The factor of a width that was taken from another transistor goes with that width.
+    const factor = ownName(file, path, field);
+    if (factor !== undefined && !reads(text, factor))
+      return withTyped(withoutUnread(withEntry(file, path, undefined), factor), path, text);
+  }
 
   const definition = entryOf(file, 'value', at(file, path));
   const param = definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
@@ -239,7 +258,7 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
     text.trim() === '' ? {} : isMark ? { value: FIND } : readTyped(text, units);
   if ('refused' in typed) return typed;
 
-  const isComponent = path[0] === 'elements';
+  const isComponent = list === 'elements';
   const own = definition && ownName(file, path, field);
   if (isMark && path[0] === 'imposed') return withoutUnread(withEntry(file, path, FIND), own);
   if (isMark && (param ?? field).owner === 'spec') return IS_GIVEN;
@@ -249,9 +268,17 @@ function withTyped(file: FileSheet, path: EntryPath, text: string): FileSheet | 
       readsOf(file, own) > 1 ||
       keysOf(param).some((key) => !TYPED_KEYS.includes(key)));
 
+  // The transistors that take their length from this one still follow it when it holds no number.
+  const isLength = list === 'transistors' && key === 'L' && !!param;
+  const tied =
+    isLength && lengthTie(file, index as number) === undefined
+      ? withLengthsTied(file, index as number)
+      : file;
+  if ('expression' in typed && tied !== file) return withTyped(tied, path, text);
+
   if (!('expression' in typed)) {
-    const isStatement = path[0] === 'transistors' || path[0] === 'required';
-    const isEmptied = isKept || isComponent || path[0] === 'checks';
+    const isStatement = (list === 'transistors' && tied === file) || list === 'required';
+    const isEmptied = isKept || isComponent || list === 'checks' || tied !== file;
     if (!('value' in typed) && (isStatement || !isEmptied)) {
       const next = withoutUnread(withEntry(file, path, undefined), own);
       return withFieldNames(next, [own]);
@@ -345,9 +372,71 @@ export function add<K extends keyof Lists>(
 export const remove = (file: FileSheet, path: EntryPath): Change =>
   at(file, path) === undefined ? GONE : changed(file, without(file, path), path.slice(0, -1));
 
-/** Gives each transistor of `indices` that takes its sizes from another one sizes of its own (ties.ts). */
-export const untie = (file: FileSheet, indices: readonly number[]): Change =>
-  changed(file, untied(file, indices), ['transistors']);
+/**
+ * Puts what a designer typed into the factor of a width that a transistor takes from another one, such as
+ * the 4 of `4*M6.W`. A number stands in the width itself. `find` stands in a value with a name, as in
+ * `m_M5*M6.W`, because the range to look in belongs to it. A number then goes there too. Without a text the
+ * two widths are equal.
+ */
+export function typeFactor(file: FileSheet, index: number, text: string): Change {
+  const path = ['transistors', index, 'W'];
+  const tie = widthTie(file, index);
+  if (!tie) return GONE;
+  const { of, times } = tie;
+  const definition = entryOf(file, 'value', times);
+  const param = definition?.[0] === 'params' ? (at(file, definition) as FileParam) : undefined;
+  const factor = text.trim();
+  const typed = factor === FIND ? { value: FIND } : readTyped(factor, unitsIn(param));
+  if ('refused' in typed) return typed;
+  if (param && 'value' in typed) return typeValue(file, [...definition!, 'value'], text);
+  if (factor === FIND) {
+    const field = factorField(String(at(file, ['transistors', index, 'name'])));
+    const named = namedValue(field, FIND, new Set(namesIn(file, 'value').map(String)));
+    return changed(
+      file,
+      withEntry(appended(file, 'params', named), path, `${named.name}*${of}.W`),
+      path,
+    );
+  }
+  const isOne = factor === '' || Number(factor) === 1;
+  const whole = /^[\w.]+$/.test(factor) ? factor : `(${factor})`;
+  return changed(file, withTyped(file, path, isOne ? `${of}.W` : `${whole}*${of}.W`), path);
+}
+
+/** The statements of each conflict in the sheet. */
+const conflictsIn = (file: FileSheet): (readonly StatementPlace[])[] => {
+  const { lines } = readSheet(file);
+  return lines ? countStatements(lines).tooMany.map(({ statements }) => statements) : [];
+};
+
+/**
+ * Gives each transistor of `indices` that takes its sizes from another one sizes of its own (ties.ts).
+ *
+ * Without the tie, the circuit can already set what a transistor gets from the other one. The output of a
+ * mirror has its gate voltage from the diode and its current from KCL, so its gm/ID would say the same
+ * thing twice. Such a quantity stays out, and the width follows from the others.
+ */
+export function untie(file: FileSheet, indices: readonly number[]): Change {
+  const before = conflictsIn(file).length;
+  let next = untied(file, indices);
+  for (const i of indices) {
+    const own = at(file, ['transistors', i]) as Partial<FileSized> | undefined;
+    const kept = ['L', 'W', ...keysOf(own)];
+    /** What the transistor got from the other one, where it is part of a new conflict. */
+    const twice = (): string | undefined => {
+      const conflicts = conflictsIn(next);
+      if (conflicts.length <= before) return undefined;
+      return conflicts
+        .flat()
+        .find(
+          ({ sheet, list, name, key }) =>
+            !sheet && list === 'transistors' && name === own?.name && key && !kept.includes(key),
+        )?.key;
+    };
+    for (let key = twice(); key; key = twice()) next = without(next, ['transistors', i, key]);
+  }
+  return changed(file, next, ['transistors']);
+}
 
 /**
  * Renames a value or an equation, a part or a node everywhere in the sheet, also in the expressions and
@@ -355,8 +444,7 @@ export const untie = (file: FileSheet, indices: readonly number[]): Change =>
  * the fields of what is renamed follow, so `gm_id_M1` becomes `gm_id_M5`.
  */
 export function rename(file: FileSheet, kind: NameKind, from: string, to: string): Change {
-  if (kind === 'node' && [from, to].includes(GROUND))
-    return { refused: `${GROUND} is the node at 0 V, and no other node can have its name.` };
+  if (kind === 'node' && (from === GROUND || isGround(to))) return { refused: SECOND_GROUND };
   const path =
     kind === 'node' ? (nodesOf(file).has(from) ? [] : undefined) : entryOf(file, kind, from);
   if (!path) return { refused: `This sheet has no ${from}.` };

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { REFS, loadLibrary } from '../library.fixtures';
-import { replaceMissing, typeEquation, typeRequirement, typeValue, type Change } from './change';
+import {
+  replaceMissing,
+  typeEquation,
+  typeFactor,
+  typeRequirement,
+  typeValue,
+  type Change,
+} from './change';
 import { convertSheet } from './convert';
 import { fieldsOf } from './fields';
 import { example } from './file.fixtures';
@@ -198,6 +205,7 @@ describe('the first mistake in a field', () => {
     [L, 'bias.L', 'unknown-name', 'bias'],
     [L, '2*M9.L', 'loop', 'M9.L reads itself'],
     [L, '2*R1', 'units', 'This gives Ω, not m'],
+    [L, 'R1', 'units', 'This gives Ω, not m'],
     [gm_id, 'M9.gm/2', 'units', 'This gives S, not 1/V'],
     [gm_id, '2,5', 'decimal-comma', ',', '2.5'],
     [VIN, 'M9.gm*', 'syntax', 'Expected expression after *'],
@@ -206,6 +214,23 @@ describe('the first mistake in a field', () => {
     [VIN, 'V(VIN)', 'loop', 'V(VIN) reads itself'],
   ])('%s: %s', (path, text, ...found) => {
     expect(inField(path as EntryPath, text)).toEqual(found);
+  });
+
+  it('is that of the ratio, where the field of a width holds one', () => {
+    const file = typed('Rout = 1/M9.gds', 'k = M9.gm/M0.gm');
+    const at = file.transistors!.findIndex((t) => t.name === 'M5');
+    const inRatio = (text: string): unknown => {
+      const found = lineReader(fileOf(typeFactor(file, at, text))).mistakeAt([
+        'transistors',
+        at,
+        'W',
+      ]);
+      return found && [found.word, ...found.fixes.map((f) => [f.use, f.line])];
+    };
+    expect(inRatio('rout')).toEqual(['rout', ['Rout', 'Rout*M3.W']]);
+    expect(inRatio('Rout')).toEqual(['This gives Ω, not a pure number']);
+    expect(inRatio('rout/R1')).toEqual(['rout', ['Rout', '(Rout/R1)*M3.W']]);
+    for (const text of ['4', 'find', 'k', '2*k', 'k9']) expect(inRatio(text)).toBeUndefined();
   });
 
   it('offers no field its own name', () => {
